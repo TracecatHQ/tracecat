@@ -2,6 +2,7 @@
 
 import {
   AlertCircle,
+  ChevronDown,
   Clock,
   Link2,
   PlayIcon,
@@ -9,7 +10,14 @@ import {
   Unlink2,
 } from "lucide-react"
 import { useMemo, useState } from "react"
-import type { CaseEventRead, CaseFieldRead } from "@/client"
+import type {
+  CaseEventRead,
+  CaseFieldRead,
+  ResponsePostCheckEventRead,
+  ResponsePreCheckEventRead,
+  ResponseRevertEventRead,
+  ResponseRunEventRead,
+} from "@/client"
 import {
   ActorVia,
   EventActor,
@@ -62,6 +70,11 @@ import {
 } from "@/components/cases/cases-feed-event"
 import { CreatedAtTimestamp } from "@/components/timestamps"
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
   Empty,
   EmptyDescription,
   EmptyHeader,
@@ -71,7 +84,8 @@ import {
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
-import type { User } from "@/lib/auth"
+import { useAllResponseActions } from "@/hooks/use-response-actions"
+import { User } from "@/lib/auth"
 import { createCaseFieldDisplayNameMap } from "@/lib/case-field-display"
 import { useCaseEvents } from "@/lib/hooks"
 
@@ -136,6 +150,27 @@ const RESPONSE_OUTCOMES = {
   terminated: "terminated",
   timed_out: "timed out",
   start_unconfirmed: "start could not be confirmed",
+}
+
+type ResponseActivity = (
+  | ResponseRunEventRead
+  | ResponsePreCheckEventRead
+  | ResponsePostCheckEventRead
+  | ResponseRevertEventRead
+) & { type: keyof typeof RESPONSE_ACTIVITY_LABELS }
+
+function isResponseActivity(event: CaseEventRead): event is ResponseActivity {
+  return (
+    event.type === "response_action_run" ||
+    event.type === "response_action_pre_check" ||
+    event.type === "response_action_post_check" ||
+    event.type === "response_action_revert"
+  )
+}
+
+type ResponseActivityGroup = {
+  executionId: string
+  events: ResponseActivity[]
 }
 
 function CaseFeedEvent({
@@ -339,10 +374,7 @@ function CaseFeedEvent({
           <SubCasesRemovedEvent event={event} actor={actor} />
         )}
 
-        {(event.type === "response_action_run" ||
-          event.type === "response_action_pre_check" ||
-          event.type === "response_action_post_check" ||
-          event.type === "response_action_revert") && (
+        {isResponseActivity(event) && (
           <div className="flex items-center space-x-2 text-xs">
             <EventIcon icon={PlayIcon} />
             <span>
@@ -356,6 +388,8 @@ function CaseFeedEvent({
               >
                 {RESPONSE_ACTIVITY_LABELS[event.type]}
               </WorkflowLink>
+              {event.type === "response_action_revert" &&
+                ` (attempt ${event.attempt})`}
               {event.outcome && ` · ${RESPONSE_OUTCOMES[event.outcome]}`}
             </span>
           </div>
@@ -388,33 +422,104 @@ function CaseFeedEvent({
   )
 }
 
-// Group events by date for better organization
 function groupEventsByDate(events: CaseEventRead[]) {
-  if (!events || events.length === 0) return []
-
-  const grouped = events.reduce(
-    (grouped: Record<string, CaseEventRead[]>, event) => {
-      const date = new Date(event.created_at).toDateString()
-      if (!grouped[date]) grouped[date] = []
-      grouped[date].push(event)
-      return grouped
-    },
-    {}
+  const sorted = [...events].sort(
+    (a, b) =>
+      new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
   )
-
-  // Sort dates in ascending order (oldest first)
-  return Object.entries(grouped)
-    .sort(
-      ([dateA], [dateB]) =>
-        new Date(dateA).getTime() - new Date(dateB).getTime()
+  const primaryRuns = new Set(
+    sorted.flatMap((event) =>
+      event.type === "response_action_run" ? [event.execution_id] : []
     )
-    .map(([date, events]) => ({
-      date: new Date(date),
-      events: events.sort(
-        (a, b) =>
-          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-      ),
-    }))
+  )
+  const responseGroups = new Map<string, ResponseActivityGroup>()
+  const rows: (
+    | { event: CaseEventRead; group?: never }
+    | { event: ResponseActivity; group: ResponseActivityGroup }
+  )[] = sorted.map((event) => {
+    if (!isResponseActivity(event)) return { event }
+
+    const executionId =
+      "source_execution_id" in event &&
+      primaryRuns.has(event.source_execution_id)
+        ? event.source_execution_id
+        : event.execution_id
+    const group = responseGroups.get(executionId) ?? { executionId, events: [] }
+    group.events.push(event)
+    responseGroups.set(executionId, group)
+    return { event, group }
+  })
+  const dates = new Map<string, typeof rows>()
+  for (const row of rows) {
+    if (row.group && row.group.events.at(-1) !== row.event) continue
+    const date = new Date(row.event.created_at).toDateString()
+    const dateRows = dates.get(date) ?? []
+    dateRows.push(row)
+    dates.set(date, dateRows)
+  }
+  return Array.from(dates, ([date, rows]) => ({ date: new Date(date), rows }))
+}
+
+function ResponseActivityAccordion({
+  group,
+  latest,
+  actionTitle,
+  eventProps,
+}: {
+  group: ResponseActivityGroup
+  latest: ResponseActivity
+  actionTitle?: string
+  eventProps: Omit<React.ComponentProps<typeof CaseFeedEvent>, "event">
+}) {
+  const root = group.events.find(
+    (event) => event.execution_id === group.executionId
+  )
+  const actor = getFeedActor(latest.actor, eventProps.users)
+  const actorName = actor instanceof User ? actor.getDisplayName() : actor.name
+  const status = latest.outcome
+    ? RESPONSE_OUTCOMES[latest.outcome]
+    : latest.started_at
+      ? "running"
+      : "dispatched"
+
+  return (
+    <Collapsible className="group/response">
+      <CollapsibleTrigger className="relative flex w-full items-center gap-2 rounded-md text-left text-xs hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
+        <span className="shrink-0 bg-background py-0.5 text-muted-foreground">
+          <span className="block rounded-full border border-muted-foreground/70 p-px">
+            <PlayIcon
+              aria-hidden="true"
+              className="size-3 scale-75"
+              strokeWidth={3}
+            />
+          </span>
+        </span>
+        <span className="flex flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-medium">
+            {actionTitle ?? "Response action"}
+          </span>
+          <span>{RESPONSE_ACTIVITY_LABELS[root?.type ?? latest.type]}</span>
+          <span className="text-muted-foreground">
+            {root && root.type !== latest.type
+              ? `${RESPONSE_ACTIVITY_LABELS[latest.type]} · `
+              : ""}
+            {status}
+          </span>
+          <span className="text-muted-foreground">{actorName}</span>
+          <CreatedAtTimestamp createdAt={latest.created_at} />
+        </span>
+        <ChevronDown
+          aria-hidden="true"
+          className="mr-2 size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/response:rotate-180"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="ml-6 space-y-2 border-l py-2 pl-2">
+        {group.events.map((event, index) => (
+          <CaseFeedEvent key={index} event={event} {...eventProps} />
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
+  )
 }
 
 export function CaseFeed({
@@ -432,6 +537,13 @@ export function CaseFeed({
   })
   const [overridesOnly, setOverridesOnly] = useState(false)
   const allEvents = caseEvents?.events ?? []
+  const { responseActions } = useAllResponseActions(
+    workspaceId,
+    allEvents.some(isResponseActivity)
+  )
+  const responseTitles = new Map(
+    responseActions.map(({ id, title }) => [id, title])
+  )
   const hasOverrides = allEvents.some(isOverrideEvent)
   const events = overridesOnly ? allEvents.filter(isOverrideEvent) : allEvents
   const unstartedResponseExecutions = new Set(
@@ -520,12 +632,17 @@ export function CaseFeed({
   }
 
   const groupedEvents = groupEventsByDate(events)
+  const eventProps = {
+    users,
+    caseFieldDisplayNameById,
+    unstartedResponseExecutions,
+  }
 
   return (
     <div className="mx-auto w-full">
       {overridesToggle}
       <div className="space-y-4">
-        {groupedEvents.map(({ date, events: dateEvents }) => (
+        {groupedEvents.map(({ date, rows }) => (
           <div key={date.toISOString()} className="space-y-2">
             <div className="sticky top-0 z-10 -mt-2 bg-background py-2">
               <div className="flex items-center">
@@ -547,15 +664,19 @@ export function CaseFeed({
                 aria-hidden="true"
               />
               <div className="space-y-2">
-                {dateEvents.map((event, index) => (
-                  <CaseFeedEvent
-                    key={index}
-                    event={event}
-                    users={users}
-                    caseFieldDisplayNameById={caseFieldDisplayNameById}
-                    unstartedResponseExecutions={unstartedResponseExecutions}
-                  />
-                ))}
+                {rows.map(({ event, group }, index) =>
+                  group ? (
+                    <ResponseActivityAccordion
+                      key={group.executionId}
+                      group={group}
+                      latest={event}
+                      actionTitle={responseTitles.get(event.response_action_id)}
+                      eventProps={eventProps}
+                    />
+                  ) : (
+                    <CaseFeedEvent key={index} event={event} {...eventProps} />
+                  )
+                )}
               </div>
             </div>
           </div>
