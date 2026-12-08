@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: Remove user from group
+  description: >-
+    Removes the specified user from the specified group.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/remove_user_from_group.html
+  namespace: tools.aws_iam
+  name: remove_user_from_group
+  expects:
+    GroupName:
+      type: str
+      description: >-
+        The name of the group to update. You can also include any of the following characters:
+        _+=,.@-.
+    UserName:
+      type: str
+      description: >-
+        The name of the user to remove. You can also include any of the following characters:
+        _+=,.@-.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: remove_user_from_group
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: remove_user_from_group
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          GroupName: ${{ inputs.GroupName }}
+          UserName: ${{ inputs.UserName }}
+  returns: ${{ steps.remove_user_from_group.result }}

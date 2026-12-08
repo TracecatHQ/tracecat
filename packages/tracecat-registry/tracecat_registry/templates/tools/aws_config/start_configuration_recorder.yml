@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: Start configuration recorder
+  description: >-
+    Starts the customer managed configuration recorder. The customer managed configuration
+    recorder will begin recording configuration changes for the resource types you specify.
+  display_group: AWS Config
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/config/client/start_configuration_recorder.html
+  namespace: tools.aws_config
+  name: start_configuration_recorder
+  expects:
+    ConfigurationRecorderName:
+      type: str
+      description: >-
+        The name of the customer managed configuration recorder that you want to start.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: start_configuration_recorder
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: config
+        method_name: start_configuration_recorder
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          ConfigurationRecorderName: ${{ inputs.ConfigurationRecorderName }}
+  returns: ${{ steps.start_configuration_recorder.result }}

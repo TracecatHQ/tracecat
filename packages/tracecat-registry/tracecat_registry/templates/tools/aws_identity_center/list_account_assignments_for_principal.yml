@@ -1,0 +1,79 @@
+type: action
+definition:
+  title: List account assignments for principal
+  description: >-
+    Retrieves a list of the IAM Identity Center associated Amazon Web Services accounts that the
+    principal has access to. This action must be called from the management account containing
+    your organization instance of IAM Identity Center.
+  display_group: AWS IAM Identity Center
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/sso-admin/client/list_account_assignments_for_principal.html
+  namespace: tools.aws_identity_center
+  name: list_account_assignments_for_principal
+  expects:
+    InstanceArn:
+      type: str
+      description: >-
+        Specifies the ARN of the instance of IAM Identity Center that contains the principal.
+    PrincipalId:
+      type: str
+      description: >-
+        Specifies the principal for which you want to retrieve the list of account assignments.
+    PrincipalType:
+      type: str
+      description: >-
+        Specifies the type of the principal. Valid values: `USER`, `GROUP`.
+    Filter:
+      type: dict[str, Any] | None
+      description: >-
+        Specifies an Amazon Web Services account ID number. Results are filtered to only those
+        that match this ID number. Fields: `AccountId`.
+      default: null
+    NextToken:
+      type: str | None
+      description: >-
+        Specifies that you want to receive the next page of results. Valid only if you received
+        a `NextToken` response in the previous request. If you did, it indicates that more
+        output is available.
+      default: null
+    MaxResults:
+      type: int | None
+      description: >-
+        Specifies the total number of results that you want included in each response. If
+        additional items exist beyond the number you specify, the `NextToken` response element
+        is returned with a value (not null). Include the specified value as the `NextToken`
+        request parameter in the next call to the operation to get the next set of results.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: list_account_assignments_for_principal
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: sso-admin
+        method_name: list_account_assignments_for_principal
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          InstanceArn: ${{ inputs.InstanceArn }}
+          PrincipalId: ${{ inputs.PrincipalId }}
+          PrincipalType: ${{ inputs.PrincipalType }}
+          Filter: ${{ inputs.Filter }}
+          NextToken: ${{ inputs.NextToken }}
+          MaxResults: ${{ inputs.MaxResults }}
+  returns: ${{ steps.list_account_assignments_for_principal.result }}
