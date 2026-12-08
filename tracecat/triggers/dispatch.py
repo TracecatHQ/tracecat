@@ -66,6 +66,7 @@ from tracecat.triggers.start import (
     build_agent_message,
     live_presets,
     published_workflows,
+    record_trigger_start,
     start_agent_target,
     start_workflow_target,
     trigger_exec_id,
@@ -100,13 +101,6 @@ _ROWS = _METER.create_counter(
         "Outbox rows finished by the trigger dispatcher, by outcome: delivered "
         "(row deleted), retrying (left for another attempt) or stopped (attempt "
         "cap reached)."
-    ),
-)
-_STARTS = _METER.create_counter(
-    "triggers.dispatch.starts",
-    description=(
-        "Target starts by target type and outcome: started, already_started, "
-        "failed or dropped (cannot start; not retried)."
     ),
 )
 _OLDEST_READY_AGE = _METER.create_gauge(
@@ -486,11 +480,11 @@ class TriggerOutboxDispatcher:
             )
             if isinstance(result, StartDeferred):
                 deferred = True
-                _STARTS.add(1, {"target_type": target_type, "outcome": "deferred"})
+                record_trigger_start(target_type, "deferred")
             elif isinstance(result, BaseException):
                 if not isinstance(result, Exception):
                     raise result
-                _STARTS.add(1, {"target_type": target_type, "outcome": "failed"})
+                record_trigger_start(target_type, "failed")
                 logger.warning(
                     "Trigger target failed to start; the row will retry",
                     outbox_id=row.id,
@@ -500,7 +494,7 @@ class TriggerOutboxDispatcher:
                 )
                 errors.append(f"binding {target.binding_id}: {_error_text(result)}")
             else:
-                _STARTS.add(1, {"target_type": target_type, "outcome": result})
+                record_trigger_start(target_type, result)
         if errors:
             return RowOutcome(error="; ".join(errors)[:LAST_ERROR_MAX_LENGTH])
         return RowOutcome(deferred=deferred)

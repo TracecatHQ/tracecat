@@ -19,6 +19,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -40,6 +42,7 @@ from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import CursorPaginationParams
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers import dispatch
+from tracecat.triggers import start as trigger_start
 from tracecat.triggers.dispatch import MAX_ATTEMPTS, TriggerOutboxDispatcher
 from tracecat.triggers.enums import (
     TriggerErrorCode,
@@ -1189,3 +1192,75 @@ def test_wait_and_draft_need_wait_mode(route: Route, suffix: str) -> None:
     assert "wait mode off" in response.json()["detail"]
     route.today.assert_not_awaited()
     route.started.assert_not_awaited()
+
+
+async def test_webhook_targets_record_dispatch_starts_metric(
+    outbox: AsyncSession,
+    triggers: TriggersService,
+    plan: Plan,
+    starts: Starts,
+    svc_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Webhook in-request starts record started, dropped and queued on triggers.dispatch.starts."""
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    counter = provider.get_meter("tracecat.triggers").create_counter(
+        "triggers.dispatch.starts"
+    )
+    monkeypatch.setattr(trigger_start, "_STARTS", counter)
+
+    setup = await _webhook_with_targets(outbox, triggers, plan)
+    broken = Workflow(
+        workspace_id=triggers.workspace_id,
+        title="Unpublished",
+        description="",
+        version=None,
+    )
+    outbox.add(broken)
+    await outbox.commit()
+    await triggers.create_binding(setup.trigger_id, _workflow_target(broken.id))
+
+    assert svc_role.organization_id is not None
+    response = await start_webhook_targets(
+        workspace_id=triggers.workspace_id,
+        organization_id=svc_role.organization_id,
+        trigger_id=setup.trigger_id,
+        events=[{"body": {"alert": 1}}],
+    )
+    assert [run["status"] for run in response["runs"]].count("started") == 3
+    assert [run["status"] for run in response["runs"]].count("dropped") == 1
+
+    # Also verify a retryable failure records queued under the same counter.
+    starts.agent.side_effect = RuntimeError("agent runner unavailable")
+    response_retry = await start_webhook_targets(
+        workspace_id=triggers.workspace_id,
+        organization_id=svc_role.organization_id,
+        trigger_id=setup.trigger_id,
+        events=[{"body": {"alert": 2}}],
+    )
+    assert [run["status"] for run in response_retry["runs"]].count("started") == 2
+    assert [run["status"] for run in response_retry["runs"]].count("queued") == 1
+    assert [run["status"] for run in response_retry["runs"]].count("dropped") == 1
+
+    data = reader.get_metrics_data()
+    assert data is not None
+    counts: dict[tuple[str, str], int] = {}
+    for resource_metrics in data.resource_metrics:
+        for scope_metrics in resource_metrics.scope_metrics:
+            for metric in scope_metrics.metrics:
+                if metric.name != "triggers.dispatch.starts":
+                    continue
+                for point in metric.data.data_points:
+                    assert isinstance(point, NumberDataPoint)
+                    attrs = point.attributes or {}
+                    key = (str(attrs["target_type"]), str(attrs["outcome"]))
+                    counts[key] = int(point.value)
+
+    assert counts == {
+        ("workflow", "started"): 4,
+        ("workflow", "dropped"): 2,
+        ("agent", "started"): 1,
+        ("agent", "queued"): 1,
+    }
+    provider.shutdown()

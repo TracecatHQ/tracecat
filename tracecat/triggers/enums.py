@@ -62,6 +62,13 @@ class TriggerTargetType(StrEnum):
     AGENT = "agent"
 
 
+class TriggerBindingHealth(StrEnum):
+    """Whether a binding's target can start when an event arrives."""
+
+    OK = "ok"
+    CANNOT_START = "cannot_start"
+
+
 class TriggerErrorCode(StrEnum):
     """Why a trigger operation was refused."""
 

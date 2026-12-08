@@ -169,10 +169,15 @@ from tracecat.tables.schemas import (
     TableSchemaEventsRead,
 )
 from tracecat.tables.service import TablesService
-from tracecat.triggers.enums import TriggerErrorCode, TriggerTargetType
+from tracecat.triggers.enums import (
+    TriggerBindingHealth,
+    TriggerErrorCode,
+    TriggerTargetType,
+)
 from tracecat.triggers.schemas import (
     AwsSnsManagedSourceConfig,
     LockedTriggerCount,
+    ObjectStorageTriggerConfigRead,
     TriggerListResponse,
 )
 from tracecat.validation.schemas import (
@@ -12227,6 +12232,84 @@ async def test_schedule_targets_use_the_binding_tools(
         await _call_trigger_tool(
             "create_trigger_binding", trigger_id=str(trigger_id), target=target
         )
+
+
+@pytest.mark.anyio
+async def test_trigger_tools_return_binding_health_and_bind_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """list_triggers, get_trigger, create_trigger_binding and update_trigger_binding expose binding health."""
+    now = datetime.now(UTC)
+    trigger_id = uuid.uuid4()
+    workflow_id = uuid.uuid4()
+    unhealthy = mcp_server.TriggerBindingRead(
+        id=uuid.uuid4(),
+        trigger_id=trigger_id,
+        target_type=TriggerTargetType.WORKFLOW,
+        target_id=workflow_id,
+        target_name="Draft workflow",
+        instruction=None,
+        status=mcp_server.TriggerStatus.ONLINE,
+        health=TriggerBindingHealth.CANNOT_START,
+        health_reason=(
+            "This workflow has not been published yet. Publish it before"
+            " events can start it."
+        ),
+        created_at=now,
+        updated_at=now,
+    )
+    trigger = mcp_server.TriggerRead(
+        id=trigger_id,
+        kind=mcp_server.TriggerKind.OBJECT_STORAGE,
+        name="Uploads",
+        status=mcp_server.TriggerStatus.ONLINE,
+        config=ObjectStorageTriggerConfigRead(
+            kind=mcp_server.TriggerKind.OBJECT_STORAGE,
+            source_id=uuid.uuid4(),
+            source_name="Bucket",
+            key_prefix="",
+        ),
+        bindings=[unhealthy],
+        created_at=now,
+        updated_at=now,
+    )
+    page = TriggerListResponse(items=[trigger])
+    _patch_triggers(
+        monkeypatch,
+        list_triggers=AsyncMock(return_value=page),
+        get_trigger=AsyncMock(return_value=trigger),
+        create_binding=AsyncMock(return_value=SimpleNamespace(id=unhealthy.id)),
+        update_binding=AsyncMock(return_value=SimpleNamespace(id=unhealthy.id)),
+        read_binding=AsyncMock(return_value=unhealthy),
+    )
+
+    listed = await _call_trigger_tool("list_triggers")
+    assert listed.items[0].bindings[0].health is TriggerBindingHealth.CANNOT_START
+    assert listed.items[0].bindings[0].health_reason == unhealthy.health_reason
+
+    fetched = await _call_trigger_tool("get_trigger", trigger_id=str(trigger_id))
+    assert fetched.bindings[0].health is TriggerBindingHealth.CANNOT_START
+
+    target = mcp_server.TriggerBindingCreate.model_validate(
+        {"target": {"type": "workflow", "workflow_id": str(workflow_id)}}
+    ).target
+    created = await _call_trigger_tool(
+        "create_trigger_binding", trigger_id=str(trigger_id), target=target
+    )
+    assert created.health is TriggerBindingHealth.CANNOT_START
+    assert created.health_reason == unhealthy.health_reason
+
+    updated = await _call_trigger_tool(
+        "update_trigger_binding",
+        trigger_id=str(trigger_id),
+        binding_id=str(unhealthy.id),
+        status="online",
+    )
+    assert updated.health is TriggerBindingHealth.CANNOT_START
+
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    for name in ("list_triggers", "get_trigger", "create_trigger_binding"):
+        assert "cannot_start" in (tools[name].description or "")
 
 
 @pytest.mark.anyio

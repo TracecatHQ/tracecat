@@ -7391,7 +7391,10 @@ async def list_triggers(
     row of `config.table_id` that is inserted or updated (`config.operations`)
     and matches `config.filter`. Forms are not listed here, though
     an online form starts its workflow on each submission: `list_forms` lists
-    them, and they are managed with the form tools only.
+    them, and they are managed with the form tools only. Each binding carries
+    `health` (`ok` or `cannot_start`) and a plain-language `health_reason`
+    when its target cannot start (for example, an unpublished or invalid
+    workflow definition, or a deleted workflow or agent preset).
 
     Args:
         workspace_id: The workspace ID.
@@ -7410,7 +7413,9 @@ async def list_triggers(
             sort; a cursor from another sort is refused.
 
     Returns JSON with `items` (id, kind, name, status, config, bindings with
-    target_type, target_id and target_name) and the cursor fields. An
+    target_type, target_id, target_name, health `ok` or `cannot_start`, and
+    health_reason when the target cannot start — e.g. unpublished or invalid
+    workflow definition, or deleted workflow/preset) and the cursor fields. An
     `object_storage` config holds source_id, source_name and key_prefix. A
     `schedule` config holds schedule_id, workflow_id, cron or every, offset,
     start_at, end_at, timeout and inputs. A `webhook` config holds webhook_id,
@@ -7458,6 +7463,9 @@ async def get_trigger(
     trigger_id: uuid.UUID,
 ) -> TriggerRead:
     """Get a trigger with its config and bindings.
+
+    Each binding carries `health` (`ok` or `cannot_start`) and a
+    plain-language `health_reason` when its target cannot start.
 
     Args:
         workspace_id: The workspace ID.
@@ -7782,7 +7790,9 @@ async def create_trigger_binding(
     online one once; its own workflow's binding cannot be changed or removed.
     Its binding also needs `case:read`, since each case event reaches the
     target. A `table` trigger's binding also needs `table:read`, since each
-    row reaches the target.
+    row reaches the target. Binding an unpublished workflow still succeeds
+    and returns `health: "cannot_start"` with a plain-language
+    `health_reason` warning.
 
     Args:
         workspace_id: The workspace ID.
@@ -7791,7 +7801,9 @@ async def create_trigger_binding(
         status: `"online"` (default) or `"offline"`.
 
     Returns the new binding as JSON (id, trigger_id, target_type, target_id,
-    target_name, instruction, status).
+    target_name, instruction, status, health, health_reason). Binding an
+    unpublished workflow still succeeds and returns `health: "cannot_start"`
+    with a plain-language `health_reason` warning.
     """
     async with _triggers_service(
         workspace_id, "create trigger binding", "trigger:update"
@@ -7831,7 +7843,8 @@ async def update_trigger_binding(
         instruction: New instruction (agent bindings only). Omit to leave
             unchanged.
 
-    Returns the saved binding as JSON.
+    Returns the saved binding as JSON (including `health` and `health_reason`
+    when the target cannot start).
     """
     async with _triggers_service(
         workspace_id, "update trigger binding", "trigger:update"

@@ -54,6 +54,7 @@ from tracecat.triggers.enums import (
     EventSourceKind,
     ProvisioningStatus,
     SubscriptionStatus,
+    TriggerBindingHealth,
     TriggerErrorCode,
     TriggerKind,
     TriggerStatus,
@@ -99,6 +100,7 @@ from tracecat.triggers.schemas import (
     TriggerUpdate,
     WorkflowBindingTarget,
 )
+from tracecat.triggers.start import WorkflowPublishState, workflow_publish_states
 from tracecat.triggers.types import (
     TARGETS_ENTITLEMENT_BY_TRIGGER_KIND,
     TargetsChange,
@@ -598,9 +600,10 @@ class TriggersService(BaseWorkspaceService):
         ``status`` keeps online or offline triggers, and ``search`` those
         whose name contains it, ignoring case. ``counts`` holds the
         workspace's listable triggers per kind, ignoring every filter, so kind
-        tabs stay put while filtering. Besides the page itself, one query
-        reads the page's bindings, one per kind reads settings, one counts
-        kinds, and one counts locked kinds when there are any.
+        tabs stay put while filtering. Besides the page itself, one query reads
+        the page's bindings (plus at most one batched query to validate
+        published workflow definitions), one per kind reads settings, one
+        counts kinds, and one counts locked kinds when there are any.
         """
         readable: list[str] = []
         locked: dict[str, Entitlement] = {}
@@ -1232,27 +1235,67 @@ class TriggersService(BaseWorkspaceService):
 
     async def _read_bindings(self, statement: Select[Any]) -> list[TriggerBindingRead]:
         result = await self.session.execute(
-            # A soft-deleted preset still names its binding until part 4 skips it.
+            # A soft-deleted preset still names its binding so the UI and MCP
+            # can show which target cannot start.
             with_deleted(
                 statement.order_by(
                     TriggerBinding.created_at, TriggerBinding.surrogate_id
                 )
             )
         )
-        return [
-            TriggerBindingRead(
-                id=binding.id,
-                trigger_id=binding.trigger_id,
-                target_type=TriggerTargetType(binding.target_type),
-                target_id=target_id,
-                target_name=target_name,
-                instruction=binding.instruction,
-                status=TriggerStatus(binding.status),
-                created_at=binding.created_at,
-                updated_at=binding.updated_at,
+        rows = list(result.tuples().all())
+        published_ids = {
+            target_id
+            for binding, target_id, _, workflow_row_id, workflow_version, _, _ in rows
+            if binding.target_type == TriggerTargetType.WORKFLOW.value
+            and workflow_row_id is not None
+            and workflow_version is not None
+        }
+        publish_states = await workflow_publish_states(
+            self.session, self.workspace_id, published_ids
+        )
+        items: list[TriggerBindingRead] = []
+        for (
+            binding,
+            target_id,
+            target_name,
+            workflow_row_id,
+            workflow_version,
+            preset_row_id,
+            preset_deleted_at,
+        ) in rows:
+            target_type = TriggerTargetType(binding.target_type)
+            health, health_reason = _binding_health(
+                target_type,
+                workflow_exists=workflow_row_id is not None,
+                workflow_version=workflow_version,
+                publish_state=publish_states.get(target_id),
+                preset_exists=preset_row_id is not None,
+                preset_deleted_at=preset_deleted_at,
             )
-            for binding, target_id, target_name in result.tuples()
-        ]
+            fallback_name = (
+                "Deleted workflow"
+                if target_type is TriggerTargetType.WORKFLOW
+                else "Deleted agent preset"
+            )
+            items.append(
+                TriggerBindingRead(
+                    id=binding.id,
+                    trigger_id=binding.trigger_id,
+                    target_type=target_type,
+                    target_id=target_id,
+                    target_name=(
+                        target_name if target_name is not None else fallback_name
+                    ),
+                    instruction=binding.instruction,
+                    status=TriggerStatus(binding.status),
+                    health=health,
+                    health_reason=health_reason,
+                    created_at=binding.created_at,
+                    updated_at=binding.updated_at,
+                )
+            )
+        return items
 
     async def _get_trigger_row(self, trigger_id: uuid.UUID) -> Trigger:
         """Get a trigger row of a kind this version knows."""
@@ -1378,13 +1421,54 @@ def _has_binding(target: ColumnElement[bool]) -> ColumnElement[bool]:
     )
 
 
+def _binding_health(
+    target_type: TriggerTargetType,
+    *,
+    workflow_exists: bool,
+    workflow_version: int | None,
+    publish_state: WorkflowPublishState | None,
+    preset_exists: bool,
+    preset_deleted_at: datetime | None,
+) -> tuple[TriggerBindingHealth, str | None]:
+    """Compute whether a binding's target can start and a plain-language reason."""
+    if target_type is TriggerTargetType.WORKFLOW:
+        if not workflow_exists:
+            return (TriggerBindingHealth.CANNOT_START, "The workflow was deleted.")
+        if workflow_version is None:
+            return (
+                TriggerBindingHealth.CANNOT_START,
+                "This workflow has not been published yet. Publish it before"
+                " events can start it.",
+            )
+        if publish_state is None:
+            return (
+                TriggerBindingHealth.CANNOT_START,
+                "This workflow has no published definition. Publish it before"
+                " events can start it.",
+            )
+        if publish_state is WorkflowPublishState.INVALID:
+            return (
+                TriggerBindingHealth.CANNOT_START,
+                "This workflow's published definition is invalid. Fix and"
+                " republish it.",
+            )
+        return (TriggerBindingHealth.OK, None)
+    if not preset_exists or preset_deleted_at is not None:
+        return (TriggerBindingHealth.CANNOT_START, "The agent preset was deleted.")
+    return (TriggerBindingHealth.OK, None)
+
+
 def select_bindings() -> Select[Any]:
-    """Select bindings with their target's ID and display name."""
+    """Select bindings with their target's ID, display name, and live state."""
     return (
         select(
             TriggerBinding,
             func.coalesce(TriggerBinding.workflow_id, TriggerBinding.agent_preset_id),
             func.coalesce(Workflow.title, AgentPreset.name),
+            Workflow.id,
+            Workflow.version,
+            AgentPreset.id,
+            AgentPreset.deleted_at,
         )
         .outerjoin(
             Workflow,

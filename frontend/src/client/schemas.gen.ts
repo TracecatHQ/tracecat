@@ -51923,6 +51923,13 @@ export const $TriggerBindingCreate = {
   title: "TriggerBindingCreate",
 } as const
 
+export const $TriggerBindingHealth = {
+  type: "string",
+  enum: ["ok", "cannot_start"],
+  title: "TriggerBindingHealth",
+  description: "Whether a binding's target can start when an event arrives.",
+} as const
+
 export const $TriggerBindingRead = {
   properties: {
     id: {
@@ -51962,6 +51969,25 @@ export const $TriggerBindingRead = {
     },
     status: {
       $ref: "#/components/schemas/TriggerStatus",
+    },
+    health: {
+      $ref: "#/components/schemas/TriggerBindingHealth",
+      description:
+        "Whether the target can start when an event arrives (`ok` or `cannot_start`).",
+      default: "ok",
+    },
+    health_reason: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Health Reason",
+      description:
+        "Plain-language explanation when `health` is `cannot_start`; null when `ok`.",
     },
     created_at: {
       type: "string",

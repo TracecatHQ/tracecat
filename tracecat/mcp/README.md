@@ -187,7 +187,13 @@ the default, newest first; `name`, any case; `kind`; `status`) in direction
 `sort` (`asc`/`desc`; default `desc` for `created_at` and `asc` otherwise;
 ties stay newest first, and a cursor only continues its
 own sort), and returns `counts`: the workspace's listable triggers per kind,
-ignoring every filter.
+ignoring every filter. Each binding returned by `list_triggers`, `get_trigger`,
+`create_trigger`, `update_trigger`, `create_trigger_binding`, and
+`update_trigger_binding` carries `health` (`ok` or `cannot_start`) and a
+plain-language `health_reason` when the target cannot start (an unpublished or
+invalid workflow definition, or a deleted workflow or agent preset). Binding an
+unpublished workflow still succeeds and returns `health: "cannot_start"` with
+the warning in `health_reason`.
 Scopes: list and get tools need `trigger:read`; `create_event_source` and
 `create_trigger` need `trigger:create`; the update tools and
 `create_trigger_binding` need `trigger:update`. Anything that can make a target run also needs
