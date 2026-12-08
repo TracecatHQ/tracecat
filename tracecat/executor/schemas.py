@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import UUID4, BaseModel, Field
+from pydantic import UUID4, BaseModel, Field, PrivateAttr
 
 from tracecat.config import TRACECAT__APP_ENV
 from tracecat.executor.secret_preprocessors import SecretEnvProjection
 from tracecat.secrets.common import CapturedFailure, MaskedSecretError
+
+if TYPE_CHECKING:
+    from tracecat.registry.actions.schemas import TemplateActionDefinition
 
 
 def _failure_site(e: Exception) -> CapturedFailure:
@@ -45,6 +49,19 @@ class ExecutorSyncInput(BaseModel):
     repository_id: UUID4
 
 
+@dataclass(frozen=True, slots=True)
+class _CompiledTemplateAction:
+    """Cached validated template definition and compiled args model.
+
+    Bound by identity to the `template_definition` dict it was derived from so
+    replacing or copying `template_definition` cannot return stale artifacts.
+    """
+
+    source: dict[str, Any]
+    definition: TemplateActionDefinition
+    args_model: type[BaseModel] | None = None
+
+
 class ActionImplementation(BaseModel):
     """Action implementation metadata for sandbox execution.
 
@@ -73,6 +90,53 @@ class ActionImplementation(BaseModel):
 
     origin: str | None = None
     """Origin URL for the action's registry (e.g., 'tracecat_registry' or 'git+ssh://...')."""
+
+    _compiled_template: _CompiledTemplateAction | None = PrivateAttr(default=None)
+
+    def __eq__(self, other: object) -> bool:
+        if type(self) is not type(other):
+            return NotImplemented
+        return (
+            self.__dict__ == other.__dict__
+            and self.__pydantic_extra__ == other.__pydantic_extra__
+        )
+
+    def get_cached_template_definition(self) -> TemplateActionDefinition | None:
+        """Return the cached TemplateActionDefinition if still bound to template_definition."""
+        cached = self._compiled_template
+        if cached is not None and cached.source is self.template_definition:
+            return cached.definition
+        return None
+
+    def get_cached_template_args_model(self) -> type[BaseModel] | None:
+        """Return the cached Pydantic args model if still bound to template_definition."""
+        cached = self._compiled_template
+        if cached is not None and cached.source is self.template_definition:
+            return cached.args_model
+        return None
+
+    def cache_template_action(
+        self,
+        definition: TemplateActionDefinition,
+        *,
+        args_model: type[BaseModel] | None = None,
+    ) -> None:
+        """Cache a validated template definition and optional compiled args model."""
+        if self.template_definition is None:
+            return
+        existing = self._compiled_template
+        if (
+            args_model is None
+            and existing is not None
+            and existing.source is self.template_definition
+            and existing.args_model is not None
+        ):
+            return
+        self._compiled_template = _CompiledTemplateAction(
+            source=self.template_definition,
+            definition=definition,
+            args_model=args_model,
+        )
 
 
 class ResolvedContext(BaseModel):
