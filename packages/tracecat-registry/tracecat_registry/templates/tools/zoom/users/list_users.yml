@@ -35,11 +35,15 @@ definition:
       type: str | None
       description: Filter the response by a specific license.
       default: null
+    base_url:
+      type: str | None
+      description: Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+      default: null
   steps:
   - ref: request
     action: core.http_request
     args:
-      url: https://api.zoom.us/v2/users
+      url: ${{ inputs.base_url || VARS.zoom.base_url || "https://api.zoom.us/v2" }}/users
       method: GET
       headers:
         Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}

@@ -20,7 +20,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="meetingId" type="string" required>
+<ParamField path="meetingId" type="integer | string" required>
 
 The meeting's ID or UUID. A UUID that begins with `/` or contains `//` must be URL-encoded once before it is passed here.
 
@@ -29,6 +29,14 @@ The meeting's ID or UUID. A UUID that begins with `/` or contains `//` must be U
 <ParamField path="action" type="string | null">
 
 `trash` moves recordings to the trash; `delete` deletes them permanently. Zoom defaults to `trash`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
 
 Default: `null`.
 
@@ -59,6 +67,14 @@ Start date in `yyyy-mm-dd` or `yyyy-MM-dd HH:mm` format. The range can span at m
 <ParamField path="to" type="string" required>
 
 End date in `yyyy-mm-dd` or `yyyy-MM-dd HH:mm` format.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
 
 </ParamField>
 
@@ -101,6 +117,14 @@ Required secrets:
 - `zoom_oauth`: OAuth token `ZOOM_SERVICE_TOKEN`.
 
 ### Input fields
+
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
+
+</ParamField>
 
 <ParamField path="from" type="string | null">
 
@@ -156,6 +180,14 @@ The user's ID or email address.
 
 </ParamField>
 
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
+
+</ParamField>
+
 <ParamField path="encrypted_email" type="boolean | null">
 
 Whether the email address passed for `userId` is encrypted.
@@ -196,9 +228,17 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="meetingId" type="string" required>
+<ParamField path="meetingId" type="integer | string" required>
 
 The meeting's ID or UUID. A UUID that begins with `/` or contains `//` must be URL-encoded once before it is passed here.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
 
 </ParamField>
 
@@ -259,6 +299,14 @@ Start date in `yyyy-MM-dd HH:mm:ss` or `yyyy-MM-dd` format. The range can span a
 <ParamField path="to" type="string" required>
 
 End date in `yyyy-MM-dd HH:mm:ss` or `yyyy-MM-dd` format.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
 
 </ParamField>
 
@@ -340,6 +388,14 @@ The role ID.
 
 </ParamField>
 
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
+
+</ParamField>
+
 <ParamField path="next_page_token" type="string | null">
 
 The next page token from a previous response, used to paginate through large result sets. Expires after 15 minutes.
@@ -372,6 +428,14 @@ Required secrets:
 
 ### Input fields
 
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
+
+</ParamField>
+
 <ParamField path="type" type="string | null">
 
 Role type: `common` or `iq`. Zoom defaults to `common`.
@@ -399,6 +463,14 @@ Required secrets:
 <ParamField path="userId" type="string" required>
 
 The user's ID or email address.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
 
 </ParamField>
 
@@ -498,6 +570,14 @@ Required secrets:
 
 ### Input fields
 
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
+
+</ParamField>
+
 <ParamField path="include_fields" type="string | null">
 
 Additional attribute to return: `custom_attributes` or `host_key`.
@@ -568,6 +648,14 @@ The user's ID or email address.
 
 </ParamField>
 
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
+
+</ParamField>
+
 ## Unassign role
 
 Action ID: `tools.zoom.unassign_role`
@@ -593,6 +681,14 @@ The member's user ID.
 <ParamField path="roleId" type="string" required>
 
 The role ID.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
 
 </ParamField>
 
@@ -624,6 +720,14 @@ The meeting's ID.
 
 </ParamField>
 
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
+
+</ParamField>
+
 ## Update user status
 
 Action ID: `tools.zoom.update_user_status`
@@ -652,6 +756,30 @@ The user's ID or email address.
 
 </ParamField>
 
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="transfer_email" type="string | null">
+
+The email address of the target user who will receive the Zoom Events hub assets transferred from the deactivated user. This field is required when `transfer_events` is set to `true`.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="transfer_events" type="boolean | null">
+
+Indicates whether to transfer Zoom Events hub assets. This option is supported only for user deactivation operations. When `transfer_events` is set to `true`, the `transfer_email` field is required. Deactivation fails for a user with upcoming Zoom Events unless their assets are transferred.
+
+Default: `null`.
+
+</ParamField>
+
 ## Use in-meeting controls
 
 Action ID: `tools.zoom.use_in_meeting_controls`
@@ -668,7 +796,7 @@ Required secrets:
 
 ### Input fields
 
-<ParamField path="meetingId" type="string" required>
+<ParamField path="meetingId" type="integer | string" required>
 
 The live meeting's ID.
 
@@ -677,6 +805,14 @@ The live meeting's ID.
 <ParamField path="method" type="string" required>
 
 The in-meeting control, for example `participant.remove`, `recording.stop`, or `waiting_room.update`. `participant.remove` must be enabled by Zoom Developer Support.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+
+Default: `null`.
 
 </ParamField>
 

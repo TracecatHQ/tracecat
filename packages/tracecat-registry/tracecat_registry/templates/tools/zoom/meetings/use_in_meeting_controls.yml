@@ -22,11 +22,15 @@ definition:
       type: dict[str, Any]
       description: 'The in-meeting parameters for the chosen `method`, for example `{"participant_uuid": "..."}` for `participant.remove`. The fields depend on `method`, so they are passed through as an object.'
       default: {}
+    base_url:
+      type: str | None
+      description: Zoom REST API base URL. Defaults to the `zoom.base_url` workspace variable, then https://api.zoom.us/v2. Use https://api.zoomgov.com/v2 for Zoom for Government.
+      default: null
   steps:
   - ref: request
     action: core.http_request
     args:
-      url: https://api.zoom.us/v2/live_meetings/${{ FN.url_encode(inputs.meetingId) }}/events
+      url: ${{ inputs.base_url || VARS.zoom.base_url || "https://api.zoom.us/v2" }}/live_meetings/${{ FN.url_encode(inputs.meetingId) }}/events
       method: PATCH
       headers:
         Authorization: Bearer ${{ SECRETS.zoom_oauth.ZOOM_SERVICE_TOKEN }}
