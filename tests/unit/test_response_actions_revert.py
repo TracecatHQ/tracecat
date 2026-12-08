@@ -178,6 +178,35 @@ def test_workflow_call_args_read_only_the_trigger_and_the_run_result(
         )
 
 
+@pytest.mark.parametrize(
+    "expr",
+    [
+        '${{ RUN["result"].id }}',
+        "${{ RUN['result']['id'] }}",
+        '${{ RUN.result["id"] }}',
+        "${{ RUN.result }}",
+    ],
+)
+def test_the_run_result_is_read_in_either_notation(expr: str) -> None:
+    validate_call_args({"a": expr}, call=ResponseActionCallKind.CHECK, is_action=False)
+    assert build_call_inputs(
+        {"a": expr},
+        call=ResponseActionCallKind.REVERT,
+        inputs={},
+        result={"id": 1},
+    )["a"] in (1, {"id": 1})
+
+
+@pytest.mark.parametrize(
+    "expr", ['${{ RUN["inputs"].id }}', "${{ RUN.results.id }}", "${{ RUN.resulted }}"]
+)
+def test_only_the_run_result_is_read_in_either_notation(expr: str) -> None:
+    with pytest.raises(TracecatValidationError, match="from TRIGGER"):
+        validate_call_args(
+            {"a": expr}, call=ResponseActionCallKind.CHECK, is_action=True
+        )
+
+
 @pytest.mark.parametrize("call", CALLS)
 def test_action_args_also_read_secrets(call: ResponseActionCallKind) -> None:
     secret = {"token": "${{ SECRETS.aws.KEY }}", "region": "${{ VARS.aws.region }}"}

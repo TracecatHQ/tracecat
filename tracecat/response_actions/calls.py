@@ -78,13 +78,14 @@ _RUN_TOKEN = re.compile(
     r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|(?<![\w.])RUN(?=\s*[.\[])"""
     r"""|(?<![\w.])TRIGGER(?!\w)"""
 )
-_RUN_RESULT_PATH = "." + RUN_RESULT_KEY
+# RUN.result, RUN["result"] or RUN['result'], alone or followed by a path
+_RUN_RESULT_PATH = re.compile(
+    rf"""(?:\.{RUN_RESULT_KEY}|\[\s*(['"]){RUN_RESULT_KEY}\1\s*\])(?=$|[.\[])"""
+)
 
 
 def _is_result_path(path: str) -> bool:
-    return path == _RUN_RESULT_PATH or path.startswith(
-        (_RUN_RESULT_PATH + ".", _RUN_RESULT_PATH + "[")
-    )
+    return _RUN_RESULT_PATH.match(path) is not None
 
 
 def _check_contexts(
