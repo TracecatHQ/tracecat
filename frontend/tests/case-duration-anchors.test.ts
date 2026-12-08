@@ -2,22 +2,24 @@ import type { CaseDurationAnchor_Output } from "@/client"
 import {
   anchorFormSchema,
   anchorToFormValues,
-  buildChangeFieldGroups,
-  type CaseDurationLookups,
   createEmptyAnchorFormValues,
   decodeChangeValue,
   encodeChangeValue,
-  fieldHasCreationValues,
-  formatChangeField,
   formValuesToAnchor,
   getAttachmentChange,
-  getChangeFieldLabel,
   getChangeValuePicker,
+  summarizeChangeAnchor,
+} from "@/components/cases/case-duration-anchors"
+import {
+  buildChangeFieldGroups,
+  type CaseDurationLookups,
+  fieldHasCreationValues,
+  formatChangeField,
+  getChangeFieldLabel,
   isMembershipField,
   type KnownChangeField,
   parseChangeField,
-  summarizeChangeAnchor,
-} from "@/components/cases/case-duration-anchors"
+} from "@/components/cases/case-duration-fields"
 
 const TAG_ID = "11111111-1111-4111-8111-111111111111"
 const DROPDOWN_ID = "22222222-2222-4222-8222-222222222222"

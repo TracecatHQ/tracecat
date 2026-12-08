@@ -13,10 +13,10 @@ import type {
   CaseDurationEventAnchor,
 } from "@/client"
 import {
-  type CaseDurationLookups,
   isChangeAnchor,
   summarizeChangeAnchor,
 } from "@/components/cases/case-duration-anchors"
+import type { CaseDurationLookups } from "@/components/cases/case-duration-fields"
 import {
   CASE_EVENT_FILTER_OPTIONS,
   getCaseEventOption,

@@ -7,23 +7,25 @@ import type { ChangeValue } from "@/client"
 import {
   ACTOR_TYPE_OPTIONS,
   ACTOR_VIA_OPTIONS,
-  buildChangeFieldGroups,
   type CaseDurationAnchorKind,
   type CaseDurationFormValues,
-  type CaseDurationLookups,
   type ChangeValueOption,
   decodeChangeValue,
   encodeChangeValue,
-  fieldHasCreationValues,
   formatChangeValue,
   getAttachmentChange,
-  getChangeFieldLabel,
   getChangeValuePicker,
   isOccurrenceEventType,
   MEMBERSHIP_OPTIONS,
   OCCURRENCE_EVENT_TYPES,
   UNKNOWN_ACTOR_TYPE_OPTION,
 } from "@/components/cases/case-duration-anchors"
+import {
+  buildChangeFieldGroups,
+  type CaseDurationLookups,
+  fieldHasCreationValues,
+  getChangeFieldLabel,
+} from "@/components/cases/case-duration-fields"
 import {
   CASE_DURATION_SELECTION_OPTIONS,
   getCaseEventOption,

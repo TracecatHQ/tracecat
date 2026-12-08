@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo } from "react"
-import type { CaseDurationLookups } from "@/components/cases/case-duration-anchors"
+import type { CaseDurationLookups } from "@/components/cases/case-duration-fields"
 import { useWorkspaceMembers } from "@/hooks/use-workspace"
 import { createCaseFieldDisplayNameMap } from "@/lib/case-field-display"
 import {
