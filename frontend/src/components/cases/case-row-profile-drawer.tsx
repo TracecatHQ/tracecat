@@ -380,18 +380,17 @@ function CaseRowProfileDrawerContent({
             </ProfileField>
           </div>
         </ProfileSection>
-        <section className="border-t pb-2 pt-4">
-          <h3 className="px-5 pb-1 text-xs font-medium text-muted-foreground">
-            Related cases
-          </h3>
-          <CaseRelatedCasesList
-            key={`${target.tableId}:${row.row_id}`}
-            tableId={target.tableId}
-            rowId={row.row_id}
-            caseId={caseId}
-            workspaceId={workspaceId}
-          />
-        </section>
+        <ProfileSection title="Related cases">
+          <div className="rounded-lg border border-border/60 p-1">
+            <CaseRelatedCasesList
+              key={`${target.tableId}:${row.row_id}`}
+              tableId={target.tableId}
+              rowId={row.row_id}
+              caseId={caseId}
+              workspaceId={workspaceId}
+            />
+          </div>
+        </ProfileSection>
       </>
     )
   }
@@ -404,7 +403,6 @@ function CaseRowProfileDrawerContent({
       }}
       title={name}
       description={`Linked row in ${tableName}`}
-      size="wide"
       hideHeader
     >
       <div

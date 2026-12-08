@@ -30,20 +30,6 @@ jest.mock("@/lib/hooks", () => ({
   }),
 }))
 
-jest.mock("@/components/cases/case-item", () => ({
-  CaseItem: ({
-    caseData,
-    onClick,
-  }: {
-    caseData: CaseReadMinimal
-    onClick: () => void
-  }) => (
-    <button type="button" onClick={onClick}>
-      {caseData.summary}
-    </button>
-  ),
-}))
-
 const relatedCase = {
   id: "case-2",
   short_id: "CASE-0002",
@@ -88,12 +74,15 @@ describe("CaseRelatedCasesList", () => {
     jest.restoreAllMocks()
   })
 
-  it("lists the other cases that link the row", () => {
+  it("lists the other cases as rows with ID, title, status and priority", () => {
     renderList()
 
-    expect(
-      screen.getByRole("button", { name: relatedCase.summary })
-    ).toBeVisible()
+    const row = screen.getByRole("button", {
+      name: /CASE-0002\s*Unexpected administrator login/,
+    })
+    expect(row).toBeVisible()
+    expect(row).toHaveTextContent("In Progress")
+    expect(row).toHaveTextContent("High")
     expect(jest.mocked(useLinkedCases)).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       tableId: "table-1",
@@ -132,7 +121,9 @@ describe("CaseRelatedCasesList", () => {
     )
     expect(screen.queryByRole("link", { name: /Open case/ })).toBeNull()
     // A focused row would reopen its card when the tab comes back.
-    expect(screen.getByText("Unexpected administrator login")).not.toHaveFocus()
+    expect(
+      screen.getByText("Unexpected administrator login").closest("button")
+    ).not.toHaveFocus()
   })
 
   it("keeps a pinned card when another case is Ctrl-clicked", async () => {

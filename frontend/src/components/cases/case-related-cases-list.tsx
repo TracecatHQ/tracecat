@@ -15,7 +15,6 @@ import {
   SEVERITIES,
   STATUSES,
 } from "@/components/cases/case-categories"
-import { CaseItem } from "@/components/cases/case-item"
 import { Spinner } from "@/components/loading/spinner"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,20 +23,14 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useEntitlements } from "@/hooks/use-entitlements"
 import { useLinkedCases } from "@/hooks/use-linked-cases"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
 import { getDisplayName } from "@/lib/auth"
 import {
   formatCaseFieldDisplayLabel,
   isCustomFieldValueEmpty,
 } from "@/lib/case-field-display"
 import { caseHref } from "@/lib/cases/urls"
-import {
-  useCaseDropdownDefinitions,
-  useCaseTagCatalog,
-  useGetCase,
-} from "@/lib/hooks"
+import { useGetCase } from "@/lib/hooks"
 
 /** Props for {@link CaseRelatedCasesList}. */
 export interface CaseRelatedCasesListProps {
@@ -55,7 +48,8 @@ function openCaseInNewTab(workspaceId: string, caseId: string): void {
 }
 
 /**
- * Every other case that links a row. Rows look like the cases list; hovering
+ * Every other case that links a row. Rows match the Sub-cases panel's: ID,
+ * title, status and priority. Hovering
  * one shows all of its properties and custom fields, and clicking pins that
  * card open.
  */
@@ -78,14 +72,6 @@ export function CaseRelatedCasesList({
     rowId,
     excludeCaseId: caseId,
   })
-  const { hasEntitlement } = useEntitlements()
-  const caseAddonsEnabled = hasEntitlement("case_addons")
-  const { members } = useWorkspaceMembers(workspaceId)
-  const { caseTags } = useCaseTagCatalog(workspaceId)
-  const { dropdownDefinitions } = useCaseDropdownDefinitions(
-    workspaceId,
-    caseAddonsEnabled
-  )
   // One card shows at a time: the hovered case's, else the pinned one's.
   const [hoveredCaseId, setHoveredCaseId] = useState<string | null>(null)
   const [pinnedCaseId, setPinnedCaseId] = useState<string | null>(null)
@@ -105,27 +91,27 @@ export function CaseRelatedCasesList({
   let body: ReactNode
   if (linkedCasesIsLoading) {
     body = (
-      <div className="space-y-2 p-4">
-        {[...Array(4)].map((_, index) => (
-          <Skeleton key={index} className="h-8 rounded-md" />
+      <div className="space-y-1">
+        {[...Array(3)].map((_, index) => (
+          <Skeleton key={index} className="h-7 rounded-md" />
         ))}
       </div>
     )
   } else if (linkedCasesError) {
     body = (
-      <p className="p-4 text-sm text-muted-foreground">
+      <p className="px-2 py-1.5 text-sm text-muted-foreground">
         Failed to load related cases.
       </p>
     )
   } else if (linkedCases.length === 0) {
     body = (
-      <p className="p-4 text-sm text-muted-foreground">
+      <p className="px-2 py-1.5 text-sm text-muted-foreground">
         No other cases link this row.
       </p>
     )
   } else {
     body = (
-      <div className="divide-y">
+      <div>
         {linkedCases.map((caseData) => (
           <RelatedCaseRow
             key={caseData.id}
@@ -150,15 +136,10 @@ export function CaseRelatedCasesList({
                 current === caseData.id ? null : current
               )
             }
-            tags={caseTags}
-            members={members}
-            dropdownDefinitions={
-              caseAddonsEnabled ? dropdownDefinitions : undefined
-            }
           />
         ))}
         {hasNextPage && (
-          <div className="flex justify-center p-3">
+          <div className="flex justify-center pt-1">
             <Button
               variant="ghost"
               size="sm"
@@ -185,9 +166,6 @@ function RelatedCaseRow({
   onHoverChange,
   onTogglePin,
   onUnpin,
-  tags,
-  members,
-  dropdownDefinitions,
 }: {
   caseData: CaseReadMinimal
   workspaceId: string
@@ -195,11 +173,10 @@ function RelatedCaseRow({
   onHoverChange: (hovered: boolean) => void
   onTogglePin: () => void
   onUnpin: () => void
-} & Pick<
-  React.ComponentProps<typeof CaseItem>,
-  "tags" | "members" | "dropdownDefinitions"
->) {
-  const triggerRef = useRef<HTMLDivElement>(null)
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const status = STATUSES[caseData.status]
+  const priority = PRIORITIES[caseData.priority]
 
   // Cmd/Ctrl-click and middle-click open the case instead of pinning its card.
   // The row gives up focus first: the browser restores it when the tab comes
@@ -237,23 +214,23 @@ function RelatedCaseRow({
       closeDelay={100}
     >
       <HoverCardTrigger asChild>
-        {/* Cancels CaseItem's negative left margin, which the cases list pads for. */}
-        <div
+        <button
           ref={triggerRef}
-          className="pl-[18px]"
+          type="button"
+          className="flex h-9 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={onTogglePin}
           onClickCapture={handleClickCapture}
           onAuxClick={handleAuxClick}
         >
-          <CaseItem
-            caseData={caseData}
-            isSelected={false}
-            selectable={false}
-            onClick={onTogglePin}
-            tags={tags}
-            members={members}
-            dropdownDefinitions={dropdownDefinitions}
-          />
-        </div>
+          <span className="shrink-0 text-xs font-medium text-muted-foreground">
+            {caseData.short_id}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-sm">
+            {caseData.summary}
+          </span>
+          {status && <CaseBadge {...status} className={BADGE_CLASS} />}
+          {priority && <CaseBadge {...priority} className={BADGE_CLASS} />}
+        </button>
       </HoverCardTrigger>
       <HoverCardContent
         side="right"
