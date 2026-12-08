@@ -35,7 +35,6 @@ from tracecat.agent.error_policy import (
 from tracecat.agent.mcp.discovery_cache import (
     UserMCPDiscoveryCacheKey,
     build_user_mcp_discovery_cache_key,
-    user_mcp_discovery_cache_context,
 )
 from tracecat.agent.mcp.internal_tools import (
     BUILDER_BUNDLED_ACTIONS,
@@ -92,7 +91,6 @@ from tracecat_ee.agent.http_mcp_compile import (
     HTTPMCPCompileCoordinator,
     build_http_mcp_compile_coordinator,
     integration_updated_at,
-    load_http_mcp_integrations,
 )
 
 if TYPE_CHECKING:
@@ -606,8 +604,12 @@ class AgentActivities:
                 UserMCPClient,
                 discover_user_mcp_tools,
             )
+            from tracecat.agent.preset.service import AgentPresetService
             from tracecat.integrations.mcp_tunnel import resolve_mcp_tunnel_proxy
-            from tracecat.integrations.mcp_validation import MCPConfigurationError
+            from tracecat.integrations.mcp_validation import (
+                MCPConfigurationError,
+                MCPSecretResolutionError,
+            )
 
             http_servers = [cfg for cfg in args.mcp_servers if is_http_mcp_server(cfg)]
             if not http_servers:
@@ -691,16 +693,41 @@ class AgentActivities:
                             integration_id
                         )
                 else:
-                    loaded = await load_http_mcp_integrations(
-                        [i for _, i in configs_with_integration_id],
-                        role=role,
-                    )
-                    integrations = loaded.integrations
-                    tool_policies_by_integration_id = (
-                        loaded.tool_policies_by_integration_id
-                    )
-                    http_ref_by_integration_id = loaded.http_ref_by_integration_id
-                    secrets_by_integration_id = loaded.secrets_by_integration_id
+                    async with AgentPresetService.with_session(role=role) as svc:
+                        integrations = await svc.load_mcp_integrations(
+                            {i for _, i in configs_with_integration_id}
+                        )
+                        tool_policies_by_integration_id = svc.mcp_tool_policies(
+                            integrations.values()
+                        )
+                        try:
+                            refs = svc.mcp_integration_refs(
+                                [str(i) for _, i in configs_with_integration_id],
+                                integrations,
+                            )
+                        except TracecatValidationError:
+                            refs = None
+                        http_ref_by_integration_id = {
+                            ref_id: ref
+                            for ref in refs or []
+                            if is_http_mcp_server(ref) and (ref_id := ref.get("id"))
+                        }
+                        secrets_by_integration_id = {}
+                        for _, integration_id in configs_with_integration_id:
+                            if (
+                                str(integration_id) not in http_ref_by_integration_id
+                                or integration_id in secrets_by_integration_id
+                            ):
+                                continue
+                            try:
+                                secrets = (
+                                    await svc.resolve_loaded_mcp_integration_secrets(
+                                        integrations[integration_id]
+                                    )
+                                )
+                            except (ValueError, MCPSecretResolutionError):
+                                secrets = None
+                            secrets_by_integration_id[integration_id] = secrets
 
                 for hydrated, integration_id in configs_with_integration_id:
                     ref = http_ref_by_integration_id.get(str(integration_id))
@@ -789,18 +816,11 @@ class AgentActivities:
                 reachable_servers.append(hydrated)
 
             try:
-                if http_mcp_coordinator is not None:
-                    user_mcp_tools = await http_mcp_coordinator.discover_servers(
-                        reachable_servers,
-                        cache_keys=cache_keys,
-                        fail_on_error=args.fail_on_mcp_discovery_error,
-                    )
-                else:
-                    with user_mcp_discovery_cache_context(cache_keys):
-                        user_mcp_tools = await discover_user_mcp_tools(
-                            reachable_servers,
-                            fail_on_error=args.fail_on_mcp_discovery_error,
-                        )
+                user_mcp_tools = await discover_user_mcp_tools(
+                    reachable_servers,
+                    fail_on_error=args.fail_on_mcp_discovery_error,
+                    cache_keys=cache_keys or None,
+                )
                 # Add user MCP tools to definitions, honoring stored policy:
                 # disabled or missing tools are dropped, approval-gated tools
                 # are recorded in the effective approval map.

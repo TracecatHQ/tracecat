@@ -31,7 +31,6 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat import config
 from tracecat.agent.common.types import MCPHttpServerConfig
-from tracecat.agent.mcp.discovery_cache import invalidate_user_mcp_discovery_cache
 from tracecat.agent.mcp.stdio_probe_types import (
     MCP_STDIO_PROBE_TIMEOUT_CAP,
     StdioMCPProbeResult,
@@ -4270,14 +4269,6 @@ class IntegrationService(BaseWorkspaceService):
         self.session.add(mcp_integration)
         await self.session.commit()
         await self.session.refresh(mcp_integration)
-        # In-process invalidation only clears this process (for example in-proc
-        # tests); in production the API cannot reach remote agent-worker caches,
-        # so cross-process freshness rests on updated_at, headers_digest, and
-        # the 90 s TTL.
-        invalidate_user_mcp_discovery_cache(
-            workspace_id=self.workspace_id,
-            integration_id=mcp_integration.id,
-        )
         self.logger.info(
             "MCP integration tools persisted",
             mcp_integration_id=str(mcp_integration.id),
@@ -5097,13 +5088,6 @@ class IntegrationService(BaseWorkspaceService):
         self.session.add(mcp_integration)
         await self._commit_integration()
         await self.session.refresh(mcp_integration)
-        # In-process invalidation only clears this process; in production the
-        # API cannot reach remote agent-worker caches, so cross-process
-        # freshness rests on updated_at, headers_digest, and the 90 s TTL.
-        invalidate_user_mcp_discovery_cache(
-            workspace_id=self.workspace_id,
-            integration_id=mcp_integration.id,
-        )
 
         if stdio_connection_changed and verify_connection:
             verification = await self.verify_mcp_integration(
@@ -5372,15 +5356,6 @@ class IntegrationService(BaseWorkspaceService):
         except Exception:
             await self.session.rollback()
             raise
-
-        # In-process invalidation only clears this process; in production the
-        # API cannot reach remote agent-worker caches, and deleted rows fail the
-        # workspace DB read before any cache lookup (with updated_at,
-        # headers_digest, and the 90 s TTL bounding freshness).
-        invalidate_user_mcp_discovery_cache(
-            workspace_id=self.workspace_id,
-            integration_id=mcp_integration_id,
-        )
 
         self.logger.info(
             "Deleted MCP integration",

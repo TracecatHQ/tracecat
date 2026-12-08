@@ -5,9 +5,9 @@ tunnel proxies, or stored tool policies). Callers must apply workspace DB
 policy (enabled/status/requires_approval) and explicit tool subsets fresh on
 every hit.
 
-Kept free of ``fastmcp`` imports so API services such as ``IntegrationService``
-can invalidate entries at module scope without triggering beartype import hooks
-inside Temporal workflow sandboxes.
+Cross-process freshness rests on Postgres ``updated_at`` (advanced on verify
+and update), the HMAC ``headers_digest``, and the 90 s TTL; deleted
+integrations fail the workspace DB read before any cache lookup.
 """
 
 from __future__ import annotations
@@ -20,20 +20,14 @@ import os
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-
-import orjson
 
 from tracecat.agent.common.types import MCPHttpServerConfig, MCPToolDefinition
 
 USER_MCP_DISCOVERY_CACHE_TTL_SECONDS = 90.0
 USER_MCP_DISCOVERY_CACHE_MAX_SIZE = 512
-USER_MCP_DISCOVERY_CACHE_MAX_BYTES = 32 * 1024 * 1024
-USER_MCP_DISCOVERY_CACHE_MAX_ENTRY_BYTES = 2 * 1024 * 1024
 
 # Process-local HMAC key so cache keys bind to resolved credentials without
 # storing plaintext secrets or allowing offline dictionary guesses against keys.
@@ -57,27 +51,23 @@ class UserMCPDiscoveryCacheKey:
 @dataclass(frozen=True, slots=True)
 class _DiscoveryCacheEntry:
     expires_at: float
-    payload: bytes
+    definitions: dict[str, MCPToolDefinition]
 
 
 class SharedDiscoveryError(RuntimeError):
     """Per-waiter wrapper around a shared in-flight discovery failure.
 
-    Each concurrent waiter gets its own exception instance chained to the
-    leader's failure via ``__cause__`` so waiters never alias or mutate one
-    exception object's traceback or cause chain.
+    Each concurrent waiter receives its own wrapper instance with ``__cause__``
+    set to the shared leader exception so waiters do not alias one wrapper's
+    traceback or context.
     """
 
 
 @dataclass(slots=True)
 class _InflightDiscovery:
     done: asyncio.Event
-    waiters: int = 0
-    generation: int = 0
-    payload: bytes | None = None
     definitions: dict[str, MCPToolDefinition] | None = None
     error: Exception | None = None
-    succeeded: bool = False
 
 
 def compute_headers_digest(headers: Mapping[str, str] | None) -> bytes:
@@ -134,26 +124,6 @@ def clone_tool_definitions(
     }
 
 
-def _serialize_definitions(
-    definitions: Mapping[str, MCPToolDefinition],
-) -> bytes | None:
-    """Serialize tool definitions to compact JSON bytes for exact RAM budgeting."""
-    try:
-        return orjson.dumps([tool_def.to_dict() for tool_def in definitions.values()])
-    except TypeError:
-        return None
-
-
-def _deserialize_definitions(payload: bytes) -> dict[str, MCPToolDefinition]:
-    """Reconstruct isolated ``MCPToolDefinition`` objects from cached JSON bytes."""
-    raw_items: list[dict[str, object]] = orjson.loads(payload)
-    return {
-        item_def.name: item_def
-        for raw in raw_items
-        if (item_def := MCPToolDefinition.from_dict(raw))
-    }
-
-
 class UserMCPDiscoveryCache:
     """Bounded LRU+TTL single-flight cache for raw HTTP MCP tool discovery."""
 
@@ -162,74 +132,46 @@ class UserMCPDiscoveryCache:
         *,
         ttl_seconds: float = USER_MCP_DISCOVERY_CACHE_TTL_SECONDS,
         max_size: int = USER_MCP_DISCOVERY_CACHE_MAX_SIZE,
-        max_bytes: int = USER_MCP_DISCOVERY_CACHE_MAX_BYTES,
-        max_entry_bytes: int = USER_MCP_DISCOVERY_CACHE_MAX_ENTRY_BYTES,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if ttl_seconds <= 0:
             raise ValueError("ttl_seconds must be positive")
         if max_size <= 0:
             raise ValueError("max_size must be positive")
-        if max_bytes <= 0:
-            raise ValueError("max_bytes must be positive")
-        if max_entry_bytes <= 0:
-            raise ValueError("max_entry_bytes must be positive")
         self._ttl_seconds = ttl_seconds
         self._max_size = max_size
-        self._max_bytes = max_bytes
-        self._max_entry_bytes = max_entry_bytes
         self._clock = clock
         self._entries: OrderedDict[UserMCPDiscoveryCacheKey, _DiscoveryCacheEntry] = (
             OrderedDict()
         )
-        self._total_bytes = 0
         self._inflight: dict[UserMCPDiscoveryCacheKey, _InflightDiscovery] = {}
 
     def __len__(self) -> int:
         return len(self._entries)
 
-    @property
-    def total_bytes(self) -> int:
-        """Total serialized payload bytes currently retained in the cache."""
-        return self._total_bytes
-
-    def _pop_entry(self, key: UserMCPDiscoveryCacheKey) -> bool:
-        entry = self._entries.pop(key, None)
-        if entry is None:
-            return False
-        self._total_bytes -= len(entry.payload)
-        return True
-
     def get(self, key: UserMCPDiscoveryCacheKey) -> dict[str, MCPToolDefinition] | None:
-        """Return freshly deserialized tool definitions if present and unexpired."""
+        """Return freshly cloned tool definitions if present and unexpired."""
         entry = self._entries.get(key)
         if entry is None:
             return None
         if entry.expires_at <= self._clock():
-            self._pop_entry(key)
+            self._entries.pop(key, None)
             return None
         self._entries.move_to_end(key)
-        return _deserialize_definitions(entry.payload)
+        return clone_tool_definitions(entry.definitions)
 
     async def _await_inflight(
         self, inflight: _InflightDiscovery
-    ) -> tuple[bool, dict[str, MCPToolDefinition] | None]:
-        """Wait for an active peer discovery; returns ``(handled, definitions)``."""
-        inflight.waiters += 1
-        try:
-            await inflight.done.wait()
-        finally:
-            inflight.waiters -= 1
-        if inflight.succeeded:
-            if inflight.payload is not None:
-                return (True, _deserialize_definitions(inflight.payload))
-            if inflight.definitions is not None:
-                return (True, clone_tool_definitions(inflight.definitions))
+    ) -> dict[str, MCPToolDefinition] | None:
+        """Wait for an active peer discovery; returns cloned tools or None to retry."""
+        await inflight.done.wait()
+        if inflight.definitions is not None:
+            return clone_tool_definitions(inflight.definitions)
         if inflight.error is not None:
             raise SharedDiscoveryError(
                 type(inflight.error).__name__
             ) from inflight.error
-        return (False, None)
+        return None
 
     async def get_or_discover(
         self,
@@ -242,25 +184,18 @@ class UserMCPDiscoveryCache:
         """Return cached definitions or coalesce concurrent misses per key.
 
         When ``slots`` is provided, a concurrency slot is acquired *before*
-        registering global in-flight ownership so a queued task never blocks an
-        idle peer, and is released *before* awaiting any peer that registered
-        first so waiters never hold local slots.
-
-        In-flight results are shared across concurrent waiters even when an
-        oversized payload is skipped from TTL retention, preventing concurrent
-        callers from serializing into repeated discoveries. Upstream errors
-        raised by ``fetch`` are broadcast to current waiters (when allowed by
-        ``share_error``) without ever being retained in the TTL cache, so
-        subsequent callers retry fresh. If ``invalidate`` runs while ``fetch``
-        is in flight, the stale result is neither cached nor shared with waiters.
+        claiming in-flight ownership so a queued task never blocks an idle peer,
+        and is released *before* awaiting any peer that registered first so
+        waiters never hold local slots. Upstream errors raised by ``fetch`` are
+        broadcast to current waiters (when allowed by ``share_error``) without
+        being retained in the TTL cache.
         """
         while True:
             if (cached := self.get(key)) is not None:
                 return cached
 
             if (inflight := self._inflight.get(key)) is not None:
-                handled, shared = await self._await_inflight(inflight)
-                if handled and shared is not None:
+                if (shared := await self._await_inflight(inflight)) is not None:
                     return shared
                 continue
 
@@ -274,30 +209,17 @@ class UserMCPDiscoveryCache:
                     return cached
 
                 if (existing := self._inflight.get(key)) is not None:
-                    # A peer elected itself leader while we waited for a slot;
-                    # release our slot immediately before awaiting the peer.
                     peer_inflight = existing
                 else:
                     inflight = _InflightDiscovery(done=asyncio.Event())
                     self._inflight[key] = inflight
-                    start_generation = inflight.generation
                     try:
-                        definitions = await fetch()
-                        payload = _serialize_definitions(definitions)
-                        if inflight.generation == start_generation:
-                            if payload is not None:
-                                self._store_payload(key, payload)
-                                inflight.payload = payload
-                            else:
-                                inflight.definitions = definitions
-                            inflight.succeeded = True
-                        if payload is not None:
-                            return _deserialize_definitions(payload)
-                        return clone_tool_definitions(definitions)
+                        snapshot = clone_tool_definitions(await fetch())
+                        self._store(key, snapshot)
+                        inflight.definitions = snapshot
+                        return clone_tool_definitions(snapshot)
                     except Exception as exc:
-                        if inflight.generation == start_generation and (
-                            share_error is None or share_error(exc)
-                        ):
+                        if share_error is None or share_error(exc):
                             inflight.error = exc
                         raise
                     finally:
@@ -309,15 +231,13 @@ class UserMCPDiscoveryCache:
                     slots.release()
 
             if peer_inflight is not None:
-                handled, shared = await self._await_inflight(peer_inflight)
-                if handled and shared is not None:
+                if (shared := await self._await_inflight(peer_inflight)) is not None:
                     return shared
-                continue
 
-    def _store_payload(
+    def _store(
         self,
         key: UserMCPDiscoveryCacheKey,
-        payload: bytes,
+        definitions: dict[str, MCPToolDefinition],
     ) -> None:
         now = self._clock()
         expired_keys = [
@@ -326,90 +246,20 @@ class UserMCPDiscoveryCache:
             if entry.expires_at <= now
         ]
         for expired_key in expired_keys:
-            self._pop_entry(expired_key)
-
-        self._pop_entry(key)
-
-        size_bytes = len(payload)
-        if size_bytes > self._max_entry_bytes or size_bytes > self._max_bytes:
-            return
+            self._entries.pop(expired_key, None)
 
         self._entries[key] = _DiscoveryCacheEntry(
             expires_at=now + self._ttl_seconds,
-            payload=payload,
+            definitions=definitions,
         )
-        self._total_bytes += size_bytes
         self._entries.move_to_end(key)
 
-        while (
-            len(self._entries) > self._max_size or self._total_bytes > self._max_bytes
-        ):
-            oldest_key = next(iter(self._entries))
-            self._pop_entry(oldest_key)
-
-    def invalidate(
-        self,
-        *,
-        workspace_id: uuid.UUID | None = None,
-        integration_id: uuid.UUID | None = None,
-    ) -> int:
-        """Evict matching cache entries and mark matching in-flight fetches stale."""
-
-        def _matches(key: UserMCPDiscoveryCacheKey) -> bool:
-            if workspace_id is not None and key.workspace_id != workspace_id:
-                return False
-            if integration_id is not None and key.integration_id != integration_id:
-                return False
-            return True
-
-        matching_keys = [key for key in self._entries if _matches(key)]
-        for key in matching_keys:
-            self._pop_entry(key)
-
-        for key, inflight in self._inflight.items():
-            if _matches(key):
-                inflight.generation += 1
-
-        return len(matching_keys)
+        while len(self._entries) > self._max_size:
+            self._entries.popitem(last=False)
 
     def clear(self) -> None:
-        """Remove all entries and mark all in-flight fetches stale."""
-        self.invalidate()
+        """Remove all cached entries (for test isolation)."""
+        self._entries.clear()
 
 
 USER_MCP_DISCOVERY_CACHE = UserMCPDiscoveryCache()
-
-_discovery_cache_keys_var: ContextVar[Mapping[str, UserMCPDiscoveryCacheKey] | None] = (
-    ContextVar("user_mcp_discovery_cache_keys", default=None)
-)
-
-
-def invalidate_user_mcp_discovery_cache(
-    *,
-    workspace_id: uuid.UUID | None = None,
-    integration_id: uuid.UUID | None = None,
-) -> int:
-    """Invalidate process-local HTTP MCP discovery cache entries."""
-    return USER_MCP_DISCOVERY_CACHE.invalidate(
-        workspace_id=workspace_id,
-        integration_id=integration_id,
-    )
-
-
-@contextmanager
-def user_mcp_discovery_cache_context(
-    cache_keys: Mapping[str, UserMCPDiscoveryCacheKey] | None,
-) -> Iterator[None]:
-    """Attach per-server cache keys for ``discover_user_mcp_tools`` calls."""
-    token = _discovery_cache_keys_var.set(cache_keys or None)
-    try:
-        yield
-    finally:
-        _discovery_cache_keys_var.reset(token)
-
-
-def current_user_mcp_discovery_cache_keys() -> (
-    Mapping[str, UserMCPDiscoveryCacheKey] | None
-):
-    """Return active per-server discovery cache keys for the current task."""
-    return _discovery_cache_keys_var.get()

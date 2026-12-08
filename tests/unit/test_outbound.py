@@ -1012,6 +1012,13 @@ def test_outbound_skips_ssl_context_cache_when_client_cert_passed(
     assert vars(with_cert._pool)["_ssl_context"] is fresh_ctx
     assert vars(with_cert._pool)["_ssl_context"] is not default_ctx
     load_chain.assert_called_once_with("synthetic-cert.pem")
+
+    # verify=False must never reuse the memoized verify=True context.
+    unverified = OutboundHTTPTransport(verify=False)
+    unverified_ctx = vars(unverified._pool)["_ssl_context"]
+    assert unverified_ctx is not default_ctx
+    assert unverified_ctx.verify_mode == ssl.CERT_NONE
+    assert not unverified_ctx.check_hostname
     _cached_default_ssl_context.cache_clear()
 
 

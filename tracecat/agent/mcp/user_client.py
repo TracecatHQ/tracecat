@@ -40,7 +40,6 @@ from tracecat.agent.mcp.discovery_cache import (
     SharedDiscoveryError,
     UserMCPDiscoveryCache,
     UserMCPDiscoveryCacheKey,
-    current_user_mcp_discovery_cache_keys,
 )
 from tracecat.agent.mcp.http_limits import (
     MCPResponseTooLargeError,
@@ -222,30 +221,11 @@ def _discovery_error_status_codes(exc: BaseException) -> set[int]:
     }
 
 
-def _clone_discovery_error(
-    server_name: str,
-    exc: UserMCPDiscoveryError,
-) -> UserMCPDiscoveryError:
-    """Return a fresh typed discovery error so shared failures never alias."""
-    if isinstance(exc, UserMCPDiscoveryAuthError):
-        return UserMCPDiscoveryAuthError(server_name)
-    if isinstance(exc, UserMCPDiscoveryBudgetExceededError):
-        return UserMCPDiscoveryBudgetExceededError(server_name)
-    if isinstance(exc, UserMCPDiscoveryTimeoutError):
-        return UserMCPDiscoveryTimeoutError(server_name)
-    if isinstance(exc, UserMCPDiscoveryUnavailableError):
-        return UserMCPDiscoveryUnavailableError(server_name, retryable=exc.retryable)
-    return UserMCPDiscoveryError(server_name)
-
-
 def _typed_discovery_error(
     server_name: str,
     exc: BaseException,
 ) -> UserMCPDiscoveryError:
-    """Map a discovery failure onto a fresh typed error that carries its owner."""
-    for chained in _iter_exception_chain(exc):
-        if isinstance(chained, UserMCPDiscoveryError):
-            return _clone_discovery_error(server_name, chained)
+    """Map a discovery failure onto the typed error that carries its owner."""
     status_codes = _discovery_error_status_codes(exc)
     if status_codes & {
         int(httpx.codes.UNAUTHORIZED),
@@ -269,17 +249,10 @@ def _typed_discovery_error(
     return UserMCPDiscoveryError(server_name)
 
 
-def _safe_discovery_error_summary(
-    exc: BaseException,
-    _seen: set[int] | None = None,
-) -> str:
+def _safe_discovery_error_summary(exc: BaseException) -> str:
     """Summarize a discovery error without response bodies or URLs."""
-    seen = set() if _seen is None else _seen
-    if id(exc) in seen:
-        return type(exc).__name__
-    seen.add(id(exc))
     if isinstance(exc, SharedDiscoveryError) and exc.__cause__ is not None:
-        return _safe_discovery_error_summary(exc.__cause__, seen)
+        return _safe_discovery_error_summary(exc.__cause__)
     if isinstance(exc, httpx.HTTPStatusError):
         return f"{type(exc).__name__}(status_code={exc.response.status_code})"
     if isinstance(exc, McpError):
@@ -287,7 +260,7 @@ def _safe_discovery_error_summary(
     if exc.__cause__ is not None:
         return (
             f"{type(exc).__name__}"
-            f"(cause={_safe_discovery_error_summary(exc.__cause__, seen)})"
+            f"(cause={_safe_discovery_error_summary(exc.__cause__)})"
         )
     return type(exc).__name__
 
@@ -465,14 +438,7 @@ class UserMCPClient:
                     )
                     errors_by_server[server_name] = error_summary
                     if fail_on_error:
-                        typed_error = _typed_discovery_error(server_name, e)
-                        if isinstance(e, UserMCPDiscoveryError):
-                            raise typed_error from e.__cause__
-                        if isinstance(e, SharedDiscoveryError) and isinstance(
-                            e.__cause__, UserMCPDiscoveryError
-                        ):
-                            raise typed_error from e.__cause__.__cause__
-                        raise typed_error from e
+                        raise _typed_discovery_error(server_name, e) from e
 
             first_error: Exception | None = None
             try:
@@ -662,6 +628,7 @@ async def discover_user_mcp_tools(
     configs: list[MCPHttpServerConfig],
     *,
     fail_on_error: bool = False,
+    cache_keys: Mapping[str, UserMCPDiscoveryCacheKey] | None = None,
 ) -> dict[str, MCPToolDefinition]:
     """Discover tools from all configured user MCP servers.
 
@@ -669,6 +636,9 @@ async def discover_user_mcp_tools(
 
     Args:
         configs: List of user MCP server configurations.
+        fail_on_error: Raise on the first server failure instead of skipping.
+        cache_keys: Optional per-server keys for the process-local single-flight
+            TTL discovery cache.
 
     Returns:
         Dict mapping prefixed tool names to their definitions.
@@ -677,7 +647,6 @@ async def discover_user_mcp_tools(
     if not configs:
         return {}
 
-    cache_keys = current_user_mcp_discovery_cache_keys()
     client = UserMCPClient(
         configs,
         discovery_cache=USER_MCP_DISCOVERY_CACHE if cache_keys else None,
