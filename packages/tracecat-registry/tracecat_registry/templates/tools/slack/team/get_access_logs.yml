@@ -12,7 +12,7 @@ definition:
       grant_type: authorization_code
   expects:
     before:
-      type: str | None
+      type: int | str | None
       description: "End of time range of logs to include in results (inclusive). Default: now. Example: 1457989166"
       default: null
     cursor:
