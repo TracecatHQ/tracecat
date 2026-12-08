@@ -10,8 +10,13 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
-from tracecat.cases.change_lines import FIXED_FIELDS, created_lines
-from tracecat.cases.constants import CREATED_LINE_FIXED_FIELDS, FIXED_CHANGE_FIELDS
+from tracecat.cases.change_fields import format_change_field, parse_change_field
+from tracecat.cases.change_lines import FIXED_FIELDS, change_lines, created_lines
+from tracecat.cases.constants import (
+    CREATED_LINE_FIXED_FIELDS,
+    FIXED_CHANGE_FIELDS,
+    TASK_CHANGE_ATTRIBUTES,
+)
 from tracecat.cases.durations.conversion import (
     convert_definition_anchors,
     to_change_anchor,
@@ -30,17 +35,33 @@ from tracecat.cases.durations.service import (
     CaseDurationService,
 )
 from tracecat.cases.durations.storage import anchor_columns
-from tracecat.cases.enums import CaseEventType, CasePriority, CaseStatus
-from tracecat.cases.event_schemas import CaseSnapshot
-from tracecat.cases.schemas import CaseCreate, CaseUpdate
-from tracecat.cases.service import CasesService
+from tracecat.cases.enums import (
+    CaseEventType,
+    CasePriority,
+    CaseStatus,
+    CaseTaskStatus,
+)
+from tracecat.cases.event_schemas import (
+    CaseSnapshot,
+    CaseTaskSnapshot,
+    TaskCreatedEvent,
+    TaskStatusChangedEvent,
+    TaskWorkflowChangedEvent,
+)
+from tracecat.cases.schemas import (
+    CaseCreate,
+    CaseTaskCreate,
+    CaseTaskUpdate,
+    CaseUpdate,
+)
+from tracecat.cases.service import CasesService, CaseTasksService
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
 
 pytestmark = pytest.mark.usefixtures("db")
 
-TAG_ID = uuid.uuid4()
-DROPDOWN_ID = uuid.uuid4()
-OPTION_ID = str(uuid.uuid4())
+TAG_ID = uuid.UUID("6f1c0a52-3d1e-4f53-9a43-2b7d9c1e4a10")
+DROPDOWN_ID = uuid.UUID("0b7f3e2c-8a14-4c6d-b1f9-5e2a7d3c9f81")
+OPTION_ID = "c2d4e6f8-1a3b-4c5d-8e9f-0a1b2c3d4e5f"
 
 
 @pytest.fixture(autouse=True)
@@ -181,6 +202,7 @@ def test_legacy_anchors_stay_event_anchors() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
 async def test_converted_anchor_matches_what_the_event_anchor_matched(
     session: AsyncSession, svc_role: Role
 ) -> None:
@@ -312,3 +334,126 @@ def test_field_lists_match_the_change_line_writer() -> None:
     )
     keys = {line.field_key for line in created_lines(snapshot, ["risk"])}
     assert keys == CREATED_LINE_FIXED_FIELDS | {"field:risk"}
+
+
+def test_task_attributes_match_the_change_line_writer() -> None:
+    """Every task attribute a line is written for can be named, and no more:
+    creation writes all but status and workflow, which their own events do."""
+    task_id = uuid.uuid4()
+    created = TaskCreatedEvent(
+        task_id=task_id,
+        title="Contain host",
+        task=CaseTaskSnapshot(
+            title="Contain host",
+            description="Isolate it.",
+            priority=CasePriority.HIGH,
+            status=CaseTaskStatus.TODO,
+            assignee_id=uuid.uuid4(),
+            workflow_id=uuid.uuid4(),
+            response_action_id=uuid.uuid4(),
+            default_trigger_values={"host": "h1"},
+        ),
+    )
+    prefix = f"task:{task_id}:"
+    written = {
+        line.field_key.removeprefix(prefix)
+        for line in change_lines(created)
+        if line.field_key.startswith(prefix)
+    }
+    for event in (
+        TaskStatusChangedEvent(
+            task_id=task_id,
+            title="t",
+            old=CaseTaskStatus.TODO,
+            new=CaseTaskStatus.COMPLETED,
+        ),
+        TaskWorkflowChangedEvent(task_id=task_id, title="t", old=None, new=None),
+    ):
+        written |= {line.field_key.removeprefix(prefix) for line in change_lines(event)}
+
+    assert written == TASK_CHANGE_ATTRIBUTES
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "status",
+        "field:risk_score",
+        f"tag:{TAG_ID}",
+        f"dropdown:{DROPDOWN_ID}",
+        "task:*:status",
+        "attachment:*",
+        "row:*",
+        "sub_case:*",
+    ],
+)
+def test_change_fields_round_trip(field: str) -> None:
+    parsed = parse_change_field(field)
+    assert parsed is not None
+    assert format_change_field(parsed) == field
+
+
+def test_change_field_uuids_are_stored_canonically() -> None:
+    anchor = CaseDurationChangeAnchor(field=f"tag:{TAG_ID.hex.upper()}")
+    assert anchor.field == f"tag:{TAG_ID}"
+
+
+@pytest.mark.anyio
+async def test_writes_keep_event_anchors_until_the_move_is_done(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Older events have no change lines until the backfill runs, so a write
+    before the move stores the event anchor as given."""
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    created = await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to close",
+            start_anchor=_event(CaseEventType.CASE_CREATED),
+            end_anchor=_event(CaseEventType.CASE_CLOSED),
+        )
+    )
+
+    assert isinstance(created.end_anchor, CaseDurationEventAnchor)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_converted_task_anchor_skips_task_creation(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Creating a task writes lines for its priority; the old task priority
+    event anchor never matched that, and neither does the converted one."""
+    cases_service = CasesService(session=session, role=svc_role)
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    durations = CaseDurationService(session=session, role=svc_role)
+    case = await cases_service.create_case(
+        CaseCreate.model_validate(
+            {
+                "summary": "Phishing",
+                "description": "Check it.",
+                "status": "new",
+                "priority": "medium",
+                "severity": "medium",
+            }
+        )
+    )
+    task = await CaseTasksService(session=session, role=svc_role).create_task(
+        case.id, CaseTaskCreate(title="Contain", priority=CasePriority.HIGH)
+    )
+    definition = await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to task priority change",
+            start_anchor=_event(CaseEventType.CASE_CREATED),
+            end_anchor=_event(CaseEventType.TASK_PRIORITY_CHANGED),
+        )
+    )
+    assert definition.end_anchor == _change("task:*:priority")
+
+    results = await durations.compute_durations([case], definition_ids=[definition.id])
+    assert results[case.id][0].end_event_id is None
+
+    await CaseTasksService(session=session, role=svc_role).update_task(
+        task.id, CaseTaskUpdate(priority=CasePriority.LOW)
+    )
+    results = await durations.compute_durations([case], definition_ids=[definition.id])
+    assert results[case.id][0].end_event_id is not None

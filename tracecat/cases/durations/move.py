@@ -20,32 +20,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
-from tracecat.cases.durations.conversion import convert_stored_definition
+from tracecat.cases.durations.conversion import (
+    MOVE_DONE_SETTING_KEY,
+    convert_stored_definition,
+    move_is_done,
+)
 from tracecat.cases.durations.move_workflow import CaseDurationMoveWorkflow
 from tracecat.cases.durations.types import CaseDurationMoveReport
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.models import CaseDurationDefinition, PlatformSetting
 from tracecat.logger import logger
 
-MOVE_DONE_SETTING_KEY = "case_durations.change_anchor_move.v1"
-"""Platform setting written when every stored definition has moved."""
 MOVE_WORKFLOW_ID = "case-durations-change-anchor-move"
 _START_RETRY_SECONDS = 300
 
 
-async def move_is_done(session: AsyncSession) -> bool:
-    """Whether stored definitions already moved to change anchors."""
-    return (
-        await session.scalar(
-            select(PlatformSetting.id).where(
-                PlatformSetting.key == MOVE_DONE_SETTING_KEY
-            )
-        )
-    ) is not None
-
-
 async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
-    """Convert every workspace's value-change event anchors.
+    """Convert every workspace's value-change event anchors, and record that
+    the move is done in the same transaction, so writes convert from then on.
 
     Needs a session that bypasses row-level security: it reads every
     workspace's definitions. Idempotent: anchors already converted, and
@@ -74,6 +66,11 @@ async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
                 workspace_id=str(definition.workspace_id),
                 error=str(exc),
             )
+    await session.execute(
+        insert(PlatformSetting)
+        .values(key=MOVE_DONE_SETTING_KEY, value=b"true", value_type="bool")
+        .on_conflict_do_nothing(index_elements=[PlatformSetting.key])
+    )
     await session.commit()
     report = CaseDurationMoveReport(
         definitions_seen=len(definitions),
@@ -82,16 +79,6 @@ async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
     )
     logger.info("Moved case duration definitions to change anchors", report=report)
     return report
-
-
-async def mark_move_done(session: AsyncSession) -> None:
-    """Record that the move finished, so the background worker skips it."""
-    await session.execute(
-        insert(PlatformSetting)
-        .values(key=MOVE_DONE_SETTING_KEY, value=b"true", value_type="bool")
-        .on_conflict_do_nothing(index_elements=[PlatformSetting.key])
-    )
-    await session.commit()
 
 
 async def start_move_unless_done(client: Client, task_queue: str) -> bool:
@@ -107,7 +94,7 @@ async def start_move_unless_done(client: Client, task_queue: str) -> bool:
         CaseDurationMoveWorkflow.run,
         id=MOVE_WORKFLOW_ID,
         task_queue=task_queue,
-        execution_timeout=timedelta(days=5),
+        execution_timeout=timedelta(days=7),
         # A failed run starts again on a later worker start; the platform
         # setting, not the workflow ID, says when it is finished for good.
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,

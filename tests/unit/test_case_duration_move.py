@@ -12,7 +12,6 @@ from tracecat.auth.types import Role
 from tracecat.cases.durations import move as move_module
 from tracecat.cases.durations.move import (
     MOVE_DONE_SETTING_KEY,
-    mark_move_done,
     move_definitions,
     move_is_done,
     start_move_unless_done,
@@ -92,9 +91,7 @@ async def test_move_converts_value_anchors_and_records_done(
 
     assert report.definitions_moved == 2
     assert report.definitions_seen >= 2
-    # The marker is written by the workflow's last step, after both backfills.
-    assert not await move_is_done(session)
-    await mark_move_done(session)
+    # The move records that it's done in the same transaction.
     assert await move_is_done(session)
     service = CaseDurationDefinitionService(session=session, role=svc_role)
     close = await service.get_definition(time_to_close.id)
@@ -131,7 +128,7 @@ async def test_start_skips_once_the_move_is_done(
     assert client.start_workflow.await_count == 1
     assert client.start_workflow.await_args.kwargs["id"] == move_module.MOVE_WORKFLOW_ID
 
-    await mark_move_done(session)
+    await move_definitions(session)
     client.start_workflow.reset_mock()
 
     assert await start_move_unless_done(client, "background") is False

@@ -19,11 +19,10 @@ from tracecat.cases.durations import (
     CaseDurationEventFilters,
 )
 from tracecat.cases.durations.records import CaseDurationRecordsService
-from tracecat.cases.durations.schemas import CaseDurationChangeAnchor
+from tracecat.cases.durations.schemas import CaseDurationChangeAnchor, is_legacy_anchor
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
-    _anchor_requires_event_scan,
     _plan_probes,
 )
 from tracecat.cases.durations.storage import (
@@ -508,6 +507,7 @@ async def test_duration_supports_tag_events(session: AsyncSession, svc_role) -> 
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
 async def test_duration_definition_update_accepts_nested_anchor_models(
     session: AsyncSession, svc_role
 ) -> None:
@@ -1186,7 +1186,7 @@ async def test_duration_storage_allows_empty_legacy_filters(
     assert anchor._allow_empty_required_filters
     assert anchor.filters == CaseDurationEventFilters()
     assert anchor._legacy_field_filters == {}
-    assert not _anchor_requires_event_scan(anchor)
+    assert not is_legacy_anchor(anchor)
 
 
 @pytest.mark.anyio
@@ -1211,7 +1211,7 @@ async def test_probe_planner_rejects_definitions_that_need_a_scan(
         end_selection=CaseDurationAnchorSelection.FIRST,
     )
     definition = definition_service._to_read_model(entity)
-    assert _anchor_requires_event_scan(definition.start_anchor)
+    assert is_legacy_anchor(definition.start_anchor)
 
     with pytest.raises(ValueError, match="need a Python scan"):
         _plan_probes([definition])

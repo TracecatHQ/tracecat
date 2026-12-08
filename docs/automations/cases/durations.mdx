@@ -37,7 +37,7 @@ A field change matches a change to one case field, such as the status going from
 | `From` | Match only changes from these values. Leave empty for any value. `None` or `No one` matches a field that had no value |
 | `To` | Match only changes to these values. For tags, choose `Added` or `Removed` |
 | `Changed by` | Match only changes by these actors (person, agent, service account or system), made in these ways (directly, through a workflow, or through an MCP client), or only human overrides of an agent's or workflow's value |
-| `Ignore values set at creation` | Skip the values a case was created with, so a case created with high priority doesn't match `To` `High` until its priority changes |
+| `Ignore values set at creation` | Skip the values a case or task was created with, so a case created with high priority doesn't match `To` `High` until its priority changes. Available for priority, severity, verdict, assignee, summary, description, custom fields and task attributes other than status and workflow |
 
 Changes recorded before actors were tracked have no actor, so they never match a `Changed by` filter.
 

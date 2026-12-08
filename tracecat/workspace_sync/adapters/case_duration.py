@@ -4,19 +4,26 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from typing import Any
 
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.cases.durations.conversion import (
-    convert_stored_definition,
+    convert_written_anchors,
     ensure_anchors_compatible,
 )
-from tracecat.cases.durations.schemas import CaseDurationChangeAnchor
-from tracecat.cases.durations.storage import AnchorSide, anchor_columns, read_anchors
+from tracecat.cases.durations.schemas import (
+    CaseDurationAnchor,
+    CaseDurationChangeAnchor,
+)
+from tracecat.cases.durations.storage import (
+    anchor_columns,
+    event_anchor_from_columns,
+    read_anchors,
+)
 from tracecat.db.models import CaseDurationDefinition
+from tracecat.exceptions import TracecatValidationError
 from tracecat.tiers.enums import Entitlement
 from tracecat.workspace_sync.adapters.base import (
     FlatManifestAdapter,
@@ -36,91 +43,67 @@ from tracecat.workspace_sync.schemas import (
 )
 
 
-def _anchor_spec(
-    duration: CaseDurationDefinition, side: AnchorSide
-) -> CaseDurationAnchorSpecVariant:
-    """One side's anchor as a spec: a change anchor, or the raw event columns.
-
-    Event anchors are written from their columns as stored, so legacy filters
-    and timestamp paths export unchanged.
-    """
-    anchor = read_anchors(duration)[0 if side == "start" else 1]
+def _anchor_spec(anchor: CaseDurationAnchor) -> CaseDurationAnchorSpecVariant:
+    """An anchor as a spec. Event anchors keep their stored filters and
+    timestamp path, so legacy ones export unchanged."""
     if isinstance(anchor, CaseDurationChangeAnchor):
         return anchor
-    if side == "start":
-        timestamp_path = duration.start_timestamp_path
-        field_filters = duration.start_field_filters
-    else:
-        timestamp_path = duration.end_timestamp_path
-        field_filters = duration.end_field_filters
     return CaseDurationAnchorSpec(
         event=anchor.event_type,
         selection=anchor.selection,
-        timestamp_path=timestamp_path,
-        field_filters=field_filters,
+        timestamp_path=anchor._timestamp_path,
+        field_filters=anchor._legacy_field_filters,
     )
 
 
-def _anchor_columns(
-    anchor: CaseDurationAnchorSpecVariant, side: AnchorSide
-) -> dict[str, Any]:
-    """Column values for one side's anchor spec; event specs go in as given."""
-    if isinstance(anchor, CaseDurationChangeAnchor):
-        return anchor_columns(anchor, side)
-    return {
-        f"{side}_event_type": anchor.event,
-        f"{side}_selection": anchor.selection,
-        f"{side}_timestamp_path": anchor.timestamp_path,
-        f"{side}_field_filters": anchor.field_filters,
-        f"{side}_anchor": None,
-    }
+def _spec_anchor(spec: CaseDurationAnchorSpecVariant) -> CaseDurationAnchor:
+    if isinstance(spec, CaseDurationChangeAnchor):
+        return spec
+    return event_anchor_from_columns(
+        spec.event,
+        timestamp_path=spec.timestamp_path,
+        field_filters=spec.field_filters,
+        selection=spec.selection,
+    )
 
 
-def _spec_from_row(
-    duration: CaseDurationDefinition, source_id: str
+def _duration_spec(
+    source_id: str,
+    name: str,
+    description: str | None,
+    start: CaseDurationAnchor,
+    end: CaseDurationAnchor,
 ) -> CaseDurationResourceSpec:
-    """A stored definition as a spec. Only a change anchor needs version 2."""
-    start = _anchor_spec(duration, "start")
-    end = _anchor_spec(duration, "end")
+    """A duration as a spec. Only a change anchor needs version 2."""
     has_change_anchor = isinstance(start, CaseDurationChangeAnchor) or isinstance(
         end, CaseDurationChangeAnchor
     )
     return CaseDurationResourceSpec(
         version=2 if has_change_anchor else 1,
         id=source_id,
-        name=duration.name,
-        description=duration.description,
-        start=start,
-        end=end,
+        name=name,
+        description=description,
+        start=_anchor_spec(start),
+        end=_anchor_spec(end),
     )
 
 
-def _row_attrs(spec: CaseDurationResourceSpec) -> dict[str, Any]:
-    return {
-        "name": spec.name,
-        "description": spec.description,
-        **_anchor_columns(spec.start, "start"),
-        **_anchor_columns(spec.end, "end"),
-    }
+async def _anchors_to_store(
+    session: AsyncSession, workspace_id: uuid.UUID, spec: CaseDurationResourceSpec
+) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
+    """A spec's anchors as importing it stores them: value-change event
+    anchors converted to change anchors once the move is done, as the API
+    does.
 
-
-async def normalize_duration_specs(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    specs: Mapping[str, CaseDurationResourceSpec],
-) -> dict[str, CaseDurationResourceSpec]:
-    """The specs as importing them would store them: value-change event
-    anchors converted to change anchors, as version 2.
-
-    A pull preview compares these with the workspace, so a version 1 file
-    whose anchors were converted on import doesn't diff as changed.
+    Raises:
+        TracecatValidationError: If a change anchor is paired with a legacy
+            event anchor.
     """
-    normalized: dict[str, CaseDurationResourceSpec] = {}
-    for source_id, spec in specs.items():
-        row = CaseDurationDefinition(workspace_id=workspace_id, **_row_attrs(spec))
-        await convert_stored_definition(session, row)
-        normalized[source_id] = _spec_from_row(row, spec.id)
-    return normalized
+    start, end = await convert_written_anchors(
+        session, workspace_id, _spec_anchor(spec.start), _spec_anchor(spec.end)
+    )
+    ensure_anchors_compatible(start, end)
+    return start, end
 
 
 class CaseDurationAdapter(FlatManifestAdapter):
@@ -158,9 +141,39 @@ class CaseDurationAdapter(FlatManifestAdapter):
         resources: list[ProjectedResource] = []
         for duration in durations:
             source_id = assigner.assign(duration.id, duration.name)
-            specs[source_id] = _spec_from_row(duration, source_id)
+            start, end = read_anchors(duration)
+            specs[source_id] = _duration_spec(
+                source_id, duration.name, duration.description, start, end
+            )
             resources.append(self.projected_resource(source_id, duration.id))
         return ResourceProjection(specs=specs, resources=resources)
+
+    async def normalize_for_pull(
+        self,
+        workspace_service: SyncMappingService,
+        specs: Mapping[str, BaseModel],
+    ) -> dict[str, BaseModel]:
+        """The specs as importing them would store them, for pull diffs.
+
+        A version 1 file whose anchors import as change anchors then doesn't
+        show as changed. A spec the import would reject is left as it is.
+        """
+        normalized: dict[str, BaseModel] = {}
+        for source_id, spec in specs.items():
+            if not isinstance(spec, CaseDurationResourceSpec):
+                normalized[source_id] = spec
+                continue
+            try:
+                start, end = await _anchors_to_store(
+                    workspace_service.session, workspace_service.workspace_id, spec
+                )
+            except TracecatValidationError:
+                normalized[source_id] = spec
+                continue
+            normalized[source_id] = _duration_spec(
+                spec.id, spec.name, spec.description, start, end
+            )
+        return normalized
 
     async def import_specs(
         self,
@@ -188,8 +201,16 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 spec=spec,
                 swap=swap,
             )
+            start, end = await _anchors_to_store(
+                workspace_service.session, workspace_service.workspace_id, spec
+            )
             # Build the column values once; reused by both the create and update paths.
-            attrs = _row_attrs(spec)
+            attrs = {
+                "name": spec.name,
+                "description": spec.description,
+                **anchor_columns(start, "start"),
+                **anchor_columns(end, "end"),
+            }
             if duration is None:
                 # No existing match: construct a new definition in this workspace.
                 duration = CaseDurationDefinition(
@@ -200,10 +221,6 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 # Existing match: overwrite each field in place to reconcile it.
                 for key, value in attrs.items():
                     setattr(duration, key, value)
-            # Version 1 specs name value changes as event anchors; store them
-            # as change anchors, as the API does.
-            await convert_stored_definition(workspace_service.session, duration)
-            ensure_anchors_compatible(*read_anchors(duration))
             workspace_service.session.add(duration)
             # Flush per duration so duration.id is populated before we record it.
             await workspace_service.session.flush()

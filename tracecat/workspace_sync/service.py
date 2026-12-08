@@ -100,7 +100,6 @@ from tracecat.workspace_sync.adapters.base import (
     SyncMappingService,
 )
 from tracecat.workspace_sync.adapters.bundled import BundledManifestAdapter
-from tracecat.workspace_sync.adapters.case_duration import normalize_duration_specs
 from tracecat.workspace_sync.adapters.event_source import (
     without_unavailable_sources,
 )
@@ -2299,14 +2298,14 @@ class WorkspaceSyncService(SyncMappingService):
                     ),
                 }
             )
+        target_spec = target_spec.model_copy(update={"agent_presets": target_presets})
+        # Compare each incoming spec as importing it would store it.
         target_spec = target_spec.model_copy(
             update={
-                "agent_presets": target_presets,
-                # Compare durations as importing them would store them, so a
-                # version 1 file whose anchors import converted isn't changed.
-                "case_durations": await normalize_duration_specs(
-                    self.session, self.workspace_id, target_spec.case_durations
-                ),
+                adapter.spec_attr: await adapter.normalize_for_pull(
+                    self, adapter.specs(target_spec)
+                )
+                for adapter in WORKSPACE_RESOURCE_ADAPTERS
             }
         )
         target_paths = plan_resource_paths(target_spec, fixed=snapshot.paths)

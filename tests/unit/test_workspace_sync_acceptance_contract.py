@@ -7709,6 +7709,7 @@ async def test_case_duration_sync_round_trips_change_anchors(
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
 async def test_pull_preview_compares_durations_as_imported(
     session: AsyncSession,
     svc_role: Role,

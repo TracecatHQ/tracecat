@@ -28,56 +28,92 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tracecat.cases.change_fields import (
+    ChangeField,
+    FixedField,
+    TagField,
+    TaskAttributeField,
+    WildcardField,
+    format_change_field,
+    has_creation_lines,
+    parse_change_field,
+)
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchor,
     CaseDurationChangeAnchor,
     CaseDurationEventAnchor,
     ChangeValue,
-    field_has_creation_lines,
-    is_change_field,
+    is_legacy_anchor,
 )
 from tracecat.cases.durations.storage import read_anchors, write_anchor
 from tracecat.cases.enums import CaseEventType, CaseStatus
-from tracecat.db.models import CaseDurationDefinition, CaseTag
+from tracecat.db.models import CaseDurationDefinition, CaseTag, PlatformSetting
 from tracecat.exceptions import TracecatValidationError
+
+MOVE_DONE_SETTING_KEY = "case_durations.change_anchor_move.v1"
+"""Platform setting written when every stored definition has moved, after
+change lines were backfilled for old case events."""
+
+
+async def move_is_done(session: AsyncSession) -> bool:
+    """Whether stored definitions moved to change anchors.
+
+    Until then, old case events may have no change lines, so writes keep event
+    anchors as given and the move converts them later.
+    """
+    return (
+        await session.scalar(
+            select(PlatformSetting.id).where(
+                PlatformSetting.key == MOVE_DONE_SETTING_KEY
+            )
+        )
+    ) is not None
 
 
 @dataclass(frozen=True, slots=True)
 class _Change:
     """How one event type maps onto a change anchor without filters."""
 
-    field: str
+    field: ChangeField
     from_values: list[ChangeValue] | None = None
     to_values: list[ChangeValue] | None = None
 
 
-_FILTERED_FIELD_BY_EVENT_TYPE: Mapping[CaseEventType, str] = {
-    CaseEventType.STATUS_CHANGED: "status",
-    CaseEventType.PRIORITY_CHANGED: "priority",
-    CaseEventType.SEVERITY_CHANGED: "severity",
+_FILTERED_FIELD_BY_EVENT_TYPE: Mapping[CaseEventType, ChangeField] = {
+    CaseEventType.STATUS_CHANGED: FixedField("status"),
+    CaseEventType.PRIORITY_CHANGED: FixedField("priority"),
+    CaseEventType.SEVERITY_CHANGED: FixedField("severity"),
 }
 """Event types on one fixed field whose filter names its new values."""
 
 _CHANGE_BY_EVENT_TYPE: Mapping[CaseEventType, _Change] = {
-    CaseEventType.CASE_CLOSED: _Change("status", to_values=[CaseStatus.CLOSED.value]),
+    CaseEventType.CASE_CLOSED: _Change(
+        FixedField("status"), to_values=[CaseStatus.CLOSED.value]
+    ),
     # Reopening is leaving closed; leaving resolved is a status change.
     CaseEventType.CASE_REOPENED: _Change(
-        "status", from_values=[CaseStatus.CLOSED.value]
+        FixedField("status"), from_values=[CaseStatus.CLOSED.value]
     ),
-    CaseEventType.ASSIGNEE_CHANGED: _Change("assignee"),
-    CaseEventType.CASE_UPDATED: _Change("summary"),
-    CaseEventType.VERDICT_CHANGED: _Change("verdict"),
-    CaseEventType.PARENT_CHANGED: _Change("parent"),
-    CaseEventType.SUB_CASES_ADDED: _Change("sub_case:*", to_values=[True]),
-    CaseEventType.SUB_CASES_REMOVED: _Change("sub_case:*", to_values=[False]),
-    CaseEventType.TABLE_ROW_LINKED: _Change("row:*", to_values=[True]),
-    CaseEventType.TABLE_ROW_UNLINKED: _Change("row:*", to_values=[False]),
-    CaseEventType.ATTACHMENT_CREATED: _Change("attachment:*", from_values=[None]),
-    CaseEventType.ATTACHMENT_DELETED: _Change("attachment:*", to_values=[None]),
-    CaseEventType.TASK_STATUS_CHANGED: _Change("task:*:status"),
-    CaseEventType.TASK_PRIORITY_CHANGED: _Change("task:*:priority"),
-    CaseEventType.TASK_ASSIGNEE_CHANGED: _Change("task:*:assignee"),
-    CaseEventType.TASK_WORKFLOW_CHANGED: _Change("task:*:workflow"),
+    CaseEventType.ASSIGNEE_CHANGED: _Change(FixedField("assignee")),
+    CaseEventType.CASE_UPDATED: _Change(FixedField("summary")),
+    CaseEventType.VERDICT_CHANGED: _Change(FixedField("verdict")),
+    CaseEventType.PARENT_CHANGED: _Change(FixedField("parent")),
+    CaseEventType.SUB_CASES_ADDED: _Change(WildcardField("sub_case"), to_values=[True]),
+    CaseEventType.SUB_CASES_REMOVED: _Change(
+        WildcardField("sub_case"), to_values=[False]
+    ),
+    CaseEventType.TABLE_ROW_LINKED: _Change(WildcardField("row"), to_values=[True]),
+    CaseEventType.TABLE_ROW_UNLINKED: _Change(WildcardField("row"), to_values=[False]),
+    CaseEventType.ATTACHMENT_CREATED: _Change(
+        WildcardField("attachment"), from_values=[None]
+    ),
+    CaseEventType.ATTACHMENT_DELETED: _Change(
+        WildcardField("attachment"), to_values=[None]
+    ),
+    CaseEventType.TASK_STATUS_CHANGED: _Change(TaskAttributeField("status")),
+    CaseEventType.TASK_PRIORITY_CHANGED: _Change(TaskAttributeField("priority")),
+    CaseEventType.TASK_ASSIGNEE_CHANGED: _Change(TaskAttributeField("assignee")),
+    CaseEventType.TASK_WORKFLOW_CHANGED: _Change(TaskAttributeField("workflow")),
 }
 """Event types that change one field (or one kind of item), with no filters."""
 
@@ -121,21 +157,36 @@ def to_change_anchor(
             if (tag_id := tag_ids_by_ref.get(filters.tag_refs[0])) is None:
                 return None
             added = event_type is CaseEventType.TAG_ADDED
-            return _converted(anchor, f"tag:{tag_id}", to_values=[added])
+            return _converted(anchor, TagField(tag_id), to_values=[added])
         case CaseEventType.FIELDS_CHANGED:
             if len(filters.field_ids) != 1:
                 return None
-            return _converted(anchor, f"field:{filters.field_ids[0]}")
+            field = parse_change_field(f"field:{filters.field_ids[0]}")
+            return _converted(anchor, field) if field else None
         case CaseEventType.DROPDOWN_VALUE_CHANGED:
             if filters.dropdown_definition_id is None:
                 return None
+            field = parse_change_field(f"dropdown:{filters.dropdown_definition_id}")
+            if field is None:
+                return None
             return _converted(
-                anchor,
-                f"dropdown:{filters.dropdown_definition_id}",
-                to_values=list(filters.dropdown_option_ids) or None,
+                anchor, field, to_values=list(filters.dropdown_option_ids) or None
             )
         case _:
             return None
+
+
+async def convert_written_anchors(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    start: CaseDurationAnchor,
+    end: CaseDurationAnchor,
+) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
+    """The anchors a write through the API, MCP or Git sync stores: converted
+    once the move is done, as given before it."""
+    if not await move_is_done(session):
+        return start, end
+    return await convert_definition_anchors(session, workspace_id, start, end)
 
 
 async def convert_definition_anchors(
@@ -150,7 +201,7 @@ async def convert_definition_anchors(
     legacy scan can compute.
     """
     pair = (start, end)
-    if any(_is_legacy(anchor) for anchor in pair):
+    if any(is_legacy_anchor(anchor) for anchor in pair):
         return pair
     tag_ids_by_ref = await _load_tag_ids_by_ref(
         session,
@@ -212,15 +263,11 @@ def ensure_anchors_compatible(
     """
     pair = (start, end)
     has_change = any(isinstance(anchor, CaseDurationChangeAnchor) for anchor in pair)
-    if has_change and any(_is_legacy(anchor) for anchor in pair):
+    if has_change and any(is_legacy_anchor(anchor) for anchor in pair):
         raise TracecatValidationError(
             "A change anchor can't be paired with a legacy event anchor. "
             "Redefine both anchors."
         )
-
-
-def _is_legacy(anchor: CaseDurationAnchor) -> bool:
-    return isinstance(anchor, CaseDurationEventAnchor) and anchor.is_legacy
 
 
 async def _load_tag_ids_by_ref(
@@ -239,19 +286,15 @@ async def _load_tag_ids_by_ref(
 
 def _converted(
     anchor: CaseDurationEventAnchor,
-    field: str,
+    field: ChangeField,
     *,
     from_values: list[ChangeValue] | None = None,
     to_values: list[ChangeValue] | None = None,
-) -> CaseDurationChangeAnchor | None:
-    # A custom field ref or dropdown ID a change anchor can't name stays an
-    # event anchor.
-    if not is_change_field(field):
-        return None
+) -> CaseDurationChangeAnchor:
     return CaseDurationChangeAnchor(
-        field=field,
+        field=format_change_field(field),
         from_values=from_values,
         to_values=to_values,
-        ignore_creation=field_has_creation_lines(field),
+        ignore_creation=has_creation_lines(field),
         selection=anchor.selection,
     )

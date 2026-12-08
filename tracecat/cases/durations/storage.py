@@ -58,15 +58,32 @@ def _read_event_anchor(
     entity: CaseDurationDefinitionDB, side: AnchorSide
 ) -> CaseDurationEventAnchor:
     storage = _read_storage(entity, side)
-    raw_filters = storage.field_filters
-    event_type = storage.event_type
-    if event_type is None:
+    if storage.event_type is None:
         raise ValueError(
             f"Duration definition {entity.id} has no {side} event type "
             "and no change anchor"
         )
-    selection = storage.selection
-    timestamp_path = storage.timestamp_path
+    return event_anchor_from_columns(
+        storage.event_type,
+        timestamp_path=storage.timestamp_path,
+        field_filters=storage.field_filters,
+        selection=storage.selection,
+    )
+
+
+def event_anchor_from_columns(
+    event_type: CaseEventType,
+    *,
+    timestamp_path: str,
+    field_filters: dict[str, Any],
+    selection: CaseDurationAnchorSelection,
+) -> CaseDurationEventAnchor:
+    """An event anchor from its stored columns, legacy filters included.
+
+    The raw filters are kept on the anchor, so writing it back stores them as
+    they were.
+    """
+    raw_filters = dict(field_filters)
     filters, has_unsupported_filters = filters_from_storage(event_type, raw_filters)
     allow_empty_required_filters = False
     if has_unsupported_filters:
@@ -127,7 +144,14 @@ def _storage_for(anchor: CaseDurationAnchor) -> _AnchorStorage:
     return _AnchorStorage(
         event_type=anchor.event_type,
         timestamp_path=anchor._timestamp_path,
-        field_filters=_filters_to_storage(anchor.filters),
+        # An anchor read from storage or a Git sync spec writes its filters
+        # back as they were, legacy ones included; a new one writes its typed
+        # filters.
+        field_filters=(
+            dict(anchor._legacy_field_filters)
+            if anchor._legacy_field_filters
+            else _filters_to_storage(anchor.filters)
+        ),
         selection=anchor.selection,
         document=None,
     )

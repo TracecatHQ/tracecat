@@ -29,7 +29,7 @@ from sqlalchemy.sql import Select
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.cases.durations.conversion import (
-    convert_definition_anchors,
+    convert_written_anchors,
     ensure_anchors_compatible,
 )
 from tracecat.cases.durations.probe_sql import (
@@ -48,6 +48,7 @@ from tracecat.cases.durations.schemas import (
     CaseDurationEventAnchor,
     CaseDurationMetric,
     CaseDurationRead,
+    is_legacy_anchor,
 )
 from tracecat.cases.durations.storage import (
     anchor_columns,
@@ -106,18 +107,10 @@ def _computed_read_model(
     )
 
 
-def _anchor_requires_event_scan(anchor: CaseDurationAnchor) -> bool:
-    """Whether SQL can't match this anchor, so its events are scanned in Python.
-
-    Only legacy event anchors need a scan; change anchors never do.
-    """
-    return isinstance(anchor, CaseDurationEventAnchor) and anchor.is_legacy
-
-
 def _definition_requires_event_scan(definition: CaseDurationDefinitionRead) -> bool:
-    return _anchor_requires_event_scan(
-        definition.start_anchor
-    ) or _anchor_requires_event_scan(definition.end_anchor)
+    return is_legacy_anchor(definition.start_anchor) or is_legacy_anchor(
+        definition.end_anchor
+    )
 
 
 def _anchor_key(anchor: CaseDurationAnchor) -> AnchorKey:
@@ -257,8 +250,9 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         await hold_for_customer_write(self.session, self.workspace_id)
 
         await self._ensure_unique_name(params.name)
-        # Value-change event anchors are stored as change anchors.
-        start_anchor, end_anchor = await convert_definition_anchors(
+        # Value-change event anchors are stored as change anchors, once the
+        # move is done.
+        start_anchor, end_anchor = await convert_written_anchors(
             self.session, self.workspace_id, params.start_anchor, params.end_anchor
         )
         ensure_anchors_compatible(start_anchor, end_anchor)
@@ -323,7 +317,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
                 )
             stored_start, stored_end = read_anchors(entity)
             # Convert the new pair together: a legacy side keeps both as given.
-            start_anchor, end_anchor = await convert_definition_anchors(
+            start_anchor, end_anchor = await convert_written_anchors(
                 self.session,
                 self.workspace_id,
                 params.start_anchor or stored_start,

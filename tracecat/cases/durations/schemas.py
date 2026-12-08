@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -19,7 +18,12 @@ from pydantic import (
     model_validator,
 )
 
-from tracecat.cases.constants import CREATED_LINE_FIXED_FIELDS, FIXED_CHANGE_FIELDS
+from tracecat.cases.change_fields import (
+    format_change_field,
+    has_creation_lines,
+    parse_change_field,
+)
+from tracecat.cases.constants import TASK_CHANGE_ATTRIBUTES
 from tracecat.cases.dropdowns.schemas import CaseDropdownValueRead
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.tags.schemas import CaseTagRead
@@ -177,30 +181,6 @@ def _allowed_filter_fields_for_event_type(event_type: CaseEventType) -> set[str]
     return set()
 
 
-TASK_CHANGE_ATTRIBUTES = frozenset(
-    {
-        "status",
-        "priority",
-        "assignee",
-        "workflow",
-        "title",
-        "description",
-        "response_action_id",
-        "default_trigger_values",
-    }
-)
-"""Task attributes a ``task:*:<attribute>`` field can name."""
-
-WILDCARD_CHANGE_FIELDS = frozenset({"attachment:*", "row:*", "sub_case:*"})
-"""Fields that match any attachment, linked table row or sub-case."""
-
-_UUID_PATTERN = (
-    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-)
-_KEYED_CHANGE_FIELD = re.compile(
-    rf"^(?:field:[A-Za-z0-9_]+|tag:{_UUID_PATTERN}|dropdown:{_UUID_PATTERN})$"
-)
-
 type ChangeValue = str | int | float | bool | None
 """One value a field can change from or to. None means the field is unset."""
 
@@ -291,11 +271,12 @@ class CaseDurationChangeAnchor(BaseModel):
     ignore_creation: bool = Field(
         default=False,
         description=(
-            "Skip the values a case was created with, so only later changes "
-            'match. For example, with to_values ["high"], a case created '
-            "with high priority doesn't match until its priority changes. "
-            "Only priority, severity, verdict, assignee, summary, description "
-            "and custom fields have values set at creation."
+            "Skip the values a case or task was created with, so only later "
+            'changes match. For example, with to_values ["high"], a case '
+            "created with high priority doesn't match until its priority "
+            "changes. Only priority, severity, verdict, assignee, summary, "
+            "description, custom fields and task attributes other than status "
+            "and workflow have values set at creation."
         ),
     )
     selection: CaseDurationAnchorSelection = Field(
@@ -308,8 +289,9 @@ class CaseDurationChangeAnchor(BaseModel):
     @field_validator("field")
     @classmethod
     def validate_field(cls, value: str) -> str:
-        if is_change_field(value):
-            return value
+        if (parsed := parse_change_field(value)) is not None:
+            # Canonical form, as change line keys write it (e.g. UUIDs).
+            return format_change_field(parsed)
         if value.startswith("task:*:"):
             attributes = ", ".join(sorted(TASK_CHANGE_ATTRIBUTES))
             raise ValueError(f"Task attribute must be one of: {attributes}")
@@ -321,7 +303,8 @@ class CaseDurationChangeAnchor(BaseModel):
             raise ValueError(
                 f"{self.field} has no values set at creation; "
                 "ignore_creation applies only to priority, severity, verdict, "
-                "assignee, summary, description and custom fields"
+                "assignee, summary, description, custom fields and task "
+                "attributes other than status and workflow"
             )
         return self
 
@@ -335,22 +318,22 @@ class CaseDurationChangeAnchor(BaseModel):
         return value
 
 
+def is_legacy_anchor(
+    anchor: CaseDurationEventAnchor | CaseDurationChangeAnchor,
+) -> bool:
+    """Whether an anchor is a legacy event anchor (see ``is_legacy``)."""
+    return isinstance(anchor, CaseDurationEventAnchor) and anchor.is_legacy
+
+
 def is_change_field(field: str) -> bool:
     """Whether a change anchor can name ``field`` (see its ``field``)."""
-    return (
-        field in FIXED_CHANGE_FIELDS
-        or field in WILDCARD_CHANGE_FIELDS
-        or bool(_KEYED_CHANGE_FIELD.match(field))
-        or (
-            field.startswith("task:*:")
-            and field.removeprefix("task:*:") in TASK_CHANGE_ATTRIBUTES
-        )
-    )
+    return parse_change_field(field) is not None
 
 
 def field_has_creation_lines(field: str) -> bool:
     """Whether creating a case can write a change line for ``field``."""
-    return field in CREATED_LINE_FIXED_FIELDS or field.startswith("field:")
+    parsed = parse_change_field(field)
+    return parsed is not None and has_creation_lines(parsed)
 
 
 def anchor_kind(value: Any) -> str:

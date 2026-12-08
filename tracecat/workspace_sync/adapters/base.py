@@ -603,6 +603,17 @@ class ResourceAdapter(ABC):
         """
         return self.root_read_scopes if self.specs(spec) else frozenset()
 
+    async def normalize_for_pull(
+        self,
+        workspace_service: SyncMappingService,
+        specs: Mapping[str, BaseModel],
+    ) -> dict[str, BaseModel]:
+        """Incoming specs as importing them would store them, for pull diffs.
+
+        By default they are compared as they are.
+        """
+        return dict(specs)
+
     # -- helpers ----------------------------------------------------------
     def specs(self, spec: WorkspaceSpec) -> dict[str, BaseModel]:
         """Pull this resource type's ``source_id`` -> spec map off a workspace spec."""

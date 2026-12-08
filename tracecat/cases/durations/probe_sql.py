@@ -9,7 +9,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, assert_never
 
 from sqlalchemy import (
     bindparam,
@@ -28,6 +28,15 @@ from sqlalchemy.orm import InstrumentedAttribute, aliased
 from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement
 
+from tracecat.cases.change_fields import (
+    CustomField,
+    DropdownField,
+    FixedField,
+    TagField,
+    TaskAttributeField,
+    WildcardField,
+    parse_change_field,
+)
 from tracecat.cases.durations.schemas import (
     CaseDurationActorFilter,
     CaseDurationAnchorSelection,
@@ -62,12 +71,18 @@ def _sql_field_key_condition(
     ``task:*:status`` matches ``task:<id>:status`` for every task, and
     ``attachment:*`` matches every ``attachment:<id>`` key.
     """
-    if field.startswith("task:*:"):
-        attribute = field.removeprefix("task:*:").replace("_", r"\_")
-        return field_key.like(f"task:%:{attribute}", escape="\\")
-    if field.endswith(":*"):
-        return field_key.startswith(field.removesuffix("*"), autoescape=True)
-    return field_key == field
+    match parse_change_field(field):
+        case TaskAttributeField(attribute):
+            escaped = attribute.replace("_", r"\_")
+            return field_key.like(f"task:%:{escaped}", escape="\\")
+        case WildcardField(item):
+            return field_key.startswith(f"{item}:", autoescape=True)
+        case FixedField() | CustomField() | TagField() | DropdownField():
+            return field_key == field
+        case None:
+            raise ValueError(f"Unsupported change anchor field: {field}")
+        case unexpected:
+            assert_never(unexpected)
 
 
 def _sql_value_in(
@@ -131,7 +146,6 @@ def change_match(
         line.workspace_id == workspace_id,
         line.case_id == case_id,
         _sql_field_key_condition(line.field_key, anchor.field),
-        line.created_at >= lower_bound,
     ]
     if anchor.to_values is not None:
         conditions.append(_sql_value_in(line.new_value, anchor.to_values))
@@ -164,8 +178,12 @@ def change_match(
     if anchor.actor is not None:
         conditions.extend(_actor_conditions(workspace_id, anchor.actor, line))
     if anchor.ignore_creation:
-        # Lines a case is created with belong to its case_created event.
-        conditions.append(CaseEvent.type != CaseEventType.CASE_CREATED)
+        # Lines a case or task is created with belong to its created event.
+        conditions.append(
+            CaseEvent.type.notin_(
+                (CaseEventType.CASE_CREATED, CaseEventType.TASK_CREATED)
+            )
+        )
     order_by = (
         (line.created_at.desc(), line.id.desc())
         if anchor.selection is CaseDurationAnchorSelection.LAST
@@ -177,7 +195,13 @@ def change_match(
             CaseEvent.created_at.label("created_at"),
         )
         .join(CaseEvent, CaseEvent.id == line.event_id)
-        .where(*conditions, CaseEvent.workspace_id == workspace_id)
+        .where(
+            *conditions,
+            CaseEvent.workspace_id == workspace_id,
+            # Bound by the event's time, which matches report, as event
+            # anchors are.
+            CaseEvent.created_at >= lower_bound,
+        )
         .order_by(*order_by)
         .limit(1)
     )

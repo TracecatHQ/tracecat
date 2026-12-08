@@ -22,15 +22,24 @@ _KEEP_ALIVE_SECONDS = 60
 
 
 @activity.defn
-async def case_event_change_backfill_activity() -> CaseEventChangeBackfillReport:
-    """Run the backfill with an unrestricted system database session."""
+async def case_event_change_backfill_activity(
+    start_after: int,
+) -> CaseEventChangeBackfillReport:
+    """Run the backfill with an unrestricted system database session.
+
+    Args:
+        start_after: Start after this ``case_event.surrogate_id``, such as
+            where an earlier run ended.
+    """
     from tracecat.cases.change_line_backfill.backfill import (
         CaseEventChangeBackfill,
         report_from_heartbeat,
     )
     from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 
-    resume_from = report_from_heartbeat(activity.info().heartbeat_details)
+    resume_from = report_from_heartbeat(
+        activity.info().heartbeat_details
+    ) or CaseEventChangeBackfillReport(last_surrogate_id=start_after)
     latest = resume_from or CaseEventChangeBackfillReport()
 
     def heartbeat(report: CaseEventChangeBackfillReport) -> None:
