@@ -504,6 +504,10 @@ services:
         TRACECAT__BLOB_STORAGE_BUCKET_AGENT: ${TRACECAT__BLOB_STORAGE_BUCKET_AGENT:-tracecat-agent}
         MINIO_ROOT_USER: ${MINIO_ROOT_USER}
         MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+        # Tunnels (set TRACECAT__TUNNEL_GATEWAY_BACKEND=server with the tunnels profile)
+        TRACECAT__TUNNEL_GATEWAY_BACKEND: ${TRACECAT__TUNNEL_GATEWAY_BACKEND:-none}
+        TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE: ${TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE:-tunnel-server}
+        TRACECAT__TUNNEL_GATEWAY_PORT: ${TRACECAT__TUNNEL_GATEWAY_PORT:-8080}
       command: ["python", "-m", "tracecat.agent.worker"]
       depends_on:
         migrations:
