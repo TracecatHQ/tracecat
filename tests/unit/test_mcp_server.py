@@ -46,6 +46,7 @@ from tracecat.agent.common.stream_types import (
 )
 from tracecat.agent.peers.schemas import AgentPeerGroupMemberRead, AgentPeerGroupRead
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetApproverRead,
     AgentPresetApproverRef,
     AgentPresetChannelTool,
@@ -14156,6 +14157,573 @@ async def test_lookup_table_rows_requires_table_read_scope(
             column="status",
             value="open",
         )
+
+
+# === Content pack ===
+
+
+def _content_pack_role(scopes: set[str]) -> Role:
+    return Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset(scopes),
+    )
+
+
+def _content_pack_status() -> Any:
+    from tracecat.content_pack.evaluate import evaluate_content_pack
+    from tracecat.content_pack.manifest import load_manifest
+    from tracecat.content_pack.schemas import InstallStatusRead, ModelStatusRead
+    from tracecat.content_pack.types import ConnectionFacts
+
+    return evaluate_content_pack(
+        load_manifest(),
+        ConnectionFacts(
+            populated_secret_keys={},
+            connected_oauth_providers=frozenset(),
+            set_variable_keys={},
+        ),
+        model=ModelStatusRead(ready=True, model_name="m", model_provider="p"),
+        install=InstallStatusRead(installed=False),
+    )
+
+
+class _ContentPackService:
+    def __init__(self) -> None:
+        self.installed = False
+
+    async def get_status(self) -> Any:
+        return _content_pack_status()
+
+    async def install(self) -> Any:
+        self.installed = True
+        return _content_pack_status()
+
+
+@pytest.mark.anyio
+async def test_install_content_pack_requires_agent_create(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _content_pack_role({"agent:read"})
+    service = _ContentPackService()
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(service),
+    )
+
+    with pytest.raises(ToolError, match="agent:create"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(role.workspace_id)
+        )
+    assert not service.installed
+
+
+@pytest.mark.anyio
+async def test_get_content_pack_status_returns_agents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _content_pack_role({"agent:read"})
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_ContentPackService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.get_content_pack_status)(
+            workspace_id=str(role.workspace_id)
+        )
+    )
+    assert {agent["slug"] for agent in payload["agents"]} == {
+        "tc-detection-agent",
+        "tc-endpoint-triage-agent",
+        "tc-identity-agent",
+    }
+    assert not any(agent["ready"] for agent in payload["agents"])
+
+
+@pytest.mark.anyio
+async def test_install_content_pack_disabled_in_multi_tenant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.content_pack.service import ContentPackDisabledError
+
+    role = _content_pack_role(
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "workflow:create",
+            "schedule:create",
+        }
+    )
+
+    class _DisabledContentPackService:
+        async def install(self) -> Any:
+            raise ContentPackDisabledError(
+                "Built-in content pack installation is only available on single-tenant (OSS) deployments."
+            )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_DisabledContentPackService()),
+    )
+
+    with pytest.raises(ToolError, match="single-tenant"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(role.workspace_id)
+        )
+
+
+@pytest.mark.anyio
+async def test_install_content_pack_refuses_managed_rollout_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.exceptions import TracecatConflictError
+
+    role = _content_pack_role(
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "workflow:create",
+            "schedule:create",
+        }
+    )
+
+    class _ManagedConflictService:
+        async def install(self) -> Any:
+            raise TracecatConflictError(
+                "This workspace is managed by Tracecat rollouts and cannot install the built-in content pack.",
+                detail={"code": "content_pack_managed_workspace_conflict"},
+            )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_ManagedConflictService()),
+    )
+
+    with pytest.raises(ToolError, match="managed by Tracecat rollouts"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(role.workspace_id)
+        )
+
+
+@pytest.mark.anyio
+async def test_install_content_pack_requires_workflow_create_and_surfaces_conflicts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.exceptions import TracecatConflictError
+
+    # Missing workflow:create must fail closed before calling ContentPackService.
+    incomplete_role = _content_pack_role(
+        {"agent:create", "agent:update", "table:create"}
+    )
+    service = _ContentPackService()
+
+    async def _resolve_incomplete(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, incomplete_role.workspace_id), incomplete_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_incomplete)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(service),
+    )
+    with pytest.raises(ToolError, match="workflow:create"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(incomplete_role.workspace_id)
+        )
+    assert not service.installed
+
+    # With all required scopes, name-collision conflicts surface clearly via ToolError.
+    full_role = _content_pack_role(
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "workflow:create",
+            "schedule:create",
+        }
+    )
+
+    class _CollisionService:
+        async def install(self) -> Any:
+            raise TracecatConflictError(
+                "Built-in content pack installation is blocked by a name conflict on table 'tc_devices'.",
+                detail={"code": "content_pack_name_collision"},
+            )
+
+    async def _resolve_full(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, full_role.workspace_id), full_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_full)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_CollisionService()),
+    )
+    with pytest.raises(ToolError, match="tc_devices"):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(full_role.workspace_id)
+        )
+
+
+@pytest.mark.anyio
+async def test_get_content_pack_status_includes_workflows_and_last_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    from tracecat.content_pack.evaluate import evaluate_content_pack
+    from tracecat.content_pack.manifest import load_manifest
+    from tracecat.content_pack.schemas import (
+        ConnectionTestOutcome,
+        ConnectionTestRead,
+        InstallStatusRead,
+        ModelStatusRead,
+    )
+    from tracecat.content_pack.types import ConnectionFacts
+
+    role = _content_pack_role({"agent:read"})
+    status = evaluate_content_pack(
+        load_manifest(),
+        ConnectionFacts(
+            populated_secret_keys={
+                "crowdstrike": frozenset(
+                    {"CROWDSTRIKE_CLIENT_ID", "CROWDSTRIKE_CLIENT_SECRET"}
+                )
+            },
+            connected_oauth_providers=frozenset(),
+            set_variable_keys={},
+        ),
+        model=ModelStatusRead(ready=True, model_name="m", model_provider="p"),
+        install=InstallStatusRead(installed=False),
+    )
+    cs_conn = next(c for c in status.connections if c.id == "crowdstrike")
+    cs_conn.last_test = ConnectionTestRead(
+        connection_id="crowdstrike",
+        outcome=ConnectionTestOutcome.AUTH_FAILED,
+        definitive_auth_failure=True,
+        http_status=401,
+        message="CrowdStrike Falcon rejected these credentials (HTTP 401).",
+        tested_at=datetime(2026, 12, 6, 12, 0, tzinfo=UTC),
+    )
+
+    class _StatusService:
+        async def get_status(self) -> Any:
+            return status
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_StatusService()),
+    )
+
+    pack_payload = _payload(
+        await _tool(mcp_server.get_content_pack_status)(
+            workspace_id=str(role.workspace_id)
+        )
+    )
+    workflow_aliases = {wf["alias"] for wf in pack_payload["workflows"]}
+    assert workflow_aliases == {
+        "tc_inventory_crowdstrike",
+        "tc_inventory_sentinelone",
+    }
+    cs = next(
+        item for item in pack_payload["connections"] if item["id"] == "crowdstrike"
+    )
+    assert cs["status"] == "connected"
+    assert cs["last_test"]["outcome"] == "auth_failed"
+    assert cs["last_test"]["definitive_auth_failure"] is True
+
+
+@pytest.mark.anyio
+async def test_test_content_pack_connection_enforces_scopes_and_forwards_to_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    from tracecat.content_pack.schemas import (
+        ConnectionTestOutcome,
+        ConnectionTestRead,
+        ConnectionTestRequest,
+    )
+    from tracecat.exceptions import TracecatNotFoundError
+
+    recorded: list[tuple[str, ConnectionTestRequest | None]] = []
+
+    class _ConnectionTestService:
+        async def test_connection(
+            self,
+            connection_id: str,
+            request: ConnectionTestRequest | None = None,
+        ) -> ConnectionTestRead:
+            recorded.append((connection_id, request))
+            if connection_id == "missing":
+                raise TracecatNotFoundError(
+                    f"Unknown content pack connection: {connection_id}"
+                )
+            return ConnectionTestRead(
+                connection_id=connection_id,
+                outcome=ConnectionTestOutcome.OK,
+                definitive_auth_failure=False,
+                http_status=200,
+                message="Connected to Okta (HTTP 200).",
+                tested_at=datetime(2026, 12, 6, 12, 0, tzinfo=UTC),
+            )
+
+    # Missing variable:update must be refused without invoking service.
+    partial_role = _content_pack_role({"secret:update"})
+
+    async def _resolve_partial(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, partial_role.workspace_id), partial_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_partial)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(_ConnectionTestService()),
+    )
+    with pytest.raises(ToolError, match="variable:update"):
+        await _tool(mcp_server.test_content_pack_connection)(
+            workspace_id=str(partial_role.workspace_id),
+            connection_id="okta",
+        )
+    assert recorded == []
+
+    # With both scopes, forwards auth_id + persist and returns ConnectionTestRead.
+    full_role = _content_pack_role({"secret:update", "variable:update"})
+
+    async def _resolve_full(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, full_role.workspace_id), full_role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve_full)
+    result_payload = _payload(
+        await _tool(mcp_server.test_content_pack_connection)(
+            workspace_id=str(full_role.workspace_id),
+            connection_id="okta",
+            auth_id="api_token",
+            persist=False,
+        )
+    )
+    assert result_payload["connection_id"] == "okta"
+    assert result_payload["outcome"] == "ok"
+    assert result_payload["http_status"] == 200
+    assert len(recorded) == 1
+    assert recorded[0][0] == "okta"
+    assert recorded[0][1] == ConnectionTestRequest(auth_id="api_token", persist=False)
+
+    # Unknown connection maps TracecatNotFoundError to ToolError.
+    with pytest.raises(ToolError, match="Unknown content pack connection"):
+        await _tool(mcp_server.test_content_pack_connection)(
+            workspace_id=str(full_role.workspace_id),
+            connection_id="missing",
+        )
+
+    # Confirm no destructive content-pack uninstall/disconnect MCP tool exists.
+    assert not hasattr(mcp_server, "uninstall_content_pack")
+    assert not hasattr(mcp_server, "disconnect_content_pack_connection")
+
+
+@pytest.mark.anyio
+async def test_create_agent_preset_with_inherit_default_model_skips_default_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+    created: dict[str, Any] = {}
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    async def _fail_if_called(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("_resolve_agent_preset_model should not be called")
+
+    class _PresetService(_PresetReadBuilder):
+        async def create_preset(self, params: Any) -> SimpleNamespace:
+            created["params"] = params
+            now = datetime.now(UTC)
+            return SimpleNamespace(
+                id=uuid.uuid4(),
+                workspace_id=workspace_id,
+                name=params.name,
+                slug=params.slug or "inherited-agent",
+                description=params.description,
+                instructions=params.instructions,
+                inherit_default_model=params.inherit_default_model,
+                model_name=params.model_name,
+                model_provider=params.model_provider,
+                catalog_id=params.catalog_id,
+                base_url=params.base_url,
+                output_type=params.output_type,
+                actions=params.actions,
+                namespaces=params.namespaces,
+                tool_approvals=params.tool_approvals,
+                mcp_integrations=params.mcp_integrations,
+                retries=params.retries,
+                enable_thinking=params.enable_thinking,
+                enable_internet_access=params.enable_internet_access,
+                current_version_id=None,
+                created_at=now,
+                updated_at=now,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server, "_resolve_agent_preset_model", _fail_if_called)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.create_agent_preset)(
+            workspace_id=str(workspace_id),
+            name="Inherited agent",
+            inherit_default_model=True,
+        )
+    )
+
+    assert created["params"].inherit_default_model is True
+    assert created["params"].model_name is None
+    assert created["params"].model_provider is None
+    assert payload["inherit_default_model"] is True
+    assert payload["model_name"] is None
+    assert payload["model_provider"] is None
+
+    with pytest.raises(ToolError, match="inherit_default_model"):
+        await _tool(mcp_server.create_agent_preset)(
+            workspace_id=str(workspace_id),
+            name="Conflict agent",
+            inherit_default_model=True,
+            model_name="gpt-5-mini",
+            model_provider="openai",
+        )
+
+
+@pytest.mark.anyio
+async def test_update_and_get_agent_preset_expose_inherit_default_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"agent:read", "agent:update"}),
+    )
+    captured: dict[str, Any] = {}
+    now = datetime.now(UTC)
+    preset = SimpleNamespace(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        name="Security triage",
+        slug="security-triage",
+        description=None,
+        instructions="Original prompt",
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+        catalog_id=None,
+        base_url=None,
+        output_type=None,
+        actions=None,
+        namespaces=None,
+        tool_approvals=None,
+        mcp_integrations=None,
+        agents={},
+        retries=3,
+        enable_thinking=True,
+        enable_internet_access=False,
+        current_version_id=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, Role]:
+        return workspace_id, role
+
+    class _PresetService(_PresetReadBuilder):
+        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
+            assert preset_slug == "security-triage"
+            return preset
+
+        async def update_preset(
+            self, current_preset: Any, params: Any
+        ) -> SimpleNamespace:
+            captured["params"] = params
+            # The stored sentinel pair is the only inherit fact.
+            preset.model_name = INHERITED_MODEL_SENTINEL
+            preset.model_provider = INHERITED_MODEL_SENTINEL
+            return preset
+
+        async def list_channel_tools(self, preset_id: uuid.UUID) -> Any:
+            return SimpleNamespace(groups=[], failed_plugins=[])
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    with pytest.raises(ToolError, match="inherit_default_model"):
+        await _tool(mcp_server.update_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+            inherit_default_model=True,
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+        )
+
+    updated = _payload(
+        await _tool(mcp_server.update_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+            inherit_default_model=True,
+        )
+    )
+    assert captured["params"].inherit_default_model is True
+    assert updated["inherit_default_model"] is True
+    assert updated["model_name"] is None
+
+    fetched = _payload(
+        await _tool(mcp_server.get_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+        )
+    )
+    assert fetched["inherit_default_model"] is True
+    assert fetched["model_name"] is None
+    assert fetched["model_provider"] is None
 
 
 @pytest.mark.anyio

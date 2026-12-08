@@ -1488,6 +1488,7 @@ async def test_prepare_agent_run_schedules_regular_activity_and_applies_preset_o
         ),
         entity_type=AgentSessionEntity.WORKFLOW,
         entity_id=uuid.uuid4(),
+        environment="test-environment",
         agent_preset_id=uuid.uuid4(),
         agent_preset_version_id=pinned_version_id,
     )
@@ -1528,6 +1529,7 @@ async def test_prepare_agent_run_schedules_regular_activity_and_applies_preset_o
     assert call_args[1].session_id == workflow_args.agent_args.session_id
     assert call_args[1].parent_preset_id == workflow_args.agent_preset_id
     assert call_args[1].parent_slug == "triage-agent"
+    assert call_args[1].environment == "test-environment"
     # Omit task_queue so it inherits the workflow's task queue, matching
     # load_session_activity and resolve_agents_config_activity.
     assert "task_queue" not in call_kwargs

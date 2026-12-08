@@ -99,6 +99,7 @@ from tracecat.db.models import AgentSession
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatConflictError,
     TracecatNotFoundError,
@@ -1025,6 +1026,11 @@ async def send_message(
     except AgentProviderCredentialsNotFoundError as e:
         # The session exists, but its model can't run until the provider is
         # configured; the message tells the user what to set up.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(e),
+        ) from e
+    except PresetDefaultModelUnavailableError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(e),

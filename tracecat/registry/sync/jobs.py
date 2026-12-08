@@ -15,6 +15,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.authz.seeding import seed_registry_scopes
+from tracecat.content_pack.service import apply_content_pack_on_startup
 from tracecat.db.engine import (
     get_async_engine,
     get_async_session_bypass_rls_context_manager,
@@ -104,6 +105,11 @@ async def sync_platform_registry_on_startup() -> None:
             else None,
         )
         # Don't re-raise - API should continue
+
+    # Only the leader gets here. Runs after the registry is current, so the
+    # pack's workflows resolve their actions, and on every start, because
+    # _sync_as_leader returns early when the registry is already current.
+    await apply_content_pack_on_startup()
 
 
 async def _sync_as_leader(

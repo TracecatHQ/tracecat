@@ -30,11 +30,13 @@ from tracecat.agent.channels.legacy.service import (
 from tracecat.agent.preset.resolver import resolve_agents_config
 from tracecat.agent.preset.resources import BEDROCK_MAX_RESOURCE_BINDINGS
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetCreate,
     AgentPresetSkillBindingBase,
     AgentPresetSkillBindingRead,
     AgentPresetToolPolicyPreview,
     AgentPresetUpdate,
+    is_inherited_model,
 )
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
@@ -62,6 +64,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate
 from tracecat.cases.service import CasesService
+from tracecat.content_pack.manifest import load_manifest
 from tracecat.db.models import (
     AgentCatalog,
     AgentChannelBot,
@@ -88,10 +91,12 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.exceptions import (
+    PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.feature_flags import FeatureFlag
 from tracecat.integrations.enums import MCPAuthType
 from tracecat.integrations.service import IntegrationService
 from tracecat.pagination import BaseCursorPaginator, CursorPaginationParams
@@ -104,7 +109,9 @@ from tracecat.storage.blob import ensure_bucket_exists
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate
 from tracecat.tables.service import TablesService
+from tracecat.workspace_sync.adapters.agent_preset import AgentPresetAdapter
 from tracecat.workspace_sync.enums import SyncResourceType
+from tracecat.workspace_sync.schemas import AgentPresetResourceSpec, WorkspaceSpec
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -1988,6 +1995,46 @@ class TestAgentPresetService:
         resolved_skill = config.resolved_skills[0]
         assert resolved_skill.skill_version_id == skill_version_two.id
         assert resolved_skill.skill_name == "latest-skill-v2"
+
+    async def test_resolve_config_with_skills_never_reads_pack_when_flag_off(
+        self,
+        configure_minio_for_skills,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+        session: AsyncSession,
+        svc_role: Role,
+        agent_preset_service: AgentPresetService,
+    ) -> None:
+        """Package installs may not ship the pack; flag-off runs must not need it."""
+        monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+        monkeypatch.setattr(
+            config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path / "missing")
+        )
+        load_manifest.cache_clear()
+        skill_service = SkillService(session=session, role=svc_role)
+        created_skill = await skill_service.create_skill(
+            SkillCreate(name="flag-off-skill")
+        )
+        await skill_service.publish_skill(created_skill.id)
+        created_preset = await agent_preset_service.create_preset(
+            AgentPresetCreate(
+                name="Flag off preset",
+                instructions="Use the selected skill",
+                model_name="gpt-4o-mini",
+                model_provider="openai",
+                skills=[AgentPresetSkillBindingBase(skill_id=created_skill.id)],
+            )
+        )
+
+        try:
+            resolved = await agent_preset_service.resolve_agent_preset_config(
+                preset_id=created_preset.id
+            )
+        finally:
+            load_manifest.cache_clear()
+
+        assert resolved.resolved_skills is not None
+        assert [ref.skill_id for ref in resolved.resolved_skills] == [created_skill.id]
 
     @pytest.mark.parametrize("resolve_dependencies_from_heads", [True, False])
     async def test_resolve_config_omits_deleted_skill(
@@ -5614,3 +5661,267 @@ async def test_tool_policy_preview_counts_and_reports_over_limit(
     )
     assert over_limit.max_tools == 1
     assert over_limit.resource_tool_count == 4
+
+
+@pytest.fixture
+def builtin_content_pack_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn on the flag that default-model inheritance ships behind."""
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
+
+
+@pytest.mark.anyio
+async def test_preset_model_inheritance_refused_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without builtin-content-pack, nothing starts inheriting the default model."""
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    service = AgentPresetService(session=session, role=svc_admin_role)
+
+    with pytest.raises(TracecatValidationError) as create_exc:
+        await service.create_preset(
+            AgentPresetCreate(
+                name="Inherited triage",
+                slug="inherited-triage",
+                inherit_default_model=True,
+            )
+        )
+    assert create_exc.value.detail == {"code": "inherit_default_model_disabled"}
+
+    pinned = await service.create_preset(
+        AgentPresetCreate(
+            name="Pinned triage",
+            slug="pinned-triage",
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+        )
+    )
+    with pytest.raises(TracecatValidationError) as update_exc:
+        await service.update_preset(
+            pinned, AgentPresetUpdate(inherit_default_model=True)
+        )
+    assert update_exc.value.detail == {"code": "inherit_default_model_disabled"}
+    assert pinned.model_name == "gpt-4o-mini"
+
+
+@pytest.mark.anyio
+async def test_sync_import_refuses_inheriting_presets_when_flag_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sync import of inherit_default_model: true is gated like the API."""
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    spec = WorkspaceSpec(
+        agent_presets={
+            "p1": AgentPresetResourceSpec(
+                id="p1",
+                slug="inheriting",
+                name="Inheriting",
+                inherit_default_model=True,
+            )
+        }
+    )
+
+    # The gate runs before any database work, so no mapping service is needed.
+    with pytest.raises(TracecatValidationError) as exc:
+        await AgentPresetAdapter().import_specs(cast(Any, None), spec)
+    assert exc.value.detail == {"code": "inherit_default_model_disabled"}
+
+
+@pytest.mark.anyio
+async def test_inheriting_preset_stays_editable_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    builtin_content_pack_on: None,
+) -> None:
+    """A preset that already inherits can still be saved after the flag is off."""
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    preset = await service.create_preset(
+        AgentPresetCreate(
+            name="Inherited triage",
+            slug="inherited-triage",
+            inherit_default_model=True,
+        )
+    )
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+
+    updated = await service.update_preset(
+        preset,
+        AgentPresetUpdate(inherit_default_model=True, instructions="Be brief."),
+    )
+
+    assert is_inherited_model(updated.model_name, updated.model_provider)
+    assert updated.instructions == "Be brief."
+
+
+@pytest.mark.anyio
+async def test_preset_inherit_default_model_lifecycle_and_runtime_resolution(
+    session: AsyncSession,
+    svc_organization: Organization,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    builtin_content_pack_on: None,
+) -> None:
+    """Inheriting presets store no model, track org default changes, and fail cleanly when unset or disabled."""
+    service = AgentPresetService(session=session, role=svc_admin_role)
+
+    # Create with inherit_default_model=True when no org default exists at all.
+    preset = await service.create_preset(
+        AgentPresetCreate(
+            name="Inherited triage",
+            slug="inherited-triage",
+            inherit_default_model=True,
+        )
+    )
+    assert is_inherited_model(preset.model_name, preset.model_provider) is True
+    assert preset.model_name == INHERITED_MODEL_SENTINEL
+    assert preset.model_provider == INHERITED_MODEL_SENTINEL
+    assert preset.catalog_id is None
+
+    read = await service.build_preset_read(preset)
+    assert read.inherit_default_model is True
+    assert read.model_name is None
+    assert read.model_provider is None
+
+    # Running with no org default raises a coded error naming what to set.
+    with pytest.raises(PresetDefaultModelUnavailableError) as no_default_exc:
+        await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert no_default_exc.value.detail == {"code": "default_model_not_set"}
+    assert "organization agent settings" in str(no_default_exc.value)
+
+    # Seed two org-enabled models, set model_a as org default.
+    model_a = AgentCatalog(
+        organization_id=None,
+        custom_provider_id=None,
+        model_provider="openai",
+        model_name="gpt-5-mini",
+        model_metadata={},
+    )
+    model_b = AgentCatalog(
+        organization_id=None,
+        custom_provider_id=None,
+        model_provider="anthropic",
+        model_name="claude-sonnet-4-6",
+        model_metadata={},
+    )
+    session.add_all([model_a, model_b])
+    await session.flush()
+    session.add_all(
+        [
+            AgentModelAccess(
+                organization_id=svc_organization.id,
+                workspace_id=None,
+                catalog_id=model_a.id,
+            ),
+            AgentModelAccess(
+                organization_id=svc_organization.id,
+                workspace_id=None,
+                catalog_id=model_b.id,
+            ),
+        ]
+    )
+    default_setting = OrganizationSetting(
+        organization_id=svc_organization.id,
+        key="agent_default_model_catalog_id",
+        value=f'"{model_a.id}"'.encode(),
+        value_type="json",
+        is_encrypted=False,
+    )
+    session.add(default_setting)
+    await session.commit()
+
+    # Runtime resolves model_a.
+    resolved_a = await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert resolved_a.model_name == "gpt-5-mini"
+    assert resolved_a.model_provider == "openai"
+    assert resolved_a.catalog_id == model_a.id
+
+    # Restrict workspace access to only model_b -> default model_a is not enabled here.
+    session.add(
+        AgentModelAccess(
+            organization_id=svc_organization.id,
+            workspace_id=svc_workspace.id,
+            catalog_id=model_b.id,
+        )
+    )
+    await session.commit()
+
+    with pytest.raises(PresetDefaultModelUnavailableError) as not_enabled_exc:
+        await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert not_enabled_exc.value.detail is not None
+    assert not_enabled_exc.value.detail["code"] == "default_model_not_enabled"
+    assert "workspace agent model settings" in str(not_enabled_exc.value)
+
+    # Change org default to model_b -> next run picks up model_b automatically.
+    default_setting.value = f'"{model_b.id}"'.encode()
+    await session.commit()
+
+    resolved_b = await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert resolved_b.model_name == "claude-sonnet-4-6"
+    assert resolved_b.model_provider == "anthropic"
+    assert resolved_b.catalog_id == model_b.id
+
+    # Updating explicit model fields without turning inherit off fails.
+    with pytest.raises(TracecatValidationError) as conflict_exc:
+        await service.update_preset(
+            preset,
+            AgentPresetUpdate(
+                model_name="claude-sonnet-4-6", model_provider="anthropic"
+            ),
+        )
+    assert conflict_exc.value.detail == {"code": "inherit_default_model_conflict"}
+
+    # Turning inherit off without supplying a model fails.
+    with pytest.raises(TracecatValidationError) as required_exc:
+        await service.update_preset(
+            preset, AgentPresetUpdate(inherit_default_model=False)
+        )
+    assert required_exc.value.detail == {"code": "preset_model_required"}
+
+    # Switching inherit off with an enabled catalog model cuts version 2.
+    pinned = await service.update_preset(
+        preset,
+        AgentPresetUpdate(
+            inherit_default_model=False,
+            catalog_id=model_b.id,
+            model_name=model_b.model_name,
+            model_provider=model_b.model_provider,
+        ),
+    )
+    assert is_inherited_model(pinned.model_name, pinned.model_provider) is False
+    assert pinned.model_name == "claude-sonnet-4-6"
+    assert pinned.catalog_id == model_b.id
+
+    # Switching back to inherit clears model fields and cuts version 3.
+    reinherited = await service.update_preset(
+        pinned, AgentPresetUpdate(inherit_default_model=True)
+    )
+    assert (
+        is_inherited_model(reinherited.model_name, reinherited.model_provider) is True
+    )
+    assert reinherited.model_name == INHERITED_MODEL_SENTINEL
+    assert reinherited.model_provider == INHERITED_MODEL_SENTINEL
+    assert reinherited.catalog_id is None
+
+    reinherited_read = await service.build_preset_read(reinherited)
+    assert reinherited_read.inherit_default_model is True
+    assert reinherited_read.model_name is None
+    assert reinherited_read.model_provider is None
+
+    versions = (
+        await service.list_versions(preset.id, CursorPaginationParams(limit=10))
+    ).items
+    assert len(versions) == 3
+    v2 = await service.get_version(versions[1].id)
+    v3 = await service.get_version(versions[0].id)
+    assert v2 is not None and v3 is not None
+    diff = await service.compare_versions(v2, v3)
+    assert any(c.field == "inherit_default_model" for c in diff.scalar_changes)

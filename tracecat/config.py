@@ -6,6 +6,7 @@ import re
 import uuid
 from enum import StrEnum
 from ipaddress import IPv4Network, IPv6Network, ip_network
+from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import urlsplit
 
@@ -294,6 +295,17 @@ TRACECAT__COPILOT_SKILLS_DIR = (
 Deliberately outside the Python package tree. These are markdown the agent reads,
 not code that gets imported, and keeping them out of `packages/` means neither the
 wheel build nor a development bind mount can serve a stale copy."""
+
+TRACECAT__CONTENT_PACK_DIR = os.environ.get("TRACECAT__CONTENT_PACK_DIR") or str(
+    Path(__file__).parents[1] / "content" / "builtin"
+)
+"""Directory holding the built-in content pack (manifest, skills, workflows).
+
+Images copy `content/builtin` here and set the variable, because production
+installs the package without the repository tree. Unset, it falls back to the
+source checkout's `content/builtin` for local runs and tests. The fallback is
+pure path arithmetic: this module is imported inside the Temporal workflow
+sandbox, which rejects filesystem calls such as `Path.resolve()`."""
 
 TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS = int(
     os.environ.get("TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS") or 8

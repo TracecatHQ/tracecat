@@ -2,11 +2,11 @@
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter, model_validator
 
-from tracecat.agent.preset.schemas import AgentPresetToolSummary
+from tracecat.agent.preset.schemas import AgentPresetToolSummary, is_inherited_model
 from tracecat.core.schemas import Schema
 from tracecat.tags.schemas import TagRead
 
@@ -51,13 +51,25 @@ class AgentPresetDirectoryItem(BaseModel):
     slug: str
     description: str | None
     use_in_chat: bool = Field(default=False)
-    model_provider: str
-    model_name: str
+    inherit_default_model: bool = Field(default=False)
+    model_provider: str | None = None
+    model_name: str | None = None
     folder_id: uuid.UUID | None
     tags: list[TagRead]
     tool_summary: AgentPresetToolSummary = Field(default_factory=AgentPresetToolSummary)
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def normalize_inherited_model_fields(self) -> Self:
+        # Derived from the stored sentinel pair; never raises.
+        if self.inherit_default_model or is_inherited_model(
+            self.model_name, self.model_provider
+        ):
+            self.inherit_default_model = True
+            self.model_name = None
+            self.model_provider = None
+        return self
 
 
 DirectoryItem = Annotated[

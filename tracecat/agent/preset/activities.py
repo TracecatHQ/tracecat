@@ -11,6 +11,7 @@ from temporalio import activity
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.error_policy import (
+    agent_default_model_unavailable,
     agent_preparation_failed,
     agent_provider_credentials_missing,
     invalid_agent_configuration,
@@ -40,10 +41,12 @@ from tracecat.auth.types import Role
 from tracecat.db.models import AgentCatalog
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
+    PresetDefaultModelUnavailableError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.temporal.errors import raise_application_error_from_classification
 
 
@@ -87,11 +90,13 @@ class ResolveAgentsConfigActivityInput(BaseModel):
     parent_preset_id: uuid.UUID | None = None
     parent_slug: str | None = None
     follow_latest_versions: bool | None = None
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT
 
 
 class ResolveAgentConfigActivityInput(BaseModel):
     role: Role
     source: AgentPresetRef | AgentConfigPayload
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT
 
 
 class PrepareAgentRunActivityInput(BaseModel):
@@ -100,6 +105,7 @@ class PrepareAgentRunActivityInput(BaseModel):
     session_id: uuid.UUID
     parent_preset_id: uuid.UUID | None = None
     parent_slug: str | None = None
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT
 
 
 class PrepareAgentRunResult(BaseModel):
@@ -258,6 +264,7 @@ async def _resolve_root_agent_config(
     *,
     role: Role,
     source: AgentPresetRef | AgentConfigPayload,
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     gateway_cache: dict[tuple[str, uuid.UUID | None], CustomModelProviderConfigResult]
     | None = None,
 ) -> AgentConfigPayload:
@@ -273,6 +280,7 @@ async def _resolve_root_agent_config(
                 # The workflow may override actions, then prunes tool
                 # tunnels against the final actions itself.
                 prune_tool_tunnels=False,
+                environment=environment,
                 # DurableAgentWorkflow resolves subagents immediately
                 # after this step; avoid repeating child policy checks.
                 resolve_subagents=False,
@@ -306,11 +314,18 @@ async def resolve_agent_config_activity(
     try:
         async with AgentManagementService.with_session(role=args.role) as service:
             return await _resolve_root_agent_config(
-                service, role=args.role, source=args.source
+                service,
+                role=args.role,
+                source=args.source,
+                environment=args.environment,
             )
     except AgentProviderCredentialsNotFoundError as exc:
         raise_application_error_from_classification(
             agent_provider_credentials_missing(exc)
+        )
+    except PresetDefaultModelUnavailableError as exc:
+        raise_application_error_from_classification(
+            agent_default_model_unavailable(exc)
         )
     except (
         TracecatAuthorizationError,
@@ -361,6 +376,7 @@ async def resolve_agents_config_activity(
                 parent_slug=args.parent_slug,
                 include_runtime_config=True,
                 follow_latest_versions=follow_latest_versions,
+                environment=args.environment,
             )
             runtime_config = resolved.to_runtime_config()
             if any(
@@ -375,6 +391,10 @@ async def resolve_agents_config_activity(
     except ValidationError as exc:
         raise_application_error_from_classification(
             agent_preparation_failed(exc, retryable=False)
+        )
+    except PresetDefaultModelUnavailableError as exc:
+        raise_application_error_from_classification(
+            agent_default_model_unavailable(exc)
         )
     except (
         TracecatAuthorizationError,
@@ -398,6 +418,7 @@ async def prepare_agent_run_activity(
                 service,
                 role=args.role,
                 source=args.source,
+                environment=args.environment,
                 gateway_cache=gateway_cache,
             )
 
@@ -430,6 +451,7 @@ async def prepare_agent_run_activity(
                 parent_slug=args.parent_slug,
                 include_runtime_config=True,
                 follow_latest_versions=follow_latest_versions,
+                environment=args.environment,
             )
             runtime_config = await _apply_gateway_provider_configs_to_subagents(
                 service,
@@ -444,6 +466,10 @@ async def prepare_agent_run_activity(
     except AgentProviderCredentialsNotFoundError as exc:
         raise_application_error_from_classification(
             agent_provider_credentials_missing(exc)
+        )
+    except PresetDefaultModelUnavailableError as exc:
+        raise_application_error_from_classification(
+            agent_default_model_unavailable(exc)
         )
     except ValidationError as exc:
         raise_application_error_from_classification(

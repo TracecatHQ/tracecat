@@ -113,7 +113,7 @@ class EventSourceAdapter(FlatManifestAdapter):
         self, workspace_service: SyncMappingService
     ) -> ResourceProjection:
         """Project every live event source into specs."""
-        if workspace_service.is_managed_rollout:
+        if workspace_service.is_managed_writer:
             return ResourceProjection(specs={}, resources=[])
         sources = await _list_sources(_service(workspace_service))
         if not sources:
@@ -221,7 +221,7 @@ class EventSourceAdapter(FlatManifestAdapter):
         workspace_spec: WorkspaceSpec,
     ) -> list[ImportedResource]:
         """Create or update each event source through the trigger service."""
-        if workspace_service.is_managed_rollout or not workspace_spec.event_sources:
+        if workspace_service.is_managed_writer or not workspace_spec.event_sources:
             return []
         service = _service(workspace_service)
         imported: list[ImportedResource] = []

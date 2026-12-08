@@ -151,7 +151,7 @@ class TriggerAdapter(FlatManifestAdapter):
 
         The service lists only kinds the organization is entitled to.
         """
-        if workspace_service.is_managed_rollout:
+        if workspace_service.is_managed_writer:
             return ResourceProjection(specs={}, resources=[])
         triggers = await _list_triggers(_service(workspace_service))
         if not triggers:
@@ -299,7 +299,7 @@ class TriggerAdapter(FlatManifestAdapter):
         ``commit_spec``: references are checked against it, so an unchanged
         table or target still counts as in the commit.
         """
-        if workspace_service.is_managed_rollout or not workspace_spec.triggers:
+        if workspace_service.is_managed_writer or not workspace_spec.triggers:
             return []
         commit = workspace_service.commit_spec or workspace_spec
         service = _service(workspace_service)

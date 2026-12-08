@@ -30,6 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.types import Role
+from tracecat.content_pack.flag import content_pack_enabled
+from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.db.common import DBConstraints
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import Action, Workflow
@@ -42,6 +44,7 @@ from tracecat.dsl.common import (
 from tracecat.dsl.schemas import DSLConfig
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.managed_resources.guard import bypass_active
 from tracecat.mcp.json_patch import validate_patch_paths
 from tracecat.mcp.schemas import (
     JsonPatchOperation,
@@ -792,12 +795,28 @@ async def _raise_if_alias_taken(
     workflow_id: WorkflowUUID,
     alias: str,
 ) -> None:
-    """Raise ``WorkflowEditError`` if another workflow already owns ``alias``.
+    """Raise ``WorkflowEditError`` if ``alias`` is reserved or owned by another workflow.
 
     Mirrors the unique constraint ``uq_workflow_alias_workspace_id`` as an
     application-level pre-check so the conflict is recoverable (and visible to
     ``validate_only``) instead of bubbling out of the commit as a 500.
     """
+    if (
+        content_pack_enabled()
+        and not bypass_active()
+        and alias.startswith(BUILTIN_NAME_PREFIX)
+    ):
+        current_alias = await session.scalar(
+            select(Workflow.alias).where(
+                Workflow.workspace_id == workspace_id,
+                Workflow.id == workflow_id,
+            )
+        )
+        if current_alias != alias:
+            raise WorkflowEditError(
+                f"Workflow alias '{alias}' uses the reserved "
+                f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources"
+            )
     existing_id = await session.scalar(
         select(Workflow.id).where(
             Workflow.workspace_id == workspace_id,
