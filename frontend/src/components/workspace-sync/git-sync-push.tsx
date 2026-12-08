@@ -55,6 +55,7 @@ import {
   getWorkspaceSyncPushOutcome,
   type WorkspaceSyncPushMode,
 } from "@/components/workspace-sync/push-target-policy"
+import { SyncOperationIndicator } from "@/components/workspace-sync/sync-operation-status"
 import {
   useWorkspacePackage,
   WORKSPACE_SYNC_PACKAGE_QUERY_KEY,
@@ -396,6 +397,7 @@ export function GitSyncPushTab({
         }
         actions={
           <>
+            <SyncOperationIndicator workspaceId={workspaceId} />
             {visiblePreview && (
               <GitSyncPreviewButton
                 hasPreview

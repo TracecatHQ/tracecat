@@ -71,6 +71,7 @@ import {
   getWorkspaceSyncResourceAbbr,
   getWorkspaceSyncResourceLabel,
 } from "@/components/workspace-sync/resource-metadata"
+import { SyncOperationIndicator } from "@/components/workspace-sync/sync-operation-status"
 import { SyncOperationWaitCancelled } from "@/hooks/use-sync-operation"
 import { useWorkflowSync } from "@/hooks/use-workspace-sync"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -448,6 +449,7 @@ export function GitSyncPullTab({
         }
         actions={
           <>
+            <SyncOperationIndicator workspaceId={workspaceId} />
             {(showPreview || pullResult) && (
               <GitSyncPreviewButton
                 hasPreview

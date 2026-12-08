@@ -27,6 +27,8 @@ import {
 import { useGitHubAppRepositories, useWorkspaceSettings } from "@/lib/hooks"
 
 jest.mock("@/components/workspace-sync/sync-operation-status", () => ({
+  useSyncOperationHistory: () => undefined,
+  SyncOperationIndicator: () => null,
   SyncOperationStatus: () => <div data-testid="sync-operation-status" />,
 }))
 const mockExportWorkspace = jest.fn()
@@ -276,6 +278,10 @@ describe("GitSyncView connected", () => {
     const header = screen.getByRole("banner")
     expect(within(header).getByRole("tablist")).toBeInTheDocument()
     expect(within(header).getByText("Connected")).toBeInTheDocument()
+    expect(
+      screen.queryByTestId("sync-operation-status")
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
 
     const bar = screen.getByRole("group", { name: "Push actions" })
     expect(
