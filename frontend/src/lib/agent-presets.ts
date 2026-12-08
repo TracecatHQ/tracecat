@@ -62,6 +62,23 @@ export const AGENT_PRESET_PUBLISHING_FIELDS: ReadonlySet<string> = new Set([
   "enable_internet_access",
 ])
 
+/**
+ * Whether the agent builder offers "Workspace default" as a model choice.
+ *
+ * Default-model inheritance ships with the builtin-content-pack flag. With the
+ * flag off, the option stays only for a preset that already inherits, so it
+ * can still be shown and saved as it is.
+ */
+export function canOfferWorkspaceDefaultModel({
+  builtinContentPackEnabled,
+  savedInheritsDefaultModel,
+}: {
+  builtinContentPackEnabled: boolean
+  savedInheritsDefaultModel: boolean
+}): boolean {
+  return builtinContentPackEnabled || savedInheritsDefaultModel
+}
+
 export function buildSkillCommandItemValue({
   id,
   name,

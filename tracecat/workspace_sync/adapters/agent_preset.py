@@ -19,7 +19,10 @@ from tracecat.agent.preset.schemas import (
     exposed_preset_model_field,
     is_inherited_model,
 )
-from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.preset.service import (
+    AgentPresetService,
+    ensure_model_inheritance_enabled,
+)
 from tracecat.agent.preset.types import SkillBindingSpec
 from tracecat.agent.subagents import (
     AgentSubagentsConfig,
@@ -1307,6 +1310,9 @@ class AgentPresetAdapter(DirectoryManifestAdapter):
         # Compute the parent-after-subagent order up front so pass 2 can resolve
         # subagent refs once their child presets already exist.
         import_order = self._preset_import_order(presets)
+        if any(spec.inherit_default_model for spec in presets.values()):
+            # Default-model inheritance ships with the builtin-content-pack flag.
+            ensure_model_inheritance_enabled()
         if any(spec.is_workspace_default is not None for spec in presets.values()):
             check_scopes(workspace_service.role, "workspace:update")
         await self._lock_import_dependencies(workspace_service, presets)

@@ -165,6 +165,7 @@ import {
   useUpdateAgentPreset,
 } from "@/hooks/use-agent-presets"
 import { useAuth } from "@/hooks/use-auth"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import {
   useCreateChat,
   useGetChatVercel,
@@ -184,6 +185,7 @@ import {
   type AgentPresetFormMode,
   buildAgentPresetUpdatePayload,
   buildSkillCommandItemValue,
+  canOfferWorkspaceDefaultModel,
 } from "@/lib/agent-presets"
 import type { ModelInfo } from "@/lib/chat"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -2751,6 +2753,12 @@ function AgentPresetSettingsRows({
     control: form.control,
     name: "inheritDefaultModel",
   })
+  const builtinContentPackEnabled = useBuiltinContentPackEnabled()
+  const allowWorkspaceDefault = canOfferWorkspaceDefaultModel({
+    builtinContentPackEnabled,
+    savedInheritsDefaultModel:
+      form.formState.defaultValues?.inheritDefaultModel === true,
+  })
   const catalogId = useWatch({ control: form.control, name: "catalog_id" })
   const sourceId = useWatch({ control: form.control, name: "source_id" })
   const modelProvider = useWatch({
@@ -2806,7 +2814,7 @@ function AgentPresetSettingsRows({
         <AgentModelCombobox
           options={enabledModelOptions}
           value={{ catalogId, sourceId, modelProvider, modelName, baseUrl }}
-          allowWorkspaceDefault
+          allowWorkspaceDefault={allowWorkspaceDefault}
           inheritDefaultModel={inheritDefaultModel}
           defaultModelOption={defaultModelOption}
           onSelectWorkspaceDefault={() =>

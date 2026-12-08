@@ -95,6 +95,7 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.feature_flags import FeatureFlag
 from tracecat.integrations.enums import MCPAuthType
 from tracecat.integrations.service import IntegrationService
 from tracecat.pagination import BaseCursorPaginator, CursorPaginationParams
@@ -107,7 +108,9 @@ from tracecat.storage.blob import ensure_bucket_exists
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate
 from tracecat.tables.service import TablesService
+from tracecat.workspace_sync.adapters.agent_preset import AgentPresetAdapter
 from tracecat.workspace_sync.enums import SyncResourceType
+from tracecat.workspace_sync.schemas import AgentPresetResourceSpec, WorkspaceSpec
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -5856,12 +5859,112 @@ async def test_tool_policy_preview_reports_counts_over_the_tool_limit(
     assert preview.resource_tool_count == 4
 
 
+@pytest.fixture
+def builtin_content_pack_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn on the flag that default-model inheritance ships behind."""
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
+
+
+@pytest.mark.anyio
+async def test_preset_model_inheritance_refused_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without builtin-content-pack, nothing starts inheriting the default model."""
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    service = AgentPresetService(session=session, role=svc_admin_role)
+
+    with pytest.raises(TracecatValidationError) as create_exc:
+        await service.create_preset(
+            AgentPresetCreate(
+                name="Inherited triage",
+                slug="inherited-triage",
+                inherit_default_model=True,
+            )
+        )
+    assert create_exc.value.detail == {"code": "inherit_default_model_disabled"}
+
+    pinned = await service.create_preset(
+        AgentPresetCreate(
+            name="Pinned triage",
+            slug="pinned-triage",
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+        )
+    )
+    with pytest.raises(TracecatValidationError) as update_exc:
+        await service.update_preset(
+            pinned, AgentPresetUpdate(inherit_default_model=True)
+        )
+    assert update_exc.value.detail == {"code": "inherit_default_model_disabled"}
+    assert pinned.model_name == "gpt-4o-mini"
+
+
+@pytest.mark.anyio
+async def test_sync_import_refuses_inheriting_presets_when_flag_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sync import of inherit_default_model: true is gated like the API."""
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    spec = WorkspaceSpec(
+        agent_presets={
+            "p1": AgentPresetResourceSpec(
+                id="p1",
+                slug="inheriting",
+                name="Inheriting",
+                inherit_default_model=True,
+            )
+        }
+    )
+
+    # The gate runs before any database work, so no mapping service is needed.
+    with pytest.raises(TracecatValidationError) as exc:
+        await AgentPresetAdapter().import_specs(cast(Any, None), spec)
+    assert exc.value.detail == {"code": "inherit_default_model_disabled"}
+
+
+@pytest.mark.anyio
+async def test_inheriting_preset_stays_editable_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    builtin_content_pack_on: None,
+) -> None:
+    """A preset that already inherits can still be saved after the flag is off."""
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    preset = await service.create_preset(
+        AgentPresetCreate(
+            name="Inherited triage",
+            slug="inherited-triage",
+            inherit_default_model=True,
+        )
+    )
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+
+    updated = await service.update_preset(
+        preset,
+        AgentPresetUpdate(inherit_default_model=True, instructions="Be brief."),
+    )
+
+    assert is_inherited_model(updated.model_name, updated.model_provider)
+    assert updated.instructions == "Be brief."
+
+
 @pytest.mark.anyio
 async def test_preset_inherit_default_model_lifecycle_and_runtime_resolution(
     session: AsyncSession,
     svc_organization: Organization,
     svc_workspace: Workspace,
     svc_admin_role: Role,
+    builtin_content_pack_on: None,
 ) -> None:
     """Inheriting presets store no model, track org default changes, and fail cleanly when unset or disabled."""
     service = AgentPresetService(session=session, role=svc_admin_role)

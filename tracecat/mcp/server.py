@@ -13327,7 +13327,8 @@ async def create_agent_preset(
             description=(
                 "When true, the preset has no model of its own and resolves the "
                 "workspace/organization default model at run time. Cannot be "
-                "combined with model_name, model_provider, or base_url."
+                "combined with model_name, model_provider, or base_url. Needs "
+                "the builtin-content-pack feature flag."
             )
         ),
     ] = None,
@@ -13477,7 +13478,8 @@ async def update_agent_preset(
                 "Set true to clear the preset's explicit model and resolve the "
                 "workspace/organization default at run time, or false with "
                 "model_name and model_provider to pin a specific model. Omit to "
-                "leave unchanged."
+                "leave unchanged. Switching to true needs the "
+                "builtin-content-pack feature flag."
             )
         ),
     ] = None,

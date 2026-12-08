@@ -4,6 +4,7 @@ import {
   buildDuplicateAgentPresetPayload,
   buildDuplicateAgentSlug,
   buildSkillCommandItemValue,
+  canOfferWorkspaceDefaultModel,
   canSubmitAgentPresetForm,
   getAgentPresetErrorMessage,
 } from "@/lib/agent-presets"
@@ -251,5 +252,34 @@ describe("canSubmitAgentPresetForm", () => {
     expect(() => {
       document.querySelector(`[cmdk-item=""][data-value="${value}"]`)
     }).not.toThrow()
+  })
+})
+
+describe("canOfferWorkspaceDefaultModel", () => {
+  it("offers Workspace default when the builtin-content-pack flag is on", () => {
+    expect(
+      canOfferWorkspaceDefaultModel({
+        builtinContentPackEnabled: true,
+        savedInheritsDefaultModel: false,
+      })
+    ).toBe(true)
+  })
+
+  it("hides it for pinned presets when the flag is off", () => {
+    expect(
+      canOfferWorkspaceDefaultModel({
+        builtinContentPackEnabled: false,
+        savedInheritsDefaultModel: false,
+      })
+    ).toBe(false)
+  })
+
+  it("keeps it for a preset that already inherits when the flag is off", () => {
+    expect(
+      canOfferWorkspaceDefaultModel({
+        builtinContentPackEnabled: false,
+        savedInheritsDefaultModel: true,
+      })
+    ).toBe(true)
   })
 })

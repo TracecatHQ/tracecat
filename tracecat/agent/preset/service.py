@@ -169,6 +169,24 @@ _MANAGED_DERIVED_FIELDS = ("enable_internet_access", "tool_tunnels")
 """Preset fields derived from its skills that a managed preset must keep."""
 
 
+def ensure_model_inheritance_enabled() -> None:
+    """Refuse to start default-model inheritance while the feature is off.
+
+    Inheritance ships with the ``builtin-content-pack`` flag, so nothing writes
+    an inheriting preset before every pod can run one. Presets that already
+    inherit keep working; only new inheritance is refused.
+
+    Raises:
+        TracecatValidationError: When the builtin content pack is disabled.
+    """
+    if not content_pack_enabled():
+        raise TracecatValidationError(
+            "Inheriting the workspace default model requires the "
+            "builtin-content-pack feature flag",
+            detail={"code": "inherit_default_model_disabled"},
+        )
+
+
 def _preset_values(preset: AgentPreset, fields: Iterable[str]) -> dict[str, object]:
     """Return the preset's stored value for each update field it has a column for.
 
@@ -714,6 +732,8 @@ class AgentPresetService(BaseWorkspaceService):
             )
         resource_bindings = params.resource_bindings or []
         await self.resources.validate(resource_bindings)
+        if params.inherit_default_model:
+            ensure_model_inheritance_enabled()
         catalog_entry: AgentCatalog | None = None
         if not params.inherit_default_model and params.catalog_id is not None:
             catalog_entry = await self._get_enabled_catalog_entry(params.catalog_id)
@@ -1061,6 +1081,8 @@ class AgentPresetService(BaseWorkspaceService):
             for field in ("model_name", "model_provider", "catalog_id", "base_url")
         )
         if target_inherit:
+            if not currently_inherits:
+                ensure_model_inheritance_enabled()
             if model_fields_provided:
                 raise TracecatValidationError(
                     "Cannot set model fields while inherit_default_model is true; "
