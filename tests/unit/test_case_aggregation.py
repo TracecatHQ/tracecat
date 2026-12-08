@@ -1,6 +1,7 @@
 """Case aggregation against real PostgreSQL, including HTTP serialization."""
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import get_args
@@ -18,7 +19,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.service import CasesService
 from tracecat.contexts import ctx_role
-from tracecat.db.engine import get_async_session
+from tracecat.db.engine import AuthSession, get_async_session
 from tracecat.db.models import (
     Case,
     CaseDropdownDefinition,
@@ -34,6 +35,7 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.executor.action_gateway.app import create_app
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 
 pytestmark = pytest.mark.anyio
 
@@ -1007,6 +1009,15 @@ async def test_dropdown_entitlement_required_for_every_use(
     await add_dropdown(service, "verdict")
     await add_case(service)
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+
+    @asynccontextmanager
+    async def _auth_session_cm() -> AsyncIterator[AuthSession]:
+        yield AuthSession(service.session)
+
+    monkeypatch.setattr(
+        "tracecat.tiers.access.get_async_session_auth_context_manager",
+        _auth_session_cm,
+    )
     tier = Tier(
         display_name="Synthetic restricted tier", entitlements={"case_addons": False}
     )
@@ -1016,6 +1027,7 @@ async def test_dropdown_entitlement_required_for_every_use(
         OrganizationTier(organization_id=service.organization_id, tier_id=tier.id)
     )
     await service.session.flush()
+    invalidate_org_entitlement_cache(service.organization_id)
     for payload in [
         {"group_by": ["dropdowns.verdict"]},
         {"group_by": [], "aggs": [{"function": "count", "field": "dropdowns.verdict"}]},

@@ -313,3 +313,288 @@ async def test_set_rls_context_executes_once_on_fresh_session(db: Any) -> None:
             assert len(set_config_calls) == 2
     finally:
         event.remove(engine.sync_engine, "before_cursor_execute", _on_execute)
+
+
+async def _read_pg_rls_settings(
+    session: AsyncSession,
+) -> tuple[str, str, str, str]:
+    row = (
+        await session.execute(
+            text(
+                "SELECT "
+                "current_setting('app.rls_bypass', true), "
+                "current_setting('app.current_org_id', true), "
+                "current_setting('app.current_workspace_id', true), "
+                "current_setting('app.current_user_id', true)"
+            )
+        )
+    ).one()
+    return (str(row[0] or ""), str(row[1] or ""), str(row[2] or ""), str(row[3] or ""))
+
+
+@pytest.mark.anyio
+async def test_set_rls_context_deduplicates_identical_calls_in_same_transaction(
+    db: Any,
+) -> None:
+    """Identical set_rls_context calls in one open transaction execute once."""
+    _ = db
+    engine = get_async_engine()
+    set_config_calls: list[str] = []
+
+    def _on_execute(
+        _conn: Any,
+        _cursor: Any,
+        statement: str,
+        _params: Any,
+        _ctx: Any,
+        _execmany: bool,
+    ) -> None:
+        if "set_config(" in statement:
+            set_config_calls.append(statement)
+
+    org_a = uuid.uuid4()
+    ws_a = uuid.uuid4()
+    user_a = uuid.uuid4()
+    org_b = uuid.uuid4()
+
+    event.listen(engine.sync_engine, "before_cursor_execute", _on_execute)
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            # First call opens transaction and applies context.
+            await set_rls_context(
+                session, org_id=org_a, workspace_id=ws_a, user_id=user_a, bypass=False
+            )
+            assert len(set_config_calls) == 1
+
+            # Identical call in the same open transaction is skipped.
+            await set_rls_context(
+                session, org_id=org_a, workspace_id=ws_a, user_id=user_a, bypass=False
+            )
+            assert len(set_config_calls) == 1
+            assert await _read_pg_rls_settings(session) == (
+                RLS_BYPASS_OFF,
+                str(org_a),
+                str(ws_a),
+                str(user_a),
+            )
+
+            # Changing any field executes set_config immediately.
+            await set_rls_context(
+                session, org_id=org_b, workspace_id=ws_a, user_id=user_a, bypass=False
+            )
+            assert len(set_config_calls) == 2
+            assert await _read_pg_rls_settings(session) == (
+                RLS_BYPASS_OFF,
+                str(org_b),
+                str(ws_a),
+                str(user_a),
+            )
+
+            # After commit, a new transaction MUST apply set_config again.
+            await session.commit()
+            await set_rls_context(
+                session, org_id=org_b, workspace_id=ws_a, user_id=user_a, bypass=False
+            )
+            assert len(set_config_calls) == 3
+
+            # After rollback, a new transaction MUST apply set_config again.
+            await session.rollback()
+            await set_rls_context(
+                session, org_id=org_b, workspace_id=ws_a, user_id=user_a, bypass=False
+            )
+            assert len(set_config_calls) == 4
+
+            # After commit + after_begin reapply via a query, identical call dedups.
+            await session.commit()
+            await session.execute(text("SELECT 1"))
+            assert len(set_config_calls) == 5
+            await set_rls_context(
+                session, org_id=org_b, workspace_id=ws_a, user_id=user_a, bypass=False
+            )
+            assert len(set_config_calls) == 5
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", _on_execute)
+
+
+@pytest.mark.anyio
+async def test_set_rls_context_reapplies_after_savepoint_rollback(db: Any) -> None:
+    """Savepoint rollback reverts PostgreSQL set_config; dedup must never skip reapply."""
+    _ = db
+    engine = get_async_engine()
+    org_a = uuid.uuid4()
+    ws_a = uuid.uuid4()
+    org_b = uuid.uuid4()
+    ws_b = uuid.uuid4()
+    user_id = uuid.uuid4()
+
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        # Direction 1 (security-critical): outer bypass=True -> savepoint tenant
+        # scope (bypass=False) -> savepoint rollback reverts PG to bypass=True ->
+        # subsequent tenant scope call MUST NOT be skipped!
+        await set_rls_context(
+            session, org_id=None, workspace_id=None, user_id=user_id, bypass=True
+        )
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_ON,
+            "",
+            "",
+            str(user_id),
+        )
+
+        with pytest.raises(RuntimeError, match="abort savepoint"):
+            async with session.begin_nested():
+                await set_rls_context(
+                    session,
+                    org_id=org_a,
+                    workspace_id=ws_a,
+                    user_id=user_id,
+                    bypass=False,
+                )
+                assert await _read_pg_rls_settings(session) == (
+                    RLS_BYPASS_OFF,
+                    str(org_a),
+                    str(ws_a),
+                    str(user_id),
+                )
+                raise RuntimeError("abort savepoint")
+
+        # PostgreSQL reverted set_config(..., true) back to outer bypass=True.
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_ON,
+            "",
+            "",
+            str(user_id),
+        )
+
+        # Calling the same tenant-scoped context again MUST execute and enforce RLS.
+        await set_rls_context(
+            session, org_id=org_a, workspace_id=ws_a, user_id=user_id, bypass=False
+        )
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_OFF,
+            str(org_a),
+            str(ws_a),
+            str(user_id),
+        )
+
+        # Direction 2: outer tenant A -> savepoint tenant B -> savepoint rollback ->
+        # calling tenant B again MUST execute and switch PostgreSQL to tenant B.
+        with pytest.raises(RuntimeError, match="abort savepoint 2"):
+            async with session.begin_nested():
+                await set_rls_context(
+                    session,
+                    org_id=org_b,
+                    workspace_id=ws_b,
+                    user_id=user_id,
+                    bypass=False,
+                )
+                raise RuntimeError("abort savepoint 2")
+
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_OFF,
+            str(org_a),
+            str(ws_a),
+            str(user_id),
+        )
+        await set_rls_context(
+            session, org_id=org_b, workspace_id=ws_b, user_id=user_id, bypass=False
+        )
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_OFF,
+            str(org_b),
+            str(ws_b),
+            str(user_id),
+        )
+
+        # Direction 3: raw savepoint-scoped bypass (managed_sns / managed_resources
+        # pattern) clears the applied marker on savepoint exit so subsequent
+        # set_rls_context calls execute cleanly.
+        savepoint = await session.begin_nested()
+        try:
+            await session.execute(
+                text(f"SELECT set_config('app.rls_bypass', '{RLS_BYPASS_ON}', true)")
+            )
+            assert (await _read_pg_rls_settings(session))[0] == RLS_BYPASS_ON
+        finally:
+            await savepoint.rollback()
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_OFF,
+            str(org_b),
+            str(ws_b),
+            str(user_id),
+        )
+        await set_rls_context(
+            session, org_id=org_b, workspace_id=ws_b, user_id=user_id, bypass=False
+        )
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_OFF,
+            str(org_b),
+            str(ws_b),
+            str(user_id),
+        )
+
+        # Direction 4: even a top-level raw set_config (literal or parameterized)
+        # invalidates the applied-context marker via do_orm_execute so a subsequent
+        # identical set_rls_context re-executes and restores bypass=off in Postgres.
+        await session.execute(
+            text(f"SELECT set_config('app.rls_bypass', '{RLS_BYPASS_ON}', true)")
+        )
+        assert (await _read_pg_rls_settings(session))[0] == RLS_BYPASS_ON
+        await set_rls_context(
+            session, org_id=org_b, workspace_id=ws_b, user_id=user_id, bypass=False
+        )
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_OFF,
+            str(org_b),
+            str(ws_b),
+            str(user_id),
+        )
+
+        await session.execute(
+            text("SELECT set_config(:name, :value, true)"),
+            {"name": "app.rls_bypass", "value": RLS_BYPASS_ON},
+        )
+        assert (await _read_pg_rls_settings(session))[0] == RLS_BYPASS_ON
+        await set_rls_context(
+            session, org_id=org_b, workspace_id=ws_b, user_id=user_id, bypass=False
+        )
+        assert await _read_pg_rls_settings(session) == (
+            RLS_BYPASS_OFF,
+            str(org_b),
+            str(ws_b),
+            str(user_id),
+        )
+
+        # Direction 5: raw set_config as the FIRST statement after commit/rollback
+        # triggers autobegin -> after_begin (which sets the applied marker) before
+        # running the raw write. The do_orm_execute finally hook must clear the
+        # marker AFTER execution so subsequent set_rls_context restores bypass=off.
+        for end_txn in (session.commit, session.rollback):
+            for stmt, params in (
+                (
+                    text(
+                        f"SELECT set_config('app.rls_bypass', '{RLS_BYPASS_ON}', true)"
+                    ),
+                    None,
+                ),
+                (
+                    text("SELECT set_config(:name, :value, true)"),
+                    {"name": "app.rls_bypass", "value": RLS_BYPASS_ON},
+                ),
+            ):
+                await end_txn()
+                await session.execute(stmt, params)
+                assert (await _read_pg_rls_settings(session))[0] == RLS_BYPASS_ON
+                await set_rls_context(
+                    session,
+                    org_id=org_b,
+                    workspace_id=ws_b,
+                    user_id=user_id,
+                    bypass=False,
+                )
+                assert await _read_pg_rls_settings(session) == (
+                    RLS_BYPASS_OFF,
+                    str(org_b),
+                    str(ws_b),
+                    str(user_id),
+                )

@@ -676,7 +676,10 @@ class AgentManagementService(BaseOrgService):
         secret = secrets[0]
         if is_external_reference(secret):
             await check_entitlement(
-                self.session, self.role, Entitlement.EXTERNAL_SECRET_STORES
+                self.session,
+                self.role,
+                Entitlement.EXTERNAL_SECRET_STORES,
+                use_cache=False,
             )
             reference = build_external_secret_reference(secret)
             # Release the DB connection before the remote call.

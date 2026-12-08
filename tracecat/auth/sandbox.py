@@ -165,7 +165,10 @@ class AuthSandbox:
             )
             if any(is_external_reference(secret) for secret in secrets):
                 await check_entitlement(
-                    service.session, service.role, Entitlement.EXTERNAL_SECRET_STORES
+                    service.session,
+                    service.role,
+                    Entitlement.EXTERNAL_SECRET_STORES,
+                    use_cache=False,
                 )
 
         # Filter out optional secrets
