@@ -5996,6 +5996,7 @@ class AgentProviderKeyBinding(TimestampMixin, Base):
             postgresql_where=text("preset_id IS NULL"),
         ),
         Index("ix_agent_provider_key_binding_key_id", "key_id"),
+        Index("ix_agent_provider_key_binding_workspace_id", "workspace_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)

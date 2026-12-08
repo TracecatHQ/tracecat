@@ -29,6 +29,7 @@ from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyWorkspaceFallbackUpdate,
 )
 from tracecat.agent.provider_key.service import AgentProviderKeyService
+from tracecat.audit.service import AuditService
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ORG_MEMBER_SCOPES
 from tracecat.db.errors import is_foreign_key_violation
@@ -587,6 +588,46 @@ async def test_soft_deleting_a_preset_removes_only_its_bindings(
     assert preset.deleted_at is not None
     assert [b.id for b in (await service.list_bindings(PageParams())).items] == [
         workspace_binding.id
+    ]
+
+
+@pytest.mark.anyio
+async def test_deleting_a_preset_audits_each_removed_binding(
+    service: AgentProviderKeyService,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    preset = await _preset(session, svc_workspace)
+    openai_binding = await service.create_binding(
+        _bind_preset(await _key(service, "openai-key"), preset)
+    )
+    anthropic_binding = await service.create_binding(
+        _bind_preset(await _key(service, "anthropic-key", "anthropic"), preset)
+    )
+    await service.create_binding(
+        AgentProviderKeyBindingCreate(
+            key_id=openai_binding.key_id, workspace_id=svc_workspace.id
+        )
+    )
+    create_event = AsyncMock()
+    monkeypatch.setattr(AuditService, "create_event", create_event)
+    workspace_role = service.role.model_copy(update={"workspace_id": svc_workspace.id})
+
+    await AgentPresetService(session, role=workspace_role).delete_preset(preset)
+
+    binding_events = [
+        call.kwargs
+        for call in create_event.await_args_list
+        if call.kwargs["resource_type"] == "agent_provider_key_binding"
+    ]
+    assert sorted(binding_events, key=lambda event: str(event["resource_id"])) == [
+        {
+            "resource_type": "agent_provider_key_binding",
+            "action": "delete",
+            "resource_id": binding_id,
+        }
+        for binding_id in sorted([openai_binding.id, anthropic_binding.id], key=str)
     ]
 
 

@@ -93,6 +93,7 @@ from tracecat.agent.types import (
     granted_tool_tunnels,
 )
 from tracecat.audit.logger import audit_log
+from tracecat.audit.service import AuditService
 from tracecat.authz.controls import require_scope
 from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.gate import (
@@ -1397,12 +1398,34 @@ class AgentPresetService(BaseWorkspaceService):
             .values(default_agent_preset_id=None)
         )
         # Soft delete skips the binding's ON DELETE CASCADE.
-        await self.session.execute(
-            sa.delete(AgentProviderKeyBinding).where(
-                AgentProviderKeyBinding.preset_id == preset.id
+        removed_binding_ids = (
+            await self.session.scalars(
+                sa.delete(AgentProviderKeyBinding)
+                .where(AgentProviderKeyBinding.preset_id == preset.id)
+                .returning(AgentProviderKeyBinding.id)
             )
-        )
+        ).all()
         await self.session.commit()
+        await self._audit_removed_bindings(removed_binding_ids)
+
+    async def _audit_removed_bindings(self, binding_ids: Sequence[uuid.UUID]) -> None:
+        """Record each provider key binding a preset delete removed, after commit."""
+        for binding_id in binding_ids:
+            try:
+                async with AuditService.with_session(
+                    role=self.role, session=self.session
+                ) as audit_service:
+                    await audit_service.create_event(
+                        resource_type="agent_provider_key_binding",
+                        action="delete",
+                        resource_id=binding_id,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "Failed to audit a provider key binding removed with its preset",
+                    binding_id=str(binding_id),
+                    error_type=type(exc).__name__,
+                )
 
     async def resolve_agent_preset_config(
         self,
