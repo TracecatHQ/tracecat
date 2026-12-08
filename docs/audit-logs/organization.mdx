@@ -57,7 +57,7 @@ Events can continue to reach the old endpoint for up to 30 seconds after the cha
 | `agent_peer_group_member` | `create` | An agent session was added to a peer group. |
 | `agent_peer_group_member` | `delete` | An agent session was removed from a peer group. |
 | `agent_preset` | `create` | An agent preset was created. |
-| `agent_preset` | `delete` | An agent preset was deleted. Its provider key bindings were also removed. |
+| `agent_preset` | `delete` | An agent preset was deleted. Each provider key binding removed with it is recorded as an `agent_provider_key_binding` delete. |
 | `agent_preset` | `update` | An agent preset was updated or restored to an earlier version. |
 | `agent_provider_key` | `create` | A named LLM provider key was created. |
 | `agent_provider_key` | `delete` | A named LLM provider key and its bindings were deleted. |
