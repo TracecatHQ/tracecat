@@ -15,7 +15,6 @@ from tracecat.agent.catalog.schemas import AgentCatalogAdminRead, AgentCatalogRe
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     TOKEN_RATE_FIELDS,
-    AgentCatalogCustomerLongContextRates,
     AgentCatalogCustomerRates,
     AgentCatalogLongContextRates,
     AgentCatalogTokenRates,
@@ -34,6 +33,13 @@ class MissingListLongContextTierError(TracecatValidationError):
     """Customer long-context rates on a model whose list rates have no long-context tier."""
 
 
+# A catalog row's list rates are the ones stored under its own organization.
+_OWN_LIST_PRICING = sa.and_(
+    AgentCatalogPricing.source == PricingSource.LIST,
+    AgentCatalogPricing.organization_id.is_not_distinct_from(
+        AgentCatalog.organization_id
+    ),
+)
 # Each tier rate's column, keyed by the rate name.
 _LONG_CONTEXT_COLUMNS = {field: f"long_context_{field}" for field in TOKEN_RATE_FIELDS}
 # Columns an upsert overwrites when a row already exists.
@@ -79,23 +85,29 @@ def _tier_rates(row: AgentCatalogPricing) -> dict[str, Decimal | None]:
     }
 
 
+def _base_rates(row: AgentCatalogPricing) -> dict[str, Decimal | None]:
+    return {field: getattr(row, field) for field in TOKEN_RATE_FIELDS}
+
+
 def _token_rates(row: AgentCatalogPricing) -> AgentCatalogTokenRates:
-    rates = AgentCatalogTokenRates.model_validate(row, from_attributes=True)
-    if row.long_context_threshold_tokens is None:
-        return rates
-    long_context = AgentCatalogLongContextRates.model_validate(
-        {"threshold_tokens": row.long_context_threshold_tokens, **_tier_rates(row)}
+    threshold = row.long_context_threshold_tokens
+    return AgentCatalogTokenRates.model_validate(
+        {
+            **_base_rates(row),
+            "long_context": {"threshold_tokens": threshold, **_tier_rates(row)}
+            if threshold is not None
+            else None,
+        }
     )
-    return rates.model_copy(update={"long_context": long_context})
 
 
 def _customer_rates(row: AgentCatalogPricing) -> AgentCatalogCustomerRates:
-    rates = AgentCatalogCustomerRates.model_validate(row, from_attributes=True)
-    tier_rates = _tier_rates(row)
-    if all(rate is None for rate in tier_rates.values()):
-        return rates
-    long_context = AgentCatalogCustomerLongContextRates.model_validate(tier_rates)
-    return rates.model_copy(update={"long_context": long_context})
+    return AgentCatalogCustomerRates.model_validate(
+        {
+            **_base_rates(row),
+            "long_context": _tier_rates(row),
+        }
+    )
 
 
 def _upsert(rows: Sequence[Mapping[str, object]]) -> Insert:
@@ -150,10 +162,7 @@ class AgentCatalogPricingService(BaseService):
             .join(AgentCatalog, AgentCatalog.id == AgentCatalogPricing.catalog_id)
             .where(
                 AgentCatalogPricing.catalog_id.in_([row.id for row in rows]),
-                AgentCatalogPricing.source == PricingSource.LIST,
-                AgentCatalogPricing.organization_id.is_not_distinct_from(
-                    AgentCatalog.organization_id
-                ),
+                _OWN_LIST_PRICING,
             )
         )
         stored_by_id = {pricing.catalog_id: _token_rates(pricing) for pricing in stored}
@@ -295,12 +304,7 @@ class AgentCatalogPricingService(BaseService):
                     AgentCatalogPricing.source == PricingSource.CUSTOMER,
                     AgentCatalogPricing.organization_id == org_id,
                 ),
-                sa.and_(
-                    AgentCatalogPricing.source == PricingSource.LIST,
-                    AgentCatalogPricing.organization_id.is_not_distinct_from(
-                        AgentCatalog.organization_id
-                    ),
-                ),
+                _OWN_LIST_PRICING,
             ),
         )
         rows = (

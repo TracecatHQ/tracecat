@@ -214,7 +214,7 @@ export function CustomerRatesFields({
   })
   const [expanded, setExpanded] = useState(false)
   // Once a tier rate is entered, the tier fields stay open.
-  const tierOpen = Object.values(tier ?? {}).some(Boolean) || expanded
+  const tierOpen = (tier ? hasAnyRate(tier) : false) || expanded
   const copy = hasListRates ? RATES_COPY.listed : RATES_COPY.unlisted
   return (
     <div className="space-y-2">
