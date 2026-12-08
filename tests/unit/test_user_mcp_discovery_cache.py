@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -113,8 +114,8 @@ async def test_single_flight_coalesces_concurrent_callers() -> None:
 
     assert fetch_calls == 1
     assert all(set(result) == {"mcp__jira__search"} for result in results)
-    # Locks are cleaned up once all waiters exit.
-    assert cache._locks == {}
+    # In-flight state is cleaned up once the leader exits.
+    assert cache._inflight == {}
 
 
 @pytest.mark.anyio
@@ -293,7 +294,7 @@ async def test_errors_are_never_cached_and_leader_cancellation_lets_waiter_run()
     recovered = await asyncio.wait_for(waiter, timeout=1.0)
     assert leader_calls == 2
     assert set(recovered) == {"mcp__jira__recovered"}
-    assert cache._locks == {}
+    assert cache._inflight == {}
 
 
 @pytest.mark.anyio
@@ -567,3 +568,84 @@ async def test_byte_budget_evicts_lru_and_skips_oversized_entries() -> None:
     cache.clear()
     assert len(cache) == 0
     assert cache.total_bytes == 0
+
+
+@pytest.mark.anyio
+async def test_oversized_discovery_coalesces_concurrent_callers_without_retaining() -> (
+    None
+):
+    """Concurrent callers share an oversized in-flight discovery without serializing."""
+    cache = UserMCPDiscoveryCache(
+        ttl_seconds=60.0,
+        max_size=16,
+        max_bytes=5_000,
+        max_entry_bytes=2_000,
+    )
+    key = _make_key(workspace_id=uuid.uuid4(), server_name="oversized")
+    fetch_calls = 0
+
+    async def slow_oversized_fetch() -> dict[str, MCPToolDefinition]:
+        nonlocal fetch_calls
+        fetch_calls += 1
+        await asyncio.sleep(0.05)
+        return {
+            "mcp__oversized__big": MCPToolDefinition(
+                name="mcp__oversized__big",
+                description="x" * 3_000,
+                parameters_json_schema={"type": "object"},
+            )
+        }
+
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    results = await asyncio.wait_for(
+        asyncio.gather(
+            *(cache.get_or_discover(key, slow_oversized_fetch) for _ in range(4))
+        ),
+        timeout=0.15,
+    )
+    elapsed = loop.time() - t0
+
+    assert fetch_calls == 1
+    assert elapsed < 0.14
+    assert all(set(result) == {"mcp__oversized__big"} for result in results)
+    # Returned to all concurrent callers, but never retained in the TTL cache.
+    assert len(cache) == 0
+    assert cache.total_bytes == 0
+    assert cache._inflight == {}
+
+
+@pytest.mark.anyio
+async def test_retained_cache_stores_compact_serialized_bytes() -> None:
+    """Cached entries store serialized bytes so nested schemas cannot amplify heap 32x."""
+    cache = UserMCPDiscoveryCache(
+        ttl_seconds=60.0,
+        max_size=16,
+        max_bytes=256 * 1024,
+        max_entry_bytes=128 * 1024,
+    )
+    key = _make_key(workspace_id=uuid.uuid4(), server_name="nested")
+    nested_schema = {
+        "type": "object",
+        "properties": {
+            f"p{i}": {"type": "array", "default": [[], [], [], []]} for i in range(500)
+        },
+    }
+    raw = {
+        "mcp__nested__tool": MCPToolDefinition(
+            name="mcp__nested__tool",
+            description="Nested schema",
+            parameters_json_schema=nested_schema,
+        )
+    }
+
+    await cache.get_or_discover(key, AsyncMock(return_value=raw))
+
+    entry = cache._entries[key]
+    assert isinstance(entry.payload, bytes)
+    # Retained object is a flat bytes buffer whose heap size matches total_bytes closely.
+    assert sys.getsizeof(entry.payload) < cache.total_bytes + 128
+
+    loaded = cache.get(key)
+    assert loaded is not None
+    assert loaded["mcp__nested__tool"].parameters_json_schema == nested_schema

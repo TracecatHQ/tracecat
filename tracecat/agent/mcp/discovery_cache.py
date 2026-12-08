@@ -57,15 +57,17 @@ class UserMCPDiscoveryCacheKey:
 @dataclass(frozen=True, slots=True)
 class _DiscoveryCacheEntry:
     expires_at: float
-    definitions: dict[str, MCPToolDefinition]
-    size_bytes: int
+    payload: bytes
 
 
 @dataclass(slots=True)
-class _KeyLock:
-    lock: asyncio.Lock
+class _InflightDiscovery:
+    done: asyncio.Event
     waiters: int = 0
     generation: int = 0
+    payload: bytes | None = None
+    definitions: dict[str, MCPToolDefinition] | None = None
+    succeeded: bool = False
 
 
 def compute_headers_digest(headers: Mapping[str, str] | None) -> bytes:
@@ -122,16 +124,24 @@ def clone_tool_definitions(
     }
 
 
-def _estimate_definitions_bytes(
+def _serialize_definitions(
     definitions: Mapping[str, MCPToolDefinition],
-) -> int | None:
-    """Estimate serialized JSON byte size for cache memory budgeting."""
+) -> bytes | None:
+    """Serialize tool definitions to compact JSON bytes for exact RAM budgeting."""
     try:
-        return len(
-            orjson.dumps([tool_def.to_dict() for tool_def in definitions.values()])
-        )
+        return orjson.dumps([tool_def.to_dict() for tool_def in definitions.values()])
     except TypeError:
         return None
+
+
+def _deserialize_definitions(payload: bytes) -> dict[str, MCPToolDefinition]:
+    """Reconstruct isolated ``MCPToolDefinition`` objects from cached JSON bytes."""
+    raw_items: list[dict[str, object]] = orjson.loads(payload)
+    return {
+        item_def.name: item_def
+        for raw in raw_items
+        if (item_def := MCPToolDefinition.from_dict(raw))
+    }
 
 
 class UserMCPDiscoveryCache:
@@ -163,25 +173,25 @@ class UserMCPDiscoveryCache:
             OrderedDict()
         )
         self._total_bytes = 0
-        self._locks: dict[UserMCPDiscoveryCacheKey, _KeyLock] = {}
+        self._inflight: dict[UserMCPDiscoveryCacheKey, _InflightDiscovery] = {}
 
     def __len__(self) -> int:
         return len(self._entries)
 
     @property
     def total_bytes(self) -> int:
-        """Total estimated serialized bytes currently retained in the cache."""
+        """Total serialized payload bytes currently retained in the cache."""
         return self._total_bytes
 
     def _pop_entry(self, key: UserMCPDiscoveryCacheKey) -> bool:
         entry = self._entries.pop(key, None)
         if entry is None:
             return False
-        self._total_bytes -= entry.size_bytes
+        self._total_bytes -= len(entry.payload)
         return True
 
     def contains_fresh(self, key: UserMCPDiscoveryCacheKey) -> bool:
-        """Return whether an unexpired entry exists without cloning definitions."""
+        """Return whether an unexpired entry exists without deserializing definitions."""
         entry = self._entries.get(key)
         if entry is None:
             return False
@@ -191,7 +201,7 @@ class UserMCPDiscoveryCache:
         return True
 
     def get(self, key: UserMCPDiscoveryCacheKey) -> dict[str, MCPToolDefinition] | None:
-        """Return cloned cached tool definitions if present and unexpired."""
+        """Return freshly deserialized tool definitions if present and unexpired."""
         entry = self._entries.get(key)
         if entry is None:
             return None
@@ -199,7 +209,7 @@ class UserMCPDiscoveryCache:
             self._pop_entry(key)
             return None
         self._entries.move_to_end(key)
-        return clone_tool_definitions(entry.definitions)
+        return _deserialize_definitions(entry.payload)
 
     async def get_or_discover(
         self,
@@ -208,36 +218,57 @@ class UserMCPDiscoveryCache:
     ) -> dict[str, MCPToolDefinition]:
         """Return cached definitions or coalesce concurrent misses per key.
 
-        Errors raised by ``fetch`` are never cached. If ``invalidate`` runs
-        while ``fetch`` is in flight, the stale result is returned to the
-        in-flight caller without repopulating the cache.
+        In-flight results are shared across concurrent waiters even when an
+        oversized payload is skipped from TTL retention, preventing concurrent
+        callers from serializing into repeated discoveries. Errors raised by
+        ``fetch`` are never cached. If ``invalidate`` runs while ``fetch`` is
+        in flight, the stale result is neither cached nor shared with waiters.
         """
-        if (cached := self.get(key)) is not None:
-            return cached
+        while True:
+            if (cached := self.get(key)) is not None:
+                return cached
 
-        key_lock = self._locks.get(key)
-        if key_lock is None:
-            key_lock = _KeyLock(lock=asyncio.Lock())
-            self._locks[key] = key_lock
-        key_lock.waiters += 1
-        try:
-            async with key_lock.lock:
-                if (cached := self.get(key)) is not None:
-                    return cached
-                start_generation = key_lock.generation
+            inflight = self._inflight.get(key)
+            if inflight is not None:
+                inflight.waiters += 1
+                try:
+                    await inflight.done.wait()
+                finally:
+                    inflight.waiters -= 1
+                if inflight.succeeded:
+                    if inflight.payload is not None:
+                        return _deserialize_definitions(inflight.payload)
+                    if inflight.definitions is not None:
+                        return clone_tool_definitions(inflight.definitions)
+                # Leader failed, was cancelled, or was invalidated mid-flight;
+                # re-check cache or elect a new leader.
+                continue
+
+            inflight = _InflightDiscovery(done=asyncio.Event())
+            self._inflight[key] = inflight
+            start_generation = inflight.generation
+            try:
                 definitions = await fetch()
-                if key_lock.generation == start_generation:
-                    self._store(key, definitions)
+                payload = _serialize_definitions(definitions)
+                if inflight.generation == start_generation:
+                    if payload is not None:
+                        self._store_payload(key, payload)
+                        inflight.payload = payload
+                    else:
+                        inflight.definitions = definitions
+                    inflight.succeeded = True
+                if payload is not None:
+                    return _deserialize_definitions(payload)
                 return clone_tool_definitions(definitions)
-        finally:
-            key_lock.waiters -= 1
-            if key_lock.waiters == 0 and self._locks.get(key) is key_lock:
-                del self._locks[key]
+            finally:
+                if self._inflight.get(key) is inflight:
+                    del self._inflight[key]
+                inflight.done.set()
 
-    def _store(
+    def _store_payload(
         self,
         key: UserMCPDiscoveryCacheKey,
-        definitions: Mapping[str, MCPToolDefinition],
+        payload: bytes,
     ) -> None:
         now = self._clock()
         expired_keys = [
@@ -250,18 +281,13 @@ class UserMCPDiscoveryCache:
 
         self._pop_entry(key)
 
-        size_bytes = _estimate_definitions_bytes(definitions)
-        if (
-            size_bytes is None
-            or size_bytes > self._max_entry_bytes
-            or size_bytes > self._max_bytes
-        ):
+        size_bytes = len(payload)
+        if size_bytes > self._max_entry_bytes or size_bytes > self._max_bytes:
             return
 
         self._entries[key] = _DiscoveryCacheEntry(
             expires_at=now + self._ttl_seconds,
-            definitions=clone_tool_definitions(definitions),
-            size_bytes=size_bytes,
+            payload=payload,
         )
         self._total_bytes += size_bytes
         self._entries.move_to_end(key)
@@ -291,9 +317,9 @@ class UserMCPDiscoveryCache:
         for key in matching_keys:
             self._pop_entry(key)
 
-        for key, key_lock in self._locks.items():
+        for key, inflight in self._inflight.items():
             if _matches(key):
-                key_lock.generation += 1
+                inflight.generation += 1
 
         return len(matching_keys)
 
