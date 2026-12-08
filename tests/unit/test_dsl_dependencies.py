@@ -6,7 +6,6 @@ from typing import Any, get_type_hints
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
-import orjson
 import pytest
 from cachetools import TTLCache
 from temporalio.api.common.v1 import Payload
@@ -76,11 +75,9 @@ def _to_raw_dsl(dsl: DSLInput) -> RawValue:
     return RawValue(payload)
 
 
-def compile_dsl_dependencies(dsl: DSLInput) -> DSLDependencyPlan:
-    """Compile ``dsl`` from its serialized payload, as the activity does."""
-    return compile_dsl_dependencies_from_mapping(
-        orjson.loads(_to_raw_dsl(dsl).payload.data)
-    )
+def _compile_plan(dsl: DSLInput) -> DSLDependencyPlan:
+    """Compile ``dsl`` through the payload path the activity uses."""
+    return compile_dsl_dependencies_payload(_to_raw_dsl(dsl).payload.data)
 
 
 def make_dsl(returns: Any) -> DSLInput:
@@ -119,7 +116,7 @@ def make_dsl(returns: Any) -> DSLInput:
     ],
 )
 def test_compile_return_dependencies(returns: Any, expected_refs: list[str]) -> None:
-    assert compile_dsl_dependencies(make_dsl(returns)).returns == expected_refs
+    assert _compile_plan(make_dsl(returns)).returns == expected_refs
 
 
 @pytest.mark.parametrize(
@@ -374,7 +371,7 @@ def test_dependencies_are_per_consumer() -> None:
         ],
         returns="${{ ACTIONS.summarize.result }}",
     )
-    plan = compile_dsl_dependencies(dsl)
+    plan = _compile_plan(dsl)
     assert plan.actions == {
         "fetch": [],
         "transform": ["fetch"],
@@ -393,7 +390,7 @@ def test_action_dependencies_cover_control_expressions() -> None:
         for_each="${{ ACTIONS.first.result }}",
         environment="${{ ACTIONS.second.result }}",
     )
-    assert compile_dsl_dependencies(dsl).actions["unused"] == ["first", "second"]
+    assert _compile_plan(dsl).actions["unused"] == ["first", "second"]
 
 
 @pytest.mark.anyio
@@ -456,7 +453,7 @@ async def test_compilation_is_patch_gated(enabled: bool, failed: bool) -> None:
     workflow = object.__new__(DSLWorkflow)
     workflow.dsl = make_dsl("${{ ACTIONS.first.result }}")
     workflow.start_to_close_timeout = timedelta(seconds=60)
-    plan = None if failed else compile_dsl_dependencies(workflow.dsl)
+    plan = None if failed else _compile_plan(workflow.dsl)
     execute = AsyncMock(return_value=plan)
     with (
         patch(
@@ -495,9 +492,7 @@ async def test_return_context_uses_plan_and_preserves_stored_objects(
     context["ACTIONS"]["first"] = TaskResult(result=stored, result_typename="dict")
     workflow = object.__new__(DSLWorkflow)
     workflow.dsl = make_dsl("${{ ACTIONS.first.result }}")
-    workflow.dependency_plan = (
-        compile_dsl_dependencies(workflow.dsl) if compiled else None
-    )
+    workflow.dependency_plan = _compile_plan(workflow.dsl) if compiled else None
     workflow.context = context
     workflow.workspace_id = UUID(int=1)
     workflow.wf_exec_id = "test-return-execution"
