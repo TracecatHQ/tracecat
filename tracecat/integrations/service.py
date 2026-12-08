@@ -1137,14 +1137,26 @@ class IntegrationService(BaseWorkspaceService):
                 auth_server_metadata_urls.extend(
                     oauth_authorization_server_metadata_urls(issuer)
                 )
+            # Once protected-resource metadata names its authorization
+            # server(s), stop probing root fallbacks (some hosts return 503 on
+            # root .well-known paths) and follow the advertised issuer(s).
+            if auth_server_metadata_urls:
+                break
 
         if direct_metadata is None:
+            last_http_error: httpx.HTTPStatusError | None = None
             for metadata_url in auth_server_metadata_urls:
-                metadata = await self._fetch_oauth_json(metadata_url)
+                try:
+                    metadata = await self._fetch_oauth_json(metadata_url)
+                except httpx.HTTPStatusError as exc:
+                    last_http_error = exc
+                    continue
                 if metadata and metadata.is_complete:
                     direct_metadata = metadata
                     direct_metadata_host = urlparse(metadata_url).hostname
                     break
+            if direct_metadata is None and last_http_error is not None:
+                raise last_http_error
 
         if direct_metadata is None:
             raise ValueError(f"Could not discover OAuth endpoints from {server_uri}")

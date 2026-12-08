@@ -4423,6 +4423,78 @@ class TestMCPProviderOAuth:
 
         assert metadata is None
 
+    async def test_discover_stops_after_protected_resource_names_issuer(
+        self,
+        integration_service: IntegrationService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Stop probing root .well-known fallbacks once protected-resource metadata names an issuer."""
+        requested_urls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            requested_urls.append(url)
+            if url == (
+                "https://api.us1.coralogix.com/.well-known/"
+                "oauth-protected-resource/mgmt/api/v1/mcp"
+            ):
+                return httpx.Response(
+                    200,
+                    json={
+                        "resource": "https://api.us1.coralogix.com/mgmt/api/v1/mcp",
+                        "authorization_servers": [
+                            "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth"
+                        ],
+                    },
+                )
+            if url == (
+                "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/"
+                ".well-known/oauth-authorization-server"
+            ):
+                return httpx.Response(
+                    200,
+                    json={
+                        "issuer": "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth",
+                        "authorization_endpoint": "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/authorize",
+                        "token_endpoint": "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/token",
+                        "registration_endpoint": "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/register",
+                        "token_endpoint_auth_methods_supported": ["none"],
+                    },
+                )
+            return httpx.Response(503)
+
+        monkeypatch.setattr(
+            integration_service_module,
+            "create_mcp_oauth_http_client",
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        )
+        monkeypatch.setattr(
+            IntegrationService,
+            "_validate_mcp_oauth_endpoint_reachable",
+            AsyncMock(return_value=None),
+        )
+
+        endpoints = await integration_service._discover_mcp_oauth_endpoints(
+            server_uri="https://api.us1.coralogix.com/mgmt/api/v1/mcp"
+        )
+
+        assert (
+            endpoints.authorization_endpoint
+            == "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/authorize"
+        )
+        assert (
+            endpoints.token_endpoint
+            == "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/token"
+        )
+        assert (
+            endpoints.registration_endpoint
+            == "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/register"
+        )
+        assert (
+            "https://api.us1.coralogix.com/.well-known/oauth-authorization-server"
+            not in requested_urls
+        )
+
     async def test_generic_mcp_discovery_builds_path_scoped_issuer_metadata_url(
         self,
         integration_service: IntegrationService,

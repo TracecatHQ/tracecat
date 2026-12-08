@@ -856,6 +856,12 @@ End of the event timestamp range in ISO 8601 format. Sent as `filter.timestamp.t
 
 </ParamField>
 
+<ParamField path="pagination_page_size" type="integer" required>
+
+Number of events to return per page (required by Coralogix). Sent as `pagination.page_size`.
+
+</ParamField>
+
 <ParamField path="base_url" type="string | null">
 
 Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
@@ -875,14 +881,6 @@ Default: `null`.
 <ParamField path="filter_cx_event_types" type="array[string] | null">
 
 Optional list of event type identifiers to filter by. Sent as `filter.cx_event_types`.
-
-Default: `null`.
-
-</ParamField>
-
-<ParamField path="pagination_page_size" type="integer | null">
-
-Number of events to return per page. Sent as `pagination.page_size`.
 
 Default: `null`.
 
