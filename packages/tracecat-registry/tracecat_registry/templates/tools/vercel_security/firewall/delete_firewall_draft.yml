@@ -1,19 +1,19 @@
 type: action
 definition:
-  title: Delete firewall configuration
+  title: Delete firewall draft
   description: >-
-    Deletes the firewall configuration with the given configVersion. Calls DELETE /v1/security/firewall/config/{configVersion} directly.
+    Discards a project's unpublished draft firewall configuration. The active configuration is unchanged. Calls DELETE /v1/security/firewall/config/draft directly.
   display_group: Vercel Security
   doc_url: https://vercel.com/docs/rest-api/security/returns-activated-waf-config-1
   namespace: tools.vercel_security
-  name: delete_firewall_configuration
+  name: delete_firewall_draft
   secrets:
     - name: vercel
       keys: ["VERCEL_API_TOKEN"]
   expects:
-    configVersion:
+    projectId:
       type: str
-      description: The deployed configVersion for the firewall configuration.
+      description: Project ID.
     teamId:
       type: str | None
       description: The Team identifier to perform the request on behalf of.
@@ -26,11 +26,12 @@ definition:
     - ref: request
       action: core.http_request
       args:
-        url: https://api.vercel.com/v1/security/firewall/config/${{ FN.url_encode(inputs.configVersion) }}
+        url: https://api.vercel.com/v1/security/firewall/config/draft
         method: DELETE
         headers:
           Authorization: Bearer ${{ SECRETS.vercel.VERCEL_API_TOKEN }}
         params:
+          projectId: ${{ inputs.projectId }}
           teamId: ${{ inputs.teamId }}
           slug: ${{ inputs.slug }}
   returns: ${{ steps.request.result }}

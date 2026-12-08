@@ -1,19 +1,19 @@
 type: action
 definition:
-  title: Activate firewall configuration
+  title: Activate firewall draft
   description: >-
-    Promotes a draft WAF config to an active config. Calls POST /v1/security/firewall/config/{configVersion}/activate directly.
+    Publishes a project's draft firewall configuration to production. Calls POST /v1/security/firewall/config/draft/activate directly.
   display_group: Vercel Security
   doc_url: https://vercel.com/docs/rest-api/security/returns-activated-waf-config-2
   namespace: tools.vercel_security
-  name: activate_firewall_configuration
+  name: activate_firewall_draft
   secrets:
     - name: vercel
       keys: ["VERCEL_API_TOKEN"]
   expects:
-    configVersion:
+    projectId:
       type: str
-      description: The deployed configVersion for the firewall configuration.
+      description: Project ID.
     teamId:
       type: str | None
       description: The Team identifier to perform the request on behalf of.
@@ -26,11 +26,13 @@ definition:
     - ref: request
       action: core.http_request
       args:
-        url: https://api.vercel.com/v1/security/firewall/config/${{ FN.url_encode(inputs.configVersion) }}/activate
+        url: https://api.vercel.com/v1/security/firewall/config/draft/activate
         method: POST
         headers:
           Authorization: Bearer ${{ SECRETS.vercel.VERCEL_API_TOKEN }}
         params:
+          projectId: ${{ inputs.projectId }}
           teamId: ${{ inputs.teamId }}
           slug: ${{ inputs.slug }}
+        payload: {}
   returns: ${{ steps.request.result }}
