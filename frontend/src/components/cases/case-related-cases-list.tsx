@@ -247,7 +247,7 @@ function RelatedCaseRow({
         align="start"
         sideOffset={8}
         collisionPadding={8}
-        className="max-h-[min(80vh,40rem)] w-[min(24rem,calc(100vw-1rem))] overflow-y-auto p-0"
+        className="max-h-[min(40rem,var(--radix-hover-card-content-available-height,80vh))] w-[min(24rem,calc(100vw-1rem))] overflow-y-auto p-0"
         onPointerDownOutside={(event) => {
           // A click on this row toggles the pin itself, and modifier or
           // middle clicks only open a case in a new tab.
