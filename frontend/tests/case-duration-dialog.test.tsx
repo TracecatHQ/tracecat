@@ -171,6 +171,56 @@ it("offers ignoring creation values only for fields that have them", async () =>
   expect(values.start).toMatchObject({ field: "status", ignoreCreation: false })
 })
 
+it("offers ignoring creation values for task attributes set at creation", async () => {
+  const user = userEvent.setup()
+  renderDialog(initialValues)
+  const from = screen.getByRole("region", { name: "From" })
+  const checkboxName = "Ignore values set at creation"
+
+  await user.click(within(from).getAllByRole("combobox")[0])
+  await user.click(screen.getByRole("option", { name: "Any task's priority" }))
+  expect(
+    within(from).getByRole("checkbox", { name: checkboxName })
+  ).toBeInTheDocument()
+
+  await user.click(within(from).getAllByRole("combobox")[0])
+  await user.click(screen.getByRole("option", { name: "Any task's status" }))
+  expect(
+    within(from).queryByRole("checkbox", { name: checkboxName })
+  ).not.toBeInTheDocument()
+})
+
+it("keeps ignore_creation on a converted task priority anchor", async () => {
+  const user = userEvent.setup()
+  // The API converts task_priority_changed anchors to this shape.
+  const anchor = {
+    kind: "change" as const,
+    field: "task:*:priority",
+    from_values: null,
+    to_values: null,
+    actor: null,
+    ignore_creation: true,
+    selection: "first" as const,
+  }
+  const onSubmit = renderDialog({
+    ...initialValues,
+    start: anchorToFormValues(anchor),
+  })
+  const from = screen.getByRole("region", { name: "From" })
+
+  expect(
+    within(from).getByRole("checkbox", {
+      name: "Ignore values set at creation",
+    })
+  ).toBeChecked()
+
+  await user.click(screen.getByRole("button", { name: "Create duration" }))
+
+  await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+  const values = onSubmit.mock.calls[0][0] as CaseDurationFormValues
+  expect(formValuesToAnchor(values.start)).toEqual(anchor)
+})
+
 it("keeps an unknown actor type through an unchanged save", async () => {
   const user = userEvent.setup()
   const onSubmit = renderDialog({

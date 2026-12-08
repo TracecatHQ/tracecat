@@ -85,6 +85,20 @@ const TASK_CHANGE_ATTRIBUTE_LABELS: Record<TaskChangeAttribute, string> = {
   default_trigger_values: "default trigger values",
 }
 
+/**
+ * Task attributes that task creation writes change lines for, so "Ignore
+ * values set at creation" applies to `task:*:<attribute>` fields on them.
+ * Mirrors `TASK_CREATED_LINE_ATTRIBUTES` in `tracecat/cases/constants.py`.
+ */
+export const CREATION_VALUE_TASK_ATTRIBUTES: readonly TaskChangeAttribute[] = [
+  "title",
+  "description",
+  "priority",
+  "assignee",
+  "response_action_id",
+  "default_trigger_values",
+]
+
 /** Task attributes a `task:*:<attribute>` field can name, with labels. */
 export const TASK_CHANGE_ATTRIBUTES: Array<{
   value: TaskChangeAttribute
@@ -203,9 +217,9 @@ export const WILDCARD_CHANGE_FIELDS: Array<{ value: string; label: string }> =
   }))
 
 /**
- * Whether case creation writes change lines for a field, so an anchor on it
- * can ignore the values a case was created with. Mirrors
- * `field_has_creation_lines` in `tracecat/cases/durations/schemas.py`.
+ * Whether creating a case or a task writes change lines for a field, so an
+ * anchor on it can ignore the values the case or task was created with.
+ * Mirrors `has_creation_lines` in `tracecat/cases/change_fields.py`.
  */
 export function fieldHasCreationValues(field: string): boolean {
   const parsed = parseChangeField(field)
@@ -214,9 +228,10 @@ export function fieldHasCreationValues(field: string): boolean {
       return CREATION_VALUE_FIXED_FIELDS.includes(parsed.name)
     case "custom":
       return true
+    case "task":
+      return CREATION_VALUE_TASK_ATTRIBUTES.includes(parsed.attribute)
     case "tag":
     case "dropdown":
-    case "task":
     case "wildcard":
     case "unknown":
       return false

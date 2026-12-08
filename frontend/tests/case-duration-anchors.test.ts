@@ -104,15 +104,26 @@ describe("formValuesToAnchor", () => {
         )
       ).toMatchObject({ ignore_creation: false })
     }
+    for (const field of ["field:sender_domain", "task:*:priority"]) {
+      expect(
+        formValuesToAnchor(
+          createEmptyAnchorFormValues({
+            kind: "change",
+            field,
+            ignoreCreation: true,
+          })
+        )
+      ).toMatchObject({ ignore_creation: true })
+    }
     expect(
       formValuesToAnchor(
         createEmptyAnchorFormValues({
           kind: "change",
-          field: "field:sender_domain",
+          field: "task:*:status",
           ignoreCreation: true,
         })
       )
-    ).toMatchObject({ ignore_creation: true })
+    ).toMatchObject({ ignore_creation: false })
   })
 
   it("keeps boolean tag values", () => {
@@ -195,6 +206,20 @@ describe("anchorToFormValues", () => {
     expect(formValuesToAnchor(values)).toMatchObject({
       actor: { types: ["unknown"], via: [], overrides_only: false },
     })
+  })
+
+  it("keeps ignore_creation on a converted task priority anchor", () => {
+    // The API converts task_priority_changed anchors to this shape.
+    const anchor: CaseDurationAnchor_Output = {
+      kind: "change",
+      field: "task:*:priority",
+      from_values: null,
+      to_values: null,
+      actor: null,
+      ignore_creation: true,
+      selection: "first",
+    }
+    expect(formValuesToAnchor(anchorToFormValues(anchor))).toEqual(anchor)
   })
 
   it("keeps an attachment anchor's null values", () => {
@@ -314,7 +339,7 @@ describe("parseChangeField", () => {
 })
 
 describe("fieldHasCreationValues", () => {
-  it("is true for fields case creation writes values for", () => {
+  it("is true for fields case or task creation writes values for", () => {
     for (const field of [
       "priority",
       "severity",
@@ -323,6 +348,12 @@ describe("fieldHasCreationValues", () => {
       "summary",
       "description",
       "field:sender_domain",
+      "task:*:title",
+      "task:*:description",
+      "task:*:priority",
+      "task:*:assignee",
+      "task:*:response_action_id",
+      "task:*:default_trigger_values",
     ]) {
       expect(fieldHasCreationValues(field)).toBe(true)
     }
@@ -336,6 +367,7 @@ describe("fieldHasCreationValues", () => {
       `tag:${TAG_ID}`,
       `dropdown:${DROPDOWN_ID}`,
       "task:*:status",
+      "task:*:workflow",
       "attachment:*",
       "row:*",
       "sub_case:*",
