@@ -360,6 +360,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         port=port,
         log_level="warning",
         access_log=False,
+        limit_concurrency=64,
     )
     server = WorkerOwnedUvicornServer(uvicorn_config)
     server_task = asyncio.create_task(server.serve())
