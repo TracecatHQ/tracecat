@@ -2,9 +2,10 @@
 
 import uuid
 from collections.abc import Sequence
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 import sqlalchemy as sa
@@ -40,6 +41,7 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.exceptions import (
+    AgentModelNotEnabledError,
     AgentProviderCredentialsNotFoundError,
     TracecatNotFoundError,
 )
@@ -966,6 +968,162 @@ async def test_with_model_config_injects_bedrock_external_id(role: Role) -> None
 
     assert registry_secrets.get_or_default("TRACECAT_AWS_EXTERNAL_ID") is None
     assert secrets_manager.get("TRACECAT_AWS_EXTERNAL_ID") is None
+
+
+@pytest.mark.anyio
+async def test_with_model_config_without_credentials_skips_secret_load_and_checks_access(
+    role: Role,
+) -> None:
+    """Dispatch mode resolves direct & cloud metadata without fetching/decrypting secrets,
+    while still enforcing workspace model access."""
+    service = AgentManagementService(AsyncMock(), role=role)
+    catalog_id = uuid.uuid4()
+    service._get_default_model_catalog_id_setting = AsyncMock(return_value=catalog_id)
+    service.get_catalog_credentials = AsyncMock(
+        side_effect=AssertionError("must not fetch/decrypt credentials")
+    )
+    service.get_provider_credentials = AsyncMock(
+        side_effect=AssertionError("must not fetch org secret")
+    )
+
+    cloud_row = SimpleNamespace(
+        id=catalog_id,
+        model_provider="bedrock",
+        model_name="claude-sonnet-4",
+        custom_provider_id=None,
+        model_metadata={
+            "inference_profile_id": "us.anthropic.claude-sonnet-4-20250514-v1:0"
+        },
+        encrypted_config=None,
+    )
+    service.session = AsyncMock()
+    service.session.execute = AsyncMock(
+        return_value=SimpleNamespace(scalar_one_or_none=lambda: cloud_row)
+    )
+
+    with patch(
+        "tracecat.agent.service.AgentModelAccessService.is_catalog_enabled",
+        AsyncMock(return_value=True),
+    ):
+        async with service.with_model_config(load_credentials=False) as model_config:
+            assert model_config.provider == "bedrock"
+            assert model_config.name == "us.anthropic.claude-sonnet-4-20250514-v1:0"
+            assert model_config.catalog_id == catalog_id
+            assert registry_secrets.get_or_default("AWS_ROLE_ARN") is None
+
+    # Disabled catalog row is still refused.
+    with (
+        patch(
+            "tracecat.agent.service.AgentModelAccessService.is_catalog_enabled",
+            AsyncMock(return_value=False),
+        ),
+        pytest.raises(AgentModelNotEnabledError),
+    ):
+        async with service.with_model_config(load_credentials=False):
+            pass
+
+
+@pytest.mark.anyio
+async def test_with_preset_config_without_credentials_skips_decryption_for_direct_and_v2_custom(
+    role: Role,
+) -> None:
+    """Dispatch mode skips credential fetch/decryption for direct providers and v2 custom
+    providers, while still enforcing catalog access and resolving legacy gateways."""
+    catalog_id = uuid.uuid4()
+    direct_config = replace(_OPUS_CONFIG, catalog_id=catalog_id)
+    service = _service_with_preset(
+        role,
+        direct_config,
+        workspace_credentials=None,
+        runtime_credentials=None,
+    )
+    service.get_catalog_credentials = AsyncMock(
+        side_effect=AssertionError("must not fetch/decrypt catalog credentials")
+    )
+    direct_row = SimpleNamespace(
+        id=catalog_id,
+        model_provider="anthropic",
+        model_name=direct_config.model_name,
+        custom_provider_id=None,
+    )
+    service.session = AsyncMock()
+    service.session.execute = AsyncMock(
+        return_value=SimpleNamespace(scalar_one_or_none=lambda: direct_row)
+    )
+
+    with patch(
+        "tracecat.agent.service.AgentModelAccessService.is_catalog_enabled",
+        AsyncMock(return_value=True),
+    ):
+        async with service.with_preset_config(
+            preset_id=uuid.uuid4(), load_credentials=False
+        ) as resolved:
+            assert resolved == direct_config
+
+    cast(AsyncMock, service.get_workspace_provider_credentials).assert_not_awaited()
+    cast(AsyncMock, service.get_runtime_provider_credentials).assert_not_awaited()
+
+    # v2 custom provider resolves plaintext base_url/passthrough without decryption.
+    custom_provider_id = uuid.uuid4()
+    custom_config = AgentConfig(
+        model_name="llama-3.3-70b",
+        model_provider="custom-model-provider",
+        catalog_id=catalog_id,
+    )
+    service_custom = _service_with_preset(
+        role,
+        custom_config,
+        workspace_credentials=None,
+        runtime_credentials=None,
+    )
+    service_custom.get_catalog_credentials = AsyncMock(
+        side_effect=AssertionError("must not decrypt custom provider blob")
+    )
+    custom_catalog_row = SimpleNamespace(
+        id=catalog_id,
+        model_provider="custom-model-provider",
+        model_name="llama-3.3-70b",
+        custom_provider_id=custom_provider_id,
+    )
+    custom_provider_row = SimpleNamespace(
+        id=custom_provider_id,
+        base_url="https://vllm.internal.example/v1",
+        passthrough=True,
+    )
+    service_custom.session = AsyncMock()
+    service_custom.session.execute = AsyncMock(
+        side_effect=[
+            SimpleNamespace(scalar_one_or_none=lambda: custom_catalog_row),
+            SimpleNamespace(scalar_one_or_none=lambda: custom_provider_row),
+        ]
+    )
+
+    with patch(
+        "tracecat.agent.service.AgentModelAccessService.is_catalog_enabled",
+        AsyncMock(return_value=True),
+    ):
+        async with service_custom.with_preset_config(
+            preset_id=uuid.uuid4(), load_credentials=False
+        ) as resolved_custom:
+            assert resolved_custom.passthrough is True
+            assert resolved_custom.base_url == "https://vllm.internal.example/v1"
+            assert resolved_custom.model_name == "llama-3.3-70b"
+
+    # Disabled catalog row is still refused even with load_credentials=False.
+    service.session.execute = AsyncMock(
+        return_value=SimpleNamespace(scalar_one_or_none=lambda: direct_row)
+    )
+    with (
+        patch(
+            "tracecat.agent.service.AgentModelAccessService.is_catalog_enabled",
+            AsyncMock(return_value=False),
+        ),
+        pytest.raises(AgentModelNotEnabledError),
+    ):
+        async with service.with_preset_config(
+            preset_id=uuid.uuid4(), load_credentials=False
+        ):
+            pass
 
 
 @pytest.mark.parametrize(

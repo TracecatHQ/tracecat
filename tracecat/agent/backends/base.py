@@ -561,13 +561,9 @@ class AgentBackend[InputT, OutputT](ABC):
                 else:
                     await context.db.rollback()
         else:
-            await publish_session_event(
-                workspace_id=context.session.workspace_id,
-                session_id=session_id,
-                type=SessionFeedEventType.RUN_STARTED,
-                run_id=context.run_id,
-                stream_id=context.stream_id,
-            )
+            # Each backend's workflow startup publishes RUN_STARTED once the
+            # workflow begins; publishing again here duplicated the event and
+            # blocked StreamingResponse creation on a synchronous Redis write.
             return
         if not dispatch.committed:
             if dispatch.commit_attempted and not commit_reconciled:

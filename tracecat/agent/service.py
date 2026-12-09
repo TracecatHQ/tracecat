@@ -47,6 +47,7 @@ from tracecat.agent.default_model import (
 from tracecat.agent.gateway_providers import (
     GATEWAY_PROVIDER_SPECS,
     is_builtin_gateway_provider,
+    is_gateway_provider,
     resolve_gateway_provider_config,
 )
 from tracecat.agent.preset.service import AgentPresetService
@@ -1156,9 +1157,79 @@ class AgentManagementService(BaseOrgService):
         finally:
             registry_secrets.reset_context(secrets_token)
 
+    @staticmethod
+    def _apply_cloud_model_target(
+        model_config: ModelConfig,
+        *,
+        provider: str,
+        catalog_id: uuid.UUID,
+        target_values: Mapping[str, str],
+    ) -> ModelConfig:
+        """Apply cloud invocation target overrides onto ``model_config``."""
+        if provider == "bedrock":
+            target = target_values.get("AWS_INFERENCE_PROFILE_ID") or target_values.get(
+                "AWS_MODEL_ID"
+            )
+            if not target:
+                raise TracecatNotFoundError(
+                    "No Bedrock invocation target configured on catalog row "
+                    f"{catalog_id}. Add AWS_INFERENCE_PROFILE_ID or "
+                    "AWS_MODEL_ID via organization settings."
+                )
+            return model_config.model_copy(update={"name": target})
+        if provider == "azure_openai":
+            deployment = target_values.get("AZURE_DEPLOYMENT_NAME")
+            if not deployment:
+                raise TracecatNotFoundError(
+                    f"No Azure OpenAI deployment configured on catalog row "
+                    f"{catalog_id}."
+                )
+            return model_config.model_copy(update={"name": deployment})
+        if provider == "azure_ai":
+            azure_model = target_values.get("AZURE_AI_MODEL_NAME")
+            if not azure_model:
+                raise TracecatNotFoundError(
+                    f"No Azure AI model configured on catalog row {catalog_id}."
+                )
+            return model_config.model_copy(update={"name": azure_model})
+        if provider == "vertex_ai":
+            vertex_model = target_values.get("VERTEX_AI_MODEL")
+            if not vertex_model:
+                raise TracecatNotFoundError(
+                    f"No Vertex AI model configured on catalog row {catalog_id}."
+                )
+            return model_config.model_copy(update={"name": vertex_model})
+        return model_config
+
+    async def _fetch_enabled_catalog_row(
+        self, catalog_id: uuid.UUID
+    ) -> AgentCatalog | None:
+        """Load an org/platform catalog row and enforce workspace model access."""
+        stmt = select(AgentCatalog).where(
+            AgentCatalog.id == catalog_id,
+            sa.or_(
+                AgentCatalog.organization_id.is_(None),
+                AgentCatalog.organization_id == self.organization_id,
+            ),
+        )
+        row = (await self.session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return None
+        access_svc = AgentModelAccessService(session=self.session, role=self.role)
+        if not await access_svc.is_catalog_enabled(
+            catalog_id,
+            workspace_id=self.role.workspace_id,
+        ):
+            raise AgentModelNotEnabledError(
+                f"Catalog row {catalog_id!s} is not enabled for this workspace"
+            )
+        return row
+
     @contextlib.asynccontextmanager
-    async def with_model_config(self) -> AsyncIterator[ModelConfig]:
-        """Yield the org's default model + install its credentials.
+    async def with_model_config(
+        self, *, load_credentials: bool = True
+    ) -> AsyncIterator[ModelConfig]:
+        """Yield the org's default model, optionally installing its credentials.
 
         Prefers the v2 catalog-backed path: if ``agent_default_model_catalog_id``
         is set, loads the catalog row and decrypts ``encrypted_config`` (for
@@ -1166,6 +1237,10 @@ class AgentManagementService(BaseOrgService):
         (direct-provider platform rows). If only the legacy
         ``agent_default_model`` name is set, matches it against the org's
         enabled catalog rows.
+
+        When ``load_credentials`` is False (workflow dispatch), resolves model
+        metadata and enforces workspace catalog access without fetching or
+        decrypting provider secrets.
 
         The returned ``ModelConfig`` carries ``catalog_id`` so downstream
         ``AgentConfig`` constructors can thread it into the LLM token.
@@ -1190,6 +1265,38 @@ class AgentManagementService(BaseOrgService):
                     "organization"
                 )
             catalog_id = catalog_entry.id
+
+        if not load_credentials:
+            row = await self._fetch_enabled_catalog_row(catalog_id)
+            if row is None:
+                raise TracecatNotFoundError(
+                    "The default model is no longer available. Choose another "
+                    "default model in organization settings."
+                )
+            # Legacy backfill placeholder row carries its real model name inside
+            # the encrypted custom-provider blob; fall through to decrypt it.
+            needs_legacy_blob = (
+                row.custom_provider_id is not None
+                and row.model_name == _LEGACY_CUSTOM_PROVIDER_PLACEHOLDER_MODEL_NAME
+            )
+            if not needs_legacy_blob:
+                model_config = ModelConfig.model_construct(
+                    name=row.model_name,
+                    provider=row.model_provider,
+                    catalog_id=catalog_id,
+                )
+                if _is_cloud_provider(row.model_provider):
+                    targets = self._catalog_target_credentials(
+                        row
+                    ) or self._catalog_encrypted_target_credentials(row)
+                    model_config = self._apply_cloud_model_target(
+                        model_config,
+                        provider=row.model_provider,
+                        catalog_id=catalog_id,
+                        target_values=targets,
+                    )
+                yield model_config
+                return
 
         model_config = ModelConfig.model_construct(
             name=catalog_entry.model_name if catalog_entry else "",
@@ -1241,39 +1348,12 @@ class AgentManagementService(BaseOrgService):
                 update={"provider": provider, "name": row.model_name}
             )
 
-        if provider == "bedrock":
-            target = credentials.get("AWS_INFERENCE_PROFILE_ID") or credentials.get(
-                "AWS_MODEL_ID"
-            )
-            if not target:
-                raise TracecatNotFoundError(
-                    "No Bedrock invocation target configured on catalog row "
-                    f"{catalog_id}. Add AWS_INFERENCE_PROFILE_ID or "
-                    "AWS_MODEL_ID via organization settings."
-                )
-            model_config = model_config.model_copy(update={"name": target})
-        elif provider == "azure_openai":
-            deployment = credentials.get("AZURE_DEPLOYMENT_NAME")
-            if not deployment:
-                raise TracecatNotFoundError(
-                    f"No Azure OpenAI deployment configured on catalog row "
-                    f"{catalog_id}."
-                )
-            model_config = model_config.model_copy(update={"name": deployment})
-        elif provider == "azure_ai":
-            azure_model = credentials.get("AZURE_AI_MODEL_NAME")
-            if not azure_model:
-                raise TracecatNotFoundError(
-                    f"No Azure AI model configured on catalog row {catalog_id}."
-                )
-            model_config = model_config.model_copy(update={"name": azure_model})
-        elif provider == "vertex_ai":
-            vertex_model = credentials.get("VERTEX_AI_MODEL")
-            if not vertex_model:
-                raise TracecatNotFoundError(
-                    f"No Vertex AI model configured on catalog row {catalog_id}."
-                )
-            model_config = model_config.model_copy(update={"name": vertex_model})
+        model_config = self._apply_cloud_model_target(
+            model_config,
+            provider=provider,
+            catalog_id=catalog_id,
+            target_values=credentials,
+        )
 
         # Expose credentials in both environment and registry secret contexts
         # for callers that use either credential source.
@@ -1291,13 +1371,20 @@ class AgentManagementService(BaseOrgService):
         prune_tool_tunnels: bool = True,
         environment: str = DEFAULT_SECRETS_ENVIRONMENT,
         resolve_subagents: bool = True,
+        load_credentials: bool = True,
     ) -> AsyncIterator[AgentConfig]:
-        """Yield an agent preset configuration with provider credentials loaded.
+        """Yield an agent preset configuration, optionally with credentials loaded.
 
         Prefers the v2 catalog-backed path via ``preset_config.catalog_id``.
         If the preset is not catalog-linked, or the linked catalog row is no
         longer usable, falls back to legacy workspace-scoped provider
         credentials while keeping the preset's stored model fields.
+
+        When ``load_credentials`` is False (workflow dispatch), skips fetching
+        and decrypting provider secrets whenever model routing metadata
+        (``model_name``, ``base_url``, ``passthrough``) can be resolved from
+        plaintext catalog/custom-provider columns, while still enforcing
+        workspace catalog access.
 
         Args:
             preset_id: Agent preset ID to load
@@ -1311,6 +1398,9 @@ class AgentManagementService(BaseOrgService):
             resolve_subagents: Resolve attached subagent refs against child
                 heads. Pass False when the caller immediately resolves subagents
                 in its own preparation step.
+            load_credentials: Whether to fetch, decrypt, and sandbox provider
+                credentials. Pass False for dispatch paths that never read the
+                credential sandbox.
         """
         if self.presets is None:
             raise TracecatAuthorizationError(
@@ -1326,6 +1416,47 @@ class AgentManagementService(BaseOrgService):
             environment=environment,
             resolve_subagents=resolve_subagents,
         )
+
+        if not load_credentials:
+            if catalog_id := preset_config.catalog_id:
+                row = await self._fetch_enabled_catalog_row(catalog_id)
+                if row is not None:
+                    if row.custom_provider_id is not None:
+                        provider_row = (
+                            await self.session.execute(
+                                select(AgentCustomProvider).where(
+                                    AgentCustomProvider.id == row.custom_provider_id,
+                                    AgentCustomProvider.organization_id
+                                    == self.organization_id,
+                                )
+                            )
+                        ).scalar_one_or_none()
+                        if (
+                            provider_row is not None
+                            and row.model_name
+                            != _LEGACY_CUSTOM_PROVIDER_PLACEHOLDER_MODEL_NAME
+                        ):
+                            plaintext_settings: dict[str, str] = {
+                                "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": (
+                                    "true" if provider_row.passthrough else "false"
+                                ),
+                                "CUSTOM_MODEL_PROVIDER_MODEL_NAME": row.model_name,
+                            }
+                            if provider_row.base_url:
+                                plaintext_settings["CUSTOM_MODEL_PROVIDER_BASE_URL"] = (
+                                    provider_row.base_url
+                                )
+                            yield self._resolve_custom_provider_config(
+                                preset_config,
+                                plaintext_settings,
+                            )
+                            return
+                    elif not is_gateway_provider(preset_config.model_provider):
+                        yield preset_config
+                        return
+            elif not is_gateway_provider(preset_config.model_provider):
+                yield preset_config
+                return
 
         credentials: dict[str, str] | None = None
         workspace_credentials_checked = False
