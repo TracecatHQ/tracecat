@@ -312,7 +312,7 @@ export function ReadinessParts({
 }
 
 const RESOURCE_GRID_COLUMNS =
-  "96px minmax(180px, 1fr) minmax(160px, 240px) minmax(200px, 1.5fr) 200px 72px 72px 64px"
+  "96px minmax(200px, 1fr) minmax(200px, 1.5fr) 200px 72px 72px 64px"
 
 /** Column headers for the built-in resources table. */
 export function ResourceTableHeader() {
@@ -324,7 +324,6 @@ export function ResourceTableHeader() {
     >
       <div role="columnheader">Type</div>
       <div role="columnheader">Name</div>
-      <div role="columnheader">Slug</div>
       <div role="columnheader">Description</div>
       <div role="columnheader">Integrations</div>
       <div role="columnheader">Status</div>
@@ -398,15 +397,17 @@ function RowShell({
         </span>
         <span className="truncate text-xs text-muted-foreground">{type}</span>
       </div>
-      <div role="cell" className="truncate text-[12.5px] font-medium">
-        {name}
-      </div>
-      <div
-        role="cell"
-        className="truncate font-mono text-xs text-muted-foreground"
-        title={slug}
-      >
-        {slug}
+      <div role="cell" className="flex min-w-0">
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="truncate text-[12.5px] font-medium">{name}</span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" align="start" className="font-mono">
+              {slug}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       </div>
       <div
         role="cell"

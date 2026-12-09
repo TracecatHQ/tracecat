@@ -22,6 +22,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { ScrollBar } from "@/components/ui/scroll-area"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
 const HEADER_HEIGHT = 32
@@ -44,7 +50,6 @@ function usedByLabel(taskCount: number): string {
 }
 
 const COLUMNS: TableColumn[] = [
-  { key: "slug", label: "Slug", width: 200 },
   { key: "type", label: "Type", width: 160 },
   { key: "tactics", label: "D3FEND tactics", width: 160 },
   { key: "techniques", label: "D3FEND techniques", width: 0 },
@@ -271,16 +276,18 @@ function ResponseActionTableRow({
             </span>
           }
         />
-        <span className="truncate text-xs font-medium">
-          {responseAction.title}
-        </span>
-      </div>
-      <div
-        role="gridcell"
-        className="truncate pr-3 font-mono text-xs text-muted-foreground"
-        title={responseAction.ref}
-      >
-        {responseAction.ref}
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="truncate text-xs font-medium">
+                {responseAction.title}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" align="start" className="font-mono">
+              {responseAction.ref}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       </div>
       <div
         role="gridcell"

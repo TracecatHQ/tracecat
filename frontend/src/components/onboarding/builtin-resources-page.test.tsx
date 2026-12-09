@@ -726,7 +726,6 @@ describe("BuiltinResourcesPage", () => {
     expect(headers).toEqual([
       "Type",
       "Name",
-      "Slug",
       "Description",
       "Integrations",
       "Status",
