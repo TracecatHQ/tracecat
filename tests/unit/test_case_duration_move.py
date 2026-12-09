@@ -393,7 +393,7 @@ async def test_move_skips_a_definition_it_cannot_read(
     broken = CaseDurationDefinition(
         workspace_id=svc_role.workspace_id,
         name="Broken",
-        start_event_type=None,
+        start_event_type=CaseEventType.CASE_CREATED,
         start_anchor={"version": 99},
         end_event_type=CaseEventType.CASE_CLOSED,
     )

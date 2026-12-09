@@ -30,6 +30,7 @@ from tests.support.fake_vcs import FakeVcsServer
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, SERVICE_PRINCIPAL_SCOPES
+from tracecat.cases.durations.conversion import to_change_anchor
 from tracecat.cases.durations.move_activities import move_definitions
 from tracecat.cases.durations.schemas import (
     CaseDurationChangeAnchor,
@@ -7805,6 +7806,141 @@ async def test_pulling_an_older_versions_export_keeps_built_change_anchors(
     assert yaml.safe_load(projection.files[path])["version"] == 2
 
 
+def _duration_file(
+    name: str, version: int, start: dict[str, Any], end: dict[str, Any]
+) -> dict[str, str]:
+    return {
+        MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+        f"{CASE_DURATION_ROOT}/{name}.yml": _yaml(
+            {
+                "version": version,
+                "type": "case_duration",
+                "id": name,
+                "name": name,
+                "start": start,
+                "end": end,
+            }
+        ),
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_pull_preview_of_a_placeholder_over_a_tag_change_anchor(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """An older version's export of a built change anchor on a tag shows no
+    change: the preview names the kept tag by ref, as the export does."""
+    assert svc_role.workspace_id is not None
+    tag = CaseTag(workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing")
+    session.add(tag)
+    await session.flush()
+    name = "qa_time_to_phishing"
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name=name,
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationChangeAnchor(field=f"tag:{tag.id}", to_values=[True])
+                ),
+                "start",
+            ),
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(event_type=CaseEventType.CASE_VIEWED)
+                ),
+                "end",
+            ),
+        )
+    )
+    await session.commit()
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    path = f"{CASE_DURATION_ROOT}/{name}.yml"
+    exported = (await service.project_workspace(create_missing_mappings=False)).files[
+        path
+    ]
+    assert yaml.safe_load(exported)["start"]["field"] == "tag:phishing"
+    older_export, diagnostics = await service.parse_files(
+        _duration_file(
+            name,
+            1,
+            {
+                "event": "case_created",
+                "selection": "first",
+                "timestamp_path": PLACEHOLDER_TIMESTAMP_PATH,
+                "field_filters": {},
+            },
+            {"event": "case_viewed"},
+        ),
+        commit_sha="t" * 40,
+    )
+    assert diagnostics == []
+
+    diffs = await service._resource_diffs_for_pull(older_export, sync_schedules=False)
+
+    assert [diff for diff in diffs if diff.source_path == path] == []
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_pull_preview_of_a_change_spec_over_a_converted_side(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A version 2 file naming the change anchor a stored side was converted
+    to shows no change: the import keeps the side converted from its event
+    anchor, which exports as version 1, as the workspace does now."""
+    assert svc_role.workspace_id is not None
+    name = "qa_time_to_high"
+    to_high = CaseDurationEventAnchor(
+        event_type=CaseEventType.PRIORITY_CHANGED,
+        filters=CaseDurationEventFilters(new_values=["high"]),
+    )
+    converted = to_change_anchor(to_high, skip_event_types=frozenset())
+    assert converted is not None
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name=name,
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+                ),
+                "start",
+            ),
+            **anchor_columns(StoredAnchor(converted, converted_from=to_high), "end"),
+        )
+    )
+    await session.commit()
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    path = f"{CASE_DURATION_ROOT}/{name}.yml"
+    before = (await service.project_workspace(create_missing_mappings=False)).files[
+        path
+    ]
+    assert yaml.safe_load(before)["version"] == 1
+    change_file, diagnostics = await service.parse_files(
+        _duration_file(
+            name,
+            2,
+            {"event": "case_created"},
+            converted.model_dump(mode="json", exclude_none=True),
+        ),
+        commit_sha="u" * 40,
+    )
+    assert diagnostics == []
+
+    diffs = await service._resource_diffs_for_pull(change_file, sync_schedules=False)
+    await WorkspaceResourceImportService(
+        session=session, role=svc_role
+    ).import_non_workflow_resources(change_file.spec)
+
+    assert [diff for diff in diffs if diff.source_path == path] == []
+    after = (await service.project_workspace(create_missing_mappings=False)).files[path]
+    assert after == before
+
+
 @pytest.mark.anyio
 @pytest.mark.usefixtures("case_duration_move_done")
 async def test_pull_preview_compares_durations_as_imported(
@@ -7932,8 +8068,8 @@ async def test_case_duration_import_rejects_change_anchors_until_the_move(
     session: AsyncSession,
     svc_role: Role,
 ) -> None:
-    """An older Tracecat version can't read a duration with no event type, so
-    change anchors import only once the move is done."""
+    """Change anchors import only once the move is done: until then, old
+    case events may have no change lines to match."""
     service = WorkspaceSyncService(session=session, role=svc_role)
     duration_path = f"{CASE_DURATION_ROOT}/qa_time_in_triage.yml"
     files = {

@@ -976,36 +976,3 @@ async def test_older_versions_read_a_built_change_anchor_as_never_matching(
     ]
     assert old.started_at == computed.started_at
     assert old.ended_at is None and old.duration is None
-
-
-@pytest.mark.anyio
-@pytest.mark.usefixtures("case_duration_move_done")
-async def test_a_change_anchor_stored_with_no_event_type_still_reads(
-    session: AsyncSession, svc_role: Role
-) -> None:
-    """Development databases can hold change anchors stored before
-    placeholders, with no event type and no placeholder record."""
-    assert svc_role.workspace_id is not None
-    resolved = _change("status", to_values=["resolved"])
-    document = resolved.model_dump(mode="json")
-    entity = CaseDurationDefinitionDB(
-        workspace_id=svc_role.workspace_id,
-        name="Time to resolve",
-        **anchor_columns(StoredAnchor(_event(CaseEventType.CASE_CREATED)), "start"),
-        end_event_type=None,
-        end_timestamp_path="created_at",
-        end_field_filters={},
-        end_selection=CaseDurationAnchorSelection.FIRST,
-        end_anchor={"version": 2, **document},
-    )
-    session.add(entity)
-    await session.commit()
-    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
-    durations = CaseDurationService(session=session, role=svc_role)
-
-    assert (await definitions.get_definition(entity.id)).end_anchor == resolved
-    case = await _resolved_case(session, svc_role)
-    [computed] = (
-        await durations.compute_durations([case], definition_ids=[entity.id])
-    )[case.id]
-    assert computed.ended_at is not None

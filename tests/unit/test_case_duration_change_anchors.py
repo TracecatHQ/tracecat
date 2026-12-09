@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.cases.durations.conversion import apply_anchor_write
-from tracecat.cases.durations.legacy_scan import compute_scanned_durations
 from tracecat.cases.durations.materialization import _event_types_require_sync
 from tracecat.cases.durations.probe_plan import plan_probes
 from tracecat.cases.durations.schemas import (
@@ -619,33 +618,6 @@ async def test_built_side_reads_as_its_placeholder_next_to_a_legacy_anchor(
     assert results[case.id][0].started_at is None
     await session.refresh(entity)
     assert entity.start_anchor is not None
-
-
-@pytest.mark.anyio
-async def test_scan_computes_nothing_for_a_change_anchor_with_a_legacy_anchor(
-    session: AsyncSession, svc_role: Role
-) -> None:
-    """The scan can't evaluate a change anchor: such a pair computes no
-    duration rather than failing every duration read in the workspace."""
-    assert svc_role.workspace_id is not None
-    case = await _case(session, svc_role)
-    definition = ComputedDefinition(
-        id=uuid.uuid4(),
-        name="Unscannable",
-        description=None,
-        start_anchor=_status(to_values=["in_progress"]),
-        end_anchor=CaseDurationEventAnchor.from_stored(
-            CaseEventType.CASE_VIEWED, timestamp_path="data.viewed_at"
-        ),
-    )
-
-    results = await compute_scanned_durations(
-        session, svc_role.workspace_id, [case.id], [definition]
-    )
-
-    assert results == {
-        case.id: [CaseDurationComputation.from_matches(definition, None, None)]
-    }
 
 
 def test_writing_a_built_sides_placeholder_keeps_the_change_anchor() -> None:

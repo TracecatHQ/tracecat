@@ -59,6 +59,7 @@ from tracecat.cases.durations.schemas import (
 from tracecat.cases.durations.storage import (
     StoredAnchor,
     StoredAnchorPair,
+    anchor_columns,
     is_stored_as,
     read_stored_anchors,
     same_stored_anchor,
@@ -352,14 +353,18 @@ def apply_anchor_write(
         TracecatValidationError: As ``anchors_to_store`` raises.
     """
     stored = anchors_to_store(start, end, move=move, existing=existing)
-    if stored.start != existing.start:
-        write_anchor(entity, stored.start, "start")
-    if stored.end != existing.end:
-        write_anchor(entity, stored.end, "end")
-    return not (
-        same_stored_anchor(stored.start.shown, existing.start.shown)
-        and same_stored_anchor(stored.end.shown, existing.end.shown)
-    )
+    shown_changed = False
+    for side, after, before in (
+        ("start", stored.start, existing.start),
+        ("end", stored.end, existing.end),
+    ):
+        # Sides compare by the columns they store, as the shown anchors do
+        # (``same_stored_anchor``).
+        if anchor_columns(after, side) != anchor_columns(before, side):
+            write_anchor(entity, after, side)
+        if not same_stored_anchor(after.shown, before.shown):
+            shown_changed = True
+    return shown_changed
 
 
 def convert_definition_anchors(
@@ -460,9 +465,7 @@ def _kept_side(
 ) -> StoredAnchor:
     """The side to store for a write to an existing definition."""
     if is_stored_as(written, existing):
-        # Without its placeholder: a written change anchor paired with a
-        # legacy anchor is rejected, not stored as a placeholder.
-        return StoredAnchor(existing.anchor, existing.converted_from)
+        return existing
     return _keep_conversion_source(converted, existing.event, skip_event_types)
 
 
@@ -473,8 +476,7 @@ def _keep_conversion_source(
 ) -> StoredAnchor:
     """Keep the stored event anchor a written change anchor converts from."""
     if (
-        stored.converted_from is None
-        and isinstance(stored.anchor, CaseDurationChangeAnchor)
+        stored.is_built
         and event is not None
         and to_change_anchor(event, skip_event_types=skip_event_types) == stored.anchor
     ):

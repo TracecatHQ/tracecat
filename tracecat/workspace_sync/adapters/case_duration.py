@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from pydantic import BaseModel
@@ -26,7 +26,7 @@ from tracecat.cases.durations.schemas import (
 )
 from tracecat.cases.durations.storage import (
     StoredAnchorPair,
-    is_placeholder,
+    UnreadableDurationDefinitionError,
     read_stored_anchors,
 )
 from tracecat.cases.durations.sync_queue import (
@@ -118,17 +118,25 @@ _NO_REFS = _WorkspaceRefs(
 async def _load_refs_for(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    specs: Iterable[CaseDurationResourceSpec],
+    anchors: Iterable[CaseDurationAnchorSpecVariant | CaseDurationAnchor],
 ) -> _WorkspaceRefs:
-    """The workspace's refs, read only when a spec's change anchor names a
-    tag or dropdown."""
-    for spec in specs:
-        for anchor in (spec.start, spec.end):
-            if isinstance(
-                anchor, CaseDurationChangeAnchorSpec
-            ) and anchor.field.partition(":")[0] in ("tag", "dropdown"):
-                return await _load_refs(session, workspace_id)
+    """The workspace's refs, read only when a change anchor, in a spec or
+    stored, names a tag or dropdown."""
+    for anchor in anchors:
+        if isinstance(
+            anchor, CaseDurationChangeAnchorSpec | CaseDurationChangeAnchor
+        ) and anchor.field.partition(":")[0] in ("tag", "dropdown"):
+            return await _load_refs(session, workspace_id)
     return _NO_REFS
+
+
+def _spec_anchor_specs(
+    specs: Iterable[CaseDurationResourceSpec],
+) -> Iterator[CaseDurationAnchorSpecVariant]:
+    """Every start and end anchor of the specs."""
+    for spec in specs:
+        yield spec.start
+        yield spec.end
 
 
 def _portable_change_anchor(
@@ -391,40 +399,52 @@ class CaseDurationAdapter(FlatManifestAdapter):
         """The specs as importing them would store them, and exporting would
         write them back, for pull diffs.
 
-        A spec the import would reject, or that names a tag or dropdown the
-        pull itself creates, is left as it is. A side written as a built
-        change anchor's placeholder, as app versions from before change
-        anchors export it, is compared as the stored change anchor, which
-        the import keeps.
+        Each spec is stored over the definition the import would update, as
+        the import stores it: a side the spec names as it is exported, such
+        as a built change anchor's placeholder in an older version's file,
+        stays as it is stored. A spec the import would reject, over a
+        definition that can't be read, or that names a tag or dropdown the
+        pull itself creates, is left as it is.
         """
         session = workspace_service.session
+        # Each spec with the stored anchors of the definition it would update.
+        matched: dict[str, tuple[CaseDurationResourceSpec, StoredAnchorPair | None]]
+        matched = {}
+        for source_id, spec in specs.items():
+            if not isinstance(spec, CaseDurationResourceSpec):
+                continue
+            duration = await self._matching_duration(
+                workspace_service, source_id=source_id, name=spec.name
+            )
+            try:
+                existing = (
+                    read_stored_anchors(duration) if duration is not None else None
+                )
+            except UnreadableDurationDefinitionError:
+                continue
+            matched[source_id] = (spec, existing)
         refs = await _load_refs_for(
             session,
             workspace_service.workspace_id,
-            (
-                spec
-                for spec in specs.values()
-                if isinstance(spec, CaseDurationResourceSpec)
-            ),
+            [
+                *_spec_anchor_specs(spec for spec, _ in matched.values()),
+                *(
+                    side.anchor
+                    for _, existing in matched.values()
+                    if existing is not None
+                    for side in (existing.start, existing.end)
+                ),
+            ],
         )
         # A preview writes nothing, so it reads the setting without the
         # move's lock.
         move = await move_state(session)
-        normalized: dict[str, BaseModel] = {}
-        for source_id, spec in specs.items():
-            if not isinstance(spec, CaseDurationResourceSpec):
-                normalized[source_id] = spec
-                continue
+        normalized: dict[str, BaseModel] = dict(specs)
+        for source_id, (spec, existing) in matched.items():
             try:
                 start, end = _spec_anchors(spec, refs)
-                existing = (
-                    await self._existing_anchors(workspace_service, source_id, spec)
-                    if is_placeholder(start) or is_placeholder(end)
-                    else None
-                )
                 stored = anchors_to_store(start, end, move=move, existing=existing)
             except TracecatValidationError:
-                normalized[source_id] = spec
                 continue
             normalized[source_id] = _duration_spec(
                 spec.id, spec.name, spec.description, stored, refs
@@ -464,7 +484,9 @@ class CaseDurationAdapter(FlatManifestAdapter):
         )
         # Tags and dropdowns this pull created are already flushed.
         refs = await _load_refs_for(
-            session, workspace_service.workspace_id, durations.values()
+            session,
+            workspace_service.workspace_id,
+            _spec_anchor_specs(durations.values()),
         )
         imported: list[ImportedResource] = []
         requires_backfill = False
@@ -541,27 +563,24 @@ class CaseDurationAdapter(FlatManifestAdapter):
         duration.description = spec.description
         return apply_anchor_write(duration, existing, start, end, move=move)
 
-    async def _existing_anchors(
+    async def _matching_duration(
         self,
         workspace_service: SyncMappingService,
+        *,
         source_id: str,
-        spec: CaseDurationResourceSpec,
-    ) -> StoredAnchorPair | None:
-        """The stored anchors of the definition a spec would update, matched
-        as the import matches it, without its name checks.
-
-        Raises:
-            UnreadableDurationDefinitionError: If they can't be read.
+        name: str,
+    ) -> CaseDurationDefinition | None:
+        """The duration a spec maps to: by its sync mapping, which identifies
+        the row even if renamed, else an existing row with the spec's name.
         """
-        duration = await self._duration_by_source_id(
+        return await self._duration_by_source_id(
             workspace_service, source_id=source_id
         ) or await workspace_service.session.scalar(
             select(CaseDurationDefinition).where(
                 CaseDurationDefinition.workspace_id == workspace_service.workspace_id,
-                CaseDurationDefinition.name == spec.name,
+                CaseDurationDefinition.name == name,
             )
         )
-        return read_stored_anchors(duration) if duration is not None else None
 
     async def _duration_for_import(
         self,
@@ -571,35 +590,27 @@ class CaseDurationAdapter(FlatManifestAdapter):
         spec: CaseDurationResourceSpec,
         swap: NameSwapPlan[CaseDurationDefinition],  # ty: ignore[invalid-type-arguments]
     ) -> CaseDurationDefinition | None:
-        """Resolve the existing duration a spec maps to, by source id then name.
+        """Resolve the existing duration a spec maps to (see
+        ``_matching_duration``).
 
-        When matched by source id, verifies ``spec``'s name is still free before
-        reusing the row. Returns ``None`` when no existing duration matches.
+        Verifies ``spec``'s name is still free before reusing the row.
+        Returns ``None`` when no existing duration matches.
         """
-        # Prefer the sync-mapping match: it identifies the row even if renamed.
-        duration = swap.mapped_by_source_id.get(source_id) or (
-            await self._duration_by_source_id(
-                workspace_service,
-                source_id=source_id,
-            )
+        duration = swap.mapped_by_source_id.get(
+            source_id
+        ) or await self._matching_duration(
+            workspace_service, source_id=source_id, name=spec.name
         )
         if duration is not None:
-            # Guard against a name collision with a different row before reusing it.
+            # Guard against a name collision with a different row before
+            # reusing it. A row matched by name already owns the name.
             await swap.ensure_available(
                 workspace_service,
                 source_id=source_id,
                 name=spec.name,
                 row_id=duration.id,
             )
-            return duration
-
-        # No mapping yet: fall back to adopting any existing row with the same name.
-        return await workspace_service.session.scalar(
-            select(CaseDurationDefinition).where(
-                CaseDurationDefinition.workspace_id == workspace_service.workspace_id,
-                CaseDurationDefinition.name == spec.name,
-            )
-        )
+        return duration
 
     async def _duration_by_source_id(
         self,

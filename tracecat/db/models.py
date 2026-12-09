@@ -3797,7 +3797,7 @@ class CaseDurationDefinition(WorkspaceModel):
     anchor is stored in the document, next to that event anchor. A change
     anchor built as one is stored in the document, next to placeholder event
     columns that no event matches, so older app versions can read the row.
-    See ``tracecat.cases.durations.storage``.
+    Every side has an event type. See ``tracecat.cases.durations.storage``.
     """
 
     __tablename__ = "case_duration_definition"
@@ -3807,17 +3807,13 @@ class CaseDurationDefinition(WorkspaceModel):
             "name",
             name="uq_case_duration_definition_workspace_name",
         ),
-        # Each side stores an event type, a change anchor document, or both
-        # (a converted change anchor keeps its event anchor); a document is
-        # a JSON object.
+        # A side's change anchor document, when present, is a JSON object.
         CheckConstraint(
-            "(start_event_type IS NOT NULL OR start_anchor IS NOT NULL) "
-            "AND (start_anchor IS NULL OR jsonb_typeof(start_anchor) = 'object')",
+            "start_anchor IS NULL OR jsonb_typeof(start_anchor) = 'object'",
             name="start_anchor_stored",
         ),
         CheckConstraint(
-            "(end_event_type IS NOT NULL OR end_anchor IS NOT NULL) "
-            "AND (end_anchor IS NULL OR jsonb_typeof(end_anchor) = 'object')",
+            "end_anchor IS NULL OR jsonb_typeof(end_anchor) = 'object'",
             name="end_anchor_stored",
         ),
     )
@@ -3831,7 +3827,7 @@ class CaseDurationDefinition(WorkspaceModel):
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     description: Mapped[str | None] = mapped_column(String(1024), nullable=True)
-    start_event_type: Mapped[CaseEventType | None] = mapped_column(nullable=True)
+    start_event_type: Mapped[CaseEventType] = mapped_column(nullable=False)
     start_timestamp_path: Mapped[str] = mapped_column(
         String(255), default="created_at", nullable=False
     )
@@ -3841,7 +3837,7 @@ class CaseDurationDefinition(WorkspaceModel):
     start_selection: Mapped[CaseDurationAnchorSelection] = mapped_column(
         default=CaseDurationAnchorSelection.FIRST, nullable=False
     )
-    end_event_type: Mapped[CaseEventType | None] = mapped_column(nullable=True)
+    end_event_type: Mapped[CaseEventType] = mapped_column(nullable=False)
     end_timestamp_path: Mapped[str] = mapped_column(
         String(255), default="created_at", nullable=False
     )
