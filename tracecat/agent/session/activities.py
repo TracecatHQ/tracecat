@@ -250,6 +250,7 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                 # row forks from a parent SDK history, the binding is part of the
                 # resumable runtime topology and explicit mismatches must continue
                 # to fail.
+                backfill_agents_binding: dict[str, Any] | None = None
                 if not created and input.enforce_session_agents_binding:
                     empty_agents_binding = ResolvedAgentsConfig()
                     requested_agents_binding = (
@@ -281,11 +282,9 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                             invalid_agent_configuration()
                         )
                     if should_backfill_agents_binding:
-                        agent_session.agents_binding = stored_agents_binding.model_dump(
+                        backfill_agents_binding = stored_agents_binding.model_dump(
                             mode="json"
                         )
-                        service.session.add(agent_session)
-                        await service.session.commit()
 
                 # Set curr_run_id if provided (for workflow-initiated sessions) and
                 # clear any prior error. Clearing last_error here is what makes the
@@ -294,6 +293,8 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                     if input.expected_turn_generation is None:
                         # Pre-patch replay / legacy input: preserve the legacy write
                         # while still advancing turn_generation for concurrent patched turns.
+                        if backfill_agents_binding is not None:
+                            agent_session.agents_binding = backfill_agents_binding
                         agent_session.curr_run_id = input.curr_run_id
                         agent_session.last_error = None
                         agent_session.turn_generation = AgentSession.turn_generation + 1
@@ -321,6 +322,8 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                             "turn_generation": AgentSession.turn_generation + 1,
                             "turn_claim_run_id": claim_run_id,
                         }
+                        if backfill_agents_binding is not None:
+                            claim_values["agents_binding"] = backfill_agents_binding
                         if not created:
                             if input.trigger_chain and list(
                                 agent_session.trigger_chain
@@ -385,6 +388,10 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                                 raise_application_error_from_classification(
                                     invalid_agent_configuration()
                                 )
+                elif backfill_agents_binding is not None:
+                    agent_session.agents_binding = backfill_agents_binding
+                    service.session.add(agent_session)
+                    await service.session.commit()
 
                 # Avoid duplicate title generation when run_turn already attempted
                 # first-prompt auto-title before spawning this workflow. Automated

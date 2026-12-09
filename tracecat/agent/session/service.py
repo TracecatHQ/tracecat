@@ -1550,6 +1550,7 @@ class AgentSessionService(BaseWorkspaceService):
                 reserved_run_id=None,
                 reserved_at=None,
                 turn_claim_run_id=None,
+                turn_generation=AgentSession.turn_generation + 1,
             )
             .returning(AgentSession.id)
         )
@@ -1690,6 +1691,7 @@ class AgentSessionService(BaseWorkspaceService):
                 reserved_run_id=None,
                 reserved_at=None,
                 turn_claim_run_id=None,
+                turn_generation=AgentSession.turn_generation + 1,
             )
             .returning(AgentSession.id)
         )

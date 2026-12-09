@@ -459,6 +459,7 @@ class AgentBackend[InputT, OutputT](ABC):
                 reserved_run_id=None,
                 reserved_at=None,
                 turn_claim_run_id=None,
+                turn_generation=AgentSession.turn_generation + 1,
                 last_error=session.last_error or last_error,
             )
             .returning(AgentSession.id)
@@ -631,6 +632,7 @@ class AgentBackend[InputT, OutputT](ABC):
                 reserved_run_id=None,
                 reserved_at=None,
                 turn_claim_run_id=None,
+                turn_generation=AgentSession.turn_generation + 1,
             )
             .returning(AgentSession.id)
         )

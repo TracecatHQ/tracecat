@@ -37,6 +37,7 @@ from tracecat.agent.session.activities import (
 )
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.subagents import ResolvedAgentsConfig, ResolvedAttachedSubagentRef
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
 from tracecat.db.models import AgentSession, Workspace
@@ -795,3 +796,215 @@ async def test_create_session_best_effort_tail_logs_and_continues(
     row = await _fetch_session(seeded, new_session_id)
     assert row.turn_generation == 1
     assert row.turn_claim_run_id == wf_run_id
+
+
+@pytest.mark.parametrize(
+    "clearer",
+    [
+        "clear_turn_pointers",
+        "clear_active_turn",
+        "prepare_new_turn_takeover",
+        "release_terminal_turn",
+        "release_reservation",
+    ],
+)
+async def test_pre_claim_cleared_before_create_blocks_timed_out_resurrection(
+    seeded: SeededFence,
+    monkeypatch: pytest.MonkeyPatch,
+    clearer: str,
+) -> None:
+    """Cleanup after a pre-claim (before create_session_activity runs its UPDATE)
+    advances turn_generation so a timed-out attempt cannot resurrect the ended run."""
+    run_id = uuid.uuid4()
+    stream_id = uuid.uuid4()
+    wf_run_id = f"wf-zombie-{uuid.uuid4()}"
+
+    # Simulate pre-workflow reservation (generation=1, turn_claim_run_id=NULL)
+    # and prep freezing expected_turn_generation=1.
+    async with seeded.sessions() as db:
+        await db.execute(
+            sa.update(AgentSession)
+            .where(AgentSession.id == seeded.session_id)
+            .values(
+                curr_run_id=run_id,
+                active_stream_id=stream_id,
+                reserved_run_id=run_id,
+                reserved_at=datetime.now(UTC) - timedelta(minutes=5),
+                turn_generation=1,
+                turn_claim_run_id=None,
+            )
+        )
+        await db.commit()
+
+    # Cleanup runs BEFORE the timed-out create_session_activity executes its UPDATE.
+    if clearer == "clear_turn_pointers":
+        async with seeded.sessions() as db:
+            service = AgentSessionService(db, role=seeded.role)
+            await service.clear_turn_pointers(
+                seeded.session_id, run_id, claim_run_id=wf_run_id
+            )
+    elif clearer == "clear_active_turn":
+        async with seeded.sessions() as db:
+            service = AgentSessionService(db, role=seeded.role)
+            await service.clear_active_turn(
+                seeded.session_id, expected_stream_id=stream_id
+            )
+    elif clearer == "prepare_new_turn_takeover":
+        monkeypatch.setattr(
+            "tracecat.agent.session.service.require_backend_entitlement",
+            AsyncMock(),
+        )
+        async with seeded.sessions() as db:
+            service = AgentSessionService(db, role=seeded.role)
+            await service.prepare_new_turn(
+                seeded.session_id,
+                "next turn",
+                config=AgentConfig(
+                    model_name="claude-sonnet-4-5-20250929",
+                    model_provider="anthropic",
+                    instructions="Test",
+                ),
+                caller_run_id=uuid.uuid4(),
+                holder_ended=AsyncMock(return_value=True),
+            )
+    elif clearer == "release_terminal_turn":
+        backend = DefaultBackend()
+        fake_handle = AsyncMock()
+        fake_handle.describe = AsyncMock(
+            return_value=MagicMock(status=WorkflowExecutionStatus.TIMED_OUT)
+        )
+        monkeypatch.setattr(backend, "handle", AsyncMock(return_value=fake_handle))
+        async with seeded.sessions() as db:
+            session = await db.scalar(
+                sa.select(AgentSession).where(AgentSession.id == seeded.session_id)
+            )
+            assert session is not None
+            ctx = SessionTurnContext(
+                db=db,
+                session=session,
+                role=seeded.role,
+                config=AgentConfig(
+                    model_name="claude-sonnet-4-5-20250929",
+                    model_provider="anthropic",
+                    instructions="Test",
+                ),
+                prompt="next",
+                run_id=uuid.uuid4(),
+                stream_id=uuid.uuid4(),
+            )
+            assert await backend._release_terminal_turn(ctx, MagicMock()) is True
+    elif clearer == "release_reservation":
+        backend = DefaultBackend()
+        async with seeded.sessions() as db:
+            session = await db.scalar(
+                sa.select(AgentSession).where(AgentSession.id == seeded.session_id)
+            )
+            assert session is not None
+            ctx = SessionTurnContext(
+                db=db,
+                session=session,
+                role=seeded.role,
+                config=AgentConfig(
+                    model_name="claude-sonnet-4-5-20250929",
+                    model_provider="anthropic",
+                    instructions="Test",
+                ),
+                prompt="next",
+                run_id=run_id,
+                stream_id=stream_id,
+            )
+            assert (
+                await backend._release_reservation(db, ctx, seeded.session_id) is True
+            )
+
+    after_clear = await _fetch_session(seeded, seeded.session_id)
+    assert after_clear.turn_generation == 2
+    assert after_clear.turn_claim_run_id is None
+    if clearer != "prepare_new_turn_takeover":
+        assert after_clear.curr_run_id is None
+
+    # The timed-out create_session_activity wakes up with frozen generation=1.
+    with pytest.raises(ApplicationError) as exc_info:
+        await _activity_env(wf_run_id).run(
+            create_session_activity,
+            _create_input(seeded, curr_run_id=run_id, expected_turn_generation=1),
+        )
+
+    assert exc_info.value.non_retryable is True
+    after_zombie = await _fetch_session(seeded, seeded.session_id)
+    assert after_zombie.turn_generation == 2
+    assert after_zombie.turn_claim_run_id is None
+    if clearer != "prepare_new_turn_takeover":
+        assert after_zombie.curr_run_id is None
+
+
+async def test_stale_claim_does_not_commit_agents_binding_backfill(
+    seeded: SeededFence,
+) -> None:
+    """A rejected stale claim must not commit agents_binding backfill before the fence check."""
+    # Advance the session to generation 2 with NULL agents_binding and no SDK history.
+    async with seeded.sessions() as db:
+        await db.execute(
+            sa.update(AgentSession)
+            .where(AgentSession.id == seeded.session_id)
+            .values(turn_generation=2, agents_binding=None)
+        )
+        await db.commit()
+
+    stale_binding = ResolvedAgentsConfig(
+        subagents=[
+            ResolvedAttachedSubagentRef(
+                preset="stale-analyst",
+                preset_id=uuid.uuid4(),
+                preset_version_id=uuid.uuid4(),
+            )
+        ]
+    )
+    with pytest.raises(ApplicationError) as exc_info:
+        await _activity_env("wf-stale-binding").run(
+            create_session_activity,
+            CreateSessionInput(
+                role=seeded.role,
+                session_id=seeded.session_id,
+                entity_type=AgentSessionEntity.WORKFLOW,
+                entity_id=seeded.workspace_id,
+                curr_run_id=uuid.uuid4(),
+                expected_turn_generation=1,
+                agents_binding=stale_binding,
+                enforce_session_agents_binding=True,
+            ),
+        )
+
+    assert exc_info.value.non_retryable is True
+    after_stale = await _fetch_session(seeded, seeded.session_id)
+    assert after_stale.agents_binding is None
+    assert after_stale.turn_generation == 2
+
+    # Valid claim at generation 2 atomically backfills agents_binding together with the claim.
+    live_binding = ResolvedAgentsConfig(
+        subagents=[
+            ResolvedAttachedSubagentRef(
+                preset="live-analyst",
+                preset_id=uuid.uuid4(),
+                preset_version_id=uuid.uuid4(),
+            )
+        ]
+    )
+    result = await _activity_env("wf-live-binding").run(
+        create_session_activity,
+        CreateSessionInput(
+            role=seeded.role,
+            session_id=seeded.session_id,
+            entity_type=AgentSessionEntity.WORKFLOW,
+            entity_id=seeded.workspace_id,
+            curr_run_id=uuid.uuid4(),
+            expected_turn_generation=2,
+            agents_binding=live_binding,
+            enforce_session_agents_binding=True,
+        ),
+    )
+    assert result.success is True
+    after_live = await _fetch_session(seeded, seeded.session_id)
+    assert after_live.agents_binding == live_binding.model_dump(mode="json")
+    assert after_live.turn_generation == 3
+    assert after_live.turn_claim_run_id == "wf-live-binding"
