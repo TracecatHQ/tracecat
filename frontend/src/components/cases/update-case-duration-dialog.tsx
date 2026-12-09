@@ -7,11 +7,11 @@ import type {
 } from "@/client"
 import {
   anchorToFormValues,
+  type CaseDurationFormValues,
   formValuesToAnchor,
 } from "@/components/cases/case-duration-anchors"
 import {
   CaseDurationDialog,
-  type CaseDurationFormValues,
   createEmptyCaseDurationFormValues,
 } from "@/components/cases/case-duration-dialog"
 

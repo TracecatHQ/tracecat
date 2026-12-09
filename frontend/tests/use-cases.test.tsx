@@ -99,6 +99,20 @@ function RequestedColumnsProbe() {
   return <span data-testid="rows">{cases.length}</span>
 }
 
+const MANY_DURATION_IDS = Array.from(
+  { length: 101 },
+  (_, index) => `duration-${index}`
+)
+
+function ManyDurationsProbe() {
+  const { cases } = useCases({
+    autoRefresh: false,
+    durationDefinitionIds: MANY_DURATION_IDS,
+  })
+
+  return <span data-testid="rows">{cases.length}</span>
+}
+
 const ALL_STATUSES: CaseStatus[] = [
   "unknown",
   "new",
@@ -369,6 +383,45 @@ describe("useCases", () => {
         }),
       })
     )
+  })
+
+  it("asks for every duration past the API's ID limit", async () => {
+    mockSearchCases.mockResolvedValue({
+      items: [createCase(1)],
+      next_cursor: null,
+      prev_cursor: null,
+      has_more: false,
+      has_previous: false,
+      total_estimate: 1,
+    } satisfies CasesQueryCasesResponse)
+    mockSearchCaseAggregates.mockResolvedValue({
+      total: 1,
+      status_groups: {
+        new: 1,
+        in_progress: 0,
+        on_hold: 0,
+        resolved: 0,
+        other: 0,
+      },
+    } satisfies CasesQueryCaseAggregatesResponse)
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ManyDurationsProbe />
+      </QueryClientProvider>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId("rows")).toHaveTextContent("1")
+    })
+
+    const { requestBody } = mockSearchCases.mock.calls[0][0]
+    expect(requestBody.include_durations).toBe(true)
+    expect(requestBody.duration_definition_ids).toBeUndefined()
   })
 
   it("does not expose cached default-query rows before persisted filters hydrate", () => {

@@ -18,11 +18,35 @@ import {
   getChangeFieldLabel,
   isMembershipItem,
   parseChangeField,
+  type TaskChangeAttribute,
 } from "@/components/cases/case-duration-fields"
 import { CASE_EVENT_FILTER_OPTIONS } from "@/components/cases/case-duration-options"
+import {
+  CASE_TASK_STATUS_VALUES,
+  CASE_TASK_STATUSES,
+} from "@/components/cases/case-task-status"
 
 /** The kind of a duration anchor: a field change or an event occurrence. */
 export type CaseDurationAnchorKind = "change" | "event"
+
+/**
+ * Actor types the "Changed by" filter can name. The API rejects `unknown`, the
+ * type of changes with no known actor, so the builder never offers or sends it.
+ */
+const ACTOR_TYPES = [
+  "user",
+  "agent",
+  "service_account",
+  "system",
+] as const satisfies readonly ChangeActorType[]
+
+type FilterableActorType = (typeof ACTOR_TYPES)[number]
+
+function isFilterableActorType(
+  type: ChangeActorType
+): type is FilterableActorType {
+  return (ACTOR_TYPES as readonly ChangeActorType[]).includes(type)
+}
 
 const changeValueSchema = z.union([
   z.string(),
@@ -52,11 +76,7 @@ export const anchorFormSchema = z
     field: z.string(),
     fromValues: z.array(changeValueSchema),
     toValues: z.array(changeValueSchema),
-    // Includes "unknown", which the builder doesn't offer but keeps when an
-    // anchor read from the API filters on it.
-    actorTypes: z.array(
-      z.enum(["user", "agent", "service_account", "system", "unknown"])
-    ),
+    actorTypes: z.array(z.enum(ACTOR_TYPES)),
     actorVia: z.array(z.enum(["direct", "workflow", "mcp"])),
     overridesOnly: z.boolean(),
     ignoreCreation: z.boolean(),
@@ -92,18 +112,43 @@ export const caseDurationFormSchema = z.object({
 /** Form state for a whole duration definition. */
 export type CaseDurationFormValues = z.infer<typeof caseDurationFormSchema>
 
-/** Event types the builder offers: occurrences that change no field. */
+/**
+ * Occurrences that change no field: event types that stay event anchors
+ * after the move to change anchors. Mirrors the occurrence types that
+ * `to_change_anchor` in `tracecat/cases/durations/conversion.py` leaves as
+ * events.
+ */
 export const OCCURRENCE_EVENT_TYPES = [
+  "case_created",
+  "case_viewed",
+  "case_deleted",
+  "comment_created",
+  "comment_updated",
+  "comment_deleted",
+  "comment_reply_created",
+  "comment_reply_updated",
+  "comment_reply_deleted",
+] as const satisfies readonly CaseEventType[]
+
+/**
+ * Occurrence event types the builder's event picker lists. The others are
+ * still shown by their own label, and kept, when a stored anchor uses them.
+ */
+export const OFFERED_EVENT_TYPES = [
   "case_created",
   "case_viewed",
   "comment_created",
   "comment_deleted",
   "comment_reply_created",
   "comment_reply_deleted",
-] as const satisfies readonly CaseEventType[]
+] as const satisfies readonly (typeof OCCURRENCE_EVENT_TYPES)[number][]
 
-/** Whether the builder offers an event type, rather than keeping it as legacy. */
-export function isOccurrenceEventType(eventType: CaseEventType): boolean {
+/**
+ * Whether the builder edits an event type as a plain event anchor without
+ * filters. Any other type is legacy: the builder keeps its filters as they
+ * are until the user replaces it.
+ */
+export function isBuilderEventType(eventType: CaseEventType): boolean {
   return (OCCURRENCE_EVENT_TYPES as readonly CaseEventType[]).includes(
     eventType
   )
@@ -111,7 +156,7 @@ export function isOccurrenceEventType(eventType: CaseEventType): boolean {
 
 /** Actor types the builder offers in its "Changed by" filter. */
 export const ACTOR_TYPE_OPTIONS: Array<{
-  value: ChangeActorType
+  value: FilterableActorType
   label: string
 }> = [
   { value: "user", label: "User" },
@@ -119,15 +164,6 @@ export const ACTOR_TYPE_OPTIONS: Array<{
   { value: "service_account", label: "Service account" },
   { value: "system", label: "System" },
 ]
-
-/**
- * The actor type for changes with no known actor. The builder doesn't offer
- * it, but keeps and shows it when a stored anchor filters on it.
- */
-export const UNKNOWN_ACTOR_TYPE_OPTION: {
-  value: ChangeActorType
-  label: string
-} = { value: "unknown", label: "Unknown" }
 
 /** Ways a change can be made, for the "Changed by" filter. */
 export const ACTOR_VIA_OPTIONS: Array<{
@@ -200,9 +236,8 @@ export function anchorToFormValues(
       field: anchor.field,
       fromValues: anchor.from_values ?? [],
       toValues: anchor.to_values ?? [],
-      // Keep every stored type, "unknown" included, so saving an unchanged
-      // form doesn't broaden what the anchor matches.
-      actorTypes: anchor.actor?.types ?? [],
+      // The API rejects "unknown", so the form drops it.
+      actorTypes: (anchor.actor?.types ?? []).filter(isFilterableActorType),
       actorVia: anchor.actor?.via ?? [],
       overridesOnly: anchor.actor?.overrides_only ?? false,
       ignoreCreation: anchor.ignore_creation ?? false,
@@ -212,7 +247,7 @@ export function anchorToFormValues(
     kind: "event",
     selection,
     eventType: anchor.event_type,
-    legacyFilters: isOccurrenceEventType(anchor.event_type)
+    legacyFilters: isBuilderEventType(anchor.event_type)
       ? undefined
       : anchor.filters,
   })
@@ -269,6 +304,50 @@ function getMemberLabel(
   return name || member.email
 }
 
+/** Members, and no one; values are user IDs. Cases and tasks share it. */
+function getAssigneePicker(lookups: CaseDurationLookups): ChangeValuePicker {
+  return {
+    kind: "options",
+    options: [
+      { value: null, label: "No one" },
+      ...(lookups.members ?? []).map((member) => ({
+        value: member.user_id,
+        label: getMemberLabel(member),
+      })),
+    ],
+  }
+}
+
+function getTaskAttributePicker(
+  attribute: TaskChangeAttribute,
+  lookups: CaseDurationLookups
+): ChangeValuePicker {
+  switch (attribute) {
+    case "status":
+      return {
+        kind: "options",
+        options: CASE_TASK_STATUS_VALUES.map((status) => ({
+          value: status,
+          label: CASE_TASK_STATUSES[status].label,
+        })),
+      }
+    // Tasks use the case priorities.
+    case "priority":
+      return {
+        kind: "options",
+        options: [...CASE_EVENT_FILTER_OPTIONS.priority_changed.options],
+      }
+    case "assignee":
+      return getAssigneePicker(lookups)
+    case "workflow":
+    case "title":
+    case "description":
+    case "response_action_id":
+    case "default_trigger_values":
+      return { kind: "none" }
+  }
+}
+
 function getFixedFieldPicker(
   name: FixedChangeFieldName,
   lookups: CaseDurationLookups
@@ -301,16 +380,7 @@ function getFixedFieldPicker(
         ],
       }
     case "assignee":
-      return {
-        kind: "options",
-        options: [
-          { value: null, label: "No one" },
-          ...(lookups.members ?? []).map((member) => ({
-            value: member.user_id,
-            label: getMemberLabel(member),
-          })),
-        ],
-      }
+      return getAssigneePicker(lookups)
     case "summary":
     case "description":
     case "payload":
@@ -347,8 +417,9 @@ export function getChangeValuePicker(
         ],
       }
     }
-    case "custom":
     case "task":
+      return getTaskAttributePicker(parsed.attribute, lookups)
+    case "custom":
     case "unknown":
       return { kind: "none" }
   }
@@ -392,9 +463,7 @@ export function getAttachmentChange(
 }
 
 /** The choices a value picker offers; none for fields without a picker. */
-export function getPickerOptions(
-  picker: ChangeValuePicker
-): ChangeValueOption[] {
+function getPickerOptions(picker: ChangeValuePicker): ChangeValueOption[] {
   switch (picker.kind) {
     case "options":
       return picker.options
@@ -419,6 +488,10 @@ export function formatAnchorValue(
   }
   if (value === null) {
     return NONE_LABEL
+  }
+  // Show an empty string, so a filter on it doesn't read as blank.
+  if (value === "") {
+    return '""'
   }
   return String(value)
 }
@@ -458,9 +531,8 @@ export function summarizeChangeAnchor(
   const actorParts = [
     ...(anchor.actor?.types ?? []).map(
       (type) =>
-        [...ACTOR_TYPE_OPTIONS, UNKNOWN_ACTOR_TYPE_OPTION].find(
-          (option) => option.value === type
-        )?.label ?? type
+        ACTOR_TYPE_OPTIONS.find((option) => option.value === type)?.label ??
+        type
     ),
     ...(anchor.actor?.via ?? []).map((via) => VIA_SUMMARY_LABELS[via]),
     ...(anchor.actor?.overrides_only ? ["overrides only"] : []),

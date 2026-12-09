@@ -6,13 +6,11 @@ import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import {
   anchorToFormValues,
+  type CaseDurationFormValues,
   createEmptyAnchorFormValues,
   formValuesToAnchor,
 } from "@/components/cases/case-duration-anchors"
-import {
-  CaseDurationDialog,
-  type CaseDurationFormValues,
-} from "@/components/cases/case-duration-dialog"
+import { CaseDurationDialog } from "@/components/cases/case-duration-dialog"
 
 jest.mock("@/lib/hooks", () => ({
   useCaseDropdownDefinitions: () => ({ dropdownDefinitions: [] }),
@@ -55,6 +53,15 @@ function renderDialog(
     />
   )
   return onSubmit
+}
+
+/** The first multi-select trigger in `region` showing `text`. */
+function pickerTrigger(region: HTMLElement, text: string): HTMLElement {
+  const trigger = within(region).getAllByText(text)[0]?.closest("button")
+  if (!trigger) {
+    throw new Error(`No picker showing ${text}`)
+  }
+  return trigger
 }
 
 const initialValues: CaseDurationFormValues = {
@@ -221,7 +228,7 @@ it("keeps ignore_creation on a converted task priority anchor", async () => {
   expect(formValuesToAnchor(values.start)).toEqual(anchor)
 })
 
-it("keeps an unknown actor type through an unchanged save", async () => {
+it("never offers or sends the unknown actor type", async () => {
   const user = userEvent.setup()
   const onSubmit = renderDialog({
     ...initialValues,
@@ -229,20 +236,107 @@ it("keeps an unknown actor type through an unchanged save", async () => {
       kind: "change",
       field: "status",
       to_values: ["closed"],
-      actor: { types: ["unknown"], via: [], overrides_only: false },
+      actor: { types: ["agent", "unknown"], via: [], overrides_only: false },
     }),
   })
   const from = screen.getByRole("region", { name: "From" })
 
-  expect(within(from).getByText("Unknown")).toBeInTheDocument()
+  await user.click(pickerTrigger(from, "Agent"))
+  expect(screen.getByRole("option", { name: "User" })).toBeInTheDocument()
+  expect(
+    screen.queryByRole("option", { name: "Unknown" })
+  ).not.toBeInTheDocument()
 
   await user.click(screen.getByRole("button", { name: "Create duration" }))
 
   await waitFor(() => expect(onSubmit).toHaveBeenCalled())
   const values = onSubmit.mock.calls[0][0] as CaseDurationFormValues
   expect(formValuesToAnchor(values.start)).toMatchObject({
-    actor: { types: ["unknown"], via: [], overrides_only: false },
+    actor: { types: ["agent"], via: [], overrides_only: false },
   })
+})
+
+it("clears a value picker without submitting the form", async () => {
+  const user = userEvent.setup()
+  // A valid form, so a stray submit would reach onSubmit.
+  const onSubmit = renderDialog({
+    ...initialValues,
+    start: createEmptyAnchorFormValues(),
+  })
+  const to = screen.getByRole("region", { name: "To" })
+
+  await user.click(pickerTrigger(to, "Closed"))
+  await user.click(screen.getByRole("button", { name: "Clear selection" }))
+
+  expect(
+    screen.queryByRole("button", { name: "Clear selection" })
+  ).not.toBeInTheDocument()
+  expect(onSubmit).not.toHaveBeenCalled()
+
+  await user.click(screen.getByRole("button", { name: "Create duration" }))
+
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+  const values = onSubmit.mock.calls[0][0] as CaseDurationFormValues
+  expect(values.end).toMatchObject({ field: "status", toValues: [] })
+})
+
+it("shows a stored occurrence type the picker doesn't list by its label", async () => {
+  const user = userEvent.setup()
+  const anchor = {
+    kind: "event" as const,
+    event_type: "comment_updated" as const,
+    selection: "first" as const,
+  }
+  const onSubmit = renderDialog({
+    ...initialValues,
+    start: anchorToFormValues(anchor),
+  })
+  const from = screen.getByRole("region", { name: "From" })
+
+  expect(within(from).getAllByRole("combobox")[0]).toHaveTextContent(
+    "Comment Updated"
+  )
+  expect(within(from).queryByText(/legacy/)).not.toBeInTheDocument()
+  expect(within(from).queryByText(/kept as is/)).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole("button", { name: "Create duration" }))
+
+  await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+  const values = onSubmit.mock.calls[0][0] as CaseDurationFormValues
+  expect(formValuesToAnchor(values.start)).toEqual(anchor)
+})
+
+it("labels a stored value-change event type as legacy", () => {
+  renderDialog({
+    ...initialValues,
+    start: anchorToFormValues({
+      kind: "event",
+      event_type: "tag_added",
+      filters: { tag_refs: ["phishing"] },
+      selection: "first",
+    }),
+  })
+  const from = screen.getByRole("region", { name: "From" })
+
+  expect(within(from).getAllByRole("combobox")[0]).toHaveTextContent(
+    "Tag added (legacy)"
+  )
+  expect(within(from).getByText(/kept as is/)).toBeInTheDocument()
+})
+
+it("offers task status values for any task's status", async () => {
+  const user = userEvent.setup()
+  renderDialog(initialValues)
+  const from = screen.getByRole("region", { name: "From" })
+
+  await user.click(within(from).getAllByRole("combobox")[0])
+  await user.click(screen.getByRole("option", { name: "Any task's status" }))
+
+  await user.click(pickerTrigger(from, "Any value"))
+  expect(
+    screen.getByRole("option", { name: "In progress" })
+  ).toBeInTheDocument()
+  expect(screen.getByRole("option", { name: "Blocked" })).toBeInTheDocument()
 })
 
 it("describes attachment anchors converted from events", () => {

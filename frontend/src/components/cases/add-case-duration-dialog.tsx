@@ -1,10 +1,10 @@
 "use client"
 
-import { formValuesToAnchor } from "@/components/cases/case-duration-anchors"
 import {
-  CaseDurationDialog,
   type CaseDurationFormValues,
-} from "@/components/cases/case-duration-dialog"
+  formValuesToAnchor,
+} from "@/components/cases/case-duration-anchors"
+import { CaseDurationDialog } from "@/components/cases/case-duration-dialog"
 import { toast } from "@/components/ui/use-toast"
 import { createCaseDurationDefinition } from "@/lib/case-durations"
 import { useMutation, useQueryClient } from "@/lib/query"

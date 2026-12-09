@@ -34,8 +34,6 @@ import { Textarea } from "@/components/ui/textarea"
 import { useCaseDurationLookups } from "@/hooks/use-case-duration-lookups"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-export type { CaseDurationFormValues }
-
 /** Props for {@link CaseDurationDialog}. */
 export interface CaseDurationDialogProps {
   open: boolean

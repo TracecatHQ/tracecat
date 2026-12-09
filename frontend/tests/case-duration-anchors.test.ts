@@ -8,6 +8,7 @@ import {
   formValuesToAnchor,
   getAttachmentChange,
   getChangeValuePicker,
+  isBuilderEventType,
   summarizeChangeAnchor,
 } from "@/components/cases/case-duration-anchors"
 import {
@@ -162,7 +163,7 @@ describe("anchorToFormValues", () => {
       field: "priority",
       from_values: null,
       to_values: ["high", null],
-      actor: { types: ["agent", "unknown"], via: ["workflow"] },
+      actor: { types: ["agent"], via: ["workflow"] },
       ignore_creation: true,
       selection: "last",
     }
@@ -172,8 +173,7 @@ describe("anchorToFormValues", () => {
       field: "priority",
       fromValues: [],
       toValues: ["high", null],
-      // "unknown" is kept so saving doesn't broaden what the anchor matches.
-      actorTypes: ["agent", "unknown"],
+      actorTypes: ["agent"],
       actorVia: ["workflow"],
       overridesOnly: false,
       ignoreCreation: true,
@@ -185,7 +185,7 @@ describe("anchorToFormValues", () => {
       from_values: null,
       to_values: ["high", null],
       actor: {
-        types: ["agent", "unknown"],
+        types: ["agent"],
         via: ["workflow"],
         overrides_only: false,
       },
@@ -194,17 +194,20 @@ describe("anchorToFormValues", () => {
     })
   })
 
-  it("round-trips an actor filter on unknown actors only", () => {
+  it("drops the unknown actor type, which the API rejects", () => {
     const anchor: CaseDurationAnchor_Output = {
       kind: "change",
       field: "status",
-      actor: { types: ["unknown"], via: [], overrides_only: false },
+      actor: { types: ["agent", "unknown"], via: [], overrides_only: false },
     }
     const values = anchorToFormValues(anchor)
-    expect(values.actorTypes).toEqual(["unknown"])
+    expect(values.actorTypes).toEqual(["agent"])
     expect(formValuesToAnchor(values)).toMatchObject({
-      actor: { types: ["unknown"], via: [], overrides_only: false },
+      actor: { types: ["agent"], via: [], overrides_only: false },
     })
+    expect(
+      anchorFormSchema.safeParse({ ...values, actorTypes: ["unknown"] }).success
+    ).toBe(false)
   })
 
   it("keeps ignore_creation on a converted task priority anchor", () => {
@@ -257,6 +260,20 @@ describe("anchorToFormValues", () => {
       event_type: "case_viewed",
       selection: "first",
     })
+  })
+
+  it.each([
+    "case_deleted",
+    "comment_updated",
+    "comment_reply_updated",
+  ] as const)("round-trips a %s occurrence anchor unchanged", (eventType) => {
+    expect(isBuilderEventType(eventType)).toBe(true)
+    const anchor: CaseDurationAnchor_Output = {
+      kind: "event",
+      event_type: eventType,
+      selection: "last",
+    }
+    expect(formValuesToAnchor(anchorToFormValues(anchor))).toEqual(anchor)
   })
 
   it("keeps a legacy event anchor's filters until its type changes", () => {
@@ -317,6 +334,11 @@ describe("parseChangeField", () => {
       "attachment",
       "note:*",
       "Status",
+      "tag:not-a-uuid",
+      "dropdown:not-a-uuid",
+      "field:bad-ref!",
+      "field:status\n",
+      "attachment:*:extra",
     ]) {
       expect(parseChangeField(raw)).toEqual({ kind: "unknown", raw })
     }
@@ -431,6 +453,24 @@ describe("getChangeValuePicker", () => {
     expect(getChangeValuePicker("sub_case:*").kind).toBe("membership")
   })
 
+  it("offers the case-level values for task status, priority and assignee", () => {
+    expect(getChangeValuePicker("task:*:status")).toEqual({
+      kind: "options",
+      options: [
+        { value: "todo", label: "To do" },
+        { value: "in_progress", label: "In progress" },
+        { value: "completed", label: "Completed" },
+        { value: "blocked", label: "Blocked" },
+      ],
+    })
+    expect(getChangeValuePicker("task:*:priority")).toEqual(
+      getChangeValuePicker("priority")
+    )
+    expect(getChangeValuePicker("task:*:assignee", lookups)).toEqual(
+      getChangeValuePicker("assignee", lookups)
+    )
+  })
+
   it("has no picker for free-text fields", () => {
     for (const field of [
       "summary",
@@ -438,6 +478,7 @@ describe("getChangeValuePicker", () => {
       "payload",
       "field:sender_domain",
       "task:*:title",
+      "task:*:workflow",
       "attachment:*",
     ]) {
       expect(getChangeValuePicker(field).kind).toBe("none")
@@ -522,14 +563,14 @@ describe("summarizeChangeAnchor", () => {
     ).toMatchObject({ field: "Tag: Phishing", from: null, to: "Added" })
   })
 
-  it("labels unknown actors", () => {
+  it("shows an empty-string value rather than nothing", () => {
     expect(
       summarizeChangeAnchor({
         kind: "change",
-        field: "status",
-        actor: { types: ["unknown"] },
+        field: "summary",
+        from_values: [""],
       })
-    ).toMatchObject({ actor: "Unknown" })
+    ).toMatchObject({ from: '""', to: null })
   })
 
   it("names attachment anchors converted from events", () => {

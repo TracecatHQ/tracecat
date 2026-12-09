@@ -13,11 +13,10 @@ import {
   encodeChangeValue,
   formatAnchorValue,
   getChangeValuePicker,
-  isOccurrenceEventType,
+  isBuilderEventType,
   MEMBERSHIP_OPTIONS,
-  OCCURRENCE_EVENT_TYPES,
+  OFFERED_EVENT_TYPES,
   summarizeChangeAnchor,
-  UNKNOWN_ACTOR_TYPE_OPTION,
 } from "@/components/cases/case-duration-anchors"
 import {
   buildChangeFieldGroups,
@@ -141,7 +140,11 @@ function EventAnchorFields({ side }: { side: "start" | "end" }) {
     control: form.control,
     name: `${side}.eventType`,
   })
-  const isLegacy = !isOccurrenceEventType(eventType)
+  const isLegacy = !isBuilderEventType(eventType)
+  // A stored anchor's type that the picker doesn't list, legacy or not.
+  const isUnlisted = !(OFFERED_EVENT_TYPES as readonly string[]).includes(
+    eventType
+  )
 
   return (
     <FormField
@@ -163,12 +166,14 @@ function EventAnchorFields({ side }: { side: "start" | "end" }) {
               </SelectTrigger>
             </FormControl>
             <SelectContent>
-              {isLegacy && (
+              {isUnlisted && (
                 <SelectItem value={eventType}>
-                  {getCaseEventOption(eventType).label} (legacy)
+                  {isLegacy
+                    ? `${getCaseEventOption(eventType).label} (legacy)`
+                    : getCaseEventOption(eventType).label}
                 </SelectItem>
               )}
-              {OCCURRENCE_EVENT_TYPES.map((value) => {
+              {OFFERED_EVENT_TYPES.map((value) => {
                 const option = getCaseEventOption(value)
                 return (
                   <SelectItem key={value} value={value}>
@@ -346,12 +351,7 @@ function ChangeAnchorFields({
                   <CaseFilterMultiSelect
                     placeholder="Any actor"
                     value={field.value}
-                    options={
-                      // Show "unknown" only when a stored anchor has it.
-                      field.value.includes(UNKNOWN_ACTOR_TYPE_OPTION.value)
-                        ? [...ACTOR_TYPE_OPTIONS, UNKNOWN_ACTOR_TYPE_OPTION]
-                        : ACTOR_TYPE_OPTIONS
-                    }
+                    options={ACTOR_TYPE_OPTIONS}
                     onChange={field.onChange}
                   />
                 </FormControl>

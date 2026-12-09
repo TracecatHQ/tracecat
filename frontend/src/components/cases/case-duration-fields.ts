@@ -36,7 +36,7 @@ const FIXED_CHANGE_FIELD_LABELS: Record<FixedChangeFieldName, string> = {
 }
 
 /** Labels of the fixed case fields a change anchor can name. */
-export const FIXED_CHANGE_FIELDS: Array<{
+const FIXED_CHANGE_FIELD_OPTIONS: Array<{
   value: FixedChangeFieldName
   label: string
 }> = FIXED_CHANGE_FIELD_NAMES.map((name) => ({
@@ -100,7 +100,7 @@ export const CREATION_VALUE_TASK_ATTRIBUTES: readonly TaskChangeAttribute[] = [
 ]
 
 /** Task attributes a `task:*:<attribute>` field can name, with labels. */
-export const TASK_CHANGE_ATTRIBUTES: Array<{
+const TASK_CHANGE_ATTRIBUTE_OPTIONS: Array<{
   value: TaskChangeAttribute
   label: string
 }> = TASK_CHANGE_ATTRIBUTE_NAMES.map((name) => ({
@@ -142,12 +142,27 @@ function isOneOf<T extends string>(
   return (values as readonly string[]).includes(value)
 }
 
-/** The part of `field` after `prefix`, or null if it has no such prefix. */
-function stripPrefix(field: string, prefix: string): string | null {
-  if (!field.startsWith(prefix) || field.length === prefix.length) {
-    return null
-  }
-  return field.slice(prefix.length)
+/**
+ * A custom field ref. Mirrors `_CUSTOM_FIELD_REF` in
+ * `tracecat/cases/change_fields.py`; JavaScript's `$` (without the `m` flag)
+ * matches only at the very end, so a trailing newline is rejected.
+ */
+const CUSTOM_FIELD_REF_PATTERN = /^[A-Za-z0-9_]+$/
+
+/**
+ * Whether Python's `uuid.UUID(value)` accepts `value`: 32 hex digits after
+ * dropping `urn:` and `uuid:`, surrounding braces and hyphens.
+ */
+function isUuid(value: string): boolean {
+  const hex = value
+    .split("urn:")
+    .join("")
+    .split("uuid:")
+    .join("")
+    .replace(/^[{}]+|[{}]+$/g, "")
+    .split("-")
+    .join("")
+  return /^[0-9A-Fa-f]{32}$/.test(hex)
 }
 
 /**
@@ -155,38 +170,56 @@ function stripPrefix(field: string, prefix: string): string | null {
  * in `tracecat/cases/change_fields.py`:
  *
  * - `status`, `priority`, ...: a fixed case field
- * - `field:<ref>`: a custom field
+ * - `field:<ref>`: a custom field; the ref is letters, digits and underscores
  * - `tag:<tag_id>`: a tag (values true when added, false when removed)
  * - `dropdown:<definition_id>`: a dropdown (values are option IDs)
  * - `task:*:<attribute>`: an attribute of any task
  * - `attachment:*`, `row:*`, `sub_case:*`: any attachment, linked row or
  *   sub-case
  *
- * Anything else, including an empty string, is `unknown`.
+ * Anything else, including an empty string or a tag or dropdown ID that
+ * isn't a UUID, is `unknown`.
  */
 export function parseChangeField(field: string): ParsedChangeField {
   if (isOneOf(FIXED_CHANGE_FIELD_NAMES, field)) {
     return { kind: "fixed", name: field }
   }
-  const item = field.endsWith(":*") ? field.slice(0, -":*".length) : null
-  if (item !== null && isOneOf(WILDCARD_CHANGE_ITEMS, item)) {
-    return { kind: "wildcard", item }
+  const separator = field.indexOf(":")
+  if (separator === -1) {
+    return { kind: "unknown", raw: field }
   }
-  const attribute = stripPrefix(field, "task:*:")
-  if (attribute !== null && isOneOf(TASK_CHANGE_ATTRIBUTE_NAMES, attribute)) {
-    return { kind: "task", attribute }
-  }
-  const ref = stripPrefix(field, "field:")
-  if (ref !== null) {
-    return { kind: "custom", ref }
-  }
-  const tagId = stripPrefix(field, "tag:")
-  if (tagId !== null) {
-    return { kind: "tag", id: tagId }
-  }
-  const dropdownId = stripPrefix(field, "dropdown:")
-  if (dropdownId !== null) {
-    return { kind: "dropdown", id: dropdownId }
+  const prefix = field.slice(0, separator)
+  const rest = field.slice(separator + 1)
+  switch (prefix) {
+    case "field":
+      if (CUSTOM_FIELD_REF_PATTERN.test(rest)) {
+        return { kind: "custom", ref: rest }
+      }
+      break
+    case "tag":
+      if (isUuid(rest)) {
+        return { kind: "tag", id: rest }
+      }
+      break
+    case "dropdown":
+      if (isUuid(rest)) {
+        return { kind: "dropdown", id: rest }
+      }
+      break
+    case "task": {
+      const attribute = rest.startsWith("*:") ? rest.slice("*:".length) : null
+      if (
+        attribute !== null &&
+        isOneOf(TASK_CHANGE_ATTRIBUTE_NAMES, attribute)
+      ) {
+        return { kind: "task", attribute }
+      }
+      break
+    }
+    default:
+      if (isOneOf(WILDCARD_CHANGE_ITEMS, prefix) && rest === "*") {
+        return { kind: "wildcard", item: prefix }
+      }
   }
   return { kind: "unknown", raw: field }
 }
@@ -210,7 +243,7 @@ export function formatChangeField(field: KnownChangeField): string {
 }
 
 /** Fields that match any attachment, linked table row or sub-case. */
-export const WILDCARD_CHANGE_FIELDS: Array<{ value: string; label: string }> =
+const WILDCARD_CHANGE_FIELD_OPTIONS: Array<{ value: string; label: string }> =
   WILDCARD_CHANGE_ITEMS.map((item) => ({
     value: formatChangeField({ kind: "wildcard", item }),
     label: WILDCARD_CHANGE_LABELS[item],
@@ -304,7 +337,7 @@ export function buildChangeFieldGroups(
   lookups: CaseDurationLookups = {}
 ): ChangeFieldGroup[] {
   const groups: ChangeFieldGroup[] = [
-    { label: "Case", options: FIXED_CHANGE_FIELDS },
+    { label: "Case", options: FIXED_CHANGE_FIELD_OPTIONS },
     {
       label: "Custom fields",
       options: (lookups.fields ?? [])
@@ -332,7 +365,7 @@ export function buildChangeFieldGroups(
     },
     {
       label: "Tasks",
-      options: TASK_CHANGE_ATTRIBUTES.map((attribute) => ({
+      options: TASK_CHANGE_ATTRIBUTE_OPTIONS.map((attribute) => ({
         value: formatChangeField({
           kind: "task",
           attribute: attribute.value,
@@ -340,7 +373,7 @@ export function buildChangeFieldGroups(
         label: `Any task's ${attribute.label}`,
       })),
     },
-    { label: "Other", options: WILDCARD_CHANGE_FIELDS },
+    { label: "Other", options: WILDCARD_CHANGE_FIELD_OPTIONS },
   ]
   return groups.filter((group) => group.options.length > 0)
 }

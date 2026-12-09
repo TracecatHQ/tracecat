@@ -41,6 +41,7 @@ import {
   type CaseViewFilters,
   type ViewSearch,
 } from "@/lib/case-views"
+import { MAX_DURATION_DEFINITION_IDS } from "@/lib/cases/duration-columns"
 import { retryHandler, type TracecatApiError } from "@/lib/errors"
 import { useInfiniteQuery, useQuery } from "@/lib/query"
 import { withAbortSignal } from "@/lib/query-cancellation"
@@ -64,7 +65,10 @@ export interface UseCasesOptions {
   enabled?: boolean
   autoRefresh?: boolean
   fieldIds?: string[]
-  /** Duration definitions to compute for each case; none skips durations. */
+  /**
+   * Duration definitions to compute for each case; none skips durations.
+   * Past the API's limit, every definition is computed instead.
+   */
   durationDefinitionIds?: string[]
   /**
    * An open saved view. The list starts from its filters instead of the ones
@@ -533,8 +537,12 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     () => [...new Set(durationDefinitionIds)].sort(),
     [durationDefinitionIds]
   )
+  const includeDurations = normalizedDurationDefinitionIds.length > 0
+  // The API rejects more IDs than its limit; omitting them computes every
+  // definition, a superset of the ones asked for.
   const requestedDurationIds =
-    normalizedDurationDefinitionIds.length > 0
+    includeDurations &&
+    normalizedDurationDefinitionIds.length <= MAX_DURATION_DEFINITION_IDS
       ? normalizedDurationDefinitionIds
       : undefined
   const initialFilterStateRef = useRef<CasesFilterStateSnapshot | null>(null)
@@ -1013,7 +1021,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
             cursor: (pageParam as string | null) ?? undefined,
             field_ids:
               normalizedFieldIds.length > 0 ? normalizedFieldIds : undefined,
-            include_durations: requestedDurationIds ? true : undefined,
+            include_durations: includeDurations || undefined,
             duration_definition_ids: requestedDurationIds,
             include_count: false,
           } satisfies CaseSearchRequest,

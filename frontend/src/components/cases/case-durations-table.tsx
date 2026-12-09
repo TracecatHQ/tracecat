@@ -155,8 +155,9 @@ function ChangeAnchorCell({
 }) {
   const summary = summarizeChangeAnchor(anchor, lookups)
   const details = [
-    summary.from ? `From ${summary.from}` : null,
-    summary.to ? `To ${summary.to}` : null,
+    // Null matches any value; an empty string is a value, such as [""].
+    summary.from !== null ? `From ${summary.from}` : null,
+    summary.to !== null ? `To ${summary.to}` : null,
     summary.actor ? `By ${summary.actor}` : null,
     summary.ignoreCreation ? "Ignores creation" : null,
   ].filter((detail): detail is string => detail !== null)
