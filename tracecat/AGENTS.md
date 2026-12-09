@@ -8,6 +8,11 @@ set for related Python packages in this repo.
 - Target Python 3.12+ and use builtin generics such as `list[str]`.
 - Follow Google-style docstrings for public functions, methods, and classes.
 - Keep imports at module scope. Do not move imports into function bodies.
+  Exception: a heavy optional SDK that only some pods use (cloud SDKs,
+  `saml2`, `paramiko`, `fido2`, `polyfile`, `PyGithub` and similar) may be
+  imported at its call site when import-RSS measurements show the saving.
+  Put a one-line comment on the import saying why, and keep type-only uses
+  under `if TYPE_CHECKING:`.
 - Use `uv run` for Python commands and tests.
 - Use `uv pip install` for package installation.
 - Avoid `type: ignore`. If imports are cyclical, prefer `if TYPE_CHECKING:`.
