@@ -11,6 +11,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import Middleware
 from fastmcp.utilities.tests import run_server_async
 from mcp.types import CallToolResult, TextContent
 from pydantic import ValidationError
@@ -2746,3 +2747,489 @@ def test_mint_and_verify_mcp_token_round_trips_always_load_actions() -> None:
     )
     claims = verify_mcp_token(token)
     assert claims.always_load_actions == ["core.cases.list_cases"]
+
+
+@pytest.mark.anyio
+async def test_scope_tool_cache_hits_across_consecutive_slices_and_binds_fresh_claims(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Consecutive slices with distinct JWTs and identical scope hit the cache while binding per-request claims."""
+    monkeypatch.setattr("tracecat.config.TRACECAT__SERVICE_KEY", "test-service-key")
+    org_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    lock = RegistryLock(
+        origins={"tracecat_registry": "v1"},
+        actions={"core.cases.list_cases": "tracecat_registry"},
+    )
+
+    slice_1_session = uuid.uuid4()
+    slice_1_user = uuid.uuid4()
+    token_1 = mint_mcp_token(
+        workspace_id=workspace_id,
+        organization_id=org_id,
+        session_id=slice_1_session,
+        user_id=slice_1_user,
+        parent_agent_workflow_id="wf-1",
+        parent_agent_run_id="run-1",
+        environment="staging",
+        allowed_actions=["core.cases.list_cases"],
+        registry_lock=lock,
+    )
+
+    slice_2_session = uuid.uuid4()
+    slice_2_user = uuid.uuid4()
+    token_2 = mint_mcp_token(
+        workspace_id=workspace_id,
+        organization_id=org_id,
+        session_id=slice_2_session,
+        user_id=slice_2_user,
+        parent_agent_workflow_id="wf-2",
+        parent_agent_run_id="run-2",
+        environment="production",
+        allowed_actions=["core.cases.list_cases"],
+        registry_lock=lock,
+    )
+    assert token_1 != token_2
+
+    fetch_calls = 0
+
+    async def fake_fetch_tool_definitions_for_lock(
+        action_names: list[str],
+        registry_lock: RegistryLock,
+        organization_id: uuid.UUID,
+    ) -> dict[str, MCPToolDefinition]:
+        nonlocal fetch_calls
+        del registry_lock, organization_id
+        fetch_calls += 1
+        return {
+            name: MCPToolDefinition(
+                name=name,
+                description=f"Desc {name}",
+                parameters_json_schema={"type": "object", "properties": {}},
+            )
+            for name in action_names
+        }
+
+    executed_claims: list[MCPTokenClaims] = []
+
+    async def fake_execute_action(
+        action_name: str,
+        args: dict[str, Any],
+        claims: MCPTokenClaims,
+        registry_lock: RegistryLock,
+        *,
+        tool_call_id: str | None = None,
+        granted_by: str | None = None,
+    ) -> dict[str, Any]:
+        del action_name, args, registry_lock, tool_call_id, granted_by
+        executed_claims.append(claims)
+        return {"ok": True}
+
+    current_token = [token_1]
+    monkeypatch.setattr(
+        trusted_server,
+        "fetch_tool_definitions_for_lock",
+        fake_fetch_tool_definitions_for_lock,
+    )
+    monkeypatch.setattr(trusted_server, "execute_action", fake_execute_action)
+    monkeypatch.setattr(
+        trusted_server,
+        "get_http_headers",
+        lambda include: {"authorization": f"Bearer {current_token[0]}"},
+    )
+
+    server = trusted_server.TokenScopedFastMCP("test")
+
+    # Slice 1 populates the cache.
+    assert [t.name for t in await server.list_tools()] == ["core__cases__list_cases"]
+    await server.call_tool("core__cases__list_cases", {})
+    assert fetch_calls == 1
+
+    # Cached tools must not retain any token's claims.
+    assert len(server._tool_cache) == 1
+    cached_entry = next(iter(server._tool_cache.values()))
+    for cached_tool in cached_entry.tools:
+        if isinstance(cached_tool, trusted_server.TracecatScopedTool):
+            assert cached_tool.claims is None
+
+    # Slice 2 hits the cache (no second definition build) and executes with slice 2's claims.
+    current_token[0] = token_2
+    assert [t.name for t in await server.list_tools()] == ["core__cases__list_cases"]
+    await server.call_tool("core__cases__list_cases", {})
+    assert fetch_calls == 1
+    assert len(executed_claims) == 2
+    assert executed_claims[0].session_id == slice_1_session
+    assert executed_claims[0].user_id == slice_1_user
+    assert executed_claims[0].parent_agent_run_id == "run-1"
+    assert executed_claims[0].environment == "staging"
+    assert executed_claims[1].session_id == slice_2_session
+    assert executed_claims[1].user_id == slice_2_user
+    assert executed_claims[1].parent_agent_run_id == "run-2"
+    assert executed_claims[1].environment == "production"
+
+
+@pytest.mark.anyio
+async def test_scope_tool_cache_never_shares_across_org_workspace_or_scope_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Different orgs, workspaces, allowlists, locks, resource grants, or MCP servers never share a cache entry."""
+    monkeypatch.setattr("tracecat.config.TRACECAT__SERVICE_KEY", "test-service-key")
+    org_a = uuid.uuid4()
+    org_b = uuid.uuid4()
+    ws_a = uuid.uuid4()
+    ws_b = uuid.uuid4()
+    table_a = uuid.uuid4()
+    table_b = uuid.uuid4()
+    mcp_a = uuid.uuid4()
+    mcp_b = uuid.uuid4()
+
+    base = MCPTokenClaims(
+        organization_id=org_a,
+        workspace_id=ws_a,
+        session_id=uuid.uuid4(),
+        allowed_actions=["core.alpha"],
+        deferred_actions=["core.gated"],
+        allowed_internal_tools=["internal.builder.get_preset_summary"],
+        always_load_actions=["core.alpha"],
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "v1"},
+            actions={
+                "core.alpha": "tracecat_registry",
+                "core.gated": "tracecat_registry",
+            },
+        ),
+        resource_grants={
+            "resource.table.t_00000001.list_rows": ResourceToolGrant(
+                kind=ResourceKind.TABLE,
+                resource_id=table_a,
+                operation="list_rows",
+            )
+        },
+        user_mcp_servers=[UserMCPServerClaim(name="Linear", id=mcp_a)],
+    )
+    base_key = trusted_server._tool_cache_key(base)
+
+    # Per-slice identity fields do NOT change the cache key.
+    same_scope_next_slice = base.model_copy(
+        update={
+            "session_id": uuid.uuid4(),
+            "user_id": uuid.uuid4(),
+            "parent_agent_workflow_id": "wf-next",
+            "parent_agent_run_id": "run-next",
+            "environment": "production",
+        }
+    )
+    assert trusted_server._tool_cache_key(same_scope_next_slice) == base_key
+
+    # Every scope-defining axis MUST produce a distinct key.
+    variants = [
+        ("different org", base.model_copy(update={"organization_id": org_b})),
+        ("different workspace", base.model_copy(update={"workspace_id": ws_b})),
+        (
+            "different allowed_actions",
+            base.model_copy(update={"allowed_actions": ["core.beta"]}),
+        ),
+        (
+            "different deferred_actions",
+            base.model_copy(update={"deferred_actions": []}),
+        ),
+        (
+            "different allowed_internal_tools",
+            base.model_copy(update={"allowed_internal_tools": []}),
+        ),
+        (
+            "different always_load_actions",
+            base.model_copy(update={"always_load_actions": []}),
+        ),
+        (
+            "different registry_lock",
+            base.model_copy(
+                update={
+                    "registry_lock": RegistryLock(
+                        origins={"tracecat_registry": "v2"},
+                        actions={
+                            "core.alpha": "tracecat_registry",
+                            "core.gated": "tracecat_registry",
+                        },
+                    )
+                }
+            ),
+        ),
+        (
+            "different resource_grants",
+            base.model_copy(
+                update={
+                    "resource_grants": {
+                        "resource.table.t_00000001.list_rows": ResourceToolGrant(
+                            kind=ResourceKind.TABLE,
+                            resource_id=table_b,
+                            operation="list_rows",
+                        )
+                    }
+                }
+            ),
+        ),
+        (
+            "different user_mcp_servers id",
+            base.model_copy(
+                update={
+                    "user_mcp_servers": [UserMCPServerClaim(name="Linear", id=mcp_b)]
+                }
+            ),
+        ),
+        (
+            "different legacy mcp headers",
+            base.model_copy(
+                update={
+                    "user_mcp_servers": [
+                        UserMCPServerClaim(
+                            name="Legacy",
+                            url="https://mcp.example.com",
+                            headers={"Authorization": "Bearer secret-a"},
+                        )
+                    ]
+                }
+            ),
+        ),
+    ]
+    for label, variant in variants:
+        assert trusted_server._tool_cache_key(variant) != base_key, (
+            f"Cache key collided for {label}"
+        )
+
+    # Also verify end-to-end through TokenScopedFastMCP for different orgs and workspaces.
+    build_count = 0
+
+    async def fake_build(
+        claims: MCPTokenClaims,
+    ) -> trusted_server._TokenScopedToolBuild:
+        nonlocal build_count
+        build_count += 1
+        return trusted_server._TokenScopedToolBuild(
+            tools=[
+                trusted_server._build_scoped_tool(
+                    tool_name=f"tool_{claims.organization_id}_{claims.workspace_id}",
+                    description="Scoped tool",
+                    parameters_json_schema={"type": "object"},
+                    claims=claims,
+                )
+            ],
+            failed_user_mcp_servers={},
+            cacheable=True,
+        )
+
+    active_claims = [base]
+    monkeypatch.setattr(trusted_server, "_build_token_scoped_tools", fake_build)
+    monkeypatch.setattr(
+        trusted_server,
+        "_authorization_header_from_request",
+        lambda: "Bearer synthetic",
+    )
+    monkeypatch.setattr(
+        trusted_server,
+        "_claims_from_authorization_header",
+        lambda _auth: active_claims[0],
+    )
+
+    server = trusted_server.TokenScopedFastMCP("test")
+    tools_a = await server.list_tools()
+    active_claims[0] = base.model_copy(update={"organization_id": org_b})
+    tools_b = await server.list_tools()
+    active_claims[0] = base.model_copy(update={"workspace_id": ws_b})
+    tools_c = await server.list_tools()
+
+    assert build_count == 3
+    assert tools_a[0].name != tools_b[0].name
+    assert tools_a[0].name != tools_c[0].name
+    assert tools_b[0].name != tools_c[0].name
+
+
+@pytest.mark.anyio
+async def test_scope_tool_cache_refuses_expired_or_invalid_token_on_cache_hit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An expired, invalid, or missing token is still refused even when the scope is warm in cache."""
+    monkeypatch.setattr("tracecat.config.TRACECAT__SERVICE_KEY", "test-service-key")
+    org_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    lock = RegistryLock(
+        origins={"tracecat_registry": "v1"},
+        actions={"core.cases.list_cases": "tracecat_registry"},
+    )
+
+    valid_token = mint_mcp_token(
+        workspace_id=workspace_id,
+        organization_id=org_id,
+        session_id=uuid.uuid4(),
+        allowed_actions=["core.cases.list_cases"],
+        registry_lock=lock,
+    )
+    expired_token = mint_mcp_token(
+        workspace_id=workspace_id,
+        organization_id=org_id,
+        session_id=uuid.uuid4(),
+        allowed_actions=["core.cases.list_cases"],
+        registry_lock=lock,
+        ttl_seconds=-10,
+    )
+    tampered_token = f"{valid_token[:-4]}XXXX"
+
+    async def fake_fetch(
+        action_names: list[str],
+        registry_lock: RegistryLock,
+        organization_id: uuid.UUID,
+    ) -> dict[str, MCPToolDefinition]:
+        del registry_lock, organization_id
+        return {
+            name: MCPToolDefinition(
+                name=name,
+                description=name,
+                parameters_json_schema={"type": "object"},
+            )
+            for name in action_names
+        }
+
+    execute_action = AsyncMock(return_value={"ok": True})
+    current_header: list[str | None] = [f"Bearer {valid_token}"]
+    monkeypatch.setattr(trusted_server, "fetch_tool_definitions_for_lock", fake_fetch)
+    monkeypatch.setattr(trusted_server, "execute_action", execute_action)
+    monkeypatch.setattr(
+        trusted_server,
+        "get_http_headers",
+        lambda include: (
+            {"authorization": current_header[0]}
+            if current_header[0] is not None
+            else {}
+        ),
+    )
+
+    server = trusted_server.TokenScopedFastMCP("test")
+    # Warm the scope cache with the valid token.
+    assert [t.name for t in await server.list_tools()] == ["core__cases__list_cases"]
+    assert len(server._tool_cache) == 1
+
+    # Expired, tampered, and missing tokens must all be refused despite the warm cache.
+    for bad_header in (f"Bearer {expired_token}", f"Bearer {tampered_token}", None):
+        current_header[0] = bad_header
+        with pytest.raises(ToolError, match="Authentication failed"):
+            await server.list_tools()
+        with pytest.raises(ToolError, match="Authentication failed"):
+            await server.get_tool("core__cases__list_cases")
+        with pytest.raises(ToolError, match="Authentication failed"):
+            await server.call_tool("core__cases__list_cases", {})
+
+    # A revoked-slice middleware check still runs and refuses on a warm cache hit.
+    revoked_token = mint_mcp_token(
+        workspace_id=workspace_id,
+        organization_id=org_id,
+        session_id=uuid.uuid4(),
+        allowed_actions=["core.cases.list_cases"],
+        registry_lock=lock,
+    )
+    revoked_headers = {f"Bearer {revoked_token}"}
+
+    class _RevokeSliceMiddleware(Middleware):
+        async def on_call_tool(self, context: Any, call_next: Any) -> Any:
+            if current_header[0] in revoked_headers:
+                raise ToolError("Slice revoked")
+            return await call_next(context)
+
+    server.add_middleware(_RevokeSliceMiddleware())
+    current_header[0] = f"Bearer {revoked_token}"
+    with pytest.raises(ToolError, match="Slice revoked"):
+        await server.call_tool("core__cases__list_cases", {})
+    execute_action.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_scope_tool_cache_respects_lru_bound_and_mutable_ttl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The scope cache enforces its LRU max size and expires mutable workspace/MCP entries."""
+    monkeypatch.setattr(trusted_server, "_TOKEN_TOOL_CACHE_MAX_SIZE", 3)
+    now = [1000.0]
+    monkeypatch.setattr(trusted_server.time, "monotonic", lambda: now[0])
+
+    build_calls = 0
+
+    async def fake_build(
+        claims: MCPTokenClaims,
+    ) -> trusted_server._TokenScopedToolBuild:
+        nonlocal build_calls
+        build_calls += 1
+        return trusted_server._TokenScopedToolBuild(
+            tools=[
+                trusted_server._build_scoped_tool(
+                    tool_name="core__alpha",
+                    description="Alpha",
+                    parameters_json_schema={"type": "object"},
+                    claims=claims,
+                )
+            ],
+            failed_user_mcp_servers={},
+            cacheable=True,
+        )
+
+    lock = RegistryLock(
+        origins={"tracecat_registry": "v1"},
+        actions={"core.alpha": "tracecat_registry"},
+    )
+    active_claims: list[MCPTokenClaims] = []
+    monkeypatch.setattr(trusted_server, "_build_token_scoped_tools", fake_build)
+    monkeypatch.setattr(
+        trusted_server,
+        "_authorization_header_from_request",
+        lambda: "Bearer synthetic",
+    )
+    monkeypatch.setattr(
+        trusted_server,
+        "_claims_from_authorization_header",
+        lambda _auth: active_claims[0],
+    )
+
+    server = trusted_server.TokenScopedFastMCP("test")
+    scopes = [
+        MCPTokenClaims(
+            organization_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            session_id=uuid.uuid4(),
+            allowed_actions=["core.alpha"],
+            registry_lock=lock,
+        )
+        for _ in range(4)
+    ]
+
+    # Insert 3 entries, touch entry 0 so entry 1 becomes LRU, then insert entry 3.
+    for scope in scopes[:3]:
+        active_claims[:] = [scope]
+        await server.list_tools()
+    active_claims[:] = [scopes[0]]
+    await server.list_tools()
+    active_claims[:] = [scopes[3]]
+    await server.list_tools()
+
+    assert len(server._tool_cache) == 3
+    assert trusted_server._tool_cache_key(scopes[0]) in server._tool_cache
+    assert trusted_server._tool_cache_key(scopes[1]) not in server._tool_cache
+    assert build_calls == 4
+
+    # Locked registry-only entry stays valid past the mutable TTL.
+    now[0] += trusted_server._USER_MCP_DISCOVERY_CACHE_TTL_SECONDS + 10.0
+    active_claims[:] = [scopes[0]]
+    await server.list_tools()
+    assert build_calls == 4
+
+    # Mutable entry (carrying user_mcp_servers) expires after the TTL and rebuilds.
+    mcp_scope = _build_claims(
+        allowed_actions=["mcp__Linear__list_issues"],
+        user_mcp_servers=[UserMCPServerClaim(name="Linear", id=uuid.uuid4())],
+        registry_lock=lock,
+    )
+    active_claims[:] = [mcp_scope]
+    await server.list_tools()
+    assert build_calls == 5
+    await server.list_tools()
+    assert build_calls == 5
+    now[0] += trusted_server._USER_MCP_DISCOVERY_CACHE_TTL_SECONDS + 1.0
+    await server.list_tools()
+    assert build_calls == 6

@@ -159,15 +159,106 @@ class _StdioMCPTarget:
         return tool
 
 
+@dataclass(frozen=True, slots=True)
+class _CachedToolCatalog:
+    """Claim-free cached tool definitions keyed by a scope digest."""
+
+    tools: tuple[Tool, ...]
+    by_name: dict[str, Tool]
+    expires_at: float | None
+
+
 class TracecatScopedTool(Tool):
     """A concrete token-scoped tool exposed by the trusted MCP server."""
 
-    claims: SkipJsonSchema[MCPTokenClaims] = Field(exclude=True)
+    claims: SkipJsonSchema[MCPTokenClaims | None] = Field(default=None, exclude=True)
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
-        """Execute the concrete tool using the claims captured at lookup time."""
+        """Execute the concrete tool using the request's verified claims."""
+        if self.claims is None:
+            raise ToolError("Authentication failed")
         result = await call_token_scoped_tool(self.name, arguments, self.claims)
         return ToolResult(content=result)
+
+
+def _strip_claims(tool: Tool) -> Tool:
+    """Return a claim-free tool copy safe to store in the scope cache."""
+    if isinstance(tool, TracecatScopedTool):
+        return tool.model_copy(update={"claims": None})
+    return tool
+
+
+def _bind_claims(tool: Tool, claims: MCPTokenClaims) -> Tool:
+    """Bind the current request's verified claims to a cached tool."""
+    if isinstance(tool, TracecatScopedTool):
+        return tool.model_copy(update={"claims": claims})
+    return tool
+
+
+def _tool_cache_key(claims: MCPTokenClaims) -> str:
+    """Deterministic SHA-256 digest of the catalog-determining scope claims.
+
+    Excludes per-slice and per-request identity claims (``iat``, ``exp``,
+    ``session_id``, ``user_id``, ``parent_agent_workflow_id``,
+    ``parent_agent_run_id``, ``environment``, ``tool_tunnels``,
+    ``internal_tool_context``) so consecutive slices with the same tool scope
+    share cached tool definitions. Execution always binds the current request's
+    freshly verified claims before running a tool.
+    """
+    payload: dict[str, Any] = {
+        "organization_id": str(claims.organization_id),
+        "workspace_id": str(claims.workspace_id),
+        "allowed_actions": list(dict.fromkeys(claims.allowed_actions)),
+        "deferred_actions": list(dict.fromkeys(claims.deferred_actions)),
+        "allowed_internal_tools": list(dict.fromkeys(claims.allowed_internal_tools)),
+        "always_load_actions": list(
+            dict.fromkeys(claims.always_load_actions[:ALWAYS_LOAD_MAX_TOOLS])
+        ),
+        "registry_lock": (
+            claims.registry_lock.model_dump(mode="json")
+            if claims.registry_lock is not None
+            else None
+        ),
+        "resource_grants": {
+            name: grant.model_dump(mode="json")
+            for name, grant in sorted(claims.resource_grants.items())
+        },
+        "user_mcp_servers": [
+            {
+                "name": server.name,
+                "id": str(server.id) if server.id is not None else None,
+                "url": server.url,
+                "transport": server.transport,
+                "timeout": server.timeout,
+                "headers_digest": _user_mcp_headers_digest(server.headers),
+            }
+            for server in sorted(
+                claims.user_mcp_servers,
+                key=lambda s: (
+                    s.name,
+                    str(s.id or ""),
+                    s.url or "",
+                    s.transport,
+                    s.timeout or -1,
+                    _user_mcp_headers_digest(s.headers),
+                ),
+            )
+        ],
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _tool_cache_expires_at(claims: MCPTokenClaims) -> float | None:
+    """Bound cache lifetime when definitions depend on mutable workspace or live registry state."""
+    if (
+        claims.user_mcp_servers
+        or claims.resource_grants
+        or claims.registry_lock is None
+    ):
+        return time.monotonic() + _USER_MCP_DISCOVERY_CACHE_TTL_SECONDS
+    return None
 
 
 class UnavailableUserMCPTool(Tool):
@@ -185,7 +276,7 @@ class TokenScopedFastMCP(FastMCP[None]):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._tool_cache: OrderedDict[str, list[Tool]] = OrderedDict()
+        self._tool_cache: OrderedDict[str, _CachedToolCatalog] = OrderedDict()
         handlers = self._mcp_server.request_handlers
         call_tool = handlers[CallToolRequest]
 
@@ -206,28 +297,45 @@ class TokenScopedFastMCP(FastMCP[None]):
 
         handlers[CallToolRequest] = refuse_deferred_then_call
 
-    async def _tools_from_request(self) -> list[Tool]:
+    async def _catalog_from_request(
+        self,
+    ) -> tuple[_CachedToolCatalog, MCPTokenClaims]:
         authorization = _authorization_header_from_request()
         if authorization is None:
             raise ToolError("Authentication failed")
         claims = _claims_from_authorization_header(authorization)
-        if authorization in self._tool_cache:
-            self._tool_cache.move_to_end(authorization)
-            return self._tool_cache[authorization]
+        cache_key = _tool_cache_key(claims)
+        if (cached := self._tool_cache.get(cache_key)) is not None:
+            if cached.expires_at is None or time.monotonic() < cached.expires_at:
+                self._tool_cache.move_to_end(cache_key)
+                return cached, claims
+            del self._tool_cache[cache_key]
 
         build = await _build_token_scoped_tools(claims)
-        # Degraded catalogs must not be pinned to the token: the next listing
-        # should retry unavailable/missing user MCP tools instead of serving
-        # placeholders until restart.
+        stripped = tuple(_strip_claims(tool) for tool in build.tools)
+        catalog = _CachedToolCatalog(
+            tools=stripped,
+            by_name={tool.name: tool for tool in stripped},
+            expires_at=_tool_cache_expires_at(claims),
+        )
+        # Degraded catalogs must not be pinned in the scope cache: the next
+        # listing should retry unavailable/missing user MCP tools instead of
+        # serving placeholders until expiry or restart.
         if build.cacheable:
-            self._tool_cache[authorization] = build.tools
-            if len(self._tool_cache) > _TOKEN_TOOL_CACHE_MAX_SIZE:
+            self._tool_cache[cache_key] = catalog
+            self._tool_cache.move_to_end(cache_key)
+            while len(self._tool_cache) > _TOKEN_TOOL_CACHE_MAX_SIZE:
                 self._tool_cache.popitem(last=False)
-        return build.tools
+        return catalog, claims
+
+    async def _tools_from_request(self) -> list[Tool]:
+        catalog, claims = await self._catalog_from_request()
+        return [_bind_claims(tool, claims) for tool in catalog.tools]
 
     async def list_tools(self, *, run_middleware: bool = True) -> Sequence[Tool]:
         del run_middleware
-        return await self._tools_from_request()
+        catalog, _claims = await self._catalog_from_request()
+        return list(catalog.tools)
 
     async def get_tool(
         self,
@@ -235,8 +343,9 @@ class TokenScopedFastMCP(FastMCP[None]):
         version: VersionSpec | None = None,
     ) -> Tool | None:
         del version
-        tools = await self._tools_from_request()
-        return next((tool for tool in tools if tool.name == name), None)
+        catalog, claims = await self._catalog_from_request()
+        tool = catalog.by_name.get(name)
+        return None if tool is None else _bind_claims(tool, claims)
 
 
 mcp = TokenScopedFastMCP("tracecat-actions")
