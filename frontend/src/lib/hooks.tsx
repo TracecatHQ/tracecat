@@ -304,6 +304,7 @@ import {
   triggersDeleteWebhookApiKey,
   triggersGenerateWebhookApiKey,
   triggersGetCaseTrigger,
+  triggersGetWebhook,
   triggersRevokeWebhookApiKey,
   triggersUpdateWebhook,
   type UserRoleAssignmentCreate,
@@ -334,6 +335,7 @@ import {
   vcsGetGitlabTokenCredentialsStatus,
   vcsSaveGithubAppCredentials,
   vcsSaveGitlabTokenCredentials,
+  type WebhookRead,
   type WebhookUpdate,
   type WorkflowDirectoryItem,
   type WorkflowExecutionCreate,
@@ -371,6 +373,7 @@ import {
   workspacesUpdateWorkspace,
 } from "@/client"
 import { toast } from "@/components/ui/use-toast"
+import { contentPackQueryKey } from "@/hooks/use-content-pack"
 import {
   markStdioMcpVerificationStarted,
   useStdioMcpVerificationStatus,
@@ -660,6 +663,24 @@ export function useGraphOperations(workspaceId: string, workflowId: string) {
   }
 }
 
+/** Query key for one workflow's webhook configuration. */
+export function webhookQueryKey(workspaceId: string, workflowId: string) {
+  return ["workflow-webhook", workspaceId, workflowId] as const
+}
+
+/** Fetch a workflow's webhook configuration when the caller can read it. */
+export function useWebhook(
+  workspaceId: string,
+  workflowId: string,
+  options?: { enabled?: boolean }
+) {
+  return useQuery<WebhookRead, ApiError>({
+    queryKey: webhookQueryKey(workspaceId, workflowId),
+    queryFn: async () => await triggersGetWebhook({ workspaceId, workflowId }),
+    enabled: Boolean(workspaceId && workflowId) && (options?.enabled ?? true),
+  })
+}
+
 export function useUpdateWebhook(workspaceId: string, workflowId: string) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
@@ -670,6 +691,9 @@ export function useUpdateWebhook(workspaceId: string, workflowId: string) {
         requestBody: params,
       }),
     onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: webhookQueryKey(workspaceId, workflowId),
+      })
       queryClient.invalidateQueries({ queryKey: ["workflow", workflowId] })
       // A webhook that has been turned on also shows in the Triggers tab.
       queryClient.invalidateQueries({
@@ -1634,6 +1658,10 @@ export function useWorkspaceSecrets(
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1681,6 +1709,10 @@ export function useWorkspaceSecrets(
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1706,6 +1738,10 @@ export function useWorkspaceSecrets(
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
+      })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
       })
       toast({
         title: "Deleted secret",
@@ -1819,6 +1855,10 @@ export function useWorkspaceVariables(
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1865,6 +1905,10 @@ export function useWorkspaceVariables(
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1893,6 +1937,10 @@ export function useWorkspaceVariables(
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
+      })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
       })
       toast({
         title: "Deleted variable",

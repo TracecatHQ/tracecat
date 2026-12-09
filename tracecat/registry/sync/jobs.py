@@ -15,6 +15,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.authz.seeding import seed_registry_scopes
+from tracecat.content_pack.service import apply_content_pack_on_startup
 from tracecat.db.engine import (
     get_async_engine,
     get_async_session_bypass_rls_context_manager,
@@ -64,6 +65,7 @@ async def sync_platform_registry_on_startup() -> None:
     logger.info("Attempting platform registry sync", target_version=target_version)
 
     artifact_build: _ArtifactBuildRequest | None = None
+    sync_failed = False
     try:
         # Leader election: try to acquire lock (non-blocking). The sync commits
         # several times, so the lock is held on its own connection.
@@ -92,6 +94,7 @@ async def sync_platform_registry_on_startup() -> None:
             )
 
     except Exception as e:
+        sync_failed = True
         # Nothing retries this; a failed build or promotion leaves executors on
         # the previous registry version until the next API start.
         logger.exception(
@@ -104,6 +107,11 @@ async def sync_platform_registry_on_startup() -> None:
             else None,
         )
         # Don't re-raise - API should continue
+
+    # Only apply after a successful sync. _sync_as_leader returns normally when
+    # the registry is already current, so the pack still applies on every start.
+    if not sync_failed:
+        await apply_content_pack_on_startup()
 
 
 async def _sync_as_leader(

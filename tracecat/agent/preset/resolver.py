@@ -21,6 +21,7 @@ from tracecat.agent.subagents import (
 from tracecat.agent.workflow_config import agent_config_to_payload
 from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.exceptions import TracecatValidationError
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 
 if TYPE_CHECKING:
     from tracecat.agent.types import AgentConfig
@@ -53,6 +54,7 @@ class AgentPresetResolutionService(Protocol):
         preset_version: int | None = None,
         resolve_dependencies_from_heads: bool = True,
         include_deleted: bool = False,
+        environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     ) -> Awaitable[AgentConfig]: ...
 
 
@@ -139,6 +141,7 @@ async def resolve_agents_config(
     include_runtime_config: bool = False,
     follow_latest_versions: bool = False,
     supports_subagent_approvals: bool = False,
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT,
 ) -> ResolvedAgentsConfigResult:
     """Resolve and validate preset-backed subagent refs.
 
@@ -152,6 +155,8 @@ async def resolve_agents_config(
         supports_subagent_approvals: Whether the caller supports approval-gated
             subagents. Runtime callers must hold their requests for a decision
             in the parent turn; authoring callers use available backend support.
+        environment: Secrets environment used when resolving subagent runtime
+            configs and gating built-in skills.
     """
 
     config = AgentSubagentsConfig.model_validate({} if agents is None else agents)
@@ -238,6 +243,7 @@ async def resolve_agents_config(
                 preset_version_id=version.id,
                 resolve_dependencies_from_heads=follow_latest_versions,
                 include_deleted=True,
+                environment=environment,
             )
             if not supports_subagent_approvals and has_manual_tool_approvals(
                 child_config.tool_approvals

@@ -150,7 +150,7 @@ export const WebhookIncludeHeadersToggle = forwardRef<
   ref
 ) {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+    <div className="flex items-center justify-between gap-4">
       <div className="space-y-1">
         <Label className="text-xs font-semibold">Include request headers</Label>
         <p className="text-xs text-muted-foreground">
@@ -165,7 +165,6 @@ export const WebhookIncludeHeadersToggle = forwardRef<
         ref={ref}
         checked={checked}
         onCheckedChange={onCheckedChange}
-        className="data-[state=checked]:bg-emerald-500"
         disabled={disabled}
       />
     </div>

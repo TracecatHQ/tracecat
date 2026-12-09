@@ -20,3 +20,5 @@ class FeatureFlag(StrEnum):
     AGENT_FS_PERSISTENCE = "agent-fs-persistence"
     # Read workspace sync pulls from one GitHub commit tarball instead of per-blob calls.
     WORKSPACE_SYNC_GITHUB_ARCHIVE = "workspace-sync-github-archive"
+    # Ship the built-in content pack and its first-run setup on single-tenant deployments.
+    BUILTIN_CONTENT_PACK = "builtin-content-pack"
