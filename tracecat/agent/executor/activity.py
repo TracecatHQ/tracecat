@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import functools
 import shutil
 import tempfile
@@ -1385,12 +1386,18 @@ class SandboxedAgentExecutor:
 
         temp_dir = cache_root / f".tmp-{manifest_sha256}-{uuid.uuid4().hex}"
         temp_dir.mkdir(parents=True, exist_ok=True)
+
+        def publish_cache_dir() -> None:
+            try:
+                temp_dir.rename(cache_dir)
+            except OSError as exc:
+                if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise
+                shutil.rmtree(temp_dir, ignore_errors=True)
+
         try:
             if not version_files:
-                try:
-                    temp_dir.rename(cache_dir)
-                except FileExistsError:
-                    shutil.rmtree(temp_dir, ignore_errors=True)
+                publish_cache_dir()
                 return cache_dir
             semaphore = download_semaphore or asyncio.Semaphore(
                 max(
@@ -1418,10 +1425,7 @@ class SandboxedAgentExecutor:
                     for path, blob_row in version_files
                 )
             )
-            try:
-                temp_dir.rename(cache_dir)
-            except FileExistsError:
-                shutil.rmtree(temp_dir, ignore_errors=True)
+            publish_cache_dir()
         except BaseException:
             shutil.rmtree(temp_dir, ignore_errors=True)
             raise

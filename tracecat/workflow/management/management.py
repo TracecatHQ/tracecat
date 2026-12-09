@@ -28,6 +28,8 @@ from tracecat.cases.event_schemas import (
     TaskWorkflowChangedEvent,
 )
 from tracecat.cases.events import CaseEventsService
+from tracecat.content_pack.flag import content_pack_enabled
+from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.contexts import ctx_logical_time
 from tracecat.db.models import (
     Action,
@@ -74,7 +76,11 @@ from tracecat.identifiers.workflow import (
     WorkflowUUID,
     exec_id_to_parts,
 )
-from tracecat.managed_resources.guard import ensure_unmanaged, hold_for_customer_write
+from tracecat.managed_resources.guard import (
+    bypass_active,
+    ensure_unmanaged,
+    hold_for_customer_write,
+)
 from tracecat.pagination import (
     BaseCursorPaginator,
     CursorPaginatedResponse,
@@ -172,6 +178,34 @@ class WorkflowPublishResult:
     @property
     def ok(self) -> bool:
         return self.version is not None and not self.errors
+
+
+def is_reserved_workflow_alias(
+    alias: str | None, *, current_alias: str | None = None
+) -> bool:
+    """Return True when ``alias`` claims the reserved ``tc_`` prefix unlawfully."""
+    return (
+        isinstance(alias, str)
+        and alias != current_alias
+        and content_pack_enabled()
+        and not bypass_active()
+        and alias.startswith(BUILTIN_NAME_PREFIX)
+    )
+
+
+def assert_workflow_alias_allowed(
+    alias: str | None, *, current_alias: str | None = None
+) -> None:
+    """Raise ``TracecatValidationError`` if a customer write claims a ``tc_`` alias."""
+    if is_reserved_workflow_alias(alias, current_alias=current_alias):
+        raise TracecatValidationError(
+            f"Workflow alias '{alias}' uses the reserved "
+            f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources",
+            detail={
+                "code": "reserved_builtin_prefix",
+                "prefix": BUILTIN_NAME_PREFIX,
+            },
+        )
 
 
 class WorkflowsManagementService(BaseWorkspaceService):
@@ -670,6 +704,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
         )
         result = await self.session.execute(statement)
         workflow = result.scalar_one()
+        new_alias = set_fields.get("alias")
+        if isinstance(new_alias, str):
+            assert_workflow_alias_allowed(new_alias, current_alias=workflow.alias)
         if "object" in set_fields:
             graph = RFGraph.model_validate(set_fields["object"])
             normalized_graph = graph.normalize_action_ids()
@@ -879,6 +916,8 @@ class WorkflowsManagementService(BaseWorkspaceService):
         self, dsl_data: dict[str, Any], *, skip_secret_validation: bool = False
     ) -> WorkflowDSLCreateResponse:
         """Create a new workflow from a Tracecat DSL data object."""
+        raw_alias = dsl_data.get("alias") if isinstance(dsl_data, dict) else None
+        assert_workflow_alias_allowed(raw_alias if isinstance(raw_alias, str) else None)
 
         construction_errors: list[DSLValidationResult] = []
         dsl: DSLInput | None = None
@@ -1405,6 +1444,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             )
 
         dsl = DSLInput.model_validate(definition.content)
+        assert_workflow_alias_allowed(definition.alias, current_alias=workflow.alias)
         async with self.events.recording_update(
             WorkflowUUID.new(workflow.id), DRAFT_SECTIONS
         ):
@@ -1616,6 +1656,8 @@ class WorkflowsManagementService(BaseWorkspaceService):
 
         Optionally validate the workflow definition before importing. (Default: False)
         """
+        raw_alias = import_data.get("alias") if isinstance(import_data, dict) else None
+        assert_workflow_alias_allowed(raw_alias if isinstance(raw_alias, str) else None)
 
         external_defn = ExternalWorkflowDefinition.model_validate(import_data)
         # NOTE: We do not support adding invalid workflows
@@ -1708,6 +1750,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         commit: bool = True,
     ) -> Workflow:
         """Create a new workflow and associated actions in the database from a DSLInput."""
+        assert_workflow_alias_allowed(workflow_alias)
         await hold_for_customer_write(self.session, self.workspace_id)
         self.logger.info("Creating workflow from DSL", dsl=dsl)
 

@@ -580,6 +580,16 @@ Notes:
 - `list_secrets_metadata(workspace_id, environment=DEFAULT_SECRETS_ENVIRONMENT, limit=20, cursor=None)`
 - `get_secret_metadata(workspace_id, secret_name, environment=DEFAULT_SECRETS_ENVIRONMENT)`
 
+## Content pack tools
+
+The built-in SOC content pack: connections (one per vendor), built-in skills,
+agents, workflows, and tables, each with a status computed from the workspace's
+secrets, OAuth integrations and variables in the `default` environment.
+
+- `get_content_pack_status(workspace_id)`: every status, including connections with separate configured status and advisory `last_test` result, which built-in agents and workflows (with schedules) are ready, which connections fill empty required slots, the default-model check, and install status including deployed version and managed-rollout ownership. Needs `agent:read`.
+- `install_content_pack(workspace_id)`: installs or upgrades the built-in skills, agents, workflows (with paused default schedules), and tables as Tracecat-managed resources on single-tenant (OSS) deployments with the `builtin-content-pack` feature flag on; upgrades pack-owned rows when a newer pack version ships while preserving customer-added skill bindings and user-enabled schedules, blocks atomically with zero writes on name collisions, and refuses managed-rollout workspaces. Those deployments also apply the pack on API startup. Built-in agents inherit the workspace/organization default model at run time. Needs `agent:create`, `agent:update`, `table:create`, `table:update`, `workflow:create`, `workflow:update`, `schedule:create`, and `schedule:update`.
+- `test_content_pack_connection(workspace_id, connection_id, auth_id=None, persist=True)`: runs one cheap read-only (or OAuth2 token-exchange) advisory connection test against a built-in vendor using the workspace's saved `default`-environment credentials and settings. Persists `last_test` when `persist=True`, never changes configured or readiness status, and never returns credential values. Refused unless the built-in content pack is enabled. Needs `secret:update` and `variable:update`.
+
 ## Integration and agent tools
 
 - `list_integrations(workspace_id)`
@@ -596,8 +606,8 @@ Notes:
 - `prepare_skill_upload(workspace_id, files, skill_id=None, name=None, description=None)`
 - `complete_skill_upload(workspace_id, skill_id, base_revision, files)`
 - `publish_skill(workspace_id, skill_id)`
-- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
-- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`
 - `get_agent_preset(workspace_id, preset_slug)`
 - `list_agent_preset_approver_options(workspace_id, search=None, limit=20, cursor=None)`

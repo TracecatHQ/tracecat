@@ -150,13 +150,41 @@ PresetModelWriteField = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
 ]
 
+# Stored in both `model_name` and `model_provider` when a preset inherits the
+# organization default model. The pair is the only stored fact: API responses,
+# Git sync exports and diffs derive `inherit_default_model` from it and report
+# the model fields as None.
+INHERITED_MODEL_SENTINEL = "__workspace_default__"
+
+
+def is_inherited_model(model_name: str | None, model_provider: str | None) -> bool:
+    """Return whether a stored model pair means "inherit the default model".
+
+    Both fields must hold the sentinel. A row with the sentinel in only one
+    field is not inheriting, and run resolution rejects it.
+    """
+    return (
+        model_name == INHERITED_MODEL_SENTINEL
+        and model_provider == INHERITED_MODEL_SENTINEL
+    )
+
+
+def exposed_preset_model_field(
+    value: str | None, *, inherit_default_model: bool
+) -> str | None:
+    """Hide the DB compatibility sentinel when ``inherit_default_model`` is true."""
+    if inherit_default_model:
+        return None
+    return value
+
 
 class AgentPresetExecutionConfig(Schema):
     """Execution fields that define a preset version."""
 
     instructions: str | None = Field(default=None)
-    model_name: PresetModelField
-    model_provider: PresetModelField
+    inherit_default_model: bool = Field(default=False)
+    model_name: PresetModelField | None = Field(default=None)
+    model_provider: PresetModelField | None = Field(default=None)
     catalog_id: uuid.UUID | None = Field(default=None)
     base_url: str | None = Field(default=None, max_length=500)
     output_type: OutputType | None = Field(default=None)
@@ -169,14 +197,33 @@ class AgentPresetExecutionConfig(Schema):
     retries: int = Field(default=3, ge=0)
     enable_thinking: bool = Field(default=True)
     enable_internet_access: bool = Field(default=False)
+
+    @model_validator(mode="after")
+    def normalize_inherited_model_fields(self) -> AgentPresetExecutionConfig:
+        # Read models are built from stored rows, so derive the flag from the
+        # sentinel pair. Never raise here: a bad row must not break a list.
+        if self.inherit_default_model or is_inherited_model(
+            self.model_name, self.model_provider
+        ):
+            self.inherit_default_model = True
+            self.model_name = None
+            self.model_provider = None
+        elif (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            self.model_name = None
+            self.model_provider = None
+        return self
 
 
 class AgentPresetExecutionConfigWrite(Schema):
     """Write-time execution validation for mutable preset fields."""
 
     instructions: str | None = Field(default=None)
-    model_name: PresetModelWriteField
-    model_provider: PresetModelWriteField
+    inherit_default_model: bool = Field(default=False)
+    model_name: PresetModelWriteField | None = Field(default=None)
+    model_provider: PresetModelWriteField | None = Field(default=None)
     catalog_id: uuid.UUID | None = Field(default=None)
     base_url: str | None = Field(default=None, max_length=500)
     output_type: OutputType | None = Field(default=None)
@@ -189,6 +236,37 @@ class AgentPresetExecutionConfigWrite(Schema):
     retries: int = Field(default=3, ge=0)
     enable_thinking: bool = Field(default=True)
     enable_internet_access: bool = Field(default=False)
+
+    @model_validator(mode="after")
+    def validate_model_inheritance(self) -> AgentPresetExecutionConfigWrite:
+        if self.inherit_default_model:
+            if any(
+                value is not None
+                for value in (
+                    self.model_name,
+                    self.model_provider,
+                    self.catalog_id,
+                    self.base_url,
+                )
+            ):
+                raise ValueError(
+                    "model_name, model_provider, catalog_id, and base_url cannot "
+                    "be set when inherit_default_model is true"
+                )
+            return self
+        if self.model_name is None or self.model_provider is None:
+            raise ValueError(
+                "model_name and model_provider are required when "
+                "inherit_default_model is false"
+            )
+        if (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            raise ValueError(
+                f"{INHERITED_MODEL_SENTINEL!r} is reserved for inherited default models"
+            )
+        return self
 
 
 class AgentPresetBase(AgentPresetExecutionConfigWrite):
@@ -223,6 +301,7 @@ class AgentPresetUpdate(BaseModel):
     slug: PresetSlug | None = None
     description: str | None = Field(default=None, max_length=1000)
     instructions: str | None = Field(default=None)
+    inherit_default_model: bool | None = Field(default=None)
     model_name: PresetModelWriteField | None = None
     model_provider: PresetModelWriteField | None = None
     catalog_id: uuid.UUID | None = None
@@ -247,6 +326,7 @@ class AgentPresetUpdate(BaseModel):
     def reject_null_required_fields(self) -> AgentPresetUpdate:
         non_nullable = {
             "use_in_chat": self.use_in_chat,
+            "inherit_default_model": self.inherit_default_model,
             "retries": self.retries,
             "enable_thinking": self.enable_thinking,
             "enable_internet_access": self.enable_internet_access,
@@ -256,6 +336,26 @@ class AgentPresetUpdate(BaseModel):
                 raise ValueError(
                     f"{field_name} cannot be null; omit the field to leave it unchanged"
                 )
+        if self.inherit_default_model is True and any(
+            value is not None
+            for value in (
+                self.model_name,
+                self.model_provider,
+                self.catalog_id,
+                self.base_url,
+            )
+        ):
+            raise ValueError(
+                "model_name, model_provider, catalog_id, and base_url cannot "
+                "be set when inherit_default_model is true"
+            )
+        if (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            raise ValueError(
+                f"{INHERITED_MODEL_SENTINEL!r} is reserved for inherited default models"
+            )
         return self
 
 
@@ -302,8 +402,9 @@ class AgentPresetReadMinimal(Schema):
     slug: str
     description: str | None
     use_in_chat: bool = Field(default=False)
-    model_provider: str
-    model_name: str
+    inherit_default_model: bool = Field(default=False)
+    model_provider: str | None = None
+    model_name: str | None = None
     folder_id: uuid.UUID | None = None
     tags: list[TagRead] = Field(default_factory=list)
     current_version_id: uuid.UUID | None = None
@@ -318,6 +419,23 @@ class AgentPresetReadMinimal(Schema):
     )
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def normalize_inherited_model_fields(self) -> AgentPresetReadMinimal:
+        # Derived from the stored sentinel pair; never raises (see above).
+        if self.inherit_default_model or is_inherited_model(
+            self.model_name, self.model_provider
+        ):
+            self.inherit_default_model = True
+            self.model_name = None
+            self.model_provider = None
+        elif (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            self.model_name = None
+            self.model_provider = None
+        return self
 
 
 def build_agent_preset_read_minimal(
