@@ -320,16 +320,23 @@ class Workflow(Base):
         "op.execute(r\"DO U&'BEGIN \\0044ROP TABLE workflow; END;'\")\n"
         "op.execute(r\"DO U&'BEGIN \\+000044ROP TABLE workflow; END;'\")\n"
         "op.execute(\"DO U&'BEGIN !0044ROP TABLE workflow; END;' UESCAPE '!'\")\n"
+        "op.execute(\"DO U&'BEGIN !0044ROP TABLE workflow; END;' /* cleanup */ UESCAPE /* c */ '!'\")\n"
         "op.execute(\"DO 'BEGIN '\\n-- cleanup\\n'DROP TABLE workflow; END;'\")\n"
         'op.execute("ALTER TABLE workflow ADD COLUMN note$$flag int, DROP COLUMN title")\n'
         'op.execute("ALTER TABLE ONLY (workflow) DROP COLUMN title")\n'
+        'op.execute("ALTER TABLE ONLY(workflow) DROP COLUMN title")\n'
+        "op.execute('ALTER TABLE workflow DROP\"title\"')\n"
+        "op.execute('ALTER TABLE workflow RENAME\"title\" TO heading')\n"
+        "op.execute('ALTER TABLE workflow DROP COLUMN U&\"title\"')\n"
+        "op.execute('ALTER TABLE U&\"workflow\" DROP COLUMN title')\n"
+        'op.execute(f"DROP TABLE {scratch}, workflow")\n'
         'op.alter_column("workflow", "title", **{"new_column_name": "heading"})\n'
         'op.alter_column("workflow", "title", **{**{"new_column_name": "heading"}})',
     )
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
-    assert err.count("base ORM still maps workflow.title") == 9
-    assert err.count("base ORM still maps workflow ") == 10
+    assert err.count("base ORM still maps workflow.title") == 14
+    assert err.count("base ORM still maps workflow ") == 12
 
 
 def test_sql_string_values_and_index_renames_do_not_false_positive(
@@ -360,10 +367,10 @@ class Workflow(Base):
     assert rc == 0, err
     assert "0 drop(s)" in out
 
-    # Duplicate revision assignments in a new file must fail closed.
+    # Duplicate or conditional revision assignments in a new file must fail closed.
     dup = head / "alembic" / "versions" / "dup_rev.py"
     dup.write_text(
-        'revision = "r_safe"\nrevision = "r_dup"\ndef upgrade() -> None:\n    pass\n',
+        'revision = "r_safe"\nif True:\n    revision = "r_dup"\ndef upgrade() -> None:\n    pass\n',
         encoding="utf-8",
     )
     rc, _, err = _run(base, head, capsys)

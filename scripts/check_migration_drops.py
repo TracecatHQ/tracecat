@@ -31,7 +31,6 @@ _EXEC_BODY_RE = re.compile(
     r"(?:\s|\()*$",
     re.I,
 )
-_UESCAPE_RE = re.compile(r"^\s*UESCAPE\s+'([^'])'", re.I)
 _NON_TABLE_ALTER_RE = re.compile(
     r"\bALTER\s+(?!(?:TABLE|FOREIGN\s+TABLE|SCHEMA)\b)[a-z_]\w*\b",
     re.I,
@@ -45,23 +44,28 @@ _SQL_RE = re.compile(
     re.I,
 )
 _ALTER_HDR_RE = re.compile(
-    r"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY\s+)?)", re.I
+    r"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY(?:\s+|(?=\()))?)", re.I
 )
 _ALTER_RE = re.compile(
-    rf"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY\s+)?)(?>\(\s*)?{_TBL}(?:\s*\))?",
+    rf"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY(?:\s+|(?=\()))?)"
+    rf"(?>\(\s*)?{_TBL}(?:\s*\))?",
     re.I,
 )
 _ALT_DROP_COL_RE = re.compile(
-    r"\bDROP(?>\s+)(?!COLUMN\b)(?!CONSTRAINT\b)(?>(?:IF\s+EXISTS\s+)?)", re.I
+    r'\bDROP(?>(?:\s+|(?=")))(?!COLUMN\b)(?!CONSTRAINT\b)'
+    r'(?>(?:IF\s+EXISTS(?:\s+|(?=")))?)',
+    re.I,
 )
 _ALTER_COL_PREFIX = re.compile(rf"\bALTER\s+(?:COLUMN\s+)?(?:{_ID}|[^\s,;]+)\s*$", re.I)
 _COL_DROP_ATTR = re.compile(r"^(?:DEFAULT|NOT\s+NULL|EXPRESSION|IDENTITY)\b", re.I)
 _ALT_REN_COL_RE = re.compile(
-    rf"\bRENAME(?>\s+)(?!(?:COLUMN|TO|CONSTRAINT)\b)(?=(?:{_ID}|[^\s;]+)\s+TO\b)", re.I
+    rf'\bRENAME(?>(?:\s+|(?=")))(?!(?:COLUMN|TO|CONSTRAINT)\b)'
+    rf"(?=(?:{_ID}|[^\s;]+)\s+TO\b)",
+    re.I,
 )
-_AFTER_TBL = re.compile(rf"^\s*(?>(?:IF\s+EXISTS\s+)?){_TBL}", re.I)
-_AFTER_COL = re.compile(rf"^\s*(?>(?:IF\s+EXISTS\s+)?){_ID}", re.I)
-_COMMA_TBL = re.compile(rf"^\s*,\s*{_TBL}", re.I)
+_IF_EXISTS_RE = re.compile(r'^\s*IF\s+EXISTS(?:\s+|(?="))', re.I)
+_AFTER_TBL = re.compile(rf'^\s*(?>(?:IF\s+EXISTS(?:\s+|(?=")))?){_TBL}', re.I)
+_AFTER_COL = re.compile(rf'^\s*(?>(?:IF\s+EXISTS(?:\s+|(?=")))?){_ID}', re.I)
 _TAIL_OK = re.compile(r"^(?:CASCADE|RESTRICT)\b", re.I)
 _NON_COLS = frozenset(
     {"relationship", "association_proxy", "synonym", "composite", "column_property"}
@@ -281,16 +285,17 @@ def _op_finding(file: str, rev: str, node: ast.Call) -> Finding | None:
     if not isinstance(fn.value, ast.Name) or fn.value.id != "op":
         return None
     a = fn.attr
-    if a == "alter_column":
-        nc = _arg(node, None, "new_column_name")
-        if nc is None or (isinstance(nc, ast.Constant) and nc.value is None):
-            return None
-    elif a not in ("drop_table", "rename_table", "drop_column"):
-        return None
-    se = _arg(node, 2 if a == "rename_table" else None, "schema")
     has_unknown_kw = any(
         k.arg is None and not _is_static_dict(k.value) for k in node.keywords
     )
+    if a == "alter_column":
+        nc = _arg(node, None, "new_column_name")
+        if nc is None or (isinstance(nc, ast.Constant) and nc.value is None):
+            if not has_unknown_kw:
+                return None
+    elif a not in ("drop_table", "rename_table", "drop_column"):
+        return None
+    se = _arg(node, 2 if a == "rename_table" else None, "schema")
     s_none = isinstance(se, ast.Constant) and se.value is None
     s_ok = (se is None and not has_unknown_kw) or s_none or _str(se) is not None
     t_key = "old_table_name" if a == "rename_table" else "table_name"
@@ -340,6 +345,53 @@ def _decode_pg_unicode(text: str, esc: str = "\\") -> str:
         return m.group(0)
 
     return pat.sub(_repl, text)
+
+
+def _skip_ws_comments(text: str, pos: int) -> tuple[int, bool, int]:
+    """Skip whitespace and SQL comments from pos; return (new_pos, saw_newline, nl_count)."""
+    n = len(text)
+    saw_nl = False
+    nls = 0
+    while pos < n:
+        if text[pos].isspace():
+            if text[pos] == "\n":
+                saw_nl = True
+                nls += 1
+            pos += 1
+        elif text[pos : pos + 2] == "--":
+            pos += 2
+            while pos < n and text[pos] != "\n":
+                pos += 1
+        elif text[pos : pos + 2] == "/*":
+            depth, pos = 1, pos + 2
+            while pos < n and depth > 0:
+                if text[pos : pos + 2] == "/*":
+                    depth += 1
+                    pos += 2
+                elif text[pos : pos + 2] == "*/":
+                    depth -= 1
+                    pos += 2
+                else:
+                    if text[pos] == "\n":
+                        saw_nl = True
+                        nls += 1
+                    pos += 1
+        else:
+            break
+    return pos, saw_nl, nls
+
+
+def _read_uescape(text: str, pos: int) -> tuple[str, int, int]:
+    """Parse optional SQL UESCAPE '<char>' (allowing comments); return (esc, new_pos, nls)."""
+    k, _, nls = _skip_ws_comments(text, pos)
+    if text[k : k + 7].upper() != "UESCAPE" or (
+        k + 7 < len(text) and (text[k + 7].isalnum() or text[k + 7] == "_")
+    ):
+        return "\\", pos, 0
+    k2, _, nls2 = _skip_ws_comments(text, k + 7)
+    if k2 + 2 < len(text) and text[k2] == "'" and text[k2 + 2] == "'":
+        return text[k2 + 1], k2 + 3, nls + nls2
+    return "\\", pos, 0
 
 
 def _in_spans(pos: int, spans: Sequence[tuple[int, int]]) -> bool:
@@ -399,6 +451,34 @@ def _lex_sql(
                     break
                 i += 1
         elif (
+            ch in ("u", "U")
+            and i + 2 < n
+            and text[i + 1 : i + 3] == '&"'
+            and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in ("_", "$")))
+        ):
+            j = i + 3
+            raw_parts: list[str] = []
+            nl_count = 0
+            while j < n:
+                if text[j] == "\n":
+                    nl_count += 1
+                if text[j] == '"':
+                    j += 1
+                    if j < n and text[j] == '"':
+                        raw_parts.append('"')
+                        j += 1
+                        continue
+                    break
+                raw_parts.append(text[j])
+                j += 1
+            uesc, j, unls = _read_uescape(text, j)
+            decoded_id = _decode_pg_unicode("".join(raw_parts), uesc)
+            buf.append(
+                '"' + decoded_id.replace('"', '""') + '"' + "\n" * (nl_count + unls)
+            )
+            cur_line += nl_count + unls
+            i = j
+        elif (
             ch == "'"
             or (
                 ch in ("e", "E")
@@ -438,29 +518,17 @@ def _lex_sql(
                 )
                 nl_count += seg.count("\n")
                 i = j + 1 if j < n else n
-                # PostgreSQL quotecontinue allows whitespace and line comments with a newline.
-                k = i
-                saw_nl = False
-                while k < n:
-                    if text[k].isspace():
-                        if text[k] == "\n":
-                            saw_nl = True
-                        k += 1
-                    elif text[k : k + 2] == "--":
-                        while k < n and text[k] != "\n":
-                            k += 1
-                    else:
-                        break
+                # PostgreSQL quotecontinue allows whitespace and comments with a newline.
+                k, saw_nl, sep_nls = _skip_ws_comments(text, i)
                 if saw_nl and k < n and text[k] == "'":
-                    nl_count += text[i:k].count("\n")
+                    nl_count += sep_nls
                     cur = k + 1
                     continue
                 break
             uesc = "\\"
-            if is_uni and (um := _UESCAPE_RE.match(text[i:])):
-                uesc = um.group(1)
-                nl_count += um.group(0).count("\n")
-                i += um.end()
+            if is_uni:
+                uesc, i, unls = _read_uescape(text, i)
+                nl_count += unls
             cur_line += nl_count
             if _EXEC_BODY_RE.search("".join(buf)):
                 body = "".join(parts)
@@ -526,16 +594,22 @@ def _scan_sql(
             )
             tail = chunk[m.end() :]
             if kw == "DROP TABLE":
-                tm, tbls = _AFTER_TBL.match(tail), []
-                while tm:
-                    tbls.append(_tbl(tm))
-                    tail = tail[tm.end() :]
-                    tm = _COMMA_TBL.match(tail)
-                rest = tail.strip()
+                after = _IF_EXISTS_RE.sub("", tail, count=1)
+                tbls: list[str | None] = []
+                for part in after.split(","):
+                    p = part.strip()
+                    if not p:
+                        continue
+                    tm = _AFTER_TBL.match(p)
+                    if tm:
+                        tbls.append(_tbl(tm))
+                        rest = p[tm.end() :].strip()
+                        if rest and not _TAIL_OK.match(rest):
+                            tbls.append(None)
+                    else:
+                        tbls.append(None)
                 if not tbls:
                     tbls = [None]
-                elif rest and not _TAIL_OK.match(rest):
-                    tbls.append(None)
                 for t in tbls:
                     out.append(Finding(file, line, rev, f"SQL {kw}", stmt, False, t))
             elif kw in ("DROP COLUMN", "RENAME COLUMN"):
@@ -582,10 +656,24 @@ def _scan_sql(
     return out
 
 
+def _iter_module_stmts(stmts: Sequence[ast.stmt]) -> Iterator[ast.stmt]:
+    for s in stmts:
+        yield s
+        if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for attr in ("body", "orelse", "finalbody"):
+            sub = getattr(s, attr, None)
+            if isinstance(sub, list):
+                yield from _iter_module_stmts(sub)
+        if isinstance(s, ast.Try):
+            for handler in s.handlers:
+                yield from _iter_module_stmts(handler.body)
+
+
 def _read_revision(source: str, file: str) -> str:
     tree = ast.parse(source, filename=file)
     revs: list[str] = []
-    for s in tree.body:
+    for s in _iter_module_stmts(tree.body):
         if isinstance(s, ast.Assign):
             if any(isinstance(t, ast.Name) and t.id == "revision" for t in s.targets):
                 val = _str(s.value)
