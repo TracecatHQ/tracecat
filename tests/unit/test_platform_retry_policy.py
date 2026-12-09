@@ -47,7 +47,11 @@ def _make_role() -> Role:
     )
 
 
-def _make_args(*, source_wf_exec_id: str | None = None) -> AgentWorkflowArgs:
+def _make_args(
+    *,
+    source_wf_exec_id: str | None = None,
+    trigger_chain: list[uuid.UUID] | None = None,
+) -> AgentWorkflowArgs:
     return AgentWorkflowArgs(
         role=_make_role(),
         agent_args=RunAgentArgs(
@@ -61,6 +65,7 @@ def _make_args(*, source_wf_exec_id: str | None = None) -> AgentWorkflowArgs:
         entity_type=AgentSessionEntity.WORKFLOW,
         entity_id=uuid.uuid4(),
         source_wf_exec_id=source_wf_exec_id,
+        trigger_chain=trigger_chain or [],
     )
 
 
@@ -78,6 +83,20 @@ def test_initialize_prep_mode_selects_uncapped_for_dsl_child() -> None:
     args = _make_args(source_wf_exec_id="wfe-123")
     wf = DurableAgentWorkflow(args)
     wf._initialize_prep_mode(args)
+
+    assert wf._prep_mode is _PrepRetryMode.UNCAPPED
+    assert wf._prep_deadline is None
+
+
+def test_initialize_prep_mode_selects_uncapped_for_trigger_started_run() -> None:
+    args = _make_args(source_wf_exec_id=None, trigger_chain=[uuid.uuid4()])
+    wf = DurableAgentWorkflow(args)
+
+    with patch(
+        "tracecat_ee.agent.workflows.durable.workflow.info",
+        return_value=SimpleNamespace(parent=None),
+    ):
+        wf._initialize_prep_mode(args)
 
     assert wf._prep_mode is _PrepRetryMode.UNCAPPED
     assert wf._prep_deadline is None

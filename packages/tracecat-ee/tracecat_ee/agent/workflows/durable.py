@@ -666,14 +666,15 @@ class DurableAgentWorkflow:
     def _initialize_prep_mode(self, args: AgentWorkflowArgs) -> None:
         """Choose prep retry mode once at the start of run().
 
-        - DSL children (`source_wf_exec_id is not None`): uncapped platform
-          retries so transient DB/registry faults never surface to parent runs.
-        - Direct interactive chat (`parent is None`): 2-minute shared prep
-          deadline with immediate `request_cancel` interruption.
+        - DSL children (`source_wf_exec_id is not None`) and trigger-started
+          runs (`bool(args.trigger_chain)`): uncapped platform retries so
+          transient DB/registry faults never fail automated runs.
+        - Direct interactive chat (`parent is None` and no trigger): 2-minute
+          shared prep deadline with immediate `request_cancel` interruption.
         - Case-comment children (all other child runs): preserve bounded retry
           policies so parent failure handling runs on exhausted retries.
         """
-        if args.source_wf_exec_id is not None:
+        if args.source_wf_exec_id is not None or args.trigger_chain:
             self._prep_mode = _PrepRetryMode.UNCAPPED
         elif workflow.info().parent is None:
             self._prep_mode = _PrepRetryMode.DIRECT_CHAT

@@ -224,6 +224,7 @@ def _agent_workflow_args(
     session_id: uuid.UUID | None = None,
     source_wf_exec_id: str | None = None,
     curr_run_id: uuid.UUID | None = None,
+    trigger_chain: list[uuid.UUID] | None = None,
 ) -> AgentWorkflowArgs:
     sid = session_id or uuid.uuid4()
     return AgentWorkflowArgs(
@@ -242,6 +243,7 @@ def _agent_workflow_args(
         entity_type=AgentSessionEntity.WORKFLOW,
         entity_id=uuid.uuid4(),
         source_wf_exec_id=source_wf_exec_id,
+        trigger_chain=trigger_chain or [],
     )
 
 
@@ -607,6 +609,89 @@ async def test_dsl_child_prep_fails_10_times_then_succeeds_and_parent_sees_no_fa
         assert list(policy.non_retryable_error_types) == []
 
     await _replay_dsl(time_skipping_env.client, dsl_history)
+
+
+@pytest.mark.anyio
+async def test_trigger_started_agent_run_prep_fails_10_times_then_succeeds(
+    time_skipping_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Trigger-started runs (non-empty trigger_chain) retry prep uncapped (>10 attempts)."""
+    queue = f"trigger-uncapped-{uuid.uuid4()}"
+    monkeypatch.setattr(config, "TRACECAT__AGENT_EXECUTOR_QUEUE", queue)
+    role = _role()
+    args = _agent_workflow_args(
+        role,
+        source_wf_exec_id=None,
+        trigger_chain=[uuid.uuid4()],
+    )
+    prep_attempts = 0
+    emitted_errors: list[EmitSessionErrorInputs] = []
+    emitted_cancels: list[EmitSessionCancelledInputs] = []
+    finalized_turns: list[FinalizeTurnInput] = []
+
+    async def flaky_prepare(
+        _inp: PrepareAgentRunActivityInput,
+    ) -> PrepareAgentRunResult:
+        nonlocal prep_attempts
+        prep_attempts += 1
+        if prep_attempts <= 10:
+            raise_application_error_from_classification(
+                agent_preparation_failed(retryable=True)
+            )
+        return PrepareAgentRunResult(
+            config=_agent_config_payload(),
+            session=LoadSessionResult(found=False),
+            agents=ResolvedAgentsRuntimeConfig(),
+        )
+
+    activities = _make_base_agent_activities(
+        emitted_errors=emitted_errors,
+        emitted_cancels=emitted_cancels,
+        finalized_turns=finalized_turns,
+        prepare_fn=flaky_prepare,
+    )
+
+    async with Worker(
+        client=time_skipping_env.client,
+        task_queue=queue,
+        activities=activities,
+        workflows=[DurableAgentWorkflow],
+        workflow_runner=new_agent_sandbox_runner(),
+        interceptors=[RuntimeErrorAttributionInterceptor()],
+    ):
+        handle = await time_skipping_env.client.start_workflow(
+            DurableAgentWorkflow.run,
+            args,
+            id=AgentWorkflowID(args.agent_args.session_id),
+            task_queue=queue,
+            retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+            execution_timeout=timedelta(minutes=30),
+        )
+        result = await handle.result()
+        history = await handle.fetch_history()
+
+    assert result.output == {"answer": "done"}
+    assert prep_attempts == 11
+    assert emitted_errors == []
+    assert emitted_cancels == []
+    assert len(finalized_turns) == 1
+
+    prep_attrs = _scheduled_attrs(history)["prepare_agent_run_activity"][0]
+    assert prep_attrs.retry_policy.maximum_attempts == 0
+    assert prep_attrs.retry_policy.initial_interval.ToTimedelta() == timedelta(
+        seconds=1
+    )
+    assert prep_attrs.retry_policy.maximum_interval.ToTimedelta() == timedelta(
+        seconds=30
+    )
+    assert list(prep_attrs.retry_policy.non_retryable_error_types) == []
+    assert prep_attrs.schedule_to_close_timeout.ToTimedelta() == timedelta(minutes=30)
+    assert DurableAgentWorkflowPatch.PREP_PLATFORM_RETRY_CANCEL not in (
+        await recorded_patch_ids(time_skipping_env.client, history)
+    )
+
+    await _replay_agent(time_skipping_env.client, history)
 
 
 @pytest.mark.anyio
