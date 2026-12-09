@@ -1,0 +1,199 @@
+---
+title: "Pre-built and custom Response Actions"
+sidebarTitle: "Pre-built and custom"
+description: "Build a Response Action from an integration action, or from your own workflow, agent, or custom action."
+---
+
+A Response Action wraps something that already exists in your workspace.
+Pre-built Response Actions wrap an action from the [integrations catalog](/integrations/overview). Custom Response Actions wrap a workflow, an agent, or an action from your own registry.
+
+```yaml response_actions/isolate-machine.yml
+version: 1
+type: response_action
+id: 6f1c2a54-9b0e-4c57-8a3d-2e7f41c0b9d2
+ref: isolate_machine
+title: Isolate machine
+action: tools.microsoft_defender_endpoint.isolate_machine
+args:
+  machine_id: ${{ TRIGGER.machine_id }}
+  isolation_type: Full
+  comment: Isolated from a Tracecat case
+check:
+  action: tools.microsoft_defender_endpoint.get_machine
+  args:
+    machine_id: ${{ TRIGGER.machine_id }}
+revert:
+  action: tools.microsoft_defender_endpoint.unisolate_machine
+  args:
+    machine_id: ${{ TRIGGER.machine_id }}
+    comment: Released from a Tracecat case
+classification:
+  defend:
+    - D3-NI
+```
+
+## Pre-built Response Actions
+
+- Every `tools.*` action in the catalog can be a Response Action, a check, or a revert.
+- Integrations ship the response and its inverse as a pair, so one file covers respond, check, and revert.
+- The action runs with the integration's [credentials](/automations/integrations/prebuilt-credentials) from your workspace.
+- `args` are the action's own inputs. Read the analyst's input with `${{ TRIGGER.<field> }}`.
+
+| Response | Respond | Check | Revert |
+| --- | --- | --- | --- |
+| Contain host (CrowdStrike) | `tools.crowdstrike.contain_hosts` | `tools.crowdstrike.get_hosts` | `tools.crowdstrike.lift_host_containment` |
+| Isolate machine (Microsoft Defender) | `tools.microsoft_defender_endpoint.isolate_machine` | `tools.microsoft_defender_endpoint.get_machine` | `tools.microsoft_defender_endpoint.unisolate_machine` |
+| Isolate endpoint (SentinelOne) | `tools.sentinel_one.disconnect_device` | `tools.sentinel_one.lookup_agent_hostname` | `tools.sentinel_one.connect_to_network` |
+| Suspend user (Okta) | `tools.okta.suspend_user` | `tools.okta.get_user` | `tools.okta.unsuspend_user` |
+
+<CodeGroup>
+
+```yaml CrowdStrike
+ref: contain_host
+title: Contain host
+action: tools.crowdstrike.contain_hosts
+args:
+  ids:
+    - ${{ TRIGGER.device_id }}
+check:
+  action: tools.crowdstrike.get_hosts
+  args:
+    ids:
+      - ${{ TRIGGER.device_id }}
+revert:
+  action: tools.crowdstrike.lift_host_containment
+  args:
+    ids:
+      - ${{ TRIGGER.device_id }}
+classification:
+  defend:
+    - D3-NI
+```
+
+```yaml SentinelOne
+ref: isolate_endpoint
+title: Isolate endpoint
+action: tools.sentinel_one.disconnect_device
+args:
+  endpoint_id: ${{ TRIGGER.endpoint_id }}
+revert:
+  action: tools.sentinel_one.connect_to_network
+  args:
+    endpoint_id: ${{ TRIGGER.endpoint_id }}
+classification:
+  defend:
+    - D3-NI
+```
+
+```yaml Okta
+ref: suspend_user
+title: Suspend user
+action: tools.okta.suspend_user
+args:
+  user_id: ${{ TRIGGER.user_id }}
+check:
+  action: tools.okta.get_user
+  args:
+    user_id: ${{ TRIGGER.user_id }}
+revert:
+  action: tools.okta.unsuspend_user
+  args:
+    user_id: ${{ TRIGGER.user_id }}
+classification:
+  defend:
+    - D3-AL
+```
+
+</CodeGroup>
+
+<Note>
+  Some responses have no inverse. `tools.okta.revoke_sessions` and `tools.microsoft_entra.revoke_user_sign_in_sessions` end sessions that cannot be restored, so leave `revert` out.
+</Note>
+
+![Pre-built action picked for a new Response Action](/img/response-actions/response-action-new-action.png)
+
+## Custom Response Actions
+
+- Workflow: a multi-step response you build in Tracecat. `args` is its trigger payload.
+- Agent: a response that needs judgment. The `prompt` says what to do, and the agent's [tool approvals](/agents/human-in-the-loop) gate what it changes.
+- Custom action: a [YAML template](/custom-actions/yaml-template) or [Python UDF](/custom-actions/python-udf) from your own registry. It attaches like a pre-built action.
+
+<CodeGroup>
+
+```yaml Workflow
+ref: block_sender_domain
+title: Block sender domain
+workflow_alias: block_sender_domain
+args:
+  list_name: phishing_blocklist
+check:
+  workflow_alias: lookup_blocked_domain
+revert:
+  workflow_alias: unblock_sender_domain
+  args:
+    domain: ${{ TRIGGER.domain }}
+    entry_id: ${{ RUN.result.entry_id }}
+icon: lucide:shield-ban
+icon_color: "#ef4444"
+```
+
+```yaml Agent
+ref: delete_database
+title: Delete database
+agent: rds-operator
+prompt: Delete ${{ TRIGGER.db_instance_id }} after taking a final snapshot.
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: rds
+    method_name: describe_db_snapshots
+    params:
+      DBSnapshotIdentifier: ${{ RUN.result.output.final_snapshot_id }}
+revert:
+  agent: rds-operator
+  prompt: Restore ${{ TRIGGER.db_instance_id }} from ${{ RUN.result.output.final_snapshot_id }}.
+```
+
+```yaml Custom action
+ref: quarantine_mailbox
+title: Quarantine mailbox
+action: tools.acme_mail.quarantine_mailbox
+args:
+  mailbox: ${{ TRIGGER.mailbox }}
+revert:
+  action: tools.acme_mail.release_mailbox
+  args:
+    mailbox: ${{ TRIGGER.mailbox }}
+```
+
+</CodeGroup>
+
+| | Workflow | Agent | Custom action |
+| --- | --- | --- | --- |
+| Names it | `workflow_alias` or `workflow_id` | `agent` (slug) | `action` |
+| Inputs | `args`: the base of the trigger payload | `prompt` | `args` |
+| `TRIGGER` in the run | Read inside the workflow | Read in the `prompt` | Read in `args` |
+| `RUN.result` | What the workflow returns | The agent's answer, in `RUN.result.output` | What the action returns |
+
+- A workflow needs a published version before it runs. The run uses the latest one.
+- An agent needs an output type set to an object for a check or revert to read a field such as `RUN.result.output.final_snapshot_id`.
+- A workflow's trigger inputs become the form analysts fill in. An action's `TRIGGER` fields become its form.
+
+## Classify with MITRE D3FEND
+
+```yaml
+classification:
+  defend:
+    - D3-NI # Network Isolation
+    - D3-AL # Account Locking
+```
+
+- `defend` lists [MITRE D3FEND](https://d3fend.mitre.org/) technique IDs.
+- Techniques show as tags on the Response Action and on the task that runs it.
+
+## Related pages
+
+- See [Create a Response Action](/response-actions/create-response-action) to add one of these in the app.
+- See [Integrations](/integrations/overview) for every pre-built action and its inputs.
+- See [Custom actions](/custom-actions/custom-registry) to add your own actions.
+- See [Workspace Git sync](/gitops/workspace-git-sync#response-actions) for the file format in a repository.
