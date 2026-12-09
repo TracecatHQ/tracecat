@@ -3,16 +3,22 @@
 import {
   type ManagedTunnelCreate,
   type ManagedTunnelCreated,
+  type NativeTunnelCreate,
+  type NativeTunnelCreated,
+  type NativeTunnelEnrollment,
+  type TunnelAvailabilityRead,
   type TunnelDetailRead,
   type TunnelGatewayKeyRead,
   type TunnelRead,
   type TunnelStatusRead,
   type TunnelUpdate,
   tunnelsCreateManagedTunnel,
+  tunnelsCreateNativeTunnel,
   tunnelsDeleteTunnel,
   tunnelsGetTunnel,
   tunnelsGetTunnelAvailability,
   tunnelsGetTunnelStatus,
+  tunnelsIssueTunnelEnrollCode,
   tunnelsIssueTunnelGatewayKey,
   tunnelsListTunnels,
   tunnelsUpdateTunnel,
@@ -23,18 +29,26 @@ function tunnelsQueryKey(workspaceId: string) {
   return ["workspace-tunnels", workspaceId] as const
 }
 
-/** Whether this deployment can run tunnel gateways, which needs Kubernetes. */
+/**
+ * Whether this deployment can run tunnel gateways, which provider new tunnels
+ * use (`pangolin` on Kubernetes, `native` with the tunnel server), and if not
+ * available, the API's reason naming the setting to change.
+ */
 export function useTunnelAvailability(
   workspaceId: string,
   { enabled = true }: { enabled?: boolean } = {}
-) {
+): Partial<TunnelAvailabilityRead> {
   const { data } = useQuery({
     queryKey: ["workspace-tunnels-availability", workspaceId] as const,
     queryFn: async () => await tunnelsGetTunnelAvailability({ workspaceId }),
     enabled: enabled && Boolean(workspaceId),
     staleTime: Number.POSITIVE_INFINITY,
   })
-  return data?.available
+  return {
+    available: data?.available,
+    provider: data?.provider,
+    reason: data?.reason,
+  }
 }
 
 /** Lists a workspace's tunnels and exposes the tunnel mutations. */
@@ -69,6 +83,21 @@ export function useTunnels(
     onSuccess: invalidate,
   })
 
+  const createNative = useMutation<
+    NativeTunnelCreated,
+    Error,
+    NativeTunnelCreate
+  >({
+    mutationFn: async (requestBody) =>
+      await tunnelsCreateNativeTunnel({ workspaceId, requestBody }),
+    onSuccess: invalidate,
+  })
+
+  const issueEnrollCode = useMutation<NativeTunnelEnrollment, Error, string>({
+    mutationFn: async (tunnelId) =>
+      await tunnelsIssueTunnelEnrollCode({ workspaceId, tunnelId }),
+  })
+
   const update = useMutation<
     TunnelRead,
     Error,
@@ -96,13 +125,16 @@ export function useTunnels(
     isLoading,
     error,
     createManagedTunnel: createManaged.mutateAsync,
-    createPending: createManaged.isPending,
+    createNativeTunnel: createNative.mutateAsync,
+    createPending: createManaged.isPending || createNative.isPending,
     updateTunnel: update.mutateAsync,
     updatePending: update.isPending,
     deleteTunnel: remove.mutateAsync,
     deletePending: remove.isPending,
     issueGatewayKey: issueGatewayKey.mutateAsync,
     issueGatewayKeyPending: issueGatewayKey.isPending,
+    issueEnrollCode: issueEnrollCode.mutateAsync,
+    issueEnrollCodePending: issueEnrollCode.isPending,
   }
 }
 
