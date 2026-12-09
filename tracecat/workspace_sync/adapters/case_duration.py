@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from pydantic import BaseModel
@@ -26,7 +26,6 @@ from tracecat.cases.durations.schemas import (
 )
 from tracecat.cases.durations.storage import (
     StoredAnchorPair,
-    UnreadableDurationDefinitionError,
     read_stored_anchors,
 )
 from tracecat.cases.durations.sync_queue import (
@@ -103,32 +102,6 @@ async def _load_refs(session: AsyncSession, workspace_id: uuid.UUID) -> _Workspa
             for dropdown in dropdowns
         },
     )
-
-
-_NO_REFS = _WorkspaceRefs(
-    tag_refs={},
-    tag_ids={},
-    dropdown_refs={},
-    dropdown_ids={},
-    option_refs={},
-    option_ids={},
-)
-
-
-async def _load_refs_for(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    specs: Iterable[CaseDurationResourceSpec],
-) -> _WorkspaceRefs:
-    """The workspace's refs, read only when a spec's change anchor names a
-    tag or dropdown."""
-    for spec in specs:
-        for anchor in (spec.start, spec.end):
-            if isinstance(
-                anchor, CaseDurationChangeAnchorSpec
-            ) and anchor.field.partition(":")[0] in ("tag", "dropdown"):
-                return await _load_refs(session, workspace_id)
-    return _NO_REFS
 
 
 def _portable_change_anchor(
@@ -406,9 +379,19 @@ class CaseDurationAdapter(FlatManifestAdapter):
         }
         if not duration_specs:
             return dict(specs)
+        # The workspace's refs, as ``project`` reads them: a stored change
+        # anchor can name a tag or dropdown no spec does.
+        refs = await _load_refs(session, workspace_service.workspace_id)
+        # A preview writes nothing, so it reads the setting without the
+        # move's lock.
+        move = await move_state(session)
         # The definition each spec would update: the row its sync mapping
         # names, else the row with its name, as the import resolves it.
         local_ids = await self.local_ids_by_source_id(workspace_service, duration_specs)
+        # The import renames mapped rows whose names change before it matches
+        # by name, so a row mapped to another incoming source ID is never
+        # matched by its current name.
+        claimed_ids = set(local_ids.values())
         durations = (
             await session.scalars(
                 select(CaseDurationDefinition).where(
@@ -419,33 +402,23 @@ class CaseDurationAdapter(FlatManifestAdapter):
         ).all()
         durations_by_id = {duration.id: duration for duration in durations}
         durations_by_name = {duration.name: duration for duration in durations}
-        # Each spec with the stored anchors of the definition it would update.
-        matched: dict[str, tuple[CaseDurationResourceSpec, StoredAnchorPair | None]]
-        matched = {}
+        normalized: dict[str, BaseModel] = dict(specs)
         for source_id, spec in duration_specs.items():
             local_id = local_ids.get(source_id)
-            duration = (
-                durations_by_id.get(local_id) if local_id is not None else None
-            ) or durations_by_name.get(spec.name)
+            duration = durations_by_id.get(local_id) if local_id is not None else None
+            if duration is None:
+                by_name = durations_by_name.get(spec.name)
+                if by_name is not None and by_name.id not in claimed_ids:
+                    duration = by_name
             try:
                 existing = (
                     read_stored_anchors(duration) if duration is not None else None
                 )
-            except UnreadableDurationDefinitionError:
-                continue
-            matched[source_id] = (spec, existing)
-        # The workspace's refs, as ``project`` reads them: a stored change
-        # anchor can name a tag or dropdown no spec does.
-        refs = await _load_refs(session, workspace_service.workspace_id)
-        # A preview writes nothing, so it reads the setting without the
-        # move's lock.
-        move = await move_state(session)
-        normalized: dict[str, BaseModel] = dict(specs)
-        for source_id, (spec, existing) in matched.items():
-            try:
                 start, end = _spec_anchors(spec, refs)
                 stored = anchors_to_store(start, end, move=move, existing=existing)
             except TracecatValidationError:
+                # Includes ``UnreadableDurationDefinitionError``: the import
+                # would reject this spec, so it is left as it is.
                 continue
             normalized[source_id] = _duration_spec(
                 spec.id, spec.name, spec.description, stored, refs
@@ -484,9 +457,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
             owner_label="duration",
         )
         # Tags and dropdowns this pull created are already flushed.
-        refs = await _load_refs_for(
-            session, workspace_service.workspace_id, durations.values()
-        )
+        refs = await _load_refs(session, workspace_service.workspace_id)
         imported: list[ImportedResource] = []
         requires_backfill = False
         # Sort for deterministic ordering so import results are reproducible.

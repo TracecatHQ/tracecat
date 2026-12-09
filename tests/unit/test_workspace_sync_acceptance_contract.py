@@ -41,6 +41,7 @@ from tracecat.cases.durations.storage import (
     PLACEHOLDER_TIMESTAMP_PATH,
     StoredAnchor,
     anchor_columns,
+    read_stored_anchors,
 )
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import (
@@ -7939,6 +7940,147 @@ async def test_pull_preview_of_a_change_spec_over_a_converted_side(
     assert [diff for diff in diffs if diff.source_path == path] == []
     after = (await service.project_workspace(create_missing_mappings=False)).files[path]
     assert after == before
+
+
+async def _mapped_duration_with_converted_end(
+    session: AsyncSession, role: Role, *, name: str, source_id: str
+) -> CaseDurationChangeAnchor:
+    """Store a duration whose end was converted to a change anchor, mapped to
+    ``source_id``, and return that change anchor."""
+    assert role.workspace_id is not None
+    to_high = CaseDurationEventAnchor(
+        event_type=CaseEventType.PRIORITY_CHANGED,
+        filters=CaseDurationEventFilters(new_values=["high"]),
+    )
+    converted = to_change_anchor(to_high, skip_event_types=frozenset())
+    assert converted is not None
+    duration = CaseDurationDefinition(
+        workspace_id=role.workspace_id,
+        name=name,
+        **anchor_columns(
+            StoredAnchor(
+                CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+            ),
+            "start",
+        ),
+        **anchor_columns(StoredAnchor(converted, converted_from=to_high), "end"),
+    )
+    session.add(duration)
+    await session.flush()
+    session.add(
+        WorkspaceSyncResourceMapping(
+            workspace_id=role.workspace_id,
+            provider=VcsProvider.GITHUB.value,
+            resource_type=SyncResourceType.CASE_DURATION.value,
+            source_id=source_id,
+            source_path=f"{CASE_DURATION_ROOT}/{source_id}.yml",
+            local_id=duration.id,
+        )
+    )
+    await session.commit()
+    return converted
+
+
+def _change_duration_yaml(
+    source_id: str, name: str, end: CaseDurationChangeAnchor
+) -> str:
+    """A version 2 duration file that ends on ``end``."""
+    return _yaml(
+        {
+            "version": 2,
+            "type": "case_duration",
+            "id": source_id,
+            "name": name,
+            "start": {"event": "case_created"},
+            "end": end.model_dump(mode="json", exclude_none=True),
+        }
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_pull_preview_of_a_renamed_mapped_duration_keeps_its_converted_side(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A mapped duration renamed in Git previews as the rename alone: the
+    preview finds the definition by its sync mapping, not its old name, so
+    it keeps the converted side as the import does."""
+    converted = await _mapped_duration_with_converted_end(
+        session, svc_role, name="qa_time_to_high", source_id="qa_duration"
+    )
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    renamed, diagnostics = await service.parse_files(
+        {
+            MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+            f"{CASE_DURATION_ROOT}/qa_duration.yml": _change_duration_yaml(
+                "qa_duration", "qa_time_to_high_priority", converted
+            ),
+        },
+        commit_sha="m" * 40,
+    )
+    assert diagnostics == []
+
+    diffs = await service._resource_diffs_for_pull(renamed, sync_schedules=False)
+
+    [diff] = [diff for diff in diffs if diff.source_id == "qa_duration"]
+    assert diff.change_type == "modified"
+    changed = [
+        line
+        for line in diff.diff.splitlines()
+        if line[:1] in "+-" and not line.startswith(("+++", "---"))
+    ]
+    assert changed == ["-name: qa_time_to_high", "+name: qa_time_to_high_priority"]
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_pull_preview_skips_a_renamed_mapped_duration_by_its_old_name(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A new duration taking the old name of a mapped duration renamed in the
+    same pull previews as the import creates it: the import renames the
+    mapped one first, so the new one doesn't keep its stored anchors."""
+    converted = await _mapped_duration_with_converted_end(
+        session, svc_role, name="qa_time_to_high", source_id="qa_s1"
+    )
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    new_path = f"{CASE_DURATION_ROOT}/qa_s2.yml"
+    snapshot, diagnostics = await service.parse_files(
+        {
+            MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+            f"{CASE_DURATION_ROOT}/qa_s1.yml": _change_duration_yaml(
+                "qa_s1", "qa_time_to_high_renamed", converted
+            ),
+            new_path: _change_duration_yaml("qa_s2", "qa_time_to_high", converted),
+        },
+        commit_sha="n" * 40,
+    )
+    assert diagnostics == []
+
+    diffs = await service._resource_diffs_for_pull(snapshot, sync_schedules=False)
+    await WorkspaceResourceImportService(
+        session=session, role=svc_role
+    ).import_non_workflow_resources(snapshot.spec)
+
+    # The preview shows the new duration's change anchor built as one, as
+    # version 2, not shown as the renamed duration's converted event anchor.
+    [diff] = [diff for diff in diffs if diff.source_id == "qa_s2"]
+    assert diff.change_type == "added"
+    assert "+version: 2" in diff.diff.splitlines()
+    durations = (
+        await session.scalars(
+            select(CaseDurationDefinition).where(
+                CaseDurationDefinition.workspace_id == svc_role.workspace_id
+            )
+        )
+    ).all()
+    built = {
+        duration.name: read_stored_anchors(duration).end.is_built
+        for duration in durations
+    }
+    assert built == {"qa_time_to_high_renamed": False, "qa_time_to_high": True}
 
 
 @pytest.mark.anyio
