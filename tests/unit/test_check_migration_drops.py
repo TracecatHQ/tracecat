@@ -6,6 +6,13 @@ from typing import Any
 import pytest
 from check_migration_drops import main, parse_entries, parse_orm_sources
 
+_WORKFLOW_MODEL = """
+class Workflow(Base):
+    __tablename__ = "workflow"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column()
+"""
+
 
 def _setup_roots(tmp_path: Path, *, base_models: str = "") -> tuple[Path, Path, Path]:
     base_root = tmp_path / "base"
@@ -281,13 +288,7 @@ class Example(Base):
 def test_double_space_and_comment_before_column_and_single_quoted_dashes(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base_models = """
-class Workflow(Base):
-    __tablename__ = "workflow"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    title: Mapped[str] = mapped_column()
-"""
-    base, head, drops = _setup_roots(tmp_path, base_models=base_models)
+    base, head, drops = _setup_roots(tmp_path, base_models=_WORKFLOW_MODEL)
     _write_rev(
         head,
         "r_ws",
@@ -337,6 +338,7 @@ class Workflow(Base):
         "op.execute(\"DO $$ BEGIN EXECUTE N'DROP TABLE workflow'; END $$\")\n"
         "op.execute(\"DO $$ BEGIN EXECUTE TEXT 'DROP TABLE workflow'; END $$\")\n"
         "op.execute(\"DO $$ BEGIN EXECUTE pg_catalog.text 'DROP TABLE workflow'; END $$\")\n"
+        "op.execute(\"DO $$ DECLARE q text := 'DROP TABLE workflow'; BEGIN EXECUTE q; END $$\")\n"
         "op.execute(\"DO $$ BEGIN FOR r IN EXECUTE 'DROP TABLE workflow' LOOP END LOOP; END $$\")\n"
         'op.execute(f"DROP TABLE {scratch}, workflow")\n'
         'op.alter_column("workflow", "title", **{"new_column_name": "heading"})\n'
@@ -345,19 +347,13 @@ class Workflow(Base):
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
     assert err.count("base ORM still maps workflow.title") == 17
-    assert err.count("base ORM still maps workflow ") == 18
+    assert err.count("base ORM still maps workflow ") == 19
 
 
 def test_sql_string_values_and_index_renames_do_not_false_positive(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base_models = """
-class Workflow(Base):
-    __tablename__ = "workflow"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    title: Mapped[str] = mapped_column()
-"""
-    base, head, _ = _setup_roots(tmp_path, base_models=base_models)
+    base, head, _ = _setup_roots(tmp_path, base_models=_WORKFLOW_MODEL)
     _write_rev(
         head,
         "r_safe",
@@ -444,6 +440,7 @@ class WsTable(Base):
         "[alembic]\nscript_location = alembic\nrecursive_version_locations = true\n",
         "[alembic]\nscript_location = alembic\nversion_locations = alembic/versions:alembic/extra\n",
         "[alembic]\nscript_location = custom_alembic\n",
+        "[alembic]\nscript_location = alembic ;extra\n",
     ],
 )
 def test_unsupported_alembic_ini_fails_closed(
@@ -460,13 +457,7 @@ def test_unsupported_alembic_ini_fails_closed(
 def test_fstring_preserves_static_target_for_rule_1(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base_models = """
-class Workflow(Base):
-    __tablename__ = "workflow"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    title: Mapped[str] = mapped_column()
-"""
-    base, head, drops = _setup_roots(tmp_path, base_models=base_models)
+    base, head, drops = _setup_roots(tmp_path, base_models=_WORKFLOW_MODEL)
     _write_rev(
         head,
         "r_fstr",
@@ -489,13 +480,7 @@ class Workflow(Base):
 def test_reused_filename_still_scans_new_revision(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base_models = """
-class Workflow(Base):
-    __tablename__ = "workflow"
-    id: Mapped[int] = mapped_column(primary_key=True)
-    title: Mapped[str] = mapped_column()
-"""
-    base, head, _ = _setup_roots(tmp_path, base_models=base_models)
+    base, head, _ = _setup_roots(tmp_path, base_models=_WORKFLOW_MODEL)
     _write_rev(base, "old1", 'op.create_table("ok")', filename="original.py")
     # Head moves old1 to renamed.py and puts a new destructive revision in original.py.
     _write_rev(head, "old1", 'op.create_table("ok")', filename="renamed.py")
@@ -731,3 +716,9 @@ class Workflow(Base):
     assert "base ORM still maps workflow " in err
     # Ensure multiline U&"a\nb" does not shift the subsequent DROP TABLE line number.
     assert ":11 [r_comma] (SQL DROP TABLE): rule 1, base ORM still maps workflow" in err
+
+    # Unparseable SQL with a destructive keyword must fail closed asking for an entry.
+    _write_rev(head, "r_bad_sql", 'op.execute("DROP TABLE ???")')
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "add an entry naming what this drops" in err

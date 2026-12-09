@@ -37,15 +37,17 @@ traffic. A table or column that version reads must still exist afterwards.
 
 CI enforces this statically with `scripts/check_migration_drops.py`, without
 connecting to a database or importing application code. It parses each new
-revision file under `alembic/versions/` with `ast` (skipping `downgrade()` and
-docstrings) and flags:
+revision file under `alembic/versions/` with Python `ast` (skipping
+`downgrade()` and docstrings) and parses SQL / PL/pgSQL string literals with
+`pglast` (PostgreSQL's parser), flagging:
 
 - `op.drop_table(...)`, `op.drop_column(...)`, `op.rename_table(...)`, and
   `op.alter_column(..., new_column_name=...)`.
-- String literals (including f-string parts) containing `DROP TABLE`,
-  `DROP COLUMN`, `RENAME COLUMN`, `RENAME TO`, `DETACH PARTITION`, or
-  `ALTER TABLE ... DROP <col>` / `ALTER TABLE ... RENAME <col> TO ...`
-  without the optional `COLUMN` keyword (case-insensitive).
+- SQL statements parsed as `DropStmt` (tables / foreign tables),
+  `AlterTableStmt` (`DROP [COLUMN]`, `DETACH PARTITION`), `RenameStmt`
+  (columns, tables, schemas), and `DO` / `CREATE FUNCTION` PL/pgSQL bodies
+  (including `EXECUTE` expressions). Unparseable SQL containing destructive
+  keywords fails closed and asks for an entry in `alembic/drops.toml`.
 
 The checker applies two rules to every flagged drop, rename, or partition
 detach:
@@ -73,12 +75,14 @@ detach:
 
 Reviewers still need to confirm no live reads remain outside the ORM models
 (for example raw SQL queries or third-party base mixins) and catch what the
-static scan misses:
+static scan does not cover:
 
 - Runtime-built SQL (for example string concatenation, `str.join`, or SQL
   assembled in helper modules outside the revision file).
 - SQL stored outside string literals in the revision file (for example loaded
-  from external files or imported constants).
+  from external files, bytes literals, or imported constants).
+- Non-standard or obfuscated Alembic call forms (for example aliased `op`
+  imports, `op.batch_alter_table(...)`, or `upgrade()` invoking `downgrade()`).
 - Changes to the check itself, its workflow step, or `alembic/drops.toml`
   entries for drops that are not yours.
 

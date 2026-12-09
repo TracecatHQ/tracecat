@@ -1,7 +1,8 @@
 # Tables and columns that migrations drop or rename on purpose.
 #
 # CI (scripts/check_migration_drops.py) scans new revision files and base ORM
-# sources statically (using ast, without a database or imports):
+# sources statically (using Python ast and pglast, without a database or
+# application imports):
 # - Rule 1 (no override for statically readable targets): fails if the PR base
 #   commit's tracecat/ ORM modules that define __tablename__ still map the
 #   dropped or renamed table or column (mixins outside those modules are not
