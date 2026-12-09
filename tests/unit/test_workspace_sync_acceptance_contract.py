@@ -8371,6 +8371,40 @@ async def _duration_named(
 
 
 @pytest.mark.anyio
+async def test_duration_names_resolve_a_minted_tag_id(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """An unmapped tag whose ref collides with another tag's mapped ID gets a
+    minted ID such as ``phishing-2`` in its file; duration imports resolve
+    that name to it, and the mapped ID still names the mapped tag."""
+    assert svc_role.workspace_id is not None
+    mapped = CaseTag(
+        workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing"
+    )
+    session.add(mapped)
+    await session.flush()
+    # The first push maps the tag to source ID "phishing"; a rename then frees
+    # its ref for a new, unmapped tag.
+    await WorkspaceSyncService(session=session, role=svc_role).project_workspace()
+    mapped.name = "Phishing email"
+    mapped.ref = "phishing-email"
+    unmapped = CaseTag(
+        workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing"
+    )
+    session.add(unmapped)
+    await session.flush()
+
+    names = await _load_names(WorkspaceSyncService(session=session, role=svc_role))
+
+    assert names.tags.source_ids[mapped.id] == "phishing"
+    minted = names.tags.source_ids[unmapped.id]
+    assert minted != "phishing"
+    assert names.tags.local_ids[minted] == unmapped.id
+    assert names.tags.local_ids["phishing"] == mapped.id
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("case_duration_move_done")
 async def test_change_anchor_on_a_locally_renamed_tag_names_its_synced_id(
     session: AsyncSession,
