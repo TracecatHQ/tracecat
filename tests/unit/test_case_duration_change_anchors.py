@@ -413,7 +413,6 @@ async def test_changes_in_overlapping_transactions_match_in_event_time_order(
     assert left_new_last.end_event_id == second
 
 
-@pytest.mark.anyio
 def _converted_reopen(
     selection: CaseDurationAnchorSelection = CaseDurationAnchorSelection.FIRST,
 ) -> CaseDurationChangeAnchor:
