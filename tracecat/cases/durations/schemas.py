@@ -465,6 +465,15 @@ def is_legacy_anchor(
     return isinstance(anchor, CaseDurationEventAnchor) and anchor.is_legacy
 
 
+def has_legacy_anchor(
+    start: CaseDurationEventAnchor | CaseDurationChangeAnchor,
+    end: CaseDurationEventAnchor | CaseDurationChangeAnchor,
+) -> bool:
+    """Whether either side is legacy, so the pair is matched by the Python
+    scan of case events and neither side can be a change anchor."""
+    return is_legacy_anchor(start) or is_legacy_anchor(end)
+
+
 def field_has_creation_lines(field: str) -> bool:
     """Whether creating a case can write a change line for ``field``."""
     parsed = parse_change_field(field)

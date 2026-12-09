@@ -33,7 +33,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from tracecat.cases.change_fields import (
     ChangeField,
@@ -49,7 +49,7 @@ from tracecat.cases.durations.schemas import (
     CaseDurationChangeAnchor,
     CaseDurationEventAnchor,
     ChangeValue,
-    is_legacy_anchor,
+    has_legacy_anchor,
 )
 from tracecat.cases.durations.storage import (
     StoredAnchor,
@@ -96,11 +96,18 @@ async def writes_convert_anchors(session: AsyncSession) -> bool:
     running move to commit, and holds the lock shared until the transaction
     ends, so the move converts what this transaction writes. Once the move
     is done, no lock is taken: the setting is permanent.
+
+    After the lock, the setting is read on a fresh session: a REPEATABLE READ
+    or SERIALIZABLE transaction (Git sync runs in one) still sees its
+    snapshot from before the wait, which can predate the move's commit.
     """
     if await move_is_done(session):
         return True
     await pg_advisory_xact_lock_shared(session, MOVE_LOCK_KEY)
-    return await move_is_done(session)
+    bind = session.bind
+    engine = bind.engine if isinstance(bind, AsyncConnection) else bind
+    async with AsyncSession(engine) as fresh:
+        return await move_is_done(fresh)
 
 
 async def record_move_done(session: AsyncSession) -> None:
@@ -187,14 +194,10 @@ def to_change_anchor(
             from_values=change.from_values,
             to_values=change.to_values,
         )
-    match event_type:
-        case CaseEventType.FIELDS_CHANGED:
-            if len(filters.field_ids) != 1:
-                return None
-            field = parse_change_field(f"field:{filters.field_ids[0]}")
-            return _converted(anchor, field) if field else None
-        case _:
-            return None
+    if event_type is not CaseEventType.FIELDS_CHANGED or len(filters.field_ids) != 1:
+        return None
+    field = parse_change_field(f"field:{filters.field_ids[0]}")
+    return _converted(anchor, field) if field else None
 
 
 def anchors_to_store(
@@ -242,7 +245,7 @@ def convert_definition_anchors(
     legacy scan can compute. An anchor that isn't converted is returned as
     the same object.
     """
-    if is_legacy_anchor(start) or is_legacy_anchor(end):
+    if has_legacy_anchor(start, end):
         return StoredAnchor(start), StoredAnchor(end)
     return _converted_side(start), _converted_side(end)
 
@@ -285,7 +288,7 @@ def ensure_anchors_compatible(
     """
     pair = (start, end)
     has_change = any(isinstance(anchor, CaseDurationChangeAnchor) for anchor in pair)
-    if has_change and any(is_legacy_anchor(anchor) for anchor in pair):
+    if has_change and has_legacy_anchor(*pair):
         raise TracecatValidationError(
             "A change anchor can't be paired with a legacy event anchor. "
             "Redefine both anchors."

@@ -14,7 +14,7 @@ from datetime import datetime
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchor,
     CaseDurationDefinitionRead,
-    is_legacy_anchor,
+    has_legacy_anchor,
 )
 
 type AnchorKey = str
@@ -62,9 +62,7 @@ class ProbePlan:
 
 def requires_event_scan(definition: CaseDurationDefinitionRead) -> bool:
     """Whether a definition has a legacy anchor, matched by a Python scan."""
-    return is_legacy_anchor(definition.start_anchor) or is_legacy_anchor(
-        definition.end_anchor
-    )
+    return has_legacy_anchor(definition.start_anchor, definition.end_anchor)
 
 
 def anchor_key(anchor: CaseDurationAnchor) -> AnchorKey:

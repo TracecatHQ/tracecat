@@ -226,6 +226,51 @@ async def test_worker_keeps_checking_until_the_move_is_done(
 
 
 @pytest.mark.anyio
+async def test_a_serializable_write_sees_a_move_that_committed_while_it_waited() -> (
+    None
+):
+    """A SERIALIZABLE transaction (as Git sync uses) keeps the snapshot it
+    took before waiting, so the setting must be read again on a fresh
+    session after the lock, or the write would store an unconverted anchor."""
+    engine = create_async_engine(TEST_DB_CONFIG.test_url, poolclass=NullPool)
+    serializable = create_async_engine(
+        TEST_DB_CONFIG.test_url, poolclass=NullPool, isolation_level="SERIALIZABLE"
+    )
+    try:
+        async with (
+            AsyncSession(engine) as mover,
+            AsyncSession(serializable) as writer,
+        ):
+            # The first statement fixes the writer's snapshot: no move yet.
+            writer_pid = await writer.scalar(text("SELECT pg_backend_pid()"))
+            await pg_advisory_xact_lock(mover, MOVE_LOCK_KEY)
+            write = asyncio.create_task(writes_convert_anchors(writer))
+            waiting = text(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                "AND NOT granted AND pid = :pid"
+            ).bindparams(pid=writer_pid)
+            async with asyncio.timeout(10):
+                while not await mover.scalar(waiting):
+                    await asyncio.sleep(0.05)
+
+            await record_move_done(mover)
+            await mover.commit()
+
+            assert await asyncio.wait_for(write, 10) is True
+            await writer.rollback()
+    finally:
+        async with AsyncSession(engine) as cleanup:
+            await cleanup.execute(
+                delete(PlatformSetting).where(
+                    PlatformSetting.key == MOVE_DONE_SETTING_KEY
+                )
+            )
+            await cleanup.commit()
+        await engine.dispose()
+        await serializable.dispose()
+
+
+@pytest.mark.anyio
 async def test_a_write_waits_for_a_running_move() -> None:
     """A write that reads the move as not done waits for a running move to
     commit, then reads it again, so it converts instead of storing an event

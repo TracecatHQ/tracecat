@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 from tracecat.cases.change_fields import DropdownField, TagField, parse_change_field
 from tracecat.cases.durations.conversion import (
     anchors_to_store,
+    move_is_done,
     writes_convert_anchors,
 )
 from tracecat.cases.durations.schemas import (
@@ -394,7 +395,9 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 if isinstance(spec, CaseDurationResourceSpec)
             ),
         )
-        convert = await writes_convert_anchors(session)
+        # A preview writes nothing, so it reads the setting without the
+        # move's lock.
+        convert = await move_is_done(session)
         normalized: dict[str, BaseModel] = {}
         for source_id, spec in specs.items():
             if not isinstance(spec, CaseDurationResourceSpec):

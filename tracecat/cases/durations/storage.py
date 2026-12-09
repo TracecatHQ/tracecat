@@ -34,7 +34,7 @@ from tracecat.cases.durations.schemas import (
     CaseDurationAnchorSelection,
     CaseDurationChangeAnchor,
     CaseDurationEventAnchor,
-    is_legacy_anchor,
+    has_legacy_anchor,
 )
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
@@ -166,7 +166,7 @@ def read_stored_anchors(
     anchor was converted from."""
     start = _read_side(entity, "start")
     end = _read_side(entity, "end")
-    if is_legacy_anchor(start.anchor) or is_legacy_anchor(end.anchor):
+    if has_legacy_anchor(start.anchor, end.anchor):
         # An older app version left one side legacy after a rollback. Legacy
         # anchors are matched by a Python scan of case events, which can't
         # evaluate a change anchor, so a converted side reads as its event

@@ -254,9 +254,9 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
     ) -> CaseDurationDefinitionRead:
         """Update an existing case duration definition.
 
-        A side given an event anchor clears its change anchor; a side given a
-        change anchor that isn't the conversion of its stored event anchor
-        clears the event anchor. A side sent back as it reads keeps its
+        A side given an event anchor stores it, and once the move is done also
+        its conversion; a side given a change anchor that isn't the
+        conversion of its stored event anchor clears the event anchor. A side sent back as it reads keeps its
         stored columns, including a legacy anchor's timestamp path and raw
         filters, which the read model leaves out.
         """
