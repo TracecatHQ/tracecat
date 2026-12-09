@@ -1,5 +1,7 @@
 import base64
 import io
+import subprocess
+import sys
 import zipfile
 
 import pytest
@@ -10,7 +12,7 @@ from tracecat.storage.exceptions import (
     FileNameError,
     FileSizeError,
 )
-from tracecat.storage.validation import FileSecurityValidator
+from tracecat.storage.validation import FileSecurityValidator, _get_magic_matcher
 
 
 @pytest.fixture()
@@ -221,3 +223,36 @@ def test_vbscript_rejected_by_extension(
             filename="script.vbs",
             declared_mime_type="application/vbscript",
         )
+
+
+def test_import_validation_defers_polyfile_and_fickling() -> None:
+    """Importing validation and rejecting non-magic failures does not load polyfile."""
+    script = """
+import sys
+from tracecat.storage.validation import FileSecurityValidator
+
+assert not any(
+    m == "polyfile" or m.startswith("polyfile.") or m == "fickling" or m.startswith("fickling.")
+    for m in sys.modules
+), "polyfile/fickling loaded at import time"
+
+validator = FileSecurityValidator(
+    allowed_extensions=[".pdf"],
+    allowed_mime_types=["application/pdf"],
+    validate_magic_number=False,
+)
+res = validator.validate_file(b"%PDF-1.4\\n", "doc.pdf", "application/pdf")
+assert res.content_type == "application/pdf"
+assert not any(
+    m == "polyfile" or m.startswith("polyfile.") or m == "fickling" or m.startswith("fickling.")
+    for m in sys.modules
+), "polyfile/fickling loaded when validate_magic_number=False"
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)
+
+
+def test_magic_matcher_is_cached_singleton() -> None:
+    """Repeated lazy lookups reuse the same cached MagicMatcher instance."""
+    first = _get_magic_matcher()
+    second = _get_magic_matcher()
+    assert first is second

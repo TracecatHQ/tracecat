@@ -14,11 +14,17 @@ The defaults are based on OWASP recommendations:
 https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html#list-allowed-extensions
 """
 
-import os
-from collections.abc import Sequence
+from __future__ import annotations
 
-from polyfile.magic import MagicMatcher
+import os
+import threading
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
 from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from polyfile.magic import MagicMatcher
 
 from tracecat import config
 from tracecat.logger import logger
@@ -29,6 +35,27 @@ from tracecat.storage.exceptions import (
     FileNameError,
     FileSizeError,
 )
+
+_magic_matcher: MagicMatcher | None = None
+_magic_matcher_lock = threading.Lock()
+
+
+def _get_magic_matcher() -> MagicMatcher:
+    """Lazily import and cache polyfile's default ``MagicMatcher`` instance.
+
+    Deferred from module scope (an intentional exception to the backend
+    import rule) so importing ``tracecat.storage.validation`` does not pull
+    ``polyfile`` and ``fickling`` into processes that never validate uploads.
+    """
+    global _magic_matcher
+    if _magic_matcher is not None:
+        return _magic_matcher
+    with _magic_matcher_lock:
+        if _magic_matcher is None:
+            from polyfile.magic import MagicMatcher
+
+            _magic_matcher = MagicMatcher.DEFAULT_INSTANCE
+        return _magic_matcher
 
 
 def _normalize_mime_type(mime_type: str) -> str:
@@ -239,7 +266,7 @@ class FileSecurityValidator:
         detected_equiv: set[str] = set()
 
         try:
-            matches = list(MagicMatcher.DEFAULT_INSTANCE.match(content))
+            matches = list(_get_magic_matcher().match(content))
             for match in matches:
                 mimetypes = getattr(match, "mimetypes", None)
                 if mimetypes:
