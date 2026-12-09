@@ -23,18 +23,13 @@ _KEEP_ALIVE_SECONDS = 60
 
 
 @activity.defn
-async def case_event_change_backfill_activity(
-    start_after: int,
-) -> CaseEventChangeBackfillReport:
-    """Run the backfill with an unrestricted system database session.
-
-    Args:
-        start_after: Start after this ``case_event.surrogate_id``, such as
-            where an earlier run ended.
-    """
-    resume_from = report_from_heartbeat(
-        activity.info().heartbeat_details
-    ) or CaseEventChangeBackfillReport(last_surrogate_id=start_after)
+async def case_event_change_backfill_activity() -> CaseEventChangeBackfillReport:
+    """Run the backfill with an unrestricted system database session, from
+    the first event, or from where a retried attempt's heartbeat left off."""
+    resume_from = (
+        report_from_heartbeat(activity.info().heartbeat_details)
+        or CaseEventChangeBackfillReport()
+    )
     latest = resume_from
 
     def heartbeat(report: CaseEventChangeBackfillReport) -> None:

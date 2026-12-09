@@ -17,9 +17,6 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.cases.change_line_backfill.activities import (
         case_event_change_backfill_activity,
     )
-    from tracecat.cases.change_line_backfill.types import (
-        CaseEventChangeBackfillReport,
-    )
     from tracecat.cases.durations.move_activities import (
         case_duration_move_done_activity,
         move_case_duration_definitions_activity,
@@ -57,23 +54,22 @@ class CaseDurationMoveWorkflow:
             return CaseDurationMoveReport(
                 definitions_seen=0, definitions_moved=0, definitions_failed=0
             )
-        await self._backfill(start_after=0)
+        await self._backfill()
         await workflow.sleep(ROLLBACK_WINDOW)
         # Lines for events older app versions wrote during the rollout. It
         # rescans from the first event: an event whose ID was taken before
         # the first scan passed it but that committed after has no lines
         # yet, and the scan reads only events without lines.
-        await self._backfill(start_after=0)
+        await self._backfill()
         return await workflow.execute_activity(
             move_case_duration_definitions_activity,
             start_to_close_timeout=timedelta(minutes=30),
             retry_policy=_RETRY_POLICY,
         )
 
-    async def _backfill(self, *, start_after: int) -> CaseEventChangeBackfillReport:
+    async def _backfill(self) -> None:
         report = await workflow.execute_activity(
             case_event_change_backfill_activity,
-            start_after,
             start_to_close_timeout=timedelta(days=1),
             heartbeat_timeout=timedelta(minutes=5),
             retry_policy=_RETRY_POLICY,
@@ -85,4 +81,3 @@ class CaseDurationMoveWorkflow:
                 report.parse_failures,
             )
         workflow.logger.info("Backfilled change lines: %s", report)
-        return report
