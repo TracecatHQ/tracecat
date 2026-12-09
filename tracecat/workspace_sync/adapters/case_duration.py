@@ -14,7 +14,8 @@ from sqlalchemy.orm import selectinload
 from tracecat.cases.change_fields import DropdownField, TagField, parse_change_field
 from tracecat.cases.durations.conversion import (
     anchors_to_store,
-    move_is_done,
+    apply_anchor_write,
+    move_state,
     writes_convert_anchors,
 )
 from tracecat.cases.durations.schemas import (
@@ -24,15 +25,14 @@ from tracecat.cases.durations.schemas import (
     ChangeValue,
 )
 from tracecat.cases.durations.storage import (
-    StoredAnchor,
+    StoredAnchorPair,
     anchor_columns,
-    read_anchors,
     read_stored_anchors,
-    shown_columns,
 )
 from tracecat.cases.durations.sync_queue import (
     enqueue_workspace_case_duration_backfill_after_commit,
 )
+from tracecat.cases.durations.types import MoveState
 from tracecat.db.models import CaseDropdownDefinition, CaseDurationDefinition, CaseTag
 from tracecat.exceptions import TracecatValidationError
 from tracecat.tiers.enums import Entitlement
@@ -297,42 +297,38 @@ def _duration_spec(
     )
 
 
-def _spec_anchors_to_store(
-    spec: CaseDurationResourceSpec,
-    refs: _WorkspaceRefs,
-    *,
-    move_done: bool,
-    existing: CaseDurationDefinition | None = None,
-) -> tuple[StoredAnchor, StoredAnchor]:
-    """A spec's anchors, as ``anchors_to_store`` stores them.
-
-    Args:
-        existing: The definition the spec updates. A side the spec names as
-            it is exported stays as it is stored, converted or not.
+def _spec_anchors(
+    spec: CaseDurationResourceSpec, refs: _WorkspaceRefs
+) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
+    """A spec's start and end anchors in this workspace.
 
     Raises:
-        TracecatValidationError: If a change anchor is paired with a legacy
-            event anchor, names a tag, dropdown or option this workspace
-            doesn't have, is given before the move to change anchors is
-            done, or the definition the spec updates can't be read.
+        TracecatValidationError: If a change anchor names a tag, dropdown or
+            option this workspace doesn't have.
     """
-    stored: tuple[StoredAnchor, StoredAnchor] | None = None
-    if existing is not None:
-        try:
-            stored = read_stored_anchors(existing)
-        except ValueError as exc:
-            # Such as a change anchor stored by a newer app version: importing
-            # over it would lose it, so the pull stops instead.
-            raise TracecatValidationError(
-                f"Case duration {spec.name!r} can't be updated from Git: its "
-                f"stored anchors can't be read ({exc})"
-            ) from exc
-    return anchors_to_store(
+    return (
         _spec_anchor(spec.start, refs, duration_name=spec.name),
         _spec_anchor(spec.end, refs, duration_name=spec.name),
-        move_done=move_done,
-        existing=stored,
     )
+
+
+def _stored_anchors_for_import(
+    duration: CaseDurationDefinition, spec: CaseDurationResourceSpec
+) -> StoredAnchorPair:
+    """The stored anchors of the definition a spec updates.
+
+    Raises:
+        TracecatValidationError: If they can't be read, such as a change
+            anchor stored by a newer app version: importing over it would
+            lose it, so the pull stops instead.
+    """
+    try:
+        return read_stored_anchors(duration)
+    except ValueError as exc:
+        raise TracecatValidationError(
+            f"Case duration {spec.name!r} can't be updated from Git: its "
+            f"stored anchors can't be read ({exc})"
+        ) from exc
 
 
 class CaseDurationAdapter(FlatManifestAdapter):
@@ -377,9 +373,14 @@ class CaseDurationAdapter(FlatManifestAdapter):
         resources: list[ProjectedResource] = []
         for duration in durations:
             source_id = assigner.assign(duration.id, duration.name)
-            start, end = read_anchors(duration)
+            stored = read_stored_anchors(duration)
             specs[source_id] = _duration_spec(
-                source_id, duration.name, duration.description, start, end, refs
+                source_id,
+                duration.name,
+                duration.description,
+                stored.start.shown,
+                stored.end.shown,
+                refs,
             )
             resources.append(self.projected_resource(source_id, duration.id))
         return ResourceProjection(specs=specs, resources=resources)
@@ -407,19 +408,24 @@ class CaseDurationAdapter(FlatManifestAdapter):
         )
         # A preview writes nothing, so it reads the setting without the
         # move's lock.
-        move_done = await move_is_done(session)
+        move = await move_state(session)
         normalized: dict[str, BaseModel] = {}
         for source_id, spec in specs.items():
             if not isinstance(spec, CaseDurationResourceSpec):
                 normalized[source_id] = spec
                 continue
             try:
-                start, end = _spec_anchors_to_store(spec, refs, move_done=move_done)
+                stored = anchors_to_store(*_spec_anchors(spec, refs), move=move)
             except TracecatValidationError:
                 normalized[source_id] = spec
                 continue
             normalized[source_id] = _duration_spec(
-                spec.id, spec.name, spec.description, start.shown, end.shown, refs
+                spec.id,
+                spec.name,
+                spec.description,
+                stored.start.shown,
+                stored.end.shown,
+                refs,
             )
         return normalized
 
@@ -441,7 +447,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
         # on the move's advisory lock, and a row this transaction has already
         # updated would be locked against the move's SELECT ... FOR UPDATE,
         # which waits on this transaction in turn (a deadlock).
-        move_done = await writes_convert_anchors(session)
+        move = await writes_convert_anchors(session)
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: spec.name for source_id, spec in durations.items()},
@@ -466,34 +472,14 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 spec=spec,
                 swap=swap,
             )
-            start, end = _spec_anchors_to_store(
-                spec, refs, move_done=move_done, existing=duration
-            )
-            # Build the column values once; reused by both the create and update paths.
-            attrs = {
-                "name": spec.name,
-                "description": spec.description,
-                **anchor_columns(start, "start"),
-                **anchor_columns(end, "end"),
-            }
             if duration is None:
                 # No existing match: construct a new definition in this workspace.
                 requires_backfill = True
-                duration = CaseDurationDefinition(
-                    workspace_id=workspace_service.workspace_id,
-                    **attrs,
+                duration = self._new_duration(
+                    workspace_service.workspace_id, spec, refs, move=move
                 )
-            else:
-                # Converting a side, or keeping its conversion, computes the
-                # same durations, so only a change to the anchors as shown
-                # backfills. ``_spec_anchors_to_store`` read them already.
-                if shown_columns(start, end) != shown_columns(
-                    *read_stored_anchors(duration)
-                ):
-                    requires_backfill = True
-                # Existing match: overwrite each field in place to reconcile it.
-                for key, value in attrs.items():
-                    setattr(duration, key, value)
+            elif self._update_duration(duration, spec, refs, move=move):
+                requires_backfill = True
             session.add(duration)
             # Flush per duration so duration.id is populated before we record it.
             await session.flush()
@@ -508,6 +494,48 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 reason="duration_definition_updated",
             )
         return imported
+
+    @staticmethod
+    def _new_duration(
+        workspace_id: uuid.UUID,
+        spec: CaseDurationResourceSpec,
+        refs: _WorkspaceRefs,
+        *,
+        move: MoveState,
+    ) -> CaseDurationDefinition:
+        """A new definition from a spec."""
+        stored = anchors_to_store(*_spec_anchors(spec, refs), move=move)
+        return CaseDurationDefinition(
+            workspace_id=workspace_id,
+            name=spec.name,
+            description=spec.description,
+            **anchor_columns(stored.start, "start"),
+            **anchor_columns(stored.end, "end"),
+        )
+
+    @staticmethod
+    def _update_duration(
+        duration: CaseDurationDefinition,
+        spec: CaseDurationResourceSpec,
+        refs: _WorkspaceRefs,
+        *,
+        move: MoveState,
+    ) -> bool:
+        """Reconcile an existing definition with a spec.
+
+        A side the spec names as it is exported stays as it is stored,
+        converted or not.
+
+        Returns:
+            Whether the anchors as shown changed, so stored durations need a
+            backfill. Converting a side, or keeping its conversion, computes
+            the same durations.
+        """
+        existing = _stored_anchors_for_import(duration, spec)
+        start, end = _spec_anchors(spec, refs)
+        duration.name = spec.name
+        duration.description = spec.description
+        return apply_anchor_write(duration, existing, start, end, move=move)
 
     async def _duration_for_import(
         self,

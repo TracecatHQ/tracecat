@@ -31,7 +31,7 @@ from tracecat.cases.constants import (
     TASK_CREATED_LINE_ATTRIBUTES,
 )
 from tracecat.cases.dropdowns.schemas import CaseDropdownValueRead
-from tracecat.cases.durations.types import EventMatch
+from tracecat.cases.durations.types import ComputedDefinition, EventMatch
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.change_sets.enums import ChangeActorType
@@ -474,6 +474,20 @@ def has_legacy_anchor(
     return is_legacy_anchor(start) or is_legacy_anchor(end)
 
 
+def anchor_event_types(
+    anchor: CaseDurationEventAnchor,
+) -> tuple[CaseEventType, ...]:
+    """The event types an anchor matches: a status change also matches the
+    close and reopen events, which are status changes too."""
+    if anchor.event_type is CaseEventType.STATUS_CHANGED:
+        return (
+            CaseEventType.STATUS_CHANGED,
+            CaseEventType.CASE_CLOSED,
+            CaseEventType.CASE_REOPENED,
+        )
+    return (anchor.event_type,)
+
+
 def field_has_creation_lines(field: str) -> bool:
     """Whether creating a case can write a change line for ``field``."""
     parsed = parse_change_field(field)
@@ -634,7 +648,7 @@ class CaseDurationComputation(BaseModel):
     @classmethod
     def from_matches(
         cls,
-        definition: CaseDurationDefinitionRead,
+        definition: ComputedDefinition,
         start: EventMatch | None,
         end: EventMatch | None,
     ) -> CaseDurationComputation:

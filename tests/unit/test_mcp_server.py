@@ -91,6 +91,7 @@ from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
 from tracecat.cases.durations.conversion import CHANGE_ANCHORS_UNAVAILABLE
 from tracecat.cases.durations.schemas import (
+    CaseDurationCapabilities,
     CaseDurationChangeAnchor,
     CaseDurationDefinitionRead,
     CaseDurationEventAnchor,
@@ -4650,6 +4651,43 @@ async def test_case_duration_definition_reads_need_case_read() -> None:
         await service.list_definitions()
     with pytest.raises(ScopeDeniedError):
         await service.get_definition(uuid.uuid4())
+    with pytest.raises(ScopeDeniedError):
+        await service.get_capabilities()
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_get_case_duration_capabilities(monkeypatch):
+    async def _get_capabilities():
+        return CaseDurationCapabilities(change_anchors=False)
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(get_capabilities=_get_capabilities)
+    )
+
+    result = await _tool(mcp_server.get_case_duration_capabilities)(
+        workspace_id=str(uuid.uuid4())
+    )
+
+    assert _payload(result) == {"change_anchors": False}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_get_case_duration_capabilities_reports_missing_scope(monkeypatch):
+    async def _get_capabilities():
+        raise ScopeDeniedError(
+            required_scopes=["case:read"], missing_scopes=["case:read"]
+        )
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(get_capabilities=_get_capabilities)
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: case:read"):
+        await _tool(mcp_server.get_case_duration_capabilities)(
+            workspace_id=str(uuid.uuid4())
+        )
 
 
 @pytest.mark.anyio

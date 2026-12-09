@@ -10,10 +10,7 @@ import {
   type CaseDurationFormValues,
   formValuesToAnchor,
 } from "@/components/cases/case-duration-anchors"
-import {
-  CaseDurationDialog,
-  createEmptyCaseDurationFormValues,
-} from "@/components/cases/case-duration-dialog"
+import { CaseDurationDialog } from "@/components/cases/case-duration-dialog"
 
 interface UpdateCaseDurationDialogProps {
   open: boolean
@@ -47,10 +44,7 @@ export function UpdateCaseDurationDialog({
   onUpdateDuration,
   isUpdating = false,
 }: UpdateCaseDurationDialogProps) {
-  const initialValues = useMemo(
-    () => getInitialValues(duration) ?? createEmptyCaseDurationFormValues(),
-    [duration]
-  )
+  const initialValues = useMemo(() => getInitialValues(duration), [duration])
 
   const handleSubmit = useCallback(
     async (values: CaseDurationFormValues) => {

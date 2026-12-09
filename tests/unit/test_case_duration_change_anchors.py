@@ -21,21 +21,22 @@ from tracecat.cases.durations.schemas import (
     CaseDurationChangeVia,
     CaseDurationComputation,
     CaseDurationDefinitionCreate,
-    CaseDurationDefinitionRead,
     CaseDurationDefinitionUpdate,
     CaseDurationEventAnchor,
 )
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
-    _definition_event_types,
 )
 from tracecat.cases.durations.storage import (
+    PLACEHOLDER_EVENT_TYPE,
+    PLACEHOLDER_TIMESTAMP_PATH,
     StoredAnchor,
     anchor_columns,
     change_anchor_from_storage,
     change_anchor_to_storage,
 )
+from tracecat.cases.durations.types import ComputedDefinition
 from tracecat.cases.enums import CaseEventType, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseUpdate
 from tracecat.cases.service import CasesService
@@ -529,8 +530,11 @@ async def test_change_anchor_round_trips_through_storage(
     )
 
     assert stored is not None
-    assert stored.start_event_type is None
+    assert stored.start_event_type is PLACEHOLDER_EVENT_TYPE
+    assert stored.start_timestamp_path == PLACEHOLDER_TIMESTAMP_PATH
+    assert stored.start_field_filters == {}
     assert stored.start_anchor == change_anchor_to_storage(start)
+    assert stored.start_anchor["placeholder"]["event_type"] == "case_created"
     assert stored.end_anchor is None
     assert (await definitions.get_definition(created.id)).start_anchor == start
     assert change_anchor_from_storage(change_anchor_to_storage(start)) == start
@@ -653,20 +657,28 @@ async def test_any_case_event_syncs_stored_change_anchor_durations(
         workspace_id=svc_role.workspace_id,
         event_types={CaseEventType.PRIORITY_CHANGED.value},
     )
-    # A hand edit of a stored record is not an anchor event.
-    assert not await _event_types_require_sync(
-        session,
-        workspace_id=svc_role.workspace_id,
-        event_types={CaseEventType.DURATION_CHANGED.value},
-    )
+    # Events that write no change line a change anchor matches don't sync:
+    # hand edits of stored records, occurrences and response activity.
+    for event_type in (
+        CaseEventType.DURATION_CHANGED,
+        CaseEventType.CASE_VIEWED,
+        CaseEventType.COMMENT_CREATED,
+        CaseEventType.RESPONSE_ACTION_RUN,
+    ):
+        assert not await _event_types_require_sync(
+            session,
+            workspace_id=svc_role.workspace_id,
+            event_types={event_type.value},
+        )
 
 
 def test_planner_shares_identical_change_probes() -> None:
     plan = plan_probes(
         [
-            CaseDurationDefinitionRead(
+            ComputedDefinition(
                 id=uuid.uuid4(),
                 name=name,
+                description=None,
                 start_anchor=_status(to_values=["closed"]),
                 end_anchor=_status(to_values=["new"]),
             )
@@ -676,20 +688,6 @@ def test_planner_shares_identical_change_probes() -> None:
 
     assert len(plan.start_anchors) == 1
     assert len(plan.end_probes) == 1
-
-
-def test_hand_edits_of_change_anchor_durations_end_at_any_event() -> None:
-    definition = CaseDurationDefinitionRead(
-        id=uuid.uuid4(),
-        name="Resolved",
-        start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
-        end_anchor=_status(to_values=["resolved"]),
-    )
-
-    event_types = _definition_event_types(definition)
-
-    assert CaseEventType.PRIORITY_CHANGED in event_types
-    assert CaseEventType.DURATION_CHANGED not in event_types
 
 
 @pytest.mark.parametrize(

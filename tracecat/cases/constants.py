@@ -75,3 +75,21 @@ OCCURRENCE_EVENT_TYPES = frozenset(
 """Case event types that are occurrences, not changes to a field. Duration
 anchors on them stay event anchors (see
 ``tracecat.cases.durations.conversion``)."""
+
+CHANGE_ANCHOR_EVENT_TYPES = (
+    frozenset(CaseEventType)
+    - OCCURRENCE_EVENT_TYPES
+    - {
+        # A hand edit of a stored duration record changes no case field.
+        CaseEventType.DURATION_CHANGED,
+        # Response action activity writes no change lines.
+        CaseEventType.RESPONSE_ACTION_RUN,
+        CaseEventType.RESPONSE_ACTION_PRE_CHECK,
+        CaseEventType.RESPONSE_ACTION_POST_CHECK,
+        CaseEventType.RESPONSE_ACTION_REVERT,
+    }
+)
+"""Case event types whose change lines a duration change anchor can match
+after a case is created. Durations with a change anchor built as one are
+stored again after these, and a hand-edited record of one shows until one
+comes (see ``tracecat.cases.durations.stored_overlay``)."""

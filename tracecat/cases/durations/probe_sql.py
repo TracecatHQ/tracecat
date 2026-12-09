@@ -45,23 +45,10 @@ from tracecat.cases.durations.schemas import (
     CaseDurationChangeVia,
     CaseDurationEventAnchor,
     ChangeValue,
+    anchor_event_types,
 )
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import CaseEvent, CaseEventChange, ChangeSet
-
-
-def anchor_event_types(
-    anchor: CaseDurationEventAnchor,
-) -> tuple[CaseEventType, ...]:
-    """The event types an anchor matches: a status change also matches the
-    close and reopen events, which are status changes too."""
-    if anchor.event_type is CaseEventType.STATUS_CHANGED:
-        return (
-            CaseEventType.STATUS_CHANGED,
-            CaseEventType.CASE_CLOSED,
-            CaseEventType.CASE_REOPENED,
-        )
-    return (anchor.event_type,)
 
 
 def _sql_field_key_condition(

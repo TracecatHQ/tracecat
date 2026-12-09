@@ -8,8 +8,6 @@ before change anchors keep reading every moved definition.
 
 from __future__ import annotations
 
-from collections.abc import Collection
-
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio import activity
@@ -31,10 +29,13 @@ _LOCK_TIMEOUT = "1min"
 
 
 async def move_definitions(
-    session: AsyncSession, *, skip_event_types: Collection[CaseEventType] = ()
+    session: AsyncSession,
+    *,
+    skip_event_types: frozenset[CaseEventType] = frozenset(),
 ) -> CaseDurationMoveReport:
     """Convert every workspace's value-change event anchors, and record that
-    the move is done in the same transaction, so writes convert from then on.
+    the move is done, with the event types it skipped, in the same
+    transaction, so writes convert from then on and skip the same fields.
 
     Needs a session that bypasses row-level security: it reads every
     workspace's definitions. Idempotent: anchors already converted, and
@@ -44,13 +45,13 @@ async def move_definitions(
 
     Args:
         skip_event_types: Event types the change line backfill couldn't
-            parse some events of. Definitions with an anchor on one of them
-            stay event anchors (see ``convert_stored_definition``).
+            parse some events of. Anchors on a field one of them writes
+            lines for stay event anchors (see ``convert_stored_definition``).
     """
     if skip_event_types:
         logger.warning(
-            "Leaving case duration anchors on event types with unparsed "
-            "events as event anchors",
+            "Leaving case duration anchors on fields that event types with "
+            "unparsed events write as event anchors",
             event_types=sorted(skip_event_types),
         )
     # Fail fast rather than wait on a long transaction; the activity retries.
@@ -82,7 +83,7 @@ async def move_definitions(
                 workspace_id=str(definition.workspace_id),
                 error=str(exc),
             )
-    await record_move_done(session)
+    await record_move_done(session, skip_event_types=skip_event_types)
     await session.commit()
     report = CaseDurationMoveReport(
         definitions_seen=len(definitions),
@@ -101,11 +102,13 @@ async def move_case_duration_definitions_activity(
 
     Args:
         skip_event_types: Event types the change line backfill couldn't parse
-            some events of; anchors on them stay event anchors. None skips
-            none.
+            some events of; anchors on a field they write lines for stay
+            event anchors. None skips none.
     """
     async with get_async_session_bypass_rls_context_manager() as session:
-        return await move_definitions(session, skip_event_types=skip_event_types or ())
+        return await move_definitions(
+            session, skip_event_types=frozenset(skip_event_types or ())
+        )
 
 
 @activity.defn

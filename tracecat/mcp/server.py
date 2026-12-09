@@ -183,6 +183,7 @@ from tracecat.cases.dropdowns.service import (
 )
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchor,
+    CaseDurationCapabilities,
     CaseDurationDefinitionCreate,
     CaseDurationDefinitionRead,
     CaseDurationDefinitionUpdate,
@@ -11406,6 +11407,29 @@ async def get_case_duration_definition(
         raise
     except Exception as e:
         raise _case_duration_tool_error(e, "get case duration definition") from e
+
+
+@mcp.tool()
+async def get_case_duration_capabilities(
+    workspace_id: uuid.UUID,
+) -> CaseDurationCapabilities:
+    """What case duration definitions this deployment can store. Requires the
+    case add-ons entitlement.
+
+    Returns JSON with `change_anchors`: whether definitions can use change
+    anchors (`kind: change`). It is false until the upgrade finishes moving
+    existing durations, about a day after upgrading; until then, use event
+    anchors.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with CaseDurationDefinitionService.with_session(role=role) as svc:
+            return await svc.get_capabilities()
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_duration_tool_error(e, "get case duration capabilities") from e
 
 
 @mcp.tool()

@@ -687,6 +687,12 @@
   Returns JSON with `id`, `name`, `description`, `start_anchor` and `end_anchor`.
 </ResponseField>
 
+<ResponseField name="get_case_duration_capabilities" type="tool">
+  What case duration definitions this deployment can store. Requires the case add-ons entitlement.
+
+  Returns JSON with `change_anchors`: whether definitions can use change anchors (`kind: change`). It is false until the upgrade finishes moving existing durations, about a day after upgrading; until then, use event anchors.
+</ResponseField>
+
 <ResponseField name="create_case_duration_definition" type="tool">
   Create a case duration definition: the time from a start anchor to an end anchor on each case. Requires the case add-ons entitlement.
 </ResponseField>

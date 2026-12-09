@@ -291,7 +291,6 @@ async def test_backfill_writes_change_lines_for_each_field_family(
         events_scanned=len(all_events),
         events_backfilled=len(all_events),
         lines_written=line_count,
-        parse_failures=0,
         skipped={},
     )
 
@@ -374,7 +373,6 @@ async def test_backfill_skips_and_counts_events_it_cannot_backfill(
         events_scanned=len(skipped) + 1,
         events_backfilled=1,
         lines_written=1,
-        parse_failures=2,
         parse_failure_types={
             CaseEventType.STATUS_CHANGED: 1,
             CaseEventType.TAG_ADDED: 1,
@@ -385,6 +383,7 @@ async def test_backfill_skips_and_counts_events_it_cannot_backfill(
             CaseEventChangeBackfillSkipReason.VALUES_NOT_STORED: 1,
         },
     )
+    assert report.parse_failures == 2
 
     # A rerun reads only the events that still have no lines, and writes none.
     rerun = await backfill.run()
@@ -433,7 +432,8 @@ async def test_backfill_commits_batch_by_batch_and_resumes(
     ]
 
     # A retried activity resumes after the last batch it heartbeated and
-    # keeps adding to that attempt's totals.
+    # keeps adding to that attempt's totals. A heartbeat from before
+    # ``parse_failures`` was derived still holds it; decoding ignores it.
     later = _from(
         svc_role,
         case_id,
@@ -451,6 +451,7 @@ async def test_backfill_commits_batch_by_batch_and_resumes(
                 "events_backfilled": 5,
                 "lines_written": 5,
                 "parse_failures": 1,
+                "parse_failure_types": {"status_changed": 1},
                 "skipped": {"no_changes": 2},
             }
         ]
@@ -463,9 +464,10 @@ async def test_backfill_commits_batch_by_batch_and_resumes(
         events_scanned=6,
         events_backfilled=6,
         lines_written=6,
-        parse_failures=1,
+        parse_failure_types={CaseEventType.STATUS_CHANGED: 1},
         skipped={CaseEventChangeBackfillSkipReason.NO_CHANGES: 2},
     )
+    assert resumed.parse_failures == 1
     assert report_from_heartbeat([]) is None
 
 

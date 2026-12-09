@@ -258,7 +258,6 @@ class CaseEventChangeBackfill:
                 events_scanned=report.events_scanned + len(events),
                 events_backfilled=report.events_backfilled + batch.events_backfilled,
                 lines_written=report.lines_written + len(batch.lines),
-                parse_failures=report.parse_failures + batch.parse_failures.total(),
                 parse_failure_types=dict(sorted(parse_failure_types.items())),
                 skipped=dict(sorted(skipped.items())),
             )

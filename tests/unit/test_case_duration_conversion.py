@@ -37,9 +37,14 @@ from tracecat.cases.durations.schemas import (
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
-    to_computed_definition,
 )
-from tracecat.cases.durations.storage import StoredAnchor, anchor_columns
+from tracecat.cases.durations.storage import (
+    PLACEHOLDER_EVENT_TYPE,
+    PLACEHOLDER_TIMESTAMP_PATH,
+    StoredAnchor,
+    anchor_columns,
+    read_definition,
+)
 from tracecat.cases.enums import (
     CaseEventType,
     CasePriority,
@@ -214,6 +219,40 @@ def test_legacy_anchors_stay_event_anchors() -> None:
     assert to_change_anchor(anchor) is None
 
 
+@pytest.mark.parametrize(
+    ("anchor", "skipped", "converts"),
+    [
+        # Status lines come from status changes, closes and reopens.
+        (
+            _event(CaseEventType.STATUS_CHANGED, new_values=["resolved"]),
+            CaseEventType.CASE_CLOSED,
+            False,
+        ),
+        (_event(CaseEventType.CASE_CLOSED), CaseEventType.STATUS_CHANGED, False),
+        (_event(CaseEventType.CASE_REOPENED), CaseEventType.CASE_CLOSED, False),
+        (_event(CaseEventType.CASE_CLOSED), CaseEventType.PRIORITY_CHANGED, True),
+        # Custom field lines come from field changes.
+        (
+            _event(CaseEventType.FIELDS_CHANGED, field_ids=["risk_score"]),
+            CaseEventType.FIELDS_CHANGED,
+            False,
+        ),
+        (
+            _event(CaseEventType.TASK_STATUS_CHANGED),
+            CaseEventType.TASK_PRIORITY_CHANGED,
+            True,
+        ),
+    ],
+)
+def test_anchors_on_a_skipped_field_stay_event_anchors(
+    anchor: CaseDurationEventAnchor, skipped: CaseEventType, converts: bool
+) -> None:
+    converted = to_change_anchor(anchor, skip_event_types=frozenset({skipped}))
+
+    assert (converted is not None) is converts
+    assert to_change_anchor(anchor) is not None
+
+
 @pytest.mark.anyio
 @pytest.mark.usefixtures("case_duration_move_done")
 async def test_converted_anchor_matches_what_the_event_anchor_matched(
@@ -277,7 +316,8 @@ def test_a_legacy_anchor_keeps_its_partner_an_event_anchor() -> None:
     )
     closed = _event(CaseEventType.CASE_CLOSED)
 
-    start, end = convert_definition_anchors(legacy, closed)
+    pair = convert_definition_anchors(legacy, closed)
+    start, end = pair.start, pair.end
 
     assert (start.anchor, end.anchor) == (legacy, closed)
     assert start.converted_from is None and end.converted_from is None
@@ -458,7 +498,7 @@ async def test_converted_task_anchor_skips_task_creation(
         )
     )
     stored = await _stored(session, definition.id)
-    assert to_computed_definition(stored).end_anchor == _change("task:*:priority")
+    assert read_definition(stored).computed.end_anchor == _change("task:*:priority")
 
     results = await durations.compute_durations([case], definition_ids=[definition.id])
     assert results[case.id][0].end_event_id is None
@@ -500,7 +540,7 @@ async def test_a_converted_anchor_keeps_its_event_anchor(
     )
 
     entity = await _stored(session, created.id)
-    assert to_computed_definition(entity).end_anchor == _change(
+    assert read_definition(entity).computed.end_anchor == _change(
         "priority", to_values=["high"]
     )
     # The definition shows the event anchor it was written as.
@@ -580,7 +620,8 @@ async def test_updates_keep_or_clear_the_event_anchor(
         ),
     )
     await session.refresh(entity)
-    assert entity.end_event_type is None
+    assert entity.end_event_type is PLACEHOLDER_EVENT_TYPE
+    assert entity.end_timestamp_path == PLACEHOLDER_TIMESTAMP_PATH
     assert entity.end_field_filters == {}
 
     # An event anchor that stays one clears the document.
@@ -664,7 +705,7 @@ async def test_a_rollback_edit_to_a_legacy_anchor_reads_both_sides_as_events(
     )
     entity = await _stored(session, created.id)
     assert isinstance(
-        to_computed_definition(entity).start_anchor, CaseDurationChangeAnchor
+        read_definition(entity).computed.start_anchor, CaseDurationChangeAnchor
     )
     # What an older version writes: a legacy timestamp path on the end side.
     entity.end_timestamp_path = "data.closed_at"
@@ -729,7 +770,7 @@ async def test_converted_definitions_read_as_written(
     for read in (created, listed[0], fetched):
         assert read.model_dump(mode="json")["end_anchor"] == expected_end
     entity = await _stored(session, created.id)
-    assert to_computed_definition(entity).end_anchor == _change(
+    assert read_definition(entity).computed.end_anchor == _change(
         "status", to_values=["closed"]
     )
 
@@ -779,8 +820,9 @@ async def test_a_resent_unmoved_anchor_stays_an_event_anchor(
 async def test_change_anchors_are_rejected_until_the_move_is_done(
     session: AsyncSession, svc_role: Role
 ) -> None:
-    """A side with no event type can't be read by app versions from before
-    change anchors, which can be rolled back to until the move is done."""
+    """Until the move is done, old events may have no change lines and app
+    versions from before change anchors can be rolled back to, so every
+    written change anchor is rejected."""
     definitions = CaseDurationDefinitionService(session=session, role=svc_role)
 
     assert not (await definitions.get_capabilities()).change_anchors
@@ -805,6 +847,15 @@ async def test_change_anchors_are_rejected_until_the_move_is_done(
             created.id,
             CaseDurationDefinitionUpdate(
                 end_anchor=_change("status", to_values=["resolved"])
+            ),
+        )
+    await session.rollback()
+    # Even the change anchor the stored case_closed anchor converts to.
+    with pytest.raises(TracecatValidationError, match="about a day after"):
+        await definitions.update_definition(
+            created.id,
+            CaseDurationDefinitionUpdate(
+                end_anchor=_change("status", to_values=["closed"])
             ),
         )
     await session.rollback()
@@ -836,8 +887,9 @@ async def test_change_anchors_are_available_once_the_move_is_done(
 async def test_a_change_anchor_given_event_columns_after_a_rollback_reads_them(
     session: AsyncSession, svc_role: Role
 ) -> None:
-    """An older app version fills the event columns of a side built as a
-    change anchor, leaving its document: the older version's edit wins."""
+    """An older app version rewrites the placeholder event columns of a side
+    built as a change anchor, leaving its document: the older version's
+    edit wins."""
     definitions = CaseDurationDefinitionService(session=session, role=svc_role)
     created = await definitions.create_definition(
         CaseDurationDefinitionCreate(
@@ -847,9 +899,10 @@ async def test_a_change_anchor_given_event_columns_after_a_rollback_reads_them(
         )
     )
     entity = await _stored(session, created.id)
-    assert entity.end_event_type is None
+    assert entity.end_event_type is PLACEHOLDER_EVENT_TYPE
     # What an older version writes: the event columns only.
     entity.end_event_type = CaseEventType.CASE_CLOSED
+    entity.end_timestamp_path = "created_at"
     entity.end_field_filters = {}
     await session.commit()
 
@@ -858,4 +911,101 @@ async def test_a_change_anchor_given_event_columns_after_a_rollback_reads_them(
     expected = _event(CaseEventType.CASE_CLOSED).model_dump()
     assert read.end_anchor.model_dump() == expected
     await session.refresh(entity)
-    assert to_computed_definition(entity).end_anchor.model_dump() == expected
+    assert read_definition(entity).computed.end_anchor.model_dump() == expected
+
+
+async def _resolved_case(session: AsyncSession, svc_role: Role):
+    cases_service = CasesService(session=session, role=svc_role)
+    case = await cases_service.create_case(
+        CaseCreate.model_validate(
+            {
+                "summary": "Alert",
+                "description": "Resolved later.",
+                "status": "new",
+                "priority": "low",
+                "severity": "low",
+            }
+        )
+    )
+    return await cases_service.update_case(case, CaseUpdate(status=CaseStatus.RESOLVED))
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_older_versions_read_a_built_change_anchor_as_never_matching(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Older app versions read only the event columns. A change anchor built
+    as one stores placeholder ones there: a case_created anchor on a
+    timestamp path no event has, so the duration has no value, rather than
+    a row they can't read. Saving those columns unchanged keeps the change
+    anchor."""
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    durations = CaseDurationService(session=session, role=svc_role)
+    created = await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to resolve",
+            start_anchor=_event(CaseEventType.CASE_CREATED),
+            end_anchor=_change("status", to_values=["resolved"]),
+        )
+    )
+    case = await _resolved_case(session, svc_role)
+    [computed] = (
+        await durations.compute_durations([case], definition_ids=[created.id])
+    )[case.id]
+    assert computed.ended_at is not None
+
+    entity = await _stored(session, created.id)
+    # What an older version saves: the event columns, unchanged.
+    entity.name = "Time to resolve (renamed)"
+    entity.end_field_filters = {}
+    await session.commit()
+    assert (await definitions.get_definition(created.id)).end_anchor == _change(
+        "status", to_values=["resolved"]
+    )
+
+    # What an older version computes: the event columns, without the
+    # document it doesn't know.
+    entity.end_anchor = None
+    await session.commit()
+    old_end = read_definition(entity).computed.end_anchor
+    assert isinstance(old_end, CaseDurationEventAnchor)
+    assert old_end.is_legacy
+    [old] = (await durations.compute_durations([case], definition_ids=[created.id]))[
+        case.id
+    ]
+    assert old.started_at == computed.started_at
+    assert old.ended_at is None and old.duration is None
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_a_change_anchor_stored_with_no_event_type_still_reads(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Development databases can hold change anchors stored before
+    placeholders, with no event type and no placeholder record."""
+    assert svc_role.workspace_id is not None
+    resolved = _change("status", to_values=["resolved"])
+    document = resolved.model_dump(mode="json")
+    entity = CaseDurationDefinitionDB(
+        workspace_id=svc_role.workspace_id,
+        name="Time to resolve",
+        **anchor_columns(StoredAnchor(_event(CaseEventType.CASE_CREATED)), "start"),
+        end_event_type=None,
+        end_timestamp_path="created_at",
+        end_field_filters={},
+        end_selection=CaseDurationAnchorSelection.FIRST,
+        end_anchor={"version": 2, **document},
+    )
+    session.add(entity)
+    await session.commit()
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    durations = CaseDurationService(session=session, role=svc_role)
+
+    assert (await definitions.get_definition(entity.id)).end_anchor == resolved
+    case = await _resolved_case(session, svc_role)
+    [computed] = (
+        await durations.compute_durations([case], definition_ids=[entity.id])
+    )[case.id]
+    assert computed.ended_at is not None

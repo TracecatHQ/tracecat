@@ -31,15 +31,23 @@ jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
 
-const mockCapabilities = { changeAnchors: true }
+const mockCapabilities = { changeAnchors: true, isLoaded: true }
+const mockCapabilityCalls: { enabled?: boolean }[] = []
 
-jest.mock("@/hooks/use-case-duration-lookups", () => ({
-  ...jest.requireActual("@/hooks/use-case-duration-lookups"),
-  useCaseDurationChangeAnchors: () => mockCapabilities.changeAnchors,
+jest.mock("@/hooks/use-case-duration-capabilities", () => ({
+  useCaseDurationCapabilities: (
+    _workspaceId: string | undefined,
+    options: { enabled?: boolean } = {}
+  ) => {
+    mockCapabilityCalls.push(options)
+    return { ...mockCapabilities }
+  },
 }))
 
 afterEach(() => {
   mockCapabilities.changeAnchors = true
+  mockCapabilities.isLoaded = true
+  mockCapabilityCalls.length = 0
 })
 
 beforeAll(() => {
@@ -450,4 +458,58 @@ it("offers only events until field changes are available", async () => {
     event_type: "case_closed",
     selection: "first",
   })
+})
+
+it("waits for the capability, then keeps edits when it changes", async () => {
+  mockCapabilities.isLoaded = false
+  mockCapabilities.changeAnchors = false
+  const user = userEvent.setup()
+  // A new element each time, so a rerender reads the capability again.
+  const dialog = () => (
+    <CaseDurationDialog
+      open
+      onOpenChange={jest.fn()}
+      onSubmit={jest.fn()}
+      title="Create duration"
+      description="Track elapsed time"
+      submitLabel="Create duration"
+    />
+  )
+  const { rerender } = render(dialog())
+  expect(screen.queryByLabelText("Name")).not.toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "Create duration" })).toBeDisabled()
+
+  // The capability resolves: the form fills with its defaults once.
+  mockCapabilities.isLoaded = true
+  mockCapabilities.changeAnchors = true
+  rerender(dialog())
+  await user.type(await screen.findByLabelText("Name"), "Time to close")
+  const to = screen.getByRole("region", { name: "To" })
+  expect(within(to).getByText("Field")).toBeInTheDocument()
+
+  // A later fetch with another value leaves the user's edits alone.
+  mockCapabilities.changeAnchors = false
+  rerender(dialog())
+  expect(screen.getByLabelText("Name")).toHaveValue("Time to close")
+})
+
+it("fills an update from its values without waiting for the capability", () => {
+  mockCapabilities.isLoaded = false
+  renderDialog(initialValues)
+  expect(screen.getByLabelText("Name")).toHaveValue("Time to resolution")
+})
+
+it("checks the capability only while open", () => {
+  render(
+    <CaseDurationDialog
+      open={false}
+      onOpenChange={jest.fn()}
+      onSubmit={jest.fn()}
+      title="Create duration"
+      description="Track elapsed time"
+      submitLabel="Create duration"
+    />
+  )
+  expect(mockCapabilityCalls.length).toBeGreaterThan(0)
+  expect(mockCapabilityCalls.every((call) => call.enabled === false)).toBe(true)
 })

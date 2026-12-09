@@ -36,7 +36,11 @@ from tracecat.cases.durations.schemas import (
     CaseDurationEventAnchor,
     CaseDurationEventFilters,
 )
-from tracecat.cases.durations.storage import StoredAnchor, anchor_columns
+from tracecat.cases.durations.storage import (
+    PLACEHOLDER_TIMESTAMP_PATH,
+    StoredAnchor,
+    anchor_columns,
+)
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import (
     Action,
@@ -7703,8 +7707,20 @@ async def test_case_duration_sync_round_trips_change_anchors(
         )
     )
     assert duration is not None
-    assert duration.start_event_type is None
-    assert duration.start_anchor == {"version": 2, **change_start}
+    # Placeholder event columns, which older versions read as an anchor
+    # that never matches.
+    assert duration.start_event_type == "case_created"
+    assert duration.start_timestamp_path == PLACEHOLDER_TIMESTAMP_PATH
+    assert duration.start_anchor == {
+        "version": 2,
+        **change_start,
+        "placeholder": {
+            "event_type": "case_created",
+            "timestamp_path": PLACEHOLDER_TIMESTAMP_PATH,
+            "field_filters": {},
+            "selection": "first",
+        },
+    }
     assert duration.end_event_type == "case_viewed"
     assert duration.end_anchor is None
 

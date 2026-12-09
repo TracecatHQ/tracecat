@@ -40,11 +40,19 @@ class CaseEventChangeBackfillReport:
     """Events without lines, of the types the backfill writes lines for."""
     events_backfilled: int = 0
     lines_written: int = 0
-    parse_failures: int = 0
-    """Events whose stored data the event schema no longer accepts."""
     parse_failure_types: Mapping[CaseEventType, int] = field(default_factory=dict)
-    """``parse_failures`` by event type. The move leaves anchors on these
-    types as event anchors, as their unparsed events have no change lines."""
+    """Events whose stored data the event schema no longer accepts, by event
+    type. The move leaves anchors on fields these types write lines for as
+    event anchors, as their unparsed events have no change lines."""
     skipped: Mapping[CaseEventChangeBackfillSkipReason, int] = field(
         default_factory=dict
     )
+
+    @property
+    def parse_failures(self) -> int:
+        """Events whose stored data the event schema no longer accepts.
+
+        Derived, so not serialized. Reports from before it was derived also
+        hold it as a field; decoding ignores it there.
+        """
+        return sum(self.parse_failure_types.values())

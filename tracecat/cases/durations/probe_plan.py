@@ -11,11 +11,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from tracecat.cases.durations.schemas import (
-    CaseDurationAnchor,
-    CaseDurationDefinitionRead,
-    has_legacy_anchor,
-)
+from tracecat.cases.durations.schemas import CaseDurationAnchor, has_legacy_anchor
+from tracecat.cases.durations.types import ComputedDefinition
 
 type AnchorKey = str
 """What makes two anchors match the same events, so they can share a probe:
@@ -46,7 +43,7 @@ class EndProbe:
 class PlannedDefinition:
     """A definition and the positions of its start and end probes."""
 
-    definition: CaseDurationDefinitionRead
+    definition: ComputedDefinition
     start_slot: int
     end_slot: int
 
@@ -60,7 +57,7 @@ class ProbePlan:
     rows: list[PlannedDefinition]
 
 
-def requires_event_scan(definition: CaseDurationDefinitionRead) -> bool:
+def requires_event_scan(definition: ComputedDefinition) -> bool:
     """Whether a definition has a legacy anchor, matched by a Python scan."""
     return has_legacy_anchor(definition.start_anchor, definition.end_anchor)
 
@@ -74,7 +71,7 @@ def anchor_key(anchor: CaseDurationAnchor) -> AnchorKey:
     return anchor.model_dump_json()
 
 
-def plan_probes(definitions: Sequence[CaseDurationDefinitionRead]) -> ProbePlan:
+def plan_probes(definitions: Sequence[ComputedDefinition]) -> ProbePlan:
     """Share probes between definitions.
 
     Definitions with the same start anchor share a start probe. An end probe

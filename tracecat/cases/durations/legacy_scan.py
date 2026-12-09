@@ -17,14 +17,13 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.cases.durations.probe_sql import anchor_event_types
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchorSelection,
     CaseDurationComputation,
-    CaseDurationDefinitionRead,
     CaseDurationEventAnchor,
+    anchor_event_types,
 )
-from tracecat.cases.durations.types import EventMatch
+from tracecat.cases.durations.types import ComputedDefinition, EventMatch
 from tracecat.cases.enums import CaseEventType
 from tracecat.concurrency import cooperative_every
 from tracecat.db.models import CaseEvent
@@ -35,7 +34,7 @@ async def compute_scanned_durations(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     case_ids: Sequence[uuid.UUID],
-    definitions: Sequence[CaseDurationDefinitionRead],
+    definitions: Sequence[ComputedDefinition],
 ) -> dict[uuid.UUID, list[CaseDurationComputation]]:
     """Compute each definition for each case from the case's events.
 
@@ -94,7 +93,7 @@ async def _list_case_events_for_cases(
 
 async def _compute_durations_from_events(
     events: Sequence[CaseEvent],
-    definitions: Sequence[CaseDurationDefinitionRead],
+    definitions: Sequence[ComputedDefinition],
 ) -> list[CaseDurationComputation]:
     results: list[CaseDurationComputation] = []
     async for definition in cooperative_every(definitions, every=32):

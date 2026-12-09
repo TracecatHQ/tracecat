@@ -29,13 +29,11 @@ from tracecat.cases.durations.schemas import (
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
-    to_computed_definition,
-    to_definition_read,
 )
 from tracecat.cases.durations.storage import (
     StoredAnchor,
     anchor_columns,
-    read_anchors,
+    read_definition,
 )
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseUpdate
@@ -106,7 +104,7 @@ async def _create_unconverted(
     )
     definition_service.session.add(entity)
     await definition_service.session.flush()
-    return to_definition_read(entity)
+    return read_definition(entity).shown
 
 
 def make_case_create(
@@ -702,7 +700,7 @@ async def test_duration_definition_update_accepts_nested_anchor_models(
         )
     )
     assert entity is not None
-    computed = to_computed_definition(entity)
+    computed = read_definition(entity).computed
     assert computed.start_anchor == CaseDurationChangeAnchor(
         field="status",
         to_values=[CaseStatus.IN_PROGRESS.value],
@@ -1332,7 +1330,7 @@ async def test_duration_storage_allows_empty_legacy_filters(
         end_selection=CaseDurationAnchorSelection.FIRST,
     )
 
-    anchor = read_anchors(entity)[0]
+    anchor = read_definition(entity).anchors.start.shown
 
     assert isinstance(anchor, CaseDurationEventAnchor)
     assert not anchor.has_unsupported_filters
@@ -1362,7 +1360,7 @@ async def test_probe_planner_rejects_definitions_that_need_a_scan(
         end_field_filters={},
         end_selection=CaseDurationAnchorSelection.FIRST,
     )
-    definition = to_definition_read(entity)
+    definition = read_definition(entity).computed
     assert is_legacy_anchor(definition.start_anchor)
 
     with pytest.raises(ValueError, match="need a Python scan"):
@@ -2135,7 +2133,7 @@ async def test_hand_edit_of_converted_duration_shows_until_its_shown_anchor_even
         )
     ).one()
     assert isinstance(
-        to_computed_definition(entity).end_anchor, CaseDurationChangeAnchor
+        read_definition(entity).computed.end_anchor, CaseDurationChangeAnchor
     )
     case = await cases_service.create_case(make_case_create())
     await duration_service.sync_case_durations(case)
@@ -2189,3 +2187,73 @@ async def test_hand_edit_of_converted_duration_shows_until_its_shown_anchor_even
     assert computed.id == record.id
     assert computed.end_event_id == closed.id
     assert computed.ended_at == closed_at
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_hand_edit_of_change_anchor_duration_shows_until_a_change_event(
+    session: AsyncSession, svc_role
+) -> None:
+    """A change anchor built as one can match a change line on an event of
+    any type that writes one. A hand edit stays visible through occurrences
+    that write none, such as a case view or a comment, and until a change."""
+    cases_service = CasesService(session=session, role=svc_role)
+    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    duration_service = CaseDurationService(session=session, role=svc_role)
+    records = CaseDurationRecordsService(session=session, role=svc_role)
+    await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to resolve",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=CaseDurationChangeAnchor(field="status", to_values=["resolved"]),
+        )
+    )
+    case = await cases_service.create_case(make_case_create())
+    await duration_service.sync_case_durations(case)
+    record = (
+        await session.scalars(
+            select(CaseDuration).where(CaseDuration.case_id == case.id)
+        )
+    ).one()
+    base = datetime.now(UTC) + timedelta(minutes=1)
+    edited = await records.update_duration(
+        case,
+        record.id,
+        CaseDurationUpdate(ended_at=base, duration=timedelta(hours=5)),
+    )
+    edit_event = await _latest_duration_changed_event(session, case.id)
+    await _move_event(session, edit_event.id, base)
+
+    for minute, (event_type, data) in enumerate(
+        [
+            (CaseEventType.CASE_VIEWED, {}),
+            (CaseEventType.COMMENT_CREATED, {"comment_id": str(uuid.uuid4())}),
+        ],
+        start=1,
+    ):
+        session.add(
+            CaseEvent(
+                workspace_id=case.workspace_id,
+                case_id=case.id,
+                type=event_type,
+                data=data,
+                created_at=base + timedelta(minutes=minute),
+            )
+        )
+    await session.flush()
+    assert await duration_service.list_durations(case) == [edited]
+
+    # A change of any field after the edit: reads compute again.
+    session.add(
+        CaseEvent(
+            workspace_id=case.workspace_id,
+            case_id=case.id,
+            type=CaseEventType.PRIORITY_CHANGED,
+            data={"old": "low", "new": "high"},
+            created_at=base + timedelta(minutes=3),
+        )
+    )
+    await session.flush()
+    [computed] = await duration_service.list_durations(case)
+    assert computed.id == record.id
+    assert computed.duration is None

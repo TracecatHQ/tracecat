@@ -11,12 +11,14 @@ from __future__ import annotations
 import uuid
 from time import monotonic
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
+from tracecat.cases.constants import CHANGE_ANCHOR_EVENT_TYPES
 from tracecat.cases.durations.service import CaseDurationService
+from tracecat.cases.durations.storage import stores_built_change_anchor
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.engine import get_async_session_tenant_context_manager
 from tracecat.db.locks import (
@@ -125,37 +127,23 @@ async def _event_types_require_sync(
         # must get its possibly-placeholder row, like case-scoped backfills.
         return True
 
-    matching_event_types = list(parsed_event_types)
-    if (
-        any(event_type in STATUS_CHANGED_ALIASES for event_type in parsed_event_types)
-        and CaseEventType.STATUS_CHANGED not in matching_event_types
-    ):
-        matching_event_types.append(CaseEventType.STATUS_CHANGED)
+    matching_event_types = set(parsed_event_types)
+    if matching_event_types & STATUS_CHANGED_ALIASES:
+        matching_event_types.add(CaseEventType.STATUS_CHANGED)
 
+    # A side converted from an event anchor keeps it in its event columns
+    # and computes what that event anchor did, so it syncs on the same
+    # event types as before the move.
     conditions = [
         CaseDurationDefinitionDB.start_event_type.in_(matching_event_types),
         CaseDurationDefinitionDB.end_event_type.in_(matching_event_types),
     ]
-    if set(matching_event_types) - {CaseEventType.DURATION_CHANGED}:
-        # A change anchor built as one matches a change line on an event of
-        # any type, but a hand edit of a stored record is not an anchor
-        # event. Such a side has no event type. A side converted from an
-        # event anchor keeps it in its event columns, matched above, and
-        # computes what that event anchor did, so it syncs on the same event
-        # types as before the move. A side with no change anchor may hold a
-        # JSON null document, so match objects.
+    if matching_event_types & CHANGE_ANCHOR_EVENT_TYPES:
+        # A change anchor built as one has placeholder event columns that
+        # match no event; it syncs on every event that can write a change
+        # line.
         conditions.extend(
-            and_(event_type.is_(None), func.jsonb_typeof(anchor) == "object")
-            for event_type, anchor in (
-                (
-                    CaseDurationDefinitionDB.start_event_type,
-                    CaseDurationDefinitionDB.start_anchor,
-                ),
-                (
-                    CaseDurationDefinitionDB.end_event_type,
-                    CaseDurationDefinitionDB.end_anchor,
-                ),
-            )
+            (stores_built_change_anchor("start"), stores_built_change_anchor("end"))
         )
     stmt = (
         select(CaseDurationDefinitionDB.id)

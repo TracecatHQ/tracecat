@@ -18,6 +18,7 @@ from tracecat.cases.durations.conversion import (
     MOVE_DONE_SETTING_KEY,
     MOVE_LOCK_KEY,
     move_is_done,
+    move_state,
     record_move_done,
     writes_convert_anchors,
 )
@@ -25,15 +26,19 @@ from tracecat.cases.durations.move import start_move_unless_done
 from tracecat.cases.durations.move_activities import move_definitions
 from tracecat.cases.durations.schemas import (
     CaseDurationChangeAnchor,
+    CaseDurationDefinitionCreate,
     CaseDurationDefinitionUpdate,
     CaseDurationEventAnchor,
     CaseDurationEventFilters,
 )
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
-    to_computed_definition,
 )
-from tracecat.cases.durations.storage import StoredAnchor, anchor_columns
+from tracecat.cases.durations.storage import (
+    StoredAnchor,
+    anchor_columns,
+    read_definition,
+)
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.locks import pg_advisory_xact_lock
 from tracecat.db.models import CaseDurationDefinition, PlatformSetting
@@ -108,8 +113,8 @@ async def test_move_converts_value_anchors_and_records_done(
     assert await move_is_done(session)
     await session.refresh(time_to_close)
     await session.refresh(time_to_view)
-    close = to_computed_definition(time_to_close)
-    view = to_computed_definition(time_to_view)
+    close = read_definition(time_to_close).computed
+    view = read_definition(time_to_view).computed
     # Occurrences stay event anchors; value changes are computed as change
     # anchors.
     assert close.start_anchor == created
@@ -139,12 +144,12 @@ async def test_move_converts_value_anchors_and_records_done(
 
 
 @pytest.mark.anyio
-async def test_move_leaves_types_with_unparsed_events_as_event_anchors(
+async def test_move_leaves_fields_with_unparsed_events_as_event_anchors(
     session: AsyncSession, svc_role: Role
 ) -> None:
     """The backfill skipped some priority_changed events it couldn't parse:
-    they have no change lines, so definitions on that type stay event
-    anchors and keep matching them. Other types still move."""
+    they have no change lines, so anchors on priority stay event anchors and
+    keep matching them. Other sides, even of the same definition, move."""
     created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
     to_high = CaseDurationEventAnchor(
         event_type=CaseEventType.PRIORITY_CHANGED,
@@ -159,20 +164,119 @@ async def test_move_leaves_types_with_unparsed_events_as_event_anchors(
     )
 
     report = await move_definitions(
-        session, skip_event_types=[CaseEventType.PRIORITY_CHANGED]
+        session, skip_event_types=frozenset({CaseEventType.PRIORITY_CHANGED})
     )
 
-    assert report.definitions_moved == 1
+    assert report.definitions_moved == 2
     assert await move_is_done(session)
     await session.refresh(from_high)
     await session.refresh(to_close)
-    # Neither side moves, not even the case_closed one.
     assert from_high.start_anchor is None
-    assert from_high.end_anchor is None
-    assert to_computed_definition(from_high).end_anchor.model_dump() == (
-        closed.model_dump()
+    computed = read_definition(from_high).computed
+    assert computed.start_anchor.model_dump() == to_high.model_dump()
+    assert computed.end_anchor == CaseDurationChangeAnchor(
+        field="status", to_values=["closed"]
     )
     assert to_close.end_anchor is not None
+
+
+@pytest.mark.anyio
+async def test_move_skips_a_field_when_any_type_writing_it_is_unparsed(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Status lines come from status changes, closes and reopens. Unparsed
+    case_closed events leave a status_changed anchor an event anchor too:
+    its change anchor would miss the status lines of those events."""
+    created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+    to_resolved = CaseDurationEventAnchor(
+        event_type=CaseEventType.STATUS_CHANGED,
+        filters=CaseDurationEventFilters(new_values=["resolved"]),
+    )
+    to_high = CaseDurationEventAnchor(
+        event_type=CaseEventType.PRIORITY_CHANGED,
+        filters=CaseDurationEventFilters(new_values=["high"]),
+    )
+    definition = await _store_event_definition(
+        session, svc_role, "Time from high to resolved", to_high, to_resolved
+    )
+    untouched = await _store_event_definition(
+        session, svc_role, "Time to resolved", created, to_resolved
+    )
+
+    await move_definitions(
+        session, skip_event_types=frozenset({CaseEventType.CASE_CLOSED})
+    )
+
+    await session.refresh(definition)
+    await session.refresh(untouched)
+    computed = read_definition(definition).computed
+    assert isinstance(computed.start_anchor, CaseDurationChangeAnchor)
+    assert computed.end_anchor.model_dump() == to_resolved.model_dump()
+    assert definition.end_anchor is None
+    assert untouched.end_anchor is None
+
+
+@pytest.mark.anyio
+async def test_writes_after_the_move_skip_the_fields_it_skipped(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """The move records the event types it skipped, so a definition written
+    through the API afterwards doesn't convert them either."""
+    await move_definitions(
+        session, skip_event_types=frozenset({CaseEventType.CASE_REOPENED})
+    )
+    state = await writes_convert_anchors(session)
+    assert state.done
+    assert state.skip_event_types == {CaseEventType.CASE_REOPENED}
+
+    service = CaseDurationDefinitionService(session=session, role=svc_role)
+    created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+    closed = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
+    to_high = CaseDurationEventAnchor(
+        event_type=CaseEventType.PRIORITY_CHANGED,
+        filters=CaseDurationEventFilters(new_values=["high"]),
+    )
+    status = await service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to close", start_anchor=created, end_anchor=closed
+        )
+    )
+    priority = await service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to high", start_anchor=created, end_anchor=to_high
+        )
+    )
+
+    stored = {
+        entity.id: entity
+        for entity in await session.scalars(
+            select(CaseDurationDefinition).where(
+                CaseDurationDefinition.id.in_([status.id, priority.id])
+            )
+        )
+    }
+    status_entity, priority_entity = stored[status.id], stored[priority.id]
+    # Reopens write status lines, so a close stays an event anchor.
+    assert status_entity.end_anchor is None
+    assert isinstance(
+        read_definition(priority_entity).computed.end_anchor,
+        CaseDurationChangeAnchor,
+    )
+
+
+@pytest.mark.anyio
+async def test_a_move_marker_from_before_the_skip_set_skips_nothing(
+    session: AsyncSession,
+) -> None:
+    session.add(
+        PlatformSetting(key=MOVE_DONE_SETTING_KEY, value=b"true", value_type="bool")
+    )
+    await session.commit()
+
+    state = await move_state(session)
+
+    assert state.done
+    assert state.skip_event_types == frozenset()
 
 
 @pytest.mark.anyio
@@ -192,7 +296,9 @@ async def test_start_skips_once_the_move_is_done(
     assert client.start_workflow.await_count == 1
     assert client.start_workflow.await_args.kwargs["id"] == move_module.MOVE_WORKFLOW_ID
 
-    await move_definitions(session)
+    await move_definitions(
+        session, skip_event_types=frozenset({CaseEventType.TAG_ADDED})
+    )
     client.start_workflow.reset_mock()
 
     assert await start_move_unless_done(client, "background") is False
@@ -203,7 +309,7 @@ async def test_start_skips_once_the_move_is_done(
                 PlatformSetting.key == MOVE_DONE_SETTING_KEY
             )
         )
-        == b"true"
+        == b'["tag_added"]'
     )
 
 
@@ -260,7 +366,7 @@ async def test_move_and_resends_do_not_backfill_stored_durations(
     after_commit.assert_not_called()
     await session.refresh(definition)
     assert isinstance(
-        to_computed_definition(definition).end_anchor, CaseDurationChangeAnchor
+        read_definition(definition).computed.end_anchor, CaseDurationChangeAnchor
     )
 
     service = CaseDurationDefinitionService(session=session, role=svc_role)
@@ -351,7 +457,7 @@ async def test_a_serializable_write_sees_a_move_that_committed_while_it_waited()
             await record_move_done(mover)
             await mover.commit()
 
-            assert await asyncio.wait_for(write, 10) is True
+            assert (await asyncio.wait_for(write, 10)).done is True
             await writer.rollback()
     finally:
         async with AsyncSession(engine) as cleanup:
@@ -387,10 +493,14 @@ async def test_a_write_waits_for_a_running_move() -> None:
                     await asyncio.sleep(0.05)
             assert not write.done()
 
-            await record_move_done(mover)
+            await record_move_done(
+                mover, skip_event_types=frozenset({CaseEventType.CASE_CLOSED})
+            )
             await mover.commit()
 
-            assert await asyncio.wait_for(write, 10) is True
+            state = await asyncio.wait_for(write, 10)
+            assert state.done is True
+            assert state.skip_event_types == {CaseEventType.CASE_CLOSED}
             await writer.rollback()
     finally:
         async with AsyncSession(engine) as cleanup:

@@ -3,46 +3,57 @@
 Each side (start and end) of a ``case_duration_definition`` row has event
 columns (``<side>_event_type``, ``_timestamp_path``, ``_field_filters`` and
 ``_selection``) and a change anchor column (``<side>_anchor``, a versioned
-JSON document). A side holds:
+JSON document). Every side has an event type, so app versions from before
+change anchors can read every row. A side holds:
 
 - An event anchor: the event columns, and no document.
 - A change anchor converted from an event anchor (by the one-off move or on
   write): the event anchor stays in the event columns, unchanged, and the
   document holds the change anchor and a copy of the event columns it was
-  converted from (``converted_from``). App versions from before change
-  anchors keep reading the event columns, so rolling back is safe.
-- A change anchor built as one: the document, with no event type.
+  converted from (``converted_from``). Older app versions keep computing
+  the event anchor, which matches the same changes.
+- A change anchor built as one: the document, and placeholder event
+  columns that no event matches (a ``case_created`` anchor on a timestamp
+  path no event has), recorded in the document (``placeholder``). Older app
+  versions read the placeholder as a legacy event anchor that never
+  matches, so the duration shows no value there.
 
-Reading for computation, the document wins over the event columns,
-unless an older app version wrote the event columns after a rollback: they
-then win. That is a ``converted_from`` that no longer matches them, or event
-columns filled in next to a document without one. If that edit left one side
-a legacy event anchor, the other side reads as the event anchor it was
-converted from too, as a legacy anchor can't pair with a change anchor.
+Reading, the document wins when the event columns are the ones it records
+(``converted_from`` or ``placeholder``). Otherwise an older app version
+wrote the event columns after a rollback, and they win. If that edit left
+one side a legacy event anchor, the other side reads as the event anchor it
+was converted from too, as a legacy anchor can't pair with a change anchor.
+Sides stored before placeholders (on development databases only) have a
+document and no event type; they read as the change anchor.
 
-Everywhere else (the API, MCP, the UI and Git export), a converted side is
-shown as the event anchor it was converted from (``StoredAnchor.shown``):
-the converted document is how durations are computed, not part of the
-definition a user wrote. Only a change anchor built as one is shown as a
-change anchor.
+Everywhere but computing durations (the API, MCP, the UI and Git export), a
+converted side is shown as the event anchor it was converted from
+(``StoredAnchor.shown``): the converted document is how durations are
+computed, not part of the definition a user wrote. A change anchor built as
+one is shown as a change anchor.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from sqlalchemy import and_, func
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.orm.attributes import get_attribute, set_attribute
+from sqlalchemy.sql.elements import ColumnElement
 
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchor,
     CaseDurationAnchorSelection,
     CaseDurationChangeAnchor,
+    CaseDurationDefinitionRead,
     CaseDurationEventAnchor,
     has_legacy_anchor,
 )
+from tracecat.cases.durations.types import ComputedDefinition
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
 
@@ -54,6 +65,14 @@ CHANGE_ANCHOR_STORAGE_VERSION = 2
 are stored in their own columns."""
 
 _CONVERTED_FROM_KEY = "converted_from"
+_PLACEHOLDER_KEY = "placeholder"
+
+PLACEHOLDER_EVENT_TYPE = CaseEventType.CASE_CREATED
+"""The event type in the event columns of a change anchor built as one.
+Any type older app versions accept would do."""
+PLACEHOLDER_TIMESTAMP_PATH = "data.__change_anchor__"
+"""The timestamp path in the event columns of a change anchor built as one.
+No event has it, so older app versions never match the placeholder."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +88,9 @@ class StoredAnchor:
 
     @property
     def event(self) -> CaseDurationEventAnchor | None:
-        """The event anchor in this side's event columns, if it has one."""
+        """The event anchor this side stores or was converted from, if any.
+        A change anchor built as one has none: its event columns hold a
+        placeholder."""
         if isinstance(self.anchor, CaseDurationEventAnchor):
             return self.anchor
         return self.converted_from
@@ -81,6 +102,109 @@ class StoredAnchor:
         if self.converted_from is not None:
             return self.converted_from
         return self.anchor
+
+
+def _unconverted(stored: StoredAnchor) -> StoredAnchor:
+    """A converted change anchor as the event anchor it was converted from."""
+    if stored.converted_from is None:
+        return stored
+    return StoredAnchor(stored.converted_from)
+
+
+@dataclass(frozen=True, slots=True)
+class StoredAnchorPair:
+    """A definition's start and end anchors as stored."""
+
+    start: StoredAnchor
+    end: StoredAnchor
+
+    def without_conversions_if_legacy(self) -> StoredAnchorPair:
+        """The pair, with converted sides as the event anchors they were
+        converted from if either side is a legacy event anchor.
+
+        Legacy anchors are matched by a Python scan of case events, which
+        can't evaluate a change anchor, so a pair with one stays a pair of
+        event anchors.
+        """
+        if not has_legacy_anchor(self.start.anchor, self.end.anchor):
+            return self
+        return StoredAnchorPair(_unconverted(self.start), _unconverted(self.end))
+
+    def shown_columns(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Both sides' column values for the anchors as definitions show them.
+
+        A converted side computes the same durations as the event anchor it
+        was converted from, so two stored pairs with the same shown columns
+        compute the same durations, converted or not. Writes compare them to
+        tell whether they changed what a definition measures.
+        """
+        return (
+            anchor_columns(StoredAnchor(self.start.shown), "start"),
+            anchor_columns(StoredAnchor(self.end.shown), "end"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class StoredDefinition:
+    """A stored duration definition, read once, for the API and for
+    computing durations."""
+
+    id: uuid.UUID
+    name: str
+    description: str | None
+    anchors: StoredAnchorPair
+
+    @property
+    def shown(self) -> CaseDurationDefinitionRead:
+        """The definition as the API shows it: a converted side as the event
+        anchor it was converted from."""
+        return CaseDurationDefinitionRead(
+            id=self.id,
+            name=self.name,
+            description=self.description,
+            start_anchor=self.anchors.start.shown,
+            end_anchor=self.anchors.end.shown,
+        )
+
+    @property
+    def computed(self) -> ComputedDefinition:
+        """The definition as durations are computed from it: a converted
+        side as its change anchor."""
+        return ComputedDefinition(
+            id=self.id,
+            name=self.name,
+            description=self.description,
+            start_anchor=self.anchors.start.anchor,
+            end_anchor=self.anchors.end.anchor,
+        )
+
+
+def read_definition(entity: CaseDurationDefinitionDB) -> StoredDefinition:
+    """Read a stored definition.
+
+    Raises:
+        ValueError: If a side can't be read, such as a change anchor document
+            of another version.
+    """
+    return StoredDefinition(
+        id=entity.id,
+        name=entity.name,
+        description=entity.description,
+        anchors=read_stored_anchors(entity),
+    )
+
+
+def read_stored_anchors(entity: CaseDurationDefinitionDB) -> StoredAnchorPair:
+    """A stored definition's start and end anchors, with what each change
+    anchor was converted from.
+
+    Raises:
+        ValueError: If a side can't be read.
+    """
+    # An older app version can leave one side legacy after a rollback.
+    return StoredAnchorPair(
+        _read_side(entity, "start"), _read_side(entity, "end")
+    ).without_conversions_if_legacy()
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,7 +246,7 @@ class _EventColumns:
     selection: CaseDurationAnchorSelection
 
     def document(self) -> dict[str, Any]:
-        """The columns as JSON, as ``converted_from`` records them."""
+        """The columns as JSON, as a change anchor document records them."""
         return {
             "event_type": self.event_type.value if self.event_type else None,
             "timestamp_path": self.timestamp_path,
@@ -131,11 +255,25 @@ class _EventColumns:
         }
 
 
+def _placeholder_columns(anchor: CaseDurationChangeAnchor) -> _EventColumns:
+    """The event columns stored next to a change anchor built as one."""
+    return _EventColumns(
+        event_type=PLACEHOLDER_EVENT_TYPE,
+        timestamp_path=PLACEHOLDER_TIMESTAMP_PATH,
+        field_filters={},
+        selection=anchor.selection,
+    )
+
+
 def change_anchor_to_storage(
     anchor: CaseDurationChangeAnchor,
     converted_from: CaseDurationEventAnchor | None = None,
 ) -> dict[str, Any]:
     """The JSON document a change anchor is stored as.
+
+    The document records the event columns stored next to it: the event
+    anchor it was converted from (``converted_from``), or else the
+    placeholder (``placeholder``).
 
     A plain dict because it is written to a JSONB column; the anchor model
     validates it on the way back in.
@@ -146,6 +284,8 @@ def change_anchor_to_storage(
     }
     if converted_from is not None:
         document[_CONVERTED_FROM_KEY] = _event_columns(converted_from).document()
+    else:
+        document[_PLACEHOLDER_KEY] = _placeholder_columns(anchor).document()
     return document
 
 
@@ -161,50 +301,9 @@ def change_anchor_from_storage(document: dict[str, Any]) -> CaseDurationChangeAn
     fields = {
         key: value
         for key, value in document.items()
-        if key not in ("version", _CONVERTED_FROM_KEY)
+        if key not in ("version", _CONVERTED_FROM_KEY, _PLACEHOLDER_KEY)
     }
     return CaseDurationChangeAnchor.model_validate(fields)
-
-
-def read_anchors(
-    entity: CaseDurationDefinitionDB,
-) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
-    """A stored definition's start and end anchors, as definitions show them
-    (see ``StoredAnchor.shown``)."""
-    start, end = read_stored_anchors(entity)
-    return start.shown, end.shown
-
-
-def read_computed_anchors(
-    entity: CaseDurationDefinitionDB,
-) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
-    """A stored definition's start and end anchors, as durations are
-    computed from them: converted sides as their change anchors."""
-    start, end = read_stored_anchors(entity)
-    return start.anchor, end.anchor
-
-
-def read_stored_anchors(
-    entity: CaseDurationDefinitionDB,
-) -> tuple[StoredAnchor, StoredAnchor]:
-    """A stored definition's start and end anchors, with what each change
-    anchor was converted from."""
-    start = _read_side(entity, "start")
-    end = _read_side(entity, "end")
-    if has_legacy_anchor(start.anchor, end.anchor):
-        # An older app version left one side legacy after a rollback. Legacy
-        # anchors are matched by a Python scan of case events, which can't
-        # evaluate a change anchor, so a converted side reads as its event
-        # anchor.
-        start, end = as_event_anchor(start), as_event_anchor(end)
-    return start, end
-
-
-def as_event_anchor(stored: StoredAnchor) -> StoredAnchor:
-    """A converted change anchor as the event anchor it was converted from."""
-    if stored.converted_from is None:
-        return stored
-    return StoredAnchor(stored.converted_from)
 
 
 def _read_side(entity: CaseDurationDefinitionDB, side: AnchorSide) -> StoredAnchor:
@@ -220,13 +319,28 @@ def _read_side(entity: CaseDurationDefinitionDB, side: AnchorSide) -> StoredAnch
         return StoredAnchor(event)
     change = change_anchor_from_storage(document)
     if event is None:
+        # Stored before placeholders, on development databases only.
         return StoredAnchor(change)
-    # Event columns next to a document, other than the ones it was converted
-    # from, were written by an app version without change anchors after a
-    # rollback: its edit wins.
-    if document.get(_CONVERTED_FROM_KEY) != columns.document():
-        return StoredAnchor(event)
-    return StoredAnchor(change, converted_from=event)
+    stored_columns = columns.document()
+    if document.get(_CONVERTED_FROM_KEY) == stored_columns:
+        return StoredAnchor(change, converted_from=event)
+    if document.get(_PLACEHOLDER_KEY) == stored_columns:
+        return StoredAnchor(change)
+    # Event columns other than the ones the document records were written
+    # by an app version without change anchors after a rollback: its edit
+    # wins.
+    return StoredAnchor(event)
+
+
+def stores_built_change_anchor(side: AnchorSide) -> ColumnElement[bool]:
+    """SQL that is true where a side stores a change anchor built as one: a
+    document with no conversion source. A side with no change anchor may
+    hold a JSON null document, so it matches objects only."""
+    document = _COLUMNS[side].document
+    return and_(
+        func.jsonb_typeof(document) == "object",
+        ~document.has_key(_CONVERTED_FROM_KEY),
+    )
 
 
 def is_stored_as(anchor: CaseDurationAnchor, stored: StoredAnchor) -> bool:
@@ -249,7 +363,8 @@ def anchor_columns(stored: StoredAnchor, side: AnchorSide) -> dict[str, Any]:
 
     An event anchor is stored in the event columns with no document. A
     change anchor is stored as a document; the event anchor it was converted
-    from, if any, stays in the event columns, and otherwise they are empty.
+    from, if any, stays in the event columns, and otherwise they hold the
+    placeholder.
     """
     anchor = stored.anchor
     converted_from = stored.converted_from
@@ -260,12 +375,7 @@ def anchor_columns(stored: StoredAnchor, side: AnchorSide) -> dict[str, Any]:
         events = _event_columns(converted_from)
         document = change_anchor_to_storage(anchor, converted_from)
     else:
-        events = _EventColumns(
-            event_type=None,
-            timestamp_path="created_at",
-            field_filters={},
-            selection=anchor.selection,
-        )
+        events = _placeholder_columns(anchor)
         document = change_anchor_to_storage(anchor)
     columns = _COLUMNS[side]
     # Keyword arguments for the definition model (or ``set_attribute``),
@@ -277,22 +387,6 @@ def anchor_columns(stored: StoredAnchor, side: AnchorSide) -> dict[str, Any]:
         columns.selection.key: events.selection,
         columns.document.key: document,
     }
-
-
-def shown_columns(
-    start: StoredAnchor, end: StoredAnchor
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Both sides' column values for the anchors as definitions show them.
-
-    A converted side computes the same durations as the event anchor it was
-    converted from, so two stored pairs with the same shown columns compute
-    the same durations, converted or not. Writes compare them to tell
-    whether they changed what a definition measures.
-    """
-    return (
-        anchor_columns(StoredAnchor(start.shown), "start"),
-        anchor_columns(StoredAnchor(end.shown), "end"),
-    )
 
 
 def write_anchor(
