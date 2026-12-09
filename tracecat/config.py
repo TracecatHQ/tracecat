@@ -767,24 +767,6 @@ TEMPORAL__TASK_TIMEOUT = os.environ.get("TEMPORAL__TASK_TIMEOUT") or "900"
 TEMPORAL__METRICS_PORT = os.environ.get("TEMPORAL__METRICS_PORT")
 """Port for the Temporal metrics server."""
 
-_DEFAULT_TEMPORAL_BACKLOG_POLL_QUEUES = ",".join(
-    (
-        f"{TEMPORAL__CLUSTER_QUEUE or 'tracecat-task-queue'}:workflow",
-        f"{TEMPORAL__CLUSTER_QUEUE or 'tracecat-task-queue'}:activity",
-        f"{os.environ.get('TRACECAT__AGENT_QUEUE') or 'shared-agent-queue'}:workflow",
-        f"{os.environ.get('TRACECAT__AGENT_QUEUE') or 'shared-agent-queue'}:activity",
-        f"{TRACECAT__EXECUTOR_QUEUE or 'shared-action-queue'}:workflow",
-        f"{TRACECAT__EXECUTOR_QUEUE or 'shared-action-queue'}:activity",
-        f"{os.environ.get('TRACECAT__AGENT_EXECUTOR_QUEUE') or 'shared-agent-executor-queue'}:activity",
-        f"{TRACECAT__BACKGROUND_QUEUE}:workflow",
-        f"{TRACECAT__BACKGROUND_QUEUE}:activity",
-    )
-)
-TEMPORAL__BACKLOG_POLL_QUEUES = (
-    os.environ.get("TEMPORAL__BACKLOG_POLL_QUEUES") or ""
-).strip() or _DEFAULT_TEMPORAL_BACKLOG_POLL_QUEUES
-"""Comma-separated ``<task_queue>:<workflow|activity>`` targets polled for backlog metrics."""
-
 TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS = int(
     (os.environ.get("TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS") or "").strip() or 30
 )
@@ -1412,6 +1394,24 @@ TRACECAT__AGENT_EXECUTOR_QUEUE = os.environ.get(
 
 This queue is reserved for `run_agent_activity` so agent runtime capacity can be
 provisioned independently from agent workflow/control-plane work."""
+
+_DEFAULT_TEMPORAL_BACKLOG_POLL_QUEUES = ",".join(
+    (
+        f"{TEMPORAL__CLUSTER_QUEUE}:workflow",
+        f"{TEMPORAL__CLUSTER_QUEUE}:activity",
+        f"{TRACECAT__AGENT_QUEUE}:workflow",
+        f"{TRACECAT__AGENT_QUEUE}:activity",
+        f"{TRACECAT__EXECUTOR_QUEUE}:workflow",
+        f"{TRACECAT__EXECUTOR_QUEUE}:activity",
+        f"{TRACECAT__AGENT_EXECUTOR_QUEUE}:activity",
+        f"{TRACECAT__BACKGROUND_QUEUE}:workflow",
+        f"{TRACECAT__BACKGROUND_QUEUE}:activity",
+    )
+)
+TEMPORAL__BACKLOG_POLL_QUEUES = (
+    os.environ.get("TEMPORAL__BACKLOG_POLL_QUEUES") or ""
+).strip() or _DEFAULT_TEMPORAL_BACKLOG_POLL_QUEUES
+"""Comma-separated ``<task_queue>:<workflow|activity>`` targets polled for backlog metrics."""
 
 TRACECAT__AGENT_SESSION_BACKEND = (
     os.environ.get("TRACECAT__AGENT_SESSION_BACKEND") or "oss"

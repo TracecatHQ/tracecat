@@ -158,10 +158,13 @@ def _extract_sample(response: DescribeTaskQueueResponse) -> QueueSample:
     backlog_age = stats.approximate_backlog_age
     age_seconds = float(backlog_age.seconds) + float(backlog_age.nanos) / 1_000_000_000
     if not math.isfinite(age_seconds) or age_seconds < 0.0:
-        age_seconds = 0.0
+        raise ValueError(f"Invalid approximate_backlog_age: {age_seconds!r}")
+    backlog_count = int(stats.approximate_backlog_count)
+    if backlog_count < 0:
+        raise ValueError(f"Invalid approximate_backlog_count: {backlog_count!r}")
     return QueueSample(
         backlog_age_seconds=age_seconds,
-        backlog_count=max(0, int(stats.approximate_backlog_count)),
+        backlog_count=backlog_count,
         poller_count=len(response.pollers),
     )
 
@@ -259,7 +262,7 @@ class TemporalQueuePoller:
             ),
             (
                 "tracecat_temporal_queue_poll_errors_total",
-                "Total number of DescribeTaskQueue RPC errors encountered while polling.",
+                "Total number of DescribeTaskQueue polling errors (RPC failures and invalid responses).",
                 "counter",
                 [(t, self._errors[t]) for t in self.targets],
             ),

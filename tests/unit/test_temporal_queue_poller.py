@@ -498,6 +498,65 @@ async def test_missing_stats_in_response_counts_as_poll_error() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "bad_response",
+    [
+        _make_response(backlog_count=2, age_seconds=-5),
+        _make_response(backlog_count=2, age_seconds=0, age_nanos=-1),
+        _make_response(backlog_count=-1, age_seconds=10),
+    ],
+)
+async def test_malformed_stats_evict_gauge_and_count_as_poll_error(
+    bad_response: DescribeTaskQueueResponse,
+) -> None:
+    target = QueueTarget("malformed-queue", QueueType.WORKFLOW)
+    poller = TemporalQueuePoller(namespace="default", targets=[target])
+
+    responses = [
+        _make_response(backlog_count=3, age_seconds=90, poller_count=1),
+        bad_response,
+    ]
+
+    async def handler(_req: DescribeTaskQueueRequest) -> DescribeTaskQueueResponse:
+        return responses.pop(0)
+
+    service = FakeWorkflowService(handler)
+    await poller.poll_once(service)
+    await poller.poll_once(service)
+
+    parsed = _parse_prometheus_exposition(poller.render_metrics())
+    assert (
+        parsed.samples[
+            _sample_key(
+                "tracecat_temporal_queue_poll_errors_total",
+                namespace="default",
+                task_queue="malformed-queue",
+                queue_type="workflow",
+            )
+        ]
+        == 1.0
+    )
+    assert (
+        _sample_key(
+            "tracecat_temporal_queue_backlog_age_seconds",
+            namespace="default",
+            task_queue="malformed-queue",
+            queue_type="workflow",
+        )
+        not in parsed.samples
+    )
+    assert (
+        _sample_key(
+            "tracecat_temporal_queue_backlog_count",
+            namespace="default",
+            task_queue="malformed-queue",
+            queue_type="workflow",
+        )
+        not in parsed.samples
+    )
+
+
+@pytest.mark.anyio
 async def test_run_loop_polls_periodically_until_shutdown() -> None:
     target = QueueTarget("tracecat-task-queue", QueueType.WORKFLOW)
     poller = TemporalQueuePoller(namespace="default", targets=[target])
