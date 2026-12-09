@@ -137,6 +137,7 @@ lint = [
     "types-boto3[bedrock,sts,s3,secretsmanager]==1.42.25",
 ]
 dev = [
+    "pglast==8.9",
     "pre-commit==4.1.0",
     "psycopg==3.1.19",
     "pytest-benchmark==5.2.3",
