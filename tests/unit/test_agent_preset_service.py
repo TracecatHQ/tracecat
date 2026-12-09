@@ -110,8 +110,9 @@ from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate
 from tracecat.tables.service import TablesService
 from tracecat.workspace_sync.adapters.agent_preset import AgentPresetAdapter
-from tracecat.workspace_sync.enums import SyncResourceType
+from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.schemas import AgentPresetResourceSpec, WorkspaceSpec
+from tracecat.workspace_sync.service import WorkspaceSyncService
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -5712,11 +5713,19 @@ async def test_preset_model_inheritance_refused_when_flag_off(
 
 @pytest.mark.anyio
 async def test_sync_import_refuses_inheriting_presets_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Sync import of inherit_default_model: true is gated like the API."""
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
     monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    workspace_service = WorkspaceSyncService(
+        session,
+        role=svc_admin_role,
+        provider=VcsProvider.GITHUB,
+    )
     spec = WorkspaceSpec(
         agent_presets={
             "p1": AgentPresetResourceSpec(
@@ -5728,10 +5737,117 @@ async def test_sync_import_refuses_inheriting_presets_when_flag_off(
         }
     )
 
-    # The gate runs before any database work, so no mapping service is needed.
     with pytest.raises(TracecatValidationError) as exc:
-        await AgentPresetAdapter().import_specs(cast(Any, None), spec)
+        await AgentPresetAdapter().import_specs(workspace_service, spec)
     assert exc.value.detail == {"code": "inherit_default_model_disabled"}
+    assert (
+        await session.scalar(
+            select(AgentPreset).where(
+                AgentPreset.workspace_id == svc_workspace.id,
+                AgentPreset.slug == "inheriting",
+            )
+        )
+        is None
+    )
+
+
+@pytest.mark.anyio
+async def test_sync_import_accepts_existing_inheriting_preset_export_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    builtin_content_pack_on: None,
+) -> None:
+    preset_service = AgentPresetService(session=session, role=svc_admin_role)
+    await preset_service.create_preset(
+        AgentPresetCreate(
+            name="Inherited triage",
+            slug="inherited-triage",
+            inherit_default_model=True,
+        )
+    )
+    workspace_service = WorkspaceSyncService(
+        session,
+        role=svc_admin_role,
+        provider=VcsProvider.GITHUB,
+    )
+    adapter = AgentPresetAdapter()
+    projection = await adapter.project(workspace_service)
+    spec = WorkspaceSpec(
+        agent_presets=cast(dict[str, AgentPresetResourceSpec], projection.specs)
+    )
+
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+
+    imported = await adapter.import_specs(workspace_service, spec)
+
+    assert len(imported) == 1
+    preset = await session.scalar(
+        select(AgentPreset).where(
+            AgentPreset.workspace_id == svc_workspace.id,
+            AgentPreset.slug == "inherited-triage",
+        )
+    )
+    assert preset is not None
+    assert is_inherited_model(preset.model_name, preset.model_provider)
+
+
+@pytest.mark.anyio
+async def test_sync_import_cannot_change_pinned_preset_to_inheriting_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    builtin_content_pack_on: None,
+) -> None:
+    preset_service = AgentPresetService(session=session, role=svc_admin_role)
+    await preset_service.create_preset(
+        AgentPresetCreate(
+            name="Pinned triage",
+            slug="pinned-triage",
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+        )
+    )
+    workspace_service = WorkspaceSyncService(
+        session,
+        role=svc_admin_role,
+        provider=VcsProvider.GITHUB,
+    )
+    adapter = AgentPresetAdapter()
+    projection = await adapter.project(workspace_service)
+    source_id, exported_spec = next(
+        (source_id, cast(AgentPresetResourceSpec, spec))
+        for source_id, spec in projection.specs.items()
+        if cast(AgentPresetResourceSpec, spec).slug == "pinned-triage"
+    )
+    inheriting_spec = exported_spec.model_copy(
+        update={
+            "inherit_default_model": True,
+            "catalog_id": None,
+            "model_name": None,
+            "model_provider": None,
+            "base_url": None,
+        }
+    )
+    incoming = WorkspaceSpec(agent_presets={source_id: inheriting_spec})
+
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+
+    with pytest.raises(TracecatValidationError) as exc:
+        await adapter.import_specs(workspace_service, incoming)
+    assert exc.value.detail == {"code": "inherit_default_model_disabled"}
+    preset = await session.scalar(
+        select(AgentPreset).where(
+            AgentPreset.workspace_id == svc_workspace.id,
+            AgentPreset.slug == "pinned-triage",
+        )
+    )
+    assert preset is not None
+    assert not is_inherited_model(preset.model_name, preset.model_provider)
 
 
 @pytest.mark.anyio

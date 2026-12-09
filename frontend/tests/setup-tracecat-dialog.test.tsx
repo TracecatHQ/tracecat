@@ -130,6 +130,7 @@ jest.mock("@/components/ui/select", () => ({
 }))
 
 jest.mock("@/hooks/use-content-pack", () => ({
+  ...jest.requireActual("@/hooks/use-content-pack"),
   CONNECT_PARAM: "connect",
   SETUP_PARAM: "setup",
   isSetupStep: (v: string | null) =>
@@ -191,7 +192,17 @@ const OPENAI_PROVIDER_CONFIG = {
 const MOCK_PROVIDER_CONFIGS = [OPENAI_PROVIDER_CONFIG]
 const MOCK_PROVIDERS_STATUS = { openai: false }
 const MOCK_EMPTY_MODELS: never[] = []
-let mockOrgScopes: string[] = ["agent:update", "agent:read"]
+let mockOrgScopes: string[] = [
+  "agent:update",
+  "agent:read",
+  "secret:create",
+  "secret:update",
+  "variable:create",
+  "variable:update",
+  "secret:read",
+  "secret:delete",
+  "integration:update",
+]
 
 jest.mock("@/lib/hooks", () => ({
   useAppInfo: () => ({ appInfo: mockAppInfo, appInfoIsLoading: false }),
@@ -279,7 +290,17 @@ describe("SetupTracecatDialog", () => {
     mockInvalidateQueries.mockReset().mockResolvedValue(undefined)
     mockSetQueryData.mockReset()
     mockAppInfo = { ee_multi_tenant: false }
-    mockOrgScopes = ["agent:update", "agent:read"]
+    mockOrgScopes = [
+      "agent:update",
+      "agent:read",
+      "secret:create",
+      "secret:update",
+      "variable:create",
+      "variable:update",
+      "secret:read",
+      "secret:delete",
+      "integration:update",
+    ]
     mockPathname = "/workspaces/ws-1/agents"
     mockSearchParams = new URLSearchParams("setup=model")
     mockBundle = baseBundle(false)
@@ -612,8 +633,202 @@ describe("SetupTracecatDialog", () => {
     expect(screen.queryByText(/1 agent ready/)).not.toBeInTheDocument()
   })
 
+  it.each([
+    { scopes: ["secret:delete"], required: true },
+    { scopes: ["secret:read", "secret:delete"], required: false },
+  ])(
+    "requires both secret read and delete scopes to disconnect a secret connection",
+    ({ scopes, required }) => {
+      mockSearchParams = new URLSearchParams("setup=tools&connect=okta")
+      mockOrgScopes = scopes
+      const connection: ContentPackRead["connections"][number] = {
+        ...baseBundle(true).connections[0],
+        status: "connected",
+        auth: [
+          {
+            id: "api_client",
+            name: "API client",
+            kind: "secret",
+            secret: "okta",
+            keys: ["CLIENT_ID"],
+            missing_keys: [],
+            satisfied: true,
+          },
+        ],
+      }
+      mockBundle = { ...baseBundle(true), connections: [connection] }
+
+      render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+      const disconnect = screen.queryByRole("button", { name: "Disconnect" })
+      if (required) {
+        expect(disconnect).not.toBeInTheDocument()
+      } else {
+        expect(disconnect).toBeInTheDocument()
+      }
+    }
+  )
+
+  it.each([
+    { scopes: ["secret:read", "secret:delete"], required: true },
+    {
+      scopes: ["secret:read", "secret:delete", "integration:update"],
+      required: false,
+    },
+  ])(
+    "requires integration update in addition to secret scopes for mixed auth",
+    ({ scopes, required }) => {
+      mockSearchParams = new URLSearchParams("setup=tools&connect=okta")
+      mockOrgScopes = scopes
+      const connection: ContentPackRead["connections"][number] = {
+        ...baseBundle(true).connections[0],
+        status: "connected",
+        auth: [
+          {
+            id: "api_client",
+            name: "API client",
+            kind: "secret",
+            secret: "okta",
+            keys: ["CLIENT_ID"],
+            missing_keys: [],
+            satisfied: true,
+          },
+          {
+            id: "oauth",
+            name: "OAuth",
+            kind: "oauth",
+            provider_id: "okta",
+            keys: [],
+            missing_keys: [],
+            satisfied: true,
+          },
+        ],
+      }
+      mockBundle = { ...baseBundle(true), connections: [connection] }
+
+      render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+      const disconnect = screen.queryByRole("button", { name: "Disconnect" })
+      if (required) {
+        expect(disconnect).not.toBeInTheDocument()
+      } else {
+        expect(disconnect).toBeInTheDocument()
+      }
+    }
+  )
+
+  it("requires integration:update to disconnect a satisfied OAuth auth", () => {
+    mockSearchParams = new URLSearchParams("setup=tools&connect=okta")
+    mockOrgScopes = []
+    const connection: ContentPackRead["connections"][number] = {
+      ...baseBundle(true).connections[0],
+      status: "connected",
+      auth: [
+        {
+          id: "oauth",
+          name: "OAuth",
+          kind: "oauth",
+          provider_id: "okta",
+          keys: [],
+          missing_keys: [],
+          satisfied: true,
+        },
+      ],
+    }
+    mockBundle = { ...baseBundle(true), connections: [connection] }
+
+    const { rerender } = render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(
+      screen.queryByRole("button", { name: "Disconnect" })
+    ).not.toBeInTheDocument()
+
+    mockOrgScopes = ["integration:update"]
+    rerender(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(
+      screen.getByRole("button", { name: "Disconnect" })
+    ).toBeInTheDocument()
+  })
+
+  it("allows disconnecting a partially configured secret with both secret scopes", () => {
+    mockSearchParams = new URLSearchParams("setup=tools&connect=okta")
+    mockOrgScopes = ["secret:read", "secret:delete"]
+    const connection: ContentPackRead["connections"][number] = {
+      ...baseBundle(true).connections[0],
+      status: "incomplete",
+      auth: [
+        {
+          id: "api_client",
+          name: "API client",
+          kind: "secret",
+          secret: "okta",
+          keys: ["CLIENT_ID", "CLIENT_SECRET"],
+          missing_keys: ["CLIENT_SECRET"],
+          satisfied: false,
+        },
+      ],
+    }
+    mockBundle = { ...baseBundle(true), connections: [connection] }
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(
+      screen.getByRole("button", { name: "Disconnect" })
+    ).toBeInTheDocument()
+  })
+
+  it("shows status only in the tools list without all four connection scopes", () => {
+    mockSearchParams = new URLSearchParams("setup=tools")
+    mockOrgScopes = ["secret:create", "secret:update", "variable:create"]
+    mockBundle = baseBundle(true)
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(screen.getByText("Not configured")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Connect" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Configure" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("hides test and save actions without all four connection scopes", () => {
+    mockSearchParams = new URLSearchParams("setup=tools&connect=okta")
+    mockOrgScopes = ["secret:create", "secret:update", "variable:create"]
+    mockBundle = {
+      ...baseBundle(true),
+      connections: [
+        {
+          ...baseBundle(true).connections[0],
+          auth: [
+            {
+              id: "api_token",
+              name: "API token",
+              kind: "secret",
+              secret: "okta",
+              keys: ["OKTA_API_TOKEN"],
+              missing_keys: ["OKTA_API_TOKEN"],
+              satisfied: false,
+            },
+          ],
+        },
+      ],
+    }
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(
+      screen.queryByRole("button", { name: "Test connection" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Create credential" })
+    ).not.toBeInTheDocument()
+  })
+
   it("lists affected online built-in workflows before disconnecting a connected vendor", async () => {
-    mockOrgScopes = ["agent:update", "secret:delete"]
+    mockOrgScopes = ["agent:update", "secret:read", "secret:delete"]
     mockSearchParams = new URLSearchParams("setup=tools&connect=crowdstrike")
     mockBundle = {
       ...baseBundle(true),

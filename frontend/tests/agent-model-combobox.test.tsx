@@ -403,3 +403,23 @@ it("shows Workspace default (not set) when no workspace default exists and can b
     "Workspace default (not set)"
   )
 })
+
+it("shows Workspace default (unavailable) when the org default is disabled here", () => {
+  render(
+    <AgentModelCombobox
+      options={options}
+      value={{}}
+      onChange={jest.fn()}
+      allowWorkspaceDefault
+      inheritDefaultModel
+      defaultModelOption={null}
+      hasOrgDefault
+      onSelectWorkspaceDefault={jest.fn()}
+      inline
+    />
+  )
+
+  expect(screen.getByRole("combobox")).toHaveTextContent(
+    "Workspace default (unavailable)"
+  )
+})

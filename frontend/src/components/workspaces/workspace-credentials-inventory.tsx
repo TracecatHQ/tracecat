@@ -100,12 +100,21 @@ export function WorkspaceCredentialsInventory() {
     useWorkspaceSecrets(workspaceId)
   const { hasEntitlement } = useEntitlements()
   const externalSecretStoresEnabled = hasEntitlement("external_secret_stores")
+  const builtinEnabled = useBuiltinContentPackEnabled()
   const canUpdateSecrets = useScopeCheck("secret:update") === true
   const canDeleteSecrets = useScopeCheck("secret:delete") === true
+  const canCreateSecrets = useScopeCheck("secret:create") === true
+  const canUpdateVariables = useScopeCheck("variable:update") === true
+  const canCreateVariables = useScopeCheck("variable:create") === true
+  const canFinishBuiltinSetup =
+    builtinEnabled &&
+    canCreateSecrets &&
+    canUpdateSecrets &&
+    canCreateVariables &&
+    canUpdateVariables
   // Managed secrets keep values editable but cannot be deleted.
   const { isManaged } = useManagedResources(workspaceId)
   // Built-in connections: show what Getting started still needs.
-  const builtinEnabled = useBuiltinContentPackEnabled()
   const { contentPack } = useContentPack(workspaceId, {
     enabled: builtinEnabled,
   })
@@ -369,7 +378,7 @@ export function WorkspaceCredentialsInventory() {
                           )}
 
                           <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 pl-3">
-                            {builtinGap ? (
+                            {builtinGap && canFinishBuiltinSetup ? (
                               <Button
                                 variant="outline"
                                 size="sm"

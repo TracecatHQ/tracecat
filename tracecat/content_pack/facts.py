@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
 import orjson
@@ -97,7 +98,12 @@ class ContentPackFactsService(BaseWorkspaceService):
             ).tuples()
         }
         integrations = {
-            integration.provider_id: f"{integration.id}:{integration.status}"
+            integration.provider_id: (
+                str(integration.id),
+                integration.status,
+                integration.expires_at,
+                hashlib.sha256(integration.encrypted_access_token).digest(),
+            )
             for integration in (
                 await self.session.execute(
                     select(OAuthIntegration).where(
@@ -184,7 +190,9 @@ class ContentPackFactsService(BaseWorkspaceService):
         ).tuples()
         return {
             name: frozenset(
-                key for key, value in (values or {}).items() if value not in (None, "")
+                key
+                for key, value in (values or {}).items()
+                if value is not None and (not isinstance(value, str) or value.strip())
             )
             for name, values in rows
         }
@@ -193,7 +201,7 @@ class ContentPackFactsService(BaseWorkspaceService):
 def _fingerprint(
     connection: Connection,
     secrets: Mapping[str, tuple[str, bytes]],
-    integrations: Mapping[str, str],
+    integrations: Mapping[str, tuple[str, IntegrationStatus, datetime | None, bytes]],
     variables: Mapping[str, tuple[str, Mapping[str, Any] | None]],
 ) -> str:
     digest = hashlib.sha256()
@@ -204,8 +212,19 @@ def _fingerprint(
                 digest.update(f"secret:{auth.secret}:{secret_id}:".encode())
                 digest.update(encrypted)
             case OAuthAuth():
-                state = integrations.get(auth.provider_id, "absent")
-                digest.update(f"oauth:{auth.provider_id}:{state}".encode())
+                state = integrations.get(auth.provider_id)
+                if state is None:
+                    digest.update(f"oauth:{auth.provider_id}:absent".encode())
+                else:
+                    integration_id, status, expires_at, access_token_digest = state
+                    expiry = expires_at.isoformat() if expires_at is not None else None
+                    digest.update(
+                        (
+                            f"oauth:{auth.provider_id}:{integration_id}:{status}:"
+                            f"{expiry}:"
+                        ).encode()
+                    )
+                    digest.update(access_token_digest)
         digest.update(b"\0")
     if connection.settings is not None:
         variable_id, values = variables.get(

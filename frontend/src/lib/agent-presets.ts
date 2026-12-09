@@ -79,6 +79,23 @@ export function canOfferWorkspaceDefaultModel({
   return builtinContentPackEnabled || savedInheritsDefaultModel
 }
 
+/**
+ * Whether an inherited workspace default is ready for preset chat creation.
+ */
+export function isInheritedDefaultModelReady({
+  enabledModelsLoaded,
+  enabledModelsError,
+  defaultModelOption,
+}: {
+  enabledModelsLoaded: boolean
+  enabledModelsError?: unknown
+  defaultModelOption: object | null
+}): boolean {
+  return (
+    enabledModelsLoaded && !enabledModelsError && defaultModelOption !== null
+  )
+}
+
 export function buildSkillCommandItemValue({
   id,
   name,

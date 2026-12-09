@@ -7,6 +7,7 @@ import {
   canOfferWorkspaceDefaultModel,
   canSubmitAgentPresetForm,
   getAgentPresetErrorMessage,
+  isInheritedDefaultModelReady,
 } from "@/lib/agent-presets"
 
 describe("getAgentPresetErrorMessage", () => {
@@ -279,6 +280,42 @@ describe("canOfferWorkspaceDefaultModel", () => {
       canOfferWorkspaceDefaultModel({
         builtinContentPackEnabled: false,
         savedInheritsDefaultModel: true,
+      })
+    ).toBe(true)
+  })
+})
+
+describe("isInheritedDefaultModelReady", () => {
+  it("waits for model options to load", () => {
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: false,
+        defaultModelOption: { catalogId: "default" },
+      })
+    ).toBe(false)
+  })
+
+  it("rejects model-list errors and missing defaults", () => {
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: true,
+        enabledModelsError: new Error("failed"),
+        defaultModelOption: { catalogId: "default" },
+      })
+    ).toBe(false)
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: true,
+        defaultModelOption: null,
+      })
+    ).toBe(false)
+  })
+
+  it("accepts a resolved default after a successful model-list load", () => {
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: true,
+        defaultModelOption: { catalogId: "default" },
       })
     ).toBe(true)
   })

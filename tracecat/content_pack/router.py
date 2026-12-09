@@ -63,7 +63,14 @@ async def get_content_pack(
     status_code=status.HTTP_201_CREATED,
 )
 @require_scope(
-    "agent:create", "agent:update", "table:create", "workflow:create", "schedule:create"
+    "agent:create",
+    "agent:update",
+    "table:create",
+    "table:update",
+    "workflow:create",
+    "workflow:update",
+    "schedule:create",
+    "schedule:update",
 )
 async def install_content_pack(
     *,

@@ -91,7 +91,9 @@ function ResourcesView({
   const canCreateAgents = useScopeCheck("agent:create")
   const canUpdateAgents = useScopeCheck("agent:update")
   const canCreateTables = useScopeCheck("table:create")
+  const canUpdateTables = useScopeCheck("table:update")
   const canCreateWorkflows = useScopeCheck("workflow:create")
+  const canUpdateWorkflows = useScopeCheck("workflow:update") === true
   const canCreateSchedules = useScopeCheck("schedule:create")
   const canUpdateSchedules = useScopeCheck("schedule:update") === true
   const canCreateSecrets = useScopeCheck("secret:create")
@@ -103,8 +105,11 @@ function ResourcesView({
     canCreateAgents === true &&
     canUpdateAgents === true &&
     canCreateTables === true &&
+    canUpdateTables === true &&
     canCreateWorkflows === true &&
-    canCreateSchedules === true
+    canUpdateWorkflows &&
+    canCreateSchedules === true &&
+    canUpdateSchedules
   const canConnectTools =
     ossSetupEnabled &&
     canCreateSecrets === true &&
@@ -116,7 +121,8 @@ function ResourcesView({
   const { setWorkflowScheduleStatus, schedulePending } =
     useSetWorkflowScheduleStatus(workspaceId)
   const { detachedCopies, isManaged } = useManagedResources(workspaceId)
-  const canReadWebhook = useScopeCheck("workflow:read") === true
+  const hasWebhookReadScope = useScopeCheck("workflow:read") === true
+  const canReadWebhook = ossSetupEnabled && hasWebhookReadScope
   const [query, setQuery] = useState("")
   const [kind, setKind] = useState<Kind | null>(null)
   const [status, setStatus] = useState<StatusFilter>("all")
@@ -170,13 +176,15 @@ function ResourcesView({
   const onConnect = canConnectTools
     ? (connectionId: string) => setup.open("tools", connectionId)
     : undefined
-  const onDetach = canDetach
-    ? (target: DetachTarget) => setDetachTarget(target)
-    : undefined
-  const onToggleSchedule = canUpdateSchedules
-    ? (scheduleId: string, nextStatus: "online" | "offline") =>
-        void setWorkflowScheduleStatus({ scheduleId, status: nextStatus })
-    : undefined
+  const onDetach =
+    canDetach && ossSetupEnabled
+      ? (target: DetachTarget) => setDetachTarget(target)
+      : undefined
+  const onToggleSchedule =
+    ossSetupEnabled && canUpdateSchedules
+      ? (scheduleId: string, nextStatus: "online" | "offline") =>
+          void setWorkflowScheduleStatus({ scheduleId, status: nextStatus })
+      : undefined
 
   return (
     <div className="flex size-full flex-col overflow-hidden">
@@ -191,19 +199,21 @@ function ResourcesView({
             Connect tools
           </Button>
         )}
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setDetachedOpen(true)}
-        >
-          <UnlinkIcon className="mr-1.5 size-3.5" />
-          Detached copies
-          {detachedCopies.length > 0 && (
-            <span className="ml-1.5 rounded bg-muted px-1 text-[11px] text-muted-foreground">
-              {detachedCopies.length}
-            </span>
-          )}
-        </Button>
+        {ossSetupEnabled && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setDetachedOpen(true)}
+          >
+            <UnlinkIcon className="mr-1.5 size-3.5" />
+            Detached copies
+            {detachedCopies.length > 0 && (
+              <span className="ml-1.5 rounded bg-muted px-1 text-[11px] text-muted-foreground">
+                {detachedCopies.length}
+              </span>
+            )}
+          </Button>
+        )}
       </div>
       <div className="flex items-center gap-2 border-b px-4 py-2">
         <SearchIcon className="size-3.5 text-muted-foreground" />
@@ -315,10 +325,13 @@ function ResourcesView({
               onToggleSchedule={onToggleSchedule}
               schedulePending={schedulePending}
               canReadWebhook={canReadWebhook}
-              readOnly={isManaged(
-                "workflow",
-                bundle.install.workflow_ids?.[workflow.alias]
-              )}
+              readOnly={
+                !canUpdateWorkflows ||
+                isManaged(
+                  "workflow",
+                  bundle.install.workflow_ids?.[workflow.alias]
+                )
+              }
             />
           ))}
         {showSkills &&

@@ -14267,8 +14267,11 @@ async def test_install_content_pack_disabled_in_multi_tenant(
             "agent:create",
             "agent:update",
             "table:create",
+            "table:update",
             "workflow:create",
+            "workflow:update",
             "schedule:create",
+            "schedule:update",
         }
     )
 
@@ -14305,8 +14308,11 @@ async def test_install_content_pack_refuses_managed_rollout_workspace(
             "agent:create",
             "agent:update",
             "table:create",
+            "table:update",
             "workflow:create",
+            "workflow:update",
             "schedule:create",
+            "schedule:update",
         }
     )
 
@@ -14341,7 +14347,12 @@ async def test_install_content_pack_requires_workflow_create_and_surfaces_confli
 
     # Missing workflow:create must fail closed before calling ContentPackService.
     incomplete_role = _content_pack_role(
-        {"agent:create", "agent:update", "table:create"}
+        {
+            "agent:create",
+            "agent:update",
+            "table:create",
+            "table:update",
+        }
     )
     service = _ContentPackService()
 
@@ -14366,8 +14377,11 @@ async def test_install_content_pack_requires_workflow_create_and_surfaces_confli
             "agent:create",
             "agent:update",
             "table:create",
+            "table:update",
             "workflow:create",
+            "workflow:update",
             "schedule:create",
+            "schedule:update",
         }
     )
 
@@ -14391,6 +14405,43 @@ async def test_install_content_pack_requires_workflow_create_and_surfaces_confli
         await _tool(mcp_server.install_content_pack)(
             workspace_id=str(full_role.workspace_id)
         )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "missing_scope", ["table:update", "workflow:update", "schedule:update"]
+)
+async def test_install_content_pack_requires_update_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+    missing_scope: str,
+) -> None:
+    scopes = {
+        "agent:create",
+        "agent:update",
+        "table:create",
+        "table:update",
+        "workflow:create",
+        "workflow:update",
+        "schedule:create",
+        "schedule:update",
+    } - {missing_scope}
+    role = _content_pack_role(scopes)
+    service = _ContentPackService()
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.ContentPackService,
+        "with_session",
+        lambda role: _AsyncContext(service),
+    )
+    with pytest.raises(ToolError, match=missing_scope):
+        await _tool(mcp_server.install_content_pack)(
+            workspace_id=str(role.workspace_id)
+        )
+    assert not service.installed
 
 
 @pytest.mark.anyio

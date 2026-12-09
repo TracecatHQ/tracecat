@@ -12,6 +12,7 @@ const mockUseAppInfo = jest.fn()
 const mockUseScopeCheck = jest.fn()
 const mockUseWebhook = jest.fn()
 const mockIsManaged = jest.fn()
+let mockBuiltinFlagOn = true
 
 const mockWebhook: WebhookRead = {
   id: "webhook-1",
@@ -24,7 +25,8 @@ const mockWebhook: WebhookRead = {
 // The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
 jest.mock("@/hooks/use-feature-flags", () => ({
   useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) => flag === "builtin-content-pack",
+    isFeatureEnabled: (flag: string) =>
+      mockBuiltinFlagOn && flag === "builtin-content-pack",
     isLoading: false,
     hasFeatureData: true,
   }),
@@ -150,6 +152,7 @@ function baseBundle(
 describe("BuiltinResourcesPage", () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockBuiltinFlagOn = true
     mockInstallState.error = null
     mockUseAppInfo.mockReturnValue({
       appInfo: { ee_multi_tenant: false },
@@ -219,6 +222,106 @@ describe("BuiltinResourcesPage", () => {
     )
     expect(mockInstallContentPack).toHaveBeenCalledTimes(1)
   })
+
+  it.each([
+    { label: "multi-tenant", multiTenant: true, flagEnabled: true },
+    { label: "feature flag off", multiTenant: false, flagEnabled: false },
+  ])(
+    "hides pack actions on $label deployments",
+    ({ multiTenant, flagEnabled }) => {
+      mockBuiltinFlagOn = flagEnabled
+      mockUseAppInfo.mockReturnValue({
+        appInfo: { ee_multi_tenant: multiTenant },
+        appInfoIsLoading: false,
+      })
+      const base = baseBundle({
+        installed: false,
+        installed_version: null,
+        agent_ids: {},
+        skill_ids: {},
+        table_ids: {},
+      })
+      const bundle: ContentPackRead = {
+        ...base,
+        workflows: [
+          {
+            alias: "tc_placeholder",
+            title: "Placeholder workflow",
+            description: "A placeholder.",
+            installed: true,
+            active: true,
+            ready: true,
+            requires: ["crowdstrike"],
+            missing_connections: [],
+            writes_tables: [],
+            schedules: [
+              { id: "schedule-1", status: "offline", every_seconds: 3600 },
+            ],
+            online: false,
+          },
+        ],
+        install: {
+          ...base.install,
+          installed: false,
+          installed_version: null,
+          workflow_ids: { tc_placeholder: "workflow-1" },
+        },
+      }
+      mockUseContentPack.mockReturnValue({
+        contentPack: bundle,
+        contentPackLoading: false,
+        contentPackError: null,
+      })
+
+      render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+      expect(
+        screen.queryByRole("button", { name: "Install built-in resources" })
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Connect tools" })
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Connect CrowdStrike Falcon" })
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: /Detached copies/i })
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", {
+          name: "Enable schedule for Placeholder workflow",
+        })
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", {
+          name: "Webhook for Placeholder workflow",
+        })
+      ).not.toBeInTheDocument()
+    }
+  )
+
+  it.each(["table:update", "workflow:update", "schedule:update"])(
+    "requires %s before showing the install CTA",
+    (missingScope) => {
+      mockUseScopeCheck.mockImplementation(
+        (scope: string) => scope !== missingScope
+      )
+      mockUseContentPack.mockReturnValue({
+        contentPack: baseBundle({
+          installed: false,
+          installed_version: null,
+        }),
+        contentPackLoading: false,
+        contentPackError: null,
+      })
+
+      render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+      expect(
+        screen.queryByRole("button", { name: "Install built-in resources" })
+      ).not.toBeInTheDocument()
+    }
+  )
 
   it("shows skill titles and names the missing category on agent Connect buttons", async () => {
     const user = userEvent.setup()
@@ -456,6 +559,49 @@ describe("BuiltinResourcesPage", () => {
     })
   })
 
+  it("hides schedule mutations without schedule:update", () => {
+    mockUseScopeCheck.mockImplementation(
+      (scope: string) => scope !== "schedule:update"
+    )
+    const bundle: ContentPackRead = {
+      ...baseBundle(),
+      workflows: [
+        {
+          alias: "tc_placeholder",
+          title: "Placeholder workflow",
+          description: "A placeholder.",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["crowdstrike"],
+          missing_connections: [],
+          writes_tables: [],
+          schedules: [
+            { id: "schedule-1", status: "offline", every_seconds: 3600 },
+          ],
+          online: false,
+        },
+      ],
+      install: {
+        ...baseBundle().install,
+        workflow_ids: { tc_placeholder: "workflow-1" },
+      },
+    }
+    mockUseContentPack.mockReturnValue({
+      contentPack: bundle,
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    expect(
+      screen.queryByRole("button", {
+        name: "Enable schedule for Placeholder workflow",
+      })
+    ).not.toBeInTheDocument()
+  })
+
   it("renders the Library columns in the requested order", () => {
     mockUseContentPack.mockReturnValue({
       contentPack: baseBundle(),
@@ -569,6 +715,52 @@ describe("BuiltinResourcesPage", () => {
       within(dialog).getByText("Webhook settings controls")
     ).toBeInTheDocument()
     expect(within(dialog).getByTestId("webhook-controls")).toHaveAttribute(
+      "data-read-only",
+      "true"
+    )
+  })
+
+  it("makes webhook controls read-only without workflow:update", async () => {
+    const user = userEvent.setup()
+    mockUseScopeCheck.mockImplementation(
+      (scope: string) => scope !== "workflow:update"
+    )
+    const bundle: ContentPackRead = {
+      ...baseBundle(),
+      workflows: [
+        {
+          alias: "tc_placeholder",
+          title: "Placeholder workflow",
+          description: "A placeholder.",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["crowdstrike"],
+          missing_connections: [],
+          writes_tables: [],
+          schedules: [],
+          online: false,
+        },
+      ],
+      install: {
+        ...baseBundle().install,
+        workflow_ids: { tc_placeholder: "workflow-1" },
+      },
+    }
+    mockUseContentPack.mockReturnValue({
+      contentPack: bundle,
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+    await user.click(
+      screen.getByRole("button", {
+        name: "Webhook for Placeholder workflow",
+      })
+    )
+
+    expect(screen.getByTestId("webhook-controls")).toHaveAttribute(
       "data-read-only",
       "true"
     )

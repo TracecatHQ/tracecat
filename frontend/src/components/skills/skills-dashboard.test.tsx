@@ -14,6 +14,7 @@ const mockScopeCheck = jest.fn<boolean, [string]>(() => true)
 const mockContentPack: { current: ContentPackRead | undefined } = {
   current: undefined,
 }
+let mockBuiltinFlagOn = true
 const mockAppInfo: { current: { ee_multi_tenant: boolean } | undefined } = {
   current: undefined,
 }
@@ -22,7 +23,8 @@ const mockAppInfo: { current: { ee_multi_tenant: boolean } | undefined } = {
 // The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
 jest.mock("@/hooks/use-feature-flags", () => ({
   useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) => flag === "builtin-content-pack",
+    isFeatureEnabled: (flag: string) =>
+      mockBuiltinFlagOn && flag === "builtin-content-pack",
     isLoading: false,
     hasFeatureData: true,
   }),
@@ -164,6 +166,7 @@ function lastOptions(mock: jest.Mock): { enabled?: boolean } | undefined {
 
 describe("SkillsDashboard entitlement split", () => {
   beforeEach(() => {
+    mockBuiltinFlagOn = true
     mockContentPack.current = undefined
     mockAppInfo.current = undefined
     mockRouterReplace.mockReset()
@@ -308,6 +311,8 @@ describe("SkillsDashboard entitlement split", () => {
   })
 
   it("renders the skills table headers, including Tags for organizations", () => {
+    mockAppInfo.current = { ee_multi_tenant: false }
+    mockContentPack.current = BUILTIN_SKILL_PACK
     mockHasEntitlement.mockImplementation((key) => key === "agent_addons")
     mockSearchParams.current = new URLSearchParams("view=list")
 
@@ -346,9 +351,28 @@ describe("SkillsDashboard entitlement split", () => {
 
   it("shows no readiness on multi-tenant deployments", () => {
     mockAppInfo.current = { ee_multi_tenant: true }
+    mockContentPack.current = BUILTIN_SKILL_PACK
     renderDashboard()
     expect(
       screen.queryByRole("img", { name: "Inactive" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("columnheader", { name: "Readiness" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("hides readiness columns when the built-in pack flag is off", () => {
+    mockBuiltinFlagOn = false
+    mockAppInfo.current = { ee_multi_tenant: false }
+    mockContentPack.current = BUILTIN_SKILL_PACK
+
+    renderDashboard()
+
+    expect(
+      screen.queryByRole("img", { name: "Inactive" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("columnheader", { name: "Readiness" })
     ).not.toBeInTheDocument()
   })
 })

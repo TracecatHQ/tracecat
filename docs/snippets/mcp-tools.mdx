@@ -845,7 +845,7 @@
 <ResponseField name="install_content_pack" type="tool">
   Install or upgrade the built-in SOC content pack as Tracecat-managed resources.
 
-  Single-tenant (OSS) deployments with the `builtin-content-pack` feature flag only; refuses workspaces owned by managed rollouts. Installs built-in skills, agents, workflows (with paused default schedules), and tables atomically as managed resources, upgrades pack-owned rows when a newer pack version ships (while preserving customer-added skill bindings and user-enabled schedules), and blocks with zero writes on name collisions with non-pack resources. Those deployments also apply the pack on API startup. Built-in agents inherit the workspace/organization default model at run time.
+  Single-tenant (OSS) deployments with the `builtin-content-pack` feature flag only; refuses workspaces owned by managed rollouts. Installs built-in skills, agents, workflows (with paused default schedules), and tables atomically as managed resources, upgrades pack-owned rows when a newer pack version ships (while preserving customer-added skill bindings and user-enabled schedules), and blocks with zero writes on name collisions with non-pack resources. Those deployments also apply the pack on API startup. Built-in agents inherit the workspace/organization default model at run time. Needs ``agent:create``, ``agent:update``, ``table:create``, ``table:update``, ``workflow:create``, ``workflow:update``, ``schedule:create``, and ``schedule:update``.
 </ResponseField>
 
 <ResponseField name="test_content_pack_connection" type="tool">

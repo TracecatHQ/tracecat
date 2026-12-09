@@ -42,6 +42,7 @@ from tracecat.invitations.router import (
     get_invitation_by_token,
     list_my_pending_invitations,
 )
+from tracecat.registry.sync import jobs as registry_sync_jobs
 from tracecat.registry.sync.jobs import sync_platform_registry_on_startup
 from tracecat.search.indexing_workflow import index_search_collection
 from tracecat.service import BaseOrgService
@@ -424,6 +425,74 @@ def test_api_lifespan_rbac_seeding_uses_bypass_session_manager() -> None:
 def test_registry_sync_startup_uses_bypass_session_manager() -> None:
     source = inspect.getsource(sync_platform_registry_on_startup)
     assert "get_async_session_bypass_rls_context_manager" in source
+
+
+@pytest.mark.anyio
+async def test_registry_startup_skips_content_pack_after_sync_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    @asynccontextmanager
+    async def _lock(*args: object, **kwargs: object) -> AsyncIterator[object]:
+        yield object()
+
+    @asynccontextmanager
+    async def _session() -> AsyncIterator[object]:
+        yield object()
+
+    monkeypatch.setattr(registry_sync_jobs, "get_async_engine", lambda: object())
+    monkeypatch.setattr(registry_sync_jobs, "hold_pg_advisory_xact_lock", _lock)
+    monkeypatch.setattr(
+        registry_sync_jobs, "get_async_session_bypass_rls_context_manager", _session
+    )
+    monkeypatch.setattr(
+        registry_sync_jobs, "require_lock_holder_on_commit", lambda *_args: None
+    )
+    monkeypatch.setattr(
+        registry_sync_jobs,
+        "_sync_as_leader",
+        AsyncMock(side_effect=RuntimeError("registry sync failed")),
+    )
+    apply_content_pack = AsyncMock()
+    monkeypatch.setattr(
+        registry_sync_jobs, "apply_content_pack_on_startup", apply_content_pack
+    )
+
+    await sync_platform_registry_on_startup()
+
+    apply_content_pack.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_registry_startup_applies_content_pack_when_registry_is_current(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    @asynccontextmanager
+    async def _lock(*args: object, **kwargs: object) -> AsyncIterator[object]:
+        yield object()
+
+    @asynccontextmanager
+    async def _session() -> AsyncIterator[object]:
+        yield object()
+
+    monkeypatch.setattr(registry_sync_jobs, "get_async_engine", lambda: object())
+    monkeypatch.setattr(registry_sync_jobs, "hold_pg_advisory_xact_lock", _lock)
+    monkeypatch.setattr(
+        registry_sync_jobs, "get_async_session_bypass_rls_context_manager", _session
+    )
+    monkeypatch.setattr(
+        registry_sync_jobs, "require_lock_holder_on_commit", lambda *_args: None
+    )
+    monkeypatch.setattr(
+        registry_sync_jobs, "_sync_as_leader", AsyncMock(return_value=None)
+    )
+    apply_content_pack = AsyncMock()
+    monkeypatch.setattr(
+        registry_sync_jobs, "apply_content_pack_on_startup", apply_content_pack
+    )
+
+    await sync_platform_registry_on_startup()
+
+    apply_content_pack.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

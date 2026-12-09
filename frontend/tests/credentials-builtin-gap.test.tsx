@@ -6,6 +6,7 @@ import { WorkspaceCredentialsInventory } from "@/components/workspaces/workspace
 
 const mockOpenSetup = jest.fn()
 let mockConnections: ConnectionRead[] = []
+let mockScopes: Record<string, boolean> = {}
 
 // The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
 jest.mock("@/hooks/use-feature-flags", () => ({
@@ -67,7 +68,7 @@ jest.mock("@/hooks/use-entitlements", () => ({
   useEntitlements: () => ({ hasEntitlement: () => false }),
 }))
 jest.mock("@/components/auth/scope-guard", () => ({
-  useScopeCheck: () => true,
+  useScopeCheck: (scope: string) => mockScopes[scope] ?? false,
 }))
 jest.mock("@/components/workspaces/delete-workspace-secret", () => ({
   DeleteSecretAlertDialog: ({ children }: PropsWithChildren) => children,
@@ -104,6 +105,12 @@ function crowdstrike(status: ConnectionRead["status"]): ConnectionRead {
 
 beforeEach(() => {
   mockOpenSetup.mockReset()
+  mockScopes = {
+    "secret:create": true,
+    "secret:update": true,
+    "variable:create": true,
+    "variable:update": true,
+  }
 })
 
 it("shows what Getting started still needs instead of Connected", async () => {
@@ -129,5 +136,22 @@ it("keeps Connected when the built-in connection is complete", () => {
   expect(screen.queryByText("Needs URL")).not.toBeInTheDocument()
   expect(
     screen.queryByRole("button", { name: /Finish .* setup/ })
+  ).not.toBeInTheDocument()
+})
+
+it.each([
+  "secret:create",
+  "secret:update",
+  "variable:create",
+  "variable:update",
+])("hides Finish setup without %s", (missingScope) => {
+  mockScopes[missingScope] = false
+  mockConnections = [crowdstrike("incomplete")]
+  render(<WorkspaceCredentialsInventory />)
+
+  expect(
+    screen.queryByRole("button", {
+      name: "Finish CrowdStrike Falcon setup in Getting started",
+    })
   ).not.toBeInTheDocument()
 })

@@ -74,6 +74,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { toast } from "@/components/ui/use-toast"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import {
@@ -734,6 +735,7 @@ function SkillCatalogRow({
   canUpdateSkill,
   canDeleteSkill,
   organizationEnabled,
+  readinessEnabled,
   gridTemplateColumns,
 }: {
   item: SkillDirectoryEntry
@@ -746,6 +748,7 @@ function SkillCatalogRow({
   canUpdateSkill: boolean
   canDeleteSkill: boolean
   organizationEnabled: boolean
+  readinessEnabled: boolean
   gridTemplateColumns: string
 }) {
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
@@ -767,7 +770,10 @@ function SkillCatalogRow({
             <button
               type="button"
               onClick={() => onOpenFolder(item.path)}
-              className="col-[1/-2] grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
+              className={cn(
+                readinessEnabled ? "col-[1/-2]" : "col-[1/-1]",
+                "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
+              )}
               style={{ gridTemplateColumns: "subgrid" }}
             >
               <span className="flex min-w-0 items-center gap-2">
@@ -781,7 +787,9 @@ function SkillCatalogRow({
               <SkillTimestamp value={item.created_at} />
               <SkillTimestamp value={item.updated_at} />
             </button>
-            <div role="cell" className="flex justify-end" />
+            {readinessEnabled ? (
+              <div role="cell" className="flex justify-end" />
+            ) : null}
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent className="w-48">
@@ -808,7 +816,10 @@ function SkillCatalogRow({
           <button
             type="button"
             onClick={() => onOpenSkill(item.id)}
-            className="col-[1/-2] grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
+            className={cn(
+              readinessEnabled ? "col-[1/-2]" : "col-[1/-1]",
+              "grid min-w-0 items-center gap-x-3 bg-transparent py-2 text-left text-xs"
+            )}
             style={{ gridTemplateColumns: "subgrid" }}
           >
             <span className="flex min-w-0 items-center gap-2">
@@ -831,9 +842,11 @@ function SkillCatalogRow({
             <SkillTimestamp value={item.created_at} />
             <SkillTimestamp value={item.updated_at} />
           </button>
-          <div role="cell" className="flex justify-end">
-            <BuiltinReadinessBadge resourceType="skill" id={item.id} />
-          </div>
+          {readinessEnabled ? (
+            <div role="cell" className="flex justify-end">
+              <BuiltinReadinessBadge resourceType="skill" id={item.id} />
+            </div>
+          ) : null}
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-52">
@@ -884,6 +897,7 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
   const canUpdateSkill = useScopeCheck("agent:update") === true
   const canDeleteSkill = useScopeCheck("agent:delete") === true
   const { hasEntitlement, isLoading: entitlementsLoading } = useEntitlements()
+  const readinessEnabled = useBuiltinContentPackEnabled()
   const organizationEnabled = hasEntitlement("agent_addons")
   const view = organizationEnabled
     ? parseSkillsViewMode(searchParams?.get("view"))
@@ -1025,10 +1039,19 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
     filterIsLoading ||
     (flatCatalog ? skillsLoading : directoryItemsIsLoading)
   const error = (flatCatalog ? skillsError : directoryItemsError) ?? filterError
-  const gridTemplateColumns = organizationEnabled
-    ? "minmax(16rem,1fr) 7rem 10rem 5rem 5rem 3.5rem"
-    : "minmax(16rem,1fr) 7rem 5rem 5rem 3.5rem"
-  const minWidth = organizationEnabled ? 836 : 664
+  let gridTemplateColumns: string
+  let minWidth: number
+  if (organizationEnabled) {
+    gridTemplateColumns = readinessEnabled
+      ? "minmax(16rem,1fr) 7rem 10rem 5rem 5rem 3.5rem"
+      : "minmax(16rem,1fr) 7rem 10rem 5rem 5rem"
+    minWidth = readinessEnabled ? 836 : 768
+  } else {
+    gridTemplateColumns = readinessEnabled
+      ? "minmax(16rem,1fr) 7rem 5rem 5rem 3.5rem"
+      : "minmax(16rem,1fr) 7rem 5rem 5rem"
+    minWidth = readinessEnabled ? 664 : 608
+  }
 
   const agentFilterKey = filter.agentIds.join(",")
   useEffect(() => {
@@ -1131,7 +1154,9 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
               {organizationEnabled ? <div role="columnheader">Tags</div> : null}
               <div role="columnheader">Created</div>
               <div role="columnheader">Updated</div>
-              <div role="columnheader" aria-label="Readiness" />
+              {readinessEnabled && (
+                <div role="columnheader" aria-label="Readiness" />
+              )}
             </div>
             {visibleItems.map((item) => (
               <SkillCatalogRow
@@ -1146,6 +1171,7 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
                 canUpdateSkill={canUpdateSkill}
                 canDeleteSkill={canDeleteSkill}
                 organizationEnabled={organizationEnabled}
+                readinessEnabled={readinessEnabled}
                 gridTemplateColumns={gridTemplateColumns}
               />
             ))}

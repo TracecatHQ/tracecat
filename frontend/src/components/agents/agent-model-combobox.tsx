@@ -73,6 +73,8 @@ export interface AgentModelComboboxProps
   inheritDefaultModel?: boolean
   /** Resolved workspace default model option, when set and enabled here. */
   defaultModelOption?: EnabledModelOption | null
+  /** Whether an organization default exists but is unavailable in this workspace. */
+  hasOrgDefault?: boolean
   /** Called when the user selects "Workspace default". */
   onSelectWorkspaceDefault?: () => void
   /** False while options load, so a saved value is not shown as unavailable. */
@@ -307,6 +309,7 @@ export const AgentModelCombobox = forwardRef<
     allowWorkspaceDefault = false,
     inheritDefaultModel = false,
     defaultModelOption = null,
+    hasOrgDefault = false,
     onSelectWorkspaceDefault,
     loaded = true,
     unverifiedLabel,
@@ -327,10 +330,12 @@ export const AgentModelCombobox = forwardRef<
     : findEnabledModelOption(options, value, { matchAnySource })
   let label: ReactNode = placeholder
   if (inheritDefaultModel) {
-    const defaultLabel =
-      !loaded && !defaultModelOption
-        ? "Workspace default"
-        : formatWorkspaceDefaultModelLabel(defaultModelOption)
+    let defaultLabel = formatWorkspaceDefaultModelLabel(defaultModelOption)
+    if (!loaded && !defaultModelOption) {
+      defaultLabel = "Workspace default"
+    } else if (hasOrgDefault && !defaultModelOption) {
+      defaultLabel = "Workspace default (unavailable)"
+    }
     if (defaultModelOption) {
       label = (
         <ModelLabel

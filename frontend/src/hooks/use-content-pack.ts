@@ -28,6 +28,49 @@ import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 const ENVIRONMENT = "default"
 
 /**
+ * Return the operations and scopes needed to disconnect a configured vendor.
+ */
+export function connectionDisconnectRequirements(connection: ConnectionRead): {
+  secretNames: string[]
+  oauthProviderIds: string[]
+  requiredScopes: Array<"secret:read" | "secret:delete" | "integration:update">
+} {
+  const secretNames = [
+    ...new Set(
+      connection.auth
+        .filter(
+          (auth) =>
+            auth.kind === "secret" &&
+            !!auth.secret &&
+            (auth.satisfied ||
+              (auth.missing_keys !== undefined &&
+                auth.missing_keys.length < (auth.keys?.length ?? 0)))
+        )
+        .map((auth) => auth.secret as string)
+    ),
+  ]
+  const oauthProviderIds = [
+    ...new Set(
+      connection.auth
+        .filter(
+          (auth) => auth.kind === "oauth" && auth.provider_id && auth.satisfied
+        )
+        .map((auth) => auth.provider_id as string)
+    ),
+  ]
+  const requiredScopes: Array<
+    "secret:read" | "secret:delete" | "integration:update"
+  > = []
+  if (secretNames.length > 0) {
+    requiredScopes.push("secret:read", "secret:delete")
+  }
+  if (oauthProviderIds.length > 0) {
+    requiredScopes.push("integration:update")
+  }
+  return { secretNames, oauthProviderIds, requiredScopes }
+}
+
+/**
  * While the pack is not installed yet, poll this often so the setup dialog
  * opens as soon as the startup apply finishes.
  */
@@ -146,26 +189,22 @@ async function disconnectConnection(
   workspaceId: string,
   connection: ConnectionRead
 ): Promise<void> {
-  const secretNames = new Set(
-    connection.auth
-      .filter((a) => a.kind === "secret" && a.secret)
-      .map((a) => a.secret as string)
-  )
-  if (secretNames.size > 0) {
+  const { secretNames, oauthProviderIds } =
+    connectionDisconnectRequirements(connection)
+  if (secretNames.length > 0) {
+    const secretNameSet = new Set(secretNames)
     const existingSecrets = await secretsListSecrets({ workspaceId })
     for (const secret of existingSecrets) {
-      if (secret.environment === ENVIRONMENT && secretNames.has(secret.name)) {
+      if (
+        secret.environment === ENVIRONMENT &&
+        secretNameSet.has(secret.name)
+      ) {
         await secretsDeleteSecretById({ workspaceId, secretId: secret.id })
       }
     }
   }
-  for (const auth of connection.auth) {
-    if (auth.kind === "oauth" && auth.provider_id && auth.satisfied) {
-      await integrationsDisconnectIntegration({
-        workspaceId,
-        providerId: auth.provider_id,
-      })
-    }
+  for (const providerId of oauthProviderIds) {
+    await integrationsDisconnectIntegration({ workspaceId, providerId })
   }
 }
 

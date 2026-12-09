@@ -13209,7 +13209,9 @@ async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
     bindings and user-enabled schedules), and blocks with zero writes on name
     collisions with non-pack resources. Those deployments also apply the pack
     on API startup. Built-in agents inherit the workspace/organization
-    default model at run time.
+    default model at run time. Needs ``agent:create``, ``agent:update``,
+    ``table:create``, ``table:update``, ``workflow:create``, ``workflow:update``,
+    ``schedule:create``, and ``schedule:update``.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -13218,8 +13220,11 @@ async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
             "agent:create",
             "agent:update",
             "table:create",
+            "table:update",
             "workflow:create",
+            "workflow:update",
             "schedule:create",
+            "schedule:update",
         )
         async with ContentPackService.with_session(role=role) as svc:
             return await svc.install()

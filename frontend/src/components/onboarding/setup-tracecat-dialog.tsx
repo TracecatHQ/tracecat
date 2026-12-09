@@ -70,6 +70,7 @@ import { toast } from "@/components/ui/use-toast"
 import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import {
   CONNECT_PARAM,
+  connectionDisconnectRequirements,
   isSetupStep,
   SETUP_PARAM,
   type SetupStep,
@@ -95,6 +96,12 @@ import { cn } from "@/lib/utils"
 const BTN = "h-7 px-2.5 text-xs"
 const INPUT = "h-8 text-[13px]"
 const MODEL_CREDENTIALS_FORM_ID = "setup-tracecat-model-credentials"
+const CONNECTION_WRITE_SCOPES = [
+  "secret:create",
+  "secret:update",
+  "variable:create",
+  "variable:update",
+] as const
 
 const MODEL_REASON: Record<ModelUnavailableReason, string> = {
   no_default: "Your organization has no default model yet.",
@@ -147,10 +154,22 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
     () => new Set(workspaceUserScopes?.scopes ?? []),
     [workspaceUserScopes?.scopes]
   )
-  const canDisconnectConnections =
+  const canConnectTools =
     !workspaceScopesLoading &&
-    (hasGrantedScope("secret:delete", grantedWorkspaceScopes) ||
-      hasGrantedScope("integration:update", grantedWorkspaceScopes))
+    CONNECTION_WRITE_SCOPES.every((scope) =>
+      hasGrantedScope(scope, grantedWorkspaceScopes)
+    )
+  const canDisconnectConnection = (connection: ConnectionRead) => {
+    const requiredScopes =
+      connectionDisconnectRequirements(connection).requiredScopes
+    return (
+      !workspaceScopesLoading &&
+      requiredScopes.length > 0 &&
+      requiredScopes.every((scope) =>
+        hasGrantedScope(scope, grantedWorkspaceScopes)
+      )
+    )
+  }
   const canAutoOpenSetup =
     !workspaceScopesLoading &&
     (hasGrantedScope("agent:update", grantedWorkspaceScopes) ||
@@ -241,6 +260,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
             {step === "tools" && !connecting && (
               <ToolsStep
                 bundle={bundle}
+                canConnectTools={canConnectTools}
                 onConnect={connectTo}
                 onContinue={() => open("done")}
               />
@@ -251,7 +271,8 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
                 workspaceId={workspaceId}
                 bundle={bundle}
                 connection={connecting}
-                canDisconnect={canDisconnectConnections}
+                canConnectTools={canConnectTools}
+                canDisconnect={canDisconnectConnection(connecting)}
                 onBack={() => open("tools")}
                 onContinue={() => open("done")}
               />
@@ -790,10 +811,12 @@ function OrgModelConfigSection({
 
 function ToolsStep({
   bundle,
+  canConnectTools,
   onConnect,
   onContinue,
 }: {
   bundle: ContentPackRead
+  canConnectTools: boolean
   onConnect: (connectionId: string) => void
   onContinue: () => void
 }) {
@@ -835,6 +858,7 @@ function ToolsStep({
                 <VendorRow
                   key={connection.id}
                   connection={connection}
+                  canConnect={canConnectTools}
                   onConnect={() => onConnect(connection.id)}
                 />
               ))}
@@ -853,9 +877,11 @@ function ToolsStep({
 
 function VendorRow({
   connection,
+  canConnect,
   onConnect,
 }: {
   connection: ConnectionRead
+  canConnect: boolean
   onConnect: () => void
 }) {
   const state = configuredStatusLabel(connection.status)
@@ -890,9 +916,11 @@ function VendorRow({
           Last test: {lastTestLabel(lastTest)}
         </span>
       )}
-      <Button size="sm" variant="outline" className={BTN} onClick={onConnect}>
-        {connection.status === "connected" ? "Configure" : "Connect"}
-      </Button>
+      {canConnect && (
+        <Button size="sm" variant="outline" className={BTN} onClick={onConnect}>
+          {connection.status === "connected" ? "Configure" : "Connect"}
+        </Button>
+      )}
     </div>
   )
 }
@@ -903,6 +931,7 @@ function ConnectView({
   workspaceId,
   bundle,
   connection,
+  canConnectTools,
   canDisconnect,
   onBack,
   onContinue,
@@ -910,6 +939,7 @@ function ConnectView({
   workspaceId: string
   bundle: ContentPackRead
   connection: ConnectionRead
+  canConnectTools: boolean
   canDisconnect: boolean
   onBack: () => void
   onContinue: () => void
@@ -973,6 +1003,7 @@ function ConnectView({
   ].join(" · ")
 
   async function onTestConnection() {
+    if (!canConnectTools) return
     const persist = !hasDraftEdits && connection.status === "connected"
     try {
       const testResult = await testConnection({
@@ -1000,6 +1031,7 @@ function ConnectView({
   }
 
   async function commitSave(probe: ConnectionTestRead | null) {
+    if (!canConnectTools) return
     setSaveInFlight(true)
     setPendingSaveProbe(null)
     try {
@@ -1063,6 +1095,7 @@ function ConnectView({
   }
 
   async function onSave() {
+    if (!canConnectTools) return
     setSaveInFlight(true)
     let probe: ConnectionTestRead | null = null
     try {
@@ -1090,6 +1123,7 @@ function ConnectView({
   }
 
   async function onConfirmDisconnect() {
+    if (!canDisconnect) return
     try {
       await disconnectConnection(connection)
       await refetchBundle()
@@ -1150,7 +1184,7 @@ function ConnectView({
               </h2>
               <p className="text-xs text-muted-foreground">{meta}</p>
             </div>
-            {connection.status === "connected" && canDisconnect && (
+            {canDisconnect && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -1252,79 +1286,101 @@ function ConnectView({
       </DialogBody>
       {auth.kind === "secret" ? (
         <Footer>
-          <Button
-            size="sm"
-            variant="outline"
-            className={BTN}
-            disabled={testPending || busySaving || !canTestConnection}
-            onClick={() => void onTestConnection()}
-          >
-            <RefreshCwIcon
-              className={cn("mr-1.5 size-3.5", testPending && "animate-spin")}
-            />
-            {testPending ? "Testing..." : "Test connection"}
-          </Button>
-          <Button
-            size="sm"
-            className={BTN}
-            disabled={
-              busySaving || testPending || !secretComplete || !settingsComplete
-            }
-            onClick={() => void onSave()}
-          >
-            <KeyRoundIcon className="mr-1.5 size-3.5" />
-            {getCredentialSaveLabel(busySaving, secretExists)}
-          </Button>
+          {canConnectTools && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                className={BTN}
+                disabled={testPending || busySaving || !canTestConnection}
+                onClick={() => void onTestConnection()}
+              >
+                <RefreshCwIcon
+                  className={cn(
+                    "mr-1.5 size-3.5",
+                    testPending && "animate-spin"
+                  )}
+                />
+                {testPending ? "Testing..." : "Test connection"}
+              </Button>
+              <Button
+                size="sm"
+                className={BTN}
+                disabled={
+                  busySaving ||
+                  testPending ||
+                  !secretComplete ||
+                  !settingsComplete
+                }
+                onClick={() => void onSave()}
+              >
+                <KeyRoundIcon className="mr-1.5 size-3.5" />
+                {getCredentialSaveLabel(busySaving, secretExists)}
+              </Button>
+            </>
+          )}
         </Footer>
       ) : (
         <Footer>
-          {auth.satisfied && (
-            <Button
-              size="sm"
-              variant="outline"
-              className={BTN}
-              disabled={testPending || !canTestConnection}
-              onClick={() => void onTestConnection()}
-            >
-              <RefreshCwIcon
-                className={cn("mr-1.5 size-3.5", testPending && "animate-spin")}
-              />
-              {testPending ? "Testing..." : "Test connection"}
-            </Button>
+          {canConnectTools && (
+            <>
+              {auth.satisfied && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className={BTN}
+                  disabled={testPending || !canTestConnection}
+                  onClick={() => void onTestConnection()}
+                >
+                  <RefreshCwIcon
+                    className={cn(
+                      "mr-1.5 size-3.5",
+                      testPending && "animate-spin"
+                    )}
+                  />
+                  {testPending ? "Testing..." : "Test connection"}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                className={BTN}
+                disabled={connectProvider.isPending || !settingsComplete}
+                onClick={async () => {
+                  if (!canConnectTools) return
+                  try {
+                    // Save settings first, so the base URL is in place after sign-in.
+                    if (Object.values(settingValues).some((v) => v.trim())) {
+                      await saveConnection({
+                        connection,
+                        auth,
+                        secretValues: {},
+                        settingValues,
+                      })
+                    }
+                    connectProvider.mutate({
+                      providerId: auth.provider_id ?? "",
+                    })
+                  } catch (error) {
+                    toast({
+                      title: `Could not save ${connection.name} settings`,
+                      description:
+                        getApiErrorDetail(error) ??
+                        (error instanceof Error
+                          ? error.message
+                          : String(error)),
+                      variant: "destructive",
+                    })
+                  }
+                }}
+              >
+                Sign in with {connection.name}
+              </Button>
+            </>
           )}
-          <Button
-            size="sm"
-            className={BTN}
-            disabled={connectProvider.isPending || !settingsComplete}
-            onClick={async () => {
-              try {
-                // Save settings first, so the base URL is in place after sign-in.
-                if (Object.values(settingValues).some((v) => v.trim())) {
-                  await saveConnection({
-                    connection,
-                    auth,
-                    secretValues: {},
-                    settingValues,
-                  })
-                }
-                connectProvider.mutate({ providerId: auth.provider_id ?? "" })
-              } catch (error) {
-                toast({
-                  title: `Could not save ${connection.name} settings`,
-                  description:
-                    getApiErrorDetail(error) ??
-                    (error instanceof Error ? error.message : String(error)),
-                  variant: "destructive",
-                })
-              }
-            }}
-          >
-            Sign in with {connection.name}
-          </Button>
         </Footer>
       )}
       <AlertDialog
-        open={pendingSaveProbe !== null}
+        open={canConnectTools && pendingSaveProbe !== null}
         onOpenChange={(open) => {
           if (!open) setPendingSaveProbe(null)
         }}
@@ -1343,16 +1399,21 @@ function ConnectView({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Edit credentials</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busySaving}
-              onClick={() => void commitSave(pendingSaveProbe)}
-            >
-              {busySaving ? "Saving..." : "Save anyway"}
-            </AlertDialogAction>
+            {canConnectTools && (
+              <AlertDialogAction
+                disabled={busySaving}
+                onClick={() => void commitSave(pendingSaveProbe)}
+              >
+                {busySaving ? "Saving..." : "Save anyway"}
+              </AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <AlertDialog open={disconnectOpen} onOpenChange={setDisconnectOpen}>
+      <AlertDialog
+        open={canDisconnect && disconnectOpen}
+        onOpenChange={setDisconnectOpen}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Disconnect {connection.name}?</AlertDialogTitle>

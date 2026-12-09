@@ -186,6 +186,7 @@ import {
   buildAgentPresetUpdatePayload,
   buildSkillCommandItemValue,
   canOfferWorkspaceDefaultModel,
+  isInheritedDefaultModelReady,
 } from "@/lib/agent-presets"
 import type { ModelInfo } from "@/lib/chat"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -477,7 +478,7 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
   const { registryActions, registryActionsError } = useRegistryActions({
     staleTime: 5 * 60 * 1000,
   })
-  const { models, defaultCatalogId, modelsError } =
+  const { models, defaultCatalogId, hasOrgDefault, modelsError } =
     useWorkspaceAgentModels(workspaceId)
   const enabledModelsLoaded = models !== undefined
 
@@ -591,6 +592,7 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
         toolsLoadError={Boolean(registryActionsError || mcpIntegrationsError)}
         enabledModelOptions={enabledModelOptions}
         defaultModelOption={defaultModelOption}
+        hasOrgDefault={hasOrgDefault}
         enabledModelsLoaded={enabledModelsLoaded}
         enabledModelsError={modelsError}
         mcpIntegrations={mcpIntegrations ?? EMPTY_MCP_INTEGRATIONS}
@@ -638,7 +640,7 @@ export function AgentPresetArtifactView({
   const { registryActions, registryActionsError } = useRegistryActions({
     staleTime: 5 * 60 * 1000,
   })
-  const { models, defaultCatalogId, modelsError } =
+  const { models, defaultCatalogId, hasOrgDefault, modelsError } =
     useWorkspaceAgentModels(workspaceId)
   const enabledModelsLoaded = models !== undefined
   const { mcpIntegrations, mcpIntegrationsError } =
@@ -686,6 +688,7 @@ export function AgentPresetArtifactView({
       toolsLoadError={Boolean(registryActionsError || mcpIntegrationsError)}
       enabledModelOptions={enabledModelOptions}
       defaultModelOption={defaultModelOption}
+      hasOrgDefault={hasOrgDefault}
       enabledModelsLoaded={enabledModelsLoaded}
       enabledModelsError={modelsError}
       mcpIntegrations={mcpIntegrations ?? EMPTY_MCP_INTEGRATIONS}
@@ -848,17 +851,21 @@ function AgentPresetChatPane({
     }
   }, [effectiveModelConfig, selectedModel])
 
+  const modelReady = inheritsDefaultModel
+    ? isInheritedDefaultModelReady({
+        enabledModelsLoaded,
+        enabledModelsError,
+        defaultModelOption: selectedModel,
+      })
+    : !enabledModelsLoaded || selectedModel !== null || hasLegacyModelConfig
   const canStartChat = Boolean(
-    canExecuteAgents === true &&
-      preset &&
-      effectiveModelConfig &&
-      (!enabledModelsLoaded || selectedModel !== null || hasLegacyModelConfig)
+    canExecuteAgents === true && preset && effectiveModelConfig && modelReady
   )
   const shouldAutoCreateChat =
     canStartChat && !activeChatId && !chatsLoading && !createChatPending
 
   const handleCreateChat = async () => {
-    if (!preset || createChatPending || canExecuteAgents !== true) {
+    if (!preset || createChatPending || !canStartChat) {
       return
     }
 
@@ -1664,6 +1671,7 @@ type AgentPresetFormProps = {
   toolsLoadError: boolean
   enabledModelOptions: EnabledModelOption[]
   defaultModelOption: EnabledModelOption | null
+  hasOrgDefault: boolean
   enabledModelsLoaded: boolean
   enabledModelsError?: Error | null
   mcpIntegrations: MCPIntegrationRead[]
@@ -1691,6 +1699,7 @@ function AgentPresetForm({
   toolsLoadError,
   enabledModelOptions,
   defaultModelOption,
+  hasOrgDefault,
   enabledModelsLoaded,
   enabledModelsError,
   mcpIntegrations,
@@ -2176,6 +2185,7 @@ function AgentPresetForm({
       toolsLoadError={toolsLoadError}
       enabledModelOptions={enabledModelOptions}
       defaultModelOption={defaultModelOption}
+      hasOrgDefault={hasOrgDefault}
       enabledModelsLoaded={enabledModelsLoaded}
       mcpIntegrations={mcpIntegrations}
       hasStdioMcp={hasStdioMcp}
@@ -2455,6 +2465,7 @@ function AgentPresetRail({
   toolsLoadError,
   enabledModelOptions,
   defaultModelOption,
+  hasOrgDefault,
   enabledModelsLoaded,
   mcpIntegrations,
   hasStdioMcp,
@@ -2481,6 +2492,7 @@ function AgentPresetRail({
   toolsLoadError: boolean
   enabledModelOptions: EnabledModelOption[]
   defaultModelOption: EnabledModelOption | null
+  hasOrgDefault: boolean
   enabledModelsLoaded: boolean
   mcpIntegrations: MCPIntegrationRead[]
   hasStdioMcp: boolean
@@ -2634,6 +2646,7 @@ function AgentPresetRail({
                       isSaving={isSaving}
                       enabledModelOptions={enabledModelOptions}
                       defaultModelOption={defaultModelOption}
+                      hasOrgDefault={hasOrgDefault}
                       enabledModelsLoaded={enabledModelsLoaded}
                       hasStdioMcp={hasStdioMcp}
                       onOpenOutput={() => onTabChange("output")}
@@ -2737,6 +2750,7 @@ function AgentPresetSettingsRows({
   isSaving,
   enabledModelOptions,
   defaultModelOption,
+  hasOrgDefault,
   enabledModelsLoaded,
   hasStdioMcp,
   onOpenOutput,
@@ -2745,6 +2759,7 @@ function AgentPresetSettingsRows({
   isSaving: boolean
   enabledModelOptions: EnabledModelOption[]
   defaultModelOption: EnabledModelOption | null
+  hasOrgDefault: boolean
   enabledModelsLoaded: boolean
   hasStdioMcp: boolean
   onOpenOutput: () => void
@@ -2817,6 +2832,7 @@ function AgentPresetSettingsRows({
           allowWorkspaceDefault={allowWorkspaceDefault}
           inheritDefaultModel={inheritDefaultModel}
           defaultModelOption={defaultModelOption}
+          hasOrgDefault={hasOrgDefault}
           onSelectWorkspaceDefault={() =>
             selectWorkspaceDefaultModel(form, true)
           }

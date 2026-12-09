@@ -18,6 +18,7 @@ from tracecat.agent.default_model import resolve_org_default_model
 from tracecat.agent.preset.types import SkillBindingSpec
 from tracecat.agent.service import AgentManagementService
 from tracecat.auth.types import Role
+from tracecat.authz.controls import check_scopes
 from tracecat.content_pack.connection_test import run_connection_test
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
@@ -41,6 +42,7 @@ from tracecat.content_pack.types import (
     ConnectionStatus,
     ContentPackManifest,
     ModelUnavailableReason,
+    OAuthAuth,
     PackVersion,
     content_pack_identity_from_source_id,
     content_pack_source_id,
@@ -186,6 +188,15 @@ class ContentPackService(BaseWorkspaceService):
             raise TracecatNotFoundError(
                 f"Unknown content pack connection: {connection_id}"
             )
+        if (
+            request is not None
+            and request.auth_id is not None
+            and any(
+                isinstance(auth, OAuthAuth) and auth.id == request.auth_id
+                for auth in connection.auth
+            )
+        ):
+            check_scopes(self.role, "integration:update")
         result = await run_connection_test(
             self.session,
             role=self.role,
@@ -535,14 +546,14 @@ class ContentPackService(BaseWorkspaceService):
             )
         manifest = self.manifest
         managed_rows = await self._content_pack_managed_rows()
-        if _is_complete_and_current_or_newer(manifest, managed_rows):
-            return False
-
         live_identities = await workspace_identities(
             self.session,
             workspace.id,
             resource_types=_PACK_RESOURCE_TYPES,
         )
+        if _is_complete_and_current_or_newer(manifest, managed_rows, live_identities):
+            return False
+
         if collisions := _find_collisions(manifest, managed_rows, live_identities):
             raise TracecatConflictError(
                 "Cannot install built-in content pack because existing workspace "
@@ -1105,28 +1116,43 @@ def _min_deployed_version(managed_rows: Sequence[ManagedResource]) -> str | None
 def _is_complete_and_current_or_newer(
     manifest: ContentPackManifest,
     managed_rows: Sequence[ManagedResource],
+    live_identities: Mapping[tuple[str, tuple[str, ...]], uuid.UUID],
 ) -> bool:
     """Return True when every manifest item is owned and no row is older than manifest."""
     expected = (
         {
-            (SyncResourceType.SKILL.value, content_pack_source_id(s.slug))
-            for s in manifest.skills
+            (SyncResourceType.SKILL.value, content_pack_source_id(skill.slug)): (
+                skill.slug,
+            )
+            for skill in manifest.skills
         }
         | {
-            (SyncResourceType.AGENT_PRESET.value, content_pack_source_id(a.slug))
-            for a in manifest.agents
+            (SyncResourceType.AGENT_PRESET.value, content_pack_source_id(agent.slug)): (
+                agent.slug,
+            )
+            for agent in manifest.agents
         }
         | {
-            (SyncResourceType.WORKFLOW.value, content_pack_source_id(w.alias))
-            for w in manifest.workflows
+            (SyncResourceType.WORKFLOW.value, content_pack_source_id(workflow.alias)): (
+                workflow.alias,
+            )
+            for workflow in manifest.workflows
         }
         | {
-            (SyncResourceType.TABLE.value, content_pack_source_id(t.name))
-            for t in manifest.tables
+            (SyncResourceType.TABLE.value, content_pack_source_id(table.name)): (
+                table.name,
+            )
+            for table in manifest.tables
         }
     )
-    owned = {(row.resource_type, row.source_id) for row in managed_rows}
-    if not expected.issubset(owned):
+    owned = {(row.resource_type, row.source_id): row.local_id for row in managed_rows}
+    if not expected.keys() <= owned.keys():
+        return False
+    if any(
+        live_identities.get((resource_type, identity))
+        != owned[(resource_type, source_id)]
+        for (resource_type, source_id), identity in expected.items()
+    ):
         return False
     return not _needs_upgrade(
         [row.deployed_tag for row in managed_rows], manifest.version

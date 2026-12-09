@@ -400,6 +400,7 @@ def analyze_content_pack_workflows(
                 f"workflow {alias!r}: environment override "
                 f"{defn.config.environment!r} is forbidden in builtin workflows"
             )
+        owning_workflow = wf_by_alias.get(alias)
         _validate_workflow_action_upstream_refs(alias, defn, errors)
 
         unconditional: set[str] = set()
@@ -422,10 +423,22 @@ def analyze_content_pack_workflows(
             target_set = conditional if is_conditional else unconditional
             action_ctx = f"workflow {alias!r} action {action.ref!r}"
 
-            # Direct SECRETS.<name> references in action args or run_if.
+            if action.environment not in (
+                None,
+                "",
+                DEFAULT_SECRETS_ENVIRONMENT,
+            ):
+                errors.append(
+                    f"{action_ctx}: environment override "
+                    f"{action.environment!r} is forbidden in builtin workflows"
+                )
+
+            # Direct SECRETS.<name> references in action inputs and control flow.
             action_secret_refs = _extract_secret_refs(
                 action.args
             ) | _extract_secret_refs(action.run_if)
+            action_secret_refs.update(_extract_secret_refs(action.for_each))
+            action_secret_refs.update(_extract_secret_refs(action.wait_until))
             if action_secret_refs:
                 target_set.update(
                     _resolve_secret_connections(
@@ -454,7 +467,10 @@ def analyze_content_pack_workflows(
                     or (child_id is not None and not isinstance(child_id, str))
                 )
                 if is_dynamic:
-                    if action.ref not in root_workflow.dynamic_child_overrides:
+                    if (
+                        owning_workflow is None
+                        or action.ref not in owning_workflow.dynamic_child_overrides
+                    ):
                         errors.append(
                             f"{action_ctx}: dynamic core.workflow.execute target "
                             "requires an explicit entry in dynamic_child_overrides"

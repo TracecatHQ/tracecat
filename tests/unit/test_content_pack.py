@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 import yaml
 from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.auth.types import Role
 from tracecat.content_pack import gate as gate_module
 from tracecat.content_pack import router as pack_router
+from tracecat.content_pack import service as pack_service_module
+from tracecat.content_pack.dependencies import (
+    RegistryCatalog,
+    validate_content_pack_workflow_dependencies,
+)
 from tracecat.content_pack.evaluate import (
     evaluate_connection,
     evaluate_content_pack,
@@ -31,7 +39,13 @@ from tracecat.content_pack.manifest import (
     skill_tools,
     validate_manifest,
 )
-from tracecat.content_pack.schemas import InstallStatusRead, ModelStatusRead
+from tracecat.content_pack.schemas import (
+    ConnectionTestOutcome,
+    ConnectionTestRead,
+    ConnectionTestRequest,
+    InstallStatusRead,
+    ModelStatusRead,
+)
 from tracecat.content_pack.service import (
     ContentPackDisabledError,
     ContentPackService,
@@ -40,12 +54,20 @@ from tracecat.content_pack.types import (
     ConnectionFacts,
     ConnectionStatus,
     ContentPackManifest,
+    ContentPackWorkflow,
     ModelUnavailableReason,
     OAuthAuth,
     SecretAuth,
 )
-from tracecat.exceptions import TracecatConflictError, TracecatValidationError
+from tracecat.dsl.common import DSLEntrypoint, DSLInput
+from tracecat.dsl.schemas import ActionStatement, DSLConfig
+from tracecat.exceptions import (
+    ScopeDeniedError,
+    TracecatConflictError,
+    TracecatValidationError,
+)
 from tracecat.feature_flags import FeatureFlag
+from tracecat.workspace_sync.schemas import WorkflowResourceSpec
 
 pytestmark = pytest.mark.usefixtures("fixture_content_pack_dir")
 
@@ -617,8 +639,11 @@ async def test_install_route_maps_tracecat_errors_to_4xx(
                     "agent:create",
                     "agent:update",
                     "table:create",
+                    "table:update",
                     "workflow:create",
+                    "workflow:update",
                     "schedule:create",
+                    "schedule:update",
                 }
             )
         }
@@ -1068,6 +1093,188 @@ def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
             workflow_specs={"tc_test_wf": spec_unknown_action},
             catalog=catalog,
         )
+
+
+def test_workflow_dependency_extractor_reads_secrets_from_for_each() -> None:
+    manifest = load_manifest()
+    workflow = ContentPackWorkflow(
+        alias="tc_for_each_secrets",
+        title="For each secrets",
+        requires=["crowdstrike"],
+    )
+    action = ActionStatement(
+        ref="iterate",
+        action="core.transform.reshape",
+        args={"value": 1},
+        for_each="${{ SECRETS.crowdstrike.CROWDSTRIKE_CLIENT_ID }}",
+    )
+    spec = WorkflowResourceSpec(
+        id="content_pack:tc_for_each_secrets",
+        alias=workflow.alias,
+        definition=DSLInput(
+            title=workflow.title,
+            description="",
+            entrypoint=DSLEntrypoint(ref=action.ref),
+            config=DSLConfig(),
+            actions=[action],
+        ),
+    )
+
+    validate_content_pack_workflow_dependencies(
+        manifest.model_copy(update={"workflows": [workflow]}),
+        workflow_specs={workflow.alias: spec},
+        catalog=RegistryCatalog(
+            templates={},
+            action_secrets={},
+            known_actions=frozenset({"core.transform.reshape"}),
+        ),
+    )
+
+
+def test_workflow_dependency_extractor_rejects_action_environment_override() -> None:
+    manifest = load_manifest()
+    workflow = ContentPackWorkflow(
+        alias="tc_action_environment",
+        title="Action environment",
+        requires=[],
+    )
+    action = ActionStatement(
+        ref="reshape",
+        action="core.transform.reshape",
+        args={"value": 1},
+        environment="staging",
+    )
+    spec = WorkflowResourceSpec(
+        id="content_pack:tc_action_environment",
+        alias=workflow.alias,
+        definition=DSLInput(
+            title=workflow.title,
+            description="",
+            entrypoint=DSLEntrypoint(ref=action.ref),
+            config=DSLConfig(),
+            actions=[action],
+        ),
+    )
+
+    with pytest.raises(ValueError, match="action 'reshape': environment override"):
+        validate_content_pack_workflow_dependencies(
+            manifest.model_copy(update={"workflows": [workflow]}),
+            workflow_specs={workflow.alias: spec},
+            catalog=RegistryCatalog(
+                templates={},
+                action_secrets={},
+                known_actions=frozenset({"core.transform.reshape"}),
+            ),
+        )
+
+
+def test_dynamic_child_override_belongs_to_the_child_workflow() -> None:
+    manifest = load_manifest()
+    parent = ContentPackWorkflow(
+        alias="tc_parent",
+        title="Parent",
+        requires=[],
+        dynamic_child_overrides=["dynamic_child"],
+    )
+    child = ContentPackWorkflow(
+        alias="tc_child",
+        title="Child",
+        requires=[],
+    )
+    parent_action = ActionStatement(
+        ref="call_child",
+        action="core.workflow.execute",
+        args={"workflow_alias": "tc_child"},
+    )
+    child_action = ActionStatement(
+        ref="dynamic_child",
+        action="core.workflow.execute",
+        args={"workflow_alias": "${{ ACTIONS.target.result }}"},
+        depends_on=["target"],
+    )
+    child_target = ActionStatement(
+        ref="target",
+        action="core.transform.apply",
+        args={"value": "tc_child"},
+    )
+
+    def _spec(
+        workflow: ContentPackWorkflow, actions: list[ActionStatement]
+    ) -> WorkflowResourceSpec:
+        return WorkflowResourceSpec(
+            id=f"content_pack:{workflow.alias}",
+            alias=workflow.alias,
+            definition=DSLInput(
+                title=workflow.title,
+                description="",
+                entrypoint=DSLEntrypoint(ref=actions[0].ref),
+                config=DSLConfig(),
+                actions=actions,
+            ),
+        )
+
+    with pytest.raises(
+        ValueError,
+        match="workflow 'tc_child' action 'dynamic_child': dynamic",
+    ):
+        validate_content_pack_workflow_dependencies(
+            manifest.model_copy(update={"workflows": [parent, child]}),
+            workflow_specs={
+                parent.alias: _spec(parent, [parent_action]),
+                child.alias: _spec(child, [child_target, child_action]),
+            },
+            catalog=RegistryCatalog(
+                templates={},
+                action_secrets={},
+                known_actions=frozenset(
+                    {"core.workflow.execute", "core.transform.apply"}
+                ),
+            ),
+        )
+
+
+@pytest.mark.anyio
+async def test_connection_test_requires_integration_update_for_oauth_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
+    jira = _connection(load_manifest(), "jira")
+    oauth_auth = next(auth for auth in jira.auth if isinstance(auth, OAuthAuth))
+    secret_auth = next(auth for auth in jira.auth if isinstance(auth, SecretAuth))
+    role = Role(
+        type="service",
+        service_id="tracecat-service",
+        organization_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        scopes=frozenset({"secret:update", "variable:update"}),
+    )
+    service = ContentPackService(session=cast(AsyncSession, None), role=role)
+    run_probe = AsyncMock(
+        return_value=ConnectionTestRead(
+            connection_id="jira",
+            outcome=ConnectionTestOutcome.OK,
+            message="Probe succeeded.",
+            tested_at=datetime.now(UTC),
+        )
+    )
+    monkeypatch.setattr(pack_service_module, "run_connection_test", run_probe)
+
+    with pytest.raises(ScopeDeniedError):
+        await service.test_connection(
+            "jira",
+            ConnectionTestRequest(auth_id=oauth_auth.id, persist=False),
+        )
+    run_probe.assert_not_awaited()
+
+    result = await service.test_connection(
+        "jira",
+        ConnectionTestRequest(auth_id=secret_auth.id, persist=False),
+    )
+    assert result.outcome == ConnectionTestOutcome.OK
+    run_probe.assert_awaited_once()
 
 
 def test_load_registry_catalog_propagates_import_errors(
@@ -1527,8 +1734,11 @@ async def test_install_endpoint_refused_when_flag_off(
                     "agent:create",
                     "agent:update",
                     "table:create",
+                    "table:update",
                     "workflow:create",
+                    "workflow:update",
                     "schedule:create",
+                    "schedule:update",
                 }
             )
         }

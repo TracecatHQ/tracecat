@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import func, select
@@ -49,6 +50,7 @@ from tracecat.db.models import (
     SkillVersionFile,
     Table,
     User,
+    Workflow,
     Workspace,
     WorkspaceSyncResourceMapping,
 )
@@ -65,6 +67,8 @@ from tracecat.managed_resources.source_setting import (
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableUpdate
 from tracecat.tables.service import TablesService
+from tracecat.workflow.management import management as workflow_management_module
+from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workspace_sync.adapters.base import CONTENT_PACK_MAPPING_NAMESPACE
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.schemas import WorkspaceSyncExportRequest
@@ -214,6 +218,88 @@ async def test_startup_apply_installs_only_untouched_workspaces(
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
     with pytest.raises(ContentPackDisabledError):
         await fresh_svc.install()
+
+
+async def test_install_restores_deleted_managed_workflow(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = await _new_workspace(
+        session, svc_organization, name="deleted-pack-workflow"
+    )
+    role = _oss_role(workspace)
+    role = role.model_copy(
+        update={
+            "scopes": frozenset(role.scopes or ()) | {"workflow:delete"},
+        }
+    )
+    service = ContentPackService(session, role=role)
+    await service.install()
+
+    workflow_alias = load_manifest().workflows[0].alias
+    workflow = await session.scalar(
+        select(Workflow).where(
+            Workflow.workspace_id == workspace.id,
+            Workflow.alias == workflow_alias,
+        )
+    )
+    assert workflow is not None
+    managed = await session.scalar(
+        select(ManagedResource).where(
+            ManagedResource.workspace_id == workspace.id,
+            ManagedResource.resource_type == SyncResourceType.WORKFLOW.value,
+            ManagedResource.local_id == workflow.id,
+        )
+    )
+    assert managed is not None
+
+    monkeypatch.setattr(
+        workflow_management_module.bridge, "delete_schedule", AsyncMock()
+    )
+    with managed_write_bypass():
+        await WorkflowsManagementService(session, role=role).delete_workflow(
+            workflow.id
+        )
+
+    assert (
+        await session.scalar(
+            select(Workflow).where(
+                Workflow.workspace_id == workspace.id,
+                Workflow.alias == workflow_alias,
+            )
+        )
+        is None
+    )
+    assert (
+        await session.scalar(
+            select(ManagedResource).where(
+                ManagedResource.workspace_id == workspace.id,
+                ManagedResource.resource_type == SyncResourceType.WORKFLOW.value,
+                ManagedResource.local_id == workflow.id,
+            )
+        )
+        is not None
+    )
+
+    await service.install()
+
+    restored = await session.scalar(
+        select(Workflow).where(
+            Workflow.workspace_id == workspace.id,
+            Workflow.alias == workflow_alias,
+        )
+    )
+    assert restored is not None
+    updated_managed = await session.scalar(
+        select(ManagedResource).where(
+            ManagedResource.workspace_id == workspace.id,
+            ManagedResource.resource_type == SyncResourceType.WORKFLOW.value,
+            ManagedResource.source_id == managed.source_id,
+        )
+    )
+    assert updated_managed is not None
+    assert updated_managed.local_id == restored.id
 
 
 async def test_upgrade_updates_skill_row_preserves_customer_bindings_and_never_downgrades(

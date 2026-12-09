@@ -36,10 +36,7 @@ import {
   LockedFeatureChip,
   LockedFeatureModal,
 } from "@/components/locked-feature-modal"
-import {
-  SetupTracecatDialog,
-  useSetupTracecat,
-} from "@/components/onboarding/setup-tracecat-dialog"
+import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import { AppMenu } from "@/components/sidebar/app-menu"
 import { SidebarUserNav } from "@/components/sidebar/sidebar-user-nav"
 import {
@@ -646,9 +643,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         />
       </SidebarFooter>
       <SidebarRail />
-      {canViewAgents === true && ossSetupEnabled && (
-        <SetupTracecatDialog workspaceId={workspaceId} />
-      )}
     </Sidebar>
   )
 }
