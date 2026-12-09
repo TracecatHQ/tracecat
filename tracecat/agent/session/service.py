@@ -621,21 +621,23 @@ class AgentSessionService(BaseWorkspaceService):
         entitled. The executor resolves each through the platform catalog and
         stages it in the namespaced plugin, separately from workspace skills.
         """
-        if self._workspace_chat_entitled_cache is None:
-            self._workspace_chat_entitled_cache = await is_workspace_chat_entitled(
-                self.session, self.role
-            )
-        if not self._workspace_chat_entitled_cache:
+        entitled: bool | None = getattr(self, "_workspace_chat_entitled_cache", None)
+        if entitled is None:
+            entitled = await is_workspace_chat_entitled(self.session, self.role)
+            self._workspace_chat_entitled_cache = entitled
+        if not entitled:
             return None
         return list(BUILTIN_WORKSPACE_CHAT_SKILLS)
 
     async def _forms_enabled(self) -> bool:
         """Whether this organization has the forms entitlement."""
-        if self._forms_enabled_cache is None:
-            self._forms_enabled_cache = await is_org_entitled(
+        enabled: bool | None = getattr(self, "_forms_enabled_cache", None)
+        if enabled is None:
+            enabled = await is_org_entitled(
                 self.session, self.organization_id, Entitlement.FORMS
             )
-        return self._forms_enabled_cache
+            self._forms_enabled_cache = enabled
+        return enabled
 
     async def _page_context_prompt(
         self, agent_session: AgentSession, page_context: ChatPageContext | None
@@ -1916,7 +1918,8 @@ class AgentSessionService(BaseWorkspaceService):
 
     async def is_first_prompt_for_session(self, session_id: uuid.UUID) -> bool:
         """Check whether this session has any persisted local history yet."""
-        if (cached := self._first_prompt_cache.get(session_id)) is not None:
+        cache: dict[uuid.UUID, bool] | None = getattr(self, "_first_prompt_cache", None)
+        if cache is not None and (cached := cache.get(session_id)) is not None:
             return cached
         stmt = (
             select(AgentSessionHistory.id)
@@ -1928,7 +1931,10 @@ class AgentSessionService(BaseWorkspaceService):
         )
         result = await self.session.execute(stmt)
         is_first = result.scalar_one_or_none() is None
-        self._first_prompt_cache[session_id] = is_first
+        if cache is None:
+            cache = {}
+            self._first_prompt_cache = cache
+        cache[session_id] = is_first
         return is_first
 
     async def _read_admission_flags(self, session_id: uuid.UUID) -> tuple[bool, bool]:
@@ -2815,7 +2821,13 @@ class AgentSessionService(BaseWorkspaceService):
             is AgentSessionService.has_pending_approvals
         ):
             has_pending, is_first = await self._read_admission_flags(agent_session.id)
-            self._first_prompt_cache[agent_session.id] = is_first
+            cache: dict[uuid.UUID, bool] | None = getattr(
+                self, "_first_prompt_cache", None
+            )
+            if cache is None:
+                cache = {}
+                self._first_prompt_cache = cache
+            cache[agent_session.id] = is_first
         else:
             has_pending = await self.has_pending_approvals(agent_session.id)
         if has_pending:
