@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from tracecat import config
 from tracecat.api import app as app_module
 from tracecat.api.app import _effective_schema_paths, create_app
+from tracecat.auth.enums import AuthType
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -192,7 +193,8 @@ def test_prebuilt_openapi_falls_back_when_auth_routes_mismatch(
     )
     assert gen_result.returncode == 0, gen_result.stdout + gen_result.stderr
 
-    # Current test process runs basic-only (no OIDC routes), so baked basic+oidc has extra paths.
+    # Pin runtime auth types to basic-only so the mismatch does not depend on the test env.
+    monkeypatch.setattr(config, "TRACECAT__AUTH_TYPES", {AuthType.BASIC})
     monkeypatch.setattr(config, "TRACECAT__API_DOCS_ENABLED", False)
     monkeypatch.setattr(config, "TRACECAT__API_OPENAPI_SPEC_PATH", str(spec_path))
 

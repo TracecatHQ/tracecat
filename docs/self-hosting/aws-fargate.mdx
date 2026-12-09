@@ -79,7 +79,7 @@ Provisioning takes about 10-20 minutes due to RDS and ECS startup.
 
 Once deployed, access your instance at:
 - UI: `https://<domain>`
-- OpenAPI schema: `https://<domain>/api/openapi.json` (Swagger UI at `/api/docs` and ReDoc at `/api/redoc` are off by default; set `extra_environment = { TRACECAT__API_DOCS_ENABLED = "true" }` in your Terraform configuration to enable them)
+- OpenAPI schema: `https://<domain>/api/openapi.json` (Swagger UI at `/api/docs` and ReDoc at `/api/redoc` are off by default; set `extra_environment = { TRACECAT__API_DOCS_ENABLED = "true" }` in your Terraform configuration to enable them. Values in `extra_environment` are stored in plaintext in ECS task definitions and Terraform state; do not put secrets there.)
 - MCP: `https://<domain>/mcp`
 
 ## First login
