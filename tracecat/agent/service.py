@@ -78,6 +78,7 @@ from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
+    TracecatValidationError,
 )
 from tracecat.integrations.aws_assume_role import build_workspace_external_id
 from tracecat.logger import logger
@@ -236,10 +237,20 @@ def _refresh_vertex_token(credentials_blob: str) -> str:
 
     Isolated so it can be called via ``asyncio.to_thread``.
     """
-    creds = service_account.Credentials.from_service_account_info(
-        orjson.loads(credentials_blob),
-        scopes=[_GOOGLE_CLOUD_SCOPE],
-    )
+    try:
+        info = orjson.loads(credentials_blob)
+        if not isinstance(info, dict):
+            raise TracecatValidationError(
+                "Invalid Vertex AI service account credentials JSON."
+            )
+        creds = service_account.Credentials.from_service_account_info(
+            info,
+            scopes=[_GOOGLE_CLOUD_SCOPE],
+        )
+    except (TypeError, ValueError) as exc:
+        raise TracecatValidationError(
+            "Invalid Vertex AI service account credentials JSON."
+        ) from exc
     creds.refresh(GoogleAuthRequest())
     return creds.token
 
@@ -276,7 +287,7 @@ async def _resolve_azure_ad_token(
     if not present_keys:
         return credentials
     if len(present_keys) != len(configured):
-        raise ValueError(
+        raise TracecatValidationError(
             "Azure Entra client credentials require AZURE_TENANT_ID, "
             "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET."
         )
