@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import Literal, cast
+from typing import Any, Literal, cast
 from unittest.mock import Mock
 
 import httpx
@@ -47,6 +47,9 @@ from tracecat.agent.sandbox.llm_proxy import (
     _rewrite_json_body,
     _UpstreamRateLimited,
     build_llm_routing_plan,
+    create_direct_llm_http_client,
+    create_disabled_cookie_jar,
+    create_managed_llm_http_client,
 )
 from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
 from tracecat.observability.otel import (
@@ -54,7 +57,7 @@ from tracecat.observability.otel import (
     initialize_platform_tracing,
     shutdown_platform_tracing,
 )
-from tracecat.outbound import OutboundHTTPTransport
+from tracecat.outbound import OutboundHTTPTransport, create_outbound_http_client
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorKind,
@@ -3477,3 +3480,533 @@ def test_importing_llm_proxy_does_not_load_agent_service() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+async def _send_unix_post(
+    socket_path: Path,
+    body: bytes,
+    *,
+    authorization: str,
+) -> bytes:
+    reader, writer = await asyncio.open_unix_connection(socket_path)
+    try:
+        request = (
+            b"POST /v1/messages HTTP/1.1\r\n"
+            b"Host: localhost\r\n"
+            b"Content-Type: application/json\r\n"
+            + f"Authorization: {authorization}\r\n".encode("ascii")
+            + f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+            + body
+        )
+        writer.write(request)
+        await writer.drain()
+        return await asyncio.wait_for(reader.read(), timeout=2)
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+@pytest.mark.anyio
+async def test_shared_client_factories_produce_stateless_clients() -> None:
+    """Factory helpers build stateless, cross-tenant-safe managed and direct clients."""
+    custom_limits = httpx.Limits(
+        max_connections=250,
+        max_keepalive_connections=40,
+        keepalive_expiry=3.5,
+    )
+    custom_timeout = httpx.Timeout(connect=3.0, read=90.0, write=10.0, pool=15.0)
+    managed = create_managed_llm_http_client(
+        limits=custom_limits, timeout=custom_timeout
+    )
+    direct = create_direct_llm_http_client(limits=custom_limits, timeout=custom_timeout)
+    try:
+        assert managed.auth is None
+        assert direct.auth is None
+        assert managed.follow_redirects is False
+        assert direct.follow_redirects is False
+        assert managed.timeout == custom_timeout
+        assert direct.timeout == custom_timeout
+        assert _tls_context(managed) is llm_proxy._upstream_ssl_context()
+        assert _tls_context(direct) is llm_proxy._upstream_ssl_context()
+        assert isinstance(direct._transport, OutboundHTTPTransport)
+        assert direct._transport._origin is None
+        assert direct._trust_env is False
+
+        # Direct mutation of the disabled cookie jar must remain a no-op.
+        managed.cookies.set("session", "leak", domain="gateway.local")
+        direct.cookies.set("session", "leak", domain="api.example.com")
+        assert len(managed.cookies) == 0
+        assert len(direct.cookies) == 0
+    finally:
+        await managed.aclose()
+        await direct.aclose()
+
+
+@pytest.mark.anyio
+async def test_injected_clients_survive_stop_and_restart(
+    short_socket_path: Path,
+) -> None:
+    """Injected managed and direct clients are never closed by proxy.stop()."""
+    managed = create_managed_llm_http_client()
+    direct = create_direct_llm_http_client()
+    try:
+        proxy = LLMSocketProxy(
+            short_socket_path,
+            _direct_plan(),
+            managed_client=managed,
+            direct_client=direct,
+        )
+        for _ in range(2):
+            await proxy.start()
+            assert proxy._client is managed
+            assert proxy._direct_client is direct
+            assert proxy._direct_client_for_request() is direct
+            await proxy.stop()
+            assert not managed.is_closed
+            assert not direct.is_closed
+            assert proxy._client is None
+            assert proxy._direct_client is None
+    finally:
+        await managed.aclose()
+        await direct.aclose()
+
+
+@pytest.mark.anyio
+async def test_partial_injection_closes_only_owned_client(
+    short_socket_path: Path,
+) -> None:
+    """When only one client is injected, stop() closes only the proxy-owned client."""
+    shared_managed = create_managed_llm_http_client()
+    shared_direct = create_direct_llm_http_client()
+    try:
+        # Inject managed only: lazy direct client is owned and closed on stop().
+        proxy_a = LLMSocketProxy(
+            short_socket_path,
+            _direct_plan(),
+            managed_client=shared_managed,
+        )
+        await proxy_a.start()
+        assert proxy_a._direct_client is None
+        owned_direct = proxy_a._direct_client_for_request()
+        assert owned_direct is not shared_direct
+        await proxy_a.stop()
+        assert not shared_managed.is_closed
+        assert owned_direct.is_closed
+
+        # Inject direct only: managed client is owned and closed on stop().
+        proxy_b = LLMSocketProxy(
+            short_socket_path,
+            _direct_plan(),
+            direct_client=shared_direct,
+        )
+        await proxy_b.start()
+        owned_managed = proxy_b._client
+        assert owned_managed is not None
+        assert proxy_b._direct_client is shared_direct
+        await proxy_b.stop()
+        assert owned_managed.is_closed
+        assert not shared_direct.is_closed
+    finally:
+        await shared_managed.aclose()
+        await shared_direct.aclose()
+
+
+@pytest.mark.anyio
+async def test_two_proxies_share_one_pool_without_cross_tenant_leak() -> None:
+    """Two concurrent proxies share one managed and one direct client pool cleanly.
+
+    Stopping one proxy leaves the shared clients open for the other proxy, and
+    per-request Authorization headers stay isolated per tenant.
+    """
+    seen_managed: list[tuple[str, str | None]] = []
+    seen_direct: list[tuple[str, str | None]] = []
+
+    def managed_handler(request: httpx.Request) -> httpx.Response:
+        seen_managed.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(200, json={"route": "managed"})
+
+    def direct_handler(request: httpx.Request) -> httpx.Response:
+        seen_direct.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(200, json={"route": "direct"})
+
+    managed_transport = httpx.MockTransport(managed_handler)
+    direct_transport = httpx.MockTransport(direct_handler)
+    shared_managed = httpx.AsyncClient(
+        transport=managed_transport,
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    )
+    shared_direct = httpx.AsyncClient(
+        transport=direct_transport,
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    )
+    plan_a = LLMRoutingPlan(
+        managed_route=LLMRoute(
+            base_url="http://gateway", model_provider="anthropic", mode="managed"
+        ),
+        direct_routes={
+            "tenant-a-model": LLMRoute(
+                base_url="https://provider.example.com/v1",
+                model_provider="custom-model-provider",
+                authorization="Bearer direct-key-tenant-a",
+            )
+        },
+    )
+    plan_b = LLMRoutingPlan(
+        managed_route=LLMRoute(
+            base_url="http://gateway", model_provider="anthropic", mode="managed"
+        ),
+        direct_routes={
+            "tenant-b-model": LLMRoute(
+                base_url="https://provider.example.com/v1",
+                model_provider="custom-model-provider",
+                authorization="Bearer direct-key-tenant-b",
+            )
+        },
+    )
+
+    try:
+        with TemporaryDirectory() as directory:
+            sock_a = Path(directory) / "a.sock"
+            sock_b = Path(directory) / "b.sock"
+            proxy_a = LLMSocketProxy(
+                sock_a,
+                plan_a,
+                managed_client=shared_managed,
+                direct_client=shared_direct,
+            )
+            proxy_b = LLMSocketProxy(
+                sock_b,
+                plan_b,
+                managed_client=shared_managed,
+                direct_client=shared_direct,
+            )
+            await proxy_a.start()
+            await proxy_b.start()
+            try:
+                assert proxy_a._client is proxy_b._client is shared_managed
+                assert proxy_a._direct_client is proxy_b._direct_client is shared_direct
+
+                resp_a_managed = await _send_unix_post(
+                    sock_a,
+                    b'{"model":"managed-model"}',
+                    authorization="Bearer managed-token-a",
+                )
+                resp_a_direct = await _send_unix_post(
+                    sock_a,
+                    b'{"model":"tenant-a-model"}',
+                    authorization="Bearer managed-token-a",
+                )
+                assert resp_a_managed.startswith(b"HTTP/1.1 200 OK")
+                assert resp_a_direct.startswith(b"HTTP/1.1 200 OK")
+
+                # Stopping proxy A must not affect proxy B's shared pool.
+                await proxy_a.stop()
+                assert not shared_managed.is_closed
+                assert not shared_direct.is_closed
+
+                resp_b_managed = await _send_unix_post(
+                    sock_b,
+                    b'{"model":"managed-model"}',
+                    authorization="Bearer managed-token-b",
+                )
+                resp_b_direct = await _send_unix_post(
+                    sock_b,
+                    b'{"model":"tenant-b-model"}',
+                    authorization="Bearer managed-token-b",
+                )
+                assert resp_b_managed.startswith(b"HTTP/1.1 200 OK")
+                assert resp_b_direct.startswith(b"HTTP/1.1 200 OK")
+            finally:
+                await proxy_a.stop()
+                await proxy_b.stop()
+
+        assert seen_managed == [
+            ("http://gateway/v1/messages", "Bearer managed-token-a"),
+            ("http://gateway/v1/messages", "Bearer managed-token-b"),
+        ]
+        assert seen_direct == [
+            ("https://provider.example.com/v1/messages", "Bearer direct-key-tenant-a"),
+            ("https://provider.example.com/v1/messages", "Bearer direct-key-tenant-b"),
+        ]
+        assert not shared_managed.is_closed
+        assert not shared_direct.is_closed
+    finally:
+        await shared_managed.aclose()
+        await shared_direct.aclose()
+
+
+@pytest.mark.anyio
+async def test_two_proxies_share_real_httpcore_connection_pools() -> None:
+    """Two proxies built from the shared factories reuse identical underlying pools."""
+    shared_managed = create_managed_llm_http_client()
+    shared_direct = create_direct_llm_http_client()
+    try:
+        with TemporaryDirectory() as directory:
+            proxy_a = LLMSocketProxy(
+                Path(directory) / "a.sock",
+                _direct_plan(),
+                managed_client=shared_managed,
+                direct_client=shared_direct,
+            )
+            proxy_b = LLMSocketProxy(
+                Path(directory) / "b.sock",
+                _direct_plan(),
+                managed_client=shared_managed,
+                direct_client=shared_direct,
+            )
+            await proxy_a.start()
+            await proxy_b.start()
+            try:
+                assert proxy_a._client is not None and proxy_b._client is not None
+                assert (
+                    proxy_a._direct_client is not None
+                    and proxy_b._direct_client is not None
+                )
+                assert isinstance(proxy_a._client._transport, httpx.AsyncHTTPTransport)
+                assert isinstance(proxy_b._client._transport, httpx.AsyncHTTPTransport)
+                assert (
+                    proxy_a._client._transport._pool is proxy_b._client._transport._pool
+                )
+                assert isinstance(
+                    proxy_a._direct_client._transport, OutboundHTTPTransport
+                )
+                assert isinstance(
+                    proxy_b._direct_client._transport, OutboundHTTPTransport
+                )
+                assert (
+                    proxy_a._direct_client._transport._pool
+                    is proxy_b._direct_client._transport._pool
+                )
+            finally:
+                await proxy_a.stop()
+                await proxy_b.stop()
+    finally:
+        await shared_managed.aclose()
+        await shared_direct.aclose()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("route_kind", ["managed", "direct"])
+async def test_shared_client_does_not_persist_set_cookie_between_requests(
+    route_kind: Literal["managed", "direct"],
+) -> None:
+    """An upstream Set-Cookie on tenant A's response must never reach tenant B."""
+    observed_cookies: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        observed_cookies.append(request.headers.get("cookie"))
+        return httpx.Response(
+            200,
+            headers={"Set-Cookie": "session=tenant-a-secret; Path=/; HttpOnly"},
+            json={"ok": True},
+        )
+
+    shared_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler),
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    )
+    if route_kind == "managed":
+        plan = _routing_plan()
+        body = b'{"model":"managed-model"}'
+        managed_client = shared_client
+        direct_client = None
+    else:
+        plan = _direct_plan()
+        body = b'{"model":"customer-alias"}'
+        managed_client = None
+        direct_client = shared_client
+
+    try:
+        with TemporaryDirectory() as directory:
+            sock_a = Path(directory) / "a.sock"
+            sock_b = Path(directory) / "b.sock"
+            proxy_a = LLMSocketProxy(
+                sock_a,
+                plan,
+                managed_client=managed_client,
+                direct_client=direct_client,
+            )
+            proxy_b = LLMSocketProxy(
+                sock_b,
+                plan,
+                managed_client=managed_client,
+                direct_client=direct_client,
+            )
+            await proxy_a.start()
+            await proxy_b.start()
+            try:
+                resp_a = await _send_unix_post(
+                    sock_a, body, authorization="Bearer token-a"
+                )
+                resp_b = await _send_unix_post(
+                    sock_b, body, authorization="Bearer token-b"
+                )
+                assert resp_a.startswith(b"HTTP/1.1 200 OK")
+                assert resp_b.startswith(b"HTTP/1.1 200 OK")
+            finally:
+                await proxy_a.stop()
+                await proxy_b.stop()
+
+        assert observed_cookies == [None, None]
+        assert len(shared_client.cookies) == 0
+    finally:
+        await shared_client.aclose()
+
+
+@pytest.mark.anyio
+async def test_owned_client_does_not_persist_set_cookie_between_requests(
+    short_socket_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Even without injection, LLMSocketProxy disables cookies on its owned client."""
+    observed_cookies: list[str | None] = []
+    real_async_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        observed_cookies.append(request.headers.get("cookie"))
+        return httpx.Response(
+            200,
+            headers={"Set-Cookie": "sid=should-not-stick; Path=/"},
+            json={"ok": True},
+        )
+
+    def make_client(**kwargs: Any) -> httpx.AsyncClient:
+        kwargs.pop("verify", None)
+        kwargs.pop("limits", None)
+        return real_async_client(
+            transport=httpx.MockTransport(handler),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(httpx, "AsyncClient", make_client)
+    proxy = LLMSocketProxy(short_socket_path, _routing_plan())
+    await proxy.start()
+    try:
+        for _ in range(2):
+            response = await _send_unix_post(
+                short_socket_path,
+                b'{"model":"managed-model"}',
+                authorization="Bearer token",
+            )
+            assert response.startswith(b"HTTP/1.1 200 OK")
+        assert proxy._client is not None
+        assert len(proxy._client.cookies) == 0
+    finally:
+        await proxy.stop()
+
+    assert observed_cookies == [None, None]
+
+
+@pytest.mark.anyio
+async def test_injected_client_validation_rejects_stateful_or_unguarded_clients(
+    tmp_path: Path,
+) -> None:
+    """LLMSocketProxy fails closed when an injected client can leak state or bypass SSRF."""
+    sock = tmp_path / "llm.sock"
+    plan = _direct_plan()
+
+    async with httpx.AsyncClient() as default_cookie_client:
+        with pytest.raises(ValueError, match="disable cookies"):
+            LLMSocketProxy(sock, plan, managed_client=default_cookie_client)
+
+    async with httpx.AsyncClient(
+        auth=("user", "pass"), cookies=create_disabled_cookie_jar()
+    ) as auth_client:
+        with pytest.raises(ValueError, match="client-level auth"):
+            LLMSocketProxy(sock, plan, managed_client=auth_client)
+
+    async with httpx.AsyncClient(
+        headers={"Authorization": "Bearer leaked"},
+        cookies=create_disabled_cookie_jar(),
+    ) as header_client:
+        with pytest.raises(ValueError, match="extra default headers"):
+            LLMSocketProxy(sock, plan, managed_client=header_client)
+
+    async with httpx.AsyncClient(
+        params={"api_key": "secret"}, cookies=create_disabled_cookie_jar()
+    ) as params_client:
+        with pytest.raises(ValueError, match="default query parameters"):
+            LLMSocketProxy(sock, plan, managed_client=params_client)
+
+    async with httpx.AsyncClient(
+        base_url="https://tenant-a.example.com", cookies=create_disabled_cookie_jar()
+    ) as base_url_client:
+        with pytest.raises(ValueError, match="base_url"):
+            LLMSocketProxy(sock, plan, managed_client=base_url_client)
+
+    async with httpx.AsyncClient(
+        follow_redirects=True, cookies=create_disabled_cookie_jar()
+    ) as redirect_client:
+        with pytest.raises(ValueError, match="follow_redirects=False"):
+            LLMSocketProxy(sock, plan, managed_client=redirect_client)
+
+    # A managed client (plain AsyncHTTPTransport) must never be accepted as direct_client.
+    async with create_managed_llm_http_client() as managed_client:
+        with pytest.raises(ValueError, match="OutboundHTTPTransport"):
+            LLMSocketProxy(sock, plan, direct_client=managed_client)
+
+    # An origin-bound outbound client cannot be shared across routes.
+    async with create_outbound_http_client(
+        origin_url="https://tenant-a.example.com",
+        cookies=create_disabled_cookie_jar(),
+    ) as origin_bound_client:
+        with pytest.raises(ValueError, match="origin_url"):
+            LLMSocketProxy(sock, plan, direct_client=origin_bound_client)
+
+    # Closed clients are rejected both at construction and on start().
+    closed_client = create_managed_llm_http_client()
+    await closed_client.aclose()
+    with pytest.raises(ValueError, match="already closed"):
+        LLMSocketProxy(sock, plan, managed_client=closed_client)
+
+    closing_later = create_managed_llm_http_client()
+    proxy = LLMSocketProxy(sock, plan, managed_client=closing_later)
+    await closing_later.aclose()
+    with pytest.raises(ValueError, match="already closed"):
+        await proxy.start()
+
+
+@pytest.mark.anyio
+async def test_start_failure_closes_owned_client_but_preserves_injected_client(
+    short_socket_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If unix socket bind fails in start(), owned clients close and injected ones survive."""
+
+    async def fail_unix_server(*_args: object, **_kwargs: object) -> asyncio.Server:
+        raise OSError("bind failed")
+
+    monkeypatch.setattr(asyncio, "start_unix_server", fail_unix_server)
+
+    # Injected client survives failed start().
+    shared = create_managed_llm_http_client()
+    try:
+        proxy_shared = LLMSocketProxy(
+            short_socket_path, _routing_plan(), managed_client=shared
+        )
+        with pytest.raises(OSError, match="bind failed"):
+            await proxy_shared.start()
+        assert not shared.is_closed
+        assert proxy_shared._client is None
+    finally:
+        await shared.aclose()
+
+    # Owned client is closed on failed start().
+    created: list[httpx.AsyncClient] = []
+    real_factory = llm_proxy.create_managed_llm_http_client
+
+    def track_factory() -> httpx.AsyncClient:
+        client = real_factory()
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(llm_proxy, "create_managed_llm_http_client", track_factory)
+    proxy_owned = LLMSocketProxy(short_socket_path, _routing_plan())
+    with pytest.raises(OSError, match="bind failed"):
+        await proxy_owned.start()
+    assert len(created) == 1
+    assert created[0].is_closed
+    assert proxy_owned._client is None

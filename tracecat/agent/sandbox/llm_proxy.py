@@ -9,6 +9,7 @@ backend without direct network access.
 from __future__ import annotations
 
 import asyncio
+import http.cookiejar
 import math
 import os
 import re
@@ -87,10 +88,12 @@ from tracecat.network import DisallowedUrlError
 from tracecat.observability.otel import get_platform_tracing
 from tracecat.observability.sentry import capture_activity_failure
 from tracecat.observability.types import PlatformErrorCapture, ProxyFailureContext
-from tracecat.outbound import create_outbound_http_client
+from tracecat.outbound import OutboundHTTPTransport, create_outbound_http_client
 from tracecat.runtime.errors import RuntimeErrorClassification, RuntimeErrorKind
 
 if TYPE_CHECKING:
+    import urllib.request
+
     from tracecat.agent.service import AgentManagementService
 
 # Strip a trailing "/vN" segment (with optional trailing slash) from a
@@ -1315,6 +1318,194 @@ def _upstream_ssl_context() -> ssl.SSLContext:
     return httpx.create_ssl_context(verify=True, trust_env=True)
 
 
+_ALLOWED_SHARED_CLIENT_HEADERS = frozenset(
+    {
+        "accept",
+        "accept-encoding",
+        "connection",
+        "user-agent",
+    }
+)
+
+
+class _RejectAllCookiesPolicy(http.cookiejar.DefaultCookiePolicy):
+    """Cookie policy that refuses to store or return any cookie."""
+
+    def set_ok(
+        self,
+        cookie: http.cookiejar.Cookie,
+        request: urllib.request.Request,
+    ) -> bool:
+        return False
+
+    def return_ok(
+        self,
+        cookie: http.cookiejar.Cookie,
+        request: urllib.request.Request,
+    ) -> bool:
+        return False
+
+    def domain_return_ok(
+        self,
+        domain: str,
+        request: urllib.request.Request,
+    ) -> bool:
+        return False
+
+    def path_return_ok(
+        self,
+        path: str,
+        request: urllib.request.Request,
+    ) -> bool:
+        return False
+
+
+class _DisabledCookieJar(http.cookiejar.CookieJar):
+    """Stateless cookie jar that never persists or attaches cookies.
+
+    HTTPX extracts ``Set-Cookie`` headers into ``client.cookies`` on every
+    response. Sharing a default jar across requests or tenants would replay one
+    slice's cookies onto another slice's requests.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(policy=_RejectAllCookiesPolicy())
+
+    def extract_cookies(self, response: Any, request: Any) -> None:
+        return
+
+    def add_cookie_header(self, request: Any) -> None:
+        return
+
+    def set_cookie(self, cookie: http.cookiejar.Cookie) -> None:
+        return
+
+
+def create_disabled_cookie_jar() -> http.cookiejar.CookieJar:
+    """Return a stateless cookie jar suitable for shared LLM proxy clients."""
+    return _DisabledCookieJar()
+
+
+def _upstream_timeout() -> httpx.Timeout:
+    """Return the upstream timeout configuration for LLM proxy HTTP clients."""
+    return httpx.Timeout(
+        connect=app_config.TRACECAT__LLM_GATEWAY_CONNECT_TIMEOUT_SECONDS,
+        read=app_config.TRACECAT__LLM_PROXY_READ_TIMEOUT,
+        write=app_config.TRACECAT__LLM_GATEWAY_WRITE_TIMEOUT_SECONDS,
+        pool=app_config.TRACECAT__LLM_GATEWAY_POOL_TIMEOUT_SECONDS,
+    )
+
+
+def _managed_limits() -> httpx.Limits:
+    """Return the default managed gateway connection pool limits."""
+    return httpx.Limits(
+        max_connections=100,
+        max_keepalive_connections=20,
+        keepalive_expiry=_MANAGED_KEEPALIVE_EXPIRY_SECONDS,
+    )
+
+
+def create_managed_llm_http_client(
+    *,
+    limits: httpx.Limits | None = None,
+    timeout: httpx.Timeout | None = None,
+) -> httpx.AsyncClient:
+    """Build a stateless HTTP client for managed LLM gateway traffic.
+
+    Safe to share across concurrent ``LLMSocketProxy`` instances and tenants:
+    cookies are disabled, redirects are not followed, and no client-level auth
+    or extra default headers are set.
+    """
+    return httpx.AsyncClient(
+        timeout=timeout or _upstream_timeout(),
+        limits=limits or _managed_limits(),
+        verify=_upstream_ssl_context(),
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    )
+
+
+def create_direct_llm_http_client(
+    *,
+    limits: httpx.Limits | None = None,
+    timeout: httpx.Timeout | None = None,
+) -> httpx.AsyncClient:
+    """Build a stateless outbound-guarded HTTP client for direct LLM routes.
+
+    Uses ``create_outbound_http_client`` with the process TLS context, no
+    origin binding, ``trust_env=False``, and a disabled cookie jar. Direct
+    routes carry credentials per request and use no per-route proxy or TLS
+    overrides, so one pool can safely be shared across tenants in a pod.
+    """
+    resolved_timeout = timeout or _upstream_timeout()
+    if limits is not None:
+        return create_outbound_http_client(
+            timeout=resolved_timeout,
+            verify=_upstream_ssl_context(),
+            cookies=create_disabled_cookie_jar(),
+            follow_redirects=False,
+            limits=limits,
+        )
+    return create_outbound_http_client(
+        timeout=resolved_timeout,
+        verify=_upstream_ssl_context(),
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    )
+
+
+def _validate_shared_client(client: httpx.AsyncClient, *, is_direct: bool) -> None:
+    """Ensure an injected HTTP client cannot leak state across tenants or bypass egress checks."""
+    if client.is_closed:
+        raise ValueError("Shared LLM HTTP client is already closed")
+    if client.auth is not None:
+        raise ValueError("Shared LLM HTTP client must not configure client-level auth")
+    if client.follow_redirects:
+        raise ValueError("Shared LLM HTTP client must set follow_redirects=False")
+    if client.params:
+        raise ValueError(
+            "Shared LLM HTTP client must not configure default query parameters"
+        )
+    if str(client.base_url):
+        raise ValueError("Shared LLM HTTP client must not bind a base_url")
+    extra_headers = sorted(
+        {
+            key.lower()
+            for key in client.headers
+            if key.lower() not in _ALLOWED_SHARED_CLIENT_HEADERS
+        }
+    )
+    if extra_headers:
+        raise ValueError(
+            "Shared LLM HTTP client must not set extra default headers: "
+            + ", ".join(extra_headers)
+        )
+    if not isinstance(client.cookies.jar, _DisabledCookieJar) or client.cookies:
+        raise ValueError(
+            "Shared LLM HTTP client must disable cookies "
+            "(use create_managed_llm_http_client, create_direct_llm_http_client, "
+            "or create_disabled_cookie_jar)"
+        )
+    if is_direct:
+        if client._mounts:
+            raise ValueError(
+                "Shared direct LLM HTTP client must not configure transport mounts"
+            )
+        transport = client._transport
+        if isinstance(transport, httpx.AsyncHTTPTransport) and not isinstance(
+            transport, OutboundHTTPTransport
+        ):
+            raise ValueError(
+                "Shared direct LLM HTTP client must use OutboundHTTPTransport "
+                "(use create_direct_llm_http_client)"
+            )
+        if (
+            isinstance(transport, OutboundHTTPTransport)
+            and transport._origin is not None
+        ):
+            raise ValueError("Shared direct LLM HTTP client must not bind origin_url")
+
+
 class LLMSocketProxy:
     """Unix socket proxy that forwards HTTP traffic to the LLM gateway.
 
@@ -1331,6 +1522,8 @@ class LLMSocketProxy:
         *,
         rewrite_tool_use: bool = True,
         backend: str | None = None,
+        managed_client: httpx.AsyncClient | None = None,
+        direct_client: httpx.AsyncClient | None = None,
     ):
         """Initialize the LLM socket proxy.
 
@@ -1346,11 +1539,26 @@ class LLMSocketProxy:
             backend: ``backend`` label for proxy metrics, from
                 ``tracecat.agent.metrics.backend_label``. Unset is labelled
                 unknown.
+            managed_client: Optional shared stateless HTTP client for managed
+                gateway requests, built with ``create_managed_llm_http_client``.
+                The caller retains ownership; ``stop()`` does not close it.
+            direct_client: Optional shared stateless outbound-guarded HTTP client
+                for direct passthrough requests, built with
+                ``create_direct_llm_http_client``. The caller retains ownership;
+                ``stop()`` does not close it.
         """
+        if managed_client is not None:
+            _validate_shared_client(managed_client, is_direct=False)
+        if direct_client is not None:
+            _validate_shared_client(direct_client, is_direct=True)
         self.socket_path = socket_path
         self.routing_plan = routing_plan
         self.rewrite_tool_use = rewrite_tool_use
         self.backend = backend or UNKNOWN_LABEL
+        self._injected_managed_client = managed_client
+        self._injected_direct_client = direct_client
+        self._owns_client = managed_client is None
+        self._owns_direct_client = direct_client is None
         self._server: asyncio.Server | None = None
         self._client: httpx.AsyncClient | None = None
         self._direct_client: httpx.AsyncClient | None = None
@@ -1367,6 +1575,11 @@ class LLMSocketProxy:
         Creates the socket file and begins accepting connections.
         The socket permissions are set to 0o600 for security.
         """
+        if self._injected_managed_client is not None:
+            _validate_shared_client(self._injected_managed_client, is_direct=False)
+        if self._injected_direct_client is not None:
+            _validate_shared_client(self._injected_direct_client, is_direct=True)
+
         # Ensure parent directory exists
         self.socket_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1374,33 +1587,44 @@ class LLMSocketProxy:
         if self.socket_path.exists():
             self.socket_path.unlink()
 
-        self._client = httpx.AsyncClient(
-            timeout=httpx.Timeout(
-                connect=app_config.TRACECAT__LLM_GATEWAY_CONNECT_TIMEOUT_SECONDS,
-                read=app_config.TRACECAT__LLM_PROXY_READ_TIMEOUT,
-                write=app_config.TRACECAT__LLM_GATEWAY_WRITE_TIMEOUT_SECONDS,
-                pool=app_config.TRACECAT__LLM_GATEWAY_POOL_TIMEOUT_SECONDS,
-            ),
-            limits=httpx.Limits(
-                max_connections=100,
-                max_keepalive_connections=20,
-                keepalive_expiry=_MANAGED_KEEPALIVE_EXPIRY_SECONDS,
-            ),
-            verify=_upstream_ssl_context(),
-        )
+        created_client = False
+        if self._injected_managed_client is not None:
+            self._client = self._injected_managed_client
+            self._owns_client = False
+        else:
+            self._client = create_managed_llm_http_client()
+            self._owns_client = True
+            created_client = True
+
+        if self._injected_direct_client is not None:
+            self._direct_client = self._injected_direct_client
+            self._owns_direct_client = False
+        else:
+            self._direct_client = None
+            self._owns_direct_client = True
 
         self._stopping = False
         self._error_emitted = False
         self._stream_recoveries = 0
 
         # Start Unix socket server
-        self._server = await asyncio.start_unix_server(
-            self._accept_connection,
-            path=str(self.socket_path),
-        )
-
-        # Set socket permissions (owner only)
-        os.chmod(self.socket_path, 0o600)
+        try:
+            self._server = await asyncio.start_unix_server(
+                self._accept_connection,
+                path=str(self.socket_path),
+            )
+            # Set socket permissions (owner only)
+            os.chmod(self.socket_path, 0o600)
+        except BaseException:
+            if self._server is not None:
+                self._server.close()
+                await self._server.wait_closed()
+                self._server = None
+            if created_client and self._client is not None:
+                await self._client.aclose()
+            self._client = None
+            self._direct_client = None
+            raise
 
         logger.info(
             "LLM socket proxy started",
@@ -1426,10 +1650,12 @@ class LLMSocketProxy:
             self._server = None
 
         if self._client is not None:
-            await self._client.aclose()
+            if self._owns_client:
+                await self._client.aclose()
             self._client = None
         if self._direct_client is not None:
-            await self._direct_client.aclose()
+            if self._owns_direct_client:
+                await self._direct_client.aclose()
             self._direct_client = None
 
         # Remove socket file
@@ -1449,10 +1675,10 @@ class LLMSocketProxy:
         if self._client is None:
             raise RuntimeError("LLM proxy client is not initialized")
         if self._direct_client is None:
-            self._direct_client = create_outbound_http_client(
+            self._direct_client = create_direct_llm_http_client(
                 timeout=self._client.timeout,
-                verify=_upstream_ssl_context(),
             )
+            self._owns_direct_client = True
         return self._direct_client
 
     async def _iter_body_chunks(
@@ -1857,6 +2083,8 @@ class LLMSocketProxy:
                             content=upstream_request.body
                             if upstream_request.body
                             else None,
+                            auth=None,
+                            follow_redirects=False,
                         ) as response:
                             headers_received = True
                             upstream.response(response.status_code)
