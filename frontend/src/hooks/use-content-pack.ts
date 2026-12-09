@@ -35,20 +35,16 @@ export function connectionDisconnectRequirements(connection: ConnectionRead): {
   oauthProviderIds: string[]
   requiredScopes: Array<"secret:read" | "secret:delete" | "integration:update">
 } {
-  const secretNames = [
-    ...new Set(
-      connection.auth
-        .filter(
-          (auth) =>
-            auth.kind === "secret" &&
-            !!auth.secret &&
-            (auth.satisfied ||
-              (auth.missing_keys !== undefined &&
-                auth.missing_keys.length < (auth.keys?.length ?? 0)))
-        )
-        .map((auth) => auth.secret as string)
-    ),
-  ]
+  const secretNames =
+    connection.status === "not_connected"
+      ? []
+      : [
+          ...new Set(
+            connection.auth
+              .filter((auth) => auth.kind === "secret" && !!auth.secret)
+              .map((auth) => auth.secret as string)
+          ),
+        ]
   const oauthProviderIds = [
     ...new Set(
       connection.auth

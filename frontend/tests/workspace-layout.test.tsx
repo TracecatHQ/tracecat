@@ -371,7 +371,7 @@ describe("WorkspaceLayout setup dialog", () => {
     { canViewAgents: false, packEnabled: true, visible: false },
     { canViewAgents: true, packEnabled: false, visible: false },
   ])(
-    "mounts the dialog only with agent read and the OSS pack gate",
+    "mounts dialog with agentRead=$canViewAgents, packEnabled=$packEnabled, visible=$visible",
     ({ canViewAgents, packEnabled, visible }) => {
       mockScopes["agent:read"] = canViewAgents
       mockBuiltinContentPackEnabled = packEnabled

@@ -15,5 +15,11 @@ definition:
       description: List one CrowdStrike Falcon host ID.
       args:
         limit: 1
+    - ref: check_list_hosts
+      action: core.require
+      depends_on:
+        - list_hosts
+      args:
+        conditions: ${{ ACTIONS.list_hosts.result.status_code == 200 }}
   returns:
     hosts: ${{ ACTIONS.list_hosts.result.body.resources || [] }}

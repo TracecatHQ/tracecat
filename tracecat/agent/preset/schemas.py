@@ -208,6 +208,12 @@ class AgentPresetExecutionConfig(Schema):
             self.inherit_default_model = True
             self.model_name = None
             self.model_provider = None
+        elif (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            self.model_name = None
+            self.model_provider = None
         return self
 
 
@@ -421,6 +427,12 @@ class AgentPresetReadMinimal(Schema):
             self.model_name, self.model_provider
         ):
             self.inherit_default_model = True
+            self.model_name = None
+            self.model_provider = None
+        elif (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
             self.model_name = None
             self.model_provider = None
         return self

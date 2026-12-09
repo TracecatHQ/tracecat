@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -97,22 +97,25 @@ class ContentPackFactsService(BaseWorkspaceService):
                 )
             ).tuples()
         }
-        integrations = {
-            integration.provider_id: (
-                str(integration.id),
-                integration.status,
-                integration.expires_at,
-                hashlib.sha256(integration.encrypted_access_token).digest(),
-            )
-            for integration in (
-                await self.session.execute(
-                    select(OAuthIntegration).where(
-                        OAuthIntegration.workspace_id == self.workspace_id,
-                        OAuthIntegration.provider_id.in_(provider_ids),
-                    )
+        integrations: dict[
+            str, list[tuple[str, IntegrationStatus, datetime | None, bytes]]
+        ] = {}
+        for integration in (
+            await self.session.execute(
+                select(OAuthIntegration).where(
+                    OAuthIntegration.workspace_id == self.workspace_id,
+                    OAuthIntegration.provider_id.in_(provider_ids),
                 )
-            ).scalars()
-        }
+            )
+        ).scalars():
+            integrations.setdefault(integration.provider_id, []).append(
+                (
+                    str(integration.id),
+                    integration.status,
+                    integration.expires_at,
+                    hashlib.sha256(integration.encrypted_access_token).digest(),
+                )
+            )
         variables = {
             name: (str(variable_id), values)
             for name, variable_id, values in (
@@ -157,7 +160,8 @@ class ContentPackFactsService(BaseWorkspaceService):
             populated[secret.name] = frozenset(
                 kv.key
                 for kv in decryptor.decrypt_keys(secret.encrypted_keys)
-                if kv.value.get_secret_value()
+                if (value := kv.value.get_secret_value()) is not None
+                and (not isinstance(value, str) or value.strip())
             )
         return populated
 
@@ -201,7 +205,9 @@ class ContentPackFactsService(BaseWorkspaceService):
 def _fingerprint(
     connection: Connection,
     secrets: Mapping[str, tuple[str, bytes]],
-    integrations: Mapping[str, tuple[str, IntegrationStatus, datetime | None, bytes]],
+    integrations: Mapping[
+        str, Sequence[tuple[str, IntegrationStatus, datetime | None, bytes]]
+    ],
     variables: Mapping[str, tuple[str, Mapping[str, Any] | None]],
 ) -> str:
     digest = hashlib.sha256()
@@ -212,19 +218,26 @@ def _fingerprint(
                 digest.update(f"secret:{auth.secret}:{secret_id}:".encode())
                 digest.update(encrypted)
             case OAuthAuth():
-                state = integrations.get(auth.provider_id)
-                if state is None:
+                states = integrations.get(auth.provider_id)
+                if not states:
                     digest.update(f"oauth:{auth.provider_id}:absent".encode())
                 else:
-                    integration_id, status, expires_at, access_token_digest = state
-                    expiry = expires_at.isoformat() if expires_at is not None else None
-                    digest.update(
-                        (
-                            f"oauth:{auth.provider_id}:{integration_id}:{status}:"
-                            f"{expiry}:"
-                        ).encode()
-                    )
-                    digest.update(access_token_digest)
+                    for (
+                        integration_id,
+                        status,
+                        expires_at,
+                        access_token_digest,
+                    ) in sorted(states, key=lambda state: state[0]):
+                        expiry = (
+                            expires_at.isoformat() if expires_at is not None else None
+                        )
+                        digest.update(
+                            (
+                                f"oauth:{auth.provider_id}:{integration_id}:{status}:"
+                                f"{expiry}:"
+                            ).encode()
+                        )
+                        digest.update(access_token_digest)
         digest.update(b"\0")
     if connection.settings is not None:
         variable_id, values = variables.get(

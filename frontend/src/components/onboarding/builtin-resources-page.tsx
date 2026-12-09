@@ -100,7 +100,11 @@ function ResourcesView({
   const canUpdateSecrets = useScopeCheck("secret:update")
   const canCreateVariables = useScopeCheck("variable:create")
   const canUpdateVariables = useScopeCheck("variable:update")
-  const canDetach = useScopeCheck("workspace:update") === true
+  const canDetachWorkspace = useScopeCheck("workspace:update") === true
+  const canDetachAgentResources =
+    canDetachWorkspace && canCreateAgents === true && canUpdateAgents === true
+  const canDetachWorkflows =
+    canDetachWorkspace && canCreateWorkflows === true && canUpdateWorkflows
   const canInstallResources =
     canCreateAgents === true &&
     canUpdateAgents === true &&
@@ -176,14 +180,21 @@ function ResourcesView({
   const onConnect = canConnectTools
     ? (connectionId: string) => setup.open("tools", connectionId)
     : undefined
-  const onDetach =
-    canDetach && ossSetupEnabled
+  const onDetachAgent =
+    canDetachAgentResources && ossSetupEnabled
+      ? (target: DetachTarget) => setDetachTarget(target)
+      : undefined
+  const onDetachWorkflow =
+    canDetachWorkflows && ossSetupEnabled
       ? (target: DetachTarget) => setDetachTarget(target)
       : undefined
   const onToggleSchedule =
     ossSetupEnabled && canUpdateSchedules
-      ? (scheduleId: string, nextStatus: "online" | "offline") =>
-          void setWorkflowScheduleStatus({ scheduleId, status: nextStatus })
+      ? (scheduleId: string, nextStatus: "online" | "offline") => {
+          void Promise.resolve(
+            setWorkflowScheduleStatus({ scheduleId, status: nextStatus })
+          ).catch(() => undefined)
+        }
       : undefined
 
   return (
@@ -310,7 +321,7 @@ function ResourcesView({
               bundle={bundle}
               agent={agent}
               onConnect={onConnect}
-              onDetach={onDetach}
+              onDetach={onDetachAgent}
             />
           ))}
         {showWorkflows &&
@@ -321,7 +332,7 @@ function ResourcesView({
               bundle={bundle}
               workflow={workflow}
               onConnect={onConnect}
-              onDetach={onDetach}
+              onDetach={onDetachWorkflow}
               onToggleSchedule={onToggleSchedule}
               schedulePending={schedulePending}
               canReadWebhook={canReadWebhook}
@@ -342,7 +353,7 @@ function ResourcesView({
               bundle={bundle}
               skill={skill}
               onConnect={onConnect}
-              onDetach={onDetach}
+              onDetach={onDetachAgent}
             />
           ))}
       </div>

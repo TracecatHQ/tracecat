@@ -30,7 +30,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.types import Role
-from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.db.common import DBConstraints
 from tracecat.db.errors import is_unique_violation
@@ -44,7 +43,6 @@ from tracecat.dsl.common import (
 from tracecat.dsl.schemas import DSLConfig
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
-from tracecat.managed_resources.guard import bypass_active
 from tracecat.mcp.json_patch import validate_patch_paths
 from tracecat.mcp.schemas import (
     JsonPatchOperation,
@@ -68,7 +66,10 @@ from tracecat.workflow.case_triggers.schemas import (
     is_case_trigger_configured,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
-from tracecat.workflow.management.management import WorkflowsManagementService
+from tracecat.workflow.management.management import (
+    WorkflowsManagementService,
+    is_reserved_workflow_alias,
+)
 from tracecat.workflow.management.schemas import WorkflowUpdate
 from tracecat.workflow.schedules.schemas import ScheduleCreate, ScheduleRead
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
@@ -801,21 +802,28 @@ async def _raise_if_alias_taken(
     application-level pre-check so the conflict is recoverable (and visible to
     ``validate_only``) instead of bubbling out of the commit as a 500.
     """
-    if (
-        content_pack_enabled()
-        and not bypass_active()
-        and alias.startswith(BUILTIN_NAME_PREFIX)
-    ):
+    if is_reserved_workflow_alias(alias):
         current_alias = await session.scalar(
             select(Workflow.alias).where(
                 Workflow.workspace_id == workspace_id,
                 Workflow.id == workflow_id,
             )
         )
-        if current_alias != alias:
-            raise WorkflowEditError(
+        if is_reserved_workflow_alias(alias, current_alias=current_alias):
+            message = (
                 f"Workflow alias '{alias}' uses the reserved "
                 f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources"
+            )
+            raise WorkflowEditError(
+                message,
+                code="validation_error",
+                details={
+                    "type": "validation_error",
+                    "status": "error",
+                    "message": message,
+                    "code": "reserved_builtin_prefix",
+                    "prefix": BUILTIN_NAME_PREFIX,
+                },
             )
     existing_id = await session.scalar(
         select(Workflow.id).where(

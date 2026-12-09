@@ -60506,6 +60506,13 @@ export const $WorkflowScheduleChange = {
   description: "One schedule added, removed or changed.",
 } as const
 
+export const $WorkflowScheduleStatus = {
+  type: "string",
+  enum: ["online", "offline"],
+  title: "WorkflowScheduleStatus",
+  description: "Online state of a schedule attached to a built-in workflow.",
+} as const
+
 export const $WorkflowScheduleStatusRead = {
   properties: {
     id: {
@@ -60514,9 +60521,7 @@ export const $WorkflowScheduleStatusRead = {
       title: "Id",
     },
     status: {
-      type: "string",
-      enum: ["online", "offline"],
-      title: "Status",
+      $ref: "#/components/schemas/WorkflowScheduleStatus",
     },
     cron: {
       anyOf: [

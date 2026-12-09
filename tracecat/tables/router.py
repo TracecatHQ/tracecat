@@ -143,7 +143,12 @@ async def create_table(
         table = await service.create_table(
             params, folder_id=folder.id if folder is not None else None
         )
-    except (ValueError, TracecatValidationError) as e:
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
+    except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
@@ -244,7 +249,12 @@ async def update_table(
         ) from e
     try:
         await service.update_table(table, params)
-    except (ValueError, TracecatValidationError) as e:
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
+    except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),

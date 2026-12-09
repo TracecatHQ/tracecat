@@ -466,6 +466,13 @@ async def test_registry_startup_skips_content_pack_after_sync_failure(
 async def test_registry_startup_applies_content_pack_when_registry_is_current(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    current_version_id = uuid.uuid4()
+    artifact_request = registry_sync_jobs._ArtifactBuildRequest(
+        target_version="current-version",
+        promote_version_id=current_version_id,
+        expected_current_version_id=current_version_id,
+    )
+
     @asynccontextmanager
     async def _lock(*args: object, **kwargs: object) -> AsyncIterator[object]:
         yield object()
@@ -483,7 +490,11 @@ async def test_registry_startup_applies_content_pack_when_registry_is_current(
         registry_sync_jobs, "require_lock_holder_on_commit", lambda *_args: None
     )
     monkeypatch.setattr(
-        registry_sync_jobs, "_sync_as_leader", AsyncMock(return_value=None)
+        registry_sync_jobs, "_sync_as_leader", AsyncMock(return_value=artifact_request)
+    )
+    build_artifact = AsyncMock()
+    monkeypatch.setattr(
+        registry_sync_jobs, "_build_platform_registry_artifact", build_artifact
     )
     apply_content_pack = AsyncMock()
     monkeypatch.setattr(
@@ -492,6 +503,11 @@ async def test_registry_startup_applies_content_pack_when_registry_is_current(
 
     await sync_platform_registry_on_startup()
 
+    build_artifact.assert_awaited_once_with(
+        "current-version",
+        promote_version_id=current_version_id,
+        expected_current_version_id=current_version_id,
+    )
     apply_content_pack.assert_awaited_once()
 
 

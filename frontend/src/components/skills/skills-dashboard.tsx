@@ -1050,7 +1050,7 @@ export function SkillsDashboard({ workspaceId }: { workspaceId: string }) {
     gridTemplateColumns = readinessEnabled
       ? "minmax(16rem,1fr) 7rem 5rem 5rem 3.5rem"
       : "minmax(16rem,1fr) 7rem 5rem 5rem"
-    minWidth = readinessEnabled ? 664 : 608
+    minWidth = readinessEnabled ? 664 : 596
   }
 
   const agentFilterKey = filter.agentIds.join(",")

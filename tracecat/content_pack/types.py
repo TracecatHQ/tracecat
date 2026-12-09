@@ -195,6 +195,13 @@ class ContentPackManifest(_Model):
     tables: list[ContentPackTable]
 
 
+class WorkflowScheduleStatus(StrEnum):
+    """Online state of a schedule attached to a built-in workflow."""
+
+    ONLINE = "online"
+    OFFLINE = "offline"
+
+
 class ConnectionStatus(StrEnum):
     """Computed state of a connection."""
 

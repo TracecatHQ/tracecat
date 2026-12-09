@@ -1,6 +1,9 @@
 import { act, renderHook } from "@testing-library/react"
 import type { ReactNode } from "react"
-import { useSaveConnection } from "@/hooks/use-content-pack"
+import {
+  connectionDisconnectRequirements,
+  useSaveConnection,
+} from "@/hooks/use-content-pack"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
 const mockSecretsListSecrets = jest.fn()
@@ -31,6 +34,61 @@ jest.mock("@/client", () => ({
   variablesCreateVariable: (...args: unknown[]) =>
     mockVariablesCreateVariable(...args),
 }))
+
+describe("connectionDisconnectRequirements", () => {
+  it("requires deleting named secrets on incomplete connections even without key details", () => {
+    const connection = {
+      id: "vendor",
+      name: "Vendor",
+      category: "edr",
+      namespace: "tools.vendor",
+      status: "incomplete" as const,
+      auth: [
+        {
+          id: "api",
+          name: "API",
+          kind: "secret" as const,
+          secret: "vendor",
+          keys: [],
+          satisfied: false,
+          missing_keys: [],
+        },
+      ],
+    }
+
+    expect(connectionDisconnectRequirements(connection)).toEqual({
+      secretNames: ["vendor"],
+      oauthProviderIds: [],
+      requiredScopes: ["secret:read", "secret:delete"],
+    })
+  })
+
+  it("does not require secret deletion for not-connected connections", () => {
+    const connection = {
+      id: "vendor",
+      name: "Vendor",
+      category: "edr",
+      namespace: "tools.vendor",
+      status: "not_connected" as const,
+      auth: [
+        {
+          id: "api",
+          name: "API",
+          kind: "secret" as const,
+          secret: "vendor",
+          keys: [],
+          satisfied: false,
+        },
+      ],
+    }
+
+    expect(connectionDisconnectRequirements(connection)).toEqual({
+      secretNames: [],
+      oauthProviderIds: [],
+      requiredScopes: [],
+    })
+  })
+})
 
 describe("useSaveConnection", () => {
   beforeEach(() => {

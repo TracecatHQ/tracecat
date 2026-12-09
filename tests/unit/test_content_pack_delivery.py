@@ -282,6 +282,17 @@ async def test_install_restores_deleted_managed_workflow(
         is not None
     )
 
+    assert await service.auto_apply() is False
+    assert (
+        await session.scalar(
+            select(Workflow).where(
+                Workflow.workspace_id == workspace.id,
+                Workflow.alias == workflow_alias,
+            )
+        )
+        is None
+    )
+
     await service.install()
 
     restored = await session.scalar(
@@ -300,6 +311,34 @@ async def test_install_restores_deleted_managed_workflow(
     )
     assert updated_managed is not None
     assert updated_managed.local_id == restored.id
+
+    updated_managed.deployed_tag = "0.2.0"
+    await session.flush()
+    with managed_write_bypass():
+        await WorkflowsManagementService(session, role=role).delete_workflow(
+            restored.id
+        )
+
+    await service.install()
+
+    assert (
+        await session.scalar(
+            select(Workflow).where(
+                Workflow.workspace_id == workspace.id,
+                Workflow.alias == workflow_alias,
+            )
+        )
+        is None
+    )
+    newest_managed = await session.scalar(
+        select(ManagedResource).where(
+            ManagedResource.workspace_id == workspace.id,
+            ManagedResource.resource_type == SyncResourceType.WORKFLOW.value,
+            ManagedResource.source_id == managed.source_id,
+        )
+    )
+    assert newest_managed is not None
+    assert newest_managed.deployed_tag == "0.2.0"
 
 
 async def test_upgrade_updates_skill_row_preserves_customer_bindings_and_never_downgrades(

@@ -589,9 +589,9 @@ def analyze_content_pack_workflows(
                 "(set requires to the expected list)"
             )
 
-        # Built-in workflows stay one vendor each (unless extra/override expands intentionally;
-        # enforce exact single-vendor rule per spec decision 4).
-        if len(expected) > 1 and alias_is_single_vendor(wf_by_alias[workflow.alias]):
+        # Built-in workflows stay limited to one vendor connection, including
+        # connections declared through ``extra_requires``.
+        if len(expected) > 1:
             report.errors.append(
                 f"workflow {workflow.alias!r}: builtin workflows must require at most one "
                 f"vendor connection, got {expected!r}"
@@ -600,11 +600,6 @@ def analyze_content_pack_workflows(
         reports[workflow.alias] = report
 
     return reports
-
-
-def alias_is_single_vendor(workflow: ContentPackWorkflow) -> bool:
-    """Every built-in workflow in v1 targets a single vendor connection."""
-    return not workflow.extra_requires
 
 
 def validate_content_pack_workflow_dependencies(

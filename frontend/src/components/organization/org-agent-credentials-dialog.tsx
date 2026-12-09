@@ -52,6 +52,7 @@ export interface AgentCredentialsFormProps {
   formId?: string
   hideSubmit?: boolean
   onPendingChange?: (pending: boolean) => void
+  onReadyChange?: (ready: boolean) => void
 }
 
 interface AgentCredentialsDialogProps {
@@ -140,6 +141,7 @@ export function AgentCredentialsForm({
   formId,
   hideSubmit = false,
   onPendingChange,
+  onReadyChange,
 }: AgentCredentialsFormProps) {
   const [loading, setLoading] = useState(false)
 
@@ -186,6 +188,17 @@ export function AgentCredentialsForm({
   useEffect(() => {
     onPendingChange?.(loading)
   }, [loading, onPendingChange])
+
+  useEffect(() => {
+    onReadyChange?.(
+      Boolean(providerConfig && !providerConfigLoading && !providerConfigError)
+    )
+  }, [
+    onReadyChange,
+    providerConfig,
+    providerConfigError,
+    providerConfigLoading,
+  ])
 
   const onSubmit = async (data: Record<string, string>) => {
     if (!provider || !providerConfig) return

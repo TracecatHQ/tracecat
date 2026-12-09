@@ -21,6 +21,7 @@ from tracecat.content_pack import router as pack_router
 from tracecat.content_pack import service as pack_service_module
 from tracecat.content_pack.dependencies import (
     RegistryCatalog,
+    analyze_content_pack_workflows,
     validate_content_pack_workflow_dependencies,
 )
 from tracecat.content_pack.evaluate import (
@@ -145,6 +146,24 @@ def test_validate_manifest_rejects_duplicates_and_empty_required_slots() -> None
         ContentPackManifestError, match="required slot category 'siem' has no skills"
     ):
         validate_manifest(empty_siem_skills, check_skills=False)
+
+
+def test_validate_manifest_rejects_duplicate_table_columns() -> None:
+    manifest = load_manifest()
+    table = manifest.tables[0]
+    duplicate_table = table.model_copy(
+        update={"columns": [*table.columns, table.columns[0]]}
+    )
+    invalid_manifest = manifest.model_copy(
+        update={"tables": [duplicate_table, *manifest.tables[1:]]}
+    )
+
+    with pytest.raises(ContentPackManifestError, match="duplicate column name"):
+        validate_manifest(
+            invalid_manifest,
+            check_skills=False,
+            check_workflows=False,
+        )
 
 
 def test_skill_tools_exist_and_use_only_their_connection() -> None:
@@ -532,6 +551,7 @@ def test_build_content_pack_snapshot_and_derived_writer_scopes() -> None:
     from tracecat.content_pack.types import CONTENT_PACK_SOURCE_ID_PREFIX
     from tracecat.db.models import Workspace
     from tracecat.workspace_sync.enums import SyncResourceType
+    from tracecat.workspace_sync.layout import plan_resource_paths
     from tracecat.workspace_sync.service import _pull_scopes_for_spec
 
     manifest = load_manifest()
@@ -539,6 +559,7 @@ def test_build_content_pack_snapshot_and_derived_writer_scopes() -> None:
 
     assert len(content_sha) == 64
     assert snapshot.commit_sha == content_sha
+    assert snapshot.paths == plan_resource_paths(snapshot.spec)
     assert len(snapshot.spec.skills) == len(manifest.skills)
     assert len(snapshot.spec.agent_presets) == len(manifest.agents)
     assert len(snapshot.spec.tables) == len(manifest.tables)
@@ -555,7 +576,13 @@ def test_build_content_pack_snapshot_and_derived_writer_scopes() -> None:
         assert preset_spec.model_provider is None
         assert preset_spec.catalog_id is None
         assert preset_spec.skills
-        assert snapshot.paths[SyncResourceType.AGENT_PRESET][source_id].endswith(".yml")
+        agent_path = snapshot.paths[SyncResourceType.AGENT_PRESET][source_id]
+        assert agent_path.startswith("agent_presets/")
+        assert agent_path.endswith("/preset.yml")
+    for source_id in snapshot.spec.workflows:
+        workflow_path = snapshot.paths[SyncResourceType.WORKFLOW][source_id]
+        assert workflow_path.startswith("workflows/")
+        assert workflow_path.endswith("/definition.yml")
     for source_id, table_spec in snapshot.spec.tables.items():
         assert source_id == f"{CONTENT_PACK_SOURCE_ID_PREFIX}{table_spec.name}"
         assert snapshot.paths[SyncResourceType.TABLE][source_id].endswith("table.yml")
@@ -569,6 +596,8 @@ def test_build_content_pack_snapshot_and_derived_writer_scopes() -> None:
     assert required_preview.issubset(scopes)
     assert "*" not in scopes
     assert "workspace:update" not in scopes
+    assert "schedule:read" not in scopes
+    assert "schedule:create" not in scopes
     assert not any(scope.startswith(("secret:", "variable:")) for scope in scopes)
 
     ws = Workspace(
@@ -1032,6 +1061,22 @@ def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
         catalog=catalog,
     )
 
+    multi_vendor_extra = ContentPackWorkflow(
+        alias="tc_test_wf",
+        title="Test",
+        requires=["crowdstrike", "okta"],
+        extra_requires=["okta"],
+    )
+    multi_vendor_report = analyze_content_pack_workflows(
+        manifest.model_copy(update={"workflows": [multi_vendor_extra]}),
+        workflow_specs={"tc_test_wf": spec_cs},
+        catalog=catalog,
+    )["tc_test_wf"]
+    assert any(
+        "must require at most one vendor connection" in error
+        for error in multi_vendor_report.errors
+    )
+
     # 3. Unknown secret ownership fails.
     spec_unknown_secret = _wf_spec(
         "tc_test_wf",
@@ -1275,6 +1320,60 @@ async def test_connection_test_requires_integration_update_for_oauth_only(
     )
     assert result.outcome == ConnectionTestOutcome.OK
     run_probe.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_connection_test_saves_fingerprint_computed_before_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
+    role = Role(
+        type="service",
+        service_id="tracecat-service",
+        organization_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        scopes=frozenset(),
+    )
+    service = ContentPackService(session=cast(AsyncSession, object()), role=role)
+    fingerprint_state = {"value": "before"}
+    events: list[str] = []
+
+    async def connection_fingerprints() -> dict[str, str]:
+        events.append("fingerprint")
+        return {"crowdstrike": fingerprint_state["value"]}
+
+    async def run_probe(*args: Any, **kwargs: Any) -> ConnectionTestRead:
+        events.append("probe")
+        fingerprint_state["value"] = "after"
+        return ConnectionTestRead(
+            connection_id="crowdstrike",
+            outcome=ConnectionTestOutcome.OK,
+            message="Probe succeeded.",
+            tested_at=datetime.now(UTC),
+        )
+
+    async def save_last_test(
+        connection_id: str, result: ConnectionTestRead, fingerprint: str
+    ) -> None:
+        events.append("save")
+        assert connection_id == "crowdstrike"
+        assert result.outcome == ConnectionTestOutcome.OK
+        assert fingerprint == "before"
+
+    monkeypatch.setattr(service, "_connection_fingerprints", connection_fingerprints)
+    monkeypatch.setattr(service, "_save_last_test", save_last_test)
+    monkeypatch.setattr(pack_service_module, "run_connection_test", run_probe)
+
+    result = await service.test_connection(
+        "crowdstrike",
+        ConnectionTestRequest(persist=True),
+    )
+
+    assert result.outcome == ConnectionTestOutcome.OK
+    assert events == ["fingerprint", "probe", "save"]
 
 
 def test_load_registry_catalog_propagates_import_errors(
@@ -1843,6 +1942,7 @@ def test_validation_result_from_dsl_error_handles_dict_detail() -> None:
     assert result.root.status == "error"
     assert result.root.detail is not None
     assert result.root.detail[0].type == "reserved_builtin_prefix"
+    assert result.root.detail[0].loc is None
 
 
 def test_shipped_workflow_expressions_evaluate_cleanly_for_populated_empty_and_none_results() -> (

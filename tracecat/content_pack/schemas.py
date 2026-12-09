@@ -9,7 +9,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from tracecat.content_pack.types import ConnectionStatus, ModelUnavailableReason
+from tracecat.content_pack.types import (
+    ConnectionStatus,
+    ModelUnavailableReason,
+    WorkflowScheduleStatus,
+)
 
 
 class ConnectionTestOutcome(StrEnum):
@@ -127,7 +131,7 @@ class WorkflowScheduleStatusRead(BaseModel):
     """One schedule attached to an installed built-in workflow."""
 
     id: uuid.UUID
-    status: Literal["online", "offline"]
+    status: WorkflowScheduleStatus
     cron: str | None = Field(default=None)
     every_seconds: float | None = Field(default=None)
 

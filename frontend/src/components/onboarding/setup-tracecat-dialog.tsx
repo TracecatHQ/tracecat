@@ -394,11 +394,15 @@ function ModelStep({
   const canConfigureOrgModel =
     !orgScopesLoading &&
     hasGrantedScope("agent:update", new Set(orgUserScopes?.scopes ?? []))
-  const { model } = bundle
+  const [refreshedModel, setRefreshedModel] = useState<
+    ContentPackRead["model"] | null
+  >(null)
+  const model = refreshedModel ?? bundle.model
 
   const [showProviderForm, setShowProviderForm] = useState(!model.ready)
   const [credentialsFormAvailable, setCredentialsFormAvailable] =
     useState(false)
+  const [credentialsFormReady, setCredentialsFormReady] = useState(false)
   const [credentialsPending, setCredentialsPending] = useState(false)
   let modelStatusDescription: string | null = null
   if (!model.ready) {
@@ -422,7 +426,9 @@ function ModelStep({
         showProviderForm={showProviderForm}
         onProviderFormChange={setShowProviderForm}
         onFormAvailableChange={setCredentialsFormAvailable}
+        onFormReadyChange={setCredentialsFormReady}
         onPendingChange={setCredentialsPending}
+        onModelRefresh={setRefreshedModel}
         onModelReady={onContinue}
       />
     )
@@ -486,7 +492,7 @@ function ModelStep({
             form={MODEL_CREDENTIALS_FORM_ID}
             size="sm"
             className={BTN}
-            disabled={credentialsPending}
+            disabled={credentialsPending || !credentialsFormReady}
           >
             {credentialsPending ? "Saving…" : "Save and continue"}
           </Button>
@@ -532,7 +538,9 @@ function OrgModelConfigSection({
   showProviderForm,
   onProviderFormChange,
   onFormAvailableChange,
+  onFormReadyChange,
   onPendingChange,
+  onModelRefresh,
   onModelReady,
 }: {
   workspaceId: string
@@ -540,7 +548,9 @@ function OrgModelConfigSection({
   showProviderForm: boolean
   onProviderFormChange: (open: boolean) => void
   onFormAvailableChange: (available: boolean) => void
+  onFormReadyChange: (ready: boolean) => void
   onPendingChange: (pending: boolean) => void
+  onModelRefresh: (model: ContentPackRead["model"]) => void
   onModelReady: () => void
 }) {
   const queryClient = useQueryClient()
@@ -592,13 +602,20 @@ function OrgModelConfigSection({
 
   useEffect(() => {
     onFormAvailableChange(credentialsFormAvailable)
-  }, [credentialsFormAvailable, onFormAvailableChange])
+    if (!credentialsFormAvailable) {
+      onFormReadyChange(false)
+    }
+  }, [credentialsFormAvailable, onFormAvailableChange, onFormReadyChange])
 
   async function handleDefaultModelChange(catalogId: string) {
     if (!catalogId || catalogId === defaultCatalogId) return
     try {
       await updateDefaultModel(catalogId)
-      await refetchBundle()
+      const refreshed = (await refetchBundle()).data
+      if (refreshed?.model) {
+        onModelRefresh(refreshed.model)
+        onProviderFormChange(!refreshed.model.ready)
+      }
       setNeedsManualModelSetup(false)
       toast({ title: "Default model updated" })
     } catch (error) {
@@ -647,6 +664,9 @@ function OrgModelConfigSection({
       // Refresh bundle status below even if workspace model lookup fails.
     }
     const refreshed = (await refetchBundle()).data
+    if (refreshed?.model) {
+      onModelRefresh(refreshed.model)
+    }
     if (refreshed?.model.ready) {
       onProviderFormChange(false)
       toast({
@@ -672,6 +692,7 @@ function OrgModelConfigSection({
         <Select
           value={selectedProvider}
           onValueChange={(value) => {
+            onFormReadyChange(false)
             setSelectedProvider(value)
             setNeedsManualModelSetup(false)
           }}
@@ -704,6 +725,7 @@ function OrgModelConfigSection({
             layout="inline"
             formId={MODEL_CREDENTIALS_FORM_ID}
             hideSubmit
+            onReadyChange={onFormReadyChange}
             onPendingChange={onPendingChange}
             provider={selectedProvider}
             providerConfigured={selectedProviderConfigured}

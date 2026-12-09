@@ -28,7 +28,11 @@ class ValidationDetail:
     @classmethod
     def list_from_pydantic(cls, err: PydanticValidationError) -> list[ValidationDetail]:
         return [
-            cls(type=f"pydantic.{err['type']}", msg=err["msg"], loc=err["loc"])
+            cls(
+                type=f"pydantic.{err['type']}",
+                msg=err["msg"],
+                loc=err["loc"] or None,
+            )
             for err in err.errors(include_input=False, include_url=False)
         ]
 
@@ -179,11 +183,11 @@ class ValidationResult(RootModel):
                 ValidationDetail(
                     type=str(code) if isinstance(code, str) and code else "dsl.error",
                     msg=str(err),
-                    loc=(),
+                    loc=None,
                 )
             ]
         else:
-            detail = [ValidationDetail(type="dsl.error", msg=str(raw_detail), loc=())]
+            detail = [ValidationDetail(type="dsl.error", msg=str(raw_detail), loc=None)]
         return cls(
             root=DSLValidationResult(
                 status="error", msg=str(err), detail=detail, ref=err.ref

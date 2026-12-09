@@ -19018,11 +19018,16 @@ export type WorkflowScheduleChange = {
 }
 
 /**
+ * Online state of a schedule attached to a built-in workflow.
+ */
+export type WorkflowScheduleStatus = "online" | "offline"
+
+/**
  * One schedule attached to an installed built-in workflow.
  */
 export type WorkflowScheduleStatusRead = {
   id: string
-  status: "online" | "offline"
+  status: WorkflowScheduleStatus
   cron?: string | null
   every_seconds?: number | null
 }

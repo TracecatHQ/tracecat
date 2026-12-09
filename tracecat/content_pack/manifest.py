@@ -291,6 +291,13 @@ def validate_manifest(
     for table in manifest.tables:
         if not table.name.startswith(BUILTIN_NAME_PREFIX):
             problems.append(f"table {table.name!r}: name needs {BUILTIN_NAME_PREFIX!r}")
+        seen_columns: set[str] = set()
+        for column in table.columns:
+            if column.name in seen_columns:
+                problems.append(
+                    f"table {table.name!r}: duplicate column name {column.name!r}"
+                )
+            seen_columns.add(column.name)
 
     if problems:
         raise ContentPackManifestError("; ".join(problems))

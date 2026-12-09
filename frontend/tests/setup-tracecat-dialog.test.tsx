@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import type { ReactNode } from "react"
 import type { ContentPackRead } from "@/client"
 import { SetupTracecatDialog } from "@/components/onboarding/setup-tracecat-dialog"
@@ -32,12 +33,14 @@ let mockSearchParams = new URLSearchParams()
 let mockAppInfo: { ee_multi_tenant: boolean } | undefined = {
   ee_multi_tenant: false,
 }
+let mockBuiltinFlagOn = true
 let mockBundle: ContentPackRead
 
 // The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
 jest.mock("@/hooks/use-feature-flags", () => ({
   useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) => flag === "builtin-content-pack",
+    isFeatureEnabled: (flag: string) =>
+      mockBuiltinFlagOn && flag === "builtin-content-pack",
     isLoading: false,
     hasFeatureData: true,
   }),
@@ -96,38 +99,61 @@ jest.mock("@/components/ui/dialog", () => ({
   ),
 }))
 
-jest.mock("@/components/ui/select", () => ({
-  Select: ({
-    value,
-    onValueChange,
-    children,
-  }: {
-    value?: string
-    onValueChange?: (value: string) => void
-    children: ReactNode
-  }) => (
-    <div data-testid="select" data-value={value}>
-      {children}
-      <button
-        type="button"
-        data-testid="select-trigger-change"
-        onClick={() => onValueChange?.(value ?? "")}
-      />
-    </div>
-  ),
-  SelectTrigger: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SelectValue: ({ placeholder }: { placeholder?: string }) => (
-    <span>{placeholder}</span>
-  ),
-  SelectContent: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SelectItem: ({ value, children }: { value: string; children: ReactNode }) => (
-    <div data-value={value}>{children}</div>
-  ),
-}))
+jest.mock("@/components/ui/select", () => {
+  const React = jest.requireActual<typeof import("react")>("react")
+  const SelectChangeContext = React.createContext<
+    ((value: string) => void) | undefined
+  >(undefined)
+  return {
+    Select: ({
+      value,
+      onValueChange,
+      children,
+    }: {
+      value?: string
+      onValueChange?: (value: string) => void
+      children: ReactNode
+    }) => (
+      <SelectChangeContext.Provider value={onValueChange}>
+        <div data-testid="select" data-value={value}>
+          {children}
+          <button
+            type="button"
+            data-testid="select-trigger-change"
+            onClick={() => onValueChange?.(value ?? "")}
+          />
+        </div>
+      </SelectChangeContext.Provider>
+    ),
+    SelectTrigger: ({ children }: { children: ReactNode }) => (
+      <div>{children}</div>
+    ),
+    SelectValue: ({ placeholder }: { placeholder?: string }) => (
+      <span>{placeholder}</span>
+    ),
+    SelectContent: ({ children }: { children: ReactNode }) => (
+      <div>{children}</div>
+    ),
+    SelectItem: ({
+      value,
+      children,
+    }: {
+      value: string
+      children: ReactNode
+    }) => {
+      const onValueChange = React.useContext(SelectChangeContext)
+      return (
+        <div
+          role="option"
+          data-value={value}
+          onClick={() => onValueChange?.(value)}
+        >
+          {children}
+        </div>
+      )
+    },
+  }
+})
 
 jest.mock("@/hooks/use-content-pack", () => ({
   ...jest.requireActual("@/hooks/use-content-pack"),
@@ -191,7 +217,18 @@ const OPENAI_PROVIDER_CONFIG = {
 }
 const MOCK_PROVIDER_CONFIGS = [OPENAI_PROVIDER_CONFIG]
 const MOCK_PROVIDERS_STATUS = { openai: false }
-const MOCK_EMPTY_MODELS: never[] = []
+const MOCK_MODEL = {
+  id: "cat-1",
+  custom_provider_id: null,
+  organization_id: null,
+  model_provider: "openai",
+  model_name: "gpt-5.4",
+  model_metadata: null,
+  lifecycle: null,
+}
+let mockWorkspaceModels: Array<typeof MOCK_MODEL> = []
+let mockDefaultCatalogId: string | null = null
+let mockProviderCredentialConfigLoading = false
 let mockOrgScopes: string[] = [
   "agent:update",
   "agent:read",
@@ -216,13 +253,13 @@ jest.mock("@/lib/hooks", () => ({
   }),
   useProviderCredentialConfig: (provider: string | null) => ({
     providerConfig: provider === "openai" ? OPENAI_PROVIDER_CONFIG : undefined,
-    providerConfigLoading: false,
+    providerConfigLoading: mockProviderCredentialConfigLoading,
     providerConfigError: null,
   }),
   useModelProvidersStatus: () => ({ providersStatus: MOCK_PROVIDERS_STATUS }),
   useWorkspaceAgentModels: () => ({
-    models: MOCK_EMPTY_MODELS,
-    defaultCatalogId: null,
+    models: mockWorkspaceModels,
+    defaultCatalogId: mockDefaultCatalogId,
   }),
   useAgentDefaultModel: () => ({
     updateDefaultModel: mockUpdateDefaultModel,
@@ -267,6 +304,10 @@ function baseBundle(modelReady: boolean): ContentPackRead {
 describe("SetupTracecatDialog", () => {
   beforeEach(() => {
     window.localStorage.clear()
+    mockBuiltinFlagOn = true
+    mockProviderCredentialConfigLoading = false
+    mockWorkspaceModels = []
+    mockDefaultCatalogId = null
     mockRouterReplace.mockReset()
     mockAgentCreateProviderCredentials.mockReset().mockResolvedValue({})
     mockAgentUpdateProviderCredentials.mockReset().mockResolvedValue({})
@@ -319,6 +360,16 @@ describe("SetupTracecatDialog", () => {
     })
   })
 
+  it("does not render or auto-open when the built-in pack flag is off", () => {
+    mockBuiltinFlagOn = false
+    mockSearchParams = new URLSearchParams()
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(mockRouterReplace).not.toHaveBeenCalled()
+  })
+
   it("saves provider credentials inline, sets the default model, and continues without putting credentials in the URL", async () => {
     render(<SetupTracecatDialog workspaceId="ws-1" />)
 
@@ -361,6 +412,38 @@ describe("SetupTracecatDialog", () => {
     for (const call of mockRouterReplace.mock.calls) {
       expect(String(call[0])).not.toContain("sk-test-secret-value-123")
     }
+  })
+
+  it("keeps Save and continue disabled until provider configuration is ready", async () => {
+    mockProviderCredentialConfigLoading = true
+    const { rerender } = render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    const saveButton = screen.getByRole("button", {
+      name: "Save and continue",
+    })
+    expect(saveButton).toBeDisabled()
+
+    mockProviderCredentialConfigLoading = false
+    rerender(<SetupTracecatDialog workspaceId="ws-1" />)
+    await waitFor(() => expect(saveButton).toBeEnabled())
+  })
+
+  it("collapses the provider form after selecting a ready default model", async () => {
+    mockWorkspaceModels = [MOCK_MODEL]
+    mockRefetchBundle.mockResolvedValue({ data: baseBundle(true) })
+    const user = userEvent.setup()
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    await user.click(screen.getByRole("option", { name: /gpt-5.4/ }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Continue" })
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Save and continue" })
+      ).not.toBeInTheDocument()
+    })
   })
 
   it("does not overwrite an existing org default model that is excluded from this workspace", async () => {
@@ -918,6 +1001,72 @@ describe("SetupTracecatDialog", () => {
 
     expect(screen.getByText("Configured")).toBeInTheDocument()
     expect(screen.getByText("Last test: Auth failed")).toBeInTheDocument()
+  })
+
+  it("tests a partial secret rotation with only the changed secret values", async () => {
+    mockSearchParams = new URLSearchParams("setup=tools&connect=crowdstrike")
+    const connection = {
+      id: "crowdstrike",
+      name: "CrowdStrike Falcon",
+      category: "edr",
+      namespace: "tools.crowdstrike",
+      status: "connected" as const,
+      auth: [
+        {
+          id: "api_client",
+          name: "API client",
+          kind: "secret" as const,
+          secret: "crowdstrike",
+          keys: ["CROWDSTRIKE_CLIENT_ID", "CROWDSTRIKE_CLIENT_SECRET"],
+          satisfied: true,
+          missing_keys: [],
+        },
+      ],
+      settings: [
+        {
+          key: "base_url",
+          name: "API base URL",
+          required: true,
+          is_set: true,
+        },
+      ],
+    }
+    mockBundle = { ...baseBundle(true), connections: [connection] }
+    mockTestConnection.mockResolvedValue({
+      connection_id: "crowdstrike",
+      outcome: "ok",
+      definitive_auth_failure: false,
+      http_status: 200,
+      message: "Connected.",
+      tested_at: "2026-12-06T12:00:00Z",
+    })
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    const clientSecretLabel = screen.getByText("CROWDSTRIKE_CLIENT_SECRET")
+    const clientSecretField = clientSecretLabel.parentElement
+    expect(clientSecretField).not.toBeNull()
+    fireEvent.change(
+      within(clientSecretField as HTMLElement).getByPlaceholderText(
+        "Leave blank to keep the current value"
+      ),
+      { target: { value: "rotated-client-secret" } }
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }))
+
+    await waitFor(() => {
+      expect(mockTestConnection).toHaveBeenCalledWith({
+        connectionId: "crowdstrike",
+        requestBody: {
+          auth_id: "api_client",
+          secret_values: {
+            CROWDSTRIKE_CLIENT_SECRET: "rotated-client-secret",
+          },
+          setting_values: {},
+          persist: false,
+        },
+      })
+    })
   })
 
   it("tests credentials on demand and asks 'Save anyway?' on a definitive 401/403", async () => {

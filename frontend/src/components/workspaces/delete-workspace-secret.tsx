@@ -33,12 +33,13 @@ export function DeleteSecretAlertDialog({
   })
   const builtinEnabled = useBuiltinContentPackEnabled()
   const canViewAgents = useScopeCheck("agent:read")
-  const { contentPack } = useContentPack(workspaceId, {
-    enabled:
-      builtinEnabled &&
-      canViewAgents === true &&
-      selectedSecret !== null &&
-      selectedSecret.environment === "default",
+  const contentPackEnabled =
+    builtinEnabled &&
+    canViewAgents === true &&
+    selectedSecret !== null &&
+    selectedSecret.environment === "default"
+  const { contentPack, contentPackLoading } = useContentPack(workspaceId, {
+    enabled: contentPackEnabled,
   })
   const affectedWorkflows = selectedSecret
     ? affectedOnlineWorkflowsForSecret(
@@ -93,6 +94,7 @@ export function DeleteSecretAlertDialog({
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
+            disabled={contentPackEnabled && contentPackLoading}
             onClick={async () => {
               if (selectedSecret) {
                 console.log("Deleting secret", selectedSecret)

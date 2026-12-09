@@ -18,7 +18,7 @@ from tracecat.content_pack.types import (
     content_pack_source_id,
 )
 from tracecat.db.models import Workspace
-from tracecat.workspace_sync.enums import SyncResourceType
+from tracecat.workspace_sync.layout import plan_resource_paths
 from tracecat.workspace_sync.schemas import (
     AgentPresetResourceSpec,
     AgentPresetSkillBinding,
@@ -31,7 +31,6 @@ from tracecat.workspace_sync.schemas import (
     WorkspaceSpec,
 )
 from tracecat.workspace_sync.service import _pull_scopes_for_spec
-from tracecat.workspace_sync.types import ResourcePathMap
 
 
 def compute_content_pack_sha(manifest: ContentPackManifest) -> str:
@@ -73,12 +72,6 @@ def build_content_pack_snapshot(
     agent_presets: dict[str, AgentPresetResourceSpec] = {}
     workflows: dict[str, WorkflowResourceSpec] = {}
     tables: dict[str, TableResourceSpec] = {}
-    paths: ResourcePathMap = {
-        SyncResourceType.SKILL: {},
-        SyncResourceType.AGENT_PRESET: {},
-        SyncResourceType.WORKFLOW: {},
-        SyncResourceType.TABLE: {},
-    }
 
     for skill in manifest.skills:
         markdown = read_skill_markdown(skill)
@@ -93,7 +86,6 @@ def build_content_pack_snapshot(
             files=[SkillFileSpec(path=SKILL_FILENAME, sha256=file_sha)],
             file_contents={SKILL_FILENAME: markdown},
         )
-        paths[SyncResourceType.SKILL][source_id] = f"skills/{skill.slug}/skill.yml"
 
     for agent in manifest.agents:
         source_id = content_pack_source_id(agent.slug)
@@ -113,7 +105,6 @@ def build_content_pack_snapshot(
             is_workspace_default=None,
             use_in_chat=None,
         )
-        paths[SyncResourceType.AGENT_PRESET][source_id] = f"agents/{agent.slug}.yml"
 
     for workflow in manifest.workflows:
         source_id = content_pack_source_id(workflow.alias)
@@ -121,7 +112,6 @@ def build_content_pack_snapshot(
             update={"id": source_id, "alias": workflow.alias}
         )
         workflows[source_id] = spec_wf
-        paths[SyncResourceType.WORKFLOW][source_id] = f"workflows/{workflow.alias}.yml"
 
     for table in manifest.tables:
         source_id = content_pack_source_id(table.name)
@@ -137,7 +127,6 @@ def build_content_pack_snapshot(
                 for column in table.columns
             ],
         )
-        paths[SyncResourceType.TABLE][source_id] = f"tables/{table.name}/table.yml"
 
     spec = WorkspaceSpec(
         skills=skills,
@@ -145,6 +134,7 @@ def build_content_pack_snapshot(
         workflows=workflows,
         tables=tables,
     )
+    paths = plan_resource_paths(spec)
     snapshot = WorkspaceRemoteSnapshot(
         commit_sha=content_sha,
         files={},
@@ -158,15 +148,13 @@ def content_pack_writer_scopes(spec: WorkspaceSpec) -> frozenset[str]:
     """Derive the exact workspace-sync read/create/update scopes needed by ``spec``.
 
     Derived directly from :func:`_pull_scopes_for_spec` for both preview
-    (``dry_run=True``) and apply (``dry_run=False``), plus schedule creation
-    when packaged workflows ship default offline schedules, so the system writer
-    never carries wildcard, secret, variable, or workspace-update scopes.
+    (``dry_run=True``) and apply (``dry_run=False``). Schedule synchronization
+    is disabled for content-pack imports, so the writer never needs schedule
+    scopes and never carries wildcard, secret, variable, or workspace-update scopes.
     """
     scopes = _pull_scopes_for_spec(spec, dry_run=True) | _pull_scopes_for_spec(
         spec, dry_run=False
     )
-    if any(workflow.schedules for workflow in spec.workflows.values()):
-        scopes |= {"schedule:read", "schedule:create"}
     return frozenset(scopes)
 
 

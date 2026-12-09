@@ -300,26 +300,132 @@ describe("BuiltinResourcesPage", () => {
     }
   )
 
-  it.each(["table:update", "workflow:update", "schedule:update"])(
-    "requires %s before showing the install CTA",
-    (missingScope) => {
+  it.each([
+    "agent:create",
+    "agent:update",
+    "table:create",
+    "table:update",
+    "workflow:create",
+    "workflow:update",
+    "schedule:create",
+    "schedule:update",
+  ])("requires %s before showing the install CTA", (missingScope) => {
+    mockUseScopeCheck.mockImplementation(
+      (scope: string) => scope !== missingScope
+    )
+    mockUseContentPack.mockReturnValue({
+      contentPack: baseBundle({
+        installed: false,
+        installed_version: null,
+      }),
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    expect(
+      screen.queryByRole("button", { name: "Install built-in resources" })
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      missingScope: "workspace:update",
+      agentDetachEnabled: false,
+      workflowDetachEnabled: false,
+    },
+    {
+      missingScope: "agent:create",
+      agentDetachEnabled: false,
+      workflowDetachEnabled: true,
+    },
+    {
+      missingScope: "agent:update",
+      agentDetachEnabled: false,
+      workflowDetachEnabled: true,
+    },
+    {
+      missingScope: "workflow:create",
+      agentDetachEnabled: true,
+      workflowDetachEnabled: false,
+    },
+    {
+      missingScope: "workflow:update",
+      agentDetachEnabled: true,
+      workflowDetachEnabled: false,
+    },
+  ])(
+    "requires workspace and resource writer scopes for detach without $missingScope",
+    async ({ missingScope, agentDetachEnabled, workflowDetachEnabled }) => {
+      const user = userEvent.setup()
       mockUseScopeCheck.mockImplementation(
         (scope: string) => scope !== missingScope
       )
+      const base = baseBundle()
+      const bundle: ContentPackRead = {
+        ...base,
+        workflows: [
+          {
+            alias: "tc_placeholder",
+            title: "Placeholder workflow",
+            description: "A placeholder.",
+            installed: true,
+            active: true,
+            ready: true,
+            requires: ["crowdstrike"],
+            missing_connections: [],
+            writes_tables: [],
+            schedules: [],
+            online: false,
+          },
+        ],
+        install: {
+          ...base.install,
+          workflow_ids: { tc_placeholder: "workflow-1" },
+        },
+      }
       mockUseContentPack.mockReturnValue({
-        contentPack: baseBundle({
-          installed: false,
-          installed_version: null,
-        }),
+        contentPack: bundle,
         contentPackLoading: false,
         contentPackError: null,
       })
 
       render(<BuiltinResourcesPage workspaceId="ws-1" />)
 
-      expect(
-        screen.queryByRole("button", { name: "Install built-in resources" })
-      ).not.toBeInTheDocument()
+      const agentRow = screen
+        .getByText("Endpoint triage agent")
+        .closest('[role="row"]')
+      expect(agentRow).not.toBeNull()
+      await user.click(
+        within(agentRow as HTMLElement).getByRole("button", { name: "More" })
+      )
+      const agentDetachItem = screen
+        .getByText("Detach a copy")
+        .closest('[role="menuitem"]')
+      if (agentDetachEnabled) {
+        expect(agentDetachItem).not.toHaveAttribute("aria-disabled", "true")
+      } else {
+        expect(agentDetachItem).toHaveAttribute("aria-disabled", "true")
+      }
+
+      await user.keyboard("{Escape}")
+      const workflowRow = screen
+        .getByText("Placeholder workflow")
+        .closest('[role="row"]')
+      expect(workflowRow).not.toBeNull()
+      await user.click(
+        within(workflowRow as HTMLElement).getByRole("button", { name: "More" })
+      )
+      if (workflowDetachEnabled) {
+        expect(
+          screen.getByText("Detach a copy").closest('[role="menuitem"]')
+        ).not.toHaveAttribute("aria-disabled", "true")
+      } else {
+        expect(
+          screen.getByText("Detach a copy").closest('[role="menuitem"]')
+        ).toHaveAttribute("aria-disabled", "true")
+      }
     }
   )
 
@@ -502,6 +608,9 @@ describe("BuiltinResourcesPage", () => {
     await user.hover(enableButton)
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Every hour · Paused · Click to enable"
+    )
+    mockSetWorkflowScheduleStatus.mockRejectedValueOnce(
+      new Error("Schedule update failed")
     )
     await user.click(enableButton)
     expect(mockSetWorkflowScheduleStatus).toHaveBeenCalledWith({

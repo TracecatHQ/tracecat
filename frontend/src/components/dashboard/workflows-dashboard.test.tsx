@@ -9,11 +9,15 @@ const WORKFLOW_UUID = "6f1c2a7e-3b4d-4e5f-9a1b-2c3d4e5f6a7b"
 const WORKFLOW_SHORT_ID = "wf_3nF1fBrbY6AIX7Mr2qhEpR"
 
 const mockSearchParams = { current: new URLSearchParams() }
+const mockUseContentPack = jest.fn()
+let mockCanReadAgents = true
+let mockBuiltinFlagOn = true
 
 // The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
 jest.mock("@/hooks/use-feature-flags", () => ({
   useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) => flag === "builtin-content-pack",
+    isFeatureEnabled: (flag: string) =>
+      mockBuiltinFlagOn && flag === "builtin-content-pack",
     isLoading: false,
     hasFeatureData: true,
   }),
@@ -31,7 +35,8 @@ jest.mock("@/providers/workspace-id", () => ({
 
 jest.mock("@/components/auth/scope-guard", () => ({
   ...jest.requireActual("@/components/auth/scope-guard"),
-  useScopeCheck: () => true,
+  useScopeCheck: (scope: string) =>
+    scope === "agent:read" ? mockCanReadAgents : true,
 }))
 
 jest.mock("@/hooks/use-entitlements", () => ({
@@ -135,7 +140,7 @@ const PACK = {
 
 jest.mock("@/hooks/use-content-pack", () => ({
   ...jest.requireActual("@/hooks/use-content-pack"),
-  useContentPack: () => ({ contentPack: PACK }),
+  useContentPack: (...args: unknown[]) => mockUseContentPack(...args),
 }))
 
 function renderDashboard() {
@@ -150,6 +155,13 @@ function renderDashboard() {
 }
 
 describe("WorkflowsDashboard built-in readiness", () => {
+  beforeEach(() => {
+    mockSearchParams.current = new URLSearchParams()
+    mockCanReadAgents = true
+    mockBuiltinFlagOn = true
+    mockUseContentPack.mockReset().mockReturnValue({ contentPack: PACK })
+  })
+
   it.each([
     ["folder", ""],
     ["list", "view=list"],
@@ -158,10 +170,34 @@ describe("WorkflowsDashboard built-in readiness", () => {
 
     renderDashboard()
 
+    expect(mockUseContentPack).toHaveBeenCalledTimes(1)
+    expect(mockUseContentPack).toHaveBeenCalledWith("workspace-1", {
+      enabled: true,
+    })
     expect(screen.getByText("Okta inventory")).toBeInTheDocument()
     expect(screen.getByRole("img", { name: "Not ready" })).toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "Connect Okta" })
     ).toBeInTheDocument()
   })
+
+  it.each([
+    { reason: "agent:read denied", canReadAgents: false, flagEnabled: true },
+    { reason: "flag disabled", canReadAgents: true, flagEnabled: false },
+  ])(
+    "does not expose readiness when $reason",
+    ({ canReadAgents, flagEnabled }) => {
+      mockCanReadAgents = canReadAgents
+      mockBuiltinFlagOn = flagEnabled
+
+      renderDashboard()
+
+      expect(mockUseContentPack).toHaveBeenCalledWith("workspace-1", {
+        enabled: false,
+      })
+      expect(
+        screen.queryByRole("img", { name: "Not ready" })
+      ).not.toBeInTheDocument()
+    }
+  )
 })

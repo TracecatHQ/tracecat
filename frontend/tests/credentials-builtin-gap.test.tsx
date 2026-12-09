@@ -7,11 +7,14 @@ import { WorkspaceCredentialsInventory } from "@/components/workspaces/workspace
 const mockOpenSetup = jest.fn()
 let mockConnections: ConnectionRead[] = []
 let mockScopes: Record<string, boolean> = {}
+let mockBuiltinFlagOn = true
+let mockMultiTenant = false
 
 // The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
 jest.mock("@/hooks/use-feature-flags", () => ({
   useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) => flag === "builtin-content-pack",
+    isFeatureEnabled: (flag: string) =>
+      mockBuiltinFlagOn && flag === "builtin-content-pack",
     isLoading: false,
     hasFeatureData: true,
   }),
@@ -35,7 +38,7 @@ jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "example-workspace",
 }))
 jest.mock("@/lib/hooks", () => ({
-  useAppInfo: () => ({ appInfo: { ee_multi_tenant: false } }),
+  useAppInfo: () => ({ appInfo: { ee_multi_tenant: mockMultiTenant } }),
   useSecretDefinitions: () => ({ secretDefinitions: [] }),
   useWorkspaceSecrets: () => ({
     secrets: [
@@ -105,6 +108,8 @@ function crowdstrike(status: ConnectionRead["status"]): ConnectionRead {
 
 beforeEach(() => {
   mockOpenSetup.mockReset()
+  mockBuiltinFlagOn = true
+  mockMultiTenant = false
   mockScopes = {
     "secret:create": true,
     "secret:update": true,
@@ -155,3 +160,23 @@ it.each([
     })
   ).not.toBeInTheDocument()
 })
+
+it.each([
+  { label: "multi-tenant", multiTenant: true, flagEnabled: true },
+  { label: "feature flag off", multiTenant: false, flagEnabled: false },
+])(
+  "hides Finish setup on $label deployments",
+  ({ multiTenant, flagEnabled }) => {
+    mockConnections = [crowdstrike("incomplete")]
+    mockMultiTenant = multiTenant
+    mockBuiltinFlagOn = flagEnabled
+
+    render(<WorkspaceCredentialsInventory />)
+
+    expect(
+      screen.queryByRole("button", {
+        name: "Finish CrowdStrike Falcon setup in Getting started",
+      })
+    ).not.toBeInTheDocument()
+  }
+)

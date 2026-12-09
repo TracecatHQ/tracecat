@@ -44,6 +44,7 @@ from tracecat.content_pack.types import (
     ModelUnavailableReason,
     OAuthAuth,
     PackVersion,
+    WorkflowScheduleStatus,
     content_pack_identity_from_source_id,
     content_pack_source_id,
     is_newer_version,
@@ -197,6 +198,10 @@ class ContentPackService(BaseWorkspaceService):
             )
         ):
             check_scopes(self.role, "integration:update")
+        should_persist = request is None or request.persist
+        fingerprint = None
+        if should_persist and self.session is not None:
+            fingerprint = (await self._connection_fingerprints()).get(connection_id)
         result = await run_connection_test(
             self.session,
             role=self.role,
@@ -204,16 +209,13 @@ class ContentPackService(BaseWorkspaceService):
             request=request,
             client_factory=client_factory,
         )
-        should_persist = request is None or request.persist
         if (
             should_persist
             and result.outcome != ConnectionTestOutcome.NOT_CONFIGURED
             and self.session is not None
+            and fingerprint is not None
         ):
-            fingerprints = await self._connection_fingerprints()
-            await self._save_last_test(
-                connection_id, result, fingerprints[connection_id]
-            )
+            await self._save_last_test(connection_id, result, fingerprint)
         return result
 
     async def _connection_fingerprints(self) -> dict[str, str]:
@@ -386,8 +388,10 @@ class ContentPackService(BaseWorkspaceService):
         for schedule in rows:
             if (alias := alias_by_id.get(schedule.workflow_id)) is None:
                 continue
-            status: Literal["online", "offline"] = (
-                "online" if schedule.status == "online" else "offline"
+            status = (
+                WorkflowScheduleStatus.ONLINE
+                if schedule.status == "online"
+                else WorkflowScheduleStatus.OFFLINE
             )
             grouped[alias].append(
                 WorkflowScheduleStatusRead(
@@ -546,12 +550,19 @@ class ContentPackService(BaseWorkspaceService):
             )
         manifest = self.manifest
         managed_rows = await self._content_pack_managed_rows()
+        if _has_newer_deployed_version(managed_rows, manifest.version):
+            return False
         live_identities = await workspace_identities(
             self.session,
             workspace.id,
             resource_types=_PACK_RESOURCE_TYPES,
         )
-        if _is_complete_and_current_or_newer(manifest, managed_rows, live_identities):
+        if _is_complete_and_current_or_newer(
+            manifest,
+            managed_rows,
+            live_identities,
+            require_live_resources=trigger == "install",
+        ):
             return False
 
         if collisions := _find_collisions(manifest, managed_rows, live_identities):
@@ -1100,6 +1111,19 @@ def _needs_upgrade(deployed_tags: Sequence[str], target_version: str) -> bool:
     return False
 
 
+def _has_newer_deployed_version(
+    managed_rows: Sequence[ManagedResource], target_version: str
+) -> bool:
+    """Return True when any managed row was deployed by a newer pack version."""
+    for row in managed_rows:
+        try:
+            if is_newer_version(row.deployed_tag, target_version):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def _min_deployed_version(managed_rows: Sequence[ManagedResource]) -> str | None:
     """Return the lowest ``deployed_tag`` across ``managed_rows``, or None."""
     parsed: list[tuple[PackVersion, str]] = []
@@ -1117,6 +1141,8 @@ def _is_complete_and_current_or_newer(
     manifest: ContentPackManifest,
     managed_rows: Sequence[ManagedResource],
     live_identities: Mapping[tuple[str, tuple[str, ...]], uuid.UUID],
+    *,
+    require_live_resources: bool,
 ) -> bool:
     """Return True when every manifest item is owned and no row is older than manifest."""
     expected = (
@@ -1148,7 +1174,7 @@ def _is_complete_and_current_or_newer(
     owned = {(row.resource_type, row.source_id): row.local_id for row in managed_rows}
     if not expected.keys() <= owned.keys():
         return False
-    if any(
+    if require_live_resources and any(
         live_identities.get((resource_type, identity))
         != owned[(resource_type, source_id)]
         for (resource_type, source_id), identity in expected.items()

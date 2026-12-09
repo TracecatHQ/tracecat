@@ -95,12 +95,12 @@ export function OAuthIntegrationDetailsDialog({
   const deleteMutation = useDeleteProvider(workspaceId)
   const builtinEnabled = useBuiltinContentPackEnabled()
   const canViewAgents = useScopeCheck("agent:read")
-  const { contentPack } = useContentPack(workspaceId, {
-    enabled:
-      builtinEnabled && canViewAgents === true && open && confirmDisconnectOpen,
+  const contentPackEnabled = builtinEnabled && canViewAgents === true && open
+  const { contentPack, contentPackLoading } = useContentPack(workspaceId, {
+    enabled: contentPackEnabled,
   })
   const affectedWorkflows = affectedOnlineWorkflowsForOAuthProvider(
-    contentPack,
+    contentPackEnabled ? contentPack : undefined,
     providerId
   )
   const disconnectDescription =
@@ -296,6 +296,10 @@ export function OAuthIntegrationDetailsDialog({
                               <DropdownMenuSeparator />
                               <DropdownMenuItem
                                 className="text-destructive focus:bg-destructive/10 focus:text-destructive"
+                                disabled={
+                                  disconnectMutation.isPending ||
+                                  (contentPackEnabled && contentPackLoading)
+                                }
                                 onSelect={(event) => {
                                   event.preventDefault()
                                   setConfirmDisconnectOpen(true)
@@ -459,6 +463,7 @@ export function OAuthIntegrationDetailsDialog({
             title="Disconnect integration"
             description={disconnectDescription}
             confirmLabel="Disconnect"
+            confirmDisabled={contentPackEnabled && contentPackLoading}
             isPending={disconnectMutation.isPending}
             onConfirm={async () => {
               await disconnectMutation.mutateAsync({ providerId, grantType })

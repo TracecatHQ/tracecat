@@ -463,16 +463,16 @@ def test_agent_preset_read_minimal_accepts_inherited_model() -> None:
 
 
 def test_agent_preset_read_minimal_does_not_raise_on_half_sentinel_rows() -> None:
-    # An old pod can write the sentinel into one field only. Reads must not
-    # raise, and the row is not inheriting; run resolution rejects it.
+    # An old pod can write the sentinel into one field only. Reads hide the
+    # internal value but leave the row non-inheriting; run resolution rejects it.
     preset = make_agent_preset(name="Half sentinel", slug="half-sentinel")
     preset.model_name = INHERITED_MODEL_SENTINEL
 
     payload = build_agent_preset_read_minimal(preset, supports_subagent_approvals=False)
 
     assert payload.inherit_default_model is False
-    assert payload.model_name == INHERITED_MODEL_SENTINEL
-    assert payload.model_provider == "openai"
+    assert payload.model_name is None
+    assert payload.model_provider is None
 
 
 def test_is_inherited_model_needs_both_sentinels() -> None:

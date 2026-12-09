@@ -6,7 +6,11 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
 
-from tracecat.agent.preset.schemas import AgentPresetToolSummary, is_inherited_model
+from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
+    AgentPresetToolSummary,
+    is_inherited_model,
+)
 from tracecat.core.schemas import Schema
 from tracecat.tags.schemas import TagRead
 
@@ -67,6 +71,12 @@ class AgentPresetDirectoryItem(BaseModel):
             self.model_name, self.model_provider
         ):
             self.inherit_default_model = True
+            self.model_name = None
+            self.model_provider = None
+        elif (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
             self.model_name = None
             self.model_provider = None
         return self

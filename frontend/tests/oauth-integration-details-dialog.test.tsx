@@ -2,9 +2,14 @@
  * @jest-environment jsdom
  */
 
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import type { ReactNode } from "react"
-import type { IntegrationRead, OAuthGrantType, ProviderRead } from "@/client"
+import type {
+  ContentPackRead,
+  IntegrationRead,
+  OAuthGrantType,
+  ProviderRead,
+} from "@/client"
 import { OAuthIntegrationDetailsDialog } from "@/components/integrations/oauth-integration-details-dialog"
 import {
   useConnectProvider,
@@ -14,17 +19,40 @@ import {
 } from "@/hooks/use-integration-actions"
 import { useIntegrationProvider } from "@/lib/hooks"
 
+const mockUseContentPack = jest.fn()
+let mockScopes: Record<string, boolean> = {}
+let mockBuiltinFlagOn = true
+
 // The builtin-content-pack flag is on; app info decides single- vs multi-tenant.
 jest.mock("@/hooks/use-feature-flags", () => ({
   useFeatureFlag: () => ({
-    isFeatureEnabled: (flag: string) => flag === "builtin-content-pack",
+    isFeatureEnabled: (flag: string) =>
+      mockBuiltinFlagOn && flag === "builtin-content-pack",
     isLoading: false,
     hasFeatureData: true,
   }),
 }))
 
 jest.mock("@/components/confirm-destructive-dialog", () => ({
-  ConfirmDestructiveDialog: () => null,
+  ConfirmDestructiveDialog: ({
+    open,
+    description,
+    confirmLabel,
+    confirmDisabled,
+  }: {
+    open: boolean
+    description: string
+    confirmLabel: string
+    confirmDisabled?: boolean
+  }) =>
+    open ? (
+      <div role="alertdialog">
+        <p>{description}</p>
+        <button type="button" disabled={confirmDisabled}>
+          {confirmLabel}
+        </button>
+      </div>
+    ) : null,
 }))
 
 jest.mock("@/components/icons", () => ({
@@ -64,12 +92,21 @@ jest.mock("@/components/ui/dropdown-menu", () => ({
     children,
     disabled,
     onClick,
+    onSelect,
   }: {
     children: ReactNode
     disabled?: boolean
     onClick?: () => void
+    onSelect?: (event: { preventDefault: () => void }) => void
   }) => (
-    <button type="button" disabled={disabled} onClick={onClick}>
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => {
+        onClick?.()
+        onSelect?.({ preventDefault: () => undefined })
+      }}
+    >
       {children}
     </button>
   ),
@@ -80,7 +117,7 @@ jest.mock("@/components/ui/dropdown-menu", () => ({
 }))
 
 jest.mock("@/components/auth/scope-guard", () => ({
-  useScopeCheck: () => true,
+  useScopeCheck: (scope: string) => mockScopes[scope] ?? false,
 }))
 
 jest.mock("@/components/ui/scroll-area", () => ({
@@ -88,12 +125,7 @@ jest.mock("@/components/ui/scroll-area", () => ({
 }))
 
 jest.mock("@/hooks/use-content-pack", () => ({
-  useContentPack: () => ({
-    contentPack: undefined,
-    contentPackLoading: false,
-    contentPackError: null,
-    refetchContentPack: jest.fn(),
-  }),
+  useContentPack: (...args: unknown[]) => mockUseContentPack(...args),
 }))
 
 jest.mock("@/hooks/use-integration-actions", () => ({
@@ -217,6 +249,17 @@ function renderDialog(
 }
 
 describe("OAuthIntegrationDetailsDialog", () => {
+  beforeEach(() => {
+    mockBuiltinFlagOn = true
+    mockScopes = { "agent:read": true }
+    mockUseContentPack.mockReturnValue({
+      contentPack: undefined,
+      contentPackLoading: false,
+      contentPackError: null,
+      refetchContentPack: jest.fn(),
+    })
+  })
+
   it("hides the Test action for authorization-code providers", () => {
     renderDialog("authorization_code")
 
@@ -292,5 +335,118 @@ describe("OAuthIntegrationDetailsDialog", () => {
     expect(
       screen.queryByRole("button", { name: /delete provider/i })
     ).not.toBeInTheDocument()
+  })
+
+  it("loads advisory workflow details when opened and warns before disconnect", () => {
+    const pack = {
+      connections: [
+        {
+          id: "slack",
+          auth: [
+            {
+              kind: "oauth",
+              provider_id: "slack",
+              satisfied: false,
+            },
+          ],
+        },
+      ],
+      workflows: [
+        {
+          alias: "slack_workflow",
+          title: "Slack workflow",
+          online: true,
+          requires: ["slack"],
+        },
+      ],
+    } as unknown as ContentPackRead
+    mockUseContentPack.mockReturnValue({
+      contentPack: pack,
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    renderDialog("authorization_code")
+
+    expect(mockUseContentPack).toHaveBeenCalledWith("workspace-1", {
+      enabled: true,
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }))
+
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "Online built-in workflows that use it: Slack workflow"
+    )
+  })
+
+  it("does not load pack warnings without agent:read", () => {
+    mockScopes = { "agent:read": false }
+    mockUseContentPack.mockReturnValue({
+      contentPack: {
+        connections: [
+          {
+            id: "slack",
+            auth: [
+              {
+                kind: "oauth",
+                provider_id: "slack",
+                satisfied: false,
+              },
+            ],
+          },
+        ],
+        workflows: [
+          {
+            alias: "slack_workflow",
+            title: "Slack workflow",
+            online: true,
+            requires: ["slack"],
+          },
+        ],
+      } as unknown as ContentPackRead,
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    renderDialog("authorization_code")
+
+    expect(mockUseContentPack).toHaveBeenCalledWith("workspace-1", {
+      enabled: false,
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }))
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent(
+      "Slack workflow"
+    )
+  })
+
+  it("disables disconnect while the enabled pack query is loading", () => {
+    mockUseContentPack.mockReturnValue({
+      contentPack: undefined,
+      contentPackLoading: true,
+      contentPackError: null,
+      refetchContentPack: jest.fn(),
+    })
+
+    renderDialog("authorization_code")
+
+    expect(screen.getByRole("button", { name: "Disconnect" })).toBeDisabled()
+  })
+
+  it("allows disconnect when the advisory pack query fails", () => {
+    mockUseContentPack.mockReturnValue({
+      contentPack: undefined,
+      contentPackLoading: false,
+      contentPackError: new Error("Unavailable"),
+      refetchContentPack: jest.fn(),
+    })
+
+    renderDialog("authorization_code")
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }))
+
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument()
+    expect(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Disconnect",
+      })
+    ).toBeEnabled()
   })
 })

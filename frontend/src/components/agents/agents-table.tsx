@@ -144,6 +144,9 @@ const hasToolsConfig = (preset: AgentPresetTableRow) =>
 function toDuplicateSourcePreset(
   preset: AgentPresetTableRow
 ): AgentPresetRead | null {
+  if (!Object.prototype.hasOwnProperty.call(preset, "instructions")) {
+    return null
+  }
   const inheritDefaultModel = Boolean(preset.inherit_default_model)
   if (
     typeof preset.slug !== "string" ||

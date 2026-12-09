@@ -1,5 +1,6 @@
 "use client"
 
+import type { ContentPackRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { ReadinessParts } from "@/components/onboarding/builtin-resource-rows"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
@@ -30,6 +31,26 @@ export function BuiltinReadinessBadge({
   const { contentPack } = useContentPack(workspaceId, {
     enabled: ossSetupEnabled,
   })
+  if (!ossSetupEnabled) return null
+  return (
+    <BuiltinReadinessBadgeForPack
+      resourceType={resourceType}
+      id={id}
+      contentPack={contentPack}
+    />
+  )
+}
+
+/** Render a readiness badge using a content-pack result fetched by the parent. */
+export function BuiltinReadinessBadgeForPack({
+  resourceType,
+  id,
+  contentPack,
+}: {
+  resourceType: BuiltinReadinessType
+  id: string
+  contentPack: ContentPackRead | undefined
+}) {
   // Same scopes as the Library page's Connect action.
   const canCreateSecrets = useScopeCheck("secret:create")
   const canUpdateSecrets = useScopeCheck("secret:update")
@@ -40,7 +61,6 @@ export function BuiltinReadinessBadge({
     canUpdateSecrets === true &&
     canCreateVariables === true &&
     canUpdateVariables === true
-  if (!ossSetupEnabled) return null
   const readiness = builtinReadinessFor(
     contentPack,
     resourceType,
