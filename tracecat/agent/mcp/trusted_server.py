@@ -21,7 +21,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -29,7 +29,7 @@ from fastmcp.server.dependencies import get_http_headers
 from fastmcp.tools.base import Tool, ToolResult
 from fastmcp.utilities.versions import VersionSpec
 from mcp.types import CallToolRequest, CallToolResult, ServerResult, TextContent
-from pydantic import Field
+from pydantic import Field, JsonValue
 from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import select
 from temporalio.exceptions import is_cancelled_exception
@@ -196,6 +196,31 @@ def _bind_claims(tool: Tool, claims: MCPTokenClaims) -> Tool:
     return tool
 
 
+class _ToolCacheUserMCPServerPayload(TypedDict):
+    """Normalized user-MCP server entry included in the scope cache digest."""
+
+    name: str
+    id: str | None
+    url: str | None
+    transport: Literal["http", "sse"]
+    timeout: int | None
+    headers_digest: str
+
+
+class _ToolCacheKeyPayload(TypedDict):
+    """Canonical scope-claim structure hashed for ``TokenScopedFastMCP._tool_cache``."""
+
+    organization_id: str
+    workspace_id: str
+    allowed_actions: list[str]
+    deferred_actions: list[str]
+    allowed_internal_tools: list[str]
+    always_load_actions: list[str]
+    registry_lock: dict[str, JsonValue] | None
+    resource_grants: dict[str, dict[str, JsonValue]]
+    user_mcp_servers: list[_ToolCacheUserMCPServerPayload]
+
+
 def _tool_cache_key(claims: MCPTokenClaims) -> str:
     """Deterministic SHA-256 digest of the catalog-determining scope claims.
 
@@ -206,7 +231,7 @@ def _tool_cache_key(claims: MCPTokenClaims) -> str:
     share cached tool definitions. Execution always binds the current request's
     freshly verified claims before running a tool.
     """
-    payload: dict[str, Any] = {
+    payload: _ToolCacheKeyPayload = {
         "organization_id": str(claims.organization_id),
         "workspace_id": str(claims.workspace_id),
         "allowed_actions": list(dict.fromkeys(claims.allowed_actions)),
