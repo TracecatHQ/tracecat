@@ -15,9 +15,10 @@ from temporalio import activity
 from tracecat.cases.durations.conversion import (
     MOVE_LOCK_KEY,
     convert_stored_definition,
-    move_is_done,
+    move_state,
     record_move_done,
 )
+from tracecat.cases.durations.storage import UnreadableDurationDefinitionError
 from tracecat.cases.durations.types import CaseDurationMoveReport
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
@@ -31,7 +32,7 @@ _LOCK_TIMEOUT = "1min"
 async def move_definitions(
     session: AsyncSession,
     *,
-    skip_event_types: frozenset[CaseEventType] = frozenset(),
+    skip_event_types: frozenset[CaseEventType],
 ) -> CaseDurationMoveReport:
     """Convert every workspace's value-change event anchors, and record that
     the move is done, with the event types it skipped, in the same
@@ -57,7 +58,7 @@ async def move_definitions(
     # Fail fast rather than wait on a long transaction; the activity retries.
     await session.execute(text(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'"))
     # Writes that read the move as not done hold this lock shared until they
-    # commit (see ``writes_convert_anchors``). Taking it first means the
+    # commit (see ``move_state_for_write``). Taking it first means the
     # select below sees what they wrote, and writes after it see the move as
     # done.
     await pg_advisory_xact_lock(session, MOVE_LOCK_KEY)
@@ -75,7 +76,7 @@ async def move_definitions(
         try:
             if convert_stored_definition(definition, skip_event_types=skip_event_types):
                 moved += 1
-        except ValueError as exc:
+        except UnreadableDurationDefinitionError as exc:
             failed += 1
             logger.warning(
                 "Left a case duration definition unmoved",
@@ -96,18 +97,18 @@ async def move_definitions(
 
 @activity.defn
 async def move_case_duration_definitions_activity(
-    skip_event_types: list[CaseEventType] | None = None,
+    skip_event_types: list[CaseEventType],
 ) -> CaseDurationMoveReport:
     """Move every workspace's definitions and record that the move is done.
 
     Args:
         skip_event_types: Event types the change line backfill couldn't parse
             some events of; anchors on a field they write lines for stay
-            event anchors. None skips none.
+            event anchors.
     """
     async with get_async_session_bypass_rls_context_manager() as session:
         return await move_definitions(
-            session, skip_event_types=frozenset(skip_event_types or ())
+            session, skip_event_types=frozenset(skip_event_types)
         )
 
 
@@ -115,4 +116,4 @@ async def move_case_duration_definitions_activity(
 async def case_duration_move_done_activity() -> bool:
     """Whether the move is already recorded as done."""
     async with get_async_session_bypass_rls_context_manager() as session:
-        return await move_is_done(session)
+        return (await move_state(session)).done

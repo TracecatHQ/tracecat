@@ -30,8 +30,8 @@ from tracecat.authz.controls import require_scope
 from tracecat.cases.durations.conversion import (
     anchors_to_store,
     apply_anchor_write,
-    move_is_done,
-    writes_convert_anchors,
+    move_state,
+    move_state_for_write,
 )
 from tracecat.cases.durations.legacy_scan import compute_scanned_durations
 from tracecat.cases.durations.probe_plan import (
@@ -54,7 +54,6 @@ from tracecat.cases.durations.schemas import (
 from tracecat.cases.durations.storage import (
     StoredAnchor,
     StoredDefinition,
-    anchor_columns,
     read_definition,
     read_stored_anchors,
 )
@@ -67,11 +66,7 @@ from tracecat.cases.durations.sync_queue import (
     enqueue_case_duration_sync_after_commit,
     sync_workspace_case_durations_inline,
 )
-from tracecat.cases.durations.types import (
-    MOVE_NOT_DONE,
-    ComputedDefinition,
-    EventMatch,
-)
+from tracecat.cases.durations.types import ComputedDefinition, EventMatch
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import Case, CaseDuration
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
@@ -201,7 +196,9 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def get_capabilities(self) -> CaseDurationCapabilities:
         """What definitions this deployment can store."""
-        return CaseDurationCapabilities(change_anchors=await move_is_done(self.session))
+        return CaseDurationCapabilities(
+            change_anchors=(await move_state(self.session)).done
+        )
 
     @require_scope("case:create")
     @requires_entitlement(Entitlement.CASE_ADDONS)
@@ -223,15 +220,14 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         stored = anchors_to_store(
             params.start_anchor,
             params.end_anchor,
-            move=await writes_convert_anchors(self.session),
+            move=await move_state_for_write(self.session),
         )
 
         entity = CaseDurationDefinitionDB(
             workspace_id=self.workspace_id,
             name=params.name,
             description=params.description,
-            **anchor_columns(stored.start, "start"),
-            **anchor_columns(stored.end, "end"),
+            **stored.columns(),
         )
         self.session.add(entity)
         try:
@@ -281,25 +277,8 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             return read_definition(entity).shown
 
         set_fields = params.model_fields_set
-        writes_anchors = bool({"start_anchor", "end_anchor"} & set_fields)
-        # Before any attribute change: its SELECT would autoflush the change
-        # and lock the row, then wait on the move's advisory lock while the
-        # move, holding that lock, waits on the row (a deadlock).
-        move = (
-            await writes_convert_anchors(self.session)
-            if writes_anchors
-            else MOVE_NOT_DONE
-        )
-
-        if (new_name := updates.get("name")) is not None:
-            await self._ensure_unique_name(new_name, exclude_id=entity.id)
-            entity.name = new_name
-
-        if "description" in updates:
-            entity.description = updates["description"]
-
         changes_measure = False
-        if writes_anchors:
+        if {"start_anchor", "end_anchor"} & set_fields:
             if params.start_anchor is None and "start_anchor" in set_fields:
                 raise TracecatValidationError(
                     "Start anchor cannot be null when updating a duration definition."
@@ -308,6 +287,11 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
                 raise TracecatValidationError(
                     "End anchor cannot be null when updating a duration definition."
                 )
+            # Before any attribute change: a later SELECT would autoflush the
+            # change and lock the row, then wait on the move's advisory lock
+            # while the move, holding that lock, waits on the row (a
+            # deadlock).
+            move = await move_state_for_write(self.session)
             existing = read_stored_anchors(entity)
             # Converting a side, or keeping its conversion, computes the same
             # durations, so only a change to the anchors as shown backfills.
@@ -318,6 +302,13 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
                 _stored_if_resent(params.end_anchor, existing.end),
                 move=move,
             )
+
+        if (new_name := updates.get("name")) is not None:
+            await self._ensure_unique_name(new_name, exclude_id=entity.id)
+            entity.name = new_name
+
+        if "description" in updates:
+            entity.description = updates["description"]
 
         self.session.add(entity)
         try:

@@ -12,6 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
+from tracecat.cases.durations.conversion import apply_anchor_write
+from tracecat.cases.durations.legacy_scan import compute_scanned_durations
 from tracecat.cases.durations.materialization import _event_types_require_sync
 from tracecat.cases.durations.probe_plan import plan_probes
 from tracecat.cases.durations.schemas import (
@@ -32,11 +34,13 @@ from tracecat.cases.durations.storage import (
     PLACEHOLDER_EVENT_TYPE,
     PLACEHOLDER_TIMESTAMP_PATH,
     StoredAnchor,
+    StoredAnchorPair,
     anchor_columns,
     change_anchor_from_storage,
     change_anchor_to_storage,
+    read_stored_anchors,
 )
-from tracecat.cases.durations.types import ComputedDefinition
+from tracecat.cases.durations.types import ComputedDefinition, MoveState
 from tracecat.cases.enums import CaseEventType, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseUpdate
 from tracecat.cases.service import CasesService
@@ -566,6 +570,108 @@ async def test_change_anchor_cannot_pair_with_a_legacy_anchor(
             entity.id,
             CaseDurationDefinitionUpdate(end_anchor=_status(to_values=["resolved"])),
         )
+
+
+def _placeholder(
+    selection: CaseDurationAnchorSelection = CaseDurationAnchorSelection.FIRST,
+) -> CaseDurationEventAnchor:
+    """A built change anchor's placeholder, as older app versions read it."""
+    return CaseDurationEventAnchor.from_stored(
+        PLACEHOLDER_EVENT_TYPE,
+        timestamp_path=PLACEHOLDER_TIMESTAMP_PATH,
+        field_filters={},
+        selection=selection,
+    )
+
+
+@pytest.mark.anyio
+async def test_built_side_reads_as_its_placeholder_next_to_a_legacy_anchor(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """An older app version's Git pull can store a legacy anchor next to a
+    built change anchor. The built side then reads as its placeholder, as
+    the older version reads it, so reads and computes don't fail."""
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    created = await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Built",
+            start_anchor=_status(to_values=["in_progress"]),
+            end_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_VIEWED),
+        )
+    )
+    entity = await session.scalar(
+        select(CaseDurationDefinitionDB).where(
+            CaseDurationDefinitionDB.id == created.id
+        )
+    )
+    assert entity is not None
+    # What an older version writes: event columns only, the start untouched.
+    entity.end_timestamp_path = "data.viewed_at"
+    await session.commit()
+    case = await _case(session, svc_role)
+
+    shown = await definitions.get_definition(created.id)
+    results = await CaseDurationService(
+        session=session, role=svc_role
+    ).compute_durations([case], definition_ids=[created.id])
+
+    assert shown.start_anchor == _placeholder()
+    assert results[case.id][0].started_at is None
+    await session.refresh(entity)
+    assert entity.start_anchor is not None
+
+
+@pytest.mark.anyio
+async def test_scan_computes_nothing_for_a_change_anchor_with_a_legacy_anchor(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """The scan can't evaluate a change anchor: such a pair computes no
+    duration rather than failing every duration read in the workspace."""
+    assert svc_role.workspace_id is not None
+    case = await _case(session, svc_role)
+    definition = ComputedDefinition(
+        id=uuid.uuid4(),
+        name="Unscannable",
+        description=None,
+        start_anchor=_status(to_values=["in_progress"]),
+        end_anchor=CaseDurationEventAnchor.from_stored(
+            CaseEventType.CASE_VIEWED, timestamp_path="data.viewed_at"
+        ),
+    )
+
+    results = await compute_scanned_durations(
+        session, svc_role.workspace_id, [case.id], [definition]
+    )
+
+    assert results == {
+        case.id: [CaseDurationComputation.from_matches(definition, None, None)]
+    }
+
+
+def test_writing_a_built_sides_placeholder_keeps_the_change_anchor() -> None:
+    """Older app versions export a built side as its placeholder. Writing
+    that back, as a Git pull of their file does, keeps the change anchor."""
+    start = _status(to_values=["in_progress"])
+    end = CaseDurationEventAnchor(event_type=CaseEventType.CASE_VIEWED)
+    entity = CaseDurationDefinitionDB(
+        id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        name="Built",
+        **StoredAnchorPair(StoredAnchor(start), StoredAnchor(end)).columns(),
+    )
+    document = entity.start_anchor
+
+    changed = apply_anchor_write(
+        entity,
+        read_stored_anchors(entity),
+        _placeholder(),
+        end,
+        move=MoveState(done=True, skip_event_types=frozenset()),
+    )
+
+    assert not changed
+    assert entity.start_anchor == document
+    assert read_stored_anchors(entity).start.anchor == start
 
 
 @pytest.mark.anyio

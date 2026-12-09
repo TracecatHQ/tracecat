@@ -16,7 +16,7 @@ from tracecat.cases.durations.conversion import (
     anchors_to_store,
     apply_anchor_write,
     move_state,
-    writes_convert_anchors,
+    move_state_for_write,
 )
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchor,
@@ -26,7 +26,7 @@ from tracecat.cases.durations.schemas import (
 )
 from tracecat.cases.durations.storage import (
     StoredAnchorPair,
-    anchor_columns,
+    is_placeholder,
     read_stored_anchors,
 )
 from tracecat.cases.durations.sync_queue import (
@@ -151,8 +151,8 @@ def _portable_change_anchor(
         ) is not None:
             field = f"dropdown:{ref}"
             option_refs = refs.option_refs.get(definition_id, {})
-            from_values = _map_options(from_values, option_refs)
-            to_values = _map_options(to_values, option_refs)
+            from_values = _option_refs(from_values, option_refs)
+            to_values = _option_refs(to_values, option_refs)
         case _:
             pass
     return CaseDurationChangeAnchorSpec.model_validate(
@@ -194,14 +194,12 @@ def _local_change_anchor(
             )
         field = f"dropdown:{definition_id}"
         option_ids = refs.option_ids.get(definition_id, {})
-        try:
-            from_values = _map_options(from_values, option_ids, strict=True)
-            to_values = _map_options(to_values, option_ids, strict=True)
-        except KeyError as exc:
-            raise TracecatValidationError(
-                f"Case duration {duration_name!r} names option {exc.args[0]!r} "
-                f"of dropdown {ref!r}, which doesn't exist in this workspace"
-            ) from exc
+        from_values = _option_ids(
+            from_values, option_ids, duration_name=duration_name, dropdown_ref=ref
+        )
+        to_values = _option_ids(
+            to_values, option_ids, duration_name=duration_name, dropdown_ref=ref
+        )
     return CaseDurationChangeAnchor.model_validate(
         {
             **spec.model_dump(),
@@ -212,27 +210,47 @@ def _local_change_anchor(
     )
 
 
-def _map_options(
-    values: Sequence[ChangeValue] | None,
-    mapping: Mapping[str, str],
-    *,
-    strict: bool = False,
+def _option_refs(
+    values: Sequence[ChangeValue] | None, option_refs: Mapping[str, str]
 ) -> list[ChangeValue] | None:
-    """Map a dropdown anchor's option values; None (no option) stays None.
+    """A dropdown anchor's option IDs as refs, for export. None (no option)
+    stays None, and an ID with no ref is written as it is."""
+    if values is None:
+        return None
+    return [
+        option_refs.get(value, value) if isinstance(value, str) else value
+        for value in values
+    ]
+
+
+def _option_ids(
+    values: Sequence[ChangeValue] | None,
+    option_ids: Mapping[str, str],
+    *,
+    duration_name: str,
+    dropdown_ref: str,
+) -> list[ChangeValue] | None:
+    """A dropdown anchor's option refs as this workspace's option IDs, for
+    import. None (no option) stays None.
 
     Raises:
-        KeyError: If ``strict`` and a value isn't in ``mapping``.
+        TracecatValidationError: If an option doesn't exist in this
+            workspace.
     """
     if values is None:
         return None
     mapped: list[ChangeValue] = []
     for value in values:
-        if isinstance(value, str) and value in mapping:
-            mapped.append(mapping[value])
-        elif value is None or not strict:
-            mapped.append(value)
+        if value is None:
+            mapped.append(None)
+        elif isinstance(value, str) and value in option_ids:
+            mapped.append(option_ids[value])
         else:
-            raise KeyError(value)
+            raise TracecatValidationError(
+                f"Case duration {duration_name!r} names option {value!r} "
+                f"of dropdown {dropdown_ref!r}, which doesn't exist in this "
+                "workspace"
+            )
     return mapped
 
 
@@ -274,8 +292,7 @@ def _duration_spec(
     source_id: str,
     name: str,
     description: str | None,
-    start: CaseDurationAnchor,
-    end: CaseDurationAnchor,
+    anchors: StoredAnchorPair,
     refs: _WorkspaceRefs,
 ) -> CaseDurationResourceSpec:
     """A duration as a spec, with its anchors as definitions show them.
@@ -284,6 +301,8 @@ def _duration_spec(
     shown as its event anchor, so a duration from before change anchors
     keeps its version 1 file, which older Tracecat versions read.
     """
+    start = anchors.start.shown
+    end = anchors.end.shown
     has_change_anchor = isinstance(start, CaseDurationChangeAnchor) or isinstance(
         end, CaseDurationChangeAnchor
     )
@@ -310,25 +329,6 @@ def _spec_anchors(
         _spec_anchor(spec.start, refs, duration_name=spec.name),
         _spec_anchor(spec.end, refs, duration_name=spec.name),
     )
-
-
-def _stored_anchors_for_import(
-    duration: CaseDurationDefinition, spec: CaseDurationResourceSpec
-) -> StoredAnchorPair:
-    """The stored anchors of the definition a spec updates.
-
-    Raises:
-        TracecatValidationError: If they can't be read, such as a change
-            anchor stored by a newer app version: importing over it would
-            lose it, so the pull stops instead.
-    """
-    try:
-        return read_stored_anchors(duration)
-    except ValueError as exc:
-        raise TracecatValidationError(
-            f"Case duration {spec.name!r} can't be updated from Git: its "
-            f"stored anchors can't be read ({exc})"
-        ) from exc
 
 
 class CaseDurationAdapter(FlatManifestAdapter):
@@ -373,13 +373,11 @@ class CaseDurationAdapter(FlatManifestAdapter):
         resources: list[ProjectedResource] = []
         for duration in durations:
             source_id = assigner.assign(duration.id, duration.name)
-            stored = read_stored_anchors(duration)
             specs[source_id] = _duration_spec(
                 source_id,
                 duration.name,
                 duration.description,
-                stored.start.shown,
-                stored.end.shown,
+                read_stored_anchors(duration),
                 refs,
             )
             resources.append(self.projected_resource(source_id, duration.id))
@@ -394,7 +392,10 @@ class CaseDurationAdapter(FlatManifestAdapter):
         write them back, for pull diffs.
 
         A spec the import would reject, or that names a tag or dropdown the
-        pull itself creates, is left as it is.
+        pull itself creates, is left as it is. A side written as a built
+        change anchor's placeholder, as app versions from before change
+        anchors export it, is compared as the stored change anchor, which
+        the import keeps.
         """
         session = workspace_service.session
         refs = await _load_refs_for(
@@ -415,17 +416,18 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 normalized[source_id] = spec
                 continue
             try:
-                stored = anchors_to_store(*_spec_anchors(spec, refs), move=move)
+                start, end = _spec_anchors(spec, refs)
+                existing = (
+                    await self._existing_anchors(workspace_service, source_id, spec)
+                    if is_placeholder(start) or is_placeholder(end)
+                    else None
+                )
+                stored = anchors_to_store(start, end, move=move, existing=existing)
             except TracecatValidationError:
                 normalized[source_id] = spec
                 continue
             normalized[source_id] = _duration_spec(
-                spec.id,
-                spec.name,
-                spec.description,
-                stored.start.shown,
-                stored.end.shown,
-                refs,
+                spec.id, spec.name, spec.description, stored, refs
             )
         return normalized
 
@@ -439,7 +441,10 @@ class CaseDurationAdapter(FlatManifestAdapter):
         Raises:
             TracecatValidationError: If a duration's change anchor names a
                 tag, dropdown or option this workspace doesn't have, or is
-                given before the move to change anchors is done.
+                given before the move to change anchors is done, or if a
+                definition it updates can't be read
+                (``UnreadableDurationDefinitionError``): importing over it
+                would lose it, so the pull stops instead.
         """
         durations = workspace_spec.case_durations
         session = workspace_service.session
@@ -447,7 +452,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
         # on the move's advisory lock, and a row this transaction has already
         # updated would be locked against the move's SELECT ... FOR UPDATE,
         # which waits on this transaction in turn (a deadlock).
-        move = await writes_convert_anchors(session)
+        move = await move_state_for_write(session)
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: spec.name for source_id, spec in durations.items()},
@@ -509,8 +514,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
             workspace_id=workspace_id,
             name=spec.name,
             description=spec.description,
-            **anchor_columns(stored.start, "start"),
-            **anchor_columns(stored.end, "end"),
+            **stored.columns(),
         )
 
     @staticmethod
@@ -531,11 +535,33 @@ class CaseDurationAdapter(FlatManifestAdapter):
             backfill. Converting a side, or keeping its conversion, computes
             the same durations.
         """
-        existing = _stored_anchors_for_import(duration, spec)
+        existing = read_stored_anchors(duration)
         start, end = _spec_anchors(spec, refs)
         duration.name = spec.name
         duration.description = spec.description
         return apply_anchor_write(duration, existing, start, end, move=move)
+
+    async def _existing_anchors(
+        self,
+        workspace_service: SyncMappingService,
+        source_id: str,
+        spec: CaseDurationResourceSpec,
+    ) -> StoredAnchorPair | None:
+        """The stored anchors of the definition a spec would update, matched
+        as the import matches it, without its name checks.
+
+        Raises:
+            UnreadableDurationDefinitionError: If they can't be read.
+        """
+        duration = await self._duration_by_source_id(
+            workspace_service, source_id=source_id
+        ) or await workspace_service.session.scalar(
+            select(CaseDurationDefinition).where(
+                CaseDurationDefinition.workspace_id == workspace_service.workspace_id,
+                CaseDurationDefinition.name == spec.name,
+            )
+        )
+        return read_stored_anchors(duration) if duration is not None else None
 
     async def _duration_for_import(
         self,

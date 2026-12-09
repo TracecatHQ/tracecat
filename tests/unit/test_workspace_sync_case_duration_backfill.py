@@ -239,7 +239,7 @@ async def test_workspace_sync_does_not_backfill_a_moved_duration_pulled_again(
     publish_mock.assert_awaited_once()
 
     publish_mock.reset_mock()
-    await move_definitions(session)
+    await move_definitions(session, skip_event_types=frozenset())
     await _let_after_commit_callbacks_run()
     publish_mock.assert_not_awaited()
 

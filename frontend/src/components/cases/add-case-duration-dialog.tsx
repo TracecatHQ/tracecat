@@ -2,7 +2,7 @@
 
 import {
   type CaseDurationFormValues,
-  formValuesToAnchor,
+  formValuesToDefinition,
 } from "@/components/cases/case-duration-anchors"
 import { CaseDurationDialog } from "@/components/cases/case-duration-dialog"
 import { toast } from "@/components/ui/use-toast"
@@ -28,14 +28,10 @@ export function AddCaseDurationDialog({
         throw new Error("Workspace ID is required")
       }
 
-      const payload = {
-        name: values.name.trim(),
-        description: values.description?.trim() || null,
-        start_anchor: formValuesToAnchor(values.start),
-        end_anchor: formValuesToAnchor(values.end),
-      }
-
-      await createCaseDurationDefinition(workspaceId, payload)
+      await createCaseDurationDefinition(
+        workspaceId,
+        formValuesToDefinition(values)
+      )
     },
     onSuccess: async () => {
       if (!workspaceId) {

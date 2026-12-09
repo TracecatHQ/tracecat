@@ -19,7 +19,7 @@ from datetime import timedelta
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
-from tracecat.cases.durations.conversion import move_is_done
+from tracecat.cases.durations.conversion import move_state
 from tracecat.cases.durations.move_workflow import CaseDurationMoveWorkflow
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.logger import logger
@@ -37,7 +37,7 @@ async def start_move_unless_done(client: Client, task_queue: str) -> bool:
         Whether a run is now going (started or joined).
     """
     async with get_async_session_bypass_rls_context_manager() as session:
-        if await move_is_done(session):
+        if (await move_state(session)).done:
             return False
     await client.start_workflow(
         CaseDurationMoveWorkflow.run,

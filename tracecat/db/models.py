@@ -3795,8 +3795,9 @@ class CaseDurationDefinition(WorkspaceModel):
     anchor column (``<side>_anchor``, a versioned JSON document). An event
     anchor fills the event columns. A change anchor converted from an event
     anchor is stored in the document, next to that event anchor. A change
-    anchor built as one leaves ``<side>_event_type`` null. See
-    ``tracecat.cases.durations.storage``.
+    anchor built as one is stored in the document, next to placeholder event
+    columns that no event matches, so older app versions can read the row.
+    See ``tracecat.cases.durations.storage``.
     """
 
     __tablename__ = "case_duration_definition"

@@ -17,10 +17,9 @@ from tracecat.cases.durations import move as move_module
 from tracecat.cases.durations.conversion import (
     MOVE_DONE_SETTING_KEY,
     MOVE_LOCK_KEY,
-    move_is_done,
     move_state,
+    move_state_for_write,
     record_move_done,
-    writes_convert_anchors,
 )
 from tracecat.cases.durations.move import start_move_unless_done
 from tracecat.cases.durations.move_activities import move_definitions
@@ -103,14 +102,14 @@ async def test_move_converts_value_anchors_and_records_done(
     time_to_view = await _store_event_definition(
         session, svc_role, "Time to view", to_high, viewed
     )
-    assert not await move_is_done(session)
+    assert not (await move_state(session)).done
 
-    report = await move_definitions(session)
+    report = await move_definitions(session, skip_event_types=frozenset())
 
     assert report.definitions_moved == 2
     assert report.definitions_seen >= 2
     # The move records that it's done in the same transaction.
-    assert await move_is_done(session)
+    assert (await move_state(session)).done
     await session.refresh(time_to_close)
     await session.refresh(time_to_view)
     close = read_definition(time_to_close).computed
@@ -139,7 +138,7 @@ async def test_move_converts_value_anchors_and_records_done(
     assert time_to_view.start_field_filters == {"new_values": ["high"]}
 
     # A second run changes nothing.
-    again = await move_definitions(session)
+    again = await move_definitions(session, skip_event_types=frozenset())
     assert again.definitions_moved == 0
 
 
@@ -168,7 +167,7 @@ async def test_move_leaves_fields_with_unparsed_events_as_event_anchors(
     )
 
     assert report.definitions_moved == 2
-    assert await move_is_done(session)
+    assert (await move_state(session)).done
     await session.refresh(from_high)
     await session.refresh(to_close)
     assert from_high.start_anchor is None
@@ -225,7 +224,7 @@ async def test_writes_after_the_move_skip_the_fields_it_skipped(
     await move_definitions(
         session, skip_event_types=frozenset({CaseEventType.CASE_REOPENED})
     )
-    state = await writes_convert_anchors(session)
+    state = await move_state_for_write(session)
     assert state.done
     assert state.skip_event_types == {CaseEventType.CASE_REOPENED}
 
@@ -330,7 +329,7 @@ async def test_move_keeps_a_legacy_paired_definition_whole(
         session, svc_role, "Legacy time to close", legacy_start, closed
     )
 
-    await move_definitions(session)
+    await move_definitions(session, skip_event_types=frozenset())
 
     service = CaseDurationDefinitionService(session=session, role=svc_role)
     stored = await service.get_definition(definition.id)
@@ -360,7 +359,7 @@ async def test_move_and_resends_do_not_backfill_stored_durations(
         session, svc_role, "Time to close", created, closed
     )
 
-    report = await move_definitions(session)
+    report = await move_definitions(session, skip_event_types=frozenset())
 
     assert report.definitions_moved >= 1
     after_commit.assert_not_called()
@@ -404,7 +403,7 @@ async def test_move_skips_a_definition_it_cannot_read(
     closed = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
     await _store_event_definition(session, svc_role, "Time to close", created, closed)
 
-    report = await move_definitions(session)
+    report = await move_definitions(session, skip_event_types=frozenset())
 
     assert report.definitions_failed == 1
     assert report.definitions_moved == 1
@@ -445,7 +444,7 @@ async def test_a_serializable_write_sees_a_move_that_committed_while_it_waited()
             # The first statement fixes the writer's snapshot: no move yet.
             writer_pid = await writer.scalar(text("SELECT pg_backend_pid()"))
             await pg_advisory_xact_lock(mover, MOVE_LOCK_KEY)
-            write = asyncio.create_task(writes_convert_anchors(writer))
+            write = asyncio.create_task(move_state_for_write(writer))
             waiting = text(
                 "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
                 "AND NOT granted AND pid = :pid"
@@ -454,7 +453,7 @@ async def test_a_serializable_write_sees_a_move_that_committed_while_it_waited()
                 while not await mover.scalar(waiting):
                     await asyncio.sleep(0.05)
 
-            await record_move_done(mover)
+            await record_move_done(mover, skip_event_types=frozenset())
             await mover.commit()
 
             assert (await asyncio.wait_for(write, 10)).done is True
@@ -481,7 +480,7 @@ async def test_a_write_waits_for_a_running_move() -> None:
         async with AsyncSession(engine) as mover, AsyncSession(engine) as writer:
             writer_pid = await writer.scalar(text("SELECT pg_backend_pid()"))
             await pg_advisory_xact_lock(mover, MOVE_LOCK_KEY)
-            write = asyncio.create_task(writes_convert_anchors(writer))
+            write = asyncio.create_task(move_state_for_write(writer))
             # Commit only once the writer is waiting on the lock, so the test
             # can't pass by the writer reading after the commit.
             waiting = text(

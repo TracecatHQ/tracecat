@@ -167,7 +167,7 @@ async def api_key_role(session: AsyncSession, svc_workspace: Workspace) -> Role:
 async def case_duration_move_done(session: AsyncSession):
     """Record the one-off case duration move as done, so writes convert
     value-change event anchors to change anchors, as after an upgrade."""
-    await record_move_done(session)
+    await record_move_done(session, skip_event_types=frozenset())
     await session.commit()
     yield
     await session.execute(

@@ -5,6 +5,7 @@ import type {
   CaseDurationAnchor_Output,
   CaseDurationChangeAnchor_Output,
   CaseDurationChangeVia,
+  CaseDurationDefinitionCreate,
   CaseDurationEventFilters,
   CaseEventType,
   ChangeActorType,
@@ -319,6 +320,18 @@ export function formValuesToAnchor(
     event_type: values.eventType,
     selection: values.selection,
     ...(values.legacyFilters ? { filters: values.legacyFilters } : {}),
+  }
+}
+
+/** The API definition for the whole form, for creates and updates. */
+export function formValuesToDefinition(
+  values: CaseDurationFormValues
+): CaseDurationDefinitionCreate {
+  return {
+    name: values.name.trim(),
+    description: values.description?.trim() || null,
+    start_anchor: formValuesToAnchor(values.start),
+    end_anchor: formValuesToAnchor(values.end),
   }
 }
 

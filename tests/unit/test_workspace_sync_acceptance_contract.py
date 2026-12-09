@@ -7735,6 +7735,78 @@ async def test_case_duration_sync_round_trips_change_anchors(
 
 @pytest.mark.anyio
 @pytest.mark.usefixtures("case_duration_move_done")
+async def test_pulling_an_older_versions_export_keeps_built_change_anchors(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """Older Tracecat versions export a change anchor built as one as its
+    placeholder event anchor, in a version 1 file. Pulling that file shows
+    no change and keeps the change anchor."""
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    path = f"{CASE_DURATION_ROOT}/qa_time_in_progress.yml"
+    change_start = {
+        "kind": "change",
+        "field": "status",
+        "to_values": ["in_progress"],
+    }
+    event_end = {"event": "case_viewed"}
+
+    def _file(version: int, start: dict[str, Any]) -> dict[str, str]:
+        return {
+            MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+            path: _yaml(
+                {
+                    "version": version,
+                    "type": "case_duration",
+                    "id": "qa_time_in_progress",
+                    "name": "qa_time_in_progress",
+                    "start": start,
+                    "end": event_end,
+                }
+            ),
+        }
+
+    importer = WorkspaceResourceImportService(session=session, role=svc_role)
+    built, diagnostics = await service.parse_files(
+        _file(2, change_start), commit_sha="x" * 40
+    )
+    assert diagnostics == []
+    await importer.import_non_workflow_resources(built.spec)
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == svc_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_in_progress",
+        )
+    )
+    assert duration is not None
+    document = duration.start_anchor
+    assert document is not None
+    older_export, diagnostics = await service.parse_files(
+        _file(
+            1,
+            {
+                "event": "case_created",
+                "selection": "first",
+                "timestamp_path": PLACEHOLDER_TIMESTAMP_PATH,
+                "field_filters": {},
+            },
+        ),
+        commit_sha="y" * 40,
+    )
+    assert diagnostics == []
+
+    diffs = await service._resource_diffs_for_pull(older_export, sync_schedules=False)
+    await importer.import_non_workflow_resources(older_export.spec)
+
+    assert [diff for diff in diffs if diff.source_path == path] == []
+    await session.refresh(duration)
+    assert duration.start_anchor == document
+    projection = await service.project_workspace(create_missing_mappings=False)
+    assert yaml.safe_load(projection.files[path])["version"] == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
 async def test_pull_preview_compares_durations_as_imported(
     session: AsyncSession,
     svc_role: Role,
@@ -7840,7 +7912,7 @@ async def test_moved_durations_export_the_same_files(
         path
     ]
 
-    await move_definitions(session)
+    await move_definitions(session, skip_event_types=frozenset())
 
     duration = await session.scalar(
         select(CaseDurationDefinition).where(

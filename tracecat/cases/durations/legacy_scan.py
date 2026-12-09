@@ -2,8 +2,9 @@
 
 A legacy anchor has filters or a timestamp path from before the typed
 filters (see ``CaseDurationEventAnchor.is_legacy``), which SQL can't match.
-Writes keep a legacy anchor from pairing with a change anchor, so a scanned
-definition has only event anchors.
+Writes keep a legacy anchor from pairing with a change anchor, and reads
+show such a pair as event anchors where they can, so a scanned definition
+has only event anchors. One that doesn't anyway computes no duration.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from tracecat.cases.durations.types import ComputedDefinition, EventMatch
 from tracecat.cases.enums import CaseEventType
 from tracecat.concurrency import cooperative_every
 from tracecat.db.models import CaseEvent
+from tracecat.logger import logger
 from tracecat.tables.common import coerce_to_utc_datetime
 
 
@@ -38,12 +40,18 @@ async def compute_scanned_durations(
 ) -> dict[uuid.UUID, list[CaseDurationComputation]]:
     """Compute each definition for each case from the case's events.
 
-    Raises:
-        ValueError: If a definition pairs a legacy anchor with a change
-            anchor.
+    A definition that pairs a legacy anchor with a change anchor, which the
+    scan can't evaluate, computes no duration.
     """
     if not definitions:
         return {case_id: [] for case_id in case_ids}
+    if unscannable := [str(d.id) for d in definitions if not _is_scannable(d)]:
+        logger.warning(
+            "Case duration definitions pair a legacy anchor with a change "
+            "anchor; computing no duration for them",
+            workspace_id=str(workspace_id),
+            definition_ids=unscannable,
+        )
     event_types = {
         event_type
         for definition in definitions
@@ -60,6 +68,13 @@ async def compute_scanned_durations(
             events_by_case.get(case_id, []), definitions
         )
     return results_by_case
+
+
+def _is_scannable(definition: ComputedDefinition) -> bool:
+    """Whether both anchors are event anchors, which the scan can match."""
+    return isinstance(definition.start_anchor, CaseDurationEventAnchor) and isinstance(
+        definition.end_anchor, CaseDurationEventAnchor
+    )
 
 
 async def _list_case_events_for_cases(
@@ -102,10 +117,8 @@ async def _compute_durations_from_events(
         if not isinstance(start_anchor, CaseDurationEventAnchor) or not isinstance(
             end_anchor, CaseDurationEventAnchor
         ):
-            raise ValueError(
-                f"Duration definition {definition.id} pairs a legacy anchor "
-                "with a change anchor"
-            )
+            results.append(CaseDurationComputation.from_matches(definition, None, None))
+            continue
         start_match = await _find_matching_event(events, start_anchor)
         end_match = await _find_matching_event(
             events,

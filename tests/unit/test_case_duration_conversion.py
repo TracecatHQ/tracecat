@@ -165,7 +165,7 @@ def _change(field: str, **kwargs: object) -> CaseDurationChangeAnchor:
 def test_value_change_anchors_convert(
     anchor: CaseDurationEventAnchor, expected: CaseDurationChangeAnchor
 ) -> None:
-    assert to_change_anchor(anchor) == expected
+    assert to_change_anchor(anchor, skip_event_types=frozenset()) == expected
 
 
 @pytest.mark.parametrize(
@@ -194,12 +194,12 @@ def test_value_change_anchors_convert(
     ],
 )
 def test_other_anchors_stay_event_anchors(anchor: CaseDurationEventAnchor) -> None:
-    assert to_change_anchor(anchor) is None
+    assert to_change_anchor(anchor, skip_event_types=frozenset()) is None
 
 
 @pytest.mark.parametrize("event_type", sorted(OCCURRENCE_EVENT_TYPES))
 def test_occurrences_stay_event_anchors(event_type: CaseEventType) -> None:
-    assert to_change_anchor(_event(event_type)) is None
+    assert to_change_anchor(_event(event_type), skip_event_types=frozenset()) is None
 
 
 def _legacy(
@@ -216,7 +216,7 @@ def test_legacy_anchors_stay_event_anchors() -> None:
         CaseEventType.STATUS_CHANGED, "data.closed_at", new_values=["closed"]
     )
 
-    assert to_change_anchor(anchor) is None
+    assert to_change_anchor(anchor, skip_event_types=frozenset()) is None
 
 
 @pytest.mark.parametrize(
@@ -250,7 +250,7 @@ def test_anchors_on_a_skipped_field_stay_event_anchors(
     converted = to_change_anchor(anchor, skip_event_types=frozenset({skipped}))
 
     assert (converted is not None) is converts
-    assert to_change_anchor(anchor) is not None
+    assert to_change_anchor(anchor, skip_event_types=frozenset()) is not None
 
 
 @pytest.mark.anyio
@@ -316,7 +316,7 @@ def test_a_legacy_anchor_keeps_its_partner_an_event_anchor() -> None:
     )
     closed = _event(CaseEventType.CASE_CLOSED)
 
-    pair = convert_definition_anchors(legacy, closed)
+    pair = convert_definition_anchors(legacy, closed, skip_event_types=frozenset())
     start, end = pair.start, pair.end
 
     assert (start.anchor, end.anchor) == (legacy, closed)
@@ -790,7 +790,7 @@ async def test_a_resent_unmoved_anchor_stays_an_event_anchor(
             end_anchor=_event(CaseEventType.CASE_CLOSED),
         )
     )
-    await record_move_done(session)
+    await record_move_done(session, skip_event_types=frozenset())
     await session.commit()
     try:
         read = (await definitions.get_definition(created.id)).model_dump(mode="json")

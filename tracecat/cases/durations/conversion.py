@@ -61,6 +61,7 @@ from tracecat.cases.durations.storage import (
     StoredAnchorPair,
     is_stored_as,
     read_stored_anchors,
+    same_stored_anchor,
     write_anchor,
 )
 from tracecat.cases.durations.types import MOVE_NOT_DONE, MoveState
@@ -115,13 +116,7 @@ async def move_state(session: AsyncSession) -> MoveState:
     )
 
 
-async def move_is_done(session: AsyncSession) -> bool:
-    """Whether stored definitions moved to change anchors (see
-    ``move_state``)."""
-    return (await move_state(session)).done
-
-
-async def writes_convert_anchors(session: AsyncSession) -> MoveState:
+async def move_state_for_write(session: AsyncSession) -> MoveState:
     """The move's state for a write in this transaction: once the move is
     done, writes convert value-change event anchors, except on the fields
     it skipped.
@@ -147,7 +142,7 @@ async def writes_convert_anchors(session: AsyncSession) -> MoveState:
 
 
 async def record_move_done(
-    session: AsyncSession, *, skip_event_types: frozenset[CaseEventType] = frozenset()
+    session: AsyncSession, *, skip_event_types: frozenset[CaseEventType]
 ) -> None:
     """Record that the move is done, and the event types it skipped, so
     writes skip them too; the caller commits."""
@@ -172,21 +167,25 @@ def _skip_set(value: bytes, value_type: str) -> frozenset[CaseEventType]:
 
 @dataclass(frozen=True, slots=True)
 class _Change:
-    """How one event type maps onto a change anchor without filters."""
+    """How one event type maps onto a change anchor."""
 
     field: ChangeField
     from_values: list[ChangeValue] | None = None
     to_values: list[ChangeValue] | None = None
+    to_values_from_filters: bool = False
+    """Whether the anchor's filter names the new values (``to_values``)."""
 
-
-_FILTERED_FIELD_BY_EVENT_TYPE: Mapping[CaseEventType, ChangeField] = {
-    CaseEventType.STATUS_CHANGED: FixedField("status"),
-    CaseEventType.PRIORITY_CHANGED: FixedField("priority"),
-    CaseEventType.SEVERITY_CHANGED: FixedField("severity"),
-}
-"""Event types on one fixed field whose filter names its new values."""
 
 _CHANGE_BY_EVENT_TYPE: Mapping[CaseEventType, _Change] = {
+    CaseEventType.STATUS_CHANGED: _Change(
+        FixedField("status"), to_values_from_filters=True
+    ),
+    CaseEventType.PRIORITY_CHANGED: _Change(
+        FixedField("priority"), to_values_from_filters=True
+    ),
+    CaseEventType.SEVERITY_CHANGED: _Change(
+        FixedField("severity"), to_values_from_filters=True
+    ),
     CaseEventType.CASE_CLOSED: _Change(
         FixedField("status"), to_values=[CaseStatus.CLOSED.value]
     ),
@@ -215,15 +214,28 @@ _CHANGE_BY_EVENT_TYPE: Mapping[CaseEventType, _Change] = {
     CaseEventType.TASK_ASSIGNEE_CHANGED: _Change(TaskAttributeField("assignee")),
     CaseEventType.TASK_WORKFLOW_CHANGED: _Change(TaskAttributeField("workflow")),
 }
-"""Event types that change one field (or one kind of item), with no filters."""
+"""Event types that change one field (or one kind of item). Custom field
+changes (``fields_changed``) map by their filter instead (see ``_rule``)."""
 
 
-def writes_lines_for(event_type: CaseEventType, field: ChangeField) -> bool:
+def _rule(anchor: CaseDurationEventAnchor) -> _Change | None:
+    """How an event anchor converts, or None when it stays an event anchor."""
+    if anchor.is_legacy:
+        return None
+    if (change := _CHANGE_BY_EVENT_TYPE.get(anchor.event_type)) is not None:
+        return change
+    field_ids = anchor.filters.field_ids
+    if anchor.event_type is not CaseEventType.FIELDS_CHANGED or len(field_ids) != 1:
+        return None
+    if (field := parse_change_field(f"field:{field_ids[0]}")) is None:
+        return None
+    return _Change(field)
+
+
+def _writes_lines_for(event_type: CaseEventType, field: ChangeField) -> bool:
     """Whether events of a type write the change lines a converted anchor on
-    ``field`` matches, by the conversion tables above: ``status`` lines
-    come from status changes, closes and reopens, for example."""
-    if (filtered := _FILTERED_FIELD_BY_EVENT_TYPE.get(event_type)) is not None:
-        return filtered == field
+    ``field`` matches, by the conversion table above: ``status`` lines come
+    from status changes, closes and reopens, for example."""
     if (change := _CHANGE_BY_EVENT_TYPE.get(event_type)) is not None:
         return change.field == field
     return event_type is CaseEventType.FIELDS_CHANGED and isinstance(field, CustomField)
@@ -232,7 +244,7 @@ def writes_lines_for(event_type: CaseEventType, field: ChangeField) -> bool:
 def to_change_anchor(
     anchor: CaseDurationEventAnchor,
     *,
-    skip_event_types: frozenset[CaseEventType] = frozenset(),
+    skip_event_types: frozenset[CaseEventType],
 ) -> CaseDurationChangeAnchor | None:
     """The change anchor that matches the same changes as an event anchor.
 
@@ -251,35 +263,21 @@ def to_change_anchor(
         The change anchor, or None when the anchor stays an event anchor
         (see the module docstring).
     """
-    field = _converted_field(anchor)
-    if field is None or any(
-        writes_lines_for(event_type, field) for event_type in skip_event_types
+    rule = _rule(anchor)
+    if rule is None or any(
+        _writes_lines_for(event_type, rule.field) for event_type in skip_event_types
     ):
         return None
-    filters = anchor.filters
-    if anchor.event_type in _FILTERED_FIELD_BY_EVENT_TYPE:
-        return _converted(anchor, field, to_values=list(filters.new_values) or None)
-    if change := _CHANGE_BY_EVENT_TYPE.get(anchor.event_type):
-        return _converted(
-            anchor, field, from_values=change.from_values, to_values=change.to_values
-        )
-    return _converted(anchor, field)
-
-
-def _converted_field(anchor: CaseDurationEventAnchor) -> ChangeField | None:
-    """The field an event anchor's conversion matches changes of, or None
-    when it stays an event anchor."""
-    if anchor.is_legacy:
-        return None
-    event_type = anchor.event_type
-    if field := _FILTERED_FIELD_BY_EVENT_TYPE.get(event_type):
-        return field
-    if change := _CHANGE_BY_EVENT_TYPE.get(event_type):
-        return change.field
-    field_ids = anchor.filters.field_ids
-    if event_type is not CaseEventType.FIELDS_CHANGED or len(field_ids) != 1:
-        return None
-    return parse_change_field(f"field:{field_ids[0]}")
+    to_values = rule.to_values
+    if rule.to_values_from_filters:
+        to_values = list(anchor.filters.new_values) or None
+    return CaseDurationChangeAnchor(
+        field=format_change_field(rule.field),
+        from_values=rule.from_values,
+        to_values=to_values,
+        ignore_creation=has_creation_lines(rule.field),
+        selection=anchor.selection,
+    )
 
 
 def anchors_to_store(
@@ -294,7 +292,7 @@ def anchors_to_store(
     Args:
         start: The start anchor as written.
         end: The end anchor as written.
-        move: The move's state, from ``writes_convert_anchors``. Once the
+        move: The move's state, from ``move_state_for_write``. Once the
             move is done, value-change event anchors convert, except on the
             fields it skipped; until then, change anchors are rejected.
         existing: The definition's stored anchors, when it exists. A side
@@ -306,15 +304,12 @@ def anchors_to_store(
         TracecatValidationError: If a change anchor is written before the
             move is done, or would be paired with a legacy event anchor.
     """
-    written = (start, end)
-    if not move.done and any(
-        isinstance(anchor, CaseDurationChangeAnchor) for anchor in written
-    ):
-        raise TracecatValidationError(CHANGE_ANCHORS_UNAVAILABLE)
     if move.done:
         pair = convert_definition_anchors(
             start, end, skip_event_types=move.skip_event_types
         )
+    elif any(isinstance(anchor, CaseDurationChangeAnchor) for anchor in (start, end)):
+        raise TracecatValidationError(CHANGE_ANCHORS_UNAVAILABLE)
     else:
         pair = StoredAnchorPair(StoredAnchor(start), StoredAnchor(end))
     if existing is not None:
@@ -325,7 +320,7 @@ def anchors_to_store(
             _kept_side(pair.start, start, existing.start, skip),
             _kept_side(pair.end, end, existing.end, skip),
         ).without_conversions_if_legacy()
-    ensure_anchors_compatible(pair.start.anchor, pair.end.anchor)
+    _ensure_anchors_compatible(pair.start.anchor, pair.end.anchor)
     return pair
 
 
@@ -346,7 +341,7 @@ def apply_anchor_write(
         existing: Its stored anchors, read once by the caller.
         start: The start anchor as written.
         end: The end anchor as written.
-        move: The move's state, from ``writes_convert_anchors``.
+        move: The move's state, from ``move_state_for_write``.
 
     Returns:
         Whether the anchors as shown changed, so the definition measures
@@ -361,14 +356,17 @@ def apply_anchor_write(
         write_anchor(entity, stored.start, "start")
     if stored.end != existing.end:
         write_anchor(entity, stored.end, "end")
-    return stored.shown_columns() != existing.shown_columns()
+    return not (
+        same_stored_anchor(stored.start.shown, existing.start.shown)
+        and same_stored_anchor(stored.end.shown, existing.end.shown)
+    )
 
 
 def convert_definition_anchors(
     start: CaseDurationAnchor,
     end: CaseDurationAnchor,
     *,
-    skip_event_types: frozenset[CaseEventType] = frozenset(),
+    skip_event_types: frozenset[CaseEventType],
 ) -> StoredAnchorPair:
     """Convert a definition's value-change event anchors, as a pair.
 
@@ -388,7 +386,7 @@ def convert_definition_anchors(
 def convert_stored_definition(
     entity: CaseDurationDefinition,
     *,
-    skip_event_types: frozenset[CaseEventType] = frozenset(),
+    skip_event_types: frozenset[CaseEventType],
 ) -> bool:
     """Store a definition's value-change event anchors as change anchors,
     next to the event anchors, which stay as they are.
@@ -405,7 +403,8 @@ def convert_stored_definition(
         Whether either anchor changed.
 
     Raises:
-        ValueError: If the stored definition can't be read.
+        UnreadableDurationDefinitionError: If the stored definition can't be
+            read.
     """
     stored = read_stored_anchors(entity)
     converted = convert_definition_anchors(
@@ -421,7 +420,7 @@ def convert_stored_definition(
     return changed
 
 
-def ensure_anchors_compatible(
+def _ensure_anchors_compatible(
     start: CaseDurationAnchor, end: CaseDurationAnchor
 ) -> None:
     """Reject a change anchor paired with a legacy event anchor.
@@ -461,7 +460,9 @@ def _kept_side(
 ) -> StoredAnchor:
     """The side to store for a write to an existing definition."""
     if is_stored_as(written, existing):
-        return existing
+        # Without its placeholder: a written change anchor paired with a
+        # legacy anchor is rejected, not stored as a placeholder.
+        return StoredAnchor(existing.anchor, existing.converted_from)
     return _keep_conversion_source(converted, existing.event, skip_event_types)
 
 
@@ -479,19 +480,3 @@ def _keep_conversion_source(
     ):
         return StoredAnchor(stored.anchor, converted_from=event)
     return stored
-
-
-def _converted(
-    anchor: CaseDurationEventAnchor,
-    field: ChangeField,
-    *,
-    from_values: list[ChangeValue] | None = None,
-    to_values: list[ChangeValue] | None = None,
-) -> CaseDurationChangeAnchor:
-    return CaseDurationChangeAnchor(
-        field=format_change_field(field),
-        from_values=from_values,
-        to_values=to_values,
-        ignore_creation=has_creation_lines(field),
-        selection=anchor.selection,
-    )

@@ -8,7 +8,7 @@ import type {
 import {
   anchorToFormValues,
   type CaseDurationFormValues,
-  formValuesToAnchor,
+  formValuesToDefinition,
 } from "@/components/cases/case-duration-anchors"
 import { CaseDurationDialog } from "@/components/cases/case-duration-dialog"
 
@@ -52,15 +52,8 @@ export function UpdateCaseDurationDialog({
         return
       }
 
-      const payload: CaseDurationDefinitionUpdate = {
-        name: values.name.trim(),
-        description: values.description?.trim() || null,
-        start_anchor: formValuesToAnchor(values.start),
-        end_anchor: formValuesToAnchor(values.end),
-      }
-
       try {
-        await onUpdateDuration(duration.id, payload)
+        await onUpdateDuration(duration.id, formValuesToDefinition(values))
         onOpenChange(false)
       } catch (error) {
         console.error("Failed to update case duration definition", error)
