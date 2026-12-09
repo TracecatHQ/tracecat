@@ -860,12 +860,12 @@ class TestExecuteActionActivity:
         # Hard deadline at +120s, cutoff at +105s. First attempt fails at +90s;
         # after 1s sleep (+91s), the retried write gets a 14s timeout budget.
         clock = [started + timedelta(seconds=90)]
-        recorded_timeouts: list[float | None] = []
+        recorded_timeouts: list[float] = []
 
         async def fake_sleep(delay: float) -> None:
             clock[0] += timedelta(seconds=delay)
 
-        def fast_timeout(delay: float | None) -> asyncio.Timeout:
+        def fast_timeout(delay: float) -> asyncio.Timeout:
             recorded_timeouts.append(delay)
             return asyncio.timeout(0.01)
 
@@ -938,10 +938,10 @@ class TestExecuteActionActivity:
         # Hard deadline at +120s, cutoff at +105s. Action finishes at +90s,
         # giving the first write a 15s timeout budget.
         now = started + timedelta(seconds=90)
-        recorded_timeouts: list[float | None] = []
+        recorded_timeouts: list[float] = []
         fake_sleep = AsyncMock()
 
-        def fast_timeout(delay: float | None) -> asyncio.Timeout:
+        def fast_timeout(delay: float) -> asyncio.Timeout:
             recorded_timeouts.append(delay)
             return asyncio.timeout(0.01)
 
@@ -983,6 +983,91 @@ class TestExecuteActionActivity:
         assert recorded_timeouts == [15.0]
         storage.store.assert_awaited_once()
         fake_sleep.assert_not_awaited()
+        activity_mocks.dispatch.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_result_store_without_deadline_runs_unbounded(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """When activity.info() has no deadline, the first write runs without asyncio.timeout."""
+        timeout_spy = MagicMock(side_effect=AssertionError("unexpected timeout"))
+        monkeypatch.setattr(executor_activities, "_store_retry_timeout", timeout_spy)
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            start_to_close_timeout=None,
+            schedule_to_close_timeout=None,
+        )
+
+        expected = InlineObject(data={"ok": True})
+
+        async def async_store(_key: str, _value: object) -> object:
+            await asyncio.sleep(0)
+            return expected
+
+        storage = MagicMock()
+        storage.store = AsyncMock(side_effect=async_store)
+        activity_mocks.dispatch.return_value = {"ok": True}
+
+        with patch(
+            "tracecat.executor.activities.get_object_storage",
+            return_value=storage,
+        ):
+            stored = await ExecutorActivities.execute_action_activity(
+                mock_run_action_input, mock_role
+            )
+
+        assert stored == expected
+        timeout_spy.assert_not_called()
+        storage.store.assert_awaited_once()
+        activity_mocks.dispatch.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_result_store_with_past_deadline_runs_first_write_unbounded(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A past hard deadline (clock skew / fixed test clock) never passes <= 0 to timeout."""
+        timeout_spy = MagicMock(side_effect=AssertionError("unexpected timeout"))
+        monkeypatch.setattr(executor_activities, "_store_retry_timeout", timeout_spy)
+        past_started = datetime(2026, 1, 1, tzinfo=UTC)
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            started_time=past_started,
+            scheduled_time=past_started,
+            start_to_close_timeout=timedelta(seconds=120),
+            schedule_to_close_timeout=None,
+        )
+
+        expected = InlineObject(data={"ok": True})
+
+        async def async_store(_key: str, _value: object) -> object:
+            await asyncio.sleep(0)
+            return expected
+
+        storage = MagicMock()
+        storage.store = AsyncMock(side_effect=async_store)
+        activity_mocks.dispatch.return_value = {"ok": True}
+
+        with patch(
+            "tracecat.executor.activities.get_object_storage",
+            return_value=storage,
+        ):
+            stored = await ExecutorActivities.execute_action_activity(
+                mock_run_action_input, mock_role
+            )
+
+        assert stored == expected
+        timeout_spy.assert_not_called()
+        storage.store.assert_awaited_once()
         activity_mocks.dispatch.assert_awaited_once()
 
     @pytest.mark.anyio

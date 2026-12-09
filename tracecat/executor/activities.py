@@ -120,7 +120,7 @@ async def _store_retry_sleep(delay: float) -> None:
     await asyncio.sleep(delay)
 
 
-def _store_retry_timeout(delay: float | None) -> asyncio.Timeout:
+def _store_retry_timeout(delay: float) -> asyncio.Timeout:
     """Bound one store attempt (indirection for deterministic tests)."""
     return asyncio.timeout(delay)
 
@@ -211,15 +211,20 @@ async def _store_result_with_retry(
                 )
                 raise last_error
             else:
-                # Action already finished inside the cleanup margin: still give
-                # the first write a bounded shot with any time left before the
-                # hard deadline, but never retry if it fails.
-                attempt_timeout = max(0.0, (deadline - now).total_seconds())
+                # Action finished inside the cleanup margin (or under clock
+                # skew / synthetic past started_time): only bound the first
+                # write when positive time remains before the hard deadline,
+                # never passing <= 0 to asyncio.timeout.
+                remaining_before_deadline = (deadline - now).total_seconds()
+                if remaining_before_deadline > 0:
+                    attempt_timeout = remaining_before_deadline
 
         timeout_cm: asyncio.Timeout | None = None
         timed_out = False
         error: Exception
         try:
+            if attempt_timeout is None:
+                return await storage.store(key, result)
             async with _store_retry_timeout(attempt_timeout) as timeout_cm:
                 # For S3ObjectStorage retries, serialize once on the default
                 # cancellable thread pool and call store_serialized() directly
