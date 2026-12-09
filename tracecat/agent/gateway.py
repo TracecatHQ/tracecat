@@ -36,6 +36,10 @@ if TYPE_CHECKING:
 
 from tracecat import config as app_config
 from tracecat.agent.diagnostics import parse_bounded_error_body
+from tracecat.agent.gateway_credentials import (
+    get_catalog_credentials,
+    get_workspace_runtime_provider_credentials,
+)
 from tracecat.agent.gateway_drain import (
     GATEWAY_IDENTITY_HEADER,
     gateway_identity,
@@ -54,10 +58,11 @@ from tracecat.agent.gateway_providers import (
 )
 from tracecat.agent.litellm_compat import apply_patch
 from tracecat.agent.llm_routing import get_litellm_route_model
-from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
+from tracecat.contexts import ctx_role
+from tracecat.db.engine import get_async_session_context_manager
 from tracecat.exceptions import AgentModelNotEnabledError, TracecatValidationError
 from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.logger import logger
@@ -332,9 +337,9 @@ async def get_provider_credentials(
     """Fetch provider credentials, with a process-local TTL cache.
 
     When ``catalog_id`` is set (v2 path), credentials are loaded from
-    ``AgentManagementService.get_catalog_credentials``. When it's ``None``
-    (legacy-replay tokens or direct-provider platform rows), use workspace-
-    scoped provider secrets.
+    ``tracecat.agent.gateway_credentials.get_catalog_credentials``. When it's
+    ``None`` (legacy-replay tokens or direct-provider platform rows), use
+    workspace-scoped provider secrets.
     """
     del use_workspace_credentials  # Kept for old token metadata/callers.
     cache_key = _credential_cache_key(
@@ -356,31 +361,40 @@ async def get_provider_credentials(
         organization_id=organization_id,
         scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
     )
-    async with AgentManagementService.with_session(role=role) as service:
-        try:
-            if catalog_id is not None:
-                creds = await service.get_catalog_credentials(catalog_id)
-            else:
-                creds = await service.get_workspace_provider_credentials(provider)
-                if creds is not None:
-                    creds = await service._augment_runtime_provider_credentials(
-                        provider,
-                        creds,
+    # Bind ctx_role before opening the session so RLS ENFORCE mode initializes
+    # PostgreSQL tenant variables from this role (matching BaseOrgService.with_session).
+    role_token = ctx_role.set(role)
+    try:
+        async with get_async_session_context_manager() as session:
+            try:
+                if catalog_id is not None:
+                    creds = await get_catalog_credentials(
+                        session,
+                        role=role,
+                        catalog_id=catalog_id,
                     )
-        except AgentModelNotEnabledError as exc:
-            raise ProxyException(
-                message="The selected model is not enabled for this workspace.",
-                type="tracecat_llm_model_not_enabled",
-                param=None,
-                code=403,
-            ) from exc
-        except (ValueError, TracecatValidationError) as exc:
-            raise ProxyException(
-                message=str(exc),
-                type="config_error",
-                param=None,
-                code=400,
-            ) from exc
+                else:
+                    creds = await get_workspace_runtime_provider_credentials(
+                        session,
+                        role=role,
+                        provider=provider,
+                    )
+            except AgentModelNotEnabledError as exc:
+                raise ProxyException(
+                    message="The selected model is not enabled for this workspace.",
+                    type="tracecat_llm_model_not_enabled",
+                    param=None,
+                    code=403,
+                ) from exc
+            except (TracecatValidationError, ValueError) as exc:
+                raise ProxyException(
+                    message=str(exc),
+                    type="config_error",
+                    param=None,
+                    code=400,
+                ) from exc
+    finally:
+        ctx_role.reset(role_token)
 
     if creds is not None and provider == "bedrock":
         creds = await _resolve_bedrock_runtime_credentials(creds)

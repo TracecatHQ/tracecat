@@ -600,18 +600,26 @@ def test_missing_provider_credentials_have_distinct_wire_code(provider: str) -> 
 def _patch_catalog_credentials_error(
     monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
-    class _FailingCatalogService:
-        async def get_catalog_credentials(self, catalog_id: uuid.UUID) -> None:
-            del catalog_id
-            raise error
-
     @asynccontextmanager
-    async def _with_session(**_: object) -> AsyncIterator[_FailingCatalogService]:
-        yield _FailingCatalogService()
+    async def _session() -> AsyncIterator[object]:
+        yield object()
+
+    async def _failing_get_catalog_credentials(
+        session: object,
+        *,
+        role: object,
+        catalog_id: uuid.UUID,
+    ) -> None:
+        del session, role, catalog_id
+        raise error
 
     monkeypatch.setattr(
-        "tracecat.agent.gateway.AgentManagementService.with_session",
-        _with_session,
+        "tracecat.agent.gateway.get_async_session_context_manager",
+        _session,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_catalog_credentials",
+        _failing_get_catalog_credentials,
     )
 
 

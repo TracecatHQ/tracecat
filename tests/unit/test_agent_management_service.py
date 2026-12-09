@@ -6,11 +6,13 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, Mock
 
+import azure.identity.aio as azure_identity_aio
 import pytest
 import sqlalchemy as sa
 from azure.core.exceptions import ClientAuthenticationError
 from cryptography.fernet import Fernet
 from google.auth.exceptions import RefreshError
+from google.oauth2 import service_account as google_service_account
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.secrets import resolver
@@ -1081,7 +1083,7 @@ def test_refresh_vertex_token_rejects_permanent_refresh_error_and_retries_transi
             raise self._exc
 
     monkeypatch.setattr(
-        agent_service.service_account.Credentials,
+        google_service_account.Credentials,
         "from_service_account_info",
         lambda _info, scopes: _FakeCreds(
             RefreshError("invalid_grant", retryable=False)
@@ -1094,7 +1096,7 @@ def test_refresh_vertex_token_rejects_permanent_refresh_error_and_retries_transi
         agent_service._refresh_vertex_token('{"type": "service_account"}')
 
     monkeypatch.setattr(
-        agent_service.service_account.Credentials,
+        google_service_account.Credentials,
         "from_service_account_info",
         lambda _info, scopes: _FakeCreds(RefreshError("upstream 503", retryable=True)),
     )
@@ -1135,7 +1137,7 @@ async def test_resolve_azure_ad_token_rejects_permanent_auth_rejection(
         async def close(self) -> None:
             return None
 
-    monkeypatch.setattr(agent_service, "ClientSecretCredential", _FakeCredential)
+    monkeypatch.setattr(azure_identity_aio, "ClientSecretCredential", _FakeCredential)
     with pytest.raises(
         TracecatValidationError,
         match="Azure Entra rejected the configured client credentials",
@@ -1167,7 +1169,7 @@ async def test_resolve_azure_ad_token_keeps_transient_failures_retryable(
         async def close(self) -> None:
             return None
 
-    monkeypatch.setattr(agent_service, "ClientSecretCredential", _FakeCredential)
+    monkeypatch.setattr(azure_identity_aio, "ClientSecretCredential", _FakeCredential)
     with pytest.raises(
         ValueError,
         match="Failed to acquire Azure Entra token from client credentials",
