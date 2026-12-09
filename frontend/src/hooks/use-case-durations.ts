@@ -47,7 +47,7 @@ export function useCaseDurations({
   caseId,
   workspaceId,
   caseVersion,
-  enabled = true,
+  enabled,
 }: {
   caseId: string
   workspaceId: string
