@@ -15,7 +15,7 @@ definition:
       description: "Gurucul Risk Analytics server URL, without /api."
       default: null
     incidentId:
-      type: str
+      type: int | str
       description: "The GRA incident ID."
     page:
       type: int | None

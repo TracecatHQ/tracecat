@@ -180,6 +180,22 @@ def _declared_secrets(action: TemplateAction) -> list[tuple[str, str]]:
     ]
 
 
+@pytest.mark.parametrize("incident_id", [123, "123"])
+def test_gurucul_list_incident_anomalies_accepts_incident_id(
+    incident_id: int | str,
+) -> None:
+    template = TemplateAction.from_yaml(
+        TEMPLATES_DIR / "gurucul/incidents/list_incident_anomalies.yml"
+    )
+    repo = Repository()
+    repo.register_template_action(template)
+    action = repo[template.definition.action]
+
+    assert (
+        action.validate_args({"incidentId": incident_id})["incidentId"] == incident_id
+    )
+
+
 def test_graph_security_templates_call_the_generic_graph_sdk():
     actions = _load_templates("microsoft_graph_security")
     assert len(actions) == 19
