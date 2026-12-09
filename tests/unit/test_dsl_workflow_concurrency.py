@@ -598,7 +598,7 @@ async def test_run_resolves_limits_in_one_regular_activity() -> None:
     )
     assert (
         execute_activity_mock.await_args_list[0].kwargs["retry_policy"]
-        == dsl_workflow_module.RETRY_POLICIES["activity:retry_rollout"]
+        == dsl_workflow_module.RETRY_POLICIES["activity:platform_retry"]
     )
     local_activity_mock.assert_not_awaited()
     assert workflow._max_actions_per_run == 7

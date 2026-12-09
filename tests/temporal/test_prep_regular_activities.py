@@ -5,7 +5,7 @@ Verifies that:
    local-activity marker replay cleanly on current ``DSLWorkflow`` code.
 2. Post-patch executions schedule ``resolve_run_limits_activity`` as a regular
    ``ActivityTaskScheduled`` event on the workflow's own task queue with the
-   ``activity:retry_rollout`` retry policy, while leaving untouched local
+   ``activity:platform_retry`` retry policy, while leaving untouched local
    activities (``resolve_time_anchor_activity``,
    ``resolve_workflow_concurrency_limits_enabled_activity``) as local markers.
 """
@@ -275,7 +275,7 @@ async def test_dsl_workflow_run_limits_replays_pre_patch_local_history_and_sched
     attrs = run_limits_scheduled[0]
     assert attrs.task_queue.name == post_queue
     assert attrs.start_to_close_timeout.ToTimedelta() == timedelta(seconds=30)
-    expected_policy = RETRY_POLICIES["activity:retry_rollout"]
+    expected_policy = RETRY_POLICIES["activity:platform_retry"]
     assert attrs.retry_policy.maximum_attempts == expected_policy.maximum_attempts
     assert (
         attrs.retry_policy.initial_interval.ToTimedelta()
