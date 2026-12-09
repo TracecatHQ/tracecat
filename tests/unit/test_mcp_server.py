@@ -33,6 +33,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import WorkflowExecutionStatus
 from tracecat_ee.cases.views.schemas import CaseViewCreate, CaseViewRead, CaseViewUpdate
 from tracecat_ee.cases.views.service import CaseViewPermissionError
+from tracecat_ee.tunnels.gateways import TunnelGatewayUnavailableError
+from tracecat_ee.tunnels.schemas import (
+    NativeTunnelCreated,
+    NativeTunnelEnrollment,
+    TunnelRead,
+    TunnelStatusRead,
+)
 from tracecat_registry import RegistryOAuthSecret, RegistrySecret
 
 import tracecat.mcp.auth as mcp_auth
@@ -135,6 +142,7 @@ from tracecat.db.models import (
     Workflow,
     WorkflowDefinition,
     WorkflowEvent,
+    WorkspaceTunnel,
 )
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ROOT_STREAM, ActionStatement, StreamID
@@ -15661,3 +15669,197 @@ async def test_table_reads_need_table_read(monkeypatch):
             workspace_id=str(viewer.workspace_id), table_id=str(uuid.uuid4())
         )
     opened.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Tunnel tools
+# ---------------------------------------------------------------------------
+
+
+def _tunnel_tool_env(
+    monkeypatch: pytest.MonkeyPatch,
+    service: SimpleNamespace,
+    scopes: frozenset[str],
+) -> uuid.UUID:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        user_id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=scopes,
+    )
+
+    async def resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", resolve)
+    monkeypatch.setattr(
+        mcp_server,
+        "TunnelsService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(service)),
+    )
+    return workspace_id
+
+
+def _native_tunnel(workspace_id: uuid.UUID) -> WorkspaceTunnel:
+    now = datetime.now(UTC)
+    return WorkspaceTunnel(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        name="onprem-splunk",
+        provider="native",
+        allowed_targets=[{"host": "splunk.internal", "ports": [8089]}],
+        enabled=True,
+        managed=False,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def _native_enrollment(tunnel_id: uuid.UUID) -> NativeTunnelEnrollment:
+    return NativeTunnelEnrollment(
+        tunnel_id=tunnel_id,
+        enroll_code="TT-SYNTHETIC",
+        enroll_code_expires_at=datetime.now(UTC),
+        server="tunnels.example.com:443",
+        ca_sha256="0" * 64,
+        docker_install_command=None,
+        kubernetes_install_command=None,
+        linux_install_command=None,
+    )
+
+
+@pytest.mark.anyio
+async def test_list_tunnels_returns_a_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    service = SimpleNamespace(list_tunnels=AsyncMock())
+    workspace_id = _tunnel_tool_env(monkeypatch, service, frozenset({"tunnel:read"}))
+    tunnel = _native_tunnel(workspace_id)
+    service.list_tunnels.return_value = Page(items=[tunnel], next_cursor="next")
+
+    page = await _tool(mcp_server.list_tunnels)(workspace_id=workspace_id, limit=5)
+
+    assert [item.id for item in page.items] == [tunnel.id]
+    assert page.items[0].provider == "native"
+    assert page.has_more is True
+    assert service.list_tunnels.await_args.args[0].limit == 5
+
+
+@pytest.mark.anyio
+async def test_tunnel_tools_require_their_scopes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(
+        list_tunnels=AsyncMock(),
+        create_native_tunnel=AsyncMock(),
+        get_tunnel=AsyncMock(),
+        issue_enroll_code=AsyncMock(),
+    )
+    workspace_id = _tunnel_tool_env(monkeypatch, service, frozenset({"tunnel:read"}))
+
+    with pytest.raises(ToolError, match="tunnel:create"):
+        await _tool(mcp_server.create_native_tunnel)(
+            workspace_id=workspace_id,
+            name="onprem-splunk",
+            allowed_targets=[{"host": "splunk.internal", "ports": [8089]}],
+        )
+    with pytest.raises(ToolError, match="tunnel:update"):
+        await _tool(mcp_server.issue_tunnel_enroll_code)(
+            workspace_id=workspace_id, tunnel_id=uuid.uuid4()
+        )
+    service.create_native_tunnel.assert_not_awaited()
+    service.issue_enroll_code.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_create_native_tunnel_returns_the_enrollment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(create_native_tunnel=AsyncMock())
+    workspace_id = _tunnel_tool_env(monkeypatch, service, frozenset({"tunnel:create"}))
+    tunnel = _native_tunnel(workspace_id)
+    created = NativeTunnelCreated(
+        tunnel=TunnelRead.from_database(tunnel),
+        enrollment=_native_enrollment(tunnel.id),
+    )
+    service.create_native_tunnel.return_value = created
+
+    result = await _tool(mcp_server.create_native_tunnel)(
+        workspace_id=workspace_id,
+        name="onprem-splunk",
+        allowed_targets=[{"host": "Splunk.Internal.", "ports": [8089]}],
+    )
+
+    assert result == created
+    params = service.create_native_tunnel.await_args.args[0]
+    assert params.name == "onprem-splunk"
+    assert params.allowed_targets[0].host == "splunk.internal"
+
+
+@pytest.mark.anyio
+async def test_create_native_tunnel_reports_unavailable_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(
+        create_native_tunnel=AsyncMock(
+            side_effect=TunnelGatewayUnavailableError("Tunnel server is off")
+        )
+    )
+    workspace_id = _tunnel_tool_env(monkeypatch, service, frozenset({"tunnel:create"}))
+
+    with pytest.raises(ToolError, match="Tunnel server is off"):
+        await _tool(mcp_server.create_native_tunnel)(
+            workspace_id=workspace_id,
+            name="onprem-splunk",
+            allowed_targets=[{"host": "splunk.internal", "ports": [8089]}],
+        )
+
+
+@pytest.mark.anyio
+async def test_issue_tunnel_enroll_code_and_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(
+        get_tunnel=AsyncMock(),
+        issue_enroll_code=AsyncMock(),
+        get_tunnel_status=AsyncMock(),
+    )
+    workspace_id = _tunnel_tool_env(
+        monkeypatch, service, frozenset({"tunnel:read", "tunnel:update"})
+    )
+    tunnel = _native_tunnel(workspace_id)
+    service.get_tunnel.return_value = tunnel
+    enrollment = _native_enrollment(tunnel.id)
+    service.issue_enroll_code.return_value = enrollment
+    status = TunnelStatusRead(tunnel_id=tunnel.id, managed=True, site_online=True)
+    service.get_tunnel_status.return_value = status
+
+    issued = await _tool(mcp_server.issue_tunnel_enroll_code)(
+        workspace_id=workspace_id, tunnel_id=tunnel.id
+    )
+    read = await _tool(mcp_server.get_tunnel_status)(
+        workspace_id=workspace_id, tunnel_id=tunnel.id
+    )
+
+    assert issued == enrollment
+    assert read == status
+    service.issue_enroll_code.assert_awaited_once_with(tunnel)
+    service.get_tunnel_status.assert_awaited_once_with(tunnel)
+
+
+@pytest.mark.anyio
+async def test_issue_tunnel_enroll_code_reports_missing_tunnel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(
+        get_tunnel=AsyncMock(side_effect=TracecatNotFoundError("Tunnel not found")),
+        issue_enroll_code=AsyncMock(),
+    )
+    workspace_id = _tunnel_tool_env(monkeypatch, service, frozenset({"tunnel:update"}))
+
+    with pytest.raises(ToolError, match="Tunnel not found"):
+        await _tool(mcp_server.issue_tunnel_enroll_code)(
+            workspace_id=workspace_id, tunnel_id=uuid.uuid4()
+        )
+    service.issue_enroll_code.assert_not_awaited()

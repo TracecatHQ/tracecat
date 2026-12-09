@@ -25,6 +25,7 @@ with workflow.unsafe.imports_passed_through():
     from tracecat_ee.agent.approvals.service import ApprovalManager
     from tracecat_ee.agent.workflows.durable import DurableAgentWorkflow
     from tracecat_ee.agent.workflows.registry_tool import ExecuteRegistryToolWorkflow
+    from tracecat_ee.tunnels.gateways import validate_gateway_config
 
     from tracecat import config
     from tracecat.agent.mcp.activities import persist_stdio_mcp_connection_activity
@@ -160,6 +161,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
 
     logger.info("Starting AgentWorker")
     log_loaded_internal_tool_plugins()
+    validate_gateway_config()
     await verify_rls_enforceable_login()
 
     initialize_platform_tracing("tracecat-agent-worker")

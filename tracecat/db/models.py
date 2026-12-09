@@ -1265,7 +1265,15 @@ class WorkspaceTunnel(WorkspaceModel):
     """Workspace-owned private network tunnel to a customer-managed provider."""
 
     __tablename__ = "workspace_tunnel"
-    __table_args__ = (UniqueConstraint("workspace_id", "name"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name"),
+        # Native tunnels have no Pangolin settings; Pangolin tunnels need all three.
+        CheckConstraint(
+            "provider <> 'pangolin' OR (endpoint IS NOT NULL AND client_id IS NOT "
+            "NULL AND encrypted_client_secret IS NOT NULL)",
+            name="pangolin_settings",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID,
@@ -1279,9 +1287,12 @@ class WorkspaceTunnel(WorkspaceModel):
     provider: Mapped[str] = mapped_column(
         String(64), nullable=False, default="pangolin", server_default="pangolin"
     )
-    endpoint: Mapped[str] = mapped_column(String(2048), nullable=False)
-    client_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    encrypted_client_secret: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    # Pangolin connection settings. Native tunnels have none.
+    endpoint: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    client_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    encrypted_client_secret: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True
+    )
     encrypted_gateway_key: Mapped[bytes | None] = mapped_column(
         LargeBinary, nullable=True
     )
@@ -1299,6 +1310,52 @@ class WorkspaceTunnel(WorkspaceModel):
     enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
+    # Native tunnels: the site agent's one-time enrollment code (as a SHA-256
+    # hash) and the only certificate serials the tunnel server accepts.
+    enroll_code_hash: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, unique=True
+    )
+    enroll_code_expires_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    cert_serial: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    previous_cert_serial: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+class TunnelCA(TimestampMixin, Base):
+    """The installation's tunnel certificate authority. At most one row.
+
+    The API creates it on first use and signs every agent and tunnel server
+    certificate with it. The private key is encrypted with the database
+    encryption key.
+    """
+
+    __tablename__ = "tunnel_ca"
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    cert_pem: Mapped[str] = mapped_column(Text, nullable=False)
+    encrypted_private_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class TunnelServerStatus(TimestampMixin, Base):
+    """What the API reads from the tunnel server's latest status report. At most one row.
+
+    Shared by every API replica, so site status reads the same everywhere.
+    """
+
+    __tablename__ = "tunnel_server_status"
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    reported_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False
+    )
+    install_sh_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    online_tunnel_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID), nullable=False, default=list
+    )
+    """Tunnels whose agents the latest report listed as connected."""
 
 
 class WorkflowDefinition(WorkspaceModel):

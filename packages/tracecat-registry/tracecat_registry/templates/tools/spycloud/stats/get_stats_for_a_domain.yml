@@ -1,0 +1,30 @@
+type: action
+definition:
+  title: "Get stats for a domain"
+  description: "Get aggregate exposure statistics for a domain. Requires the Exposure Metrics API entitlement."
+  display_group: SpyCloud (Exposure Metrics)
+  doc_url: https://docs.spycloud.com/public-sc/reference/get-stats-for-a-domain
+  namespace: tools.spycloud
+  name: get_stats_for_a_domain
+  secrets:
+    - name: spycloud
+      keys: [SPYCLOUD_API_KEY]
+  expects:
+    domain:
+      type: str
+      description: "Domain name to search stats for."
+    lookback:
+      type: str | None
+      description: "Relative time range starting at current time and counting back 30d, 90d, 180d, 365d or all. The API defaults to all."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.spycloud.io/prospecting-v2/stats/domains/${{ FN.url_encode(inputs.domain) }}
+        method: GET
+        headers:
+          x-api-key: ${{ SECRETS.spycloud.SPYCLOUD_API_KEY }}
+        params:
+          lookback: ${{ inputs.lookback }}
+  returns: ${{ steps.request.result }}

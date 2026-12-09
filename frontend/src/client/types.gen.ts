@@ -10971,6 +10971,54 @@ export type ModelUsage = {
 }
 
 /**
+ * Create a native tunnel. A site agent connects it to Tracecat's tunnel server.
+ */
+export type NativeTunnelCreate = {
+  name: string
+  description?: string | null
+  allowed_targets: Array<TunnelTarget>
+}
+
+/**
+ * A new native tunnel and its one-time enrollment.
+ */
+export type NativeTunnelCreated = {
+  tunnel: TunnelRead
+  enrollment: NativeTunnelEnrollment
+}
+
+/**
+ * A one-time enrollment code and the commands that install a site agent with it.
+ *
+ * Only returned once, when the code is issued. Only a hash of the code is stored.
+ */
+export type NativeTunnelEnrollment = {
+  tunnel_id: string
+  enroll_code: string
+  enroll_code_expires_at: string
+  /**
+   * Tunnel server address agents dial, host:port.
+   */
+  server: string
+  /**
+   * SHA-256 of the tunnel CA certificate. Agents pin the CA by it.
+   */
+  ca_sha256: string
+  /**
+   * None when no agent image is configured.
+   */
+  docker_install_command: string | null
+  /**
+   * kubectl apply with the agent's manifest, for the current namespace. None when no agent image is configured.
+   */
+  kubernetes_install_command: string | null
+  /**
+   * None until the tunnel server has reported its install script hash.
+   */
+  linux_install_command: string | null
+}
+
+/**
  * The negation of one filter.
  */
 export type NotClause_Input = {
@@ -17328,15 +17376,23 @@ export type TruncatedValue = {
  */
 export type TunnelAvailabilityRead = {
   /**
-   * False when Tracecat runs without the Kubernetes gateway backend, e.g. on Docker Compose or Fargate.
+   * False when Tracecat runs without a tunnel gateway backend, or with the tunnel server backend but no `TRACECAT__TUNNEL_PUBLIC_HOST`.
    */
   available: boolean
+  /**
+   * Provider of tunnels created here: `pangolin` with the Kubernetes gateway backend, `native` with the tunnel server backend.
+   */
+  provider?: TunnelProvider | null
+  /**
+   * Why tunnels can't be created here, naming the setting to change.
+   */
+  reason?: string | null
 }
 
 export type TunnelCreate = {
   name: string
   description?: string | null
-  provider?: TunnelProvider
+  provider?: "pangolin"
   /**
    * Base URL of the Pangolin server, either Pangolin Cloud or self-hosted.
    */
@@ -17356,8 +17412,14 @@ export type TunnelDetailRead = {
   name: string
   description: string | null
   provider: TunnelProvider
-  endpoint: string
-  client_id: string
+  /**
+   * Pangolin server URL. Native tunnels have none.
+   */
+  endpoint: string | null
+  /**
+   * Pangolin machine client ID. Native tunnels have none.
+   */
+  client_id: string | null
   allowed_targets: Array<TunnelTarget>
   enabled: boolean
   has_gateway_key: boolean
@@ -17381,7 +17443,7 @@ export type TunnelGatewayKeyRead = {
   gateway_key: string
 }
 
-export type TunnelProvider = "pangolin"
+export type TunnelProvider = "pangolin" | "native"
 
 /**
  * Tunnel metadata. The client secret is write-only and never returned.
@@ -17392,8 +17454,14 @@ export type TunnelRead = {
   name: string
   description: string | null
   provider: TunnelProvider
-  endpoint: string
-  client_id: string
+  /**
+   * Pangolin server URL. Native tunnels have none.
+   */
+  endpoint: string | null
+  /**
+   * Pangolin machine client ID. Native tunnels have none.
+   */
+  client_id: string | null
   allowed_targets: Array<TunnelTarget>
   enabled: boolean
   has_gateway_key: boolean
@@ -25535,6 +25603,20 @@ export type TunnelsCreateManagedTunnelData = {
 }
 
 export type TunnelsCreateManagedTunnelResponse = ManagedTunnelCreated
+
+export type TunnelsCreateNativeTunnelData = {
+  requestBody: NativeTunnelCreate
+  workspaceId: string
+}
+
+export type TunnelsCreateNativeTunnelResponse = NativeTunnelCreated
+
+export type TunnelsIssueTunnelEnrollCodeData = {
+  tunnelId: string
+  workspaceId: string
+}
+
+export type TunnelsIssueTunnelEnrollCodeResponse = NativeTunnelEnrollment
 
 export type TunnelsGetTunnelStatusData = {
   tunnelId: string
@@ -36277,6 +36359,36 @@ export type $OpenApiTs = {
          * Successful Response
          */
         201: ManagedTunnelCreated
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tunnels/native": {
+    post: {
+      req: TunnelsCreateNativeTunnelData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: NativeTunnelCreated
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tunnels/{tunnel_id}/enroll-code": {
+    post: {
+      req: TunnelsIssueTunnelEnrollCodeData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: NativeTunnelEnrollment
         /**
          * Validation Error
          */

@@ -42,9 +42,11 @@ from tracecat_ee.secrets.stores.router import router as org_secret_stores_router
 from tracecat_ee.tunnels.gateways import (
     kubernetes_enabled,
     start_tunnel_gateway_reconciler,
+    validate_gateway_config,
 )
 from tracecat_ee.tunnels.router import gateway_router as tunnel_gateway_router
 from tracecat_ee.tunnels.router import router as tunnels_router
+from tracecat_ee.tunnels.server_router import router as tunnel_server_router
 from tracecat_ee.workflow_run_views.router import router as workflow_run_views_router
 
 from tracecat import config
@@ -314,6 +316,7 @@ async def lifespan(app: FastAPI):
     # by tests and OpenAPI generation, before secrets are available.
     get_user_auth_secret()
     assert_soft_delete_listener_registered()
+    validate_gateway_config()
     await verify_rls_enforceable_login()
 
     # Storage
@@ -887,6 +890,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, content_pack_router)
     _include_workspace_scoped_router(app, tunnels_router)
     app.include_router(tunnel_gateway_router)
+    app.include_router(tunnel_server_router)
     _include_workspace_scoped_router(app, schedules_router)
     _include_workspace_scoped_router(app, tags_router)
     app.include_router(users_router)
