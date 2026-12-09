@@ -7,7 +7,6 @@ dispatched from DSL workflows.
 from __future__ import annotations
 
 import asyncio
-import random
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
@@ -18,9 +17,12 @@ from temporalio.exceptions import ApplicationError, is_cancelled_exception
 from temporalio.service import RPCError, RPCStatusCode
 from tenacity import (
     AsyncRetrying,
+    RetryCallState,
+    retry_if_exception,
     retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
+    wait_random_exponential,
 )
 
 from tracecat import config
@@ -136,14 +138,62 @@ async def _store_result_with_retry(
         if deadline is not None
         else None
     )
-    attempt = 1
-    base_delay = RESULT_STORE_RETRY_INITIAL_DELAY_SECONDS
-    last_error: Exception | None = None
+    last_error: BaseException | None = None
     serialized_for_retry: bytes | None = None
-    while True:
-        remaining = (
+    terminal = False
+
+    def _remaining() -> float:
+        return (
             (cutoff - datetime.now(UTC)).total_seconds() if cutoff is not None else 0.0
         )
+
+    def _should_retry(exc: BaseException) -> bool:
+        return (
+            not terminal
+            and not is_cancelled_exception(exc)
+            and is_retryable_storage_transport_error(exc)
+        )
+
+    def _stop_before_cutoff(retry_state: RetryCallState) -> bool:
+        if cutoff is None:
+            return True
+        remaining = _remaining()
+        if remaining <= 0 or retry_state.upcoming_sleep > remaining:
+            exc = retry_state.outcome.exception() if retry_state.outcome else None
+            log.warning(
+                "Result storage retry budget exhausted before activity deadline",
+                store_attempt=retry_state.attempt_number,
+                remaining_before_cutoff_seconds=round(max(remaining, 0.0), 3),
+                next_delay_seconds=round(retry_state.upcoming_sleep, 3),
+                error_type=type(exc).__name__ if exc is not None else None,
+            )
+            return True
+        return False
+
+    def _before_sleep(retry_state: RetryCallState) -> None:
+        nonlocal last_error
+        exc = retry_state.outcome.exception() if retry_state.outcome else None
+        last_error = exc
+        log.warning(
+            "Retrying action result storage after transient transport error",
+            store_attempt=retry_state.attempt_number,
+            delay_seconds=round(retry_state.upcoming_sleep, 3),
+            remaining_before_cutoff_seconds=round(max(_remaining(), 0.0), 3),
+            error_type=type(exc).__name__ if exc is not None else None,
+        )
+
+    async for attempt_manager in AsyncRetrying(
+        retry=retry_if_exception(_should_retry),
+        wait=wait_random_exponential(
+            multiplier=RESULT_STORE_RETRY_INITIAL_DELAY_SECONDS,
+            max=RESULT_STORE_RETRY_MAX_DELAY_SECONDS,
+        ),
+        stop=_stop_before_cutoff,
+        before_sleep=_before_sleep,
+        reraise=True,
+    ):
+        attempt = attempt_manager.retry_state.attempt_number
+        remaining = _remaining()
         if remaining <= 0 and last_error is not None:
             log.warning(
                 "Result storage retry budget exhausted after backoff sleep",
@@ -153,63 +203,37 @@ async def _store_result_with_retry(
             )
             raise last_error
 
-        timeout_cm: asyncio.Timeout | None = None
-        try:
-            if remaining > 0:
-                async with asyncio.timeout(remaining) as timeout_cm:
-                    if attempt > 1 and isinstance(storage, S3ObjectStorage):
-                        if serialized_for_retry is None:
-                            serialized_for_retry = await asyncio.to_thread(
-                                serialize_object, result
+        with attempt_manager:
+            timeout_cm: asyncio.Timeout | None = None
+            try:
+                if remaining > 0:
+                    async with asyncio.timeout(remaining) as timeout_cm:
+                        if attempt > 1 and isinstance(storage, S3ObjectStorage):
+                            if serialized_for_retry is None:
+                                serialized_for_retry = await asyncio.to_thread(
+                                    serialize_object, result
+                                )
+                            return await storage.store_serialized(
+                                key, result, serialized_for_retry
                             )
-                        return await storage.store_serialized(
-                            key, result, serialized_for_retry
-                        )
-                    return await storage.store(key, result)
-            return await storage.store(key, result)
-        except Exception as e:
-            if (
-                isinstance(e, TimeoutError)
-                and timeout_cm is not None
-                and timeout_cm.expired()
-            ):
-                terminal_error = last_error if last_error is not None else e
-                log.warning(
-                    "Result storage attempt exceeded activity deadline budget",
-                    store_attempt=attempt,
-                    timeout_seconds=round(remaining, 3),
-                    error_type=type(terminal_error).__name__,
-                )
-                if last_error is not None:
-                    raise last_error from last_error.__cause__
+                        return await storage.store(key, result)
+                return await storage.store(key, result)
+            except TimeoutError as e:
+                if timeout_cm is not None and timeout_cm.expired():
+                    terminal = True
+                    terminal_error = last_error if last_error is not None else e
+                    log.warning(
+                        "Result storage attempt exceeded activity deadline budget",
+                        store_attempt=attempt,
+                        timeout_seconds=round(remaining, 3),
+                        error_type=type(terminal_error).__name__,
+                    )
+                    if last_error is not None:
+                        raise last_error from last_error.__cause__
+                    raise
                 raise
-            if is_cancelled_exception(e) or not is_retryable_storage_transport_error(e):
-                raise
-            if cutoff is None:
-                raise
-            remaining = (cutoff - datetime.now(UTC)).total_seconds()
-            delay = random.uniform(base_delay * 0.5, base_delay)
-            if remaining <= 0 or delay > remaining:
-                log.warning(
-                    "Result storage retry budget exhausted before activity deadline",
-                    store_attempt=attempt,
-                    remaining_before_cutoff_seconds=round(max(remaining, 0.0), 3),
-                    next_delay_seconds=round(delay, 3),
-                    error_type=type(e).__name__,
-                )
-                raise
-            log.warning(
-                "Retrying action result storage after transient transport error",
-                store_attempt=attempt,
-                delay_seconds=round(delay, 3),
-                remaining_before_cutoff_seconds=round(remaining, 3),
-                error_type=type(e).__name__,
-            )
-            last_error = e
 
-        await asyncio.sleep(delay)
-        attempt += 1
-        base_delay = min(base_delay * 2, RESULT_STORE_RETRY_MAX_DELAY_SECONDS)
+    raise AssertionError("Unreachable: AsyncRetrying loop must return or raise")
 
 
 async def _heartbeat_loop(

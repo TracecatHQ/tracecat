@@ -588,8 +588,8 @@ class TestExecuteActionActivity:
         activity_mocks.dispatch.assert_awaited_once()
         assert storage.store.await_count == 3
         assert len(sleeps) == 2
-        assert 0.5 <= sleeps[0] <= 1.0
-        assert 1.0 <= sleeps[1] <= 2.0
+        assert 0.0 <= sleeps[0] <= 1.0
+        assert 0.0 <= sleeps[1] <= 2.0
 
     @pytest.mark.anyio
     async def test_result_store_non_retryable_error_raises_immediately(
@@ -668,8 +668,7 @@ class TestExecuteActionActivity:
         # 1, 2, 4, 8, 16, 30, 30 (cumulative 91 s <= 100 s cutoff); next 30 s
         # would cross the 100 s cutoff and must not run.
         monkeypatch.setattr(
-            executor_activities.random,
-            "uniform",
+            "tenacity.wait.random.uniform",
             lambda _low, high: high,
         )
         activity_mocks.activity.info.return_value = MagicMock(
@@ -887,8 +886,7 @@ class TestExecuteActionActivity:
         monkeypatch.setattr(executor_activities.asyncio, "sleep", fake_sleep)
         monkeypatch.setattr(executor_activities.asyncio, "timeout", fast_timeout)
         monkeypatch.setattr(
-            executor_activities.random,
-            "uniform",
+            "tenacity.wait.random.uniform",
             lambda _low, high: high,
         )
         activity_mocks.activity.info.return_value = MagicMock(
@@ -951,6 +949,10 @@ class TestExecuteActionActivity:
         started = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
         _patch_fake_clock(monkeypatch, started)
         monkeypatch.setattr(config, "TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL", 0.01)
+        monkeypatch.setattr(
+            "tenacity.wait.random.uniform",
+            lambda _low, high: high,
+        )
         orig_sleep = asyncio.sleep
 
         async def fast_retry_sleep(delay: float) -> None:
@@ -1045,6 +1047,46 @@ class TestExecuteActionActivity:
 
         activity_mocks.dispatch.assert_awaited_once()
         storage.store.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_result_store_cancellation_during_attempt_propagates_without_retry(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Activity cancellation inside storage.store() exits without sleeping or retrying."""
+        started = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+        _patch_fake_clock(monkeypatch, started)
+        monkeypatch.setattr(config, "TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL", 0)
+        fake_sleep = AsyncMock()
+        monkeypatch.setattr(executor_activities.asyncio, "sleep", fake_sleep)
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            started_time=started,
+            scheduled_time=started,
+            start_to_close_timeout=timedelta(seconds=180),
+            schedule_to_close_timeout=None,
+        )
+
+        storage = MagicMock()
+        storage.store = AsyncMock(side_effect=asyncio.CancelledError())
+        activity_mocks.dispatch.return_value = {"ok": True}
+
+        with patch(
+            "tracecat.executor.activities.get_object_storage",
+            return_value=storage,
+        ):
+            with pytest.raises(asyncio.CancelledError):
+                await ExecutorActivities.execute_action_activity(
+                    mock_run_action_input, mock_role
+                )
+
+        activity_mocks.dispatch.assert_awaited_once()
+        storage.store.assert_awaited_once()
+        fake_sleep.assert_not_awaited()
 
     @pytest.mark.anyio
     async def test_result_store_s3_retry_uses_store_serialized_off_rejoin_path(
