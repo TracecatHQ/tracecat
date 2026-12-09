@@ -5,6 +5,7 @@ import { LockKeyhole, Search } from "lucide-react"
 import {
   type KeyboardEvent,
   memo,
+  type ReactNode,
   useCallback,
   useDeferredValue,
   useId,
@@ -52,6 +53,10 @@ export interface ToolPickerDialogProps {
   onLockedSelect?: (entry: ToolEntry) => void
   /** Group ids to open on instead of all tools; several open together. */
   initialSource?: string | string[]
+  /** Cap on selected MCP integrations, enforced on Done like `maxTools`. */
+  maxMcpIntegrations?: number | null
+  /** Extra footer content, such as links to set up more tools. */
+  footer?: ReactNode
 }
 
 // Catalogue rows share one grid: a leading column exactly as wide as the
@@ -145,6 +150,8 @@ function PickerBody({
   approvalsEnabled = true,
   onLockedSelect,
   initialSource,
+  maxMcpIntegrations,
+  footer,
   searchRef,
 }: Omit<ToolPickerDialogProps, "open"> & {
   searchRef: React.RefObject<HTMLInputElement>
@@ -181,7 +188,11 @@ function PickerBody({
     value.namespaces ?? []
   ).length
   const totalCount = count - blockedCount + skillCount + resourceToolCount
-  const overLimit = maxTools != null && totalCount > maxTools
+  const toolsOverLimit = maxTools != null && totalCount > maxTools
+  const mcpCount = mcpEnabled ? selection.mcpIntegrations.size : 0
+  const mcpOverBy =
+    maxMcpIntegrations != null ? mcpCount - maxMcpIntegrations : 0
+  const overLimit = toolsOverLimit || mcpOverBy > 0
   const toolLabel = count === 1 ? "tool" : "tools"
   const selectedIds = useMemo(
     () =>
@@ -691,10 +702,13 @@ function PickerBody({
           {maxTools != null &&
             resourceToolCount > 0 &&
             ` (${resourceToolCount} from tables and cases)`}
-          {overLimit && ` · remove ${totalCount - maxTools} to continue`}
+          {toolsOverLimit && ` · remove ${totalCount - maxTools} to continue`}
           {selection.mcpIntegrations.size > 0 &&
             ` · ${selection.mcpIntegrations.size} MCP ${selection.mcpIntegrations.size === 1 ? "integration" : "integrations"}`}
+          {mcpOverBy > 0 &&
+            ` · remove ${mcpOverBy} MCP ${mcpOverBy === 1 ? "integration" : "integrations"} to continue`}
         </span>
+        {footer}
         <div className="ml-auto hidden items-center gap-2 text-muted-foreground sm:flex">
           <Kbd>↑↓</Kbd> Navigate <Kbd>Enter</Kbd> Select
         </div>

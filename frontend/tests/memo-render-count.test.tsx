@@ -85,6 +85,11 @@ jest.mock("@/lib/hooks", () => ({
     mcpIntegrationsIsLoading: false,
     mcpIntegrationsError: null,
   })),
+  useUnconfiguredRegistryActions: jest.fn(() => ({
+    unconfiguredActions: undefined,
+    unconfiguredActionsIsLoading: false,
+    unconfiguredActionsError: null,
+  })),
 }))
 jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",

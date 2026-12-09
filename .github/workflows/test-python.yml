@@ -16,6 +16,7 @@ on:
       - docker-compose.local.yml
       - docker-compose.dev.yml
       - deployments/postgres/**
+      - scripts/partition_unit_tests.py
       - scripts/postgres/**
       - scripts/tests/test_pgvector*.sh
       - scripts/tests/test_pg_trgm.sh
@@ -29,6 +30,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_SYSTEM_PYTHON: 1
@@ -72,7 +77,10 @@ jobs:
     strategy:
       matrix:
         test_group:
-          - unit
+          - unit-1
+          - unit-2
+          - unit-3
+          - unit-4
           - unit-sandbox
           - registry
           - temporal
@@ -111,9 +119,45 @@ jobs:
       - name: Check automatic Compose pgvector wiring
         run: bash scripts/tests/test_pgvector_compose.sh
 
-      # PRs test their own candidate, before its GHCR tag is published.
-      - name: Build PostgreSQL candidate image
-        run: bash scripts/postgres/build-image.sh
+      # Pull the published PostgreSQL image unless Postgres image inputs changed
+      # in this PR/push (or pulling the pinned tag fails), in which case build
+      # the candidate locally.
+      - name: Prepare PostgreSQL image
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+
+          need_build=false
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || [[ "$BASE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+            echo "No valid base SHA; building PostgreSQL candidate image."
+            need_build=true
+          elif ! git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
+            echo "Could not fetch base SHA $BASE_SHA; building PostgreSQL candidate image."
+            need_build=true
+          elif changed=$(git diff --name-only "$BASE_SHA" HEAD -- deployments/postgres scripts/postgres .dockerignore); then
+            if [ -n "$changed" ]; then
+              echo "PostgreSQL image inputs changed:"
+              echo "$changed"
+              need_build=true
+            fi
+          else
+            echo "Could not diff $BASE_SHA against HEAD; building PostgreSQL candidate image."
+            need_build=true
+          fi
+
+          if [ "$need_build" = "false" ]; then
+            image=$(jq -er '.trixie.image' deployments/postgres/images.json)
+            echo "PostgreSQL image inputs unchanged; pulling $image"
+            if ! docker pull "$image"; then
+              echo "Failed to pull $image; falling back to local candidate build."
+              need_build=true
+            fi
+          fi
+
+          if [ "$need_build" = "true" ]; then
+            bash scripts/postgres/build-image.sh
+          fi
 
       - name: Start core Docker services and install dependencies
         run: |
@@ -238,20 +282,32 @@ jobs:
           echo "Timed out waiting for Temporal search attributes: ${missing[*]}"
           exit 1
 
+      - name: Set up Docker builder
+        if: matrix.test_group == 'unit-sandbox'
+        uses: useblacksmith/setup-docker-builder@78f41686563c732ccc097f7baac2f092f67538f0 # v1
+
+      # Keep image builds out of individual smoke-test deadlines and avoid
+      # concurrent xdist workers rebuilding the same Compose service image.
       - name: Build sandbox test image
         if: matrix.test_group == 'unit-sandbox'
         timeout-minutes: 20
-        run: |
-          # Keep image builds out of individual smoke-test deadlines and avoid
-          # concurrent xdist workers rebuilding the same Compose service image.
-          docker build --target test --tag tracecat-sandbox-test:ci .
-          echo "TRACECAT_TEST_SANDBOX_IMAGE=tracecat-sandbox-test:ci" >> "$GITHUB_ENV"
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          target: test
+          load: true
+          tags: tracecat-sandbox-test:ci
+
+      - name: Export sandbox test image tag
+        if: matrix.test_group == 'unit-sandbox'
+        run: echo "TRACECAT_TEST_SANDBOX_IMAGE=tracecat-sandbox-test:ci" >> "$GITHUB_ENV"
 
       # tests/integration only runs on the scheduled integration workflow.
       # These lock tests need Postgres, Redis and MinIO but not Temporal, so
-      # PRs run them here.
+      # PRs run them on the fastest matrix job (`registry`) rather than blocking
+      # unit test shards.
       - name: Run table search lock tests
-        if: matrix.test_group == 'unit'
+        if: matrix.test_group == 'registry'
         run: |
           lifecycle=tests/integration/test_table_search_lifecycle.py
           embedding=tests/integration/test_embedding_configuration.py
@@ -269,10 +325,11 @@ jobs:
             tests/integration/test_search_indexing.py::test_only_turns_that_reconcile_wait_for_row_writers
             tests/integration/test_search_indexing_storage.py::test_one_transaction_takes_the_workspace_lock_once
           )
-          uv run pytest "${lock_tests[@]}" -m "not live_secret" -ra -o faulthandler_timeout=300
+          uv run --no-sync pytest "${lock_tests[@]}" -m "not live_secret" -ra -o faulthandler_timeout=300
 
       - name: Run tests
         env:
+          TEST_GROUP: ${{ matrix.test_group }}
           TRACECAT__SYSTEM_PATH: "/usr/local/bin:/usr/bin:/bin"
           TRACECAT__EXECUTOR_BACKEND: "direct"
           TRACECAT__WORKFLOW_RETURN_STRATEGY: "context"
@@ -282,6 +339,7 @@ jobs:
           TRACECAT__DB_POOL_SIZE: "1"
           TRACECAT__DB_MAX_OVERFLOW: "2"
         run: |
+          set -euo pipefail
           # Container/nsjail sandbox tests dominate the unit job's tail, so they
           # run as their own matrix group in parallel with the rest of tests/unit.
           sandbox_tests=(
@@ -289,23 +347,37 @@ jobs:
             tests/unit/test_executor_sandbox_nsjail.py
             tests/unit/executor/test_run_python_sdk_context.py
           )
-          if [ "${{ matrix.test_group }}" = "unit" ]; then
-            ignore_args=()
+          if [[ "$TEST_GROUP" =~ ^unit-([1-4])$ ]]; then
+            shard_index="${BASH_REMATCH[1]}"
+            exclude_args=()
             for path in "${sandbox_tests[@]}"; do
-              ignore_args+=(--ignore="$path")
+              exclude_args+=(--exclude "$path")
             done
-            uv run pytest tests/unit "${ignore_args[@]}" -m "not live_secret" -n auto -ra -o faulthandler_timeout=300
-          elif [ "${{ matrix.test_group }}" = "unit-sandbox" ]; then
-            uv run pytest "${sandbox_tests[@]}" -m "not live_secret" -n auto -ra -o faulthandler_timeout=300
-          elif [ "${{ matrix.test_group }}" = "ee" ]; then
-            uv run pytest packages/tracecat-ee/tests/ -m "not live_secret" -ra
-          elif [ "${{ matrix.test_group }}" = "temporal" ]; then
+            shard_list="$RUNNER_TEMP/unit-shard-${shard_index}.list"
+            uv run --no-sync python scripts/partition_unit_tests.py \
+              --root tests/unit \
+              --shard-index "$shard_index" \
+              --num-shards 4 \
+              --null \
+              "${exclude_args[@]}" > "$shard_list"
+            mapfile -d '' -t shard_files < "$shard_list"
+            if [ "${#shard_files[@]}" -eq 0 ]; then
+              echo "No test files selected for $TEST_GROUP" >&2
+              exit 1
+            fi
+            echo "Running ${#shard_files[@]} test files in $TEST_GROUP"
+            uv run --no-sync pytest "${shard_files[@]}" -m "not live_secret" -n auto -ra -o faulthandler_timeout=300
+          elif [ "$TEST_GROUP" = "unit-sandbox" ]; then
+            uv run --no-sync pytest "${sandbox_tests[@]}" -m "not live_secret" -n auto -ra -o faulthandler_timeout=300
+          elif [ "$TEST_GROUP" = "ee" ]; then
+            uv run --no-sync pytest packages/tracecat-ee/tests/ -m "not live_secret" -ra
+          elif [ "$TEST_GROUP" = "temporal" ]; then
             # Temporal tests run with compression enabled and parallelization
             # Worker-specific task queues in conftest.py enable safe parallel execution
             TRACECAT_TEST_API_MODE=inprocess \
             TRACECAT__CONTEXT_COMPRESSION_ENABLED=true \
             TRACECAT__CONTEXT_COMPRESSION_THRESHOLD_KB=0 \
-            uv run pytest tests/temporal -m "not live_secret and not requires_api" -n auto -ra -o faulthandler_timeout=300
+            uv run --no-sync pytest tests/temporal -m "not live_secret and not requires_api" -n auto -ra -o faulthandler_timeout=300
 
             # API-backed temporal tests start a local API process against the
             # test DB. Run them serially to avoid startup races under xdist,
@@ -314,9 +386,9 @@ jobs:
             TRACECAT__CONTEXT_COMPRESSION_ENABLED=true \
             TRACECAT__CONTEXT_COMPRESSION_THRESHOLD_KB=0 \
             TRACECAT__DB_MAX_OVERFLOW=9 \
-            uv run pytest tests/temporal -m "requires_api and not live_secret" -ra -o faulthandler_timeout=300
+            uv run --no-sync pytest tests/temporal -m "requires_api and not live_secret" -ra -o faulthandler_timeout=300
           else
-            uv run pytest tests/${{ matrix.test_group }} -m "not live_secret" -n auto -ra -o faulthandler_timeout=300
+            uv run --no-sync pytest "tests/$TEST_GROUP" -m "not live_secret" -n auto -ra -o faulthandler_timeout=300
           fi
 
       - name: Show Docker logs on failure

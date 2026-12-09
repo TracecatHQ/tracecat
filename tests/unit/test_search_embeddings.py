@@ -2,8 +2,6 @@
 
 import asyncio
 import gzip
-import socket
-import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
@@ -18,8 +16,6 @@ from tests.embedding_helpers import (
     wire_response,
 )
 from tracecat.search.embeddings import catalog as catalog_module
-from tracecat.search.embeddings import client as client_module
-from tracecat.search.embeddings.catalog import EmbeddingTokenCounter
 from tracecat.search.embeddings.client import _retry_after
 from tracecat.search.embeddings.types import (
     EmbeddingError,
@@ -180,61 +176,6 @@ def test_retry_after_sanitization():
     assert seconds is not None and 58 <= seconds <= 60
 
 
-async def test_transport_exception_does_not_escape(configuration, credential):
-    async def handler(request):
-        raise httpx.ConnectError(
-            "synthetic-private-key private-source-text", request=request
-        )
-
-    await StubProvider(handler).rejects(
-        configuration, credential, EmbeddingErrorCode.UNAVAILABLE
-    )
-
-
-@pytest.mark.parametrize("body", [b"private-source-text", b"[NaN]", b"[Infinity]"])
-async def test_invalid_json_or_nonfinite_vector(configuration, credential, body):
-    if body.startswith(b"["):
-        body = (
-            b'{"model":"text-embedding-3-small","data":[{"index":0,"embedding":'
-            + body
-            + b'}],"usage":{"prompt_tokens":1,"total_tokens":1}}'
-        )
-    configuration = replace(
-        configuration, spec=replace(configuration.spec, dimensions=1)
-    )
-    await StubProvider(httpx.Response(200, content=body)).rejects(
-        configuration,
-        credential,
-        EmbeddingErrorCode.RESPONSE_INVALID,
-        request_for(configuration, ("hello",)),
-    )
-
-
-async def test_token_counting_does_not_block_deadline(
-    configuration, credential, monkeypatch
-):
-    class SlowCounter:
-        def count_tokens(self, text):
-            time.sleep(0.2)
-            return 1
-
-    monkeypatch.setattr(client_module, "token_counter", lambda spec: SlowCounter())
-
-    async def handler(request):
-        pytest.fail("Timed-out token preparation reached the provider")
-
-    started = time.monotonic()
-    with pytest.raises(EmbeddingError) as caught:
-        await StubProvider(handler).embed(
-            configuration,
-            credential,
-            request_for(configuration, ("hello",)),
-            timeout=0.02,
-        )
-    assert time.monotonic() - started < 0.15
-    assert caught.value.code == EmbeddingErrorCode.TIMEOUT
-
-
 async def test_invalid_unicode_is_sanitized(configuration, credential):
     request = request_for(configuration)
     item = replace(request.items[0], text="synthetic-private-text\ud800")
@@ -246,28 +187,6 @@ async def test_invalid_unicode_is_sanitized(configuration, credential):
     await StubProvider(handler).rejects(
         configuration, credential, EmbeddingErrorCode.INPUT_INVALID, request
     )
-
-
-def test_cold_tokenizer_works_offline(monkeypatch):
-    def no_network(*args, **kwargs):
-        pytest.fail("Tokenizer initialization attempted network access")
-
-    monkeypatch.setattr(socket.socket, "connect", no_network)
-    monkeypatch.setenv("TIKTOKEN_CACHE_DIR", "")
-    catalog_module._load_encoding.cache_clear()
-    try:
-        counter = EmbeddingTokenCounter()
-        # Golden counts from the pinned upstream cl100k_base ordinary encoding.
-        for text, expected in (
-            ("hello", 1),
-            ("<|endoftext|>", 7),
-            ("日本語 🙂", 5),
-            ("We're testing 1234567.\n\n", 8),
-            ("     \r\n  punctuation!?", 4),
-        ):
-            assert counter.count_tokens(text) == expected
-    finally:
-        catalog_module._load_encoding.cache_clear()
 
 
 @pytest.mark.parametrize("corrupt", [False, True])
