@@ -9,6 +9,7 @@ import {
 import type { ReactNode } from "react"
 import {
   type AgentSessionsSearchSessionsResponse,
+  agentSessionsGetSessionVercel,
   agentSessionsSearchSessions,
 } from "@/client"
 import { CaseAgentSessionsPanel } from "@/components/cases/case-agent-sessions-panel"
@@ -30,6 +31,7 @@ let mockEntitlementsLoading = false
 
 jest.mock("@/client", () => ({
   approvalsDeleteApproval: jest.fn(),
+  agentSessionsGetSessionVercel: jest.fn(),
   agentSessionsSearchSessions: jest.fn(),
   mcpIntegrationsListMcpIntegrations: jest.fn(),
 }))
@@ -280,6 +282,208 @@ describe("Sessions case filtering", () => {
 
     await waitFor(() => expect(result.current.selectedId).toBeNull())
     expect(mockListItems).toHaveBeenCalledTimes(1)
+    expect(agentSessionsGetSessionVercel).not.toHaveBeenCalled()
+  })
+
+  it("resolves a linked session directly when it lies beyond the pagination cap", async () => {
+    const mockListItems = jest.mocked(agentSessionsSearchSessions)
+    let pageNumber = 0
+    mockListItems.mockImplementation(() => {
+      pageNumber += 1
+      return Promise.resolve({
+        items: [
+          {
+            ...CASE_ITEM,
+            id: `item-${pageNumber}`,
+            source_id: `other-session-${pageNumber}`,
+          },
+        ],
+        has_more: true,
+        next_cursor: `cursor-${pageNumber}`,
+      }) as unknown as ReturnType<typeof agentSessionsSearchSessions>
+    })
+    jest.mocked(agentSessionsGetSessionVercel).mockResolvedValue({
+      id: "agent-session-old",
+      workspace_id: "workspace-test",
+      title: "Older triggered run",
+      created_by: null,
+      entity_type: "agent_preset",
+      entity_id: "preset-1",
+      channel_context: null,
+      tools: null,
+      mcp_integrations: null,
+      agent_preset_id: "preset-1",
+      agent_preset_version_id: null,
+      harness_type: null,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      messages: [],
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    const { result } = renderHook(
+      () =>
+        useSessions({
+          filters: DEFAULT_SESSION_FILTERS,
+          ...DEFAULT_SESSION_SORT,
+          autoRefresh: false,
+          initialSelectedId: "agent-session-old",
+        }),
+      { wrapper: createWrapper(queryClient) }
+    )
+
+    await waitFor(() =>
+      expect(result.current.selectedSession?.id).toBe("agent-session-old")
+    )
+    expect(mockListItems).toHaveBeenCalledTimes(10)
+    expect(mockListItems).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: "cursor-9" })
+    )
+    expect(result.current.selectedId).toBe("agent-session-old")
+    expect(result.current.selectedSession?.title).toBe("Older triggered run")
+    expect(result.current.selectedSession?.created_by).toBeNull()
+    expect(result.current.selectedSession?.derivedStatus).toBe("UNKNOWN")
+    expect(agentSessionsGetSessionVercel).toHaveBeenCalledTimes(1)
+    expect(agentSessionsGetSessionVercel).toHaveBeenCalledWith({
+      sessionId: "agent-session-old",
+      workspaceId: "workspace-test",
+    })
+  })
+
+  it("derives pending approval state for a direct-fetched deep-linked session", async () => {
+    const mockListItems = jest.mocked(agentSessionsSearchSessions)
+    let pageNumber = 0
+    mockListItems.mockImplementation(() => {
+      pageNumber += 1
+      return Promise.resolve({
+        items: [
+          {
+            ...CASE_ITEM,
+            id: `item-${pageNumber}`,
+            source_id: `other-session-${pageNumber}`,
+          },
+        ],
+        has_more: true,
+        next_cursor: `cursor-${pageNumber}`,
+      }) as unknown as ReturnType<typeof agentSessionsSearchSessions>
+    })
+    jest.mocked(agentSessionsGetSessionVercel).mockResolvedValue({
+      id: "agent-session-approval",
+      workspace_id: "workspace-test",
+      title: "Approval waiting run",
+      created_by: null,
+      entity_type: "agent_preset",
+      entity_id: "preset-1",
+      channel_context: null,
+      tools: null,
+      mcp_integrations: null,
+      agent_preset_id: "preset-1",
+      agent_preset_version_id: null,
+      harness_type: null,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      messages: [
+        {
+          id: "msg-1",
+          role: "assistant",
+          parts: [
+            {
+              type: "data-approval-request",
+              data: [
+                {
+                  tool_call_id: "call-1",
+                  tool_name: "delete_user",
+                  args: {},
+                  status: "pending",
+                },
+              ],
+            },
+          ],
+        } as never,
+      ],
+    })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    const { result } = renderHook(
+      () =>
+        useSessions({
+          filters: DEFAULT_SESSION_FILTERS,
+          ...DEFAULT_SESSION_SORT,
+          autoRefresh: false,
+          initialSelectedId: "agent-session-approval",
+        }),
+      { wrapper: createWrapper(queryClient) }
+    )
+
+    await waitFor(() =>
+      expect(result.current.selectedSession?.id).toBe("agent-session-approval")
+    )
+    expect(mockListItems).toHaveBeenCalledTimes(10)
+    expect(mockListItems).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: "cursor-9" })
+    )
+    expect(result.current.selectedSession?.pendingApprovalCount).toBe(1)
+    expect(result.current.selectedSession?.derivedStatus).toBe(
+      "PENDING_APPROVAL"
+    )
+    expect(result.current.selectedSession?.statusGroup).toBe(
+      "approval_required"
+    )
+    expect(result.current.selectedSession?.statusLabel).toBe(
+      "Pending approvals"
+    )
+  })
+
+  it("drops a linked session beyond the pagination cap when direct lookup fails", async () => {
+    const mockListItems = jest.mocked(agentSessionsSearchSessions)
+    let pageNumber = 0
+    mockListItems.mockImplementation(() => {
+      pageNumber += 1
+      return Promise.resolve({
+        items: [
+          {
+            ...CASE_ITEM,
+            id: `item-${pageNumber}`,
+            source_id: `other-session-${pageNumber}`,
+          },
+        ],
+        has_more: true,
+        next_cursor: `cursor-${pageNumber}`,
+      }) as unknown as ReturnType<typeof agentSessionsSearchSessions>
+    })
+    jest
+      .mocked(agentSessionsGetSessionVercel)
+      .mockRejectedValue(Object.assign(new Error("Not found"), { status: 404 }))
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    const { result } = renderHook(
+      () =>
+        useSessions({
+          filters: DEFAULT_SESSION_FILTERS,
+          ...DEFAULT_SESSION_SORT,
+          autoRefresh: false,
+          initialSelectedId: "missing-session",
+        }),
+      { wrapper: createWrapper(queryClient) }
+    )
+
+    await waitFor(() => expect(result.current.selectedId).toBeNull())
+    expect(mockListItems).toHaveBeenCalledTimes(10)
+    expect(mockListItems).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: "cursor-9" })
+    )
+    expect(result.current.selectedSession).toBeNull()
+    expect(agentSessionsGetSessionVercel).toHaveBeenCalledTimes(1)
+    expect(agentSessionsGetSessionVercel).toHaveBeenCalledWith({
+      sessionId: "missing-session",
+      workspaceId: "workspace-test",
+    })
   })
 
   it("shows a clearable case filter", () => {

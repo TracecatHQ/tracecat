@@ -24,6 +24,8 @@ import {
 import { useGitHubAppRepositories, useWorkspaceSettings } from "@/lib/hooks"
 
 jest.mock("@/components/workspace-sync/sync-operation-status", () => ({
+  useSyncOperationHistory: () => undefined,
+  SyncOperationIndicator: () => null,
   SyncOperationStatus: () => <div data-testid="sync-operation-status" />,
 }))
 

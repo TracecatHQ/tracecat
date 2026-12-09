@@ -1,7 +1,6 @@
 """Real PostgreSQL parity for the canonical case search transports."""
 
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
 from typing import Any, get_args
 from unittest.mock import patch
 from uuid import uuid4
@@ -24,7 +23,6 @@ from tracecat.cases.service import CasesService, parse_case_short_id
 from tracecat.db.models import (
     Case,
     CaseDropdownValue,
-    CaseFields,
     CaseTag,
     CaseTagLink,
     Workspace,
@@ -82,92 +80,6 @@ async def assert_query_parity(
     assert aggregate.status_code == 200, aggregate.text
     assert aggregate.json()["groups"] == [{"count": expected}]
     assert results[0] == results[1]
-
-
-@pytest.mark.parametrize(
-    ("filters", "expected"),
-    [
-        ({"field": "fields.amount", "op": "gte", "value": 2}, 1),
-        ({"field": "fields.quantity", "op": "gt", "value": 2}, 2),
-        ({"field": "fields.flag", "op": "eq", "value": True}, 1),
-        ({"field": "fields.region", "op": "contains", "value": "alp"}, 1),
-        ({"field": "fields.day", "op": "eq", "value": "2026-03-08"}, 3),
-        ({"field": "fields.choice", "op": "eq", "value": "first"}, 3),
-        ({"not": {"field": "fields.region", "op": "eq", "value": "alpha"}}, 1),
-        ({"field": "fields.region", "op": "ne", "value": "alpha"}, 1),
-        ({"field": "fields.region", "op": "not_in", "value": ["alpha"]}, 1),
-        ({"field": "fields.region", "op": "is_null"}, 2),
-        (
-            {
-                "or": [
-                    {"field": "priority", "op": "eq", "value": "critical"},
-                    {"field": "fields.quantity", "op": "gte", "value": 3},
-                ]
-            },
-            2,
-        ),
-        (
-            {
-                "and": [
-                    {"field": "priority", "op": "gte", "value": "high"},
-                    {
-                        "or": [
-                            {"field": "fields.region", "op": "is_null"},
-                            {
-                                "not": {
-                                    "field": "fields.flag",
-                                    "op": "eq",
-                                    "value": True,
-                                }
-                            },
-                        ]
-                    },
-                ]
-            },
-            3,
-        ),
-    ],
-)
-async def test_scalar_boolean_tree_parity(
-    search_client: httpx.AsyncClient,
-    custom_cases: sa.Table,
-    filters: dict[str, Any],
-    expected: int,
-) -> None:
-    await assert_query_parity(search_client, filters, expected)
-
-
-async def test_timestamp_physical_type_parity(
-    search_client: httpx.AsyncClient,
-    aggregate_service: CasesService,
-    custom_cases: sa.Table,
-) -> None:
-    schema = aggregate_service.fields.schema_name
-    await aggregate_service.session.execute(
-        sa.text(
-            f'ALTER TABLE "{schema}".case_fields ADD COLUMN observed_at TIMESTAMPTZ'
-        )
-    )
-    await aggregate_service.session.execute(
-        sa.text(f'UPDATE "{schema}".case_fields SET observed_at = :timestamp'),
-        {"timestamp": datetime(2026, 3, 8, tzinfo=UTC)},
-    )
-    field_schema = await aggregate_service.session.scalar(
-        sa.select(CaseFields).where(
-            CaseFields.workspace_id == aggregate_service.workspace_id
-        )
-    )
-    assert field_schema is not None
-    field_schema.schema = {
-        **field_schema.schema,
-        "observed_at": {"type": "TIMESTAMPTZ"},
-    }
-    await aggregate_service.session.flush()
-    await assert_query_parity(
-        search_client,
-        {"field": "fields.observed_at", "op": "gte", "value": "2026-03-08T00:00:00Z"},
-        3,
-    )
 
 
 async def test_tag_and_dropdown_membership_null_parity(

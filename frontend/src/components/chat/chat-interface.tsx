@@ -28,6 +28,7 @@ import {
 } from "@/components/chat/chat-session-pane"
 import { NoMessages } from "@/components/chat/messages"
 import { CenteredSpinner } from "@/components/loading/spinner"
+import { StartedByTrigger } from "@/components/triggers/trigger-runs"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -488,9 +489,9 @@ export function ChatInterface({
     <div className="flex h-full min-h-0 flex-col">
       {/* Chat Header */}
       <div className="px-4 py-2">
-        <div className="flex w-full items-center justify-between">
+        <div className="flex w-full items-center justify-between gap-2">
           {/* Unified New-chat / History dropdown */}
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             {title ? (
               <h1 className="min-w-0 truncate text-sm font-medium">{title}</h1>
             ) : null}
@@ -507,15 +508,27 @@ export function ChatInterface({
             {chat?.is_readonly ? (
               <Badge
                 variant="outline"
-                className="px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
+                className="shrink-0 px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
               >
                 Read only
               </Badge>
             ) : null}
+            {/* Only a session no person created can be a trigger's. */}
+            {selectedChatId &&
+            chat &&
+            chat.id === selectedChatId &&
+            "created_by" in chat &&
+            chat.created_by === null ? (
+              <StartedByTrigger
+                workspaceId={workspaceId}
+                target={{ sessionId: chat.id }}
+                className="max-w-full"
+              />
+            ) : null}
           </div>
 
           {/* Right-side actions */}
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {headerActions}
             {backendSelectionEnabled && selectedChatId && chat ? (
               <Badge variant="outline">{currentBackendName}</Badge>

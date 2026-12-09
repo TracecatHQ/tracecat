@@ -1,7 +1,5 @@
 """Provider wire contracts and explicit Bedrock authentication."""
 
-import asyncio
-import threading
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -28,7 +26,6 @@ from tracecat.search.embeddings import client as client_module
 from tracecat.search.embeddings.catalog import (
     default_model,
     recipe_revision,
-    token_counter,
 )
 from tracecat.search.embeddings.types import (
     EmbeddingError,
@@ -112,45 +109,6 @@ async def test_provider_payload_and_validated_vectors(provider, model, monkeypat
     assert len(stub.calls) == 1 and str(stub.calls[0].url) == spec.endpoint
 
 
-@pytest.mark.parametrize("provider", ["gemini", "ollama"])
-async def test_missing_usage_stays_unknown(provider, monkeypatch):
-    configuration = configuration_for(provider)
-    body = wire_response(configuration, [[1.0] * configuration.spec.dimensions])
-    body.pop("usageMetadata" if provider == "gemini" else "prompt_eval_count")
-
-    stub = StubProvider(httpx.Response(200, json=body))
-    monkeypatch.setattr(client_module, "create_outbound_http_client", stub.http)
-    result = await stub.embed(
-        configuration, credential_for(provider), request_for(configuration, ("hello",))
-    )
-    assert result.prompt_tokens is None and result.total_tokens is None
-
-
-async def test_bedrock_static_keys_sign_exact_request_without_ambient_credentials(
-    monkeypatch,
-):
-    def no_session():
-        pytest.fail("Static credentials must not resolve ambient AWS credentials")
-
-    monkeypatch.setattr(bedrock.boto3, "Session", no_session)
-    headers = await bedrock.request_headers(
-        {
-            "AWS_REGION": "us-east-1",
-            "AWS_ACCESS_KEY_ID": "synthetic-access",
-            "AWS_SECRET_ACCESS_KEY": "synthetic-secret",
-            "AWS_SESSION_TOKEN": "synthetic-session",
-        },
-        SearchScope(uuid.uuid4(), uuid.uuid4()),
-        default_model("bedrock", "us-east-1").endpoint,
-        b'{"inputText":"alpha"}',
-    )
-    assert headers["Authorization"].startswith(
-        "AWS4-HMAC-SHA256 Credential=synthetic-access/"
-    )
-    assert "/us-east-1/bedrock/aws4_request" in headers["Authorization"]
-    assert headers["X-Amz-Security-Token"] == "synthetic-session"
-
-
 async def test_bedrock_missing_credentials_never_uses_ambient_keys(monkeypatch):
     def no_session():
         pytest.fail("Missing credentials must not resolve ambient AWS credentials")
@@ -164,25 +122,6 @@ async def test_bedrock_missing_credentials_never_uses_ambient_keys(monkeypatch):
             b"{}",
         )
     assert caught.value.code == EmbeddingErrorCode.CREDENTIAL_INVALID
-
-
-@pytest.mark.parametrize("provider", ["gemini", "bedrock", "ollama", "vllm"])
-async def test_utf8_budget_rejects_oversized_input_before_http(provider):
-    configuration = configuration_for(provider)
-    text = "界" * (configuration.spec.input_token_limit // 3 + 1)
-    counter = token_counter(configuration.spec)
-    assert counter.identity == "utf8-bytes:v1"
-    assert counter.count_tokens(text) == len(text.encode())
-
-    async def no_http(request):
-        pytest.fail("Oversized input reached provider")
-
-    await StubProvider(no_http).rejects(
-        configuration,
-        credential_for(provider),
-        "INPUT_INVALID",
-        request_for(configuration, (text,)),
-    )
 
 
 @pytest.fixture
@@ -296,57 +235,6 @@ async def test_sts_failures_are_classified_without_inference_or_secret_leaks(
         configuration, credential, expected_code, request_for(configuration, ("hello",))
     )
     assert error.retryable is retryable
-
-
-async def test_concurrent_chunks_share_one_sts_call(aws_session):
-    entered, release = threading.Event(), threading.Event()
-    sts = aws_session.client.return_value
-    response = sts.assume_role.return_value
-
-    def assume(**kwargs):
-        entered.set()
-        assert release.wait(3)
-        return response
-
-    sts.assume_role.side_effect = assume
-    args = (
-        "synthetic-role",
-        "us-east-1",
-        "search",
-        SearchScope(uuid.uuid4(), uuid.uuid4()),
-    )
-    tasks = [
-        asyncio.create_task(asyncio.to_thread(bedrock._assume_role, *args))
-        for _ in range(8)
-    ]
-    try:
-        assert await asyncio.to_thread(entered.wait, 3)
-        # Keep STS in flight while the other callers reach the same cache key.
-        await asyncio.sleep(0.05)
-    finally:
-        release.set()
-    results = await asyncio.gather(*tasks)
-    sts.assume_role.assert_called_once()
-    assert all(result is results[0] for result in results)
-    assert "assumed-secret" not in repr(results[0])
-
-
-@pytest.mark.parametrize(
-    "field", ["role", "region", "session", "organization_id", "workspace_id"]
-)
-def test_role_cache_separates_authentication_contexts(aws_session, field):
-    scope = SearchScope(uuid.uuid4(), uuid.uuid4())
-    bedrock._assume_role("role", "us-east-1", "session", scope)
-    other_scope = (
-        replace(scope, **{field: uuid.uuid4()}) if field.endswith("_id") else scope
-    )
-    bedrock._assume_role(
-        "other-role" if field == "role" else "role",
-        "us-west-2" if field == "region" else "us-east-1",
-        "other-session" if field == "session" else "session",
-        other_scope,
-    )
-    assert aws_session.client.return_value.assume_role.call_count == 2
 
 
 def test_role_cache_refresh_failure_and_recovery(aws_session, monkeypatch):

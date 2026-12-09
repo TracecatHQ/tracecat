@@ -35,6 +35,10 @@ jest.mock("@/client", () => ({
   ),
 }))
 
+jest.mock("@/components/workspace-sync/sync-operation-status", () => ({
+  SyncOperationIndicator: () => null,
+}))
+
 function renderWithClient(ui: ReactElement) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
