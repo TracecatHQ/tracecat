@@ -52,6 +52,8 @@ function invalidatedKeys(spy: jest.SpyInstance): unknown[] {
 
 describe("response action runs refresh the open case", () => {
   afterEach(() => {
+    // Restores spies such as the hidden-tab stub, even after a failed test.
+    jest.restoreAllMocks()
     jest.useRealTimers()
     jest.mocked(workflowExecutionsSearchWorkflowExecutions).mockReset()
   })
@@ -120,9 +122,44 @@ describe("response action runs refresh the open case", () => {
     expect(invalidatedKeys(invalidate)).toContainEqual(["case"])
   })
 
+  it("stops refreshing a minute after the last run ended", async () => {
+    jest.useFakeTimers()
+    const justEnded = new Date(Date.now() - 5_000).toISOString()
+    jest.mocked(workflowExecutionsSearchWorkflowExecutions).mockResolvedValue({
+      items: [run("COMPLETED", justEnded)],
+      has_more: false,
+    } as never)
+    const queryClient = new QueryClient()
+    const invalidate = jest.spyOn(queryClient, "invalidateQueries")
+    const { result } = renderHook(
+      () => useCaseTaskWorkflowRuns({ workspaceId: "ws", taskId: "task" }),
+      { wrapper: wrapper(queryClient) }
+    )
+    await waitFor(() => expect(result.current.runs).toHaveLength(1))
+
+    // The run ended 5 s before the clock started; ticks come every 15 s.
+    await act(async () => {
+      jest.advanceTimersByTime(30_000)
+    })
+    invalidate.mockClear()
+    await act(async () => {
+      jest.advanceTimersByTime(15_000) // 50 s after the run ended
+    })
+    expect(invalidatedKeys(invalidate)).toContainEqual(["case"])
+
+    invalidate.mockClear()
+    await act(async () => {
+      jest.advanceTimersByTime(15_000) // 65 s after the run ended
+    })
+    await act(async () => {
+      jest.advanceTimersByTime(60_000)
+    })
+    expect(invalidatedKeys(invalidate)).not.toContainEqual(["case"])
+  })
+
   it("skips the refresh while the tab is hidden", async () => {
     jest.useFakeTimers()
-    const hidden = jest.spyOn(document, "hidden", "get").mockReturnValue(true)
+    jest.spyOn(document, "hidden", "get").mockReturnValue(true)
     jest
       .mocked(workflowExecutionsSearchWorkflowExecutions)
       .mockResolvedValue({ items: [run("RUNNING")], has_more: false } as never)
@@ -139,7 +176,6 @@ describe("response action runs refresh the open case", () => {
     })
 
     expect(invalidatedKeys(invalidate)).not.toContainEqual(["case"])
-    hidden.mockRestore()
   })
 
   it("refreshes case activity after starting a run", async () => {

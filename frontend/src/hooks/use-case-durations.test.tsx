@@ -1,8 +1,8 @@
 import { renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import type { CaseDurationRead } from "@/client"
+import { useCaseDurations } from "@/hooks/use-case-durations"
 import { listCaseDurations } from "@/lib/case-durations"
-import { useCaseDurations } from "@/lib/hooks"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
 jest.mock("@/lib/case-durations", () => ({
