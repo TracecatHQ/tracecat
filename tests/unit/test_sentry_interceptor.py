@@ -1711,9 +1711,8 @@ async def test_terminal_platform_capture_fires_regardless_of_attempt(
 
     activity_event_count = 1 if attempt == 1 else 0
     assert len(sentry_events) == activity_event_count
-    assert (extract_error_capture(raised.value, classification) is not None) is (
-        attempt == 1
-    )
+    capture = extract_error_capture(raised.value, classification)
+    assert (capture is not None) is (attempt == 1)
 
     attribution = _RuntimeErrorAttributionWorkflowInterceptor(
         _RaisingInbound(raised.value)
@@ -1724,10 +1723,33 @@ async def test_terminal_platform_capture_fires_regardless_of_attempt(
 
     assert len(sentry_events) == activity_event_count + 1
     terminal_event = sentry_events[-1]
+    assert terminal_event.get("fingerprint") == [
+        "tracecat-runtime-v1",
+        classification.kind.value,
+        "{{ default }}",
+    ]
     assert "tags" in terminal_event
-    assert SentryTag.CAPTURE_BOUNDARY.value not in terminal_event["tags"]
-    assert SentryTag.RETRY_SUSTAINED.value not in terminal_event["tags"]
-    assert terminal_event["tags"][SentryTag.ERROR_OWNER.value] == "platform"
+    assert terminal_event["tags"] == {
+        SentryTag.ALERT_PRIORITY.value: "urgent",
+        SentryTag.SERVICE_NAME.value: "worker",
+        SentryTag.WORKFLOW_ATTEMPT.value: "1",
+        SentryTag.WORKFLOW_TYPE.value: "DSLWorkflow",
+        SentryTag.ERROR_CAUSE_TYPE.value: "RuntimeError",
+        SentryTag.ERROR_KIND.value: classification.kind.value,
+        SentryTag.ERROR_OWNER.value: "platform",
+        SentryTag.ERROR_RETRY_DISPOSITION.value: classification.retry_disposition.value,
+        SentryTag.TRIGGER_TYPE.value: "manual",
+    }
+    assert "contexts" in terminal_event
+    expected_workflow_context: dict[str, object] = {
+        "attempt": 1,
+        "run_id": "00000000-0000-4000-8000-000000000001",
+        "trigger_type": "manual",
+        "type": "DSLWorkflow",
+    }
+    if capture is not None:
+        expected_workflow_context["source_event_id"] = capture.event_id
+    assert terminal_event["contexts"]["tracecat_workflow"] == expected_workflow_context
     assert _SENSITIVE_VALUE not in json.dumps(terminal_event)
 
     capture_platform_failure(
