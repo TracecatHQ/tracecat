@@ -51,6 +51,7 @@ from tracecat.agent.sandbox.llm_proxy import (
     create_disabled_cookie_jar,
     create_managed_llm_http_client,
 )
+from tracecat.agent.sandbox.llm_routing import materialize_routing_plan
 from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
 from tracecat.observability.otel import (
     get_platform_tracing,
@@ -3203,7 +3204,7 @@ async def test_routing_plan_derives_diagnostics_from_root_and_subagent_providers
     plan = build_llm_routing_plan(config, subagents)
     headers = {"authorization": f"Bearer {token}"}
     # Materialization preserves transport selection.
-    plan = await plan.materialize(None)
+    plan = await materialize_routing_plan(plan, None)
     assert plan.error_diagnostics(
         get_litellm_route_model(
             model_provider=root_provider, model_name="synthetic-root"
@@ -3472,7 +3473,8 @@ def test_importing_llm_proxy_does_not_load_agent_service() -> None:
             "-c",
             (
                 "import sys, tracecat.agent.sandbox.llm_proxy; "
-                "assert 'tracecat.agent.service' not in sys.modules"
+                "assert 'tracecat.agent.service' not in sys.modules; "
+                "assert 'tracecat.agent.sandbox.llm_routing' not in sys.modules"
             ),
         ],
         capture_output=True,
