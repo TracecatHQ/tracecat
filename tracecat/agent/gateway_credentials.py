@@ -3,11 +3,6 @@
 Decouples ``tracecat.agent.gateway`` from ``AgentManagementService`` so each
 LiteLLM worker loads only SQLAlchemy models, encryption helpers, and effective
 access queries instead of the full agent/preset/executor service graph.
-
-Provider-specific token helpers (``azure.identity.aio``, ``google.oauth2``,
-``tracecat_ee.secrets.resolver``) are imported lazily on first use (an
-intentional exception to the backend import rule) so gateway workers that do
-not serve those backends never load their SDKs.
 """
 
 from __future__ import annotations
@@ -177,6 +172,7 @@ def _decrypt_custom_provider_config(
 
 def _refresh_vertex_token(credentials_blob: str) -> str:
     """Synchronously refresh a Vertex AI service-account bearer token."""
+    # Lazy: keeps google-auth (~36 MiB) out of gateway workers that never use Vertex AI.
     from google.auth.transport.requests import Request as GoogleAuthRequest
     from google.oauth2 import service_account
 
@@ -222,6 +218,7 @@ async def _resolve_azure_ad_token(
     assert client_id is not None
     assert client_secret is not None
 
+    # Lazy: keeps azure.identity.aio (~59 MiB) out of gateway workers that never use Azure Entra.
     from azure.identity.aio import ClientSecretCredential
 
     credential = ClientSecretCredential(
@@ -521,6 +518,7 @@ async def get_workspace_runtime_provider_credentials(
         reference = _build_external_secret_reference(secret)
         # Release the DB connection before the remote call.
         await session.commit()
+        # Lazy: keeps external secret-store backends (+13.8 MiB, aioboto3/temporalio) out of workers without external secrets.
         from tracecat_ee.secrets.resolver import resolve_external_references
 
         values = await resolve_external_references([reference])

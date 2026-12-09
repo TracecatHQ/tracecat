@@ -41,17 +41,13 @@ _magic_matcher_lock = threading.Lock()
 
 
 def _get_magic_matcher() -> MagicMatcher:
-    """Lazily import and cache polyfile's default ``MagicMatcher`` instance.
-
-    Deferred from module scope (an intentional exception to the backend
-    import rule) so importing ``tracecat.storage.validation`` does not pull
-    ``polyfile`` and ``fickling`` into processes that never validate uploads.
-    """
+    """Return the cached polyfile default ``MagicMatcher`` instance."""
     global _magic_matcher
     if _magic_matcher is not None:
         return _magic_matcher
     with _magic_matcher_lock:
         if _magic_matcher is None:
+            # Lazy: keeps polyfile and fickling (~63 MiB) out of processes that never validate uploads.
             from polyfile.magic import MagicMatcher
 
             _magic_matcher = MagicMatcher.DEFAULT_INSTANCE

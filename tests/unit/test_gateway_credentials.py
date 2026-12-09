@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import uuid
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import orjson
@@ -14,10 +15,11 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config as tracecat_config
-from tracecat.agent import gateway_credentials
+from tracecat.agent import gateway, gateway_credentials
 from tracecat.agent.service import AgentManagementService
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
+from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     AgentCatalog,
     AgentCustomProvider,
@@ -600,11 +602,6 @@ async def test_gateway_get_provider_credentials_dispatches_legacy_workspace_path
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """When catalog_id is None, gateway.get_provider_credentials binds ctx_role and uses workspace helper."""
-    from contextlib import asynccontextmanager
-
-    from tracecat.agent import gateway
-    from tracecat.contexts import ctx_role
-
     captured: dict[str, object] = {}
 
     @asynccontextmanager
