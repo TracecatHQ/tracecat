@@ -229,9 +229,10 @@ class SyncNames:
     source_ids: dict[uuid.UUID, str]
     """Each row's source id by row id, in :func:`ref_order`, for export."""
     local_ids: dict[str, uuid.UUID]
-    """Each row's id by the source id its file has (mapped or minted), else by
-    ref, for import. A mapping names its row even after a rename, so it wins
-    over a ref."""
+    """Each row's id by Git name, for import: by mapped source id, else by
+    ref, else by the id minted for it. A mapping names its row even after a
+    rename, so it wins over a ref; a minted id can equal another row's ref,
+    so a ref wins over it."""
 
 
 _TEMP_NAME_PREFIX = "__tracecat_sync_tmp_"
@@ -852,12 +853,19 @@ class ResourceAdapter(ABC):
         )
         assigner = await self.source_id_assigner(workspace_service)
         source_ids = assigner.assign_all(rows)
-        # Every name a Git file can give a row (its mapped source id, else the
-        # one minted for it, such as ``foo-2``) wins over a ref.
-        local_ids = {ref: row_id for row_id, ref in rows} | {
-            source_id: row_id for row_id, source_id in source_ids.items()
+        refs = {ref: row_id for row_id, ref in rows}
+        existing_ids = set(refs.values())
+        mapped = {
+            source_id: row_id
+            for row_id, source_id in assigner.mapped.items()
+            if row_id in existing_ids
         }
-        return SyncNames(source_ids=source_ids, local_ids=local_ids)
+        # As the import resolves a name: its mapping, else a row with that
+        # ref. A name minted for an unmapped row (such as ``foo-2``) fills in
+        # only where no row holds it as a ref or a mapping, since a minted name
+        # can equal another row's ref.
+        minted = {source_id: row_id for row_id, source_id in source_ids.items()}
+        return SyncNames(source_ids=source_ids, local_ids=minted | refs | mapped)
 
     async def plan_name_swap[ModelT: _WorkspaceRow](
         self,

@@ -95,8 +95,8 @@ class CaseDropdownAdapter(FlatManifestAdapter):
 
         ``source_ids`` is what ``project`` names each dropdown's spec, so
         other adapters use it to name dropdowns in their own files.
-        ``local_ids`` resolves a dropdown's Git name, its mapped source ID
-        else its ref, back to the dropdown.
+        ``local_ids`` resolves a dropdown's Git name back to the dropdown
+        (see ``SyncNames``).
 
         Args:
             workspace_service: Workspace-scoped sync service.

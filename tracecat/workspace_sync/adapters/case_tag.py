@@ -77,8 +77,7 @@ class CaseTagAdapter(BundledManifestAdapter):
 
         ``source_ids`` is what ``project`` names each tag's spec, so other
         adapters use it to name tags in their own files. ``local_ids``
-        resolves a tag's Git name, its mapped source ID else its ref, back
-        to the tag.
+        resolves a tag's Git name back to the tag (see ``SyncNames``).
 
         Args:
             workspace_service: Workspace-scoped sync service.

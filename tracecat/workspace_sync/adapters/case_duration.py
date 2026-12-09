@@ -157,8 +157,8 @@ def _local_change_anchor(
     spec: CaseDurationChangeAnchorSpec, names: _WorkspaceNames, *, duration_name: str
 ) -> CaseDurationChangeAnchor:
     """A spec's change anchor with this workspace's tag, dropdown and option
-    IDs. A tag or dropdown is resolved as its own import resolves it: by
-    sync mapping, else by ref.
+    IDs. A tag or dropdown is resolved by sync mapping, else by ref, as its
+    own import resolves it, else by the ID minted for it (``SyncNames``).
 
     Raises:
         TracecatValidationError: If the tag, dropdown or an option it names

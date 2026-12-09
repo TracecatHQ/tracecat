@@ -8405,6 +8405,40 @@ async def test_duration_names_resolve_a_minted_tag_id(
 
 
 @pytest.mark.anyio
+async def test_duration_names_prefer_a_ref_over_a_minted_tag_id(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A name minted for one unmapped tag can equal another tag's ref; the
+    tag import resolves that name by ref, so duration imports must too."""
+    assert svc_role.workspace_id is not None
+    mapped = CaseTag(
+        workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing"
+    )
+    session.add(mapped)
+    await session.flush()
+    await WorkspaceSyncService(session=session, role=svc_role).project_workspace()
+    mapped.name = "Phishing email"
+    mapped.ref = "phishing-email"
+    unmapped = CaseTag(
+        workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing"
+    )
+    second = CaseTag(
+        workspace_id=svc_role.workspace_id, name="Phishing 2", ref="phishing-2"
+    )
+    session.add_all([unmapped, second])
+    await session.flush()
+
+    names = await _load_names(WorkspaceSyncService(session=session, role=svc_role))
+
+    # "phishing" is mapped, so the unmapped tag is minted "phishing-2", which
+    # is also the second tag's ref: the ref wins, as in the tag import.
+    assert names.tags.source_ids[unmapped.id] == "phishing-2"
+    assert names.tags.local_ids["phishing-2"] == second.id
+    assert names.tags.local_ids["phishing"] == mapped.id
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("case_duration_move_done")
 async def test_change_anchor_on_a_locally_renamed_tag_names_its_synced_id(
     session: AsyncSession,
