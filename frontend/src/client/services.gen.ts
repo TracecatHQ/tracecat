@@ -8608,6 +8608,9 @@ export const caseDurationsUpdateCaseDuration = (
  * Delete Case Duration
  * Deprecated, with no replacement: delete a stored case duration record.
  *
+ * ``duration_id`` is the record's ID, or the definition's ID as reads list
+ * a duration with no record of its own.
+ *
  * Durations are computed from case events when read. After a delete here,
  * reads leave that duration out until a later event of a type its
  * definition's anchors use; after that, reads show the computed value under
