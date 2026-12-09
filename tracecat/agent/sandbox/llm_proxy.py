@@ -1386,6 +1386,10 @@ def create_direct_llm_http_client(
     routes carry credentials per request and use no per-route proxy or TLS
     overrides, so one pool can safely be shared across tenants in a pod.
 
+    When ``TRACECAT__TUNNEL_PROXY_URL`` is configured, injecting callers must
+    fall back to per-proxy owned clients (omit ``direct_client``) rather than
+    sharing one direct client across tenants.
+
     Raises:
         RuntimeError: If ``TRACECAT__TUNNEL_PROXY_URL`` is set in the process
             environment, since a workspace tunnel proxy must never be shared
@@ -1445,25 +1449,10 @@ def _validate_shared_client(client: httpx.AsyncClient, *, is_direct: bool) -> No
             "(use create_managed_llm_http_client, create_direct_llm_http_client, "
             "or create_disabled_cookie_jar)"
         )
+    if client._mounts:
+        raise ValueError("Shared LLM HTTP client must not configure transport mounts")
     transport = client._transport
-    if isinstance(transport, httpx.AsyncHTTPTransport):
-        pool = transport._pool
-        if isinstance(pool, httpcore.AsyncConnectionPool):
-            ssl_context = pool._ssl_context
-            if (
-                not isinstance(ssl_context, ssl.SSLContext)
-                or ssl_context.verify_mode != ssl.CERT_REQUIRED
-                or not ssl_context.check_hostname
-            ):
-                raise ValueError(
-                    "Shared LLM HTTP client must enforce TLS certificate and "
-                    "hostname verification"
-                )
     if is_direct:
-        if client._mounts:
-            raise ValueError(
-                "Shared direct LLM HTTP client must not configure transport mounts"
-            )
         if not isinstance(transport, OutboundHTTPTransport):
             raise ValueError(
                 "Shared direct LLM HTTP client must use OutboundHTTPTransport "
@@ -1471,16 +1460,34 @@ def _validate_shared_client(client: httpx.AsyncClient, *, is_direct: bool) -> No
             )
         if transport._origin is not None:
             raise ValueError("Shared direct LLM HTTP client must not bind origin_url")
-        pool = transport._pool
-        if (
-            isinstance(pool, httpcore.AsyncHTTPProxy)
-            or not isinstance(pool, httpcore.AsyncConnectionPool)
-            or not isinstance(pool._network_backend, OutboundNetworkBackend)
-        ):
-            raise ValueError(
-                "Shared direct LLM HTTP client must use OutboundNetworkBackend "
-                "(tunnel-proxied transports cannot be shared across tenants)"
-            )
+    elif not isinstance(transport, httpx.AsyncHTTPTransport):
+        raise ValueError(
+            "Shared managed LLM HTTP client must use httpx.AsyncHTTPTransport "
+            "(use create_managed_llm_http_client)"
+        )
+    pool = transport._pool
+    if not isinstance(pool, httpcore.AsyncConnectionPool):
+        raise ValueError(
+            "Shared LLM HTTP client must use a verified AsyncConnectionPool"
+        )
+    ssl_context = pool._ssl_context
+    if (
+        not isinstance(ssl_context, ssl.SSLContext)
+        or ssl_context.verify_mode != ssl.CERT_REQUIRED
+        or not ssl_context.check_hostname
+    ):
+        raise ValueError(
+            "Shared LLM HTTP client must enforce TLS certificate and "
+            "hostname verification"
+        )
+    if is_direct and (
+        isinstance(pool, httpcore.AsyncHTTPProxy)
+        or not isinstance(pool._network_backend, OutboundNetworkBackend)
+    ):
+        raise ValueError(
+            "Shared direct LLM HTTP client must use OutboundNetworkBackend "
+            "(tunnel-proxied transports cannot be shared across tenants)"
+        )
 
 
 class LLMSocketProxy:
@@ -1666,12 +1673,16 @@ class LLMSocketProxy:
         """Return the direct-route client, creating it on first use.
 
         Most runs only use the managed route, so they never build this client.
+        Proxy-owned direct clients honor ``TRACECAT__TUNNEL_PROXY_URL`` when set.
         """
         if self._client is None:
             raise RuntimeError("LLM proxy client is not initialized")
         if self._direct_client is None:
-            self._direct_client = create_direct_llm_http_client(
+            self._direct_client = create_outbound_http_client(
                 timeout=self._client.timeout,
+                verify=_upstream_ssl_context(),
+                cookies=create_disabled_cookie_jar(),
+                follow_redirects=False,
             )
             self._owns_direct_client = True
         return self._direct_client

@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from typing import Any, Literal, cast
 from unittest.mock import Mock
 
+import httpcore
 import httpx
 import orjson
 import pytest
@@ -3508,6 +3509,17 @@ async def _send_unix_post(
         await writer.wait_closed()
 
 
+class _MockHTTPTransport(httpx.AsyncHTTPTransport):
+    """In-memory AsyncHTTPTransport test double with verified TLS context."""
+
+    def __init__(self, handler: Callable[[httpx.Request], httpx.Response]) -> None:
+        super().__init__(verify=llm_proxy._upstream_ssl_context())
+        self._handler = handler
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return self._handler(request)
+
+
 class _MockOutboundTransport(OutboundHTTPTransport):
     """In-memory OutboundHTTPTransport test double for direct-route unit tests."""
 
@@ -3642,7 +3654,7 @@ async def test_two_proxies_share_one_pool_without_cross_tenant_leak() -> None:
         seen_direct.append((str(request.url), request.headers.get("authorization")))
         return httpx.Response(200, json={"route": "direct"})
 
-    managed_transport = httpx.MockTransport(managed_handler)
+    managed_transport = _MockHTTPTransport(managed_handler)
     direct_transport = _MockOutboundTransport(direct_handler)
     shared_managed = httpx.AsyncClient(
         transport=managed_transport,
@@ -3817,7 +3829,7 @@ async def test_shared_client_does_not_persist_set_cookie_between_requests(
         )
 
     transport: httpx.AsyncBaseTransport = (
-        httpx.MockTransport(handler)
+        _MockHTTPTransport(handler)
         if route_kind == "managed"
         else _MockOutboundTransport(handler)
     )
@@ -3987,6 +3999,31 @@ async def test_injected_client_validation_rejects_stateful_or_unguarded_clients(
         with pytest.raises(ValueError, match="OutboundHTTPTransport"):
             LLMSocketProxy(sock, plan, direct_client=mock_direct_client)
 
+    # Managed clients also reject custom transports and mounts (no fail-open TLS bypass).
+    async with httpx.AsyncClient(
+        transport=_CustomTransport(),
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    ) as custom_managed_client:
+        with pytest.raises(ValueError, match="AsyncHTTPTransport"):
+            LLMSocketProxy(sock, plan, managed_client=custom_managed_client)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_ok),
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    ) as mock_managed_client:
+        with pytest.raises(ValueError, match="AsyncHTTPTransport"):
+            LLMSocketProxy(sock, plan, managed_client=mock_managed_client)
+
+    async with httpx.AsyncClient(
+        mounts={"https://": httpx.AsyncHTTPTransport(verify=False)},
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    ) as mounted_managed_client:
+        with pytest.raises(ValueError, match="transport mounts"):
+            LLMSocketProxy(sock, plan, managed_client=mounted_managed_client)
+
     # An origin-bound outbound client cannot be shared across routes.
     async with create_outbound_http_client(
         origin_url="https://tenant-a.example.com",
@@ -4081,12 +4118,26 @@ async def test_start_failure_closes_owned_client_but_preserves_injected_client(
 
 @pytest.mark.anyio
 async def test_create_direct_llm_http_client_refuses_tunnel_proxy_env(
+    short_socket_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Shared direct client factory must not silently inherit TRACECAT__TUNNEL_PROXY_URL."""
+    """Shared direct factory refuses TRACECAT__TUNNEL_PROXY_URL while proxy-owned
+    direct clients continue to honor the tunnel."""
     monkeypatch.setenv("TRACECAT__TUNNEL_PROXY_URL", "http://127.0.0.1:8888")
     with pytest.raises(RuntimeError, match="TRACECAT__TUNNEL_PROXY_URL"):
         create_direct_llm_http_client()
+
+    proxy = LLMSocketProxy(short_socket_path, _direct_plan())
+    await proxy.start()
+    try:
+        owned_direct = proxy._direct_client_for_request()
+        assert isinstance(owned_direct._transport, OutboundHTTPTransport)
+        assert isinstance(owned_direct._transport._pool, httpcore.AsyncHTTPProxy)
+        assert len(owned_direct.cookies) == 0
+        assert owned_direct.follow_redirects is False
+    finally:
+        await proxy.stop()
+    assert owned_direct.is_closed
 
 
 @pytest.mark.anyio
@@ -4111,7 +4162,10 @@ async def test_stopping_one_shared_proxy_does_not_interrupt_sibling_active_strea
                 await allow_b_finish.wait()
             yield b"event: message_stop\ndata: {}\n\n"
 
-    class _OverlapTransport(httpx.AsyncBaseTransport):
+    class _OverlapTransport(httpx.AsyncHTTPTransport):
+        def __init__(self) -> None:
+            super().__init__(verify=llm_proxy._upstream_ssl_context())
+
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
             hold = request.headers.get("authorization") == "Bearer token-b"
             return httpx.Response(
@@ -4183,7 +4237,10 @@ async def test_shared_proxy_enforces_per_proxy_concurrency_cap() -> None:
     release_a = asyncio.Event()
     errors_a: list[LLMProxyError] = []
 
-    class _BlockingTransport(httpx.AsyncBaseTransport):
+    class _BlockingTransport(httpx.AsyncHTTPTransport):
+        def __init__(self) -> None:
+            super().__init__(verify=llm_proxy._upstream_ssl_context())
+
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
             nonlocal in_flight_a
             if request.headers.get("authorization") == "Bearer token-a":
