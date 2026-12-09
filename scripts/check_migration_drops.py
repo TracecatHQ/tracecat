@@ -22,13 +22,13 @@ from typing import Any
 
 DOCS = 'alembic/AGENTS.md, section "Dropping tables and columns"'
 _ID_RAW = r'(?:"((?:[^"\x00]|"")+)"|(?<!\x00)([a-z_][a-z0-9_$]*))'
-_ID = rf'{_ID_RAW}(?![.\w%$"\x00])'
+_ID = r'(?:"((?:[^"\x00]|"")+)"(?![.%\x00"])|(?<!\x00)([a-z_][a-z0-9_$]*)(?![.\w%$"\x00]))'
 _TBL = rf"(?:{_ID_RAW}\s*\.\s*)?{_ID}"
 _DOLLAR_TAG_RE = re.compile(r"\$(?:[a-z_][a-z0-9_]*)?\$", re.I)
 _EXEC_BODY_RE = re.compile(
-    r"(?:(?:\bDO(?:\s+LANGUAGE\s+\S+)?|\bAS)"
-    r"|(?:^\s*|\b(?:BEGIN|THEN|ELSE|LOOP)\b\s*)EXECUTE(?:\s+FORMAT)?)"
-    r"(?:\s|\()*$",
+    rf"(?:(?:\bDO(?:\s+LANGUAGE\s+\S+)?|\bAS)(?>(?:\s|\()*)"
+    rf"|(?:^\s*|\b(?:BEGIN|THEN|ELSE|LOOP|IN|QUERY|FOR)\b\s*|>>\s*)"
+    rf"EXECUTE(?>(?:\s|\()*)(?:(?:{_ID_RAW}\s*\.\s*)?FORMAT(?>(?:\s|\()*))?)$",
     re.I,
 )
 _NON_TABLE_ALTER_RE = re.compile(
@@ -44,11 +44,13 @@ _SQL_RE = re.compile(
     re.I,
 )
 _ALTER_HDR_RE = re.compile(
-    r"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY(?:\s+|(?=\()))?)", re.I
+    r'\bALTER\s+TABLE(?>(?:\s+|(?=["(])))(?>(?:IF\s+EXISTS(?:\s+|(?=["(])))?)'
+    r'(?>(?:ONLY(?:\s+|(?=["(])))?)',
+    re.I,
 )
 _ALTER_RE = re.compile(
-    rf"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY(?:\s+|(?=\()))?)"
-    rf"(?>\(\s*)?{_TBL}(?:\s*\))?",
+    rf'\bALTER\s+TABLE(?>(?:\s+|(?=["(])))(?>(?:IF\s+EXISTS(?:\s+|(?=["(])))?)'
+    rf'(?>(?:ONLY(?:\s+|(?=["(])))?)(?>\(\s*)?{_TBL}(?:\s*\))?',
     re.I,
 )
 _ALT_DROP_COL_RE = re.compile(
@@ -56,11 +58,13 @@ _ALT_DROP_COL_RE = re.compile(
     r'(?>(?:IF\s+EXISTS(?:\s+|(?=")))?)',
     re.I,
 )
-_ALTER_COL_PREFIX = re.compile(rf"\bALTER\s+(?:COLUMN\s+)?(?:{_ID}|[^\s,;]+)\s*$", re.I)
+_ALTER_COL_PREFIX = re.compile(
+    rf'\bALTER(?:\s+|(?="))(?:COLUMN(?:\s+|(?=")))?(?:{_ID}|[^\s,;]+)\s*$', re.I
+)
 _COL_DROP_ATTR = re.compile(r"^(?:DEFAULT|NOT\s+NULL|EXPRESSION|IDENTITY)\b", re.I)
 _ALT_REN_COL_RE = re.compile(
     rf'\bRENAME(?>(?:\s+|(?=")))(?!(?:COLUMN|TO|CONSTRAINT)\b)'
-    rf"(?=(?:{_ID}|[^\s;]+)\s+TO\b)",
+    rf'(?=(?:{_ID}(?:\s+|(?<="))|[^\s;]+\s+)TO\b)',
     re.I,
 )
 _IF_EXISTS_RE = re.compile(r'^\s*IF\s+EXISTS(?:\s+|(?="))', re.I)
@@ -474,7 +478,10 @@ def _lex_sql(
             uesc, j, unls = _read_uescape(text, j)
             decoded_id = _decode_pg_unicode("".join(raw_parts), uesc)
             buf.append(
-                '"' + decoded_id.replace('"', '""') + '"' + "\n" * (nl_count + unls)
+                '"'
+                + decoded_id.replace('"', '""').replace("\n", " ")
+                + '"'
+                + "\n" * (nl_count + unls)
             )
             cur_line += nl_count + unls
             i = j
@@ -568,6 +575,27 @@ def _lex_sql(
     return chunks + extra
 
 
+def _split_sql_commas(text: str) -> list[str]:
+    """Split a SQL list on commas outside double-quoted identifiers."""
+    parts: list[str] = []
+    start = 0
+    in_quote = False
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] == '"':
+            if in_quote and i + 1 < n and text[i + 1] == '"':
+                i += 2
+                continue
+            in_quote = not in_quote
+        elif text[i] == "," and not in_quote:
+            parts.append(text[start:i])
+            start = i + 1
+        i += 1
+    parts.append(text[start:])
+    return parts
+
+
 def _scan_sql(
     text: str,
     lineno: int,
@@ -596,7 +624,7 @@ def _scan_sql(
             if kw == "DROP TABLE":
                 after = _IF_EXISTS_RE.sub("", tail, count=1)
                 tbls: list[str | None] = []
-                for part in after.split(","):
+                for part in _split_sql_commas(after):
                     p = part.strip()
                     if not p:
                         continue
@@ -665,9 +693,13 @@ def _iter_module_stmts(stmts: Sequence[ast.stmt]) -> Iterator[ast.stmt]:
             sub = getattr(s, attr, None)
             if isinstance(sub, list):
                 yield from _iter_module_stmts(sub)
-        if isinstance(s, ast.Try):
-            for handler in s.handlers:
-                yield from _iter_module_stmts(handler.body)
+        for attr in ("handlers", "cases"):
+            sub = getattr(s, attr, None)
+            if isinstance(sub, list):
+                for item in sub:
+                    item_body = getattr(item, "body", None)
+                    if isinstance(item_body, list):
+                        yield from _iter_module_stmts(item_body)
 
 
 def _read_revision(source: str, file: str) -> str:

@@ -327,16 +327,22 @@ class Workflow(Base):
         'op.execute("ALTER TABLE ONLY(workflow) DROP COLUMN title")\n'
         "op.execute('ALTER TABLE workflow DROP\"title\"')\n"
         "op.execute('ALTER TABLE workflow RENAME\"title\" TO heading')\n"
+        "op.execute('ALTER TABLE\"workflow\" DROP title')\n"
+        "op.execute('ALTER TABLE workflow RENAME \"title\"TO heading')\n"
+        'op.execute(\'ALTER TABLE"workflow" DROP COLUMN"title"\')\n'
         "op.execute('ALTER TABLE workflow DROP COLUMN U&\"title\"')\n"
         "op.execute('ALTER TABLE U&\"workflow\" DROP COLUMN title')\n"
+        "op.execute(\"DO $$ BEGIN EXECUTE (format('DROP TABLE workflow')); END $$\")\n"
+        "op.execute(\"DO $$ BEGIN EXECUTE pg_catalog.format('DROP TABLE workflow'); END $$\")\n"
+        "op.execute(\"DO $$ BEGIN FOR r IN EXECUTE 'DROP TABLE workflow' LOOP END LOOP; END $$\")\n"
         'op.execute(f"DROP TABLE {scratch}, workflow")\n'
         'op.alter_column("workflow", "title", **{"new_column_name": "heading"})\n'
         'op.alter_column("workflow", "title", **{**{"new_column_name": "heading"}})',
     )
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
-    assert err.count("base ORM still maps workflow.title") == 14
-    assert err.count("base ORM still maps workflow ") == 12
+    assert err.count("base ORM still maps workflow.title") == 17
+    assert err.count("base ORM still maps workflow ") == 15
 
 
 def test_sql_string_values_and_index_renames_do_not_false_positive(
@@ -368,15 +374,17 @@ class Workflow(Base):
     assert "0 drop(s)" in out
 
     # Duplicate or conditional revision assignments in a new file must fail closed.
-    dup = head / "alembic" / "versions" / "dup_rev.py"
-    dup.write_text(
+    for dup_src in (
         'revision = "r_safe"\nif True:\n    revision = "r_dup"\ndef upgrade() -> None:\n    pass\n',
-        encoding="utf-8",
-    )
-    rc, _, err = _run(base, head, capsys)
-    assert rc == 1
-    assert "exactly one static revision" in err
-    dup.unlink()
+        'revision = "r_safe"\nmatch True:\n    case True:\n        revision = "r_dup"\ndef upgrade() -> None:\n    pass\n',
+        'revision = "r_safe"\ntry:\n    pass\nexcept* Exception:\n    revision = "r_dup"\ndef upgrade() -> None:\n    pass\n',
+    ):
+        dup = head / "alembic" / "versions" / "dup_rev.py"
+        dup.write_text(dup_src, encoding="utf-8")
+        rc, _, err = _run(base, head, capsys)
+        assert rc == 1
+        assert "exactly one static revision" in err
+        dup.unlink()
 
     # ALTER SCHEMA ... RENAME TO moves every table in the schema and must still be flagged.
     _write_rev(head, "r_schema", 'op.execute("ALTER SCHEMA ws RENAME TO ws_v2")')
@@ -685,3 +693,35 @@ def test_parse_entries_rejects_malformed_entries(raw: dict[str, Any]) -> None:
 def test_parse_entries_rejects_unknown_top_level_keys() -> None:
     with pytest.raises(ValueError):
         parse_entries({"drops": []})
+
+
+def test_quoted_comma_table_and_multiline_unicode_ident_line_numbers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base_models = """
+class CommaTable(Base):
+    __tablename__ = "live,archive"
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+class Workflow(Base):
+    __tablename__ = "workflow"
+    id: Mapped[int] = mapped_column(primary_key=True)
+"""
+    base, head, drops = _setup_roots(tmp_path, base_models=base_models)
+    _write_rev(
+        head,
+        "r_comma",
+        "op.execute('DROP TABLE \"live,archive\"')\n"
+        'op.execute(\n    """SELECT U&"a\\nb";\nDROP TABLE workflow"""\n)',
+    )
+    drops.write_text(
+        '[[drop]]\nrevision = "r_comma"\ntable = "scratch"\nreason = "Unrelated."\n',
+        encoding="utf-8",
+    )
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "base ORM still maps live,archive " in err
+    assert "base ORM still maps workflow " in err
+    # Ensure multiline U&"a\nb" does not shift the subsequent DROP TABLE line number.
+    assert ":11 [r_comma] (SQL DROP TABLE): rule 1, base ORM still maps workflow" in err

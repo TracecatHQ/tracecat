@@ -51,13 +51,16 @@ The checker applies two rules to every flagged drop, rename, or partition
 detach:
 
 - **Rule 1 (no override for statically readable targets):** it parses the base
-  branch's ORM model sources (`tracecat/db/models.py` and any other module
-  defining `__tablename__`) with `ast` and fails if the base still maps the
+  branch's `tracecat/` ORM modules that define `__tablename__` (such as
+  `tracecat/db/models.py`) with `ast` and fails if the base still maps the
   dropped or renamed table or column. For `DETACH PARTITION`, Rule 1 checks the
   detached partition name (not the partitioned parent table), so detaching an
   expired partition of a live parent is governed by Rule 2. When a target is
-  statically readable and mapped by the base ORM, no `alembic/drops.toml` entry
-  can override Rule 1; you must split the change across two releases.
+  statically readable and mapped in those base ORM modules, no
+  `alembic/drops.toml` entry can override Rule 1; you must split the change
+  across two releases. Mixins outside those modules (for example third-party
+  `fastapi_users_db_sqlalchemy` base mixins) are not scanned and must be
+  checked by reviewers.
 - **Rule 2:** every other drop, rename, or partition detach needs an entry in
   `alembic/drops.toml` with the revision, the table (or partition), the columns
   (leave them out for a whole table or partition), and a one-line reason. When
