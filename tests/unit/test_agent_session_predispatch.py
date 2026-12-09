@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import contextlib
 import uuid
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -19,7 +18,6 @@ from tracecat.agent.session.service import (
 )
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.skill.builtin import BUILTIN_WORKSPACE_CHAT_SKILLS
-from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import BasicChatRequest, ChatPageContext
 from tracecat.db.models import AgentSession
@@ -219,64 +217,3 @@ async def test_prompt_origin_skips_history_query_on_first_prompt() -> None:
 
     assert origin is None
     resolve.assert_awaited_once_with(session_id, message_id, run_id, row_run_id=None)
-
-
-@pytest.mark.anyio
-async def test_build_agent_config_passes_load_credentials_false() -> None:
-    """_build_agent_config never asks AgentManagementService to fetch/decrypt secrets."""
-    role = _role()
-    agent_session = _session(role, entity_type=AgentSessionEntity.WORKSPACE_CHAT)
-    service = AgentSessionService(AsyncMock(), role)
-    service.mark_workspace_chat_entitled()
-    service._forms_enabled_cache = False
-
-    seen_model_kwargs: list[dict[str, Any]] = []
-
-    @contextlib.asynccontextmanager
-    async def fake_with_model_config(**kwargs: Any):
-        seen_model_kwargs.append(kwargs)
-        yield SimpleNamespace(
-            name="claude-sonnet-4",
-            provider="anthropic",
-            catalog_id=uuid.uuid4(),
-        )
-
-    with patch(
-        "tracecat.agent.session.service.AgentManagementService",
-        return_value=SimpleNamespace(
-            with_model_config=fake_with_model_config,
-            presets=None,
-        ),
-    ):
-        async with service._build_agent_config(agent_session) as cfg:
-            assert isinstance(cfg, AgentConfig)
-            assert cfg.model_name == "claude-sonnet-4"
-
-    assert seen_model_kwargs == [{"load_credentials": False}]
-
-    # Preset branch also passes load_credentials=False.
-    preset_session = _session(role, entity_type=AgentSessionEntity.AGENT_PRESET)
-    preset_session.agent_preset_id = uuid.uuid4()
-    seen_preset_kwargs: list[dict[str, Any]] = []
-
-    @contextlib.asynccontextmanager
-    async def fake_with_preset_config(**kwargs: Any):
-        seen_preset_kwargs.append(kwargs)
-        yield AgentConfig(
-            model_name="claude-sonnet-4",
-            model_provider="anthropic",
-            instructions="hi",
-        )
-
-    with patch(
-        "tracecat.agent.session.service.AgentManagementService",
-        return_value=SimpleNamespace(
-            with_preset_config=fake_with_preset_config,
-            presets=Mock(),
-        ),
-    ):
-        async with service._build_agent_config(preset_session) as cfg:
-            assert cfg.instructions == "hi"
-
-    assert len(seen_preset_kwargs) == 1
-    assert seen_preset_kwargs[0]["load_credentials"] is False

@@ -4221,9 +4221,7 @@ class AgentSessionService(BaseWorkspaceService):
 
         if agent_session.entity_type is None:
             # No entity type - use the org's default model
-            async with agent_svc.with_model_config(
-                load_credentials=False
-            ) as model_config:
+            async with agent_svc.with_model_config() as model_config:
                 yield AgentConfig(
                     instructions="",
                     model_name=model_config.name,
@@ -4241,7 +4239,6 @@ class AgentSessionService(BaseWorkspaceService):
                 async with agent_svc.with_preset_config(
                     preset_id=agent_session.agent_preset_id,
                     preset_version_id=agent_session.agent_preset_version_id,
-                    load_credentials=False,
                 ) as preset_config:
                     combined_instructions = (
                         f"{preset_config.instructions}\n\n{entity_instructions}"
@@ -4252,9 +4249,7 @@ class AgentSessionService(BaseWorkspaceService):
                     yield config
             else:
                 # Case chat without preset uses the org's default model
-                async with agent_svc.with_model_config(
-                    load_credentials=False
-                ) as model_config:
+                async with agent_svc.with_model_config() as model_config:
                     yield AgentConfig(
                         instructions=entity_instructions,
                         model_name=model_config.name,
@@ -4266,7 +4261,6 @@ class AgentSessionService(BaseWorkspaceService):
             async with agent_svc.with_preset_config(
                 preset_id=agent_session.entity_id,
                 preset_version_id=agent_session.agent_preset_version_id,
-                load_credentials=False,
             ) as preset_config:
                 yield preset_config
         elif session_entity is AgentSessionEntity.EXTERNAL_CHANNEL:
@@ -4275,7 +4269,6 @@ class AgentSessionService(BaseWorkspaceService):
             async with agent_svc.with_preset_config(
                 preset_id=preset_id,
                 preset_version_id=agent_session.agent_preset_version_id,
-                load_credentials=False,
             ) as preset_config:
                 yield preset_config
         elif session_entity is AgentSessionEntity.AGENT_PRESET_BUILDER:
@@ -4285,9 +4278,7 @@ class AgentSessionService(BaseWorkspaceService):
             try:
                 # Tools are resolved via MCP path in the durable workflow
                 # (internal tools + bundled registry actions)
-                async with agent_svc.with_model_config(
-                    load_credentials=False
-                ) as model_config:
+                async with agent_svc.with_model_config() as model_config:
                     yield AgentConfig(
                         instructions=instructions,
                         model_name=model_config.name,
@@ -4310,7 +4301,6 @@ class AgentSessionService(BaseWorkspaceService):
                 async with agent_svc.with_preset_config(
                     preset_id=agent_session.agent_preset_id,
                     preset_version_id=agent_session.agent_preset_version_id,
-                    load_credentials=False,
                 ) as preset_config:
                     combined_instructions = (
                         f"{preset_config.instructions}\n\n{entity_instructions}"
@@ -4341,9 +4331,7 @@ class AgentSessionService(BaseWorkspaceService):
                 # Copilot without preset uses org-level credentials (default).
                 # Always-on defaults merge with session extras at runtime, and
                 # any attached MCP integrations resolve into mcp_servers.
-                async with agent_svc.with_model_config(
-                    load_credentials=False
-                ) as model_config:
+                async with agent_svc.with_model_config() as model_config:
                     actions = await self._resolve_workspace_chat_actions(agent_session)
                     mcp_servers = await self._resolve_session_mcp_servers(
                         agent_session, agent_svc
@@ -4379,7 +4367,6 @@ class AgentSessionService(BaseWorkspaceService):
                     async with agent_svc.with_preset_config(
                         preset_id=fork_source.agent_preset_id,
                         preset_version_id=fork_source.agent_preset_version_id,
-                        load_credentials=False,
                     ) as preset_config:
                         combined_instructions = (
                             f"{fork_context}{preset_config.instructions}"
@@ -4396,9 +4383,7 @@ class AgentSessionService(BaseWorkspaceService):
                         )
                 else:
                     # No preset - use org default model with fork context
-                    async with agent_svc.with_model_config(
-                        load_credentials=False
-                    ) as model_config:
+                    async with agent_svc.with_model_config() as model_config:
                         yield AgentConfig(
                             instructions=fork_context.strip(),
                             model_name=model_config.name,
@@ -4411,14 +4396,11 @@ class AgentSessionService(BaseWorkspaceService):
                 async with agent_svc.with_preset_config(
                     preset_id=agent_session.agent_preset_id,
                     preset_version_id=agent_session.agent_preset_version_id,
-                    load_credentials=False,
                 ) as preset_config:
                     yield preset_config
             else:
                 # Workflow without preset uses the org's default model
-                async with agent_svc.with_model_config(
-                    load_credentials=False
-                ) as model_config:
+                async with agent_svc.with_model_config() as model_config:
                     yield AgentConfig(
                         instructions="",
                         model_name=model_config.name,
