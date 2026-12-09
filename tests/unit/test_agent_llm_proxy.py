@@ -3508,6 +3508,17 @@ async def _send_unix_post(
         await writer.wait_closed()
 
 
+class _MockOutboundTransport(OutboundHTTPTransport):
+    """In-memory OutboundHTTPTransport test double for direct-route unit tests."""
+
+    def __init__(self, handler: Callable[[httpx.Request], httpx.Response]) -> None:
+        super().__init__()
+        self._handler = handler
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return self._handler(request)
+
+
 @pytest.mark.anyio
 async def test_shared_client_factories_produce_stateless_clients() -> None:
     """Factory helpers build stateless, cross-tenant-safe managed and direct clients."""
@@ -3632,7 +3643,7 @@ async def test_two_proxies_share_one_pool_without_cross_tenant_leak() -> None:
         return httpx.Response(200, json={"route": "direct"})
 
     managed_transport = httpx.MockTransport(managed_handler)
-    direct_transport = httpx.MockTransport(direct_handler)
+    direct_transport = _MockOutboundTransport(direct_handler)
     shared_managed = httpx.AsyncClient(
         transport=managed_transport,
         cookies=create_disabled_cookie_jar(),
@@ -3805,8 +3816,13 @@ async def test_shared_client_does_not_persist_set_cookie_between_requests(
             json={"ok": True},
         )
 
+    transport: httpx.AsyncBaseTransport = (
+        httpx.MockTransport(handler)
+        if route_kind == "managed"
+        else _MockOutboundTransport(handler)
+    )
     shared_client = httpx.AsyncClient(
-        transport=httpx.MockTransport(handler),
+        transport=transport,
         cookies=create_disabled_cookie_jar(),
         follow_redirects=False,
     )
@@ -3949,6 +3965,27 @@ async def test_injected_client_validation_rejects_stateful_or_unguarded_clients(
     async with create_managed_llm_http_client() as managed_client:
         with pytest.raises(ValueError, match="OutboundHTTPTransport"):
             LLMSocketProxy(sock, plan, direct_client=managed_client)
+
+    # Any custom non-OutboundHTTPTransport (even non-AsyncHTTPTransport) must also be refused.
+    class _CustomTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200)
+
+    async with httpx.AsyncClient(
+        transport=_CustomTransport(),
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    ) as custom_direct_client:
+        with pytest.raises(ValueError, match="OutboundHTTPTransport"):
+            LLMSocketProxy(sock, plan, direct_client=custom_direct_client)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_ok),
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    ) as mock_direct_client:
+        with pytest.raises(ValueError, match="OutboundHTTPTransport"):
+            LLMSocketProxy(sock, plan, direct_client=mock_direct_client)
 
     # An origin-bound outbound client cannot be shared across routes.
     async with create_outbound_http_client(

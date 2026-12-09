@@ -1431,17 +1431,12 @@ def _validate_shared_client(client: httpx.AsyncClient, *, is_direct: bool) -> No
                 "Shared direct LLM HTTP client must not configure transport mounts"
             )
         transport = client._transport
-        if isinstance(transport, httpx.AsyncHTTPTransport) and not isinstance(
-            transport, OutboundHTTPTransport
-        ):
+        if not isinstance(transport, OutboundHTTPTransport):
             raise ValueError(
                 "Shared direct LLM HTTP client must use OutboundHTTPTransport "
                 "(use create_direct_llm_http_client)"
             )
-        if (
-            isinstance(transport, OutboundHTTPTransport)
-            and transport._origin is not None
-        ):
+        if transport._origin is not None:
             raise ValueError("Shared direct LLM HTTP client must not bind origin_url")
 
 
