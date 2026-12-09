@@ -286,9 +286,10 @@ def ensure_anchors_compatible(
         TracecatValidationError: If one anchor is a change anchor and the
             other a legacy event anchor.
     """
-    pair = (start, end)
-    has_change = any(isinstance(anchor, CaseDurationChangeAnchor) for anchor in pair)
-    if has_change and has_legacy_anchor(*pair):
+    has_change = isinstance(start, CaseDurationChangeAnchor) or isinstance(
+        end, CaseDurationChangeAnchor
+    )
+    if has_change and has_legacy_anchor(start, end):
         raise TracecatValidationError(
             "A change anchor can't be paired with a legacy event anchor. "
             "Redefine both anchors."

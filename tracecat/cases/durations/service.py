@@ -256,9 +256,10 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
 
         A side given an event anchor stores it, and once the move is done also
         its conversion; a side given a change anchor that isn't the
-        conversion of its stored event anchor clears the event anchor. A side sent back as it reads keeps its
-        stored columns, including a legacy anchor's timestamp path and raw
-        filters, which the read model leaves out.
+        conversion of its stored event anchor clears the event anchor. A side
+        sent back as it reads keeps its stored columns, including a legacy
+        anchor's timestamp path and raw filters, which the read model leaves
+        out.
         """
         await ensure_unmanaged(
             self.session,
