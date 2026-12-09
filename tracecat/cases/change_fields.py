@@ -22,7 +22,7 @@ from tracecat.cases.constants import (
 
 type WildcardItem = Literal["attachment", "row", "sub_case"]
 
-_CUSTOM_FIELD_REF = re.compile(r"^[A-Za-z0-9_]+$")
+_CUSTOM_FIELD_REF = re.compile(r"[A-Za-z0-9_]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +76,8 @@ type ChangeField = (
     | WildcardField
 )
 
-_WILDCARD_ITEMS: tuple[WildcardItem, ...] = ("attachment", "row", "sub_case")
+WILDCARD_ITEMS: tuple[WildcardItem, ...] = ("attachment", "row", "sub_case")
+"""The kinds of item a wildcard field names, as ``<item>:*``."""
 
 
 def parse_change_field(field: str) -> ChangeField | None:
@@ -85,7 +86,7 @@ def parse_change_field(field: str) -> ChangeField | None:
         return FixedField(field)
     kind, _, rest = field.partition(":")
     match kind:
-        case "field" if _CUSTOM_FIELD_REF.match(rest):
+        case "field" if _CUSTOM_FIELD_REF.fullmatch(rest):
             return CustomField(rest)
         case "tag":
             return TagField(tag_id) if (tag_id := _uuid(rest)) else None
@@ -101,7 +102,7 @@ def parse_change_field(field: str) -> ChangeField | None:
                 else None
             )
         case _:
-            for item in _WILDCARD_ITEMS:
+            for item in WILDCARD_ITEMS:
                 if kind == item and rest == "*":
                     return WildcardField(item)
             return None

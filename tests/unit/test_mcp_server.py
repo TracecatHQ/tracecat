@@ -93,6 +93,7 @@ from tracecat.cases.durations.schemas import (
     CaseDurationDefinitionRead,
     CaseDurationEventAnchor,
 )
+from tracecat.cases.durations.service import CaseDurationDefinitionService
 from tracecat.cases.enums import (
     CaseFieldReadType,
     CaseListLayout,
@@ -4608,6 +4609,48 @@ async def test_list_case_duration_definitions_needs_case_read(monkeypatch):
         await _tool(mcp_server.list_case_duration_definitions)(
             workspace_id=str(uuid.uuid4())
         )
+
+
+@pytest.mark.anyio
+async def test_case_duration_definition_reads_need_case_read() -> None:
+    """The service itself denies a role without case:read, before it reads."""
+    role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset(),
+    )
+    service = CaseDurationDefinitionService(session=AsyncMock(), role=role)
+
+    with pytest.raises(ScopeDeniedError):
+        await service.list_definitions()
+    with pytest.raises(ScopeDeniedError):
+        await service.get_definition(uuid.uuid4())
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_update_case_duration_definition_clears_description(monkeypatch):
+    captured: dict[str, Any] = {}
+
+    async def _update_definition(duration_id, params):
+        captured["params"] = params
+        return _fake_duration_definition(id=duration_id)
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(update_definition=_update_definition)
+    )
+
+    await _tool(mcp_server.update_case_duration_definition)(
+        workspace_id=str(uuid.uuid4()),
+        definition_id=uuid.uuid4(),
+        description="",
+    )
+
+    params = captured["params"]
+    assert params.model_fields_set == {"description"}
+    assert params.description is None
 
 
 def _patch_dropdown_values_service(monkeypatch, service: SimpleNamespace) -> None:

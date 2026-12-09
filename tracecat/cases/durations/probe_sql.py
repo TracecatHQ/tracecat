@@ -38,6 +38,7 @@ from tracecat.cases.change_fields import (
     parse_change_field,
 )
 from tracecat.cases.durations.schemas import (
+    EVENT_FILTER_DATA_PATHS,
     CaseDurationActorFilter,
     CaseDurationAnchorSelection,
     CaseDurationChangeAnchor,
@@ -92,9 +93,7 @@ def _sql_value_in(
     """Whether a JSONB value is one of ``expected``; None matches SQL NULL."""
     conditions: list[ColumnElement[bool]] = []
     if scalars := [item for item in expected if item is not None]:
-        conditions.append(
-            value.in_([bindparam(None, item, type_=JSONB) for item in scalars])
-        )
+        conditions.append(value.in_([_jsonb_bindparam(item) for item in scalars]))
     if any(item is None for item in expected):
         conditions.append(value.is_(None))
     return or_(*conditions)
@@ -260,29 +259,16 @@ def _sql_anchor_order_by(
 def _build_sql_filter_conditions(
     anchor: CaseDurationEventAnchor,
 ) -> list[ColumnElement[bool]]:
-    filters = anchor.filters
+    """One condition per set filter, on the event path it matches."""
     conditions: list[ColumnElement[bool]] = []
-    if filters.new_values:
-        conditions.append(
-            _build_jsonb_list_filter(CaseEvent.data["new"], filters.new_values)
-        )
-    if filters.tag_refs:
-        conditions.append(
-            _build_jsonb_list_filter(CaseEvent.data["tag_ref"], filters.tag_refs)
-        )
-    if filters.field_ids:
-        conditions.append(_build_jsonb_change_field_filter(filters.field_ids))
-    if filters.dropdown_definition_id is not None:
-        conditions.append(
-            CaseEvent.data["definition_id"]
-            == _jsonb_bindparam(filters.dropdown_definition_id)
-        )
-    if filters.dropdown_option_ids:
-        conditions.append(
-            _build_jsonb_list_filter(
-                CaseEvent.data["new_option_id"], filters.dropdown_option_ids
-            )
-        )
+    for name, value in anchor.filters.active().items():
+        key = EVENT_FILTER_DATA_PATHS[name].removeprefix("data.")
+        if name == "field_ids":
+            conditions.append(_build_jsonb_change_field_filter(value))
+        elif name == "dropdown_definition_id":
+            conditions.append(CaseEvent.data[key] == _jsonb_bindparam(value))
+        else:
+            conditions.append(_build_jsonb_list_filter(CaseEvent.data[key], value))
     return conditions
 
 

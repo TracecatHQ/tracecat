@@ -68,14 +68,25 @@ Changing a duration applies right away to every case, including its history.
 
 ## Durations from before field changes
 
-Durations defined on event types such as `Status changed` or `Tag added` now use the equivalent field change.
-After an upgrade, the background worker records the field changes of older cases, waits a day, records any changes made during the upgrade, and then moves existing durations onto field changes, so they keep their values.
+Durations defined on event types such as `Status changed` or `Case closed` now use the equivalent field change.
+After an upgrade, the background worker records the field changes of older cases and waits a day.
+It then records field changes again, scanning every case event for ones still without them, such as changes made during the upgrade.
+Then it moves existing durations onto field changes, so they keep their values.
 Until the move, durations keep their event types, including ones you create or edit.
 Durations you build on a field change before then can show as not started for cases from before the upgrade.
-Durations synced from Git with version 1 specs move the same way. After the move, the next export writes them as version 2.
+
+These stay on event types: durations from older versions that use legacy filters, filters on more than one custom field, `Tag added` and `Tag removed`, description and payload changes, `Task created`, `Task updated` and `Task deleted`, and occurrences that change no field, such as `Case created`, `Case viewed` and comments.
+If either side of a duration uses legacy filters, both sides stay on event types.
+
+The move keeps each duration's original event type next to its field change.
+Durations synced from Git with version 1 specs move the same way.
+After the move, the next export writes a duration with a field change as version 2, which older Tracecat versions pulling the same repository can't read.
+A version 2 spec names tags and dropdowns by ref, and dropdown options by option ref, so it imports into any workspace that has them.
 
 <Note>
-Rolling back to a version before durations on field changes is safe until the move runs, a day after the upgrade, as long as nobody has built a duration on a field change. Durations on field changes, built or moved, need the newer version.
+Rolling back to a version before durations on field changes is safe, before or after the move: older versions keep reading the event type each moved duration keeps.
+If an older version then edits that event type, the edit is what the newer version reads after you upgrade again.
+Only durations built on a field change, rather than moved onto one, need the newer version.
 </Note>
 
 ## Read durations from workflows

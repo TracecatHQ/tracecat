@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from enum import Enum
 from typing import Any
 
 from slugify import slugify
@@ -30,42 +29,34 @@ from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.cases.durations.conversion import (
     anchors_to_store,
+    writes_convert_anchors,
 )
-from tracecat.cases.durations.probe_sql import (
-    anchor_event_types,
-    change_match,
-    event_match,
+from tracecat.cases.durations.legacy_scan import compute_scanned_durations
+from tracecat.cases.durations.probe_plan import (
+    AnchorProbe,
+    plan_probes,
+    requires_event_scan,
 )
+from tracecat.cases.durations.probe_sql import change_match, event_match
 from tracecat.cases.durations.schemas import (
-    CaseDurationAnchor,
-    CaseDurationAnchorSelection,
     CaseDurationChangeAnchor,
     CaseDurationComputation,
     CaseDurationDefinitionCreate,
     CaseDurationDefinitionRead,
     CaseDurationDefinitionUpdate,
-    CaseDurationEventAnchor,
     CaseDurationMetric,
     CaseDurationRead,
-    is_legacy_anchor,
 )
 from tracecat.cases.durations.storage import (
-    anchor_columns,
     read_anchors,
+    read_event_columns,
+    read_stored_anchors,
+    stored_anchor_columns,
     write_anchor,
 )
-from tracecat.cases.durations.types import (
-    AnchorKey,
-    AnchorProbe,
-    EndProbe,
-    EventMatch,
-    PlannedDefinition,
-    ProbePlan,
-)
-from tracecat.cases.enums import CaseEventType
-from tracecat.concurrency import cooperative_every
+from tracecat.cases.durations.types import EventMatch
 from tracecat.db.errors import is_unique_violation
-from tracecat.db.models import Case, CaseEvent
+from tracecat.db.models import Case
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
 from tracecat.exceptions import (
     TracecatNotFoundError,
@@ -74,7 +65,6 @@ from tracecat.exceptions import (
 from tracecat.managed_resources.guard import ensure_unmanaged, hold_for_customer_write
 from tracecat.query.execution import transaction_settings
 from tracecat.service import BaseWorkspaceService, requires_entitlement
-from tracecat.tables.common import coerce_to_utc_datetime
 from tracecat.tiers.enums import Entitlement
 from tracecat.workspace_sync.enums import SyncResourceType
 
@@ -106,96 +96,63 @@ def _computed_read_model(
     )
 
 
-def _definition_requires_event_scan(definition: CaseDurationDefinitionRead) -> bool:
-    return is_legacy_anchor(definition.start_anchor) or is_legacy_anchor(
-        definition.end_anchor
+def to_definition_read(entity: CaseDurationDefinitionDB) -> CaseDurationDefinitionRead:
+    """A stored definition in the read model."""
+    start_anchor, end_anchor = read_anchors(entity)
+    return CaseDurationDefinitionRead(
+        id=entity.id,
+        name=entity.name,
+        description=entity.description,
+        start_anchor=start_anchor,
+        end_anchor=end_anchor,
     )
 
 
-def _anchor_key(anchor: CaseDurationAnchor) -> AnchorKey:
-    """What makes two anchors match the same events, so they share a probe.
+async def load_definitions(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    definition_ids: Sequence[uuid.UUID] | None = None,
+) -> list[CaseDurationDefinitionRead]:
+    """A workspace's duration definitions, oldest first, with no scope or
+    entitlement check: callers check them.
 
-    Only probed anchors get a key: anchors with legacy filters or timestamp
-    paths are scanned in Python instead.
+    Args:
+        definition_ids: Return only these definitions; None returns all.
+            IDs that match no definition are ignored.
     """
-    if isinstance(anchor, CaseDurationChangeAnchor):
-        return ("change", anchor.model_dump_json())
-    return (
-        anchor.event_type,
-        anchor.selection,
-        _freeze_filter_value(anchor.filters.model_dump(exclude_defaults=True)),
+    stmt = select(CaseDurationDefinitionDB).where(
+        CaseDurationDefinitionDB.workspace_id == workspace_id
     )
+    if definition_ids is not None:
+        stmt = stmt.where(CaseDurationDefinitionDB.id.in_(definition_ids))
+    stmt = stmt.order_by(
+        CaseDurationDefinitionDB.created_at.asc(),
+        CaseDurationDefinitionDB.id.asc(),
+    )
+    result = await session.execute(stmt)
+    return [to_definition_read(row) for row in result.scalars().all()]
 
 
-def _freeze_filter_value(value: Any) -> Any:
-    if isinstance(value, Enum):
-        return value.value
-    if isinstance(value, list | tuple | set):
-        return tuple(_freeze_filter_value(item) for item in value)
-    if isinstance(value, dict):
-        return tuple(
-            sorted((key, _freeze_filter_value(item)) for key, item in value.items())
-        )
-    return value
-
-
-def _plan_probes(definitions: Sequence[CaseDurationDefinitionRead]) -> ProbePlan:
-    """Share probes between definitions.
-
-    Definitions with the same start anchor share a start probe. An end probe
-    is shared only by definitions that also share the start anchor, because
-    the start match bounds it.
+async def load_definition_entity(
+    session: AsyncSession, workspace_id: uuid.UUID, definition_id: uuid.UUID
+) -> CaseDurationDefinitionDB:
+    """One stored definition, with no scope or entitlement check.
 
     Raises:
-        ValueError: If a definition needs a Python scan. Its anchors' keys
-            leave out what makes them unprobeable, so they could wrongly share
-            a probe with a probeable anchor.
+        TracecatNotFoundError: If the workspace has no such definition.
     """
-    if scanned := [d.id for d in definitions if _definition_requires_event_scan(d)]:
-        raise ValueError(f"Definitions {scanned} need a Python scan, not a probe")
-    start_slots: dict[AnchorKey, int] = {}
-    end_slots: dict[tuple[AnchorKey, AnchorKey], int] = {}
-    start_anchors: list[CaseDurationAnchor] = []
-    end_probes: list[EndProbe] = []
-    rows: list[PlannedDefinition] = []
-    for definition in definitions:
-        start_key = _anchor_key(definition.start_anchor)
-        if start_key not in start_slots:
-            start_slots[start_key] = len(start_anchors)
-            start_anchors.append(definition.start_anchor)
-        start_slot = start_slots[start_key]
-        end_key = (_anchor_key(definition.end_anchor), start_key)
-        if end_key not in end_slots:
-            end_slots[end_key] = len(end_probes)
-            end_probes.append(EndProbe(definition.end_anchor, start_slot))
-        rows.append(PlannedDefinition(definition, start_slot, end_slots[end_key]))
-    return ProbePlan(start_anchors=start_anchors, end_probes=end_probes, rows=rows)
-
-
-def _computation(
-    definition: CaseDurationDefinitionRead,
-    start: EventMatch | None,
-    end: EventMatch | None,
-) -> CaseDurationComputation:
-    """One definition's duration from its start and end matches.
-
-    An end before the start is dropped, so the duration stays open.
-    """
-    started_at = start.at if start else None
-    ended_at = end.at if end else None
-    if started_at and ended_at and ended_at < started_at:
-        end = None
-        ended_at = None
-    return CaseDurationComputation(
-        duration_id=definition.id,
-        name=definition.name,
-        description=definition.description,
-        start_event_id=start.event_id if start else None,
-        end_event_id=end.event_id if end else None,
-        started_at=started_at,
-        ended_at=ended_at,
-        duration=ended_at - started_at if started_at and ended_at else None,
+    entity = await session.scalar(
+        select(CaseDurationDefinitionDB).where(
+            CaseDurationDefinitionDB.id == definition_id,
+            CaseDurationDefinitionDB.workspace_id == workspace_id,
+        )
     )
+    if entity is None:
+        raise TracecatNotFoundError(
+            f"Case duration definition {definition_id} not found in this workspace"
+        )
+    return entity
 
 
 class CaseDurationDefinitionService(BaseWorkspaceService):
@@ -217,18 +174,9 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             definition_ids: Return only these definitions; None returns all.
                 IDs that match no definition are ignored.
         """
-
-        stmt = select(CaseDurationDefinitionDB).where(
-            CaseDurationDefinitionDB.workspace_id == self.workspace_id
+        return await load_definitions(
+            self.session, self.workspace_id, definition_ids=definition_ids
         )
-        if definition_ids is not None:
-            stmt = stmt.where(CaseDurationDefinitionDB.id.in_(definition_ids))
-        stmt = stmt.order_by(
-            CaseDurationDefinitionDB.created_at.asc(),
-            CaseDurationDefinitionDB.id.asc(),
-        )
-        result = await self.session.execute(stmt)
-        return [self._to_read_model(row) for row in result.scalars().all()]
 
     @require_scope("case:read")
     @requires_entitlement(Entitlement.CASE_ADDONS)
@@ -236,9 +184,10 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         self, duration_id: uuid.UUID
     ) -> CaseDurationDefinitionRead:
         """Retrieve a single case duration definition."""
-
-        entity = await self._get_definition_entity(duration_id)
-        return self._to_read_model(entity)
+        entity = await load_definition_entity(
+            self.session, self.workspace_id, duration_id
+        )
+        return to_definition_read(entity)
 
     @require_scope("case:create")
     @requires_entitlement(Entitlement.CASE_ADDONS)
@@ -249,18 +198,20 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         await hold_for_customer_write(self.session, self.workspace_id)
 
         await self._ensure_unique_name(params.name)
-        # Value-change event anchors are stored as change anchors, once the
-        # move is done.
-        start_anchor, end_anchor = await anchors_to_store(
-            self.session, self.workspace_id, params.start_anchor, params.end_anchor
+        # Value-change event anchors are stored as change anchors, next to
+        # the event anchors, once the move is done.
+        start, end = anchors_to_store(
+            params.start_anchor,
+            params.end_anchor,
+            convert=await writes_convert_anchors(self.session),
         )
 
         entity = CaseDurationDefinitionDB(
             workspace_id=self.workspace_id,
             name=params.name,
             description=params.description,
-            **anchor_columns(start_anchor, "start"),
-            **anchor_columns(end_anchor, "end"),
+            **stored_anchor_columns(start, "start"),
+            **stored_anchor_columns(end, "end"),
         )
         self.session.add(entity)
         try:
@@ -275,14 +226,19 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
                 f"A duration named '{params.name}' already exists"
             ) from exc
         await self.session.refresh(entity)
-        return self._to_read_model(entity)
+        return to_definition_read(entity)
 
     @require_scope("case:update")
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def update_definition(
         self, duration_id: uuid.UUID, params: CaseDurationDefinitionUpdate
     ) -> CaseDurationDefinitionRead:
-        """Update an existing case duration definition."""
+        """Update an existing case duration definition.
+
+        A side given an event anchor clears its change anchor; a side given a
+        change anchor that isn't the conversion of its stored event anchor
+        clears the event anchor.
+        """
         await ensure_unmanaged(
             self.session,
             workspace_id=self.workspace_id,
@@ -290,10 +246,12 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             local_id=duration_id,
         )
 
-        entity = await self._get_definition_entity(duration_id)
+        entity = await load_definition_entity(
+            self.session, self.workspace_id, duration_id
+        )
         updates = params.model_dump(exclude_unset=True)
         if not updates:
-            return self._to_read_model(entity)
+            return to_definition_read(entity)
 
         set_fields = params.model_fields_set
 
@@ -313,16 +271,19 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
                 raise TracecatValidationError(
                     "End anchor cannot be null when updating a duration definition."
                 )
-            stored_start, stored_end = read_anchors(entity)
+            stored_start, stored_end = read_stored_anchors(entity)
             # Convert the new pair together: a legacy side keeps both as given.
-            start_anchor, end_anchor = await anchors_to_store(
-                self.session,
-                self.workspace_id,
-                params.start_anchor or stored_start,
-                params.end_anchor or stored_end,
+            start, end = anchors_to_store(
+                params.start_anchor or stored_start.anchor,
+                params.end_anchor or stored_end.anchor,
+                convert=await writes_convert_anchors(self.session),
+                stored_events=(
+                    read_event_columns(entity, "start"),
+                    read_event_columns(entity, "end"),
+                ),
             )
-            write_anchor(entity, start_anchor, "start")
-            write_anchor(entity, end_anchor, "end")
+            write_anchor(entity, start, "start")
+            write_anchor(entity, end, "end")
 
         self.session.add(entity)
         try:
@@ -337,7 +298,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
                 f"A duration named '{params.name}' already exists"
             ) from exc
         await self.session.refresh(entity)
-        return self._to_read_model(entity)
+        return to_definition_read(entity)
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def delete_definition(self, duration_id: uuid.UUID) -> None:
@@ -349,24 +310,11 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             local_id=duration_id,
         )
 
-        entity = await self._get_definition_entity(duration_id)
+        entity = await load_definition_entity(
+            self.session, self.workspace_id, duration_id
+        )
         await self.session.delete(entity)
         await self.session.commit()
-
-    async def _get_definition_entity(
-        self, duration_id: uuid.UUID
-    ) -> CaseDurationDefinitionDB:
-        stmt = select(CaseDurationDefinitionDB).where(
-            CaseDurationDefinitionDB.id == duration_id,
-            CaseDurationDefinitionDB.workspace_id == self.workspace_id,
-        )
-        result = await self.session.execute(stmt)
-        entity = result.scalars().first()
-        if entity is None:
-            raise TracecatNotFoundError(
-                f"Case duration definition {duration_id} not found in this workspace"
-            )
-        return entity
 
     async def _ensure_unique_name(
         self, name: str, *, exclude_id: uuid.UUID | None = None
@@ -381,33 +329,17 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         if result.scalars().first() is not None:
             raise TracecatValidationError(f"A duration named '{name}' already exists")
 
-    def _to_read_model(
-        self, entity: CaseDurationDefinitionDB
-    ) -> CaseDurationDefinitionRead:
-        start_anchor, end_anchor = read_anchors(entity)
-        return CaseDurationDefinitionRead(
-            id=entity.id,
-            name=entity.name,
-            description=entity.description,
-            start_anchor=start_anchor,
-            end_anchor=end_anchor,
-        )
-
 
 class CaseDurationService(BaseWorkspaceService):
-    """Compute case durations from case events."""
+    """Compute case durations from case events.
+
+    Reading durations reads definitions, so it needs ``case:read``.
+    """
 
     service_name = "case_durations"
 
     def __init__(self, session: AsyncSession, role: Role | None = None):
         super().__init__(session, role)
-        self.definitions = CaseDurationDefinitionService(
-            session=self.session,
-            role=self.role,
-        )
-        # Share the entitlement cache, so a read checks the org's tier once,
-        # not once per service.
-        self.definitions._entitlement_cache = self._entitlement_cache
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def list_durations(self, case: Case | uuid.UUID) -> list[CaseDurationRead]:
@@ -453,6 +385,7 @@ class CaseDurationService(BaseWorkspaceService):
             for case_id, computations in computations_by_case.items()
         }
 
+    @require_scope("case:read")
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def get_duration(
         self, case: Case | uuid.UUID, duration_id: uuid.UUID
@@ -468,10 +401,13 @@ class CaseDurationService(BaseWorkspaceService):
         """
 
         case_obj = await self._resolve_case(case)
-        definition = await self.definitions.get_definition(duration_id)
+        definition = to_definition_read(
+            await load_definition_entity(self.session, self.workspace_id, duration_id)
+        )
         computations = await self._compute_for_cases([case_obj.id], [definition])
         return _computed_read_model(case_obj.id, computations[case_obj.id][0])
 
+    @require_scope("case:read")
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def compute_durations(
         self,
@@ -495,8 +431,8 @@ class CaseDurationService(BaseWorkspaceService):
         if not cases:
             return {}
 
-        definitions = await self.definitions.list_definitions(
-            definition_ids=definition_ids
+        definitions = await load_definitions(
+            self.session, self.workspace_id, definition_ids=definition_ids
         )
         if not definitions:
             return {case.id: [] for case in cases}
@@ -591,14 +527,16 @@ class CaseDurationService(BaseWorkspaceService):
         scanned: list[CaseDurationDefinitionRead] = []
         probed: list[CaseDurationDefinitionRead] = []
         for definition in definitions:
-            if _definition_requires_event_scan(definition):
+            if requires_event_scan(definition):
                 scanned.append(definition)
             else:
                 probed.append(definition)
         results = await self._compute_probed_durations(case_ids, probed)
         if not scanned:
             return results
-        scan_results = await self._compute_scanned_durations(case_ids, scanned)
+        scan_results = await compute_scanned_durations(
+            self.session, self.workspace_id, case_ids, scanned
+        )
         for case_id in case_ids:
             by_definition = {
                 computation.duration_id: computation
@@ -619,7 +557,7 @@ class CaseDurationService(BaseWorkspaceService):
         if not definitions:
             return results_by_case
 
-        plan = _plan_probes(definitions)
+        plan = plan_probes(definitions)
         no_bounds: list[datetime | None] = [None] * len(case_ids)
         async with transaction_settings(self.session, _PROBE_PLANNER_SETTINGS):
             starts = await self._find_matching_events_db(
@@ -645,221 +583,13 @@ class CaseDurationService(BaseWorkspaceService):
         for row in plan.rows:
             for case_id in case_ids:
                 results_by_case[case_id].append(
-                    _computation(
+                    CaseDurationComputation.from_matches(
                         row.definition,
                         starts[row.start_slot].get(case_id),
                         ends[row.end_slot].get(case_id),
                     )
                 )
         return results_by_case
-
-    async def _compute_scanned_durations(
-        self,
-        case_ids: Sequence[uuid.UUID],
-        definitions: Sequence[CaseDurationDefinitionRead],
-    ) -> dict[uuid.UUID, list[CaseDurationComputation]]:
-        if not definitions:
-            return {case_id: [] for case_id in case_ids}
-        event_types = {
-            event_type
-            for definition in definitions
-            for anchor in (definition.start_anchor, definition.end_anchor)
-            if isinstance(anchor, CaseDurationEventAnchor)
-            for event_type in anchor_event_types(anchor)
-        }
-        events_by_case = await self._list_case_events_for_cases(case_ids, event_types)
-        results_by_case: dict[uuid.UUID, list[CaseDurationComputation]] = {}
-        async for case_id in cooperative_every(case_ids, every=8):
-            results_by_case[case_id] = await self._compute_durations_from_events(
-                events_by_case.get(case_id, []),
-                definitions,
-            )
-        return results_by_case
-
-    async def _list_case_events_for_cases(
-        self, case_ids: Sequence[uuid.UUID], event_types: set[CaseEventType]
-    ) -> dict[uuid.UUID, list[CaseEvent]]:
-        """The cases' events of the given types, oldest first."""
-        stmt = (
-            select(CaseEvent)
-            .where(
-                CaseEvent.workspace_id == self.workspace_id,
-                CaseEvent.case_id.in_(case_ids),
-                CaseEvent.type.in_(event_types),
-            )
-            .order_by(
-                CaseEvent.case_id.asc(),
-                CaseEvent.created_at.asc(),
-                CaseEvent.surrogate_id.asc(),
-            )
-        )
-        result = await self.session.execute(stmt)
-        events_by_case: dict[uuid.UUID, list[CaseEvent]] = {
-            case_id: [] for case_id in case_ids
-        }
-        for event in result.scalars().all():
-            events_by_case[event.case_id].append(event)
-        return events_by_case
-
-    async def _compute_durations_from_events(
-        self,
-        events: Sequence[CaseEvent],
-        definitions: Sequence[CaseDurationDefinitionRead],
-    ) -> list[CaseDurationComputation]:
-        results: list[CaseDurationComputation] = []
-        async for definition in cooperative_every(definitions, every=32):
-            start_anchor = definition.start_anchor
-            end_anchor = definition.end_anchor
-            if not isinstance(start_anchor, CaseDurationEventAnchor) or not isinstance(
-                end_anchor, CaseDurationEventAnchor
-            ):
-                raise ValueError(
-                    f"Duration definition {definition.id} pairs a legacy anchor "
-                    "with a change anchor"
-                )
-            start_match = await self._find_matching_event(events, start_anchor)
-            end_match = await self._find_matching_event(
-                events,
-                end_anchor,
-                earliest_after=start_match.at if start_match else None,
-            )
-
-            results.append(_computation(definition, start_match, end_match))
-
-        return results
-
-    async def _find_matching_event(
-        self,
-        events: Sequence[CaseEvent],
-        anchor: CaseDurationEventAnchor,
-        *,
-        earliest_after: datetime | None = None,
-    ) -> EventMatch | None:
-        best_match: EventMatch | None = None
-        created_at_ordered = anchor._timestamp_path == "created_at"
-        reverse_scan = (
-            created_at_ordered and anchor.selection is CaseDurationAnchorSelection.LAST
-        )
-        event_iter = reversed(events) if reverse_scan else events
-        event_types = anchor_event_types(anchor)
-
-        async for event in cooperative_every(event_iter, every=128):
-            if reverse_scan and earliest_after and event.created_at < earliest_after:
-                break
-            if event.type not in event_types:
-                continue
-            if not self._matches_anchor_filters(event, anchor):
-                continue
-            timestamp = self._extract_timestamp(event, anchor)
-            if timestamp is None:
-                continue
-            if earliest_after and timestamp < earliest_after:
-                continue
-            if created_at_ordered:
-                return EventMatch(event.id, timestamp)
-
-            if (
-                best_match is None
-                or (
-                    anchor.selection is CaseDurationAnchorSelection.FIRST
-                    and timestamp < best_match.at
-                )
-                or (
-                    anchor.selection is CaseDurationAnchorSelection.LAST
-                    and timestamp >= best_match.at
-                )
-            ):
-                best_match = EventMatch(event.id, timestamp)
-
-        return best_match
-
-    def _matches_anchor_filters(
-        self, event: CaseEvent, anchor: CaseDurationEventAnchor
-    ) -> bool:
-        field_filters = (
-            anchor._stored_field_filters
-            if anchor._has_unsupported_filters
-            else self._anchor_filters_to_field_filters(anchor)
-        )
-        return self._matches_filters(event, field_filters)
-
-    def _anchor_filters_to_field_filters(
-        self, anchor: CaseDurationEventAnchor
-    ) -> dict[str, Any]:
-        filters = anchor.filters
-        field_filters: dict[str, Any] = {}
-        if filters.new_values:
-            field_filters["data.new"] = filters.new_values
-        if filters.tag_refs:
-            field_filters["data.tag_ref"] = filters.tag_refs
-        if filters.field_ids:
-            field_filters["data.changes.field"] = filters.field_ids
-        if filters.dropdown_definition_id is not None:
-            field_filters["data.definition_id"] = filters.dropdown_definition_id
-        if filters.dropdown_option_ids:
-            field_filters["data.new_option_id"] = filters.dropdown_option_ids
-        return field_filters
-
-    def _matches_filters(self, event: CaseEvent, filters: dict[str, Any]) -> bool:
-        for path, expected in filters.items():
-            actual = self._resolve_field(event, path)
-            actual_normalized = self._normalize_filter_value(actual)
-            expected_normalized = self._normalize_filter_value(expected)
-            if isinstance(expected_normalized, list):
-                if actual_normalized is None:
-                    return False
-                if isinstance(actual_normalized, list):
-                    if not any(
-                        item in expected_normalized for item in actual_normalized
-                    ):
-                        return False
-                elif actual_normalized not in expected_normalized:
-                    return False
-            elif isinstance(actual_normalized, list):
-                if expected_normalized not in actual_normalized:
-                    return False
-            elif actual_normalized != expected_normalized:
-                return False
-        return True
-
-    def _normalize_filter_value(self, value: Any) -> Any:
-        if isinstance(value, Enum):
-            return value.value
-        if isinstance(value, list | tuple | set):
-            return [self._normalize_filter_value(item) for item in value]
-        return value
-
-    def _extract_timestamp(
-        self, event: CaseEvent, anchor: CaseDurationEventAnchor
-    ) -> datetime | None:
-        value = self._resolve_field(event, anchor._timestamp_path)
-        try:
-            return coerce_to_utc_datetime(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-
-    def _resolve_field(self, event: CaseEvent, path: str) -> Any:
-        value: Any = event
-        for part in path.split("."):
-            if isinstance(value, list):
-                collected = []
-                for item in value:
-                    if isinstance(item, dict):
-                        resolved = item.get(part)
-                    else:
-                        resolved = getattr(item, part, None)
-                    if resolved is not None:
-                        collected.append(resolved)
-                if not collected:
-                    return None
-                value = collected
-            elif isinstance(value, dict):
-                value = value.get(part)
-            else:
-                value = getattr(value, part, None)
-            if value is None:
-                return None
-        return value
 
     async def _find_matching_events_db(
         self,

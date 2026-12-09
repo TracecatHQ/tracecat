@@ -30,6 +30,8 @@ from tests.support.fake_vcs import FakeVcsServer
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, SERVICE_PRINCIPAL_SCOPES
+from tracecat.cases.durations.schemas import CaseDurationChangeAnchor
+from tracecat.cases.durations.storage import anchor_columns
 from tracecat.db.models import (
     Action,
     AgentCatalog,
@@ -7740,6 +7742,135 @@ async def test_pull_preview_compares_durations_as_imported(
     diffs = await service._resource_diffs_for_pull(snapshot, sync_schedules=False)
 
     assert [diff for diff in diffs if diff.source_path == duration_path] == []
+
+
+@pytest.mark.anyio
+async def test_case_duration_change_anchors_sync_between_workspaces(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """Change anchors on a tag or dropdown export by ref and import with the
+    target workspace's own tag, dropdown and option IDs."""
+    assert svc_role.workspace_id is not None
+    tag = CaseTag(workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing")
+    dropdown = CaseDropdownDefinition(
+        workspace_id=svc_role.workspace_id, name="Tier", ref="tier"
+    )
+    session.add_all([tag, dropdown])
+    await session.flush()
+    gold = CaseDropdownOption(definition_id=dropdown.id, label="Gold", ref="gold")
+    session.add(gold)
+    await session.flush()
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name="qa_time_to_gold",
+            **anchor_columns(
+                CaseDurationChangeAnchor(field=f"tag:{tag.id}", to_values=[True]),
+                "start",
+            ),
+            **anchor_columns(
+                CaseDurationChangeAnchor(
+                    field=f"dropdown:{dropdown.id}", to_values=[str(gold.id), None]
+                ),
+                "end",
+            ),
+        )
+    )
+    await session.flush()
+
+    source = WorkspaceSyncService(session=session, role=svc_role)
+    projection = await source.project_workspace(create_missing_mappings=False)
+    duration_file = projection.files[f"{CASE_DURATION_ROOT}/qa_time_to_gold.yml"]
+    exported = yaml.safe_load(duration_file)
+    assert exported["start"]["field"] == "tag:phishing"
+    assert exported["end"]["field"] == "dropdown:tier"
+    assert exported["end"]["to_values"] == ["gold", None]
+
+    target_role = await _create_workspace_role(
+        session,
+        source_role=svc_role,
+        workspace_name="Duration sync target",
+        repo_url="git+ssh://git@github.com/TracecatHQ/duration-sync.git",
+    )
+    target = WorkspaceSyncService(session=session, role=target_role)
+    snapshot, diagnostics = await target.parse_files(
+        dict(projection.files), commit_sha="d" * 40
+    )
+    assert diagnostics == []
+    await WorkspaceResourceImportService(
+        session=session, role=target_role
+    ).import_non_workflow_resources(snapshot.spec)
+
+    target_tag = await session.scalar(
+        select(CaseTag).where(
+            CaseTag.workspace_id == target_role.workspace_id, CaseTag.ref == "phishing"
+        )
+    )
+    target_dropdown = await session.scalar(
+        select(CaseDropdownDefinition).where(
+            CaseDropdownDefinition.workspace_id == target_role.workspace_id,
+            CaseDropdownDefinition.ref == "tier",
+        )
+    )
+    assert target_tag is not None and target_tag.id != tag.id
+    assert target_dropdown is not None and target_dropdown.id != dropdown.id
+    target_gold = await session.scalar(
+        select(CaseDropdownOption).where(
+            CaseDropdownOption.definition_id == target_dropdown.id,
+            CaseDropdownOption.ref == "gold",
+        )
+    )
+    assert target_gold is not None
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == target_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_to_gold",
+        )
+    )
+    assert duration is not None
+    assert duration.start_anchor is not None
+    assert duration.start_anchor["field"] == f"tag:{target_tag.id}"
+    assert duration.end_anchor is not None
+    assert duration.end_anchor["field"] == f"dropdown:{target_dropdown.id}"
+    assert duration.end_anchor["to_values"] == [str(target_gold.id), None]
+
+    # Exporting the target writes the same file.
+    target_projection = await target.project_workspace(create_missing_mappings=False)
+    assert (
+        yaml.safe_load(
+            target_projection.files[f"{CASE_DURATION_ROOT}/qa_time_to_gold.yml"]
+        )
+        == exported
+    )
+
+
+@pytest.mark.anyio
+async def test_case_duration_import_rejects_an_unknown_tag(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    files = {
+        MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+        f"{CASE_DURATION_ROOT}/qa_time_to_tag.yml": _yaml(
+            {
+                "version": 2,
+                "type": "case_duration",
+                "id": "qa_time_to_tag",
+                "name": "qa_time_to_tag",
+                "start": {"event": "case_created"},
+                "end": {"kind": "change", "field": "tag:missing", "to_values": [True]},
+            }
+        ),
+    }
+    snapshot, diagnostics = await service.parse_files(files, commit_sha="e" * 40)
+    assert diagnostics == []
+
+    with pytest.raises(TracecatValidationError, match="tag 'missing'"):
+        await WorkspaceResourceImportService(
+            session=session, role=svc_role
+        ).import_non_workflow_resources(snapshot.spec)
 
 
 def test_case_duration_spec_needs_version_2_for_change_anchors() -> None:

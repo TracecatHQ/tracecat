@@ -1,18 +1,22 @@
 """Turn event anchors on value changes into the equivalent change anchors.
 
-Phase 2 of case durations matches value changes (status, priority, tags, ...)
-on change lines rather than case events. This module maps each value-change
+Phase 2 of case durations matches value changes (status, priority, ...) on
+change lines rather than case events. This module maps each value-change
 event anchor onto the change anchor that matches the same changes, for
 definitions written through the API, MCP and Git sync and for the one-off
-move of stored definitions.
+move of stored definitions. A converted anchor is stored next to the event
+anchor it came from, which stays as it was (see
+``tracecat.cases.durations.storage``).
 
 These stay event anchors:
 
-- Occurrences that change no field: case created, viewed or deleted, and
-  comments and replies.
+- Occurrences that change no field (``OCCURRENCE_EVENT_TYPES``): case
+  created, viewed or deleted, and comments and replies.
+- Tags added or removed: they match by tag ref, which Git sync carries
+  between workspaces and which a recreated tag keeps.
 - Description and payload changes, and task created, deleted or updated:
   older events of these types have no change lines to match.
-- Filters that name more than one tag or custom field, or an unknown tag.
+- Filters that name more than one custom field.
 - Both anchors of a definition with a legacy anchor (see
   ``CaseDurationEventAnchor.is_legacy``): legacy anchors are matched by a
   Python scan of case events, which can't evaluate a change anchor, so the
@@ -21,7 +25,6 @@ These stay event anchors:
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -32,7 +35,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat.cases.change_fields import (
     ChangeField,
     FixedField,
-    TagField,
     TaskAttributeField,
     WildcardField,
     format_change_field,
@@ -46,14 +48,26 @@ from tracecat.cases.durations.schemas import (
     ChangeValue,
     is_legacy_anchor,
 )
-from tracecat.cases.durations.storage import read_anchors, write_anchor
+from tracecat.cases.durations.storage import (
+    StoredAnchor,
+    read_stored_anchors,
+    write_anchor,
+)
 from tracecat.cases.enums import CaseEventType, CaseStatus
-from tracecat.db.models import CaseDurationDefinition, CaseTag, PlatformSetting
+from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock_shared
+from tracecat.db.models import CaseDurationDefinition, PlatformSetting
 from tracecat.exceptions import TracecatValidationError
 
 MOVE_DONE_SETTING_KEY = "case_durations.change_anchor_move.v1"
 """Platform setting written when every stored definition has moved, after
 change lines were backfilled for old case events."""
+
+MOVE_LOCK_KEY = derive_lock_key_from_parts("case-durations-change-anchor-move")
+"""Advisory lock between the move and writes that see it as not done yet.
+
+The move holds it exclusively while it converts and records that it is done.
+A write that reads the move as not done holds it shared and reads again, so
+it can't store an unconverted anchor after the move has committed."""
 
 
 async def move_is_done(session: AsyncSession) -> bool:
@@ -69,6 +83,21 @@ async def move_is_done(session: AsyncSession) -> bool:
             )
         )
     ) is not None
+
+
+async def writes_convert_anchors(session: AsyncSession) -> bool:
+    """Whether a write in this transaction converts value-change event
+    anchors: once the move is done.
+
+    Read once per batch of writes. Before the move is done, this waits for a
+    running move to commit, and holds the lock shared until the transaction
+    ends, so the move converts what this transaction writes. Once the move
+    is done, no lock is taken: the setting is permanent.
+    """
+    if await move_is_done(session):
+        return True
+    await pg_advisory_xact_lock_shared(session, MOVE_LOCK_KEY)
+    return await move_is_done(session)
 
 
 async def record_move_done(session: AsyncSession) -> None:
@@ -129,7 +158,7 @@ _CHANGE_BY_EVENT_TYPE: Mapping[CaseEventType, _Change] = {
 
 
 def to_change_anchor(
-    anchor: CaseDurationEventAnchor, *, tag_ids_by_ref: Mapping[str, uuid.UUID]
+    anchor: CaseDurationEventAnchor,
 ) -> CaseDurationChangeAnchor | None:
     """The change anchor that matches the same changes as an event anchor.
 
@@ -137,11 +166,6 @@ def to_change_anchor(
     ``ignore_creation``: an event anchor never matched the values a case was
     created with, because creating a case records a ``case_created`` event,
     not a change event per field.
-
-    Args:
-        anchor: The event anchor to convert.
-        tag_ids_by_ref: The workspace's tag IDs, for tag anchors (lines are
-            keyed by tag ID; anchors named tags by ref).
 
     Returns:
         The change anchor, or None when the anchor stays an event anchor
@@ -161,13 +185,6 @@ def to_change_anchor(
             to_values=change.to_values,
         )
     match event_type:
-        case CaseEventType.TAG_ADDED | CaseEventType.TAG_REMOVED:
-            if len(filters.tag_refs) != 1:
-                return None
-            if (tag_id := tag_ids_by_ref.get(filters.tag_refs[0])) is None:
-                return None
-            added = event_type is CaseEventType.TAG_ADDED
-            return _converted(anchor, TagField(tag_id), to_values=[added])
         case CaseEventType.FIELDS_CHANGED:
             if len(filters.field_ids) != 1:
                 return None
@@ -186,81 +203,79 @@ def to_change_anchor(
             return None
 
 
-async def anchors_to_store(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
+def anchors_to_store(
     start: CaseDurationAnchor,
     end: CaseDurationAnchor,
-) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
-    """The anchors a write through the API, MCP or Git sync stores: converted
-    once the move is done, as given before it.
+    *,
+    convert: bool,
+    stored_events: tuple[
+        CaseDurationEventAnchor | None, CaseDurationEventAnchor | None
+    ] = (None, None),
+) -> tuple[StoredAnchor, StoredAnchor]:
+    """The anchors a write through the API, MCP or Git sync stores.
+
+    Args:
+        start: The start anchor as written.
+        end: The end anchor as written.
+        convert: Whether to convert value-change event anchors, from
+            ``writes_convert_anchors``.
+        stored_events: The event anchors in the definition's event columns,
+            when it exists. A change anchor written that converts from one,
+            such as a definition read and written back, keeps it.
 
     Raises:
         TracecatValidationError: If a change anchor would be paired with a
             legacy event anchor.
     """
-    if await move_is_done(session):
-        start, end = await convert_definition_anchors(session, workspace_id, start, end)
-    ensure_anchors_compatible(start, end)
-    return start, end
+    pair = (
+        convert_definition_anchors(start, end)
+        if convert
+        else (StoredAnchor(start), StoredAnchor(end))
+    )
+    stored = (
+        _keep_conversion_source(pair[0], stored_events[0]),
+        _keep_conversion_source(pair[1], stored_events[1]),
+    )
+    ensure_anchors_compatible(stored[0].anchor, stored[1].anchor)
+    return stored
 
 
-async def convert_definition_anchors(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    start: CaseDurationAnchor,
-    end: CaseDurationAnchor,
-) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
+def convert_definition_anchors(
+    start: CaseDurationAnchor, end: CaseDurationAnchor
+) -> tuple[StoredAnchor, StoredAnchor]:
     """Convert a definition's value-change event anchors, as a pair.
 
     If either anchor is legacy, neither converts, so the pair stays one the
-    legacy scan can compute.
+    legacy scan can compute. An anchor that isn't converted is returned as
+    the same object.
     """
-    pair = (start, end)
-    if any(is_legacy_anchor(anchor) for anchor in pair):
-        return pair
-    tag_ids_by_ref = await _load_tag_ids_by_ref(
-        session,
-        workspace_id,
-        {
-            ref
-            for anchor in pair
-            if isinstance(anchor, CaseDurationEventAnchor)
-            and anchor.event_type
-            in (CaseEventType.TAG_ADDED, CaseEventType.TAG_REMOVED)
-            for ref in anchor.filters.tag_refs
-        },
-    )
-    converted = [
-        (
-            to_change_anchor(anchor, tag_ids_by_ref=tag_ids_by_ref) or anchor
-            if isinstance(anchor, CaseDurationEventAnchor)
-            else anchor
-        )
-        for anchor in pair
-    ]
-    return converted[0], converted[1]
+    if is_legacy_anchor(start) or is_legacy_anchor(end):
+        return StoredAnchor(start), StoredAnchor(end)
+    return _converted_side(start), _converted_side(end)
 
 
-async def convert_stored_definition(
-    session: AsyncSession, entity: CaseDurationDefinition
-) -> bool:
-    """Store a definition's value-change event anchors as change anchors.
+def convert_stored_definition(entity: CaseDurationDefinition) -> bool:
+    """Store a definition's value-change event anchors as change anchors,
+    next to the event anchors, which stay as they are.
 
     Used by the one-off move of stored definitions.
 
     Returns:
         Whether either anchor changed.
+
+    Raises:
+        ValueError: If the stored definition can't be read.
     """
-    stored = read_anchors(entity)
-    start, end = await convert_definition_anchors(session, entity.workspace_id, *stored)
+    stored = read_stored_anchors(entity)
+    converted = convert_definition_anchors(stored[0].anchor, stored[1].anchor)
     changed = False
-    if start is not stored[0]:
-        write_anchor(entity, start, "start")
-        changed = True
-    if end is not stored[1]:
-        write_anchor(entity, end, "end")
-        changed = True
+    for side, before, after in (
+        ("start", stored[0], converted[0]),
+        ("end", stored[1], converted[1]),
+    ):
+        if after.anchor is not before.anchor:
+            write_anchor(entity, after, side)
+            changed = True
     return changed
 
 
@@ -285,18 +300,25 @@ def ensure_anchors_compatible(
         )
 
 
-async def _load_tag_ids_by_ref(
-    session: AsyncSession, workspace_id: uuid.UUID, refs: set[str]
-) -> dict[str, uuid.UUID]:
-    """Map the workspace's tag refs to tag IDs. Unknown refs are left out."""
-    if not refs:
-        return {}
-    rows = await session.execute(
-        select(CaseTag.ref, CaseTag.id).where(
-            CaseTag.workspace_id == workspace_id, CaseTag.ref.in_(refs)
-        )
-    )
-    return dict(rows.tuples().all())
+def _converted_side(anchor: CaseDurationAnchor) -> StoredAnchor:
+    if isinstance(anchor, CaseDurationEventAnchor):
+        if (change := to_change_anchor(anchor)) is not None:
+            return StoredAnchor(change, converted_from=anchor)
+    return StoredAnchor(anchor)
+
+
+def _keep_conversion_source(
+    stored: StoredAnchor, event: CaseDurationEventAnchor | None
+) -> StoredAnchor:
+    """Keep the stored event anchor a written change anchor converts from."""
+    if (
+        stored.converted_from is None
+        and isinstance(stored.anchor, CaseDurationChangeAnchor)
+        and event is not None
+        and to_change_anchor(event) == stored.anchor
+    ):
+        return StoredAnchor(stored.anchor, converted_from=event)
+    return stored
 
 
 def _converted(

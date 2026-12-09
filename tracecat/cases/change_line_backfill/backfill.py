@@ -174,7 +174,7 @@ class CaseEventChangeBackfill:
     async def _next_batch(
         self, *, after_surrogate_id: int, batch_size: int
     ) -> list[_StoredEvent]:
-        # case_id leads an index on the lines, so this probe stays narrow.
+        # Reads ix_case_event_change_case_event, one index probe per event.
         has_lines = exists().where(
             CaseEventChange.case_id == CaseEvent.case_id,
             CaseEventChange.event_id == CaseEvent.id,

@@ -9,13 +9,14 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 
-from temporalio import activity, workflow
+from temporalio import activity
 
-with workflow.unsafe.imports_passed_through():
-    from tracecat.cases.change_line_backfill.types import (
-        CaseEventChangeBackfillReport,
-    )
-
+from tracecat.cases.change_line_backfill.backfill import (
+    CaseEventChangeBackfill,
+    report_from_heartbeat,
+)
+from tracecat.cases.change_line_backfill.types import CaseEventChangeBackfillReport
+from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 
 _KEEP_ALIVE_SECONDS = 60
 """How often the activity heartbeats while a batch is still running."""
@@ -31,12 +32,6 @@ async def case_event_change_backfill_activity(
         start_after: Start after this ``case_event.surrogate_id``, such as
             where an earlier run ended.
     """
-    from tracecat.cases.change_line_backfill.backfill import (
-        CaseEventChangeBackfill,
-        report_from_heartbeat,
-    )
-    from tracecat.db.engine import get_async_session_bypass_rls_context_manager
-
     resume_from = report_from_heartbeat(
         activity.info().heartbeat_details
     ) or CaseEventChangeBackfillReport(last_surrogate_id=start_after)

@@ -27,6 +27,7 @@ from tracecat.cases.durations.schemas import (
     CaseDurationAnchorSelection,
     CaseDurationChangeAnchor,
     anchor_kind,
+    canonical_change_field,
 )
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.schemas import (
@@ -634,9 +635,30 @@ class CaseDurationAnchorSpec(BaseModel):
     )
 
 
+class CaseDurationChangeAnchorSpec(CaseDurationChangeAnchor):
+    """A field change boundary describing one end of a case duration.
+
+    Tags and dropdowns are named by ref, as the case tag and dropdown files
+    name them, so the file means the same in every workspace:
+    ``tag:<tag ref>``, ``dropdown:<dropdown ref>``, and option refs in a
+    dropdown anchor's ``from_values`` and ``to_values``. Other fields are
+    written as change anchors write them.
+    """
+
+    @field_validator("field")
+    @classmethod
+    def validate_field(cls, value: str) -> str:
+        kind, _, ref = value.partition(":")
+        if kind in ("tag", "dropdown"):
+            if not ref:
+                raise ValueError(f"{kind}: needs a ref")
+            return value
+        return canonical_change_field(value)
+
+
 type CaseDurationAnchorSpecVariant = Annotated[
     Annotated[CaseDurationAnchorSpec, Tag("event")]
-    | Annotated[CaseDurationChangeAnchor, Tag("change")],
+    | Annotated[CaseDurationChangeAnchorSpec, Tag("change")],
     Discriminator(anchor_kind),
 ]
 """An event boundary, or (version 2) a field change boundary with ``kind: change``."""
@@ -647,8 +669,9 @@ class CaseDurationResourceSpec(BaseModel):
 
     Version 1 anchors are event boundaries. Version 2 also allows change
     anchors (``kind: change``); a duration with no change anchor is still
-    written as version 1. Event anchors on value changes are stored as change
-    anchors on import, so such a version 1 file exports as version 2.
+    written as version 1. Once the one-off move to change anchors is done,
+    event anchors on value changes are stored as change anchors on import, so
+    such a version 1 file exports as version 2.
     """
 
     model_config = ConfigDict(extra="forbid")

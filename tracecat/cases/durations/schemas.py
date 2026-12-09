@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Any, Literal
@@ -14,6 +15,7 @@ from pydantic import (
     Field,
     PrivateAttr,
     Tag,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -23,8 +25,13 @@ from tracecat.cases.change_fields import (
     has_creation_lines,
     parse_change_field,
 )
-from tracecat.cases.constants import TASK_CHANGE_ATTRIBUTES
+from tracecat.cases.constants import (
+    CREATED_LINE_FIXED_FIELDS,
+    TASK_CHANGE_ATTRIBUTES,
+    TASK_CREATED_LINE_ATTRIBUTES,
+)
 from tracecat.cases.dropdowns.schemas import CaseDropdownValueRead
+from tracecat.cases.durations.types import EventMatch
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.change_sets.enums import ChangeActorType
@@ -35,6 +42,37 @@ class CaseDurationAnchorSelection(StrEnum):
 
     FIRST = "first"
     LAST = "last"
+
+
+EVENT_FILTER_DATA_PATHS: Mapping[str, str] = {
+    "new_values": "data.new",
+    "tag_refs": "data.tag_ref",
+    "field_ids": "data.changes.field",
+    "dropdown_definition_id": "data.definition_id",
+    "dropdown_option_ids": "data.new_option_id",
+}
+"""Each typed event filter, and the path in a case event it matches. Stored
+anchors from before the typed filters name these paths directly."""
+
+_CATEGORY_FILTER_EVENT_TYPES = frozenset(
+    {
+        CaseEventType.PRIORITY_CHANGED,
+        CaseEventType.SEVERITY_CHANGED,
+        CaseEventType.STATUS_CHANGED,
+    }
+)
+_TAG_FILTER_EVENT_TYPES = frozenset(
+    {CaseEventType.TAG_ADDED, CaseEventType.TAG_REMOVED}
+)
+_FILTERS_BY_EVENT_TYPE: Mapping[CaseEventType, frozenset[str]] = {
+    **dict.fromkeys(_CATEGORY_FILTER_EVENT_TYPES, frozenset({"new_values"})),
+    **dict.fromkeys(_TAG_FILTER_EVENT_TYPES, frozenset({"tag_refs"})),
+    CaseEventType.FIELDS_CHANGED: frozenset({"field_ids"}),
+    CaseEventType.DROPDOWN_VALUE_CHANGED: frozenset(
+        {"dropdown_definition_id", "dropdown_option_ids"}
+    ),
+}
+"""The filters each event type accepts; every other type accepts none."""
 
 
 class CaseDurationEventFilters(BaseModel):
@@ -63,14 +101,12 @@ class CaseDurationEventFilters(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    def active(self) -> dict[str, Any]:
+        """The filters that are set, by name (see ``EVENT_FILTER_DATA_PATHS``)."""
+        return self.model_dump(mode="json", exclude_defaults=True)
+
     def is_empty(self) -> bool:
-        return (
-            not self.new_values
-            and not self.tag_refs
-            and not self.field_ids
-            and self.dropdown_definition_id is None
-            and not self.dropdown_option_ids
-        )
+        return not self.active()
 
 
 class CaseDurationEventAnchor(BaseModel):
@@ -97,10 +133,79 @@ class CaseDurationEventAnchor(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # Set only by ``from_stored``, for anchors read from storage or a Git spec.
     _has_unsupported_filters: bool = PrivateAttr(default=False)
     _allow_empty_required_filters: bool = PrivateAttr(default=False)
     _timestamp_path: str = PrivateAttr(default="created_at")
     _stored_field_filters: dict[str, Any] = PrivateAttr(default_factory=dict)
+
+    @classmethod
+    def from_stored(
+        cls,
+        event_type: CaseEventType,
+        *,
+        timestamp_path: str = "created_at",
+        field_filters: Mapping[str, Any] | None = None,
+        selection: CaseDurationAnchorSelection = CaseDurationAnchorSelection.FIRST,
+    ) -> CaseDurationEventAnchor:
+        """An event anchor from its stored form, legacy filters included.
+
+        The raw filters are kept on the anchor, so storing it again writes
+        them as they were.
+        """
+        raw_filters = dict(field_filters or {})
+        filters, has_unsupported_filters = filters_from_storage(event_type, raw_filters)
+        allow_empty_required_filters = False
+        anchor: CaseDurationEventAnchor | None = None
+        if not has_unsupported_filters:
+            try:
+                anchor = cls(
+                    event_type=event_type, filters=filters, selection=selection
+                )
+            except ValueError:
+                if not raw_filters and filters.is_empty():
+                    allow_empty_required_filters = True
+                else:
+                    has_unsupported_filters = True
+        if anchor is None:
+            anchor = cls.model_construct(
+                event_type=event_type, filters=filters, selection=selection
+            )
+        anchor._has_unsupported_filters = has_unsupported_filters
+        anchor._allow_empty_required_filters = allow_empty_required_filters
+        anchor._timestamp_path = timestamp_path
+        anchor._stored_field_filters = raw_filters
+        return anchor
+
+    @property
+    def timestamp_path(self) -> str:
+        """The event path the match's time is read from: ``created_at``,
+        unless a legacy anchor stored another."""
+        return self._timestamp_path
+
+    @property
+    def has_unsupported_filters(self) -> bool:
+        """Whether the stored filters are ones the typed filters can't hold."""
+        return self._has_unsupported_filters
+
+    @property
+    def stored_field_filters(self) -> dict[str, Any]:
+        """The filters as they are stored: the stored ones as read, legacy
+        ones included, else the typed filters that are set."""
+        if self._stored_field_filters:
+            return dict(self._stored_field_filters)
+        return self.filters.active()
+
+    @property
+    def event_path_filters(self) -> dict[str, Any]:
+        """The filters keyed by the case event path each matches, for the
+        Python scan of legacy anchors."""
+        if self._has_unsupported_filters:
+            return dict(self._stored_field_filters)
+        return {
+            EVENT_FILTER_DATA_PATHS[name]: value
+            for name, value in self.filters.active().items()
+        }
 
     @property
     def is_legacy(self) -> bool:
@@ -117,10 +222,8 @@ class CaseDurationEventAnchor(BaseModel):
             return self
 
         filters = self.filters
-        allowed_fields = _allowed_filter_fields_for_event_type(self.event_type)
-        active_fields = _active_filter_fields(filters)
-        unsupported = active_fields - allowed_fields
-        if unsupported:
+        allowed = _FILTERS_BY_EVENT_TYPE.get(self.event_type, frozenset())
+        if unsupported := set(filters.active()) - allowed:
             fields = ", ".join(sorted(unsupported))
             raise ValueError(
                 f"Unsupported filters for {self.event_type.value}: {fields}"
@@ -142,44 +245,67 @@ class CaseDurationEventAnchor(BaseModel):
         return self
 
 
-_CATEGORY_FILTER_EVENT_TYPES = frozenset(
-    {
-        CaseEventType.PRIORITY_CHANGED,
-        CaseEventType.SEVERITY_CHANGED,
-        CaseEventType.STATUS_CHANGED,
-    }
+def filters_from_storage(
+    event_type: CaseEventType, raw_filters: Mapping[str, Any]
+) -> tuple[CaseDurationEventFilters, bool]:
+    """Typed filters from stored ones, and whether the stored ones are
+    unsupported: legacy filters SQL can't match."""
+    if not raw_filters:
+        return CaseDurationEventFilters(), False
+
+    if raw_filters.keys() <= EVENT_FILTER_DATA_PATHS.keys():
+        try:
+            return CaseDurationEventFilters.model_validate(raw_filters), False
+        except ValidationError:
+            # Typed keys with values of the wrong shape (a hand-edited Git
+            # spec, say) are treated like any other filter SQL can't match.
+            return CaseDurationEventFilters(), True
+
+    filters = _path_filters_to_typed(event_type, raw_filters)
+    if filters is not None:
+        return filters, False
+    return CaseDurationEventFilters(), True
+
+
+def _path_filters_to_typed(
+    event_type: CaseEventType, raw_filters: Mapping[str, Any]
+) -> CaseDurationEventFilters | None:
+    """Typed filters from filters stored by event path, when they name
+    exactly the paths of the event type's typed filters."""
+    names = _FILTERS_BY_EVENT_TYPE.get(event_type, frozenset())
+    if not names or raw_filters.keys() != {
+        EVENT_FILTER_DATA_PATHS[name] for name in names
+    }:
+        return None
+    values: dict[str, str | list[str]] = {}
+    for name in names:
+        raw_value = raw_filters[EVENT_FILTER_DATA_PATHS[name]]
+        if name == "dropdown_definition_id":
+            if not isinstance(raw_value, str):
+                return None
+            values[name] = raw_value
+        elif items := _string_values(raw_value):
+            values[name] = items
+        else:
+            return None
+    return CaseDurationEventFilters.model_validate(values)
+
+
+def _string_values(value: Any) -> list[str]:
+    """The strings of a stored filter value: one string, or a list's strings."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list | tuple):
+        return [item for item in value if isinstance(item, str)]
+    return []
+
+
+_CREATION_VALUE_FIELDS = (
+    f"{', '.join(sorted(CREATED_LINE_FIXED_FIELDS))}, custom fields "
+    f"(field:<ref>) and task:*:<attribute> for "
+    f"{', '.join(sorted(TASK_CREATED_LINE_ATTRIBUTES))}"
 )
-_TAG_FILTER_EVENT_TYPES = frozenset(
-    {CaseEventType.TAG_ADDED, CaseEventType.TAG_REMOVED}
-)
-
-
-def _active_filter_fields(filters: CaseDurationEventFilters) -> set[str]:
-    fields: set[str] = set()
-    if filters.new_values:
-        fields.add("new_values")
-    if filters.tag_refs:
-        fields.add("tag_refs")
-    if filters.field_ids:
-        fields.add("field_ids")
-    if filters.dropdown_definition_id is not None:
-        fields.add("dropdown_definition_id")
-    if filters.dropdown_option_ids:
-        fields.add("dropdown_option_ids")
-    return fields
-
-
-def _allowed_filter_fields_for_event_type(event_type: CaseEventType) -> set[str]:
-    if event_type in _CATEGORY_FILTER_EVENT_TYPES:
-        return {"new_values"}
-    if event_type in _TAG_FILTER_EVENT_TYPES:
-        return {"tag_refs"}
-    if event_type is CaseEventType.FIELDS_CHANGED:
-        return {"field_ids"}
-    if event_type is CaseEventType.DROPDOWN_VALUE_CHANGED:
-        return {"dropdown_definition_id", "dropdown_option_ids"}
-    return set()
-
+"""The fields with values set at creation, for ``ignore_creation`` text."""
 
 type ChangeValue = str | int | float | bool | None
 """One value a field can change from or to. None means the field is unset."""
@@ -221,6 +347,14 @@ class CaseDurationActorFilter(BaseModel):
     )
 
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("types")
+    @classmethod
+    def validate_types(cls, value: list[ChangeActorType]) -> list[ChangeActorType]:
+        # Change sets never record an unknown actor, so it would match nothing.
+        if ChangeActorType.UNKNOWN in value:
+            raise ValueError("Actor type 'unknown' matches no change")
+        return value
 
     def is_empty(self) -> bool:
         return not self.types and not self.via and not self.overrides_only
@@ -274,9 +408,8 @@ class CaseDurationChangeAnchor(BaseModel):
             "Skip the values a case or task was created with, so only later "
             'changes match. For example, with to_values ["high"], a case '
             "created with high priority doesn't match until its priority "
-            "changes. Only priority, severity, verdict, assignee, summary, "
-            "description, custom fields and task attributes other than status "
-            "and workflow have values set at creation."
+            f"changes. Only {_CREATION_VALUE_FIELDS} have values set at "
+            "creation."
         ),
     )
     selection: CaseDurationAnchorSelection = Field(
@@ -289,22 +422,14 @@ class CaseDurationChangeAnchor(BaseModel):
     @field_validator("field")
     @classmethod
     def validate_field(cls, value: str) -> str:
-        if (parsed := parse_change_field(value)) is not None:
-            # Canonical form, as change line keys write it (e.g. UUIDs).
-            return format_change_field(parsed)
-        if value.startswith("task:*:"):
-            attributes = ", ".join(sorted(TASK_CHANGE_ATTRIBUTES))
-            raise ValueError(f"Task attribute must be one of: {attributes}")
-        raise ValueError(f"Unsupported change anchor field: {value}")
+        return canonical_change_field(value)
 
     @model_validator(mode="after")
     def validate_ignore_creation(self) -> CaseDurationChangeAnchor:
         if self.ignore_creation and not field_has_creation_lines(self.field):
             raise ValueError(
                 f"{self.field} has no values set at creation; "
-                "ignore_creation applies only to priority, severity, verdict, "
-                "assignee, summary, description, custom fields and task "
-                "attributes other than status and workflow"
+                f"ignore_creation applies only to {_CREATION_VALUE_FIELDS}"
             )
         return self
 
@@ -316,6 +441,21 @@ class CaseDurationChangeAnchor(BaseModel):
         if value is not None and not value:
             raise ValueError("Omit the list to match any value; it cannot be empty")
         return value
+
+
+def canonical_change_field(value: str) -> str:
+    """A change anchor's field in canonical form, as change line keys write
+    it (lowercase UUIDs, for example).
+
+    Raises:
+        ValueError: If the field names no field a change anchor can match.
+    """
+    if (parsed := parse_change_field(value)) is not None:
+        return format_change_field(parsed)
+    if value.startswith("task:*:"):
+        attributes = ", ".join(sorted(TASK_CHANGE_ATTRIBUTES))
+        raise ValueError(f"Task attribute must be one of: {attributes}")
+    raise ValueError(f"Unsupported change anchor field: {value}")
 
 
 def is_legacy_anchor(
@@ -467,6 +607,33 @@ class CaseDurationComputation(BaseModel):
     started_at: datetime | None
     ended_at: datetime | None
     duration: timedelta | None
+
+    @classmethod
+    def from_matches(
+        cls,
+        definition: CaseDurationDefinitionRead,
+        start: EventMatch | None,
+        end: EventMatch | None,
+    ) -> CaseDurationComputation:
+        """One definition's duration from its start and end matches.
+
+        An end before the start is dropped, so the duration stays open.
+        """
+        started_at = start.at if start else None
+        ended_at = end.at if end else None
+        if started_at and ended_at and ended_at < started_at:
+            end = None
+            ended_at = None
+        return cls(
+            duration_id=definition.id,
+            name=definition.name,
+            description=definition.description,
+            start_event_id=start.event_id if start else None,
+            end_event_id=end.event_id if end else None,
+            started_at=started_at,
+            ended_at=ended_at,
+            duration=ended_at - started_at if started_at and ended_at else None,
+        )
 
 
 class CaseDurationMetric(BaseModel):

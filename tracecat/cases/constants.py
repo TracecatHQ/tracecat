@@ -1,3 +1,5 @@
+from tracecat.cases.enums import CaseEventType
+
 RESERVED_CASE_FIELDS = ["id", "created_at", "updated_at", "case_id"]
 
 MAX_PAYLOAD_FIELDS = 100
@@ -56,3 +58,20 @@ TASK_CREATED_LINE_ATTRIBUTES = frozenset(
 )
 """Task attributes that creating a task writes a change line for, when set
 (not status or workflow; see ``tracecat.cases.change_lines``)."""
+
+OCCURRENCE_EVENT_TYPES = frozenset(
+    {
+        CaseEventType.CASE_CREATED,
+        CaseEventType.CASE_VIEWED,
+        CaseEventType.CASE_DELETED,
+        CaseEventType.COMMENT_CREATED,
+        CaseEventType.COMMENT_UPDATED,
+        CaseEventType.COMMENT_DELETED,
+        CaseEventType.COMMENT_REPLY_CREATED,
+        CaseEventType.COMMENT_REPLY_UPDATED,
+        CaseEventType.COMMENT_REPLY_DELETED,
+    }
+)
+"""Case event types that are occurrences, not changes to a field. Duration
+anchors on them stay event anchors (see
+``tracecat.cases.durations.conversion``)."""

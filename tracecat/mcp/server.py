@@ -11321,6 +11321,22 @@ async def update_case_field(
 # ---------------------------------------------------------------------------
 
 
+def _case_duration_tool_error(e: Exception, action: str) -> ToolError:
+    match e:
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case (
+            EntitlementRequired()
+            | TracecatNotFoundError()
+            | TracecatValidationError()
+            | ValueError()
+        ):
+            return ToolError(str(e))
+        case _:
+            logger.error(f"Failed to {action}", error=str(e))
+            return ToolError(f"Failed to {action}: {e}")
+
+
 @mcp.tool()
 async def list_case_duration_definitions(
     workspace_id: uuid.UUID,
@@ -11351,16 +11367,8 @@ async def list_case_duration_definitions(
             )
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to list case duration definitions", error=str(e))
-        raise ToolError(f"Failed to list case duration definitions: {e}") from None
+        raise _case_duration_tool_error(e, "list case duration definitions") from e
 
 
 @mcp.tool()
@@ -11381,16 +11389,8 @@ async def get_case_duration_definition(
             return await svc.get_definition(definition_id)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to get case duration definition", error=str(e))
-        raise ToolError(f"Failed to get case duration definition: {e}") from None
+        raise _case_duration_tool_error(e, "get case duration definition") from e
 
 
 @mcp.tool()
@@ -11430,9 +11430,11 @@ async def create_case_duration_definition(
     `types` (user, agent, service_account, system), `via` (direct, workflow,
     mcp) and `overrides_only`. `ignore_creation` skips the values a case or
     task was created with. `selection` picks the first or last match; the end only
-    counts matches at or after the start. Once the one-off move after an
-    upgrade has run, an event anchor on a value change (such as
-    status_changed) is stored as the equivalent change anchor.
+    counts matches at or after the start. A change anchor matches only cases
+    with change-line history: older cases match once the automatic backfill
+    after an upgrade has run. Once the one-off move after that backfill has
+    run, an event anchor on a value change (such as status_changed) is
+    stored as the equivalent change anchor.
 
     Returns JSON with the created definition.
     """
@@ -11449,18 +11451,8 @@ async def create_case_duration_definition(
             return await svc.create_definition(params)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to create case duration definition", error=str(e))
-        raise ToolError(f"Failed to create case duration definition: {e}") from None
+        raise _case_duration_tool_error(e, "create case duration definition") from e
 
 
 @mcp.tool()
@@ -11480,11 +11472,13 @@ async def update_case_duration_definition(
         workspace_id: The workspace ID.
         definition_id: The definition to update.
         name: New unique display name.
-        description: New description.
+        description: New description. Pass an empty string to clear it.
         start_anchor: New start anchor.
         end_anchor: New end anchor.
 
-    Anchors take the same shape as in `create_case_duration_definition`.
+    Anchors take the same shape as in `create_case_duration_definition`. A
+    change anchor matches only cases with change-line history: older cases
+    match once the automatic backfill after an upgrade has run.
 
     Returns JSON with the updated definition.
     """
@@ -11495,31 +11489,21 @@ async def update_case_duration_definition(
             key: value
             for key, value in {
                 "name": name,
-                "description": description,
                 "start_anchor": start_anchor,
                 "end_anchor": end_anchor,
             }.items()
             if value is not None
         }
+        if description is not None:
+            # An empty string clears the description.
+            updates["description"] = description or None
         params = CaseDurationDefinitionUpdate.model_validate(updates)
         async with CaseDurationDefinitionService.with_session(role=role) as svc:
             return await svc.update_definition(definition_id, params)
     except ToolError:
         raise
-    except ScopeDeniedError as e:
-        required = ", ".join(e.required_scopes)
-        raise ToolError(f"Missing required scope: {required}") from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except TracecatNotFoundError as e:
-        raise ToolError(str(e)) from e
-    except TracecatValidationError as e:
-        raise ToolError(str(e)) from e
-    except ValueError as e:
-        raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to update case duration definition", error=str(e))
-        raise ToolError(f"Failed to update case duration definition: {e}") from None
+        raise _case_duration_tool_error(e, "update case duration definition") from e
 
 
 # ---------------------------------------------------------------------------

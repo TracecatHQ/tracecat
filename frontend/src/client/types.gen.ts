@@ -3523,7 +3523,7 @@ export type CaseDurationChangeAnchor_Input = {
    */
   actor?: CaseDurationActorFilter | null
   /**
-   * Skip the values a case or task was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only priority, severity, verdict, assignee, summary, description, custom fields and task attributes other than status and workflow have values set at creation.
+   * Skip the values a case or task was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only assignee, description, priority, severity, summary, verdict, custom fields (field:<ref>) and task:*:<attribute> for assignee, default_trigger_values, description, priority, response_action_id, title have values set at creation.
    */
   ignore_creation?: boolean
   /**
@@ -3562,7 +3562,7 @@ export type CaseDurationChangeAnchor_Output = {
    */
   actor?: CaseDurationActorFilter | null
   /**
-   * Skip the values a case or task was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only priority, severity, verdict, assignee, summary, description, custom fields and task attributes other than status and workflow have values set at creation.
+   * Skip the values a case or task was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only assignee, description, priority, severity, summary, verdict, custom fields (field:<ref>) and task:*:<attribute> for assignee, default_trigger_values, description, priority, response_action_id, title have values set at creation.
    */
   ignore_creation?: boolean
   /**
@@ -4390,7 +4390,7 @@ export type CaseSearchRequest = {
   field_ids?: Array<string> | null
   include_durations?: boolean
   /**
-   * With include_durations, compute only these duration definitions. Omit to compute every definition; unknown IDs are ignored.
+   * Compute only these duration definitions; giving them turns on include_durations. Omit to compute every definition; unknown IDs are ignored.
    */
   duration_definition_ids?: Array<string> | null
   include_payload?: boolean

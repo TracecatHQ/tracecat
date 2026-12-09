@@ -3790,10 +3790,13 @@ class CaseDropdownValue(Base):
 class CaseDurationDefinition(WorkspaceModel):
     """Workspace-defined case duration metric anchored on case events.
 
-    Each side (start and end) is either an event anchor, stored in the
-    ``<side>_event_type``, ``_timestamp_path``, ``_field_filters`` and
-    ``_selection`` columns, or a change anchor, stored as a versioned JSON
-    document in ``<side>_anchor`` with ``<side>_event_type`` null.
+    Each side (start and end) has event columns (``<side>_event_type``,
+    ``_timestamp_path``, ``_field_filters`` and ``_selection``) and a change
+    anchor column (``<side>_anchor``, a versioned JSON document). An event
+    anchor fills the event columns. A change anchor converted from an event
+    anchor is stored in the document, next to that event anchor. A change
+    anchor built as one leaves ``<side>_event_type`` null. See
+    ``tracecat.cases.durations.storage``.
     """
 
     __tablename__ = "case_duration_definition"
@@ -3803,16 +3806,22 @@ class CaseDurationDefinition(WorkspaceModel):
             "name",
             name="uq_case_duration_definition_workspace_name",
         ),
-        # Each side is stored one way: an event type or a change anchor.
+        # Each side stores an event type, a change anchor document, or both
+        # (a converted change anchor keeps its event anchor); a document is
+        # a JSON object.
         CheckConstraint(
-            "(start_event_type IS NOT NULL) <> "
-            "(jsonb_typeof(start_anchor) IS NOT DISTINCT FROM 'object')",
-            name="start_anchor_stored_once",
+            "(start_event_type IS NOT NULL AND "
+            "coalesce(jsonb_typeof(start_anchor), 'null') IN ('null', 'object')) "
+            "OR (start_event_type IS NULL AND "
+            "coalesce(jsonb_typeof(start_anchor), 'null') = 'object')",
+            name="start_anchor_stored",
         ),
         CheckConstraint(
-            "(end_event_type IS NOT NULL) <> "
-            "(jsonb_typeof(end_anchor) IS NOT DISTINCT FROM 'object')",
-            name="end_anchor_stored_once",
+            "(end_event_type IS NOT NULL AND "
+            "coalesce(jsonb_typeof(end_anchor), 'null') IN ('null', 'object')) "
+            "OR (end_event_type IS NULL AND "
+            "coalesce(jsonb_typeof(end_anchor), 'null') = 'object')",
+            name="end_anchor_stored",
         ),
     )
 
@@ -4576,6 +4585,8 @@ class CaseEventChange(Base):
             "created_at",
             postgresql_using="brin",
         ),
+        # Whether an event has lines, for the change line backfill.
+        Index("ix_case_event_change_case_event", "case_id", "event_id"),
         # Overrides, newest first: only override lines.
         Index(
             "ix_case_event_change_override",

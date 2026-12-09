@@ -490,12 +490,12 @@ Case field and table `type` values are:
 
 ## Case duration tools
 
-A case duration is the time from a start anchor to an end anchor on each case, computed when read (`search_cases` with `include_durations`). All need the case add-ons entitlement.
+A case duration is the time from a start anchor to an end anchor on each case, computed when read (`search_cases` with `include_durations`, or with `duration_definition_ids`, which turns it on). All need the case add-ons entitlement.
 
 - `list_case_duration_definitions(workspace_id, limit=20, cursor=None)` and `get_case_duration_definition(workspace_id, definition_id)` need `case:read`.
 - `create_case_duration_definition(workspace_id, name, start_anchor, end_anchor, description=None)` needs `case:create`.
-- `update_case_duration_definition(workspace_id, definition_id, name=None, description=None, start_anchor=None, end_anchor=None)` needs `case:update`. The next read uses the new definition over each case's whole history.
-- An anchor is an event anchor (`{"kind": "event", "event_type": "case_created"}`, for occurrences such as case created, case viewed and comments) or a change anchor on one field (`{"kind": "change", "field": "status", "from_values": ["new"], "to_values": ["in_progress"], "actor": {"types": ["user"], "via": ["direct"]}}`). A change anchor's previous value is the new value of the field's change before it, or for a field's first change, that change's recorded old value. Changes recorded before change sets existed have no actor and never match an actor filter. `ignore_creation` skips the values a case or task was created with. Once the one-off move after an upgrade has run, an event anchor on a value change (such as `status_changed`) is stored as the equivalent change anchor.
+- `update_case_duration_definition(workspace_id, definition_id, name=None, description=None, start_anchor=None, end_anchor=None)` needs `case:update`. Pass `description=""` to clear the description. The next read uses the new definition over each case's whole history.
+- An anchor is an event anchor (`{"kind": "event", "event_type": "case_created"}`, for occurrences such as case created, case viewed and comments) or a change anchor on one field (`{"kind": "change", "field": "status", "from_values": ["new"], "to_values": ["in_progress"], "actor": {"types": ["user"], "via": ["direct"]}}`). A change anchor's previous value is the new value of the field's change before it, or for a field's first change, that change's recorded old value. Changes recorded before change sets existed have no actor and never match an actor filter. `ignore_creation` skips the values a case or task was created with. A change anchor matches only cases with change-line history; older cases match once the automatic backfill after an upgrade has run. Once the one-off move after that backfill has run, an event anchor on a value change (such as `status_changed`, but not `tag_added` or `tag_removed`) is stored as the equivalent change anchor, next to the event anchor it came from.
 - There is no delete tool; delete definitions in the UI or REST API.
 
 ## Case dropdown tools

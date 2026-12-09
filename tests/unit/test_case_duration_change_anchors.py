@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
+from tracecat.cases.durations.probe_plan import plan_probes
 from tracecat.cases.durations.schemas import (
     CaseDurationActorFilter,
     CaseDurationAnchorSelection,
@@ -26,7 +27,6 @@ from tracecat.cases.durations.schemas import (
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
-    _plan_probes,
 )
 from tracecat.cases.durations.storage import (
     change_anchor_from_storage,
@@ -448,7 +448,7 @@ async def test_change_anchor_cannot_pair_with_a_legacy_anchor(
 
 
 def test_planner_shares_identical_change_probes() -> None:
-    plan = _plan_probes(
+    plan = plan_probes(
         [
             CaseDurationDefinitionRead(
                 id=uuid.uuid4(),
@@ -473,7 +473,16 @@ def test_change_anchor_accepts_known_fields(field: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "field", ["statuses", "tag:not-a-uuid", "task:*:color", "task:abc:status", ""]
+    "field",
+    [
+        "statuses",
+        "tag:not-a-uuid",
+        "task:*:color",
+        "task:abc:status",
+        "",
+        "field:status\n",
+        "field:risk-score",
+    ],
 )
 def test_change_anchor_rejects_unknown_fields(field: str) -> None:
     with pytest.raises(ValidationError):
@@ -483,3 +492,9 @@ def test_change_anchor_rejects_unknown_fields(field: str) -> None:
 def test_change_anchor_rejects_empty_value_lists() -> None:
     with pytest.raises(ValidationError, match="cannot be empty"):
         CaseDurationChangeAnchor(field="status", to_values=[])
+
+
+def test_actor_filter_rejects_the_unknown_actor_type() -> None:
+    """Change sets never record an unknown actor, so it would match nothing."""
+    with pytest.raises(ValidationError, match="matches no change"):
+        CaseDurationActorFilter(types=[ChangeActorType.UNKNOWN])

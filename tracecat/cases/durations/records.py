@@ -12,11 +12,19 @@ from tracecat.cases.durations.schemas import (
     CaseDurationRead,
     CaseDurationUpdate,
 )
-from tracecat.cases.durations.service import CaseDurationService
+from tracecat.cases.durations.service import (
+    CaseDurationService,
+    load_definition_entity,
+)
 from tracecat.cases.event_schemas import CaseDurationSnapshot, DurationChangedEvent
 from tracecat.cases.events import CaseEventsService
 from tracecat.db.errors import is_unique_violation
-from tracecat.db.models import Case, CaseDuration, CaseEvent
+from tracecat.db.models import (
+    Case,
+    CaseDuration,
+    CaseDurationDefinition,
+    CaseEvent,
+)
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.service import requires_entitlement
 from tracecat.tiers.enums import Entitlement
@@ -38,7 +46,7 @@ class CaseDurationRecordsService(CaseDurationService):
         """Create a persisted case duration record."""
 
         case_obj = await self._resolve_case(case)
-        definition = await self.definitions.get_definition(params.definition_id)
+        definition = await self._definition(params.definition_id)
         await self._ensure_unique_case_duration(case_obj.id, params.definition_id)
         await self._validate_event_references(
             case_obj.id, params.start_event_id, params.end_event_id
@@ -98,7 +106,7 @@ class CaseDurationRecordsService(CaseDurationService):
         old = CaseDurationSnapshot.model_validate(entity)
 
         if (definition_id := updates.get("definition_id")) is not None:
-            await self.definitions.get_definition(definition_id)
+            await self._definition(definition_id)
             await self._ensure_unique_case_duration(
                 case_obj.id, definition_id, exclude_id=entity.id
             )
@@ -118,7 +126,7 @@ class CaseDurationRecordsService(CaseDurationService):
         try:
             new = CaseDurationSnapshot.model_validate(entity)
             if new != old:
-                definition = await self.definitions.get_definition(new.definition_id)
+                definition = await self._definition(new.definition_id)
                 await self._record_duration_change(
                     case_obj,
                     entity.id,
@@ -147,7 +155,7 @@ class CaseDurationRecordsService(CaseDurationService):
         entity = await self._get_case_duration_entity(
             duration_id, case_obj.id, for_update=True
         )
-        definition = await self.definitions.get_definition(entity.definition_id)
+        definition = await self._definition(entity.definition_id)
         await self._record_duration_change(
             case_obj,
             entity.id,
@@ -157,6 +165,13 @@ class CaseDurationRecordsService(CaseDurationService):
         )
         await self.session.delete(entity)
         await self.session.commit()
+
+    async def _definition(self, definition_id: uuid.UUID) -> CaseDurationDefinition:
+        # The endpoints check their own write scope; reading the definition
+        # here must not also need case:read.
+        return await load_definition_entity(
+            self.session, self.workspace_id, definition_id
+        )
 
     async def _record_duration_change(
         self,

@@ -23,7 +23,12 @@ class CaseEventChangeBackfillReport:
     """Totals for one backfill run, so far or at the end.
 
     Also the activity's heartbeat details, so a retried attempt resumes after
-    ``last_surrogate_id`` and keeps adding to these totals.
+    ``last_surrogate_id`` and keeps adding to these totals. After a retry the
+    totals can be approximate: a batch that committed after the last
+    heartbeat drops out of them for the events it wrote lines for, which the
+    scan doesn't read again, and counts twice for the events it skipped,
+    which it does. The lines themselves stay correct, and resuming is
+    idempotent.
     """
 
     last_surrogate_id: int = 0

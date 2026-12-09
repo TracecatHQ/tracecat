@@ -13,11 +13,11 @@ from tracecat.cases.change_line_backfill.activities import (
     case_event_change_backfill_activity,
 )
 from tracecat.cases.durations.move import case_duration_move_lifespan
-from tracecat.cases.durations.move_workflow import (
-    CaseDurationMoveWorkflow,
+from tracecat.cases.durations.move_activities import (
     case_duration_move_done_activity,
     move_case_duration_definitions_activity,
 )
+from tracecat.cases.durations.move_workflow import CaseDurationMoveWorkflow
 from tracecat.cases.triggers.dispatcher import (
     CaseTriggerDispatcher,
     case_trigger_dispatcher_lifespan,

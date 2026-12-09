@@ -18,18 +18,19 @@ from tracecat.cases.durations import (
     CaseDurationEventAnchor,
     CaseDurationEventFilters,
 )
+from tracecat.cases.durations.probe_plan import plan_probes
 from tracecat.cases.durations.records import CaseDurationRecordsService
-from tracecat.cases.durations.schemas import CaseDurationChangeAnchor, is_legacy_anchor
+from tracecat.cases.durations.schemas import (
+    CaseDurationChangeAnchor,
+    filters_from_storage,
+    is_legacy_anchor,
+)
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
-    _plan_probes,
+    to_definition_read,
 )
-from tracecat.cases.durations.storage import (
-    anchor_columns,
-    filters_from_storage,
-    read_anchors,
-)
+from tracecat.cases.durations.storage import anchor_columns, read_anchors
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseUpdate
 from tracecat.cases.service import CasesService
@@ -91,7 +92,7 @@ async def _create_unconverted(
     )
     definition_service.session.add(entity)
     await definition_service.session.flush()
-    return definition_service._to_read_model(entity)
+    return to_definition_read(entity)
 
 
 def make_case_create(
@@ -1182,10 +1183,9 @@ async def test_duration_storage_allows_empty_legacy_filters(
     anchor = read_anchors(entity)[0]
 
     assert isinstance(anchor, CaseDurationEventAnchor)
-    assert not anchor._has_unsupported_filters
-    assert anchor._allow_empty_required_filters
+    assert not anchor.has_unsupported_filters
     assert anchor.filters == CaseDurationEventFilters()
-    assert anchor._stored_field_filters == {}
+    assert anchor.stored_field_filters == {}
     assert not is_legacy_anchor(anchor)
 
 
@@ -1195,7 +1195,7 @@ async def test_probe_planner_rejects_definitions_that_need_a_scan(
 ) -> None:
     """A scanned anchor's key leaves out its legacy filters, so it must never
     reach the planner, where it could share a probe with a probeable anchor."""
-    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    CaseDurationDefinitionService(session=session, role=svc_role)
     assert svc_role.workspace_id is not None
     entity = CaseDurationDefinitionDB(
         id=uuid.uuid4(),
@@ -1210,11 +1210,11 @@ async def test_probe_planner_rejects_definitions_that_need_a_scan(
         end_field_filters={},
         end_selection=CaseDurationAnchorSelection.FIRST,
     )
-    definition = definition_service._to_read_model(entity)
+    definition = to_definition_read(entity)
     assert is_legacy_anchor(definition.start_anchor)
 
     with pytest.raises(ValueError, match="need a Python scan"):
-        _plan_probes([definition])
+        plan_probes([definition])
 
 
 @pytest.mark.anyio

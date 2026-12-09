@@ -1,21 +1,28 @@
 """The one-off move of stored duration definitions to change anchors."""
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 from temporalio.client import Client
 
+from tests.database import TEST_DB_CONFIG
 from tracecat.auth.types import Role
 from tracecat.cases.durations import move as move_module
-from tracecat.cases.durations.conversion import MOVE_DONE_SETTING_KEY, move_is_done
-from tracecat.cases.durations.move import (
-    move_definitions,
-    start_move_unless_done,
+from tracecat.cases.durations.conversion import (
+    MOVE_DONE_SETTING_KEY,
+    MOVE_LOCK_KEY,
+    move_is_done,
+    record_move_done,
+    writes_convert_anchors,
 )
+from tracecat.cases.durations.move import start_move_unless_done
+from tracecat.cases.durations.move_activities import move_definitions
 from tracecat.cases.durations.schemas import (
     CaseDurationChangeAnchor,
     CaseDurationEventAnchor,
@@ -24,6 +31,7 @@ from tracecat.cases.durations.schemas import (
 from tracecat.cases.durations.service import CaseDurationDefinitionService
 from tracecat.cases.durations.storage import anchor_columns
 from tracecat.cases.enums import CaseEventType
+from tracecat.db.locks import pg_advisory_xact_lock
 from tracecat.db.models import CaseDurationDefinition, PlatformSetting
 
 pytestmark = pytest.mark.usefixtures("db")
@@ -106,6 +114,14 @@ async def test_move_converts_value_anchors_and_records_done(
     )
     assert view.end_anchor == viewed
 
+    # The move is additive: the event anchors stay in their columns.
+    await session.refresh(time_to_close)
+    await session.refresh(time_to_view)
+    assert time_to_close.end_event_type is CaseEventType.CASE_CLOSED
+    assert time_to_close.end_anchor is not None
+    assert time_to_view.start_event_type is CaseEventType.PRIORITY_CHANGED
+    assert time_to_view.start_field_filters == {"new_values": ["high"]}
+
     # A second run changes nothing.
     again = await move_definitions(session)
     assert again.definitions_moved == 0
@@ -150,11 +166,11 @@ async def test_move_keeps_a_legacy_paired_definition_whole(
     """A legacy anchor is matched by a Python scan, which can't evaluate a
     change anchor, so its partner stays an event anchor too."""
     assert svc_role.workspace_id is not None
-    legacy_start = CaseDurationEventAnchor(
-        event_type=CaseEventType.STATUS_CHANGED,
-        filters=CaseDurationEventFilters(new_values=["in_progress"]),
+    legacy_start = CaseDurationEventAnchor.from_stored(
+        CaseEventType.STATUS_CHANGED,
+        timestamp_path="data.resolved_at",
+        field_filters={"new_values": ["in_progress"]},
     )
-    legacy_start._timestamp_path = "data.resolved_at"
     closed = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
     definition = await _store_event_definition(
         session, svc_role, "Legacy time to close", legacy_start, closed
@@ -207,3 +223,32 @@ async def test_worker_keeps_checking_until_the_move_is_done(
     await move_module._keep_move_going(Mock(spec=Client), "background")
 
     assert start.await_count == 4
+
+
+@pytest.mark.anyio
+async def test_a_write_waits_for_a_running_move() -> None:
+    """A write that reads the move as not done waits for a running move to
+    commit, then reads it again, so it converts instead of storing an event
+    anchor the move would have converted."""
+    engine = create_async_engine(TEST_DB_CONFIG.test_url, poolclass=NullPool)
+    try:
+        async with AsyncSession(engine) as mover, AsyncSession(engine) as writer:
+            await pg_advisory_xact_lock(mover, MOVE_LOCK_KEY)
+            write = asyncio.create_task(writes_convert_anchors(writer))
+            await asyncio.sleep(0.5)
+            assert not write.done()
+
+            await record_move_done(mover)
+            await mover.commit()
+
+            assert await asyncio.wait_for(write, 10) is True
+            await writer.rollback()
+    finally:
+        async with AsyncSession(engine) as cleanup:
+            await cleanup.execute(
+                delete(PlatformSetting).where(
+                    PlatformSetting.key == MOVE_DONE_SETTING_KEY
+                )
+            )
+            await cleanup.commit()
+        await engine.dispose()

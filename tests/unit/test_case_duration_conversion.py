@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -15,6 +16,7 @@ from tracecat.cases.change_lines import FIXED_FIELDS, change_lines, created_line
 from tracecat.cases.constants import (
     CREATED_LINE_FIXED_FIELDS,
     FIXED_CHANGE_FIELDS,
+    OCCURRENCE_EVENT_TYPES,
     TASK_CHANGE_ATTRIBUTES,
 )
 from tracecat.cases.durations.conversion import (
@@ -126,14 +128,6 @@ def _change(field: str, **kwargs: object) -> CaseDurationChangeAnchor:
         (_event(CaseEventType.ASSIGNEE_CHANGED), _change("assignee")),
         (_event(CaseEventType.CASE_UPDATED), _change("summary")),
         (
-            _event(CaseEventType.TAG_ADDED, tag_refs=["phishing"]),
-            _change(f"tag:{TAG_ID}", to_values=[True]),
-        ),
-        (
-            _event(CaseEventType.TAG_REMOVED, tag_refs=["phishing"]),
-            _change(f"tag:{TAG_ID}", to_values=[False]),
-        ),
-        (
             _event(CaseEventType.FIELDS_CHANGED, field_ids=["risk_score"]),
             _change("field:risk_score"),
         ),
@@ -169,7 +163,7 @@ def _change(field: str, **kwargs: object) -> CaseDurationChangeAnchor:
 def test_value_change_anchors_convert(
     anchor: CaseDurationEventAnchor, expected: CaseDurationChangeAnchor
 ) -> None:
-    assert to_change_anchor(anchor, tag_ids_by_ref={"phishing": TAG_ID}) == expected
+    assert to_change_anchor(anchor) == expected
 
 
 @pytest.mark.parametrize(
@@ -180,10 +174,10 @@ def test_value_change_anchors_convert(
         _event(CaseEventType.CASE_VIEWED),
         _event(CaseEventType.COMMENT_CREATED),
         # One change anchor names one field.
-        _event(CaseEventType.TAG_ADDED, tag_refs=["phishing", "malware"]),
         _event(CaseEventType.FIELDS_CHANGED, field_ids=["a", "b"]),
-        # A tag ref the workspace doesn't have.
-        _event(CaseEventType.TAG_ADDED, tag_refs=["unknown"]),
+        # Tags match by ref, which Git sync carries between workspaces.
+        _event(CaseEventType.TAG_ADDED, tag_refs=["phishing"]),
+        _event(CaseEventType.TAG_REMOVED, tag_refs=["phishing"]),
         # Older events of these types have no change lines.
         _event(CaseEventType.DESCRIPTION_CHANGED),
         _event(CaseEventType.PAYLOAD_CHANGED),
@@ -191,14 +185,29 @@ def test_value_change_anchors_convert(
     ],
 )
 def test_other_anchors_stay_event_anchors(anchor: CaseDurationEventAnchor) -> None:
-    assert to_change_anchor(anchor, tag_ids_by_ref={"phishing": TAG_ID}) is None
+    assert to_change_anchor(anchor) is None
+
+
+@pytest.mark.parametrize("event_type", sorted(OCCURRENCE_EVENT_TYPES))
+def test_occurrences_stay_event_anchors(event_type: CaseEventType) -> None:
+    assert to_change_anchor(_event(event_type)) is None
+
+
+def _legacy(
+    event_type: CaseEventType, timestamp_path: str, **filters: object
+) -> CaseDurationEventAnchor:
+    """An event anchor stored with a timestamp path SQL can't match."""
+    return CaseDurationEventAnchor.from_stored(
+        event_type, timestamp_path=timestamp_path, field_filters=filters
+    )
 
 
 def test_legacy_anchors_stay_event_anchors() -> None:
-    anchor = _event(CaseEventType.STATUS_CHANGED, new_values=["closed"])
-    anchor._timestamp_path = "data.closed_at"
+    anchor = _legacy(
+        CaseEventType.STATUS_CHANGED, "data.closed_at", new_values=["closed"]
+    )
 
-    assert to_change_anchor(anchor, tag_ids_by_ref={}) is None
+    assert to_change_anchor(anchor) is None
 
 
 @pytest.mark.anyio
@@ -258,20 +267,16 @@ async def test_converted_anchor_matches_what_the_event_anchor_matched(
     assert by_definition[converted.id].ended_at == by_definition[legacy.id].ended_at
 
 
-@pytest.mark.anyio
-async def test_a_legacy_anchor_keeps_its_partner_an_event_anchor(
-    session: AsyncSession, svc_role: Role
-) -> None:
-    assert svc_role.workspace_id is not None
-    legacy = _event(CaseEventType.STATUS_CHANGED, new_values=["in_progress"])
-    legacy._timestamp_path = "data.resolved_at"
+def test_a_legacy_anchor_keeps_its_partner_an_event_anchor() -> None:
+    legacy = _legacy(
+        CaseEventType.STATUS_CHANGED, "data.resolved_at", new_values=["in_progress"]
+    )
     closed = _event(CaseEventType.CASE_CLOSED)
 
-    start, end = await convert_definition_anchors(
-        session, svc_role.workspace_id, legacy, closed
-    )
+    start, end = convert_definition_anchors(legacy, closed)
 
-    assert (start, end) == (legacy, closed)
+    assert (start.anchor, end.anchor) == (legacy, closed)
+    assert start.converted_from is None and end.converted_from is None
 
 
 @pytest.mark.anyio
@@ -282,8 +287,9 @@ async def test_updating_one_side_of_a_legacy_pair_keeps_it_an_event_anchor(
     event anchor into a pair the client can't save."""
     definitions = CaseDurationDefinitionService(session=session, role=svc_role)
     assert svc_role.workspace_id is not None
-    legacy = _event(CaseEventType.STATUS_CHANGED, new_values=["closed"])
-    legacy._timestamp_path = "data.closed_at"
+    legacy = _legacy(
+        CaseEventType.STATUS_CHANGED, "data.closed_at", new_values=["closed"]
+    )
     stored = CaseDurationDefinitionDB(
         workspace_id=svc_role.workspace_id,
         name="Legacy close",
@@ -457,3 +463,122 @@ async def test_converted_task_anchor_skips_task_creation(
     )
     results = await durations.compute_durations([case], definition_ids=[definition.id])
     assert results[case.id][0].end_event_id is not None
+
+
+async def _stored(
+    session: AsyncSession, definition_id: uuid.UUID
+) -> CaseDurationDefinitionDB:
+    return (
+        await session.scalars(
+            select(CaseDurationDefinitionDB).where(
+                CaseDurationDefinitionDB.id == definition_id
+            )
+        )
+    ).one()
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_a_converted_anchor_keeps_its_event_anchor(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Conversion is additive: the event columns keep the event anchor, so an
+    app version without change anchors still reads the definition."""
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    to_high = _event(CaseEventType.PRIORITY_CHANGED, new_values=["high"])
+    created = await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to high",
+            start_anchor=_event(CaseEventType.CASE_CREATED),
+            end_anchor=to_high,
+        )
+    )
+
+    entity = await _stored(session, created.id)
+    assert created.end_anchor == _change("priority", to_values=["high"])
+    assert entity.end_event_type is CaseEventType.PRIORITY_CHANGED
+    assert entity.end_field_filters == {"new_values": ["high"]}
+    assert entity.end_anchor is not None
+    assert entity.end_anchor["converted_from"] == {
+        "event_type": "priority_changed",
+        "timestamp_path": "created_at",
+        "field_filters": {"new_values": ["high"]},
+        "selection": "first",
+    }
+    # The occurrence side stays an event anchor with no document.
+    assert entity.start_event_type is CaseEventType.CASE_CREATED
+    assert entity.start_anchor is None
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_an_event_anchor_edited_after_a_rollback_wins(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """An older app version edits only the event columns. The converted
+    document then no longer matches them, so the edit is what's read."""
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    created = await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to high",
+            start_anchor=_event(CaseEventType.CASE_CREATED),
+            end_anchor=_event(CaseEventType.PRIORITY_CHANGED, new_values=["high"]),
+        )
+    )
+    entity = await _stored(session, created.id)
+    # What an older version writes: the event columns only.
+    entity.end_field_filters = {"new_values": ["critical"]}
+    await session.commit()
+
+    read = await definitions.get_definition(created.id)
+
+    assert isinstance(read.end_anchor, CaseDurationEventAnchor)
+    assert read.end_anchor.event_type is CaseEventType.PRIORITY_CHANGED
+    assert read.end_anchor.filters.new_values == ["critical"]
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_updates_keep_or_clear_the_event_anchor(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    created = await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to high",
+            start_anchor=_event(CaseEventType.CASE_CREATED),
+            end_anchor=_event(CaseEventType.PRIORITY_CHANGED, new_values=["high"]),
+        )
+    )
+    entity = await _stored(session, created.id)
+
+    # Writing back the converted anchor, as the UI does, keeps the event one.
+    await definitions.update_definition(
+        created.id,
+        CaseDurationDefinitionUpdate(
+            start_anchor=created.start_anchor, end_anchor=created.end_anchor
+        ),
+    )
+    await session.refresh(entity)
+    assert entity.end_event_type is CaseEventType.PRIORITY_CHANGED
+    assert entity.end_anchor is not None
+
+    # A change anchor that isn't its conversion clears the stale event anchor.
+    await definitions.update_definition(
+        created.id,
+        CaseDurationDefinitionUpdate(
+            end_anchor=_change("priority", to_values=["critical"])
+        ),
+    )
+    await session.refresh(entity)
+    assert entity.end_event_type is None
+    assert entity.end_field_filters == {}
+
+    # An event anchor that stays one clears the document.
+    await definitions.update_definition(
+        created.id,
+        CaseDurationDefinitionUpdate(end_anchor=_event(CaseEventType.CASE_VIEWED)),
+    )
+    await session.refresh(entity)
+    assert entity.end_event_type is CaseEventType.CASE_VIEWED
+    assert entity.end_anchor is None
