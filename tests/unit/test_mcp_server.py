@@ -4629,6 +4629,7 @@ async def test_search_cases_forwards_canonical_request(
         scopes=frozenset({"case:read"}),
     )
     case_id, parent_id = uuid.uuid4(), uuid.uuid4()
+    duration_definition_id = uuid.uuid4()
     filters = {"not": {"field": "fields.region", "op": "is_null"}}
     result = CursorPaginatedResponse(items=[], total_estimate=None)
     query = AsyncMock(return_value=result)
@@ -4661,6 +4662,7 @@ async def test_search_cases_forwards_canonical_request(
         field_ids=["region"],
         include_payload=True,
         include_durations=True,
+        duration_definition_ids=[duration_definition_id],
         include_count=False,
         cap_broad_matches=True,
         order_by="short_id",
@@ -4681,6 +4683,7 @@ async def test_search_cases_forwards_canonical_request(
     assert (
         request.include_rows and request.include_payload and request.include_durations
     )
+    assert request.duration_definition_ids == [duration_definition_id]
     assert request.include_count is False and request.field_ids == ["region"]
     assert request.cap_broad_matches is True
     assert request.tags == ["synthetic-tag"] and request.dropdown == [

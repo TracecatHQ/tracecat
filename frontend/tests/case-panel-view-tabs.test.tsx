@@ -5,11 +5,11 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { CasePanelView } from "@/components/cases/case-panel-view"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { useCaseDurations } from "@/hooks/use-case-durations"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import {
   useCaseDropdownDefinitions,
   useCaseDurationDefinitions,
-  useCaseDurations,
   useCaseFields,
   useCaseTasks,
   useGetCase,
@@ -45,10 +45,13 @@ jest.mock("@/hooks/use-is-at-least-width", () => ({
   useIsAtLeastWidth: () => false,
 }))
 
+jest.mock("@/hooks/use-case-durations", () => ({
+  useCaseDurations: jest.fn(),
+}))
+
 jest.mock("@/lib/hooks", () => ({
   useCaseDropdownDefinitions: jest.fn(),
   useCaseDurationDefinitions: jest.fn(),
-  useCaseDurations: jest.fn(),
   useCaseFields: jest.fn(),
   useCaseTasks: jest.fn(),
   useGetCase: jest.fn(),

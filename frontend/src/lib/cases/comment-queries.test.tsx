@@ -205,6 +205,78 @@ describe("case comment query behavior", () => {
     unmount()
   })
 
+  it.each([
+    {
+      view: "flat comments",
+      listMock: () => jest.mocked(casesListComments),
+      wrap: (comments: CaseCommentRead[]) => comments,
+      useView: (): unknown => useCaseComments({ caseId, workspaceId }),
+    },
+    {
+      view: "comment threads",
+      listMock: () => jest.mocked(casesListCommentThreads),
+      wrap: (comments: CaseCommentRead[]) =>
+        comments.map((comment) => makeThread(comment)),
+      useView: (): unknown => useCaseCommentThreads({ caseId, workspaceId }),
+    },
+  ])(
+    "refreshes case activity once each time an agent invocation settles ($view)",
+    async ({ listMock, wrap, useView }) => {
+      const queryClient = createQueryClient()
+      // Case activity (the case, its events, and so its durations) refreshes
+      // through invalidateCaseActivityQueries; count its case-events refreshes.
+      const invalidations = jest.spyOn(queryClient, "invalidateQueries")
+      const countActivityRefreshes = () =>
+        invalidations.mock.calls.filter(
+          ([filters]) => filters?.queryKey?.[0] === "case-events"
+        ).length
+      // clearAllMocks keeps queued responses from earlier tests; drop them.
+      const list = listMock() as jest.Mock
+      list
+        .mockReset()
+        .mockResolvedValueOnce(
+          wrap([makeComment("a", "running"), makeComment("b", "running")])
+        )
+        .mockResolvedValueOnce(
+          wrap([makeComment("a", "succeeded"), makeComment("b", "running")])
+        )
+        .mockResolvedValue(
+          wrap([makeComment("a", "succeeded"), makeComment("b", "failed")])
+        )
+
+      const { unmount } = renderHook(useView, {
+        wrapper: createWrapper(queryClient),
+      })
+      await flushImmediateTimers()
+      // Both still running: no agent reply has been written yet.
+      expect(countActivityRefreshes()).toBe(0)
+
+      // One settles while the other keeps running.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(
+          CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
+        )
+      })
+      await waitFor(() => expect(countActivityRefreshes()).toBe(1))
+
+      // The other settles; polling then stops.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(
+          CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
+        )
+      })
+      await waitFor(() => expect(countActivityRefreshes()).toBe(2))
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(
+          CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS * 3
+        )
+      })
+      expect(countActivityRefreshes()).toBe(2)
+
+      unmount()
+    }
+  )
+
   it("invalidates flat and threaded caches from comment and agent-tool entry points", async () => {
     const queryClient = createQueryClient()
     const commentsKey = caseCommentQueryKeys.comments(caseId, workspaceId)

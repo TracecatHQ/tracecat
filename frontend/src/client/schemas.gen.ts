@@ -12776,6 +12776,8 @@ export const $CaseDurationRead = {
       type: "string",
       format: "uuid",
       title: "Id",
+      description:
+        "The case's stored duration record ID for this definition. When the case has no stored record, the duration definition's ID, the same as definition_id.",
     },
     case_id: {
       type: "string",
@@ -12786,7 +12788,11 @@ export const $CaseDurationRead = {
   type: "object",
   required: ["definition_id", "id", "case_id"],
   title: "CaseDurationRead",
-  description: "Read model for case duration records.",
+  description: `A case's duration for one definition.
+
+The list and get endpoints return durations computed from the case's
+events. The deprecated create and update endpoints return the stored
+record they wrote.`,
 } as const
 
 export const $CaseDurationSnapshot = {
@@ -15094,6 +15100,24 @@ export const $CaseSearchRequest = {
       type: "boolean",
       title: "Include Durations",
       default: false,
+    },
+    duration_definition_ids: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          type: "array",
+          maxItems: 100,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Duration Definition Ids",
+      description:
+        "With include_durations, compute only these duration definitions. Omit to compute every definition; unknown IDs are ignored.",
     },
     include_payload: {
       type: "boolean",

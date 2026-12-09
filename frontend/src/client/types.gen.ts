@@ -3620,7 +3620,11 @@ export type CaseDurationEventFilters = {
 }
 
 /**
- * Read model for case duration records.
+ * A case's duration for one definition.
+ *
+ * The list and get endpoints return durations computed from the case's
+ * events. The deprecated create and update endpoints return the stored
+ * record they wrote.
  */
 export type CaseDurationRead = {
   /**
@@ -3647,6 +3651,9 @@ export type CaseDurationRead = {
    * Total elapsed time between start and end timestamps.
    */
   duration?: string | null
+  /**
+   * The case's stored duration record ID for this definition. When the case has no stored record, the duration definition's ID, the same as definition_id.
+   */
   id: string
   case_id: string
 }
@@ -4292,6 +4299,10 @@ export type CaseSearchRequest = {
   include_rows?: boolean
   field_ids?: Array<string> | null
   include_durations?: boolean
+  /**
+   * With include_durations, compute only these duration definitions. Omit to compute every definition; unknown IDs are ignored.
+   */
+  duration_definition_ids?: Array<string> | null
   include_payload?: boolean
   payload_fields?: Array<string> | null
   payload_paths?: Array<Array<string>> | null

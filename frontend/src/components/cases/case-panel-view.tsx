@@ -71,6 +71,7 @@ import {
   SidebarGroupLabel,
 } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useCaseDurations } from "@/hooks/use-case-durations"
 import { useDigitShortcuts } from "@/hooks/use-digit-shortcuts"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useIsAtLeastWidth } from "@/hooks/use-is-at-least-width"
@@ -82,7 +83,6 @@ import {
 import {
   useCaseDropdownDefinitions,
   useCaseDurationDefinitions,
-  useCaseDurations,
   useCaseFields,
   useCaseTasks,
   useGetCase,
@@ -148,14 +148,26 @@ export function CasePanelView({
   const { hasEntitlement } = useEntitlements()
   const caseAddonsEnabled = hasEntitlement("case_addons")
 
-  const { caseData, caseDataIsLoading, caseDataError } = useGetCase({
+  const {
+    caseData,
+    caseDataIsLoading,
+    caseDataIsFetching,
+    caseDataUpdatedAt,
+    caseDataError,
+  } = useGetCase({
     caseId,
     workspaceId,
   })
+  // Durations follow the case: GET /cases/{id} records a case_viewed event,
+  // and a duration can start or end on it. Each completed case fetch starts a
+  // new durations read (keyed by its time), and none runs while the case is
+  // fetching. Every change that invalidates the case (see
+  // invalidateCaseActivityQueries) therefore refreshes durations too.
   const { caseDurations, caseDurationsIsLoading } = useCaseDurations({
     caseId,
     workspaceId,
-    enabled: caseAddonsEnabled,
+    caseVersion: caseDataUpdatedAt,
+    enabled: caseAddonsEnabled && Boolean(caseData) && !caseDataIsFetching,
   })
   const { caseDurationDefinitions, caseDurationDefinitionsIsLoading } =
     useCaseDurationDefinitions(workspaceId, caseAddonsEnabled)

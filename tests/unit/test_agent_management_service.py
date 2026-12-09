@@ -44,6 +44,7 @@ from tracecat.exceptions import (
     AgentModelNotEnabledError,
     AgentProviderCredentialsNotFoundError,
     TracecatNotFoundError,
+    TracecatValidationError,
 )
 from tracecat.integrations.aws_assume_role import build_workspace_external_id
 from tracecat.secrets import secrets_manager
@@ -1208,11 +1209,20 @@ async def test_get_runtime_provider_credentials_rejects_incomplete_azure_client_
     )
 
     with pytest.raises(
-        ValueError,
+        TracecatValidationError,
         match="Azure Entra client credentials require AZURE_TENANT_ID, "
         "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET",
     ):
         await service.get_runtime_provider_credentials("azure_ai")
+
+
+@pytest.mark.parametrize("blob", ["not-json", "[]", "null", "123", "{}"])
+def test_refresh_vertex_token_rejects_malformed_credentials_json(blob: str) -> None:
+    with pytest.raises(
+        TracecatValidationError,
+        match="Invalid Vertex AI service account credentials JSON",
+    ):
+        agent_service._refresh_vertex_token(blob)
 
 
 @pytest.mark.anyio
