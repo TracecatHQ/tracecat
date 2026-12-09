@@ -300,6 +300,9 @@ async def update_case_duration(
 ) -> CaseDurationRead:
     """Deprecated, with no replacement: edit a stored case duration record.
 
+    ``duration_id`` is the record's ID, or the definition's ID as reads list
+    a duration with no record of its own.
+
     Durations are computed from case events when read. A record edited here
     shows its stored values, under its own ID, until a later event of a type
     its definition's anchors use; after that, reads show the computed values.
