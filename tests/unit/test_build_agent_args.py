@@ -15,6 +15,8 @@ Both build activities are async and can be called directly from async tests.
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import cast
 from unittest.mock import AsyncMock, patch
 
@@ -840,3 +842,106 @@ async def test_build_preset_agent_args_pydantic_validation_error_is_user_non_ret
     assert classification.kind is RuntimeErrorKind.WORKFLOW_AGENT_INPUT_INVALID
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert classification.cause_type == "ValidationError"
+
+
+@asynccontextmanager
+async def _noop_slackbot_secret_scope(**_kwargs: object) -> AsyncIterator[None]:
+    yield
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("args", "side_effect", "expected_cause"),
+    [
+        (
+            {
+                "prompt": "Hi",
+                "instructions": "Help",
+                "channel_id": "C123",
+                "limit_messages": 25,
+            },
+            ValueError("Cannot look back more than 20 messages in a conversation."),
+            "ValueError",
+        ),
+        (
+            {
+                "instructions": "Help",
+                "channel_id": "C123",
+            },
+            None,
+            "KeyError",
+        ),
+    ],
+    ids=["slackbot-value-error", "missing-required-arg"],
+)
+async def test_prepare_slackbot_validation_errors_are_non_retryable(
+    role: Role,
+    args: dict[str, object],
+    side_effect: Exception | None,
+    expected_cause: str,
+) -> None:
+    input = BuildAgentArgsActivityInput(
+        args=args,
+        operand=_make_context(),
+        role=role,
+        task_environment=None,
+        default_environment="default",
+    )
+
+    with (
+        patch(
+            "tracecat.dsl.action._slackbot_secret_scope",
+            side_effect=_noop_slackbot_secret_scope,
+        ),
+        patch(
+            "tracecat.dsl.action.prepare_slackbot",
+            new=AsyncMock(side_effect=side_effect),
+        ),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await DSLActivities.prepare_slackbot_activity(input)
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.WORKFLOW_AGENT_INPUT_INVALID
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == expected_cause
+
+
+@pytest.mark.anyio
+async def test_prepare_slackbot_io_errors_remain_retryable(role: Role) -> None:
+    input = BuildAgentArgsActivityInput(
+        args={
+            "prompt": "Hi",
+            "instructions": "Help",
+            "channel_id": "C123",
+        },
+        operand=_make_context(),
+        role=role,
+        task_environment=None,
+        default_environment="default",
+    )
+
+    with (
+        patch(
+            "tracecat.dsl.action._slackbot_secret_scope",
+            side_effect=_noop_slackbot_secret_scope,
+        ),
+        patch(
+            "tracecat.dsl.action.prepare_slackbot",
+            new=AsyncMock(side_effect=ConnectionError("slack api unreachable")),
+        ),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await DSLActivities.prepare_slackbot_activity(input)
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.WORKFLOW_AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert classification.cause_type == "ConnectionError"
+    assert "slack api unreachable" not in str(exc_info.value)

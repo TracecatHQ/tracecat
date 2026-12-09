@@ -35,8 +35,10 @@ from tracecat.agent.preset.activities import (
 )
 from tracecat.agent.preset.resolver import (
     AgentPresetResolutionService,
+    ResolvedAgentsConfigResult,
     ResolvedAgentsRuntimeConfig,
     ResolvedSubagentConfig,
+    ResolvedSubagentResolution,
     resolve_agents_config,
 )
 from tracecat.agent.preset.service import AgentPresetService
@@ -1994,3 +1996,84 @@ async def test_prepare_agent_run_activity_classifies_session_load_db_error_retry
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
     assert classification.cause_type == "OperationalError"
     assert "agent_session" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("activity_kind", ["resolve-agents", "prepare-run"])
+async def test_missing_subagent_runtime_config_is_non_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+    activity_kind: str,
+) -> None:
+    role = _role()
+    incomplete_result = ResolvedAgentsConfigResult(
+        subagents=[
+            ResolvedSubagentResolution(
+                binding=ResolvedAttachedSubagentRef(
+                    preset="child-analyst",
+                    preset_id=uuid.uuid4(),
+                    preset_version_id=uuid.uuid4(),
+                    preset_version=1,
+                ),
+                description=None,
+                prompt=None,
+                config=None,
+            )
+        ]
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.resolve_agents_config",
+        AsyncMock(return_value=incomplete_result),
+    )
+
+    if activity_kind == "resolve-agents":
+        monkeypatch.setattr(
+            "tracecat.agent.preset.activities.AgentPresetService.with_session",
+            lambda **_: _AsyncContext(SimpleNamespace(session=object())),
+        )
+        coro = resolve_agents_config_activity(
+            ResolveAgentsConfigActivityInput(role=role)
+        )
+    else:
+        root_config = AgentConfigPayload(
+            model_name="claude-sonnet-4-6",
+            model_provider="anthropic",
+            retries=3,
+            agents=AgentSubagentsConfig(
+                subagents=[
+                    {
+                        "preset": "child-analyst",
+                        "description": "Child helper",
+                    }
+                ]
+            ),
+        )
+        monkeypatch.setattr(
+            "tracecat.agent.preset.activities.AgentManagementService.with_session",
+            lambda **_: _AsyncContext(SimpleNamespace(session=object())),
+        )
+        monkeypatch.setattr(
+            "tracecat.agent.preset.activities._apply_model_replacement",
+            AsyncMock(return_value=root_config),
+        )
+        monkeypatch.setattr(
+            "tracecat.agent.preset.activities.load_session_metadata",
+            AsyncMock(return_value=LoadSessionResult(found=False)),
+        )
+        coro = prepare_agent_run_activity(
+            PrepareAgentRunActivityInput(
+                role=role,
+                source=root_config,
+                session_id=uuid.uuid4(),
+            )
+        )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await coro
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == "ValueError"

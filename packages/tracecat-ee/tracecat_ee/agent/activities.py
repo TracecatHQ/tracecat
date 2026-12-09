@@ -962,12 +962,10 @@ class AgentActivities:
                     registry_action_names
                 )
         except BuiltinRegistryHasNoSelectionError as e:
-            raise ApplicationError(
-                str(e),
+            raise_application_error_from_classification(
+                agent_preparation_failed(e, retryable=True),
                 e.detail,
-                type=e.__class__.__name__,
-                non_retryable=True,
-            ) from e
+            )
         except EntitlementRequired as e:
             raise_application_error_from_classification(
                 tenant_entitlement_denied(e),

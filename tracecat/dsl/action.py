@@ -1279,14 +1279,24 @@ class DSLActivities:
                 registry_lock=input.registry_lock,
                 environment=evaluated.environment,
             ):
-                prepared = await prepare_slackbot(
-                    event=evaled_args.get("event"),
-                    prompt=evaled_args["prompt"],
-                    instructions=evaled_args["instructions"],
-                    channel_id=evaled_args["channel_id"],
-                    actions=evaled_args.get("actions"),
-                    limit_messages=evaled_args.get("limit_messages", 5),
-                )
+                try:
+                    prepared = await prepare_slackbot(
+                        event=evaled_args.get("event"),
+                        prompt=evaled_args["prompt"],
+                        instructions=evaled_args["instructions"],
+                        channel_id=evaled_args["channel_id"],
+                        actions=evaled_args.get("actions"),
+                        limit_messages=evaled_args.get("limit_messages", 5),
+                    )
+                except (KeyError, ValueError) as error:
+                    raise_application_error_from_classification(
+                        RuntimeErrorClassification.user(
+                            kind=RuntimeErrorKind.WORKFLOW_AGENT_INPUT_INVALID,
+                            message="The agent action inputs are invalid",
+                            retry_disposition=RetryDisposition.NON_RETRYABLE,
+                            cause=error,
+                        )
+                    )
                 try:
                     for key in ("event", "prompt", "channel_id", "limit_messages"):
                         evaled_args.pop(key, None)

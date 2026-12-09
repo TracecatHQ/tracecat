@@ -59,6 +59,11 @@ def _agent_prep_platform_error(error: Exception) -> RuntimeErrorClassification:
     return agent_preparation_failed(error, retryable=True)
 
 
+def _agent_prep_compute_error(error: Exception) -> RuntimeErrorClassification:
+    """Classify deterministic in-memory conversion failures during prep as non-retryable."""
+    return agent_preparation_failed(error, retryable=False)
+
+
 class AgentPresetRef(BaseModel):
     preset_slug: str | None = None
     preset_id: uuid.UUID | None = None
@@ -409,7 +414,8 @@ async def resolve_agents_config_activity(
                     follow_latest_versions=follow_latest_versions,
                     environment=args.environment,
                 )
-                runtime_config = resolved.to_runtime_config()
+                with activity_error_boundary(_agent_prep_compute_error):
+                    runtime_config = resolved.to_runtime_config()
                 if any(
                     is_gateway_provider(subagent.config.model_provider)
                     for subagent in runtime_config.subagents
@@ -491,9 +497,11 @@ async def prepare_agent_run_activity(
                     follow_latest_versions=follow_latest_versions,
                     environment=args.environment,
                 )
+                with activity_error_boundary(_agent_prep_compute_error):
+                    runtime_config = resolved.to_runtime_config()
                 runtime_config = await _apply_gateway_provider_configs_to_subagents(
                     service,
-                    resolved.to_runtime_config(),
+                    runtime_config,
                     resolved_by_key=gateway_cache,
                 )
                 return PrepareAgentRunResult(
