@@ -311,12 +311,14 @@ class Workflow(Base):
         "op.execute(\"ALTER TABLE workflow ADD COLUMN note3 text DEFAULT ';', DROP COLUMN title\")\n"
         "op.execute(\"ALTER TABLE workflow ADD COLUMN note4 text DEFAULT E'\\\\'--\\\\'', DROP COLUMN title\")\n"
         'op.execute("ALTER TABLE workflow /* outer /* inner */ still comment */ DROP COLUMN title")\n'
-        "op.execute(\"DO $$ BEGIN EXECUTE $q$--$q$; EXECUTE 'DROP TABLE workflow'; END $$\")",
+        "op.execute(\"DO $$ BEGIN EXECUTE $q$--$q$; EXECUTE 'DROP TABLE workflow'; END $$\")\n"
+        "op.execute(r\"DO E'BEGIN\\nDROP TABLE workflow;\\nEND'\")\n"
+        "op.execute(\"DO $$ BEGIN EXECUTE ('DROP TABLE workflow'); END $$\")",
     )
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
     assert err.count("base ORM still maps workflow.title") == 5
-    assert "base ORM still maps workflow " in err
+    assert err.count("base ORM still maps workflow ") == 3
 
 
 def test_sql_string_values_and_index_renames_do_not_false_positive(
@@ -333,12 +335,20 @@ class Workflow(Base):
         head,
         "r_safe",
         "op.execute(\"ALTER TABLE workflow ADD COLUMN note TEXT DEFAULT 'DROP TABLE workflow'\")\n"
+        "op.execute('ALTER TABLE workflow ADD COLUMN \"DROP COLUMN title\" TEXT')\n"
         'op.execute("ALTER INDEX ix_widget RENAME TO ix_widget_v2")\n'
-        'op.execute("ALTER SEQUENCE seq_old RENAME TO seq_new")',
+        'op.execute("ALTER SEQUENCE seq_old RENAME TO seq_new")\n'
+        'op.execute("ALTER COLLATION c_old RENAME TO c_new")',
     )
     rc, out, err = _run(base, head, capsys)
     assert rc == 0, err
     assert "0 drop(s)" in out
+
+    # ALTER SCHEMA ... RENAME TO moves every table in the schema and must still be flagged.
+    _write_rev(head, "r_schema", 'op.execute("ALTER SCHEMA ws RENAME TO ws_v2")')
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "SQL RENAME TO" in err
 
 
 def test_schema_qualified_sql_and_comments_and_drop_table_suffix_trigger_rule_1(

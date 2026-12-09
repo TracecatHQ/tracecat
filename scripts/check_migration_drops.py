@@ -26,14 +26,16 @@ _ID = rf'{_ID_RAW}(?![.\w%$"\x00])'
 _TBL = rf"(?:{_ID_RAW}\s*\.\s*)?{_ID}"
 _DOLLAR_TAG_RE = re.compile(r"\$(?:[a-z_][a-z0-9_]*)?\$", re.I)
 _EXEC_BODY_RE = re.compile(
-    r"(?:\bDO(?:\s+LANGUAGE\s+\S+)?|\bAS|\bEXECUTE(?:\s+FORMAT\s*\()?)\s*$", re.I
+    r"(?:\bDO(?:\s+LANGUAGE\s+\S+)?|\bAS|\bEXECUTE(?:\s+FORMAT)?)\s*\(*\s*$", re.I
 )
 _NON_TABLE_ALTER_RE = re.compile(
-    r"\bALTER\s+(?:INDEX|VIEW|MATERIALIZED\s+VIEW|SEQUENCE|TYPE|DOMAIN|TRIGGER|"
-    r"POLICY|RULE|FUNCTION|PROCEDURE|ROUTINE|SCHEMA|ROLE|USER|EXTENSION|"
-    r"CONSTRAINT|DATABASE|TABLESPACE)\b",
+    r"\bALTER\s+(?!(?:TABLE|FOREIGN\s+TABLE|SCHEMA)\b)[a-z_]\w*\b",
     re.I,
 )
+_PG_ESC_RE = re.compile(
+    r"('')|\\(?:([0-7]{1,3})|x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(.))"
+)
+_DQUOTE_SPAN_RE = re.compile(r'"(?:[^"\x00]|"")*"')
 _SQL_RE = re.compile(
     r"\b(DROP\s+TABLE|DROP\s+COLUMN|RENAME\s+COLUMN|RENAME\s+TO|DETACH\s+PARTITION)\b",
     re.I,
@@ -264,6 +266,31 @@ def _op_finding(file: str, rev: str, node: ast.Call) -> Finding | None:
     return Finding(file, node.lineno, rev, rule, stmt, is_col, tbl, col)
 
 
+def _decode_pg_escape(text: str) -> str:
+    """Decode PostgreSQL E'...' backslash escapes and doubled quotes."""
+    simple = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+
+    def _repl(m: re.Match[str]) -> str:
+        dq, octal, hx, u4, u8, other = m.groups()
+        if dq is not None:
+            return "'"
+        if octal is not None:
+            return chr(int(octal, 8))
+        if hx is not None:
+            return chr(int(hx, 16))
+        if u4 is not None:
+            return chr(int(u4, 16))
+        if u8 is not None:
+            return chr(int(u8, 16))
+        return simple.get(other, other)
+
+    return _PG_ESC_RE.sub(_repl, text)
+
+
+def _in_spans(pos: int, spans: Sequence[tuple[int, int]]) -> bool:
+    return any(lo <= pos < hi for lo, hi in spans)
+
+
 def _lex_sql(text: str, base_off: int = 0) -> list[tuple[int, str]]:
     """Lex PostgreSQL SQL into (offset, statement) chunks respecting quotes/comments."""
     chunks: list[tuple[int, str]] = []
@@ -328,9 +355,12 @@ def _lex_sql(text: str, base_off: int = 0) -> list[tuple[int, str]]:
                     j += 1
             raw_inner = text[start_inner:j]
             if _EXEC_BODY_RE.search("".join(buf)):
-                extra.extend(
-                    _lex_sql(raw_inner.replace("''", "'"), base_off + start_inner)
+                decoded = (
+                    _decode_pg_escape(raw_inner)
+                    if is_esc
+                    else raw_inner.replace("''", "'")
                 )
+                extra.extend(_lex_sql(decoded, base_off + start_inner))
             buf.append("''" + "\n" * raw_inner.count("\n"))
             i = j + 1 if j < n else n
         elif ch == "$" and (dm := _DOLLAR_TAG_RE.match(text, i)):
@@ -366,9 +396,14 @@ def _scan_sql(
 ) -> list[Finding]:
     out: list[Finding] = []
     for off, chunk in _lex_sql(text):
+        qspans = [m.span() for m in _DQUOTE_SPAN_RE.finditer(chunk)]
         alter = _ALTER_RE.search(chunk)
+        if alter is not None and _in_spans(alter.start(), qspans):
+            alter = None
         stmt = stmt_override or _clean(chunk)[:120]
         for m in _SQL_RE.finditer(chunk):
+            if _in_spans(m.start(), qspans):
+                continue
             kw = " ".join(m.group(1).upper().split())
             line = lineno + text[:off].count("\n") + chunk[: m.start()].count("\n")
             tail = chunk[m.end() :]
@@ -400,7 +435,7 @@ def _scan_sql(
                 tbl = _tbl(_AFTER_TBL.match(tail))
                 out.append(Finding(file, line, rev, f"SQL {kw}", stmt, False, tbl))
         alter_hdr = alter or _ALTER_HDR_RE.search(chunk)
-        if alter_hdr is not None:
+        if alter_hdr is not None and not _in_spans(alter_hdr.start(), qspans):
             tbl = _tbl(alter) if alter is not None else None
             rest_alter = chunk[alter_hdr.end() :]
             for regex, rule in (
@@ -408,6 +443,9 @@ def _scan_sql(
                 (_ALT_REN_COL_RE, "SQL RENAME COLUMN"),
             ):
                 for m in regex.finditer(rest_alter):
+                    pos = alter_hdr.end() + m.start()
+                    if _in_spans(pos, qspans):
+                        continue
                     tail_m = rest_alter[m.end() :]
                     if (
                         rule == "SQL DROP COLUMN"
@@ -415,7 +453,6 @@ def _scan_sql(
                         and _COL_DROP_ATTR.match(tail_m)
                     ):
                         continue
-                    pos = alter_hdr.end() + m.start()
                     line = lineno + text[:off].count("\n") + chunk[:pos].count("\n")
                     cm = _AFTER_COL.match(tail_m)
                     col = _unq(cm.group(1), cm.group(2)) if cm else None

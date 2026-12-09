@@ -51,7 +51,7 @@ jobs:
       # Run the pure-AST drop check before check_migrations.py (which imports
       # revision modules) so PR code cannot touch .migration-base first.
       - name: Check dropped tables and columns
-        run: uv run --no-sync python scripts/check_migration_drops.py --base-root .migration-base
+        run: uv run --no-sync python -P scripts/check_migration_drops.py --base-root .migration-base
 
       - name: Check Alembic migration history
         run: uv run --no-sync python scripts/check_migrations.py --base-dir .migration-base/alembic
