@@ -127,7 +127,10 @@ export function useSubagentTranscript({
   const fallbackWorkspaceId = useOptionalWorkspaceId()
   const workspaceId = context?.workspaceId ?? fallbackWorkspaceId
   const [adoptedSessionId, setAdoptedSessionId] = useState<string | null>(null)
-  const [dirtySessionId, setDirtySessionId] = useState<string | null>(null)
+  const [dirtyGeneration, setDirtyGeneration] = useState<{
+    sessionId: string
+    generation: number
+  } | null>(null)
   const [liveBaseline, setLiveBaseline] = useState<HistoryBaseline>(
     EMPTY_HISTORY_BASELINE
   )
@@ -139,24 +142,62 @@ export function useSubagentTranscript({
   // Only `ready` (or no live context) represents a settled parent turn;
   // `error` is a connection drop while the run may still be active.
   const parentSettled = !context || context.status === "ready"
-  // Remember whether this mounted card actually owns the active peer turn.
-  // Cleared as soon as this turn's snapshot is released so an older turn's
-  // card left open can never adopt or release a later turn's shared live stream.
-  const ownedLiveSessionRef = useRef<string | null>(null)
-  if (!peer || keepLiveOverlay) {
-    ownedLiveSessionRef.current = sessionId
-  } else if (ownedLiveSessionRef.current !== sessionId) {
-    ownedLiveSessionRef.current = null
-  }
-  const ownsLiveSession =
-    sessionId !== null && ownedLiveSessionRef.current === sessionId
-  const isDirty = sessionId !== null && dirtySessionId === sessionId
+  // Track the exact store generation this card owns so an older card (even if
+  // still recovering from a delayed checkpoint) can never adopt or release a
+  // newer turn's live snapshot.
+  const ownedLiveRef = useRef<{
+    sessionId: string
+    generation: number
+  } | null>(null)
+  const isDirty = sessionId !== null && dirtyGeneration?.sessionId === sessionId
   const canUseLiveStore =
-    !peer || keepLiveOverlay || isDirty || (ownsLiveSession && !parentSettled)
+    !peer ||
+    keepLiveOverlay ||
+    isDirty ||
+    (ownedLiveRef.current?.sessionId === sessionId && !parentSettled)
   const liveMessage = useSubagentLiveMessage(canUseLiveStore ? sessionId : null)
+  const currentGeneration =
+    canUseLiveStore && context?.store && sessionId
+      ? context.store.getGeneration(sessionId)
+      : undefined
+  if (sessionId && currentGeneration !== undefined) {
+    if (!peer || keepLiveOverlay) {
+      ownedLiveRef.current = { sessionId, generation: currentGeneration }
+    } else if (
+      ownedLiveRef.current?.sessionId === sessionId &&
+      ownedLiveRef.current.generation !== currentGeneration
+    ) {
+      // A newer turn started a new generation for this peer; relinquish the
+      // superseded generation immediately so this older card detaches.
+      ownedLiveRef.current = null
+    }
+  } else if (ownedLiveRef.current?.sessionId !== sessionId) {
+    ownedLiveRef.current = null
+  }
+  const ownedGeneration =
+    ownedLiveRef.current?.sessionId === sessionId
+      ? ownedLiveRef.current.generation
+      : null
+  const ownsActiveGeneration =
+    ownedGeneration !== null &&
+    (currentGeneration === undefined || currentGeneration === ownedGeneration)
+  const isActiveDirty =
+    isDirty &&
+    ownedGeneration !== null &&
+    dirtyGeneration?.generation === ownedGeneration &&
+    ownsActiveGeneration
+  // Clear stale dirty state if a newer generation superseded this older card.
+  useEffect(() => {
+    if (isDirty && !isActiveDirty) {
+      setDirtyGeneration(null)
+      setLiveBaseline(EMPTY_HISTORY_BASELINE)
+    }
+  }, [isActiveDirty, isDirty])
+  const effectiveLiveMessage =
+    !peer || keepLiveOverlay || ownsActiveGeneration ? liveMessage : undefined
   const recovering =
     (adoptedSessionId !== sessionId && (finished || !parentStreaming)) ||
-    (isDirty && parentSettled)
+    (isActiveDirty && parentSettled)
   useEffect(() => {
     setRecoveryPaused(false)
     if (!recovering || !sessionId) return
@@ -198,58 +239,44 @@ export function useSubagentTranscript({
     () => countHistoryBaseline(persistedMessages),
     [persistedMessages]
   )
-  // Capture any history already sitting in React Query cache synchronously on
-  // mount (before the mount refetch resolves), so a card opened for a follow-up
-  // turn knows the prior turn's baseline even if live chunks drain after the
-  // mount fetch, while cold-cache mounts always start at zero.
-  const initialCachedBaselineRef = useRef<{
-    sessionId: string | null
-    baseline: HistoryBaseline
-  } | null>(null)
-  if (
-    initialCachedBaselineRef.current === null ||
-    initialCachedBaselineRef.current.sessionId !== sessionId
-  ) {
-    initialCachedBaselineRef.current = {
-      sessionId,
-      baseline: chat !== undefined ? persistedBaseline : EMPTY_HISTORY_BASELINE,
-    }
-  }
   const hasPersistedHistory =
     persistedSessionId !== undefined &&
     chat !== undefined &&
     !chatFetching &&
     !chatError &&
     hasSavedChildTranscript(chat)
-  // Mark any active peer card dirty as soon as live chunks arrive. Lock the
-  // monotonic pre-turn baseline only from history already adopted by this card
-  // or synchronously present in the query cache on mount, never from a fresh
-  // cold-cache fetch that may already contain the current turn's checkpoint.
+  // Mark any active peer card dirty as soon as live chunks arrive for a new
+  // generation. Take the pre-turn baseline strictly from history already
+  // adopted by this card or recorded by `SubagentStreamStore` when the
+  // previous turn released — never guessing from query-cache timing.
   useEffect(() => {
     if (
       keepLiveOverlay &&
-      liveMessage !== undefined &&
+      effectiveLiveMessage !== undefined &&
       sessionId &&
-      dirtySessionId !== sessionId
+      currentGeneration !== undefined &&
+      (dirtyGeneration?.sessionId !== sessionId ||
+        dirtyGeneration.generation !== currentGeneration)
     ) {
+      const storeBaseline =
+        context?.store.getBaseline(sessionId) ?? EMPTY_HISTORY_BASELINE
       setLiveBaseline(
-        adoptedSessionId === sessionId
-          ? persistedBaseline
-          : (initialCachedBaselineRef.current?.baseline ??
-              EMPTY_HISTORY_BASELINE)
+        adoptedSessionId === sessionId ? persistedBaseline : storeBaseline
       )
-      setDirtySessionId(sessionId)
+      setDirtyGeneration({ sessionId, generation: currentGeneration })
     }
   }, [
     adoptedSessionId,
-    dirtySessionId,
+    context?.store,
+    currentGeneration,
+    dirtyGeneration,
+    effectiveLiveMessage,
     keepLiveOverlay,
-    liveMessage,
     persistedBaseline,
     sessionId,
   ])
-  const liveMessageRef = useRef(liveMessage)
-  liveMessageRef.current = liveMessage
+  const liveMessageRef = useRef(effectiveLiveMessage)
+  liveMessageRef.current = effectiveLiveMessage
   const liveBaselineRef = useRef(liveBaseline)
   liveBaselineRef.current = liveBaseline
   const hadPersistedBeforeSettleRef = useRef(false)
@@ -257,15 +284,15 @@ export function useSubagentTranscript({
     adoptedSessionId === sessionId || chat !== undefined
   const [settledRefreshAttempted, setSettledRefreshAttempted] = useState(false)
   useEffect(() => {
-    if (!isDirty || !parentSettled) {
+    if (!isActiveDirty || !parentSettled) {
       setSettledRefreshAttempted(false)
     }
-  }, [isDirty, parentSettled])
+  }, [isActiveDirty, parentSettled])
   // Immediately refetch once the parent settles (`ready`), never on a transient
   // disconnect (`error`). Clear dirty only once the refreshed server history
   // actually reflects the live parts (otherwise keep polling via `recovering`).
   useEffect(() => {
-    if (!parentSettled || !sessionId || dirtySessionId !== sessionId) return
+    if (!parentSettled || !sessionId || !isActiveDirty) return
     if (!hadPersistedBeforeSettleRef.current) {
       // Newly mounted query just enabled via `recovering`; let its initial
       // fetch complete and be checked by the watcher effect below.
@@ -283,7 +310,7 @@ export function useSubagentTranscript({
           : undefined
       const currentLive = liveMessageRef.current
       if (!currentLive) {
-        setDirtySessionId(null)
+        setDirtyGeneration(null)
         setLiveBaseline(EMPTY_HISTORY_BASELINE)
         return
       }
@@ -298,14 +325,14 @@ export function useSubagentTranscript({
           liveBaselineRef.current
         )
       ) {
-        setDirtySessionId(null)
+        setDirtyGeneration(null)
         setLiveBaseline(EMPTY_HISTORY_BASELINE)
       }
     })
     return () => {
       cancelled = true
     }
-  }, [dirtySessionId, parentSettled, refetchChat, sessionId])
+  }, [isActiveDirty, parentSettled, refetchChat, sessionId])
   useEffect(() => {
     if (
       recovering &&
@@ -320,74 +347,78 @@ export function useSubagentTranscript({
   useEffect(() => {
     if (
       !parentSettled ||
-      !isDirty ||
+      !isActiveDirty ||
       !settledRefreshAttempted ||
       !hasPersistedHistory ||
       !chat
     ) {
       return
     }
-    if (!liveMessage) {
-      setDirtySessionId(null)
+    if (!effectiveLiveMessage) {
+      setDirtyGeneration(null)
       setLiveBaseline(EMPTY_HISTORY_BASELINE)
       return
     }
     if (
       !hasUncheckpointedLiveParts(
         persistedMessages,
-        transformMessages([liveMessage]),
+        transformMessages([effectiveLiveMessage]),
         liveBaseline
       )
     ) {
-      setDirtySessionId(null)
+      setDirtyGeneration(null)
       setLiveBaseline(EMPTY_HISTORY_BASELINE)
     }
   }, [
     chat,
+    effectiveLiveMessage,
     hasPersistedHistory,
-    isDirty,
+    isActiveDirty,
     liveBaseline,
-    liveMessage,
     parentSettled,
     persistedMessages,
     settledRefreshAttempted,
   ])
   useEffect(() => {
-    if (hasPersistedHistory && persistedSessionId && !isDirty) {
+    if (hasPersistedHistory && persistedSessionId && !isActiveDirty) {
       setAdoptedSessionId(persistedSessionId)
-      if (!peer || (parentSettled && ownsLiveSession)) {
+      if (!peer) {
         context?.store.release(persistedSessionId)
-        if (peer) {
-          ownedLiveSessionRef.current = null
-        }
+      } else if (parentSettled && ownedGeneration !== null) {
+        ownedLiveRef.current = null
+        context?.store.release(persistedSessionId, {
+          expectedGeneration: ownedGeneration,
+          adoptedBaseline: persistedBaseline,
+        })
       }
     }
   }, [
     context?.store,
     hasPersistedHistory,
-    isDirty,
-    ownsLiveSession,
+    isActiveDirty,
+    ownedGeneration,
     parentSettled,
     peer,
+    persistedBaseline,
     persistedSessionId,
   ])
 
   const shouldOverlayLive =
-    liveMessage !== undefined &&
+    effectiveLiveMessage !== undefined &&
     ((keepLiveOverlay && parentStreaming) ||
-      isDirty ||
-      (peer && ownsLiveSession && !parentSettled))
+      isActiveDirty ||
+      (peer && ownsActiveGeneration && !parentSettled))
   const messages = useMemo(() => {
-    if (!hasPersistedHistory && liveMessage) {
-      return transformMessages([liveMessage])
+    if (!hasPersistedHistory && effectiveLiveMessage) {
+      return transformMessages([effectiveLiveMessage])
     }
     if (!persistedSessionId || !chat) {
       return []
     }
     // The task prompt is shown on the card itself; peer messages have `role: "system"`
     // and stay in view for persistent peer threads.
-    if (shouldOverlayLive && liveMessage) {
-      const liveMessages = transformMessages([liveMessage])
+    if (shouldOverlayLive && effectiveLiveMessage) {
+      const liveMessages = transformMessages([effectiveLiveMessage])
       return mergePersistedAndLiveMessages(
         persistedMessages,
         liveMessages,
@@ -397,8 +428,8 @@ export function useSubagentTranscript({
     return persistedMessages
   }, [
     chat,
+    effectiveLiveMessage,
     liveBaseline,
-    liveMessage,
     hasPersistedHistory,
     persistedMessages,
     persistedSessionId,
@@ -409,7 +440,7 @@ export function useSubagentTranscript({
     messages,
     isLive:
       parentStreaming &&
-      liveMessage !== undefined &&
+      effectiveLiveMessage !== undefined &&
       (!hasPersistedHistory || keepLiveOverlay),
     // A finished child's card keeps loading until its history is saved.
     isLoading:

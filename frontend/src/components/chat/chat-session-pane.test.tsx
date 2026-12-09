@@ -1298,6 +1298,105 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     ])
   })
 
+  it("still submits a peer approval if the pre-submit peer refresh fails transiently", async () => {
+    const peerSessionId = "5f0d3c2b-8a7e-4f61-b0c9-1e2d3c4b5a69"
+    const rootMessages: UIMessage[] = [
+      PROMPT,
+      {
+        id: "root-spawn-err",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "spawn-err",
+            state: "output-available",
+            input: { name: "analyst", task: "Check alerts" },
+            output: {
+              session_id: peerSessionId,
+              peer: "analyst",
+              status: "running",
+            },
+          } as never,
+        ],
+      },
+    ]
+    const peerMessages: UIMessage[] = [
+      {
+        id: "peer-approval-err",
+        role: "assistant",
+        parts: [
+          {
+            type: "data-approval-request",
+            data: [
+              {
+                tool_call_id: "peer-call-err",
+                tool_name: TOOL,
+                args: {},
+                status: "pending",
+              },
+            ],
+          } as never,
+        ],
+      },
+    ]
+
+    mockUseVercelChatResult.messages = rootMessages
+    let peerFetchCount = 0
+    fetchSession.mockImplementation(((args: { sessionId: string }) => {
+      if (args.sessionId === peerSessionId) {
+        peerFetchCount += 1
+        if (peerFetchCount === 1) {
+          return Promise.resolve({
+            ...serverChat(peerMessages),
+            id: peerSessionId,
+          })
+        }
+        return Promise.reject(new Error("transient peer refresh error"))
+      }
+      return Promise.resolve(serverChat(rootMessages))
+    }) as never)
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function PeerApprovalErrorPane() {
+      const { chat } = useGetChatVercel({
+        chatId: SESSION_ID,
+        workspaceId: "workspace-1",
+      })
+      return chat ? (
+        <ChatSessionPane
+          chat={chat}
+          workspaceId="workspace-1"
+          modelInfo={{ name: "gpt-test", provider: "openai" }}
+          placeholder="Ask Tracecat..."
+          surface="workspace-chat"
+          toolsEnabled={false}
+        />
+      ) : null
+    }
+    render(
+      <WorkspaceIdProvider workspaceId="workspace-1">
+        <QueryClientProvider client={queryClient}>
+          <PeerApprovalErrorPane />
+        </QueryClientProvider>
+      </WorkspaceIdProvider>
+    )
+
+    const peerCard = within(
+      await screen.findByTestId("approval-card-peer-call-err")
+    )
+    fireEvent.click(peerCard.getByRole("button", { name: "Approve" }))
+
+    await waitFor(() =>
+      expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
+    )
+    const [sent] = mockUseVercelChatResult.sendMessage.mock.calls[0]
+    expect(sent.parts[0].data.decisions).toEqual([
+      { tool_call_id: "peer-call-err", action: "approve" },
+    ])
+  })
+
   it("refreshes a batch in which another surface decided one approval", async () => {
     /** The paused turn with each call's approval status. */
     function pausedWith(status: (id: string) => string): UIMessage[] {

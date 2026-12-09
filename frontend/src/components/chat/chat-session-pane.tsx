@@ -864,6 +864,7 @@ export function ChatSessionPane({
       ).map((peer) => peer.sessionId)
     )
     if (peerIds.size > 0) {
+      let peerRefreshFailed = false
       await Promise.all(
         [...peerIds].map(async (peerId) => {
           const peerKey = ["chat", peerId, workspaceId, "vercel"]
@@ -883,10 +884,14 @@ export function ChatSessionPane({
               }
             }
           } catch {
-            // Best-effort; root pending set still applies.
+            // If we cannot verify fresh peer approval state, return null so
+            // `handleSubmitApprovals` falls through to server validation rather
+            // than falsely claiming the approval was decided elsewhere.
+            peerRefreshFailed = true
           }
         })
       )
+      if (peerRefreshFailed) return null
     }
     return pending
   }, [chat?.id, queryClient, subagentStore, workspaceId])

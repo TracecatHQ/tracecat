@@ -385,6 +385,8 @@ export function getSubagentSessionId(
 
 type SubagentSession = {
   sessionId: string
+  generation: number
+  baseline: HistoryBaseline
   peer?: string
   seenKeys: Set<string>
   /** Null until the first chunk arrives, and again once the reader stops. */
@@ -833,6 +835,11 @@ export class SubagentStreamStore {
   private readonly listeners = new Map<string, Set<() => void>>()
   private readonly peerListeners = new Set<() => void>()
   private peerSnapshot: readonly PeerSessionSnapshot[] = EMPTY_PEER_SESSIONS
+  private nextGeneration = 1
+  // Pre-turn persisted baselines recorded when a session's previous turn
+  // adopted history, so a freshly mounted card in a later turn inherits the
+  // exact prior-turn baseline without guessing from query-cache timing.
+  private readonly adoptedBaselines = new Map<string, HistoryBaseline>()
   // Completed children can replay while their parent is still running. Remember
   // only the chunk keys already adopted until the turn ends, so reconnect
   // replays of those chunks stay suppressed while a persistent peer's fresh
@@ -843,12 +850,14 @@ export class SubagentStreamStore {
   ingest(data: AgentChunkData): void {
     const key = normalizeSessionId(data.session_id)
     const chunkKey = `${data.index}:${data.event_id}`
+    let generationAdvanced = false
     const released = this.releasedKeys.get(key)
     if (released) {
       if (released.has(chunkKey)) return
       this.releasedKeys.delete(key)
       const reopened = this.createSession(data.session_id, released)
       this.sessions.set(key, reopened)
+      generationAdvanced = true
     }
     let session = this.getOrCreateSession(data.session_id)
     if (session.seenKeys.has(chunkKey)) {
@@ -863,12 +872,16 @@ export class SubagentStreamStore {
         session.peer
       )
       this.sessions.set(key, session)
+      generationAdvanced = true
     }
     if (data.peer && session.peer !== data.peer) {
       session.peer = data.peer
       this.refreshPeerSnapshot()
     }
     session.seenKeys.add(chunkKey)
+    if (generationAdvanced) {
+      this.notify(key)
+    }
     if (!session.reader) {
       this.startReader(data.session_id, session)
     }
@@ -884,6 +897,21 @@ export class SubagentStreamStore {
   /** Latest live message for a child session, if any chunks have arrived. */
   getMessage(sessionId: string): UIMessage | undefined {
     return this.sessions.get(normalizeSessionId(sessionId))?.message
+  }
+
+  /** Monotonic generation of the active live session, if any. */
+  getGeneration(sessionId: string): number | undefined {
+    return this.sessions.get(normalizeSessionId(sessionId))?.generation
+  }
+
+  /** Pre-turn history baseline recorded before the active live session began. */
+  getBaseline(sessionId: string): HistoryBaseline {
+    const key = normalizeSessionId(sessionId)
+    return (
+      this.sessions.get(key)?.baseline ??
+      this.adoptedBaselines.get(key) ??
+      EMPTY_HISTORY_BASELINE
+    )
   }
 
   /** Peer name recorded for a session from peer-tagged live chunks, if any. */
@@ -940,10 +968,25 @@ export class SubagentStreamStore {
   }
 
   /** Release a live snapshot after the caller has adopted persisted history. */
-  release(sessionId: string): void {
+  release(
+    sessionId: string,
+    options?: {
+      expectedGeneration?: number
+      adoptedBaseline?: HistoryBaseline
+    }
+  ): void {
     const key = normalizeSessionId(sessionId)
     const session = this.sessions.get(key)
     if (!session) return
+    if (
+      options?.expectedGeneration !== undefined &&
+      session.generation !== options.expectedGeneration
+    ) {
+      return
+    }
+    if (options?.adoptedBaseline) {
+      this.adoptedBaselines.set(key, options.adoptedBaseline)
+    }
     const wasPeer = Boolean(session.peer)
     this.sessions.delete(key)
     if (session.seenKeys.size > 0) {
@@ -966,6 +1009,7 @@ export class SubagentStreamStore {
   dispose(): void {
     for (const key of this.sessions.keys()) this.release(key)
     this.releasedKeys.clear()
+    this.adoptedBaselines.clear()
     this.refreshPeerSnapshot()
   }
 
@@ -1009,8 +1053,11 @@ export class SubagentStreamStore {
     seenKeys?: ReadonlySet<string>,
     peer?: string
   ): SubagentSession {
+    const key = normalizeSessionId(sessionId)
     return {
       sessionId,
+      generation: this.nextGeneration++,
+      baseline: this.adoptedBaselines.get(key) ?? EMPTY_HISTORY_BASELINE,
       peer,
       seenKeys: seenKeys ? new Set(seenKeys) : new Set(),
       controller: null,
