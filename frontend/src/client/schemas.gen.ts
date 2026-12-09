@@ -13107,6 +13107,18 @@ export const $CaseEventRead = {
     {
       $ref: "#/components/schemas/DurationChangedEventRead",
     },
+    {
+      $ref: "#/components/schemas/ResponseRunEventRead",
+    },
+    {
+      $ref: "#/components/schemas/ResponsePreCheckEventRead",
+    },
+    {
+      $ref: "#/components/schemas/ResponsePostCheckEventRead",
+    },
+    {
+      $ref: "#/components/schemas/ResponseRevertEventRead",
+    },
   ],
   title: "CaseEventRead",
   description: "Base read model for all event types.",
@@ -13139,6 +13151,12 @@ export const $CaseEventRead = {
       parent_changed: "#/components/schemas/ParentChangedEventRead",
       payload_changed: "#/components/schemas/PayloadChangedEventRead",
       priority_changed: "#/components/schemas/PriorityChangedEventRead",
+      response_action_post_check:
+        "#/components/schemas/ResponsePostCheckEventRead",
+      response_action_pre_check:
+        "#/components/schemas/ResponsePreCheckEventRead",
+      response_action_revert: "#/components/schemas/ResponseRevertEventRead",
+      response_action_run: "#/components/schemas/ResponseRunEventRead",
       severity_changed: "#/components/schemas/SeverityChangedEventRead",
       status_changed: "#/components/schemas/StatusChangedEventRead",
       sub_cases_added: "#/components/schemas/SubCasesAddedEventRead",
@@ -13326,6 +13344,10 @@ export const $CaseEventType = {
     "description_changed",
     "task_updated",
     "duration_changed",
+    "response_action_run",
+    "response_action_pre_check",
+    "response_action_post_check",
+    "response_action_revert",
   ],
   title: "CaseEventType",
   description: "Case activity type values.",
@@ -38292,6 +38314,24 @@ export const $RegistryActionReadMinimal = {
   description: "API minimal read model for a registered action.",
 } as const
 
+export const $RegistryActionReadinessRead = {
+  properties: {
+    unconfigured_actions: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Unconfigured Actions",
+      description:
+        "Actions missing a required workspace secret, secret key, or connected OAuth integration",
+    },
+  },
+  type: "object",
+  title: "RegistryActionReadinessRead",
+  description:
+    "Registry actions whose required credentials a workspace has not set up.",
+} as const
+
 export const $RegistryActionTemplateImpl = {
   properties: {
     type: {
@@ -40246,6 +40286,546 @@ export const $ResponseActionUpdate = {
   type: "object",
   title: "ResponseActionUpdate",
   description: "Fields left out of the request keep their current value.",
+} as const
+
+export const $ResponseActivityOutcome = {
+  type: "string",
+  enum: [
+    "succeeded",
+    "failed",
+    "canceled",
+    "terminated",
+    "timed_out",
+    "start_unconfirmed",
+  ],
+  title: "ResponseActivityOutcome",
+} as const
+
+export const $ResponsePostCheckEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    response_action_id: {
+      type: "string",
+      format: "uuid",
+      title: "Response Action Id",
+    },
+    execution_id: {
+      type: "string",
+      title: "Execution Id",
+    },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    outcome: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActivityOutcome",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    type: {
+      type: "string",
+      const: "response_action_post_check",
+      title: "Type",
+      default: "response_action_post_check",
+    },
+    source_execution_id: {
+      type: "string",
+      title: "Source Execution Id",
+    },
+    source_run_id: {
+      type: "string",
+      title: "Source Run Id",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
+  },
+  type: "object",
+  required: [
+    "response_action_id",
+    "execution_id",
+    "source_execution_id",
+    "source_run_id",
+    "created_at",
+    "actor",
+  ],
+  title: "ResponsePostCheckEventRead",
+} as const
+
+export const $ResponsePreCheckEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    response_action_id: {
+      type: "string",
+      format: "uuid",
+      title: "Response Action Id",
+    },
+    execution_id: {
+      type: "string",
+      title: "Execution Id",
+    },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    outcome: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActivityOutcome",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    type: {
+      type: "string",
+      const: "response_action_pre_check",
+      title: "Type",
+      default: "response_action_pre_check",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["response_action_id", "execution_id", "created_at", "actor"],
+  title: "ResponsePreCheckEventRead",
+} as const
+
+export const $ResponseRevertEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    response_action_id: {
+      type: "string",
+      format: "uuid",
+      title: "Response Action Id",
+    },
+    execution_id: {
+      type: "string",
+      title: "Execution Id",
+    },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    outcome: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActivityOutcome",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    type: {
+      type: "string",
+      const: "response_action_revert",
+      title: "Type",
+      default: "response_action_revert",
+    },
+    source_execution_id: {
+      type: "string",
+      title: "Source Execution Id",
+    },
+    source_run_id: {
+      type: "string",
+      title: "Source Run Id",
+    },
+    attempt: {
+      type: "integer",
+      title: "Attempt",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
+  },
+  type: "object",
+  required: [
+    "response_action_id",
+    "execution_id",
+    "source_execution_id",
+    "source_run_id",
+    "attempt",
+    "created_at",
+    "actor",
+  ],
+  title: "ResponseRevertEventRead",
+} as const
+
+export const $ResponseRunEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    response_action_id: {
+      type: "string",
+      format: "uuid",
+      title: "Response Action Id",
+    },
+    execution_id: {
+      type: "string",
+      title: "Execution Id",
+    },
+    run_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Run Id",
+    },
+    started_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started At",
+    },
+    finished_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Finished At",
+    },
+    outcome: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActivityOutcome",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    type: {
+      type: "string",
+      const: "response_action_run",
+      title: "Type",
+      default: "response_action_run",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user whose authority the change ran under, which for an agent or a workflow is not who made it. Use actor instead.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+    actor: {
+      $ref: "#/components/schemas/ChangeSetRead",
+      description: "Who made the event and how it arrived.",
+    },
+    overridden_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeSetRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "For an event an agent made, or one made via a workflow: the first person whose direct change replaced one of the values it set, meaning that change was the next one to that value. Null if none.",
+    },
+    is_override: {
+      type: "boolean",
+      title: "Is Override",
+      description:
+        "A person's direct change that replaced a value an agent or a workflow set.",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["response_action_id", "execution_id", "created_at", "actor"],
+  title: "ResponseRunEventRead",
 } as const
 
 export const $ResultMessage = {

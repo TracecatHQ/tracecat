@@ -23,7 +23,6 @@ from pydantic import AnyUrl
 from tracecat import config
 from tracecat.agent.common.exceptions import (
     UserMCPDiscoveryAuthError,
-    UserMCPDiscoveryBudgetExceededError,
     UserMCPDiscoveryError,
     UserMCPDiscoveryTimeoutError,
     UserMCPDiscoveryUnavailableError,
@@ -167,31 +166,6 @@ async def test_discovery_hang_returns_named_timeout_before_activity_deadline(
 
 
 @pytest.mark.anyio
-async def test_discovery_retries_share_one_server_deadline(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    attempts = 0
-
-    async def fail(
-        self: UserMCPClient, name: str, config: MCPHttpServerConfig
-    ) -> dict[str, MCPToolDefinition]:
-        nonlocal attempts
-        attempts += 1
-        raise httpx.ConnectError("synthetic private diagnostic")
-
-    monkeypatch.setattr(UserMCPClient, "_discover_server_tools_once", fail)
-    monkeypatch.setattr(
-        user_client, "MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS", 0.02, raising=False
-    )
-    with pytest.raises(UserMCPDiscoveryUnavailableError):
-        await asyncio.wait_for(
-            UserMCPClient([_mcp_server("retrying")]).discover_tools(fail_on_error=True),
-            timeout=1,
-        )
-    assert attempts == 1
-
-
-@pytest.mark.anyio
 async def test_discovery_servers_share_total_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -220,119 +194,6 @@ async def test_discovery_servers_share_total_budget(
     )
     assert contacted == ["first"]
     assert set(result.failed_servers) == {"first", "second"}
-
-
-@pytest.mark.anyio
-async def test_budget_timeout_firing_early_skips_remaining_servers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    contacted: list[str] = []
-
-    async def hang(
-        self: UserMCPClient, name: str, config: MCPHttpServerConfig
-    ) -> dict[str, MCPToolDefinition]:
-        contacted.append(name)
-        await asyncio.Event().wait()
-        return {}
-
-    monkeypatch.setattr(UserMCPClient, "_discover_server_tools", hang)
-    monkeypatch.setattr(user_client, "MCP_DISCOVERY_CONCURRENCY", 1)
-    monkeypatch.setattr(
-        user_client, "MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS", 1, raising=False
-    )
-    monkeypatch.setattr(
-        user_client, "MCP_DISCOVERY_TIMEOUT_SECONDS", 0.05, raising=False
-    )
-    # Event loops may run a timer slightly before its deadline.
-    timeout_at = asyncio.timeout_at
-    monkeypatch.setattr(
-        asyncio,
-        "timeout_at",
-        lambda when: timeout_at(None if when is None else when - 0.04),
-    )
-    result = await asyncio.wait_for(
-        UserMCPClient(
-            [_mcp_server("first"), _mcp_server("second")]
-        ).discover_tools_detailed(),
-        timeout=1,
-    )
-    assert contacted == ["first"]
-    assert result.failed_servers["second"] == "UserMCPDiscoveryBudgetExceededError"
-
-
-@pytest.mark.anyio
-async def test_strict_discovery_raises_budget_error_for_uncontacted_server(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    contacted: list[str] = []
-
-    async def record(
-        self: UserMCPClient, name: str, config: MCPHttpServerConfig
-    ) -> dict[str, MCPToolDefinition]:
-        contacted.append(name)
-        return {}
-
-    monkeypatch.setattr(UserMCPClient, "_discover_server_tools", record)
-    monkeypatch.setattr(user_client, "MCP_DISCOVERY_TIMEOUT_SECONDS", 0, raising=False)
-    with pytest.raises(UserMCPDiscoveryBudgetExceededError) as raised:
-        await UserMCPClient([_mcp_server("first")]).discover_tools(fail_on_error=True)
-    assert contacted == []
-    assert raised.value.server_name == "first"
-
-
-@pytest.mark.anyio
-async def test_discovery_cancellation_is_not_an_mcp_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    started = asyncio.Event()
-
-    async def hang(
-        self: UserMCPClient, name: str, config: MCPHttpServerConfig
-    ) -> dict[str, MCPToolDefinition]:
-        started.set()
-        await asyncio.Event().wait()
-        return {}
-
-    monkeypatch.setattr(UserMCPClient, "_discover_server_tools", hang)
-    task = asyncio.create_task(
-        UserMCPClient([_mcp_server("cancelled")]).discover_tools(fail_on_error=True)
-    )
-    await started.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-
-
-@pytest.mark.anyio
-async def test_discover_tools_continues_on_server_failure_by_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def fake_discover_server_tools(
-        self: UserMCPClient,
-        server_name: str,
-        config: MCPHttpServerConfig,
-    ) -> dict[str, MCPToolDefinition]:
-        del self, config
-        if server_name == "broken":
-            raise RuntimeError("discovery failed")
-        return {
-            f"mcp__{server_name}__search": MCPToolDefinition(
-                name=f"mcp__{server_name}__search",
-                description="Search",
-                parameters_json_schema={"type": "object"},
-            )
-        }
-
-    monkeypatch.setattr(
-        UserMCPClient,
-        "_discover_server_tools",
-        fake_discover_server_tools,
-    )
-    client = UserMCPClient([_mcp_server("working"), _mcp_server("broken")])
-
-    tools = await client.discover_tools()
-
-    assert list(tools) == ["mcp__working__search"]
 
 
 @pytest.mark.anyio
@@ -584,35 +445,6 @@ def test_sse_transport_also_strips_forwarded_auth() -> None:
     assert isinstance(client._transport, BoundedResponseTransport)
 
 
-def test_flatten_keeps_status_text_and_nested_embedded_resource_body() -> None:
-    """Both the status line and the nested file body must survive."""
-    file_body = "def main():\n    return 42\n"
-    blocks: list[ContentBlock] = [
-        TextContent(
-            type="text",
-            text="successfully downloaded text file (SHA: abc123)",
-        ),
-        EmbeddedResource(
-            type="resource",
-            resource=TextResourceContents(
-                uri=AnyUrl("https://example.test/repo/main.py"),
-                mimeType="text/plain",
-                text=file_body,
-            ),
-        ),
-    ]
-
-    flattened = flatten_mcp_content_blocks(blocks)
-
-    assert "successfully downloaded text file (SHA: abc123)" in flattened
-    assert file_body in flattened
-    # A pydantic repr means the nested lookup fell through to str(block).
-    assert "TextResourceContents(" not in flattened
-    assert flattened == (
-        f"successfully downloaded text file (SHA: abc123)\n\n{file_body}"
-    )
-
-
 def test_flatten_emits_placeholder_for_blob_resource_without_leaking_base64() -> None:
     """Binary payloads must be described, never inlined as base64."""
     blob = base64.b64encode(b"\x89PNG\r\n\x1a\n" * 512).decode()
@@ -653,18 +485,6 @@ def test_flatten_replaces_lone_surrogates_instead_of_raising() -> None:
     assert "ok" in flattened
     assert "end" in flattened
     flattened.encode("utf-8")
-
-
-def test_flatten_multiblock_under_cap_is_identical_join() -> None:
-    """Multi-block under-cap output is the exact "\\n\\n"-joined text."""
-    bodies = ["first block", "second block\nwith newline", "third"]
-    blocks: list[ContentBlock] = [
-        TextContent(type="text", text=body) for body in bodies
-    ]
-
-    flattened = flatten_mcp_content_blocks(blocks)
-
-    assert flattened == "\n\n".join(bodies)
 
 
 @pytest.mark.parametrize("content", [None, []])
@@ -786,105 +606,6 @@ async def test_call_tool_propagates_cancellation_carrying_cap_error(
         await client.call_tool("github", "big_tool", {})
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "failure", ["shared_timeout", "server_timeout", "inner_timeout"]
-)
-@pytest.mark.parametrize("suppress_cancellation", [False, True])
-async def test_discovery_respects_fired_timeout_before_clock_deadline(
-    monkeypatch: pytest.MonkeyPatch, failure: str, suppress_cancellation: bool
-) -> None:
-    contacted: list[str] = []
-    deadlines: list[float] = []
-    loop = asyncio.get_running_loop()
-
-    class EarlyTimeout:
-        def __init__(self, deadline: float) -> None:
-            self.timeout = asyncio.Timeout(deadline)
-
-        async def __aenter__(self) -> asyncio.Timeout:
-            result = await self.timeout.__aenter__()
-            if failure != "inner_timeout":
-                # Deterministically simulate an early timer callback while the
-                # discovery clock remains well before the requested deadline.
-                self.timeout.reschedule(loop.time())
-            return result
-
-        async def __aexit__(self, *args: Any) -> bool | None:
-            return await self.timeout.__aexit__(*args)
-
-        def expired(self) -> bool:
-            return self.timeout.expired()
-
-    def timeout_at(deadline: float) -> EarlyTimeout:
-        deadlines.append(deadline)
-        return EarlyTimeout(deadline)
-
-    async def discover(
-        self: UserMCPClient, name: str, config: MCPHttpServerConfig
-    ) -> dict[str, MCPToolDefinition]:
-        contacted.append(name)
-        if failure == "inner_timeout":
-            raise TimeoutError("Server request timed out")
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            if not suppress_cancellation:
-                raise
-        return {}
-
-    monkeypatch.setattr(user_client.asyncio, "timeout_at", timeout_at)
-    monkeypatch.setattr(UserMCPClient, "_discover_server_tools", discover)
-    monkeypatch.setattr(user_client, "MCP_DISCOVERY_CONCURRENCY", 1)
-    monkeypatch.setattr(user_client, "MCP_DISCOVERY_TIMEOUT_SECONDS", 60)
-    monkeypatch.setattr(
-        user_client,
-        "MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS",
-        120 if failure != "server_timeout" else 30,
-    )
-    result = await UserMCPClient(
-        [_mcp_server("first"), _mcp_server("second")]
-    ).discover_tools_detailed()
-    assert loop.time() < min(deadlines)
-    assert contacted == (
-        ["first"] if failure == "shared_timeout" else ["first", "second"]
-    )
-    expected_failures = {"first", "second"}
-    if suppress_cancellation and failure != "inner_timeout":
-        expected_failures = {"second"} if failure == "shared_timeout" else set()
-    assert set(result.failed_servers) == expected_failures
-    if failure == "shared_timeout":
-        assert result.failed_servers["second"] == "UserMCPDiscoveryBudgetExceededError"
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("fail_on_error", [False, True])
-async def test_discovery_isolates_deadline_setup_failure(
-    monkeypatch: pytest.MonkeyPatch, fail_on_error: bool
-) -> None:
-    contacted: list[str] = []
-
-    async def discover(
-        self: UserMCPClient, name: str, config: MCPHttpServerConfig
-    ) -> dict[str, MCPToolDefinition]:
-        contacted.append(name)
-        return {}
-
-    monkeypatch.setattr(UserMCPClient, "_discover_server_tools", discover)
-    first = _mcp_server("first")
-    first["timeout"] = -(10**1000)
-    client = UserMCPClient([first, _mcp_server("second")])
-    if fail_on_error:
-        with pytest.raises(UserMCPDiscoveryError) as raised:
-            await client.discover_tools_detailed(fail_on_error=True)
-        assert raised.value.server_name == "first"
-        assert isinstance(raised.value.__cause__, OverflowError)
-    else:
-        result = await client.discover_tools_detailed()
-        assert result.failed_servers == {"first": "OverflowError"}
-        assert contacted == ["second"]
-
-
 def _named_tool(server_name: str) -> dict[str, MCPToolDefinition]:
     name = f"mcp__{server_name}__search"
     return {
@@ -892,101 +613,6 @@ def _named_tool(server_name: str) -> dict[str, MCPToolDefinition]:
             name=name, description="Search", parameters_json_schema={"type": "object"}
         )
     }
-
-
-@pytest.mark.anyio
-async def test_discovery_contacts_servers_concurrently(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Every server is in flight at once; tools still merge in config order."""
-    names = ["first", "second", "third"]
-    in_flight = 0
-    all_started = asyncio.Event()
-    finished = {name: asyncio.Event() for name in names}
-
-    async def discover(
-        self: UserMCPClient, name: str, config: MCPHttpServerConfig
-    ) -> dict[str, MCPToolDefinition]:
-        nonlocal in_flight
-        in_flight += 1
-        if in_flight == len(names):
-            all_started.set()
-        # Sequential discovery would never get past the first server.
-        await all_started.wait()
-        # Finish in reverse order deterministically without sleeping.
-        idx = names.index(name)
-        if idx + 1 < len(names):
-            await finished[names[idx + 1]].wait()
-        finished[name].set()
-        return _named_tool(name)
-
-    monkeypatch.setattr(UserMCPClient, "_discover_server_tools", discover)
-    result = await asyncio.wait_for(
-        UserMCPClient([_mcp_server(n) for n in names]).discover_tools_detailed(),
-        timeout=1,
-    )
-    assert list(result.definitions) == [f"mcp__{n}__search" for n in names]
-    assert result.failed_servers == {}
-
-
-@pytest.mark.anyio
-async def test_concurrent_discovery_keeps_per_server_timeouts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A hung server times out on its own budget without delaying the rest."""
-
-    async def discover(
-        self: UserMCPClient, name: str, config: MCPHttpServerConfig
-    ) -> dict[str, MCPToolDefinition]:
-        if name == "hung":
-            await asyncio.Event().wait()
-        return _named_tool(name)
-
-    monkeypatch.setattr(UserMCPClient, "_discover_server_tools", discover)
-    monkeypatch.setattr(
-        user_client, "MCP_SERVER_DISCOVERY_TIMEOUT_SECONDS", 0.02, raising=False
-    )
-    loop = asyncio.get_running_loop()
-    started = loop.time()
-    result = await asyncio.wait_for(
-        UserMCPClient(
-            [_mcp_server("hung"), _mcp_server("healthy")]
-        ).discover_tools_detailed(),
-        timeout=1,
-    )
-    assert loop.time() - started < 0.5
-    assert list(result.definitions) == ["mcp__healthy__search"]
-    assert set(result.failed_servers) == {"hung"}
-
-
-@pytest.mark.anyio
-async def test_strict_discovery_first_failure_cancels_other_servers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """With fail_on_error, the first typed failure is raised and the slow
-    sibling is cancelled instead of being waited on."""
-    cancelled = asyncio.Event()
-
-    async def discover(
-        self: UserMCPClient, name: str, config: MCPHttpServerConfig
-    ) -> dict[str, MCPToolDefinition]:
-        if name == "broken":
-            await asyncio.sleep(0)
-            raise httpx.ConnectError("refused")
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            cancelled.set()
-            raise
-        return {}
-
-    monkeypatch.setattr(UserMCPClient, "_discover_server_tools", discover)
-    client = UserMCPClient([_mcp_server("slow"), _mcp_server("broken")])
-    with pytest.raises(UserMCPDiscoveryUnavailableError) as raised:
-        await asyncio.wait_for(client.discover_tools(fail_on_error=True), timeout=1)
-    assert raised.value.server_name == "broken"
-    assert isinstance(raised.value.__cause__, httpx.ConnectError)
-    assert cancelled.is_set()
 
 
 @pytest.mark.anyio

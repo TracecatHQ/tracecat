@@ -1,26 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import type { MCPIntegrationRead, RegistryActionReadMinimal } from "@/client"
 import {
+  buildChatToolIndex,
   ChatToolsPicker,
   DEFAULT_CAPABILITY_GROUPS,
 } from "@/components/chat/chat-tools-picker"
-
-jest.mock("@/components/ui/popover", () => ({
-  Popover: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  PopoverContent: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  PopoverTrigger: ({ children }: { children: React.ReactNode }) => (
-    <>{children}</>
-  ),
-}))
-
-const mockToast = jest.fn()
-jest.mock("@/components/ui/use-toast", () => ({
-  toast: (...args: unknown[]) => mockToast(...args),
-}))
 
 const runrevealIntegration = {
   id: "mcp-1",
@@ -131,387 +115,218 @@ describe("DEFAULT_CAPABILITY_GROUPS", () => {
   })
 })
 
-describe("ChatToolsPicker", () => {
-  beforeEach(() => {
-    mockToast.mockClear()
+const WORKSPACE_DEFAULTS = new Set(
+  DEFAULT_CAPABILITY_GROUPS.flatMap((group) => group.tools)
+)
+
+function indexKeys(
+  options: Partial<Parameters<typeof buildChatToolIndex>[0]> = {}
+): string[] {
+  return buildChatToolIndex({
+    registryActions: [],
+    selectedTools: [],
+    mcpIntegrations: [],
+    selectedMcpIntegrations: [],
+    mcpEnabled: true,
+    defaultTools: new Set(),
+    formsEnabled: false,
+    ...options,
+  }).entries.map((entry) => entry.id)
+}
+
+describe("buildChatToolIndex", () => {
+  it("offers only actions whose credentials are set up", () => {
+    expect(
+      indexKeys({
+        registryActions: [
+          registryAction("tools.acme.ready"),
+          registryAction("tools.acme.missing"),
+        ],
+        unconfiguredActions: new Set(["tools.acme.missing"]),
+      })
+    ).toEqual(["tools.acme.ready"])
   })
 
-  it.each(["core.cases.aggregate_cases", "core.table.aggregate_rows"])(
-    "does not offer the default %s action as an extra",
-    (action) => {
-      render(
-        <ChatToolsPicker
-          registryActions={[
-            registryAction(action, { default_title: "Aggregate results" }),
-          ]}
-          selectedTools={[]}
-          onToolsChange={jest.fn()}
-          mcpIntegrations={[]}
-          selectedMcpIntegrations={[]}
-          onMcpChange={jest.fn()}
-          surface="workspace-chat"
-        />
-      )
+  it("offers every action while readiness is unknown", () => {
+    expect(
+      indexKeys({
+        registryActions: [
+          registryAction("tools.acme.ready"),
+          registryAction("tools.acme.missing"),
+        ],
+      })
+    ).toEqual(["tools.acme.ready", "tools.acme.missing"])
+  })
 
-      fireEvent.change(
-        screen.getByPlaceholderText("Search capabilities & tools..."),
-        { target: { value: "Aggregate results" } }
-      )
+  it("keeps a selected tool that lost its credentials so it can be removed", () => {
+    expect(
+      indexKeys({
+        registryActions: [registryAction("tools.acme.missing")],
+        selectedTools: ["tools.acme.missing"],
+        unconfiguredActions: new Set(["tools.acme.missing"]),
+      })
+    ).toEqual(["tools.acme.missing"])
+  })
 
-      expect(screen.queryByText("Aggregate results")).not.toBeInTheDocument()
-    }
-  )
+  it("marks a selected tool that lost its credentials", () => {
+    const index = buildChatToolIndex({
+      registryActions: [registryAction("tools.acme.missing")],
+      selectedTools: ["tools.acme.missing"],
+      mcpIntegrations: [],
+      selectedMcpIntegrations: [],
+      mcpEnabled: true,
+      defaultTools: new Set(),
+      formsEnabled: false,
+      unconfiguredActions: new Set(["tools.acme.missing"]),
+    })
+    expect(index.byKey.get("tools.acme.missing")?.description).toBe(
+      "Credentials are not set up. Add them or remove this tool."
+    )
+  })
+
+  it("marks a selected MCP integration that is not connected", () => {
+    const index = buildChatToolIndex({
+      registryActions: [],
+      selectedTools: [],
+      mcpIntegrations: [{ ...runrevealIntegration, state: "reauth_required" }],
+      selectedMcpIntegrations: [runrevealIntegration.id],
+      mcpEnabled: true,
+      defaultTools: new Set(),
+      formsEnabled: false,
+    })
+    expect(index.byKey.get(`mcp:${runrevealIntegration.id}`)?.description).toBe(
+      "This MCP integration is not connected. Reconnect it or remove it."
+    )
+  })
+
+  it("lists a selected tool the registry no longer has", () => {
+    const index = buildChatToolIndex({
+      registryActions: [],
+      selectedTools: ["tools.gone.call"],
+      mcpIntegrations: [],
+      selectedMcpIntegrations: [],
+      mcpEnabled: true,
+      defaultTools: new Set(),
+      formsEnabled: false,
+    })
+    expect(index.groups.map((group) => group.title)).toEqual([
+      "No longer available",
+    ])
+    expect(index.byKey.get("tools.gone.call")).toBeDefined()
+  })
 
   it("does not offer actions excluded from agent toolsets", () => {
-    render(
-      <ChatToolsPicker
-        registryActions={[
-          registryAction("core.script.run_python", {
-            default_title: "Run Python script",
-            display_group: "Core",
-          }),
-          registryAction("core.http_request", {
-            default_title: "HTTP Request",
-            display_group: "Core",
-          }),
-        ]}
-        selectedTools={[]}
-        onToolsChange={jest.fn()}
-        mcpIntegrations={[]}
-        selectedMcpIntegrations={[]}
-        onMcpChange={jest.fn()}
-      />
-    )
-
-    fireEvent.change(
-      screen.getByPlaceholderText("Search capabilities & tools..."),
-      { target: { value: "request" } }
-    )
-
-    // Excluded action is not offered, but ordinary core.* actions still are.
-    expect(screen.queryByText("Run Python script")).not.toBeInTheDocument()
-    expect(screen.getByText("HTTP Request")).toBeInTheDocument()
+    expect(
+      indexKeys({
+        registryActions: [
+          registryAction("core.script.run_python"),
+          registryAction("core.http_request"),
+        ],
+      })
+    ).toEqual(["core.http_request"])
   })
 
-  it("disables the add toggle for an unselected tool once the limit is reached", () => {
-    const onToolsChange = jest.fn()
-    const selected = Array.from({ length: 50 }, (_, i) => `extra.tool.t${i}`)
-
-    render(
-      <ChatToolsPicker
-        registryActions={[
-          ...selected.map((action) => registryAction(action)),
-          registryAction("extra.tool.brand_new", {
-            default_title: "Brand new tool",
-            display_group: "Extras",
-          }),
-        ]}
-        selectedTools={selected}
-        onToolsChange={onToolsChange}
-        mcpIntegrations={[]}
-        selectedMcpIntegrations={[]}
-        onMcpChange={jest.fn()}
-        surface="regular"
-      />
-    )
-
-    // Footer shows a limit message (no persistent counter).
-    expect(screen.getByText(/reached the 50-tool limit/i)).toBeInTheDocument()
-
-    fireEvent.change(
-      screen.getByPlaceholderText("Search capabilities & tools..."),
-      { target: { value: "brand new" } }
-    )
-
-    // The unselected tool's toggle is disabled, so it can't be added past 50.
-    const addSwitch = screen.getByRole("switch")
-    expect(addSwitch).toBeDisabled()
-    fireEvent.click(addSwitch)
-    expect(onToolsChange).not.toHaveBeenCalled()
+  it("leaves out the surface's always-on defaults unless selected", () => {
+    expect(
+      indexKeys({
+        registryActions: [
+          registryAction("core.cases.aggregate_cases"),
+          registryAction("core.table.aggregate_rows"),
+        ],
+        selectedTools: ["core.table.aggregate_rows"],
+        defaultTools: WORKSPACE_DEFAULTS,
+      })
+    ).toEqual(["core.table.aggregate_rows"])
   })
 
-  it("blocks a group toggle that would push past the limit with a message", () => {
-    const onToolsChange = jest.fn()
-    const filler = Array.from({ length: 48 }, (_, i) => `filler.tool.t${i}`)
-    const extras = Array.from({ length: 5 }, (_, i) => `extras.tool.e${i}`)
-
-    render(
-      <ChatToolsPicker
-        registryActions={[
-          ...filler.map((action) =>
-            registryAction(action, { display_group: "Filler" })
-          ),
-          ...extras.map((action) =>
-            registryAction(action, { display_group: "Extras" })
-          ),
-        ]}
-        selectedTools={filler}
-        onToolsChange={onToolsChange}
-        mcpIntegrations={[]}
-        selectedMcpIntegrations={[]}
-        onMcpChange={jest.fn()}
-        surface="regular"
-      />
-    )
-
-    // 48 selected + a 5-tool group would be 53, over the cap: add none, warn.
-    const extrasHeader = screen.getByText("Extras").closest("div")
-    expect(extrasHeader).not.toBeNull()
-    const groupSwitch = within(extrasHeader as HTMLElement).getByRole("switch")
-    fireEvent.click(groupSwitch)
-
-    expect(onToolsChange).not.toHaveBeenCalled()
-    expect(mockToast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Tool limit reached" })
-    )
+  it("offers form tools only with Forms", () => {
+    const registryActions = [registryAction("core.forms.get_form")]
+    expect(indexKeys({ registryActions })).toEqual([])
+    expect(indexKeys({ registryActions, formsEnabled: true })).toEqual([
+      "core.forms.get_form",
+    ])
   })
 
-  it("still allows removing a selected tool at the limit", () => {
-    const onToolsChange = jest.fn()
-    const selected = Array.from({ length: 50 }, (_, i) => `extra.tool.t${i}`)
-
-    render(
-      <ChatToolsPicker
-        registryActions={[
-          ...selected.map((action, i) =>
-            registryAction(action, {
-              default_title: i === 0 ? "Removable tool" : undefined,
-              display_group: "Extras",
-            })
-          ),
-        ]}
-        selectedTools={selected}
-        onToolsChange={onToolsChange}
-        mcpIntegrations={[]}
-        selectedMcpIntegrations={[]}
-        onMcpChange={jest.fn()}
-        surface="regular"
-      />
-    )
-
-    fireEvent.change(
-      screen.getByPlaceholderText("Search capabilities & tools..."),
-      { target: { value: "removable" } }
-    )
-    fireEvent.click(screen.getByText("Removable tool"))
-
-    expect(onToolsChange).toHaveBeenCalledWith(
-      selected.filter((tool) => tool !== "extra.tool.t0")
-    )
-    expect(mockToast).not.toHaveBeenCalled()
+  it("offers only connected MCP integrations, keeping selected ones", () => {
+    const pending = {
+      ...runrevealIntegration,
+      id: "mcp-2",
+      slug: "pending",
+      state: "configured",
+    } satisfies MCPIntegrationRead
+    const errored = {
+      ...runrevealIntegration,
+      id: "mcp-3",
+      slug: "errored",
+      state: "error",
+    } satisfies MCPIntegrationRead
+    expect(
+      indexKeys({
+        mcpIntegrations: [runrevealIntegration, pending, errored],
+        selectedMcpIntegrations: ["mcp-3", "mcp-gone"],
+      })
+    ).toEqual(["mcp:mcp-1", "mcp:mcp-3", "mcp:mcp-gone"])
   })
 
-  it("hides MCP integrations when they are not enabled for the chat surface", () => {
+  it("lists no MCP integrations when MCP is off for the surface", () => {
+    expect(
+      indexKeys({
+        mcpIntegrations: [runrevealIntegration],
+        selectedMcpIntegrations: ["mcp-1"],
+        mcpEnabled: false,
+      })
+    ).toEqual([])
+  })
+})
+
+describe("ChatToolsPicker", () => {
+  it("opens the tool picker with links to set up more tools", () => {
     render(
       <ChatToolsPicker
-        registryActions={[]}
-        selectedTools={[]}
+        registryActions={[registryAction("tools.acme.ready")]}
+        selectedTools={["tools.acme.ready"]}
         onToolsChange={jest.fn()}
         mcpIntegrations={[runrevealIntegration]}
-        selectedMcpIntegrations={[runrevealIntegration.id]}
-        onMcpChange={jest.fn()}
-        mcpEnabled={false}
-      />
-    )
-
-    expect(screen.getByRole("button", { name: "Tools" })).toBeInTheDocument()
-    expect(screen.queryByText("MCP integrations")).not.toBeInTheDocument()
-    expect(screen.queryByText("RunReveal")).not.toBeInTheDocument()
-  })
-
-  it("shows MCP integrations when they are enabled", () => {
-    render(
-      <ChatToolsPicker
-        registryActions={[]}
-        selectedTools={[]}
-        onToolsChange={jest.fn()}
-        mcpIntegrations={[runrevealIntegration]}
-        selectedMcpIntegrations={[runrevealIntegration.id]}
-        onMcpChange={jest.fn()}
-        mcpEnabled
-      />
-    )
-
-    expect(
-      screen.getByRole("button", { name: "Tools (1)" })
-    ).toBeInTheDocument()
-    expect(screen.getByText("MCP integrations")).toBeInTheDocument()
-    expect(screen.getByText("RunReveal")).toBeInTheDocument()
-  })
-
-  it("shows stale selected MCP integrations so they can be removed", () => {
-    const onMcpChange = jest.fn()
-
-    render(
-      <ChatToolsPicker
-        registryActions={[]}
-        selectedTools={[]}
-        onToolsChange={jest.fn()}
-        mcpIntegrations={[]}
-        selectedMcpIntegrations={["missing-mcp"]}
-        onMcpChange={onMcpChange}
-        mcpEnabled
-      />
-    )
-
-    expect(
-      screen.getByRole("button", { name: "Tools (1)" })
-    ).toBeInTheDocument()
-    expect(screen.getByText("missing-mcp")).toBeInTheDocument()
-    expect(
-      screen.getByText("This MCP integration is no longer available.")
-    ).toBeInTheDocument()
-
-    fireEvent.click(screen.getByText("missing-mcp"))
-
-    expect(onMcpChange).toHaveBeenCalledWith([])
-  })
-
-  it("shows stale selected registry tools so they can be removed", () => {
-    const onToolsChange = jest.fn()
-
-    render(
-      <ChatToolsPicker
-        registryActions={[]}
-        selectedTools={["tools.deleted.action"]}
-        onToolsChange={onToolsChange}
-        mcpIntegrations={[]}
-        selectedMcpIntegrations={[]}
-        onMcpChange={jest.fn()}
-      />
-    )
-
-    expect(
-      screen.getByRole("button", { name: "Tools (1)" })
-    ).toBeInTheDocument()
-    expect(screen.getByText("tools.deleted.action")).toBeInTheDocument()
-    expect(screen.getByText("No longer available")).toBeInTheDocument()
-
-    fireEvent.click(screen.getByText("tools.deleted.action"))
-
-    expect(onToolsChange).toHaveBeenCalledWith([])
-  })
-
-  it("allows regular chat surfaces to add workspace-chat default tools", () => {
-    const onToolsChange = jest.fn()
-
-    render(
-      <ChatToolsPicker
-        registryActions={[
-          registryAction("core.table.search_rows", {
-            default_title: "Search rows",
-            display_group: "Tables",
-          }),
-        ]}
-        selectedTools={[]}
-        onToolsChange={onToolsChange}
-        mcpIntegrations={[]}
-        selectedMcpIntegrations={[]}
-        onMcpChange={jest.fn()}
-        surface="regular"
-      />
-    )
-
-    fireEvent.change(
-      screen.getByPlaceholderText("Search capabilities & tools..."),
-      {
-        target: { value: "search rows" },
-      }
-    )
-
-    expect(screen.getByText("Search rows")).toBeInTheDocument()
-    expect(screen.queryByText("Included by default")).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByText("Search rows"))
-
-    expect(onToolsChange).toHaveBeenCalledWith(["core.table.search_rows"])
-  })
-
-  it("shows selected default registry tools in search so they can be removed", () => {
-    const onToolsChange = jest.fn()
-
-    render(
-      <ChatToolsPicker
-        registryActions={[
-          registryAction("core.cases.list_cases", {
-            default_title: "List cases",
-            display_group: "Cases",
-          }),
-        ]}
-        selectedTools={["core.cases.list_cases"]}
-        onToolsChange={onToolsChange}
-        mcpIntegrations={[]}
         selectedMcpIntegrations={[]}
         onMcpChange={jest.fn()}
         surface="workspace-chat"
+        mcpIntegrationsHref="/workspaces/ws/mcp-servers"
+        credentialsHref="/workspaces/ws/credentials"
       />
     )
 
+    fireEvent.click(screen.getByRole("button", { name: "Tools (1)" }))
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    expect(screen.getByLabelText("Search tools")).toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: "Tools (1)" })
-    ).toBeInTheDocument()
-
-    fireEvent.change(
-      screen.getByPlaceholderText("Search capabilities & tools..."),
-      {
-        target: { value: "list cases" },
-      }
-    )
-
-    expect(screen.getByText("List cases")).toBeInTheDocument()
-    expect(screen.getByText("Included by default")).toBeInTheDocument()
-
-    fireEvent.click(screen.getByText("List cases"))
-
-    expect(onToolsChange).toHaveBeenCalledWith([])
-  })
-
-  it("always offers the agent presets capability on workspace chat", () => {
-    render(
-      <ChatToolsPicker
-        registryActions={[]}
-        selectedTools={[]}
-        onToolsChange={jest.fn()}
-        mcpIntegrations={[]}
-        selectedMcpIntegrations={[]}
-        onMcpChange={jest.fn()}
-        surface="workspace-chat"
-      />
-    )
-
-    expect(screen.getByText("Cases")).toBeInTheDocument()
-    expect(screen.getByText("Agent presets")).toBeInTheDocument()
-  })
-
-  it.each([
-    ["workspace-chat", true, true, false],
-    ["workspace-chat", false, false, false],
-    ["regular", true, false, true],
-    ["regular", false, false, false],
-  ] as const)(
-    "on %s with Forms %p, form tools are always on: %p, addable: %p",
-    (surface, formsEnabled, alwaysOn, addable) => {
-      render(
-        <ChatToolsPicker
-          registryActions={[
-            registryAction("core.forms.update_form", {
-              display_group: "Forms actions",
-            }),
-          ]}
-          selectedTools={[]}
-          onToolsChange={jest.fn()}
-          mcpIntegrations={[]}
-          selectedMcpIntegrations={[]}
-          onMcpChange={jest.fn()}
-          surface={surface}
-          formsEnabled={formsEnabled}
-        />
+      screen.getByRole("link", { name: "Add credentials" })
+    ).toHaveAttribute("href", "/workspaces/ws/credentials")
+    expect(
+      screen.getByRole("link", { name: "Connect MCP server" })
+    ).toHaveAttribute("href", "/workspaces/ws/mcp-servers")
+    expect(
+      screen.getByText(
+        "cases, tables, workflows, and agent presets tools are always on"
       )
+    ).toBeInTheDocument()
+  })
 
-      expect(Boolean(screen.queryByText("Forms"))).toBe(alwaysOn)
-      // A tool that is already on is not offered as an extra, and without
-      // Forms the backend rejects a turn that names one.
-      expect(Boolean(screen.queryByText("Forms actions"))).toBe(addable)
-    }
-  )
+  it("does not open while disabled", () => {
+    render(
+      <ChatToolsPicker
+        registryActions={[]}
+        selectedTools={[]}
+        onToolsChange={jest.fn()}
+        mcpIntegrations={[]}
+        selectedMcpIntegrations={[]}
+        onMcpChange={jest.fn()}
+        disabled
+      />
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "Tools" }))
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  })
 })
