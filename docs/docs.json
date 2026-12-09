@@ -131,10 +131,10 @@
         ]
       },
       {
-        "tab": "Response actions",
+        "tab": "Response Actions",
         "groups": [
           {
-            "group": "Response actions",
+            "group": "Response Actions",
             "icon": "shield-check",
             "pages": [
               "response-actions/overview",

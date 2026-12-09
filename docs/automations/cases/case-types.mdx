@@ -1,10 +1,10 @@
 ---
 title: "Case types"
-description: "Give a kind of case its own fields, tables, tasks, and response actions as YAML."
+description: "Give a kind of case its own fields, tables, tasks, and Response Actions as YAML."
 ---
 
 A case type is a YAML file that sets what every case of that kind starts with: its custom fields, its tables, and its tasks.
-Each task can name a response action, so a new case arrives with its response ready to run.
+Each task can name a Response Action, so a new case arrives with its response ready to run.
 
 ```yaml case_types/phishing.yml
 version: 1
@@ -48,7 +48,7 @@ tasks:
 ![Case type editor](/img/cases/case-type-editor.png)
 
 <Info>
-  `response_action` is the `ref` of a response action: a workflow, action, or agent with an optional check and revert. See [Response actions](/response-actions/overview) for its YAML schema and [Create a response action](/response-actions/create-response-action) to add one.
+  `response_action` is the `ref` of a Response Action: a workflow, action, or agent with an optional check and revert. See [Response Actions](/response-actions/overview) for its YAML schema and [Create a Response Action](/response-actions/create-response-action) to add one.
 </Info>
 
 ## What a case type sets
@@ -62,19 +62,19 @@ tasks:
 
 - `ref` is the slug you create cases with. It cannot change. `name` is shown to people.
 - A task has a `title`, and optionally a `description`, a `priority`, a `response_action`, and static `args` for it.
-- `args` are the inputs the task's response action runs with. They require a `response_action` and take no expressions.
+- `args` are the inputs the task's Response Action runs with. They require a `response_action` and take no expressions.
 
 ## Create a case type
 
 <Steps>
-  <Step title="Add the response actions">
-    Add each response action the tasks run. See [Create a response action](/response-actions/create-response-action).
+  <Step title="Add the Response Actions">
+    Add each Response Action the tasks run. See [Create a Response Action](/response-actions/create-response-action).
   </Step>
   <Step title="Add the case type">
     Open `Case types` in the workspace sidebar, select `New case type`, and enter a name and a ref.
   </Step>
   <Step title="Pick fields, tables, and tasks">
-    Pick the custom fields and tables, then add task groups and tasks. Set `Action` on a task to pick its response action.
+    Pick the custom fields and tables, then add task groups and tasks. Set `Action` on a task to pick its Response Action.
   </Step>
   <Step title="Create a case">
     Set `case_type` to the type's `ref` when you create a case. The case starts with the type's tasks.
@@ -107,7 +107,7 @@ On a case of a type:
 
 - Custom fields outside the type are hidden and cannot be set.
 - Tasks cannot be added or removed.
-- A task's title, description, and response action cannot be edited. Its status, assignee, and priority can.
+- A task's title, description, and Response Action cannot be edited. Its status, assignee, and priority can.
 - A batch update that sets a field some cases do not have fails for those cases and updates the rest.
 
 A case created without a type is of the `default` type: every custom field, and no tasks until you add them. Every case created before case types is a `default` case.
@@ -118,8 +118,8 @@ Each change to a type's fields, tables, or tasks saves a new version.
 A case keeps the version of its type it was created with; new cases use the latest.
 Changing the name or description does not create a version.
 
-You cannot delete a custom field, table, or response action while the latest version of a case type uses it.
-You also cannot rename the field or table, or change the response action's ref.
+You cannot delete a custom field, table, or Response Action while the latest version of a case type uses it.
+You also cannot rename the field or table, or change the Response Action's ref.
 
 ## Preview
 
@@ -127,10 +127,10 @@ Preview renders a saved case type, or a definition you have not saved, without c
 
 - With a case, expressions show that case's values.
 - Without one, each expression shows as its name, such as `{sender_domain}`.
-- `problems` lists the fields, tables, and response actions the definition names that do not exist.
+- `problems` lists the fields, tables, and Response Actions the definition names that do not exist.
 
 ## Related pages
 
-- See [Response actions](/response-actions/overview) to define the response actions a case type's tasks run.
-- See [Case tasks](/automations/cases/tasks) to run, check, and revert a task's response action.
+- See [Response Actions](/response-actions/overview) to define the Response Actions a case type's tasks run.
+- See [Case tasks](/automations/cases/tasks) to run, check, and revert a task's Response Action.
 - See [Workspace Git sync](/gitops/workspace-git-sync#case-types) to push and pull case type files.

@@ -1,11 +1,11 @@
 ---
-title: "Pre-built and custom response actions"
+title: "Pre-built and custom Response Actions"
 sidebarTitle: "Pre-built and custom"
-description: "Build a response action from an integration action, or from your own workflow, agent, or custom action."
+description: "Build a Response Action from an integration action, or from your own workflow, agent, or custom action."
 ---
 
-A response action wraps something that already exists in your workspace.
-Pre-built response actions wrap an action from the [integrations catalog](/integrations/overview). Custom response actions wrap a workflow, an agent, or an action from your own registry.
+A Response Action wraps something that already exists in your workspace.
+Pre-built Response Actions wrap an action from the [integrations catalog](/integrations/overview). Custom Response Actions wrap a workflow, an agent, or an action from your own registry.
 
 ```yaml response_actions/isolate-machine.yml
 version: 1
@@ -32,9 +32,9 @@ classification:
     - D3-NI
 ```
 
-## Pre-built response actions
+## Pre-built Response Actions
 
-- Every `tools.*` action in the catalog can be a response action, a check, or a revert.
+- Every `tools.*` action in the catalog can be a Response Action, a check, or a revert.
 - Integrations ship the response and its inverse as a pair, so one file covers respond, check, and revert.
 - The action runs with the integration's [credentials](/automations/integrations/prebuilt-credentials) from your workspace.
 - `args` are the action's own inputs. Read the analyst's input with `${{ TRIGGER.<field> }}`.
@@ -110,9 +110,9 @@ classification:
   Some responses have no inverse. `tools.okta.revoke_sessions` and `tools.microsoft_entra.revoke_user_sign_in_sessions` end sessions that cannot be restored, so leave `revert` out.
 </Note>
 
-![Pre-built action picked for a new response action](/img/response-actions/response-action-new-action.png)
+![Pre-built action picked for a new Response Action](/img/response-actions/response-action-new-action.png)
 
-## Custom response actions
+## Custom Response Actions
 
 - Workflow: a multi-step response you build in Tracecat. `args` is its trigger payload.
 - Agent: a response that needs judgment. The `prompt` says what to do, and the agent's [tool approvals](/agents/human-in-the-loop) gate what it changes.
@@ -189,11 +189,11 @@ classification:
 ```
 
 - `defend` lists [MITRE D3FEND](https://d3fend.mitre.org/) technique IDs.
-- Techniques show as tags on the response action and on the task that runs it.
+- Techniques show as tags on the Response Action and on the task that runs it.
 
 ## Related pages
 
-- See [Create a response action](/response-actions/create-response-action) to add one of these in the app.
+- See [Create a Response Action](/response-actions/create-response-action) to add one of these in the app.
 - See [Integrations](/integrations/overview) for every pre-built action and its inputs.
 - See [Custom actions](/custom-actions/custom-registry) to add your own actions.
 - See [Workspace Git sync](/gitops/workspace-git-sync#response-actions) for the file format in a repository.

@@ -1,10 +1,10 @@
 ---
-title: "Response actions"
+title: "Response Actions"
 sidebarTitle: "Overview"
-description: "Define response actions as YAML: what runs, what checks it, and what reverts it."
+description: "Define Response Actions as YAML: what runs, what checks it, and what reverts it."
 ---
 
-Response actions are agentic response-as-code: each one is a YAML file that names what to run from a case, what checks it, and what reverts it.
+Response Actions are agentic response-as-code: each one is a YAML file that names what to run from a case, what checks it, and what reverts it.
 Each of the three slots takes a workflow, an action, or an agent.
 
 ```yaml response_actions/contain-host.yml
@@ -40,13 +40,13 @@ classification:
     - D3-NI
 ```
 
-![Response actions list](/img/response-actions/response-actions-list.png)
+![Response Actions list](/img/response-actions/response-actions-list.png)
 
 ## Respond, check, revert
 
 | Slot | YAML | Runs |
 | --- | --- | --- |
-| Respond | Top level | When an analyst or agent starts the response action |
+| Respond | Top level | When an analyst or agent starts the Response Action |
 | Check | `check:` | On demand, before a run or on a finished run |
 | Revert | `revert:` | On demand, once per completed run |
 
@@ -116,7 +116,7 @@ revert:
 | Workflow | `workflow_alias: block_sender_domain` | `args`: the trigger payload | Multi-step, deterministic response |
 | Agent | `agent: rds-operator` | `prompt` | Response that needs judgment, with [tool approvals](/agents/human-in-the-loop) |
 
-## How response actions relate to cases
+## How Response Actions relate to cases
 
 ```yaml case_types/phishing.yml
 ref: phishing
@@ -133,14 +133,14 @@ task_groups:
         response_action: suspend_user
 ```
 
-- A [case type](/automations/cases/case-types) lists tasks. Each task names one response action by its `ref`.
+- A [case type](/automations/cases/case-types) lists tasks. Each task names one Response Action by its `ref`.
 - A case of that type is created with those tasks.
-- An analyst runs a task's response action from the task row, or any response action with a `/` command in a comment.
+- An analyst runs a task's Response Action from the task row, or any Response Action with a `/` command in a comment.
 - Each run belongs to the task and the case, and shows in the case activity.
 - A completed run can be checked and reverted from the task.
-- Case tasks and `/` commands list response actions only. Tracecat rejects every other workflow, action, and agent there.
+- Case tasks and `/` commands list Response Actions only. Tracecat rejects every other workflow, action, and agent there.
 
-![Case task with a response action, its run, check, and revert](/img/response-actions/case-task-runs.png)
+![Case task with a Response Action, its run, check, and revert](/img/response-actions/case-task-runs.png)
 
 ## Schema
 
@@ -172,8 +172,8 @@ task_groups:
 
 ## Sync with Git
 
-[Workspace Git sync](/gitops/workspace-git-sync#response-actions) writes one file per response action under `response_actions/` and one per case type under `case_types/`.
-A pull imports workflows and agents first, then response actions, then case types.
+[Workspace Git sync](/gitops/workspace-git-sync#response-actions) writes one file per Response Action under `response_actions/` and one per case type under `case_types/`.
+A pull imports workflows and agents first, then Response Actions, then case types.
 
 ```text
 response_actions/
@@ -187,7 +187,7 @@ case_types/
 
 ## Related pages
 
-- See [Pre-built and custom response actions](/response-actions/prebuilt-and-custom) to pick what a response action runs.
-- See [Create a response action](/response-actions/create-response-action) to add, check, revert, and run one in the app.
-- See [Case types](/automations/cases/case-types) to give a kind of case its tasks and response actions.
-- See [Workspace Git sync](/gitops/workspace-git-sync#response-actions) to push and pull response action files.
+- See [Pre-built and custom Response Actions](/response-actions/prebuilt-and-custom) to pick what a Response Action runs.
+- See [Create a Response Action](/response-actions/create-response-action) to add, check, revert, and run one in the app.
+- See [Case types](/automations/cases/case-types) to give a kind of case its tasks and Response Actions.
+- See [Workspace Git sync](/gitops/workspace-git-sync#response-actions) to push and pull Response Action files.

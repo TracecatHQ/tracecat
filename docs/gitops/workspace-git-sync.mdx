@@ -161,11 +161,11 @@ example-repo/
   ![GitLab repository tree with tracecat.json and folders for workflows, tables, variables, secret metadata, case fields, and case tags](/img/manage-platform/git-sync-repo-tree.png)
 </Frame>
 
-Exports also include agent presets, skills, case dropdowns, case durations, response actions, case types, table and object storage triggers, and event sources when the workspace has them. Tracecat excludes schedules.
+Exports also include agent presets, skills, case dropdowns, case durations, Response Actions, case types, table and object storage triggers, and event sources when the workspace has them. Tracecat excludes schedules.
 
-### Response actions
+### Response Actions
 
-Tracecat writes one file per [response action](/response-actions/create-response-action) under `response_actions/`, named after its title in lowercase kebab case.
+Tracecat writes one file per [Response Action](/response-actions/create-response-action) under `response_actions/`, named after its title in lowercase kebab case.
 
 ```yaml response_actions/isolate-endpoint.yml
 version: 1
@@ -205,7 +205,7 @@ prompt: Delete ${{ TRIGGER.db_instance_id }} after taking a final snapshot.
 | Field | Value |
 | --- | --- |
 | `id` | A UUID. Use any new UUID in a file you write by hand. |
-| `ref` | Name that case type files use for the response action. Lowercase letters, digits, and underscores, starting with a letter. Optional: Tracecat builds one from the workflow alias or title. |
+| `ref` | Name that case type files use for the Response Action. Lowercase letters, digits, and underscores, starting with a letter. Optional: Tracecat builds one from the workflow alias or title. |
 | `title`, `description` | Display text. Optional. |
 | `workflow_alias` | Alias of the workflow to run. A push writes this when the workflow has an alias. |
 | `workflow_id` | The `id` in the workflow's `definition.yml`. A push writes this when the workflow has no alias. |
@@ -216,10 +216,10 @@ prompt: Delete ${{ TRIGGER.db_instance_id }} after taking a final snapshot.
 | `icon`, `icon_color` | Workflows only. `icon_color` applies to `lucide:` icons. |
 
 - Set exactly one of `workflow_alias`, `workflow_id`, `action`, or `agent`.
-- A pull imports response actions after workflows. The preview fails when a response action names a workflow or agent that is in neither the commit nor the workspace.
-- A pull updates the existing response action for the same workflow or action in place.
-- The preview fails when a pull changes the `ref` of a response action that a case type or case task uses. Add a response action with a new `ref` instead.
-- `Push` on the `Response actions` page exports every response action and the workflows they run.
+- A pull imports Response Actions after workflows. The preview fails when a Response Action names a workflow or agent that is in neither the commit nor the workspace.
+- A pull updates the existing Response Action for the same workflow or action in place.
+- The preview fails when a pull changes the `ref` of a Response Action that a case type or case task uses. Add a Response Action with a new `ref` instead.
+- `Push` on the `Response actions` page exports every Response Action and the workflows they run.
 - Tracecat keeps case tasks and run history out of the repository.
 
 ### Case types
@@ -265,11 +265,11 @@ tasks:
 | `tables` | Names of the tables always shown on the case, even with no rows. |
 | `task_groups` | Ordered groups, each with a `title` and `tasks`. |
 | `tasks` | Tasks outside any group, shown after the groups. |
-| `response_action` | The `ref` of a response action. A pull also reads the `id` in a response action file. Optional. |
-| `args` | Static inputs for the response action. Optional. |
+| `response_action` | The `ref` of a Response Action. A pull also reads the `id` in a Response Action file. Optional. |
+| `args` | Static inputs for the Response Action. Optional. |
 
 - Titles accept `${{ case.fields.<field> }}`. Task descriptions also accept `${{ case.tables.<table> }}`. Nothing else is allowed inside `${{ }}`, and the fields and tables must be listed in the file.
-- A pull imports case types after case fields, tables, and response actions. The preview fails when a case type names a field, table, or response action that is in neither the commit nor the workspace.
+- A pull imports case types after case fields, tables, and Response Actions. The preview fails when a case type names a field, table, or Response Action that is in neither the commit nor the workspace.
 - A pull that changes `fields`, `tables`, `task_groups`, or `tasks` saves a new version. Cases keep the version they were created with.
 - Tracecat keeps earlier versions and cases out of the repository.
 

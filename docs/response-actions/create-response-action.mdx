@@ -1,10 +1,10 @@
 ---
-title: "Create a response action"
-sidebarTitle: "Create a response action"
-description: "Add a response action, set its inputs, check, and revert, then run it from a case."
+title: "Create a Response Action"
+sidebarTitle: "Create a Response Action"
+description: "Add a Response Action, set its inputs, check, and revert, then run it from a case."
 ---
 
-Response-as-code works both ways: create a response action in the app and push it to Git as YAML, or write the YAML and pull it into your workspace.
+Response-as-code works both ways: create a Response Action in the app and push it to Git as YAML, or write the YAML and pull it into your workspace.
 
 ```yaml response_actions/suspend-user.yml
 version: 1
@@ -28,18 +28,18 @@ classification:                      # Edit details
     - D3-AL
 ```
 
-![Response action editor with run, check, and revert](/img/response-actions/response-action-editor.png)
+![Response Action editor with run, check, and revert](/img/response-actions/response-action-editor.png)
 
-## Add a response action
+## Add a Response Action
 
 <Steps>
-  <Step title="Open the response actions list">
+  <Step title="Open the Response Actions list">
     Open `Response` in the workspace sidebar, then select `New response action`.
   </Step>
   <Step title="Pick what it runs">
     Select `Workflow`, `Action`, or `Agent`. Pick a workflow, pick a Python UDF or YAML template, or pick an agent and enter its prompt.
 
-    ![New response action dialog](/img/response-actions/response-action-new.png)
+    ![New Response Action dialog](/img/response-actions/response-action-new.png)
   </Step>
   <Step title="Set its inputs">
     Select the row under `Run` and enter the inputs as YAML, or the prompt of an agent.
@@ -48,7 +48,7 @@ classification:                      # Edit details
     Select `Add check` and `Add revert`, pick a workflow, action, or agent for each, and enter its inputs.
   </Step>
   <Step title="Run it from a case">
-    Set the response action on a [case task](/automations/cases/tasks), or add it to a [case type](/automations/cases/case-types) so every case of that type starts with it.
+    Set the Response Action on a [case task](/automations/cases/tasks), or add it to a [case type](/automations/cases/case-types) so every case of that type starts with it.
   </Step>
 </Steps>
 
@@ -56,9 +56,9 @@ Select a row in the list to open the editor again. Search by title, filter by ty
 
 ## Set inputs
 
-A response action runs with the inputs you save on it.
+A Response Action runs with the inputs you save on it.
 
-1. Select the response action, then the row under `Run`.
+1. Select the Response Action, then the row under `Run`.
 2. Enter the inputs as YAML.
 3. Select `Save`.
 
@@ -100,7 +100,7 @@ prompt: Delete ${{ TRIGGER.db_instance_id }} after taking a final snapshot.
 
 A check is the workflow, action, or agent that checks a run, such as a lookup that confirms the target exists. Run it before you start a run, or on a finished run to confirm what the run did.
 
-1. Select the response action, then `Add check` or the row under `Check`.
+1. Select the Response Action, then `Add check` or the row under `Check`.
 2. Under `Runs`, select `Workflow`, `Action`, or `Agent`, then pick the workflow, enter the action name, or pick the agent.
 3. Enter the inputs as YAML, or the prompt of an agent.
 4. Select `Save`.
@@ -129,7 +129,7 @@ check:
 
 A revert is the workflow, action, or agent that undoes a run, such as an action that releases the host `Contain host` contained.
 
-1. Select the response action, then `Add revert` or the row under `Revert`.
+1. Select the Response Action, then `Add revert` or the row under `Revert`.
 2. Under `Runs`, select `Workflow`, `Action`, or `Agent`, then pick the workflow, enter the action name, or pick the agent.
 3. Enter the inputs as YAML, or the prompt of an agent.
 4. Select `Save`.
@@ -168,17 +168,17 @@ revert:
 
 - A revert workflow with empty inputs starts with the inputs of the run.
 - Set an output type on an agent to read fields of a structured answer, such as `${{ RUN.result.output.final_snapshot_id }}`.
-- The `Revertible` column shows `True` for a response action with a revert.
+- The `Revertible` column shows `True` for a Response Action with a revert.
 - Select `Nothing` under `Runs` to remove the revert or the check.
 
 ## Run, check, and revert from a case
 
 | From | How |
 | --- | --- |
-| Case task | Set the response action with `Action`, then select its button on the task row |
-| Comment | Type `/` in a case comment and pick the response action |
+| Case task | Set the Response Action with `Action`, then select its button on the task row |
+| Comment | Type `/` in a case comment and pick the Response Action |
 
-![Response action picker on a case task](/img/cases/case-response-action-picker.png)
+![Response Action picker on a case task](/img/cases/case-response-action-picker.png)
 
 Open the case task to check or revert:
 
@@ -188,7 +188,7 @@ Open the case task to check or revert:
 | Check a finished run | `Check` on the completed run under `Runs` |
 | Revert a run | `Revert` on the completed run under `Runs` |
 
-![Runs of a response action on a case task](/img/response-actions/case-task-runs.png)
+![Runs of a Response Action on a case task](/img/response-actions/case-task-runs.png)
 
 - A check run appears under `Runs`, marked `Check`. Select it to read its inputs, result, and error, or to open the session of an agent check.
 - A check does not start the run, and the run does not depend on it. A revert or a check cannot itself be checked.
@@ -201,9 +201,9 @@ Open the case task to check or revert:
 
 ### Rename
 
-A response action uses the title and description of its workflow or action until you set your own.
+A Response Action uses the title and description of its workflow or action until you set your own.
 
-1. Select the response action, then `Edit details`.
+1. Select the Response Action, then `Edit details`.
 2. Enter a title and a description.
 3. Select `Save`.
 
@@ -211,20 +211,20 @@ Clear a field to use the workflow's or action's own value again.
 
 ### Change the ref
 
-Each response action has a ref, such as `isolate_endpoint`. Case types, Git sync files, the API, and MCP tools name the response action by its ref or its ID.
-Tracecat builds the ref from the workflow alias or the title when you add the response action.
+Each Response Action has a ref, such as `isolate_endpoint`. Case types, Git sync files, the API, and MCP tools name the Response Action by its ref or its ID.
+Tracecat builds the ref from the workflow alias or the title when you add the Response Action.
 
-1. Select the response action, then `Edit details`.
+1. Select the Response Action, then `Edit details`.
 2. Enter a ref with lowercase letters, digits, and underscores, starting with a letter.
 3. Select `Save`.
 
-You can change the ref only while no case type and no case task uses the response action.
+You can change the ref only while no case type and no case task uses the Response Action.
 
 ### Tag D3FEND techniques
 
-Tag a response action with the [MITRE D3FEND](https://d3fend.mitre.org/) techniques it carries out, such as `D3-NI` (Network Isolation) or `D3-PT` (Process Termination).
+Tag a Response Action with the [MITRE D3FEND](https://d3fend.mitre.org/) techniques it carries out, such as `D3-NI` (Network Isolation) or `D3-PT` (Process Termination).
 
-1. Select the response action, then `Edit details`.
+1. Select the Response Action, then `Edit details`.
 2. Select `Add technique` and pick techniques. The picker groups them by tactic and indents each under its parent technique.
 3. Select `Save`.
 
@@ -232,7 +232,7 @@ The table shows tactic names and each technique as its ID followed by its name, 
 Filter the list by tactic with the `D3FEND tactic` filter.
 
 Tracecat bundles the D3FEND catalog, so tagging works without internet access.
-Git sync writes the IDs to the response action's YAML file:
+Git sync writes the IDs to the Response Action's YAML file:
 
 ```yaml
 classification:
@@ -245,10 +245,10 @@ A pull keeps IDs that this version's catalog does not list, such as IDs added in
 
 ## Set an icon
 
-A workflow shows a custom icon on the response actions list, the task action picker, and the run button of a task.
+A workflow shows a custom icon on the Response Actions list, the task action picker, and the run button of a task.
 An action always shows its own icon.
 
-1. Select a workflow response action, then `Edit icon`.
+1. Select a workflow Response Action, then `Edit icon`.
 2. Pick an icon under `Icons` and enter an optional hex color such as `#ef4444`, or pick an integration logo under `Logos`.
 3. Select `Save`.
 
@@ -256,29 +256,29 @@ An action always shows its own icon.
 
 Select `Remove icon` to clear it. The run button of a workflow without an icon shows its title only.
 
-## Remove a response action
+## Remove a Response Action
 
 Open the row menu and select `Remove`.
-Tracecat keeps a response action while a case task uses it, so clear it from those tasks first.
+Tracecat keeps a Response Action while a case task uses it, so clear it from those tasks first.
 It also keeps one that is the revert action of another, so clear it there first.
-Tracecat also keeps an agent while a response action uses it, so pick another agent on those response actions before you delete it.
+Tracecat also keeps an agent while a Response Action uses it, so pick another agent on those Response Actions before you delete it.
 
 ## Permissions
 
 | Operation | Scope |
 | --- | --- |
-| List response actions | `case:read` |
+| List Response Actions | `case:read` |
 | Add, edit, or remove | `workflow:update` |
 | Run | `workflow:execute` |
 
-Workflows already set on case tasks before response actions existed are added for you.
+Workflows already set on case tasks before Response Actions existed are added for you.
 
 ## Related pages
 
-- See [Response actions](/response-actions/overview) for the YAML schema and how respond, check, and revert relate.
-- See [Pre-built and custom response actions](/response-actions/prebuilt-and-custom) for examples to start from.
-- See [Case types](/automations/cases/case-types) to create cases with tasks that run response actions.
-- See [Case tasks](/automations/cases/tasks) to set a response action on a task and read the results of its runs.
-- See [Comment triggers](/automations/triggers/comment-triggers) to run a response action with a `/` command.
-- See [Workflow triggers](/automations/cases/workflow-triggers) to compare response actions with case triggers.
-- See [Workspace Git sync](/gitops/workspace-git-sync#response-actions) to store response actions as YAML in a repository.
+- See [Response Actions](/response-actions/overview) for the YAML schema and how respond, check, and revert relate.
+- See [Pre-built and custom Response Actions](/response-actions/prebuilt-and-custom) for examples to start from.
+- See [Case types](/automations/cases/case-types) to create cases with tasks that run Response Actions.
+- See [Case tasks](/automations/cases/tasks) to set a Response Action on a task and read the results of its runs.
+- See [Comment triggers](/automations/triggers/comment-triggers) to run a Response Action with a `/` command.
+- See [Workflow triggers](/automations/cases/workflow-triggers) to compare Response Actions with case triggers.
+- See [Workspace Git sync](/gitops/workspace-git-sync#response-actions) to store Response Actions as YAML in a repository.

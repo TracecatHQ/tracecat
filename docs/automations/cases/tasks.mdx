@@ -13,7 +13,7 @@ Each task has its own status, priority, assignee, and optional workflow, so you 
 1. Open a case and select the tasks control in the case toolbar. It shows completed and total task counts, such as `1/4`.
 2. Select `Add task`.
 3. Enter a `Task title` and an optional description.
-4. Set the status, priority, and assignee, then pick a [response action](/response-actions/create-response-action) with `Action`.
+4. Set the status, priority, and assignee, then pick a [Response Action](/response-actions/create-response-action) with `Action`.
 5. Select `Create task`.
 
 ![Add a case task](/img/cases/case-tasks.png)
@@ -34,10 +34,10 @@ The tasks control lists every task with its status so you can jump to open work 
 ## Start workflows from tasks
 
 <Steps>
-  <Step title="Set a response action">
-    Pick a response action with `Action` when you add the task, or right-click the task and select `Set action`.
+  <Step title="Set a Response Action">
+    Pick a Response Action with `Action` when you add the task, or right-click the task and select `Set action`.
 
-    ![Response action picker on a case task](/img/cases/case-response-action-picker.png)
+    ![Response Action picker on a case task](/img/cases/case-response-action-picker.png)
   </Step>
   <Step title="Run the workflow">
     Select the workflow button on the task row, such as `Reset user credentials`.
@@ -52,7 +52,7 @@ Use a [case trigger](/automations/cases/workflow-triggers) instead when the work
 
 ## View task details and runs
 
-Select a task's title to open its details: the description, status, priority, assignee, the response action it runs, that action's inputs, and every run started from the task.
+Select a task's title to open its details: the description, status, priority, assignee, the Response Action it runs, that action's inputs, and every run started from the task.
 
 ![Task details](/img/cases/case-task-details.png)
 
@@ -60,7 +60,7 @@ The `Runs` list shows the newest run first, with each run's name, status, and st
 Select a workflow or action run to open it in the drawer and read its inputs, result, and error. **Back to task** returns to the task.
 Select `Open` on a workflow run to open its execution in the workflow builder.
 Select an agent run to open its session in the case's `Agent sessions` tab, where you approve or deny the tool calls it waits on.
-Select `Run` to start the task's response action from the drawer.
+Select `Run` to start the task's Response Action from the drawer.
 
 The drawer lists runs started from the task row.
 Runs started by case triggers or `/` commands do not appear here.
@@ -83,7 +83,7 @@ Case triggers can also react to task events such as `task_created`, `task_status
 
 ## Related pages
 
-- See [Response actions](/response-actions/create-response-action) to choose the workflows and actions tasks can run.
+- See [Response Actions](/response-actions/create-response-action) to choose the workflows and actions tasks can run.
 - See [Workflow triggers](/automations/cases/workflow-triggers) to compare task workflows with case triggers and `/` commands.
 - See [Tasks](/automations/core-actions/case-actions/tasks) for the task action inputs.
 - See [Task triggers](/automations/triggers/task-triggers) to reference the task trigger payload.
