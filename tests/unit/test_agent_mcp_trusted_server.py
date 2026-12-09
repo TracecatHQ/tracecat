@@ -3213,13 +3213,18 @@ async def test_scope_tool_cache_respects_lru_bound_and_mutable_ttl(
     assert trusted_server._tool_cache_key(scopes[1]) not in server._tool_cache
     assert build_calls == 4
 
-    # Locked registry-only entry stays valid past the mutable TTL.
-    now[0] += trusted_server._USER_MCP_DISCOVERY_CACHE_TTL_SECONDS + 10.0
+    # Locked registry-only entry stays cached past the mutable TTL (45s),
+    # then expires past the locked TTL (60s) so force-synced versions refresh.
+    now[0] += trusted_server._USER_MCP_DISCOVERY_CACHE_TTL_SECONDS + 1.0
     active_claims[:] = [scopes[0]]
     await server.list_tools()
     assert build_calls == 4
 
-    # Mutable entry (carrying user_mcp_servers) expires after the TTL and rebuilds.
+    now[0] += trusted_server._LOCKED_TOOL_CACHE_TTL_SECONDS
+    await server.list_tools()
+    assert build_calls == 5
+
+    # Mutable entry (carrying user_mcp_servers) expires after the 45s TTL and rebuilds.
     mcp_scope = _build_claims(
         allowed_actions=["mcp__Linear__list_issues"],
         user_mcp_servers=[UserMCPServerClaim(name="Linear", id=uuid.uuid4())],
@@ -3227,9 +3232,9 @@ async def test_scope_tool_cache_respects_lru_bound_and_mutable_ttl(
     )
     active_claims[:] = [mcp_scope]
     await server.list_tools()
-    assert build_calls == 5
-    await server.list_tools()
-    assert build_calls == 5
-    now[0] += trusted_server._USER_MCP_DISCOVERY_CACHE_TTL_SECONDS + 1.0
+    assert build_calls == 6
     await server.list_tools()
     assert build_calls == 6
+    now[0] += trusted_server._USER_MCP_DISCOVERY_CACHE_TTL_SECONDS + 1.0
+    await server.list_tools()
+    assert build_calls == 7

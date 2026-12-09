@@ -114,6 +114,7 @@ if TYPE_CHECKING:
     from tracecat.db.models import MCPIntegration
 
 _TOKEN_TOOL_CACHE_MAX_SIZE = 256
+_LOCKED_TOOL_CACHE_TTL_SECONDS = 60.0
 _USER_MCP_DISCOVERY_CACHE_TTL_SECONDS = 45.0
 _USER_MCP_DISCOVERY_CACHE_MAX_SIZE = 512
 
@@ -165,7 +166,7 @@ class _CachedToolCatalog:
 
     tools: tuple[Tool, ...]
     by_name: dict[str, Tool]
-    expires_at: float | None
+    expires_at: float
 
 
 class TracecatScopedTool(Tool):
@@ -250,15 +251,21 @@ def _tool_cache_key(claims: MCPTokenClaims) -> str:
     ).hexdigest()
 
 
-def _tool_cache_expires_at(claims: MCPTokenClaims) -> float | None:
-    """Bound cache lifetime when definitions depend on mutable workspace or live registry state."""
-    if (
-        claims.user_mcp_servers
+def _tool_cache_expires_at(claims: MCPTokenClaims) -> float:
+    """Bound cache lifetime for both mutable workspace scopes and locked registries.
+
+    Locked scopes still use a bounded TTL (matching the registry resolver's
+    version-row recheck window) so a registry force-synced under the same
+    version string does not pin outdated tool schemas indefinitely.
+    """
+    ttl = (
+        _USER_MCP_DISCOVERY_CACHE_TTL_SECONDS
+        if claims.user_mcp_servers
         or claims.resource_grants
         or claims.registry_lock is None
-    ):
-        return time.monotonic() + _USER_MCP_DISCOVERY_CACHE_TTL_SECONDS
-    return None
+        else _LOCKED_TOOL_CACHE_TTL_SECONDS
+    )
+    return time.monotonic() + ttl
 
 
 class UnavailableUserMCPTool(Tool):
@@ -306,7 +313,7 @@ class TokenScopedFastMCP(FastMCP[None]):
         claims = _claims_from_authorization_header(authorization)
         cache_key = _tool_cache_key(claims)
         if (cached := self._tool_cache.get(cache_key)) is not None:
-            if cached.expires_at is None or time.monotonic() < cached.expires_at:
+            if time.monotonic() < cached.expires_at:
                 self._tool_cache.move_to_end(cache_key)
                 return cached, claims
             del self._tool_cache[cache_key]
