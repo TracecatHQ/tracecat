@@ -222,15 +222,29 @@ class Workflow(Base):
     __tablename__ = "workflow"
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column()
+
+class Action(Base):
+    __tablename__ = "action"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    type: Mapped[str] = mapped_column()
+
+class OrgDomain(Base):
+    __tablename__ = "organization_domain"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    domain: Mapped[str] = mapped_column()
 """
-    base, head, drops = _setup_roots(tmp_path, base_models=base_models)
+    base, head, _ = _setup_roots(tmp_path, base_models=base_models)
     _write_rev(
         head,
         "r_opt",
         'op.execute("ALTER TABLE workflow DROP title")\n'
         'op.execute("ALTER TABLE workflow RENAME title TO heading")\n'
+        'op.execute("ALTER TABLE action DROP type")\n'
+        'op.execute("ALTER TABLE organization_domain DROP domain")\n'
         'op.execute("ALTER TABLE widget DROP IF EXISTS legacy")\n'
         'op.execute("ALTER TABLE widget RENAME old_name TO new_name")\n'
+        'op.execute(f"ALTER TABLE {dyn_tbl} DROP dyn_col")\n'
+        'op.execute(f"ALTER TABLE {dyn_tbl} RENAME dyn_col TO new_col")\n'
         # Non-column ALTER TABLE DROP/RENAME forms must not false-positive.
         'op.execute("ALTER TABLE widget DROP CONSTRAINT IF EXISTS uq_widget")\n'
         'op.execute("ALTER TABLE widget ALTER COLUMN keep DROP DEFAULT")\n'
@@ -240,13 +254,74 @@ class Workflow(Base):
 
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
-    assert err.count("rule 1") == 2
+    assert err.count("rule 1") == 4
     assert "workflow.title" in err
+    assert "action.type" in err
+    assert "organization_domain.domain" in err
     assert "widget.legacy" in err
     assert "widget.old_name" in err
+    assert err.count("add an entry naming what this drops") == 2
     assert "uq_widget" not in err
     assert "keep" not in err
     assert "old_ck" not in err
+
+
+def test_schema_qualified_sql_and_comments_and_drop_table_suffix_trigger_rule_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base_models = """
+class Workflow(Base):
+    __tablename__ = "workflow"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column()
+
+class WsTable(Base):
+    __tablename__ = "live_table"
+    __table_args__ = ({"schema": "ws"},)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    secret: Mapped[str] = mapped_column()
+"""
+    base, head, drops = _setup_roots(tmp_path, base_models=base_models)
+    _write_rev(
+        head,
+        "r_hard",
+        'op.execute("ALTER TABLE ws.live_table DROP COLUMN secret")\n'
+        'op.execute("DROP TABLE ws.live_table")\n'
+        'op.execute("DROP/**/TABLE workflow")\n'
+        'op.execute("ALTER TABLE workflow DROP/*cleanup*/COLUMN title")\n'
+        'op.execute(f"DROP TABLE workflow {behavior}")\n'
+        'op.execute(f"DROP TABLE workflow, {other}")',
+    )
+    drops.write_text(
+        '[[drop]]\nrevision = "r_hard"\ntable = "scratch"\nreason = "Unrelated."\n',
+        encoding="utf-8",
+    )
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "ws.live_table.secret" in err
+    assert "base ORM still maps ws.live_table" in err
+    assert "base ORM still maps workflow.title" in err
+    assert err.count("base ORM still maps workflow ") == 3
+
+
+@pytest.mark.parametrize(
+    "ini_body",
+    [
+        "[alembic]\nscript_location = alembic\nrecursive_version_locations = true\n",
+        "[alembic]\nscript_location = alembic\nversion_locations = alembic/versions:alembic/extra\n",
+        "[alembic]\nscript_location = custom_alembic\n",
+    ],
+)
+def test_unsupported_alembic_ini_fails_closed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], ini_body: str
+) -> None:
+    base, head, _ = _setup_roots(tmp_path)
+    (head / "alembic.ini").write_text(ini_body, encoding="utf-8")
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "unsupported" in err
 
 
 def test_fstring_preserves_static_target_for_rule_1(

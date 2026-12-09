@@ -9,6 +9,7 @@ alembic/drops.toml, and entries for new revisions must match a flagged drop.
 
 import argparse
 import ast
+import configparser
 import hashlib
 import re
 import subprocess
@@ -20,32 +21,31 @@ from pathlib import Path
 from typing import Any
 
 DOCS = 'alembic/AGENTS.md, section "Dropping tables and columns"'
-_ID = r'(?:"((?:[^"\x00]|"")+)"|(?<!\x00)([a-z_][a-z0-9_$]*))(?![.\w%$"\x00])'
-_TBL = rf"(?:{_ID}\s*\.\s*)?{_ID}"
-_NON_DROP_COL = (
-    r"(?:CONSTRAINT|DEFAULT|NOT\s+NULL|EXPRESSION|IDENTITY|TABLE|INDEX|TRIGGER|"
-    r"FUNCTION|POLICY|RULE|EXTENSION|SCHEMA|VIEW|TYPE|SEQUENCE|DOMAIN|OPERATOR|"
-    r"CAST|COLLATION|CONVERSION|LANGUAGE|PUBLICATION|SUBSCRIPTION|STATISTICS|"
-    r"ACCESS|AGGREGATE|EVENT|FOREIGN|GROUP|OWNED|PROCEDURAL|PROCEDURE|ROLE|"
-    r"ROUTINE|SERVER|TABLESPACE|TEXT|TRANSFORM|USER)\b"
-)
+_ID_RAW = r'(?:"((?:[^"\x00]|"")+)"|(?<!\x00)([a-z_][a-z0-9_$]*))'
+_ID = rf'{_ID_RAW}(?![.\w%$"\x00])'
+_TBL = rf"(?:{_ID_RAW}\s*\.\s*)?{_ID}"
+_NON_DROP_COL = r"(?:CONSTRAINT|DEFAULT|NOT\s+NULL|EXPRESSION|IDENTITY)\b"
+_SQL_COMMENT_RE = re.compile(r'"(?:[^"\x00]|"")*"|--[^\n]*|/\*[\s\S]*?\*/')
 _SQL_RE = re.compile(
     r"\b(DROP\s+TABLE|DROP\s+COLUMN|RENAME\s+COLUMN|RENAME\s+TO|DETACH\s+PARTITION)\b",
     re.I,
 )
+_ALTER_HDR_RE = re.compile(
+    r"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY\s+)?)", re.I
+)
 _ALTER_RE = re.compile(
-    rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?{_TBL}", re.I
+    rf"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY\s+)?){_TBL}", re.I
 )
 _ALT_DROP_COL_RE = re.compile(
-    rf"\bDROP\s+(?!COLUMN\b)(?!{_NON_DROP_COL})(?:IF\s+EXISTS\s+)?", re.I
+    rf"\bDROP\s+(?!COLUMN\b)(?!{_NON_DROP_COL})(?>(?:IF\s+EXISTS\s+)?)", re.I
 )
 _ALT_REN_COL_RE = re.compile(
     rf"\bRENAME\s+(?!(?:COLUMN|TO|CONSTRAINT)\b)(?=(?:{_ID}|[^\s;]+)\s+TO\b)", re.I
 )
-_AFTER_TBL = re.compile(rf"^\s*(?:IF\s+EXISTS\s+)?{_TBL}", re.I)
-_AFTER_COL = re.compile(rf"^\s*(?:IF\s+EXISTS\s+)?{_ID}", re.I)
+_AFTER_TBL = re.compile(rf"^\s*(?>(?:IF\s+EXISTS\s+)?){_TBL}", re.I)
+_AFTER_COL = re.compile(rf"^\s*(?>(?:IF\s+EXISTS\s+)?){_ID}", re.I)
 _COMMA_TBL = re.compile(rf"^\s*,\s*{_TBL}", re.I)
-_TAIL_OK = re.compile(r"^(?:CASCADE\b|RESTRICT\b|--)", re.I)
+_TAIL_OK = re.compile(r"^(?:CASCADE|RESTRICT)\b", re.I)
 _NON_COLS = frozenset(
     {"relationship", "association_proxy", "synonym", "composite", "column_property"}
 )
@@ -254,6 +254,14 @@ def _op_finding(file: str, rev: str, node: ast.Call) -> Finding | None:
     return Finding(file, node.lineno, rev, rule, stmt, is_col, tbl, col)
 
 
+def _strip_sql_comments(text: str) -> str:
+    def _repl(m: re.Match[str]) -> str:
+        s = m.group(0)
+        return s if s.startswith('"') else re.sub(r"[^\n]", " ", s)
+
+    return _SQL_COMMENT_RE.sub(_repl, text)
+
+
 def _scan_sql(
     text: str,
     lineno: int,
@@ -262,14 +270,15 @@ def _scan_sql(
     *,
     stmt_override: str | None = None,
 ) -> list[Finding]:
+    norm_text = _strip_sql_comments(text)
     out: list[Finding] = []
     off = 0
-    for chunk in text.split(";"):
+    for chunk in norm_text.split(";"):
         alter = _ALTER_RE.search(chunk)
-        stmt = stmt_override or _clean(chunk)[:120]
+        stmt = stmt_override or _clean(text[off : off + len(chunk)])[:120]
         for m in _SQL_RE.finditer(chunk):
             kw = " ".join(m.group(1).upper().split())
-            line = lineno + text[: off + m.start()].count("\n")
+            line = lineno + norm_text[: off + m.start()].count("\n")
             tail = chunk[m.end() :]
             if kw == "DROP TABLE":
                 tm, tbls = _AFTER_TBL.match(tail), []
@@ -278,8 +287,10 @@ def _scan_sql(
                     tail = tail[tm.end() :]
                     tm = _COMMA_TBL.match(tail)
                 rest = tail.strip()
-                if not tbls or (rest and not _TAIL_OK.match(rest)):
+                if not tbls:
                     tbls = [None]
+                elif rest and not _TAIL_OK.match(rest):
+                    tbls.append(None)
                 for t in tbls:
                     out.append(Finding(file, line, rev, f"SQL {kw}", stmt, False, t))
             elif kw in ("DROP COLUMN", "RENAME COLUMN"):
@@ -294,16 +305,17 @@ def _scan_sql(
             else:
                 tbl = _tbl(_AFTER_TBL.match(tail))
                 out.append(Finding(file, line, rev, f"SQL {kw}", stmt, False, tbl))
-        if alter is not None:
-            tbl = _tbl(alter)
-            rest_alter = chunk[alter.end() :]
+        alter_hdr = alter or _ALTER_HDR_RE.search(chunk)
+        if alter_hdr is not None:
+            tbl = _tbl(alter) if alter is not None else None
+            rest_alter = chunk[alter_hdr.end() :]
             for regex, rule in (
                 (_ALT_DROP_COL_RE, "SQL DROP COLUMN"),
                 (_ALT_REN_COL_RE, "SQL RENAME COLUMN"),
             ):
                 for m in regex.finditer(rest_alter):
-                    pos = alter.end() + m.start()
-                    line = lineno + text[: off + pos].count("\n")
+                    pos = alter_hdr.end() + m.start()
+                    line = lineno + norm_text[: off + pos].count("\n")
                     cm = _AFTER_COL.match(rest_alter[m.end() :])
                     col = _unq(cm.group(1), cm.group(2)) if cm else None
                     out.append(Finding(file, line, rev, rule, stmt, True, tbl, col))
@@ -474,9 +486,38 @@ def _ls_tree_versions(ref: str) -> list[tuple[str, str]]:
     return sorted(items, key=lambda item: item[1])
 
 
+def _check_alembic_ini(ini_text: str) -> None:
+    """Reject alembic.ini settings that would load revisions outside alembic/versions."""
+    cfg = configparser.RawConfigParser(inline_comment_prefixes=("#", ";"))
+    cfg.read_string(ini_text)
+    if not cfg.has_section("alembic"):
+        raise ValueError("alembic.ini is missing [alembic] section.")
+    sec = cfg["alembic"]
+    script_loc = sec.get("script_location", "").strip()
+    if script_loc and Path(script_loc) != Path("alembic"):
+        raise ValueError(
+            f"alembic.ini script_location={script_loc!r} is unsupported by the "
+            "static drop scanner (expected 'alembic')."
+        )
+    ver_locs = sec.get("version_locations", "").strip()
+    if ver_locs and Path(ver_locs) != Path("alembic/versions"):
+        raise ValueError(
+            f"alembic.ini version_locations={ver_locs!r} is unsupported by the "
+            "static drop scanner."
+        )
+    for flag in ("recursive_version_locations", "sourceless"):
+        if sec.get(flag, "").strip().lower() in ("1", "true", "yes", "on"):
+            raise ValueError(
+                f"alembic.ini {flag}=true is unsupported by the static drop scanner."
+            )
+
+
 def _load_from_roots(
     base_root: Path, head_root: Path
 ) -> tuple[list[tuple[str, str]], list[str], bool]:
+    head_ini = head_root / "alembic.ini"
+    if head_ini.is_file():
+        _check_alembic_ini(head_ini.read_text(encoding="utf-8"))
     base_v = base_root / "alembic" / "versions"
     head_v = head_root / "alembic" / "versions"
     for label, d in (("Base", base_v), ("Head", head_v)):
@@ -516,6 +557,14 @@ def _load_from_roots(
 def _load_from_git(
     base_ref: str, head_ref: str | None
 ) -> tuple[list[tuple[str, str]], list[str], bool]:
+    if head_ref is None:
+        head_ini = Path("alembic.ini")
+        if head_ini.is_file():
+            _check_alembic_ini(head_ini.read_text(encoding="utf-8"))
+    else:
+        ini_res = _git("show", f"{head_ref}:alembic.ini", check=False)
+        if ini_res.returncode == 0:
+            _check_alembic_ini(ini_res.stdout)
     base_items = _ls_tree_versions(base_ref)
     base_shas = {sha for sha, _ in base_items}
     if head_ref is None:
@@ -615,10 +664,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         RuntimeError,
         OSError,
         SyntaxError,
+        configparser.Error,
         subprocess.CalledProcessError,
         tomllib.TOMLDecodeError,
     ) as exc:
-        print(f"Migration drop check failed: {exc}", file=sys.stderr)
+        print(f"Migration drop check failed: {_clean(str(exc))}", file=sys.stderr)
         return 1
     if errors:
         print("Migration drop check failed:", file=sys.stderr)

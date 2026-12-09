@@ -2,8 +2,9 @@
 #
 # CI (scripts/check_migration_drops.py) scans new revision files and base ORM
 # sources statically (using ast, without a database or imports):
-# - Rule 1 (no override): fails if the PR base commit's ORM still maps the
-#   dropped or renamed table or column, even with an entry here.
+# - Rule 1 (no override for statically readable targets): fails if the PR base
+#   commit's ORM still maps the dropped or renamed table or column, even with
+#   an entry here.
 # - Rule 2: every other drop, rename, or partition detach needs a matching
 #   entry here, and an entry for a new revision that matches no drop fails as
 #   stale. Entries for older revisions are history.
