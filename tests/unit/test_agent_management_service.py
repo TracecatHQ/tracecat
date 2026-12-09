@@ -1103,6 +1103,21 @@ def test_refresh_vertex_token_rejects_permanent_refresh_error_and_retries_transi
 
 
 @pytest.mark.anyio
+async def test_resolve_azure_ad_token_rejects_malformed_tenant_id() -> None:
+    with pytest.raises(
+        TracecatValidationError,
+        match="Invalid Azure Entra client credentials configuration",
+    ):
+        await agent_service._resolve_azure_ad_token(
+            {
+                "AZURE_TENANT_ID": "invalid tenant",
+                "AZURE_CLIENT_ID": "client-id",
+                "AZURE_CLIENT_SECRET": "client-secret",
+            }
+        )
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("status_code", [400, 401, 403])
 async def test_resolve_azure_ad_token_rejects_permanent_auth_rejection(
     monkeypatch: pytest.MonkeyPatch,

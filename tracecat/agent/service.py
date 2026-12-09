@@ -307,11 +307,16 @@ async def _resolve_azure_ad_token(
     assert client_id is not None
     assert client_secret is not None
 
-    credential = ClientSecretCredential(
-        tenant_id=tenant_id,
-        client_id=client_id,
-        client_secret=client_secret,
-    )
+    try:
+        credential = ClientSecretCredential(
+            tenant_id=tenant_id,
+            client_id=client_id,
+            client_secret=client_secret,
+        )
+    except ValueError as exc:
+        raise TracecatValidationError(
+            "Invalid Azure Entra client credentials configuration."
+        ) from exc
     try:
         token = await credential.get_token(_AZURE_COGNITIVE_SCOPE)
     except ClientAuthenticationError as exc:
