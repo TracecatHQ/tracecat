@@ -145,11 +145,16 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     # Only populate placeholder auth env inside the offline CLI entrypoint
-    # (never mutate os.environ from importable helpers).
+    # (never mutate os.environ from importable helpers). Preserve an explicitly
+    # empty TRACECAT__AUTH_TYPES so runtime default semantics apply.
     missing_defaults = {
         key: value
         for key, value in _DEFAULT_GENERATION_ENV.items()
-        if not os.environ.get(key)
+        if (
+            key not in os.environ
+            if key == "TRACECAT__AUTH_TYPES"
+            else not os.environ.get(key)
+        )
     }
     with patch.dict(os.environ, missing_defaults):
         if args.check is not None:

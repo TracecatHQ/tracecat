@@ -16,11 +16,12 @@ from fastapi import (
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, ORJSONResponse
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, _iter_routes_with_context
 from pydantic import BaseModel
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException
+from starlette.routing import compile_path
 from temporalio.service import RPCError
 from tracecat_ee.admin.router import router as admin_router
 from tracecat_ee.agent.approvals.router import router as approvals_router
@@ -816,6 +817,9 @@ async def check_health() -> HealthResponse:
     return HealthResponse(status="ok")
 
 
+_OPENAPI_CACHE_HEADERS = {"Cache-Control": "public, max-age=300"}
+
+
 def _has_prebuilt_openapi_spec(path: Path) -> bool:
     """Return True when ``path`` is a readable, non-empty regular file."""
     try:
@@ -824,72 +828,107 @@ def _has_prebuilt_openapi_spec(path: Path) -> bool:
         return False
 
 
-_PREBUILT_OPENAPI_DEFAULT_ROOT_PATH = "/api"
+def _effective_schema_paths(app: FastAPI) -> set[str]:
+    """Return the normalized OpenAPI path set for all schema-included routes on ``app``."""
+    paths: set[str] = set()
+    for route, context in _iter_routes_with_context(app.routes):
+        if context is not None:
+            if (
+                isinstance(context.original_route, APIRoute)
+                and context.include_in_schema
+            ):
+                _, path_format, _ = compile_path(context.path)
+                paths.add(path_format)
+        elif isinstance(route, APIRoute) and route.include_in_schema:
+            paths.add(route.path_format)
+    return paths
 
 
-def _load_prebuilt_openapi_with_root_path(path: Path, root_path: str) -> bytes | None:
-    """Read ``path`` and rewrite ``servers`` to ``root_path``; return None on error."""
-    try:
-        spec = orjson.loads(path.read_bytes())
-    except (OSError, orjson.JSONDecodeError):
-        return None
-    if not isinstance(spec, dict):
-        return None
-    spec["servers"] = [{"url": root_path}]
-    return orjson.dumps(spec)
+def _validate_prebuilt_openapi_spec(
+    app: FastAPI,
+    spec_path: Path,
+    runtime_root_path: str,
+) -> tuple[bool, bytes | None]:
+    """Validate ``spec_path`` once at startup against ``app``'s mounted schema routes.
 
-
-def _register_prebuilt_openapi_route(app: FastAPI) -> None:
-    """Serve ``/openapi.json`` from the prebuilt image artifact when docs UIs are off.
-
-    Falls back to FastAPI's in-process ``app.openapi()`` builder (logging one
-    startup warning) if the prebuilt file is missing or unreadable so callers
-    never receive a 404 for ``/openapi.json``.
+    Returns ``(use_prebuilt, rewritten_bytes)``:
+    - ``(True, None)``: serve ``spec_path`` directly via ``FileResponse`` (0 heap).
+    - ``(True, bytes)``: serve ``rewritten_bytes`` (custom ``TRACECAT__API_ROOT_PATH``
+      with ``servers`` updated once at startup, avoiding per-request disk I/O).
+    - ``(False, None)``: log one startup warning and fall back lazily to ``app.openapi()``.
     """
-    spec_path = Path(config.TRACECAT__API_OPENAPI_SPEC_PATH)
-    runtime_root_path = config.TRACECAT__API_ROOT_PATH
     if not _has_prebuilt_openapi_spec(spec_path):
         logger.warning(
             "Prebuilt OpenAPI spec not found; falling back to in-process generation",
             path=str(spec_path),
         )
+        return False, None
 
-    rewritten_cache: tuple[int, int, bytes] | None = None
+    try:
+        spec = orjson.loads(spec_path.read_bytes())
+    except (OSError, orjson.JSONDecodeError) as exc:
+        logger.warning(
+            "Prebuilt OpenAPI spec could not be parsed; falling back to in-process generation",
+            path=str(spec_path),
+            error=str(exc),
+        )
+        return False, None
+
+    if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
+        logger.warning(
+            "Prebuilt OpenAPI spec has invalid structure; falling back to in-process generation",
+            path=str(spec_path),
+        )
+        return False, None
+
+    baked_paths = set(spec["paths"].keys())
+    runtime_paths = _effective_schema_paths(app)
+    if baked_paths != runtime_paths:
+        logger.warning(
+            "Prebuilt OpenAPI spec routes do not match running app; falling back to in-process generation",
+            path=str(spec_path),
+            missing_paths=len(runtime_paths - baked_paths),
+            extra_paths=len(baked_paths - runtime_paths),
+        )
+        return False, None
+
+    expected_servers = [{"url": runtime_root_path}]
+    if spec.get("servers") != expected_servers:
+        spec["servers"] = expected_servers
+        return True, orjson.dumps(spec)
+
+    # Drop the parsed dict; FileResponse streams directly from disk on requests.
+    return True, None
+
+
+def _register_prebuilt_openapi_route(app: FastAPI) -> Callable[[], None]:
+    """Register ``/openapi.json`` and return a startup validator to run after extensions mount."""
+    spec_path = Path(config.TRACECAT__API_OPENAPI_SPEC_PATH)
+    runtime_root_path = config.TRACECAT__API_ROOT_PATH
+    use_prebuilt = False
+    rewritten_bytes: bytes | None = None
+
+    def validate_at_startup() -> None:
+        nonlocal use_prebuilt, rewritten_bytes
+        use_prebuilt, rewritten_bytes = _validate_prebuilt_openapi_spec(
+            app, spec_path, runtime_root_path
+        )
 
     async def serve_prebuilt_openapi(_request: Request) -> Response:
-        nonlocal rewritten_cache
-        headers = {"Cache-Control": "public, max-age=300"}
-        if _has_prebuilt_openapi_spec(spec_path):
-            if runtime_root_path == _PREBUILT_OPENAPI_DEFAULT_ROOT_PATH:
+        if use_prebuilt:
+            if rewritten_bytes is not None:
+                return Response(
+                    content=rewritten_bytes,
+                    media_type="application/json",
+                    headers=_OPENAPI_CACHE_HEADERS,
+                )
+            if _has_prebuilt_openapi_spec(spec_path):
                 return FileResponse(
                     spec_path,
                     media_type="application/json",
-                    headers=headers,
+                    headers=_OPENAPI_CACHE_HEADERS,
                 )
-            try:
-                stat = spec_path.stat()
-            except OSError:
-                stat = None
-            if stat is not None:
-                if (
-                    rewritten_cache is not None
-                    and rewritten_cache[0] == stat.st_mtime_ns
-                    and rewritten_cache[1] == stat.st_size
-                ):
-                    payload: bytes | None = rewritten_cache[2]
-                else:
-                    payload = _load_prebuilt_openapi_with_root_path(
-                        spec_path, runtime_root_path
-                    )
-                    if payload is not None:
-                        rewritten_cache = (stat.st_mtime_ns, stat.st_size, payload)
-                if payload is not None:
-                    return Response(
-                        content=payload,
-                        media_type="application/json",
-                        headers=headers,
-                    )
-        return JSONResponse(app.openapi())
+        return JSONResponse(app.openapi(), headers=_OPENAPI_CACHE_HEADERS)
 
     app.add_route(
         "/openapi.json",
@@ -897,6 +936,7 @@ def _register_prebuilt_openapi_route(app: FastAPI) -> None:
         methods=["GET"],
         include_in_schema=False,
     )
+    return validate_at_startup
 
 
 def create_app(**kwargs) -> FastAPI:
@@ -1148,9 +1188,12 @@ def create_app(**kwargs) -> FastAPI:
     app.add_api_route("/info", info, methods=["GET"], include_in_schema=False)
     app.add_api_route("/health", check_health, methods=["GET"], tags=["public"])
     app.add_api_route("/version", get_app_version, methods=["GET"], tags=["info"])
+    validate_prebuilt_openapi: Callable[[], None] | None = None
     if not docs_enabled and openapi_url is None:
-        _register_prebuilt_openapi_route(app)
+        validate_prebuilt_openapi = _register_prebuilt_openapi_route(app)
     include_api_extension_routers(app)
+    if validate_prebuilt_openapi is not None:
+        validate_prebuilt_openapi()
     get_channel_bot_admin()  # Fail startup on two installed channel bot admins.
 
     # Exception handlers
