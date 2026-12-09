@@ -240,11 +240,11 @@ When the tunnel server is enabled, **Create tunnel** creates native tunnels.
     ```
   </Step>
   <Step title="Copy an install command">
-    Tracecat shows the install commands once. Each contains a single-use enrollment code that expires after `TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS`, 24 hours by default. Tracecat stores only a hash of the code. The API returns the commands in `enrollment.docker_install_command` and `enrollment.linux_install_command`.
+    Tracecat shows the install commands once. Each contains a single-use enrollment code that expires after `TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS`, 24 hours by default. Tracecat stores only a hash of the code. The API returns the commands in `enrollment.docker_install_command`, `enrollment.kubernetes_install_command` and `enrollment.linux_install_command`.
 
-    The Docker command appears when `TRACECAT__TUNNEL_AGENT_IMAGE` is set. The Linux command appears once the tunnel server has started and reported its install script. Until then, use the Docker command or issue a new code later.
+    The Docker and Kubernetes commands appear when `TRACECAT__TUNNEL_AGENT_IMAGE` is set. The Linux command appears once the tunnel server has started and reported its install script. Until then, use the Docker or Kubernetes command, or issue a new code later.
   </Step>
-  <Step title="Run the agent on a host in your network">
+  <Step title="Run the agent on a host or cluster in your network">
     The host needs outbound TCP access to the tunnel server's public host and port, and must reach every target. To use the Docker command, the host must be able to pull the agent image with the registry credentials your Tracecat deployment uses. Otherwise, use the Linux command, which appears once the tunnel server has reported its install script. With Docker:
 
     ```bash
@@ -253,6 +253,8 @@ When the tunnel server is enabled, **Create tunnel** creates native tunnels.
       <agent-image> agent --server <host>:<port> --ca-sha256 <ca_sha256> --enroll <code>
     ```
 
+    The Kubernetes command applies the agent to a cluster. See [Run the agent in Kubernetes](#run-the-agent-in-kubernetes).
+
     The Linux command downloads an install script from the tunnel server, checks its SHA-256 hash, and installs the agent as a service. The agent checks the server's CA against `--ca-sha256` before it enrolls.
   </Step>
   <Step title="Check the site status">
@@ -260,9 +262,30 @@ When the tunnel server is enabled, **Create tunnel** creates native tunnels.
   </Step>
 </Steps>
 
+### Run the agent in Kubernetes
+
+The Kubernetes command pipes a manifest to `kubectl apply` and creates three objects named `tracecat-tunnel-<id>`, where `<id>` is the first 8 characters of the tunnel ID:
+
+- A Secret holding the enrollment code.
+- A PersistentVolumeClaim of 64 MiB that keeps the agent's key and certificate across restarts. Once the agent has enrolled, it ignores the spent code in the Secret.
+- A Deployment with one replica and the `Recreate` strategy, so two agents never run with the same identity. The pod runs as a non-root user with a read-only root filesystem and no Kubernetes API token.
+
+The command applies to the current namespace. Add `-n <namespace>` after `kubectl apply` to choose another. Before you run it:
+
+- The cluster needs a default StorageClass for the PersistentVolumeClaim.
+- If the agent image is in a private registry, add `imagePullSecrets` to the Deployment's pod spec.
+
+The agent resolves targets with the cluster's DNS, so a target can be an in-cluster service name such as `splunk.monitoring.svc.cluster.local`.
+
 ### Reinstall or move the site agent
 
-Open the tunnel's menu and click **Install site agent**, or call `POST /tunnels/{tunnel_id}/enroll-code`. Tracecat issues a new code and new install commands, and the previous unused code stops working. The running agent keeps working until a site enrolls with the new code; enrolling revokes the earlier agent's certificate.
+Open the tunnel's menu and click **Install site agent**, or call `POST /tunnels/{tunnel_id}/enroll-code`. Tracecat issues a new code and new install commands, and the previous unused code stops working. Run the new command where the agent should run. The running agent keeps working until a site enrolls with the new code; enrolling revokes the earlier agent's certificate.
+
+On Kubernetes, the new command updates the same objects. To enroll again in the same namespace, delete the old agent and its stored identity first, because an agent that already holds a certificate ignores the code:
+
+```bash
+kubectl delete deployment,pvc -l app.kubernetes.io/instance=tracecat-tunnel-<id>
+```
 
 Agent certificates last 90 days. The agent renews its certificate before it expires, so you don't rotate anything by hand. Disabling or deleting the tunnel stops the agent from connecting and renewing.
 
