@@ -5,19 +5,17 @@ from __future__ import annotations
 import ipaddress
 import uuid
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
 import orjson
-from fido2.server import Fido2Server
-from fido2.webauthn import (
-    AttestationConveyancePreference,
-    PublicKeyCredentialRpEntity,
-)
 
 from tracecat import config
 from tracecat.auth.mfa.constants import CHALLENGE_TIMEOUT_MS, CHALLENGE_TTL_SECONDS
 from tracecat.redis.client import get_redis_client
+
+if TYPE_CHECKING:
+    from fido2.server import Fido2Server
 
 ChallengePurpose = Literal["register", "authenticate"]
 
@@ -85,6 +83,13 @@ def webauthn_unavailable_reason() -> str | None:
 
 
 def build_server() -> Fido2Server:
+    # Lazy: keeps fido2 out of API startup until a WebAuthn ceremony runs.
+    from fido2.server import Fido2Server
+    from fido2.webauthn import (
+        AttestationConveyancePreference,
+        PublicKeyCredentialRpEntity,
+    )
+
     rp = get_relying_party()
     server = Fido2Server(
         PublicKeyCredentialRpEntity(name=rp.name, id=rp.id),
