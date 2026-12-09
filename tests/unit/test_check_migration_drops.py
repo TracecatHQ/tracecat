@@ -67,6 +67,40 @@ def test_a_detached_partition_column_drop_is_a_drop() -> None:
     ]
 
 
+PARTITIONED = frozenset(
+    {
+        ("public", "changes", None),
+        ("public", "changes", "old"),
+        ("public", "changes_p202612", None),
+        ("public", "changes_p202612", "old"),
+        ("public", "changes_p202701", None),
+        ("public", "changes_p202701", "old"),
+    }
+)
+PARENTS = {
+    ("public", "changes_p202612"): ("public", "changes"),
+    ("public", "changes_p202701"): ("public", "changes"),
+}
+
+
+def test_a_parent_drop_covers_its_date_named_partitions() -> None:
+    head = without(PARTITIONED, *((t[0], t[1], "old") for t in PARTITIONED))
+    assert find_drops([("base", PARTITIONED), ("r1", head)], PARENTS) == [
+        Drop("r1", "public", "changes", "old")
+    ]
+    tables_dropped = frozenset[tuple[str, str, str | None]]()
+    assert find_drops([("base", PARTITIONED), ("r1", tables_dropped)], PARENTS) == [
+        Drop("r1", "public", "changes", None)
+    ]
+
+
+def test_a_partition_drop_without_its_parent_is_reported() -> None:
+    head = without(PARTITIONED, ("public", "changes_p202612", "old"))
+    assert find_drops([("base", PARTITIONED), ("r1", head)], PARENTS) == [
+        Drop("r1", "public", "changes_p202612", "old")
+    ]
+
+
 def test_a_rename_is_a_drop_of_the_old_name() -> None:
     head = without(BASE, ("public", "unmapped", "legacy")) | {
         ("public", "unmapped", "renamed")

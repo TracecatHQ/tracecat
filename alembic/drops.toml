@@ -8,8 +8,8 @@
 #
 # One entry per revision and table. Leave out `columns` when the whole table
 # is dropped. Prefix the table with its schema when it is not public.
-# Partitions count as tables: dropping a partitioned table's column also
-# drops it from each partition, and each needs its own entry.
+# An entry for a partitioned table also covers the same drop on its
+# partitions. A partition dropped or changed on its own needs its own entry.
 #
 # [[drop]]
 # revision = "0123456789ab"

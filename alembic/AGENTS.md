@@ -50,15 +50,15 @@ to catch these:
   the server version, or existing data. CI migrates an empty database, so it
   only sees what runs there.
 - Changes to the check itself, its workflow step, or `alembic/drops.toml`
-  entries for drops that are not yours.
+  entries for drops that are not yours, and migrations that write files.
 
 - Rule 1: a drop fails if the base commit's ORM (`Base.metadata`) still maps
   it. No entry overrides this.
 - Rule 2: every other drop needs an entry in `alembic/drops.toml` with the
   revision, the table, the columns (leave them out for a whole table), and a
   one-line reason. An entry for a new revision that matches no drop also fails.
-  Partitions count as tables, so a column dropped from a partitioned table
-  needs an entry for each partition as well.
+  An entry for a partitioned table also covers the same drop on its
+  partitions. A partition dropped or changed on its own needs its own entry.
   Entries for older revisions are history; leave them in place.
 
 A contract change takes two PRs, released in order:

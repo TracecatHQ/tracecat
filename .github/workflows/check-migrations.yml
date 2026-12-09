@@ -54,13 +54,6 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --python 3.12
 
-      - name: Test the migration checker
-        # Skip project fixtures, which require Postgres, Redis and MinIO.
-        run: >-
-          uv run --no-sync pytest --noconftest -q
-          tests/unit/test_check_migrations.py
-          tests/unit/test_check_migration_drops.py
-
       # Compare with the exact base used by this event, not a moving branch tip.
       - name: Check out previous migration history
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -79,3 +72,11 @@ jobs:
         env:
           TRACECAT__DB_URI: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
         run: uv run --no-sync python scripts/check_migration_drops.py --base-root .migration-base
+
+      # After the checks, so test code cannot touch their database or files first.
+      - name: Test the migration checker
+        # Skip project fixtures, which require Postgres, Redis and MinIO.
+        run: >-
+          uv run --no-sync pytest --noconftest -q
+          tests/unit/test_check_migrations.py
+          tests/unit/test_check_migration_drops.py

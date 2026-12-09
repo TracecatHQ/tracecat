@@ -34,8 +34,7 @@ type Snapshot = frozenset[Column]
 
 # Every ordinary and partitioned table in application schemas, partitions
 # included, and each one's columns. A partition is a table in its own right
-# (it can be detached), so dropping a parent's column also drops it from each
-# partition, and each is reported.
+# (it can be detached), so its columns are tracked too.
 SNAPSHOT_SQL = """
 WITH t AS (
   SELECT c.oid, n.nspname, c.relname
@@ -51,6 +50,18 @@ UNION ALL
 SELECT t.nspname, t.relname, a.attname
 FROM t JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid
 WHERE a.attnum > 0 AND NOT a.attisdropped
+"""
+
+# Each partition and its parent. Partition names can depend on the date (for
+# example monthly partitions), so a drop on the parent covers its partitions.
+PARENTS_SQL = """
+SELECT cn.nspname, c.relname, pn.nspname, p.relname
+FROM pg_catalog.pg_inherits i
+JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid
+JOIN pg_catalog.pg_namespace cn ON cn.oid = c.relnamespace
+JOIN pg_catalog.pg_class p ON p.oid = i.inhparent
+JOIN pg_catalog.pg_namespace pn ON pn.oid = p.relnamespace
+WHERE c.relispartition
 """
 
 # Runs in a subprocess from the base checkout, so `tracecat` resolves to the
@@ -106,11 +117,15 @@ def _last_removal[T](
     return revision
 
 
-def find_drops(steps: Sequence[tuple[str, Snapshot]]) -> list[Drop]:
+def find_drops(
+    steps: Sequence[tuple[str, Snapshot]], parents: Mapping[Table, Table] | None = None
+) -> list[Drop]:
     """Compare the first snapshot (base head) with the last (this checkout's head).
 
     ``steps`` pairs each revision with the schema after it, starting with the
-    base head. Each drop names the revision that last removed it.
+    base head. Each drop names the revision that last removed it. A partition's
+    drop is left out when its parent (``parents`` maps partition to parent)
+    has the same drop in the same revision.
     """
     if len(steps) < 2:
         return []
@@ -126,7 +141,15 @@ def find_drops(steps: Sequence[tuple[str, Snapshot]]) -> list[Drop]:
             continue  # reported as a table drop
         revision = _last_removal(steps, columns, (schema, table, column))
         drops.append(Drop(revision, schema, table, column))
-    return drops
+    if not parents:
+        return drops
+    keys = {(d.revision, d.schema, d.table, d.column) for d in drops}
+    return [
+        d
+        for d in drops
+        if (parent := parents.get((d.schema, d.table))) is None
+        or (d.revision, *parent, d.column) not in keys
+    ]
 
 
 def _split_table(name: str) -> Table:
@@ -248,8 +271,11 @@ def load_mapped_tables(base_root: Path) -> dict[Table, frozenset[str]]:
 
 def migrate_and_snapshot(
     db_uri: str, base_head: str, new_revisions: Sequence[str]
-) -> list[tuple[str, Snapshot]]:
-    """Migrate an empty database to ``base_head``, then step through the rest."""
+) -> tuple[list[tuple[str, Snapshot]], dict[Table, Table]]:
+    """Migrate an empty database to ``base_head``, then step through the rest.
+
+    Returns the snapshot after each step and every partition's parent seen.
+    """
     import sqlalchemy as sa
 
     engine = sa.create_engine(db_uri, poolclass=sa.pool.NullPool)
@@ -261,9 +287,14 @@ def migrate_and_snapshot(
                 (str(s), str(t), None if c is None else str(c)) for s, t, c in rows
             )
 
-    if snapshot():
+    with engine.connect() as connection:
+        versioned = connection.scalar(
+            sa.text("SELECT to_regclass('public.alembic_version') IS NOT NULL")
+        )
+    if versioned or snapshot():
         raise RuntimeError("The check needs an empty database.")
     steps: list[tuple[str, Snapshot]] = []
+    parents: dict[Table, Table] = {}
     for revision in (base_head, *new_revisions):
         # A subprocess per step, like the deploy job: env.py must import the
         # models before any revision file is loaded.
@@ -278,8 +309,11 @@ def migrate_and_snapshot(
             if list(versions) != [revision]:
                 raise RuntimeError(f"alembic upgrade {revision} did not reach it.")
         steps.append((revision, snapshot()))
+        with engine.connect() as connection:
+            for cs, ct, ps, pt in connection.execute(sa.text(PARENTS_SQL)):
+                parents[(str(cs), str(ct))] = (str(ps), str(pt))
     engine.dispose()
-    return steps
+    return steps, parents
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -315,11 +349,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         db_uri = os.environ.get("TRACECAT__DB_URI")
         if not db_uri:
             raise ValueError("Set TRACECAT__DB_URI to an empty Postgres database.")
-        steps = migrate_and_snapshot(db_uri, base_head, new_revisions)
-        drops = find_drops(steps)
-        errors = check_drops(
-            drops, load_mapped_tables(args.base_root), entries, new_revisions
-        )
+        # Before any PR migration runs, so none can change the base checkout.
+        mapped = load_mapped_tables(args.base_root)
+        steps, parents = migrate_and_snapshot(db_uri, base_head, new_revisions)
+        drops = find_drops(steps, parents)
+        errors = check_drops(drops, mapped, entries, new_revisions)
     except (
         ValueError,
         RuntimeError,
