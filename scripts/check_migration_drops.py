@@ -32,12 +32,13 @@ type Column = tuple[str, str, str | None]
 type Table = tuple[str, str]
 type Snapshot = frozenset[Column]
 
-# Every ordinary and partitioned table in application schemas, plus the
-# columns of each table that is not a partition. Partitions inherit their
-# parent's columns, so a parent's column drop is reported once.
+# Every ordinary and partitioned table in application schemas, partitions
+# included, and each one's columns. A partition is a table in its own right
+# (it can be detached), so dropping a parent's column also drops it from each
+# partition, and each is reported.
 SNAPSHOT_SQL = """
 WITH t AS (
-  SELECT c.oid, n.nspname, c.relname, c.relispartition
+  SELECT c.oid, n.nspname, c.relname
   FROM pg_catalog.pg_class c
   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p')
@@ -49,7 +50,7 @@ SELECT nspname, relname, NULL FROM t
 UNION ALL
 SELECT t.nspname, t.relname, a.attname
 FROM t JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid
-WHERE NOT t.relispartition AND a.attnum > 0 AND NOT a.attisdropped
+WHERE a.attnum > 0 AND NOT a.attisdropped
 """
 
 # Runs in a subprocess from the base checkout, so `tracecat` resolves to the

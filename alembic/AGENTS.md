@@ -38,15 +38,27 @@ traffic. A table or column that version reads must still exist afterwards.
 CI enforces this with `scripts/check_migration_drops.py`. It migrates an empty
 database to the base commit's head, then through the PR's new revisions, and
 compares the tables and columns. It sees drops made with `op.drop_column`,
-`op.drop_table`, raw SQL, and renames (a rename drops the old name). It
-compares only the base and the final schema, so a table or column that the PR
-drops and recreates does not count; review that data loss by hand.
+`op.drop_table`, raw SQL, and renames (a rename drops the old name).
+
+The check catches mistakes, not every way to lose data. Reviewers still need
+to catch these:
+
+- A table or column that the PR drops and recreates. Only the base and final
+  schemas are compared, so it does not count, and a `drops.toml` entry for it
+  fails as stale. Explain the data loss in the PR description instead.
+- A drop that runs only under some condition, such as an environment variable,
+  the server version, or existing data. CI migrates an empty database, so it
+  only sees what runs there.
+- Changes to the check itself, its workflow step, or `alembic/drops.toml`
+  entries for drops that are not yours.
 
 - Rule 1: a drop fails if the base commit's ORM (`Base.metadata`) still maps
   it. No entry overrides this.
 - Rule 2: every other drop needs an entry in `alembic/drops.toml` with the
   revision, the table, the columns (leave them out for a whole table), and a
   one-line reason. An entry for a new revision that matches no drop also fails.
+  Partitions count as tables, so a column dropped from a partitioned table
+  needs an entry for each partition as well.
   Entries for older revisions are history; leave them in place.
 
 A contract change takes two PRs, released in order:
