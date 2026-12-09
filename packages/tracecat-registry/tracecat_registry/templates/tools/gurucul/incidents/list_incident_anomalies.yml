@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: "List incident anomalies"
+  description: "List incident anomalies in Gurucul Risk Analytics."
+  display_group: Gurucul (Risk Analytics)
+  doc_url: https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-incidents-anomaly
+  namespace: tools.gurucul
+  name: list_incident_anomalies
+  secrets:
+    - name: gurucul
+      keys: [GURUCUL_API_KEY]
+  expects:
+    base_url:
+      type: str | None
+      description: "Gurucul Risk Analytics server URL, without /api."
+      default: null
+    incidentId:
+      type: str
+      description: "The GRA incident ID."
+    page:
+      type: int | None
+      description: "Page number."
+      default: null
+    max:
+      type: int | None
+      description: "Maximum number of records to return."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.gurucul.base_url }}/api/v1/anomalies/${{ FN.url_encode(inputs.incidentId) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.gurucul.GURUCUL_API_KEY }}
+        params:
+          page: ${{ inputs.page }}
+          max: ${{ inputs.max }}
+  returns: ${{ steps.request.result }}
