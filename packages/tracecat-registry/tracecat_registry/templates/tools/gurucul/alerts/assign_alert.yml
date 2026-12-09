@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: "Assign alert"
+  description: "Assign alert in Gurucul Risk Analytics."
+  display_group: Gurucul (Risk Analytics)
+  doc_url: https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-alert-assign
+  namespace: tools.gurucul
+  name: assign_alert
+  secrets:
+    - name: gurucul
+      keys: [GURUCUL_API_KEY]
+  expects:
+    base_url:
+      type: str | None
+      description: "Gurucul Risk Analytics server URL, without /api."
+      default: null
+    alertId:
+      type: int
+      description: "The alert ID."
+    assigneeType:
+      type: str
+      description: "Use GRA_USER or GRA_USER_ROLE."
+    assigneeName:
+      type: str
+      description: "The assignee name (GRA user or role)."
+    alertComment:
+      type: str
+      description: "The comment for the assign action."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.gurucul.base_url }}/api/alerts/assignAlert
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.gurucul.GURUCUL_API_KEY }}
+        payload:
+          alertId: ${{ inputs.alertId }}
+          assigneeType: ${{ inputs.assigneeType }}
+          assigneeName: ${{ inputs.assigneeName }}
+          alertComment: ${{ inputs.alertComment }}
+  returns: ${{ steps.request.result }}
