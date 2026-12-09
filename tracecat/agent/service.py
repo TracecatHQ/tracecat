@@ -1564,6 +1564,23 @@ class AgentManagementService(BaseOrgService):
                 "Agent > Configuration."
             )
 
+        if (
+            preset_config.catalog_id is not None
+            and _is_cloud_provider(preset_config.model_provider)
+            and self._has_cloud_model_target(preset_config.model_provider, credentials)
+        ):
+            target_config = self._apply_cloud_model_target(
+                ModelConfig.model_construct(
+                    name=preset_config.model_name,
+                    provider=preset_config.model_provider,
+                    catalog_id=preset_config.catalog_id,
+                ),
+                provider=preset_config.model_provider,
+                catalog_id=preset_config.catalog_id,
+                target_values=credentials,
+            )
+            preset_config = replace(preset_config, model_name=target_config.name)
+
         preset_config = self._resolve_custom_provider_config(
             preset_config,
             credentials,

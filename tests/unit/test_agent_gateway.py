@@ -657,6 +657,57 @@ async def test_other_catalog_authorization_errors_are_not_model_not_enabled(
         )
 
 
+@pytest.mark.anyio
+async def test_catalog_credentials_fall_back_to_workspace_secret_when_org_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When an enabled catalog row has no org credentials, gateway falls back to
+    workspace credentials without bypassing model-access errors."""
+    workspace_creds = {"ANTHROPIC_API_KEY": "ws-secret-key"}
+    called: list[str] = []
+
+    class _FallbackService:
+        async def get_catalog_credentials(self, catalog_id: uuid.UUID) -> None:
+            called.append(f"catalog:{catalog_id}")
+            return None
+
+        async def get_workspace_provider_credentials(
+            self, provider: str
+        ) -> dict[str, str]:
+            called.append(f"workspace:{provider}")
+            return workspace_creds
+
+        async def _augment_runtime_provider_credentials(
+            self, provider: str, credentials: dict[str, str]
+        ) -> dict[str, str]:
+            called.append(f"augment:{provider}")
+            return credentials
+
+    @asynccontextmanager
+    async def _with_session(**_: object) -> AsyncIterator[_FallbackService]:
+        yield _FallbackService()
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.AgentManagementService.with_session",
+        _with_session,
+    )
+
+    catalog_id = uuid.uuid4()
+    resolved = await get_provider_credentials(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        provider="anthropic",
+        catalog_id=catalog_id,
+    )
+
+    assert resolved == workspace_creds
+    assert called == [
+        f"catalog:{catalog_id}",
+        "workspace:anthropic",
+        "augment:anthropic",
+    ]
+
+
 @pytest.mark.parametrize(
     (
         "root_model",

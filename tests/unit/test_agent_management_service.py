@@ -1382,6 +1382,58 @@ async def test_with_model_config_without_credentials_handles_converse_only_bedro
     service.get_catalog_credentials.assert_awaited_once_with(catalog_id)
 
 
+@pytest.mark.anyio
+async def test_with_preset_config_without_credentials_maps_cloud_target_on_org_fallback(
+    role: Role,
+) -> None:
+    """When a cloud catalog preset has Converse-only metadata and no encrypted target,
+    falling through to org credentials still maps preset_config.model_name to the
+    configured invocation target instead of leaving the catalog display name."""
+    catalog_id = uuid.uuid4()
+    preset_config = AgentConfig(
+        model_name="Bedrock Display Name",
+        model_provider="bedrock",
+        catalog_id=catalog_id,
+    )
+    service = _service_with_preset(
+        role,
+        preset_config,
+        workspace_credentials=None,
+        runtime_credentials=None,
+    )
+    converse_row = SimpleNamespace(
+        id=catalog_id,
+        model_provider="bedrock",
+        model_name="Bedrock Display Name",
+        custom_provider_id=None,
+        model_metadata={"use_converse": True},
+        encrypted_config=None,
+    )
+    service.session = AsyncMock()
+    service.session.execute = AsyncMock(
+        return_value=SimpleNamespace(scalar_one_or_none=lambda: converse_row)
+    )
+    service.get_catalog_credentials = AsyncMock(
+        return_value={
+            "AWS_INFERENCE_PROFILE_ID": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "AWS_BEDROCK_USE_CONVERSE": "true",
+        }
+    )
+
+    with patch(
+        "tracecat.agent.service.AgentModelAccessService.is_catalog_enabled",
+        AsyncMock(return_value=True),
+    ):
+        async with service.with_preset_config(
+            preset_id=uuid.uuid4(), load_credentials=False
+        ) as resolved:
+            assert resolved.model_provider == "bedrock"
+            assert resolved.model_name == "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+            assert resolved.catalog_id == catalog_id
+
+    service.get_catalog_credentials.assert_awaited_once_with(catalog_id)
+
+
 @pytest.mark.parametrize(
     ("metadata", "target_key", "expected_flag"),
     [

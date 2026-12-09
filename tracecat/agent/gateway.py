@@ -358,9 +358,13 @@ async def get_provider_credentials(
     )
     async with AgentManagementService.with_session(role=role) as service:
         try:
+            creds: dict[str, str] | None = None
             if catalog_id is not None:
                 creds = await service.get_catalog_credentials(catalog_id)
-            else:
+            if creds is None:
+                # Mirror with_preset_config's workspace fallback when a catalog-linked
+                # preset has no org credentials but the workspace configured its own.
+                # Disabled catalog rows already raised AgentModelNotEnabledError above.
                 creds = await service.get_workspace_provider_credentials(provider)
                 if creds is not None:
                     creds = await service._augment_runtime_provider_credentials(
