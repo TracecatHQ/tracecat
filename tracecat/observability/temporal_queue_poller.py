@@ -20,7 +20,8 @@ Exported Prometheus metrics (all labelled ``namespace``, ``task_queue``,
 ``queue_type``):
     - ``tracecat_temporal_queue_backlog_age_seconds`` (gauge)
     - ``tracecat_temporal_queue_backlog_count`` (gauge)
-    - ``tracecat_temporal_queue_poller_count`` (gauge)
+    - ``tracecat_temporal_queue_poller_count`` (gauge; pollers seen by the root
+      partition, diagnostic — can undercount on partitioned queues)
     - ``tracecat_temporal_queue_poll_errors_total`` (counter)
 
 Requirements:
@@ -287,7 +288,7 @@ class TemporalQueuePoller:
             ),
             (
                 "tracecat_temporal_queue_poller_count",
-                "Number of active pollers currently registered on the Temporal task queue.",
+                "Pollers seen by the root partition (diagnostic; can undercount on partitioned queues).",
                 "gauge",
                 [(t, self._samples[t].poller_count) for t in polled],
             ),
