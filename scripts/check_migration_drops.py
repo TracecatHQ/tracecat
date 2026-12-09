@@ -129,8 +129,9 @@ def find_drops(
     ``steps`` pairs each revision with the schema after it, starting with the
     base head. Each drop names the revision that last removed it.
     ``parents[i]`` maps each partition to its parent after step ``i``. A
-    partition's drop is marked ``via_parent`` when, just before the dropping
-    revision, it was attached to a parent that has the same drop in it.
+    partition's drop is marked ``via_parent`` when its parent has the same
+    drop in the same revision and the partition was attached to that parent
+    before the revision and, for a column drop, still is after it.
     """
     if len(steps) < 2:
         return []
@@ -149,14 +150,18 @@ def find_drops(
     if not parents:
         return drops
     keys = {(d.revision, d.schema, d.table, d.column) for d in drops}
-    before = {revision: parents[i - 1] for i, (revision, _) in enumerate(steps) if i}
-    return [
-        replace(d, via_parent=True)
-        if (parent := before[d.revision].get((d.schema, d.table))) is not None
-        and (d.revision, *parent, d.column) in keys
-        else d
-        for d in drops
-    ]
+    index = {revision: i for i, (revision, _) in enumerate(steps)}
+
+    def covered(d: Drop) -> bool:
+        i = index[d.revision]
+        parent = parents[i - 1].get((d.schema, d.table))
+        return (
+            parent is not None
+            and (d.revision, *parent, d.column) in keys
+            and (d.column is None or parents[i].get((d.schema, d.table)) == parent)
+        )
+
+    return [replace(d, via_parent=True) if covered(d) else d for d in drops]
 
 
 def _split_table(name: str) -> Table:

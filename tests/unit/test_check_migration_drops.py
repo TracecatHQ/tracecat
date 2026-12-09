@@ -107,6 +107,17 @@ def test_a_partition_drop_without_its_parent_is_reported() -> None:
     ]
 
 
+def test_a_partition_detached_in_the_dropping_revision_keeps_its_own_drop() -> None:
+    detached = {("public", "changes_p202701"): ("public", "changes")}
+    head = without(PARTITIONED, *((t[0], t[1], "old") for t in PARTITIONED))
+    # r1 detaches changes_p202612 and drops "old" from every table.
+    assert find_drops([("base", PARTITIONED), ("r1", head)], [PARENTS, detached]) == [
+        Drop("r1", "public", "changes", "old"),
+        Drop("r1", "public", "changes_p202612", "old"),
+        Drop("r1", "public", "changes_p202701", "old", via_parent=True),
+    ]
+
+
 def test_a_partition_detached_earlier_keeps_its_own_drop() -> None:
     detached = {("public", "changes_p202701"): ("public", "changes")}
     head = without(PARTITIONED, *((t[0], t[1], "old") for t in PARTITIONED))
