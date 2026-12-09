@@ -734,3 +734,42 @@ class Workflow(Base):
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
     assert "add an entry naming what this drops" in err
+
+
+def test_percent_and_dot_format_sql_without_column_keyword_are_flagged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, drops = _setup_roots(tmp_path, base_models=_WORKFLOW_MODEL)
+    _write_rev(
+        head,
+        "r_fmt",
+        'op.execute("ALTER TABLE %s DROP %s" % (t, c))\n'
+        'op.execute("ALTER TABLE %(tbl)s DROP %(col)s" % {"tbl": t, "col": c})\n'
+        'op.execute("ALTER TABLE {} RENAME {} TO {}".format(t, a, b))\n'
+        'op.execute("ALTER TABLE {t} RENAME {a} TO {b}".format(t=t, a=a, b=b))\n'
+        'op.execute("ALTER TABLE workflow DROP %s" % c)',
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert err.count("add an entry naming what this drops") == 5
+
+    # Entry naming a live column on workflow must still fail Rule 1.
+    drops.write_text(
+        '[[drop]]\nrevision = "r_fmt"\ntable = "workflow"\n'
+        'columns = ["title"]\nreason = "Still live."\n',
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "rule 1" in err and "workflow.title" in err
+
+    # Unmapped entries satisfy all 4 dynamic-table drops, while static workflow still requires workflow.
+    drops.write_text(
+        '[[drop]]\nrevision = "r_fmt"\ntable = "scratch"\n'
+        'columns = ["old_col"]\nreason = "Retired."\n\n'
+        '[[drop]]\nrevision = "r_fmt"\ntable = "workflow"\n'
+        'columns = ["retired_col"]\nreason = "Retired."\n',
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 0, err

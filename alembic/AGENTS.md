@@ -93,9 +93,8 @@ A contract change takes two PRs, released in order:
 2. After that release is deployed, add the revision that drops it and its
    `alembic/drops.toml` entry.
 
-To run the check locally, run
-`uv run python scripts/check_migration_drops.py --base-ref origin/main` (or
-`--base-root <base-checkout>`).
+To run the check locally against a base checkout (or `git archive` export), run
+`uv run python scripts/check_migration_drops.py --base-root <base-checkout>`.
 
 ## What is safe in an upgrade migration
 
