@@ -8573,6 +8573,9 @@ export const caseDurationsGetCaseDuration = (
  * Update Case Duration
  * Deprecated, with no replacement: edit a stored case duration record.
  *
+ * ``duration_id`` is the record's ID, or a definition's ID, which finds the
+ * case's stored record for that definition; with no such record, 404.
+ *
  * Durations are computed from case events when read. A record edited here
  * shows its stored values, under its own ID, until a later event of a type
  * its definition's anchors use; after that, reads show the computed values.
@@ -8607,6 +8610,9 @@ export const caseDurationsUpdateCaseDuration = (
  * @deprecated
  * Delete Case Duration
  * Deprecated, with no replacement: delete a stored case duration record.
+ *
+ * ``duration_id`` is the record's ID, or a definition's ID, which finds the
+ * case's stored record for that definition; with no such record, 404.
  *
  * Durations are computed from case events when read. After a delete here,
  * reads leave that duration out until a later event of a type its

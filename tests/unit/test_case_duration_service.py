@@ -2043,3 +2043,43 @@ async def test_record_removed_by_hand_stays_removed_until_an_anchor_event(
     # No stored record: the definition's ID identifies it.
     assert computed.id == definition.id
     assert computed.ended_at == base + timedelta(minutes=1)
+
+
+@pytest.mark.anyio
+async def test_deprecated_record_endpoints_accept_a_definition_id(
+    session: AsyncSession, svc_role
+) -> None:
+    """Reads list a duration with no record of its own under its
+    definition's ID, so the deprecated record update and delete find the
+    case's record for that definition by that ID too."""
+    cases_service = CasesService(session=session, role=svc_role)
+    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    duration_service = CaseDurationService(session=session, role=svc_role)
+    records = CaseDurationRecordsService(session=session, role=svc_role)
+    definition = await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to close",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED),
+        )
+    )
+    case = await cases_service.create_case(make_case_create())
+    await duration_service.sync_case_durations(case)
+    record = await session.scalar(
+        select(CaseDuration).where(
+            CaseDuration.case_id == case.id,
+            CaseDuration.definition_id == definition.id,
+        )
+    )
+    assert record is not None
+
+    updated = await records.update_duration(
+        case, definition.id, CaseDurationUpdate(ended_at=record.started_at)
+    )
+    assert updated.id == record.id
+
+    await records.delete_duration(case, definition.id)
+    assert (
+        await session.scalar(select(CaseDuration).where(CaseDuration.id == record.id))
+        is None
+    )
