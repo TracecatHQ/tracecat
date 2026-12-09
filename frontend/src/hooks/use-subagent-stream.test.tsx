@@ -370,7 +370,7 @@ describe("persistent peer transcript overlay", () => {
 
   it("streams follow-up turn chunks after turn 1 history was adopted and released", async () => {
     const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
-    fetchHistory.mockResolvedValue(savedHistory("Turn 1 saved"))
+    fetchHistory.mockResolvedValue(savedHistory("Partial reply — saved"))
     const store = new SubagentStreamStore()
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -418,7 +418,7 @@ describe("persistent peer transcript overlay", () => {
     })
     await waitFor(() => {
       expect(view.result.current.messages[0]?.parts).toContainEqual(
-        expect.objectContaining({ text: "Turn 1 saved" })
+        expect.objectContaining({ text: "Partial reply — saved" })
       )
       expect(store.getMessage(CHILD_ID)).toBeUndefined()
     })
@@ -448,7 +448,7 @@ describe("persistent peer transcript overlay", () => {
       const texts = view.result.current.messages.flatMap((m) =>
         m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
       )
-      expect(texts).toEqual(["Turn 1 saved", "Turn 2 live reply"])
+      expect(texts).toEqual(["Partial reply — saved", "Turn 2 live reply"])
     })
 
     view.unmount()
@@ -960,5 +960,115 @@ describe("persistent peer transcript overlay", () => {
     view.unmount()
     store.dispose()
     queryClient.clear()
+  })
+
+  it("keeps newly mounted peer output across delayed checkpointing at settlement", async () => {
+    jest.useFakeTimers()
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValueOnce(savedHistory("Earlier submission"))
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let status: ChatStatus = "streaming"
+    let finished = false
+    let keepLiveOverlay = true
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+
+    try {
+      // Freshly mounted peer card during a new root turn (never adopted before).
+      const view = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished,
+            isPeer: true,
+            keepLiveOverlay,
+          }),
+        { wrapper }
+      )
+      act(() => {
+        const chunks: UIMessageChunk[] = [
+          { type: "start", messageId: CHILD_ID },
+          { type: "text-start", id: "new-t1" },
+          { type: "text-delta", id: "new-t1", delta: "Current submission" },
+        ]
+        chunks.forEach((chunk, index) =>
+          store.ingest({
+            session_id: CHILD_ID,
+            event_id: "new-e1",
+            index,
+            peer: "analyst",
+            chunk,
+          })
+        )
+      })
+      await waitFor(() =>
+        expect(view.result.current.messages[0]?.parts).toContainEqual(
+          expect.objectContaining({ text: "Current submission" })
+        )
+      )
+
+      // Turn settles BEFORE the new checkpoint is saved (server still returns earlier one).
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        finished = true
+        keepLiveOverlay = false
+        view.rerender()
+      })
+      await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(1))
+      // Must NOT lose "Current submission" or release live snapshot prematurely.
+      expect(
+        view.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Earlier submission", "Current submission"])
+      expect(store.getMessage(CHILD_ID)).toBeDefined()
+
+      // Delayed checkpoint lands on the next poll; recovery completes and releases.
+      fetchHistory.mockResolvedValueOnce({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "s1",
+            role: "assistant",
+            parts: [{ type: "text", text: "Earlier submission" }],
+          },
+          {
+            id: "s2",
+            role: "assistant",
+            parts: [{ type: "text", text: "Current submission" }],
+          },
+        ],
+      } as AgentSessionsGetSessionVercelResponse)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_000)
+      })
+      await waitFor(() => {
+        expect(fetchHistory).toHaveBeenCalledTimes(2)
+        expect(store.getMessage(CHILD_ID)).toBeUndefined()
+      })
+      expect(
+        view.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Earlier submission", "Current submission"])
+
+      view.unmount()
+    } finally {
+      store.dispose()
+      queryClient.clear()
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
   })
 })

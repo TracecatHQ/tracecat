@@ -7,6 +7,7 @@ import {
   collectTurnPeers,
   getPeerSpawnInfo,
   getSubagentSessionId,
+  hasUncheckpointedLiveParts,
   mergePersistedAndLiveMessages,
   PEER_MESSAGE_DATA_PART_TYPE,
   PEER_NOTICE_DATA_PART_TYPE,
@@ -638,5 +639,86 @@ describe("peer stream helpers and grouping", () => {
     expect(mergePersistedAndLiveMessages(persisted, liveBoth)).toEqual(
       persisted
     )
+    expect(hasUncheckpointedLiveParts(persisted, liveBoth)).toBe(false)
+  })
+
+  it("preserves identical repeated replies across a peer-message boundary or baseline", () => {
+    const persistedWithDivider: UIMessage[] = [
+      {
+        id: "turn-1",
+        role: "assistant",
+        parts: [{ type: "text", text: "Done" }],
+      },
+      {
+        id: "pm-next",
+        role: "system",
+        parts: [
+          {
+            type: PEER_MESSAGE_DATA_PART_TYPE,
+            data: { from_peer: "root", text: "Run next check" },
+          } as never,
+        ],
+      },
+    ]
+    const liveRepeat: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [{ type: "text", text: "Done" }],
+      },
+    ]
+
+    const merged = mergePersistedAndLiveMessages(
+      persistedWithDivider,
+      liveRepeat
+    )
+    expect(merged).toHaveLength(3)
+    expect(hasUncheckpointedLiveParts(persistedWithDivider, liveRepeat)).toBe(
+      true
+    )
+
+    // With a baseline count from the previously adopted turn, an identical reply
+    // without a divider is also kept until the new turn checkpoints.
+    const persistedPriorOnly: UIMessage[] = [
+      {
+        id: "turn-1",
+        role: "assistant",
+        parts: [{ type: "text", text: "Done" }],
+      },
+    ]
+    expect(
+      mergePersistedAndLiveMessages(persistedPriorOnly, liveRepeat, 1)
+    ).toHaveLength(2)
+    expect(hasUncheckpointedLiveParts(persistedPriorOnly, liveRepeat, 1)).toBe(
+      true
+    )
+  })
+
+  it("deduplicates saved compaction and cancellation markers so recovery completes", () => {
+    const compactionPart = {
+      type: "data-compaction",
+      data: { phase: "completed", pre_tokens: 1500 },
+    } as never
+    const cancelledPart = {
+      type: "data-cancelled",
+      data: { reason: "user_cancel", tool_call_ids: ["c1"] },
+    } as never
+    const persisted: UIMessage[] = [
+      {
+        id: "p-markers",
+        role: "system",
+        parts: [compactionPart, cancelledPart],
+      },
+    ]
+    const live: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [compactionPart, cancelledPart],
+      },
+    ]
+
+    expect(mergePersistedAndLiveMessages(persisted, live)).toEqual(persisted)
+    expect(hasUncheckpointedLiveParts(persisted, live)).toBe(false)
   })
 })

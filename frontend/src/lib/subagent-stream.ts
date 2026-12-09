@@ -396,6 +396,39 @@ function isTerminalToolState(state: string): boolean {
   return state === "output-available" || state === "output-error"
 }
 
+type TextEntry = {
+  kind: "text" | "reasoning"
+  text: string
+}
+
+function getCompactionPhase(part: UIMessage["parts"][number]): string | null {
+  if (part.type !== "data-compaction" || !("data" in part)) return null
+  const data = part.data
+  if (data && typeof data === "object" && "phase" in data) {
+    const phase = (data as { phase?: unknown }).phase
+    if (typeof phase === "string") return phase
+  }
+  return "completed"
+}
+
+function getCancelledSignature(
+  part: UIMessage["parts"][number]
+): string | null {
+  if (part.type !== "data-cancelled" || !("data" in part)) return null
+  const data = part.data
+  if (!data || typeof data !== "object") return "cancelled:"
+  const record = data as { reason?: unknown; tool_call_ids?: unknown }
+  const reason = typeof record.reason === "string" ? record.reason : ""
+  const ids = Array.isArray(record.tool_call_ids)
+    ? record.tool_call_ids
+        .filter((id): id is string => typeof id === "string")
+        .slice()
+        .sort()
+        .join(",")
+    : ""
+  return `cancelled:${reason}:${ids}`
+}
+
 type MergeLiveResult = {
   messages: UIMessage[]
   hasUncheckpointedLive: boolean
@@ -403,7 +436,8 @@ type MergeLiveResult = {
 
 function mergePersistedAndLive(
   persisted: readonly UIMessage[],
-  liveMessages: readonly UIMessage[]
+  liveMessages: readonly UIMessage[],
+  baselinePersistedCount = 0
 ): MergeLiveResult {
   if (persisted.length === 0) {
     const hasContent = liveMessages.some((m) =>
@@ -415,13 +449,21 @@ function mergePersistedAndLive(
     return { messages: [...persisted], hasUncheckpointedLive: false }
   }
 
+  const startIdx = Math.max(
+    0,
+    Math.min(baselinePersistedCount, persisted.length)
+  )
   const persistedToolState = new Map<string, "terminal" | "pending">()
   const persistedToolInput = new Map<string, unknown>()
   const persistedApprovalIds = new Set<string>()
-  const persistedTexts = new Set<string>()
-  const persistedReasonings = new Set<string>()
+  const persistedTextSequence: TextEntry[] = []
+  const persistedCompactionPhases = new Set<string>()
+  const persistedCancellations = new Set<string>()
 
-  for (const message of persisted) {
+  for (let i = 0; i < persisted.length; i++) {
+    const message = persisted[i]
+    if (!message) continue
+    const inCurrentWindow = i >= startIdx
     for (const part of message.parts) {
       if (isToolUIPart(part)) {
         const nextState = isTerminalToolState(part.state)
@@ -461,16 +503,81 @@ function mergePersistedAndLive(
             }
           }
         }
-      } else if (message.role === "assistant") {
-        if (part.type === "text" && part.text.trim()) {
-          persistedTexts.add(part.text.trim())
-        } else if (part.type === "reasoning" && part.text.trim()) {
-          persistedReasonings.add(part.text.trim())
+      } else if (inCurrentWindow) {
+        const compactionPhase = getCompactionPhase(part)
+        if (compactionPhase !== null) {
+          persistedCompactionPhases.add(compactionPhase)
+          continue
+        }
+        const cancelledSig = getCancelledSignature(part)
+        if (cancelledSig !== null) {
+          persistedCancellations.add(cancelledSig)
+          continue
+        }
+        if (message.role === "assistant") {
+          if (part.type === "text" && part.text.trim()) {
+            persistedTextSequence.push({
+              kind: "text",
+              text: part.text.trim(),
+            })
+          } else if (part.type === "reasoning" && part.text.trim()) {
+            persistedTextSequence.push({
+              kind: "reasoning",
+              text: part.text.trim(),
+            })
+          }
         }
       }
     }
   }
 
+  // Match the longest prefix of live text/reasoning parts against the suffix
+  // of persisted assistant text/reasoning parts within the current window.
+  // When persisted ends with a non-assistant divider (e.g. a peer-message for
+  // a new submission with no saved reply yet), reserve at least the final live
+  // entry so an identical short reply like "Done" in the new submission is
+  // never swallowed by an earlier submission.
+  const liveTextSequence: TextEntry[] = []
+  for (const message of liveMessages) {
+    for (const part of message.parts) {
+      if (part.type === "text" && part.text.trim()) {
+        liveTextSequence.push({ kind: "text", text: part.text.trim() })
+      } else if (part.type === "reasoning" && part.text.trim()) {
+        liveTextSequence.push({ kind: "reasoning", text: part.text.trim() })
+      }
+    }
+  }
+  const endsWithDivider =
+    persisted.length > startIdx && persisted.at(-1)?.role !== "assistant"
+  const maxOverlap = Math.min(
+    persistedTextSequence.length,
+    endsWithDivider
+      ? Math.max(0, liveTextSequence.length - 1)
+      : liveTextSequence.length
+  )
+  let matchedLiveTextCount = 0
+  for (let k = maxOverlap; k >= 1; k--) {
+    let matches = true
+    const persistedOffset = persistedTextSequence.length - k
+    for (let j = 0; j < k; j++) {
+      const pEntry = persistedTextSequence[persistedOffset + j]
+      const lEntry = liveTextSequence[j]
+      const matchesEntry =
+        j === k - 1
+          ? pEntry.text === lEntry.text || pEntry.text.startsWith(lEntry.text)
+          : pEntry.text === lEntry.text
+      if (!pEntry || !lEntry || pEntry.kind !== lEntry.kind || !matchesEntry) {
+        matches = false
+        break
+      }
+    }
+    if (matches) {
+      matchedLiveTextCount = k
+      break
+    }
+  }
+
+  let liveTextCursor = 0
   const supersededToolCallIds = new Set<string>()
   const dedupedLive: UIMessage[] = []
   for (const message of liveMessages) {
@@ -515,15 +622,35 @@ function mergePersistedAndLive(
         remainingParts.push({ ...part, data: remainingCards })
         continue
       }
-      if (part.type === "text") {
-        const trimmed = part.text.trim()
-        if (trimmed && persistedTexts.has(trimmed)) continue
+      const compactionPhase = getCompactionPhase(part)
+      if (compactionPhase !== null) {
+        if (
+          persistedCompactionPhases.has(compactionPhase) ||
+          persistedCompactionPhases.has("completed")
+        ) {
+          continue
+        }
         remainingParts.push(part)
         continue
       }
-      if (part.type === "reasoning") {
+      const cancelledSig = getCancelledSignature(part)
+      if (cancelledSig !== null) {
+        if (
+          persistedCancellations.has(cancelledSig) ||
+          persistedCancellations.size > 0
+        ) {
+          continue
+        }
+        remainingParts.push(part)
+        continue
+      }
+      if (part.type === "text" || part.type === "reasoning") {
         const trimmed = part.text.trim()
-        if (trimmed && persistedReasonings.has(trimmed)) continue
+        if (trimmed) {
+          const skip = liveTextCursor < matchedLiveTextCount
+          liveTextCursor += 1
+          if (skip) continue
+        }
         remainingParts.push(part)
         continue
       }
@@ -594,9 +721,11 @@ function mergePersistedAndLive(
  */
 export function mergePersistedAndLiveMessages(
   persisted: readonly UIMessage[],
-  liveMessages: readonly UIMessage[]
+  liveMessages: readonly UIMessage[],
+  baselinePersistedCount = 0
 ): UIMessage[] {
-  return mergePersistedAndLive(persisted, liveMessages).messages
+  return mergePersistedAndLive(persisted, liveMessages, baselinePersistedCount)
+    .messages
 }
 
 /**
@@ -605,9 +734,11 @@ export function mergePersistedAndLiveMessages(
  */
 export function hasUncheckpointedLiveParts(
   persisted: readonly UIMessage[],
-  liveMessages: readonly UIMessage[]
+  liveMessages: readonly UIMessage[],
+  baselinePersistedCount = 0
 ): boolean {
-  return mergePersistedAndLive(persisted, liveMessages).hasUncheckpointedLive
+  return mergePersistedAndLive(persisted, liveMessages, baselinePersistedCount)
+    .hasUncheckpointedLive
 }
 
 const EMPTY_PEER_SESSIONS: readonly PeerSessionSnapshot[] = []
