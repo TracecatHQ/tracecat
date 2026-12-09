@@ -40,6 +40,108 @@ Default: `null`.
 
 </ParamField>
 
+## Create case comment
+
+Action ID: `tools.salesforce.create_case_comment`
+
+Create a comment on a Salesforce Case.
+
+Reference: [https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_casecomment.htm](https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_casecomment.htm)
+
+### Secrets
+
+Required secrets:
+
+- `salesforce`: required values `SALESFORCE_ACCESS_TOKEN`.
+
+### Input fields
+
+<ParamField path="CommentBody" type="string" required>
+
+Text of the CaseComment. Maximum size is 4,000 bytes.
+
+</ParamField>
+
+<ParamField path="IsPublished" type="boolean" required>
+
+Whether the comment is visible to customers in the Self-Service portal.
+
+</ParamField>
+
+<ParamField path="ParentId" type="string" required>
+
+ID of the parent Case.
+
+</ParamField>
+
+<ParamField path="apiVersion" type="string" required>
+
+REST API version without the leading v, for example 65.0.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Salesforce instance URL (My Domain).
+
+Default: `null`.
+
+</ParamField>
+
+## Create content version on a case
+
+Action ID: `tools.salesforce.create_content_version`
+
+Upload a new Salesforce File and link it to a Case.
+
+Reference: [https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_contentversion.htm](https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_contentversion.htm)
+
+### Secrets
+
+Required secrets:
+
+- `salesforce`: required values `SALESFORCE_ACCESS_TOKEN`.
+
+### Input fields
+
+<ParamField path="FirstPublishLocationId" type="string" required>
+
+ID of the parent Case.
+
+</ParamField>
+
+<ParamField path="PathOnClient" type="string" required>
+
+File path or name on the client. The extension determines the file type.
+
+</ParamField>
+
+<ParamField path="Title" type="string" required>
+
+Title of the document.
+
+</ParamField>
+
+<ParamField path="VersionData" type="string" required>
+
+Base64-encoded file data for the non-multipart REST upload.
+
+</ParamField>
+
+<ParamField path="apiVersion" type="string" required>
+
+REST API version without the leading v, for example 65.0.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Salesforce instance URL (My Domain).
+
+Default: `null`.
+
+</ParamField>
+
 ## Delete case
 
 Action ID: `tools.salesforce.delete_case`
@@ -65,6 +167,48 @@ REST API version without the leading v, for example 65.0.
 <ParamField path="id" type="string" required>
 
 The unique ID of the Case record.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Salesforce instance URL (My Domain).
+
+Default: `null`.
+
+</ParamField>
+
+## Freeze or unfreeze user login
+
+Action ID: `tools.salesforce.update_user_login`
+
+Change whether a Salesforce user can log in without deactivating the user. Requires Manage Users permission.
+
+Reference: [https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_userlogin.htm](https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_userlogin.htm)
+
+### Secrets
+
+Required secrets:
+
+- `salesforce`: required values `SALESFORCE_ACCESS_TOKEN`.
+
+### Input fields
+
+<ParamField path="IsFrozen" type="boolean" required>
+
+Whether the user account is frozen.
+
+</ParamField>
+
+<ParamField path="apiVersion" type="string" required>
+
+REST API version without the leading v, for example 65.0.
+
+</ParamField>
+
+<ParamField path="id" type="string" required>
+
+ID of the UserLogin record.
 
 </ParamField>
 
@@ -123,6 +267,174 @@ Default: `null`.
 <ParamField path="fields" type="string | null">
 
 Comma-separated list of field names to retrieve.
+
+Default: `null`.
+
+</ParamField>
+
+## Get deleted records
+
+Action ID: `tools.salesforce.get_deleted_records`
+
+List record IDs deleted within a time window for the specified Salesforce object.
+
+Reference: [https://developer.salesforce.com/docs/platform/api-rest/guide/resources-getdeleted.html](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-getdeleted.html)
+
+### Secrets
+
+Required secrets:
+
+- `salesforce`: required values `SALESFORCE_ACCESS_TOKEN`.
+
+### Input fields
+
+<ParamField path="apiVersion" type="string" required>
+
+REST API version without the leading v, for example 65.0.
+
+</ParamField>
+
+<ParamField path="end" type="string" required>
+
+End of the time window as an ISO 8601 date-time.
+
+</ParamField>
+
+<ParamField path="sObject" type="string" required>
+
+API name of the Salesforce object.
+
+</ParamField>
+
+<ParamField path="start" type="string" required>
+
+Start of the time window as an ISO 8601 date-time.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Salesforce instance URL (My Domain).
+
+Default: `null`.
+
+</ParamField>
+
+## Get event log file
+
+Action ID: `tools.salesforce.get_event_log_file`
+
+Download a Salesforce Event Monitoring log file. The response data is base64-encoded.
+
+Reference: [https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/dome_event_log_file_blob.htm](https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/dome_event_log_file_blob.htm)
+
+### Secrets
+
+Required secrets:
+
+- `salesforce`: required values `SALESFORCE_ACCESS_TOKEN`.
+
+### Input fields
+
+<ParamField path="apiVersion" type="string" required>
+
+REST API version without the leading v, for example 65.0.
+
+</ParamField>
+
+<ParamField path="id" type="string" required>
+
+ID of the EventLogFile record.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Salesforce instance URL (My Domain).
+
+Default: `null`.
+
+</ParamField>
+
+## Get updated records
+
+Action ID: `tools.salesforce.get_updated_records`
+
+List record IDs updated within a time window for the specified Salesforce object.
+
+Reference: [https://developer.salesforce.com/docs/platform/api-rest/guide/resources-getupdated.html](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-getupdated.html)
+
+### Secrets
+
+Required secrets:
+
+- `salesforce`: required values `SALESFORCE_ACCESS_TOKEN`.
+
+### Input fields
+
+<ParamField path="apiVersion" type="string" required>
+
+REST API version without the leading v, for example 65.0.
+
+</ParamField>
+
+<ParamField path="end" type="string" required>
+
+End of the time window as an ISO 8601 date-time.
+
+</ParamField>
+
+<ParamField path="sObject" type="string" required>
+
+API name of the Salesforce object.
+
+</ParamField>
+
+<ParamField path="start" type="string" required>
+
+Start of the time window as an ISO 8601 date-time.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Salesforce instance URL (My Domain).
+
+Default: `null`.
+
+</ParamField>
+
+## List case comments
+
+Action ID: `tools.salesforce.list_case_comments`
+
+Retrieve the comments on a Salesforce Case.
+
+Reference: [https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_relationships.htm](https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/resources_sobject_relationships.htm)
+
+### Secrets
+
+Required secrets:
+
+- `salesforce`: required values `SALESFORCE_ACCESS_TOKEN`.
+
+### Input fields
+
+<ParamField path="apiVersion" type="string" required>
+
+REST API version without the leading v, for example 65.0.
+
+</ParamField>
+
+<ParamField path="recordId" type="string" required>
+
+ID of the parent Case.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Salesforce instance URL (My Domain).
 
 Default: `null`.
 
@@ -189,6 +501,78 @@ REST API version without the leading v, for example 65.0.
 <ParamField path="q" type="string" required>
 
 A SOQL query.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Salesforce instance URL (My Domain).
+
+Default: `null`.
+
+</ParamField>
+
+## Revoke authentication session
+
+Action ID: `tools.salesforce.delete_auth_session`
+
+Revoke an individual Salesforce user session. Requires Manage Users permission.
+
+Reference: [https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_authsession.htm](https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_authsession.htm)
+
+### Secrets
+
+Required secrets:
+
+- `salesforce`: required values `SALESFORCE_ACCESS_TOKEN`.
+
+### Input fields
+
+<ParamField path="apiVersion" type="string" required>
+
+REST API version without the leading v, for example 65.0.
+
+</ParamField>
+
+<ParamField path="id" type="string" required>
+
+ID of the session to revoke.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Salesforce instance URL (My Domain).
+
+Default: `null`.
+
+</ParamField>
+
+## Search records
+
+Action ID: `tools.salesforce.search`
+
+Run a Salesforce Object Search Language (SOSL) search.
+
+Reference: [https://developer.salesforce.com/docs/platform/api-rest/guide/resources-search.html](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-search.html)
+
+### Secrets
+
+Required secrets:
+
+- `salesforce`: required values `SALESFORCE_ACCESS_TOKEN`.
+
+### Input fields
+
+<ParamField path="apiVersion" type="string" required>
+
+REST API version without the leading v, for example 65.0.
+
+</ParamField>
+
+<ParamField path="q" type="string" required>
+
+The SOSL search string.
 
 </ParamField>
 

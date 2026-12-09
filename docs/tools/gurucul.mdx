@@ -238,6 +238,52 @@ Default: `null`.
 
 </ParamField>
 
+## Get user and risk score
+
+Action ID: `tools.gurucul.get_user`
+
+Retrieve a Gurucul user by employee ID, including the user's risk score.
+
+Reference: [https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-fetch-users-details](https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-fetch-users-details)
+
+### Secrets
+
+Required secrets:
+
+- `gurucul`: required values `GURUCUL_API_KEY`.
+
+### Input fields
+
+<ParamField path="employee_id" type="string" required>
+
+Employee ID.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Gurucul Risk Analytics server URL, without /api.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="max" type="integer | null">
+
+Maximum number of records to return.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="page" type="integer | null">
+
+Page number.
+
+Default: `null`.
+
+</ParamField>
+
 ## List alerts
 
 Action ID: `tools.gurucul.list_alerts`

@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: "List Compass applications"
+  description: "List applications associated with Compass exposure events. Requires the Enterprise ATO API entitlement."
+  display_group: SpyCloud (Compass)
+  doc_url: https://docs.spycloud.com/public-sc/reference/eap-list-all-applications
+  namespace: tools.spycloud
+  name: list_all_applications
+  secrets:
+    - name: spycloud
+      keys: [SPYCLOUD_API_KEY]
+  expects:
+    since:
+      type: str | None
+      description: "Start of the date range on spycloud_publish_date."
+      default: null
+    until:
+      type: str | None
+      description: "End of the date range on spycloud_publish_date."
+      default: null
+    cursor:
+      type: str | None
+      description: "Token used for iterating through multiple pages of results."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.spycloud.io/enterprise-v2/compass/applications
+        method: GET
+        headers:
+          X-API-KEY: ${{ SECRETS.spycloud.SPYCLOUD_API_KEY }}
+        params:
+          since: ${{ inputs.since }}
+          until: ${{ inputs.until }}
+          cursor: ${{ inputs.cursor }}
+  returns: ${{ steps.request.result }}

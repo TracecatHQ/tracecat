@@ -47,3 +47,105 @@ A unique identifier for the request.
 Default: `null`.
 
 </ParamField>
+
+## Show tables
+
+Action ID: `tools.azure_data_explorer.show_tables`
+
+Run the read-only .show tables command for an Azure Data Explorer database.
+
+Reference: [https://learn.microsoft.com/en-us/kusto/management/show-tables-command?view=azure-data-explorer](https://learn.microsoft.com/en-us/kusto/management/show-tables-command?view=azure-data-explorer)
+
+### Secrets
+
+Required secrets:
+
+- `azure_data_explorer`: required values `AZURE_DATA_EXPLORER_ACCESS_TOKEN`.
+
+### Input fields
+
+<ParamField path="db" type="string" required>
+
+The name of the database that is the target of the command.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Azure Data Explorer cluster URL without a trailing slash.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="x_ms_client_request_id" type="string | null">
+
+A unique identifier for the request.
+
+Default: `null`.
+
+</ParamField>
+
+## Stream data into a table
+
+Action ID: `tools.azure_data_explorer.stream_ingest`
+
+Ingest UTF-8 text into an Azure Data Explorer table with streaming ingestion enabled.
+
+Reference: [https://learn.microsoft.com/en-us/kusto/api/rest/streaming-ingest?view=azure-data-explorer](https://learn.microsoft.com/en-us/kusto/api/rest/streaming-ingest?view=azure-data-explorer)
+
+### Secrets
+
+Required secrets:
+
+- `azure_data_explorer`: required values `AZURE_DATA_EXPLORER_ACCESS_TOKEN`.
+
+### Input fields
+
+<ParamField path="content" type="string" required>
+
+Raw UTF-8 data in the specified format. Binary Avro and gzip bodies are not supported by this action.
+
+</ParamField>
+
+<ParamField path="database" type="string" required>
+
+Name of the target database.
+
+</ParamField>
+
+<ParamField path="streamFormat" type="string" required>
+
+Format of the UTF-8 body: CSV, TSV, SCsv, SOHsv, PSV, JSON, or MultiJSON.
+
+</ParamField>
+
+<ParamField path="table" type="string" required>
+
+Name of the target table.
+
+</ParamField>
+
+<ParamField path="base_url" type="string | null">
+
+Azure Data Explorer cluster URL without a trailing slash.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="mappingName" type="string | null">
+
+Name of a pre-created ingestion mapping. Required for JSON and MultiJSON.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="x_ms_client_request_id" type="string | null">
+
+A unique identifier for the request.
+
+Default: `null`.
+
+</ParamField>
