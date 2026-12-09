@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
-
 import pytest
 from temporalio import workflow
 from temporalio.worker.workflow_sandbox._importer import Importer
@@ -30,12 +28,13 @@ def test_executor_sandbox_runner_passes_through_tracecat_modules() -> None:
     } <= restrictions.passthrough_modules
 
     # Datetime stays relaxed for Pydantic compatibility (matching DSL/agent workers).
-    # Because `tracecat` and `tracecat_ee` are passed through, the executor's workflow
-    # modules run as host modules rather than sandboxed copies; Temporal's sandbox no
-    # longer enforces determinism guards on them, so workflow bodies must stay
-    # deterministic by review.
+    # Core stdlib restriction config stays enabled on the runner, though because
+    # `tracecat` and `tracecat_ee` are passed through, the executor's workflow modules
+    # run as host modules and are no longer guarded by the sandbox; workflow bodies
+    # must stay deterministic by review.
     restricted_modules = restrictions.invalid_module_members.children
     assert "datetime" not in restricted_modules
+    assert {"os", "random", "time"} <= restricted_modules.keys()
 
 
 def test_executor_sandbox_importer_reuses_host_workflow_classes() -> None:
@@ -43,9 +42,12 @@ def test_executor_sandbox_importer_reuses_host_workflow_classes() -> None:
     runner = new_sandbox_runner()
     importer = Importer(runner.restrictions, RestrictionContext())
 
+    # Use real `import` statements inside `importer.applied()` so Temporal's
+    # `__import__` sandbox hook is exercised rather than bypassed via importlib.
     with importer.applied():
-        sync_mod = importlib.import_module("tracecat.registry.sync.workflow")
-        secret_mod = importlib.import_module("tracecat_ee.secrets.references.workflows")
+        from tracecat_ee.secrets.references import workflows as secret_mod
+
+        from tracecat.registry.sync import workflow as sync_mod
 
     assert sync_mod.RegistrySyncWorkflow is RegistrySyncWorkflow
     assert (
