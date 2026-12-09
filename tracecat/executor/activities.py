@@ -120,8 +120,8 @@ async def _store_retry_sleep(delay: float) -> None:
     await asyncio.sleep(delay)
 
 
-def _store_retry_timeout(delay: float) -> asyncio.Timeout:
-    """Bound one retried store attempt (indirection for deterministic tests)."""
+def _store_retry_timeout(delay: float | None) -> asyncio.Timeout:
+    """Bound one store attempt (indirection for deterministic tests)."""
     return asyncio.timeout(delay)
 
 
@@ -182,9 +182,9 @@ async def _store_result_with_retry(
     Retries stay inside the current activity attempt so an already-executed
     action is never re-dispatched for an object-storage blip. Non-transport
     errors, cancellations, and failures without enough time before the
-    activity deadline margin raise immediately. Retried writes are bounded by
-    the remaining time before the deadline margin so a hung retry cannot push
-    past Temporal's activity timeout and replay the completed action.
+    activity deadline margin raise immediately. Every write attempt is bounded
+    by the remaining deadline budget so a stalled store cannot push past
+    Temporal's activity timeout and replay the completed action.
     """
     cutoff = (
         deadline - _store_retry_deadline_margin(lease) if deadline is not None else None
@@ -194,12 +194,15 @@ async def _store_result_with_retry(
     last_error: Exception | None = None
     serialized_for_retry: bytes | None = None
     while True:
-        retry_timeout: float | None = None
-        if attempt > 1:
-            if cutoff is None or last_error is None:
-                raise RuntimeError("Result store retry entered without prior error")
-            retry_timeout = (cutoff - _utc_now()).total_seconds()
-            if retry_timeout <= 0:
+        attempt_timeout: float | None = None
+        if deadline is not None and cutoff is not None:
+            now = _utc_now()
+            remaining_before_cutoff = (cutoff - now).total_seconds()
+            if remaining_before_cutoff > 0:
+                attempt_timeout = remaining_before_cutoff
+            elif attempt > 1:
+                if last_error is None:
+                    raise RuntimeError("Result store retry entered without prior error")
                 log.warning(
                     "Result storage retry budget exhausted after backoff sleep",
                     store_attempt=attempt - 1,
@@ -207,19 +210,22 @@ async def _store_result_with_retry(
                     error_type=type(last_error).__name__,
                 )
                 raise last_error
+            else:
+                # Action already finished inside the cleanup margin: still give
+                # the first write a bounded shot with any time left before the
+                # hard deadline, but never retry if it fails.
+                attempt_timeout = max(0.0, (deadline - now).total_seconds())
 
         timeout_cm: asyncio.Timeout | None = None
         timed_out = False
         error: Exception
         try:
-            if retry_timeout is None:
-                return await storage.store(key, result)
-            async with _store_retry_timeout(retry_timeout) as timeout_cm:
+            async with _store_retry_timeout(attempt_timeout) as timeout_cm:
                 # For S3ObjectStorage retries, serialize once on the default
                 # cancellable thread pool and call store_serialized() directly
                 # so retries never block behind run_blocking_rejoin_on_cancel.
                 # Exact-type check keeps MagicMock/custom test doubles on store().
-                if type(storage) is S3ObjectStorage:
+                if attempt > 1 and type(storage) is S3ObjectStorage:
                     if serialized_for_retry is None:
                         serialized_for_retry = await asyncio.to_thread(
                             serialize_object, result
@@ -230,18 +236,18 @@ async def _store_result_with_retry(
                 return await storage.store(key, result)
         except TimeoutError as e:
             if (
-                retry_timeout is not None
+                attempt_timeout is not None
                 and timeout_cm is not None
                 and timeout_cm.expired()
-                and last_error is not None
             ):
+                terminal_error = last_error if last_error is not None else e
                 log.warning(
-                    "Result storage retry attempt exceeded activity deadline margin",
+                    "Result storage attempt exceeded activity deadline budget",
                     store_attempt=attempt,
-                    timeout_seconds=round(retry_timeout, 3),
-                    error_type=type(last_error).__name__,
+                    timeout_seconds=round(attempt_timeout, 3),
+                    error_type=type(terminal_error).__name__,
                 )
-                error = last_error
+                error = terminal_error
                 timed_out = True
             else:
                 error = e

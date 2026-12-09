@@ -860,12 +860,12 @@ class TestExecuteActionActivity:
         # Hard deadline at +120s, cutoff at +105s. First attempt fails at +90s;
         # after 1s sleep (+91s), the retried write gets a 14s timeout budget.
         clock = [started + timedelta(seconds=90)]
-        recorded_timeouts: list[float] = []
+        recorded_timeouts: list[float | None] = []
 
         async def fake_sleep(delay: float) -> None:
             clock[0] += timedelta(seconds=delay)
 
-        def fast_timeout(delay: float) -> asyncio.Timeout:
+        def fast_timeout(delay: float | None) -> asyncio.Timeout:
             recorded_timeouts.append(delay)
             return asyncio.timeout(0.01)
 
@@ -921,8 +921,68 @@ class TestExecuteActionActivity:
         )
         assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
         assert "transport diagnostic" not in exc_info.value.message
-        assert recorded_timeouts == [14.0]
+        assert recorded_timeouts == [15.0, 14.0]
         assert storage.store.await_count == 2
+        activity_mocks.dispatch.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_result_store_bounds_initial_write_by_remaining_cutoff(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A stalled initial write times out at the cutoff and never re-runs the action."""
+        started = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+        # Hard deadline at +120s, cutoff at +105s. Action finishes at +90s,
+        # giving the first write a 15s timeout budget.
+        now = started + timedelta(seconds=90)
+        recorded_timeouts: list[float | None] = []
+        fake_sleep = AsyncMock()
+
+        def fast_timeout(delay: float | None) -> asyncio.Timeout:
+            recorded_timeouts.append(delay)
+            return asyncio.timeout(0.01)
+
+        monkeypatch.setattr(executor_activities, "_utc_now", lambda: now)
+        monkeypatch.setattr(executor_activities, "_store_retry_sleep", fake_sleep)
+        monkeypatch.setattr(executor_activities, "_store_retry_timeout", fast_timeout)
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            started_time=started,
+            scheduled_time=started,
+            start_to_close_timeout=timedelta(seconds=120),
+            schedule_to_close_timeout=None,
+        )
+
+        async def stalled_store(_key: str, _value: object) -> object:
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        storage = MagicMock()
+        storage.store = AsyncMock(side_effect=stalled_store)
+        activity_mocks.dispatch.return_value = {"ok": True}
+
+        with patch(
+            "tracecat.executor.activities.get_object_storage",
+            return_value=storage,
+        ):
+            with pytest.raises(ApplicationError) as exc_info:
+                await ExecutorActivities.execute_action_activity(
+                    mock_run_action_input, mock_role
+                )
+
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert classification.owner is RuntimeErrorOwner.PLATFORM
+        assert classification.kind is RuntimeErrorKind.RUNTIME_UNCLASSIFIED
+        assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+        assert exc_info.value.non_retryable is True
+        assert recorded_timeouts == [15.0]
+        storage.store.assert_awaited_once()
+        fake_sleep.assert_not_awaited()
         activity_mocks.dispatch.assert_awaited_once()
 
     @pytest.mark.anyio
