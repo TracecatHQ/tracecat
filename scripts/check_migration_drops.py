@@ -25,10 +25,17 @@ _ID_RAW = r'(?:"((?:[^"\x00]|"")+)"|(?<!\x00)([a-z_][a-z0-9_$]*))'
 _ID = r'(?:"((?:[^"\x00]|"")+)"(?![.%\x00"])|(?<!\x00)([a-z_][a-z0-9_$]*)(?![.\w%$"\x00]))'
 _TBL = rf"(?:{_ID_RAW}\s*\.\s*)?{_ID}"
 _DOLLAR_TAG_RE = re.compile(r"\$(?:[a-z_][a-z0-9_]*)?\$", re.I)
+_PG_STR_TYPE = (
+    rf"(?:(?:{_ID_RAW}\s*\.\s*)?"
+    r"(?:TEXT|VARCHAR|BPCHAR|CHAR|CHARACTER(?:\s+VARYING)?|NCHAR"
+    r"|NATIONAL\s+CHARACTER(?:\s+VARYING)?|NAME)\b"
+    r"(?:\s*\(\s*\d+\s*\))?)"
+)
 _EXEC_BODY_RE = re.compile(
     rf"(?:(?:\bDO(?:\s+LANGUAGE\s+\S+)?|\bAS)(?>(?:\s|\()*)"
     rf"|(?:^\s*|\b(?:BEGIN|THEN|ELSE|LOOP|IN|QUERY|FOR)\b\s*|>>\s*)"
-    rf"EXECUTE(?>(?:\s|\()*)(?:(?:{_ID_RAW}\s*\.\s*)?FORMAT(?>(?:\s|\()*))?)$",
+    rf"EXECUTE(?>(?:\s|\()*)(?:(?:{_ID_RAW}\s*\.\s*)?FORMAT(?>(?:\s|\()*)"
+    rf"|{_PG_STR_TYPE}(?>(?:\s|\()*))?)$",
     re.I,
 )
 _NON_TABLE_ALTER_RE = re.compile(
@@ -488,7 +495,7 @@ def _lex_sql(
         elif (
             ch == "'"
             or (
-                ch in ("e", "E")
+                ch in ("e", "E", "n", "N")
                 and i + 1 < n
                 and text[i + 1] == "'"
                 and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in ("_", "$")))
@@ -501,8 +508,9 @@ def _lex_sql(
             )
         ):
             is_esc = ch in ("e", "E")
+            is_nat = ch in ("n", "N")
             is_uni = ch in ("u", "U")
-            prefix_len = 3 if is_uni else (2 if is_esc else 1)
+            prefix_len = 3 if is_uni else (2 if (is_esc or is_nat) else 1)
             lit_line = cur_line
             parts: list[str] = []
             nl_count = 0
@@ -684,42 +692,76 @@ def _scan_sql(
     return out
 
 
-def _iter_module_stmts(stmts: Sequence[ast.stmt]) -> Iterator[ast.stmt]:
-    for s in stmts:
-        yield s
-        if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+def _iter_module_nodes(node: ast.AST) -> Iterator[ast.AST]:
+    for child in ast.iter_child_nodes(node):
+        yield child
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
-        for attr in ("body", "orelse", "finalbody"):
-            sub = getattr(s, attr, None)
-            if isinstance(sub, list):
-                yield from _iter_module_stmts(sub)
-        for attr in ("handlers", "cases"):
-            sub = getattr(s, attr, None)
-            if isinstance(sub, list):
-                for item in sub:
-                    item_body = getattr(item, "body", None)
-                    if isinstance(item_body, list):
-                        yield from _iter_module_stmts(item_body)
+        yield from _iter_module_nodes(child)
 
 
 def _read_revision(source: str, file: str) -> str:
     tree = ast.parse(source, filename=file)
     revs: list[str] = []
-    for s in _iter_module_stmts(tree.body):
-        if isinstance(s, ast.Assign):
-            if any(isinstance(t, ast.Name) and t.id == "revision" for t in s.targets):
-                val = _str(s.value)
-                if val is None:
-                    raise ValueError(f"{file}: revision must be a string literal.")
-                revs.append(val)
-        elif isinstance(s, ast.AnnAssign):
-            if isinstance(s.target, ast.Name) and s.target.id == "revision":
-                if s.value is None:
-                    continue
-                val = _str(s.value)
-                if val is None:
-                    raise ValueError(f"{file}: revision must be a string literal.")
-                revs.append(val)
+    allowed_stores: set[int] = set()
+    for s in tree.body:
+        if (
+            isinstance(s, ast.Assign)
+            and len(s.targets) == 1
+            and isinstance(s.targets[0], ast.Name)
+            and s.targets[0].id == "revision"
+        ):
+            val = _str(s.value)
+            if val is None:
+                raise ValueError(f"{file}: revision must be a string literal.")
+            revs.append(val)
+            allowed_stores.add(id(s.targets[0]))
+        elif (
+            isinstance(s, ast.AnnAssign)
+            and isinstance(s.target, ast.Name)
+            and s.target.id == "revision"
+        ):
+            if s.value is None:
+                allowed_stores.add(id(s.target))
+                continue
+            val = _str(s.value)
+            if val is None:
+                raise ValueError(f"{file}: revision must be a string literal.")
+            revs.append(val)
+            allowed_stores.add(id(s.target))
+    for node in _iter_module_nodes(tree):
+        if (
+            isinstance(node, ast.Name)
+            and node.id == "revision"
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+            and id(node) not in allowed_stores
+        ):
+            raise ValueError(
+                f"{file}: expected exactly one static revision = '...' assignment."
+            )
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and any(
+            (a.asname or a.name.split(".")[0]) == "revision" for a in node.names
+        ):
+            raise ValueError(
+                f"{file}: expected exactly one static revision = '...' assignment."
+            )
+        if (
+            isinstance(
+                node,
+                (
+                    ast.FunctionDef,
+                    ast.AsyncFunctionDef,
+                    ast.ClassDef,
+                    ast.ExceptHandler,
+                    ast.MatchAs,
+                    ast.MatchStar,
+                ),
+            )
+            and node.name == "revision"
+        ) or (isinstance(node, ast.MatchMapping) and node.rest == "revision"):
+            raise ValueError(
+                f"{file}: expected exactly one static revision = '...' assignment."
+            )
     if len(revs) != 1:
         raise ValueError(
             f"{file}: expected exactly one static revision = '...' assignment "

@@ -334,6 +334,9 @@ class Workflow(Base):
         "op.execute('ALTER TABLE U&\"workflow\" DROP COLUMN title')\n"
         "op.execute(\"DO $$ BEGIN EXECUTE (format('DROP TABLE workflow')); END $$\")\n"
         "op.execute(\"DO $$ BEGIN EXECUTE pg_catalog.format('DROP TABLE workflow'); END $$\")\n"
+        "op.execute(\"DO $$ BEGIN EXECUTE N'DROP TABLE workflow'; END $$\")\n"
+        "op.execute(\"DO $$ BEGIN EXECUTE TEXT 'DROP TABLE workflow'; END $$\")\n"
+        "op.execute(\"DO $$ BEGIN EXECUTE pg_catalog.text 'DROP TABLE workflow'; END $$\")\n"
         "op.execute(\"DO $$ BEGIN FOR r IN EXECUTE 'DROP TABLE workflow' LOOP END LOOP; END $$\")\n"
         'op.execute(f"DROP TABLE {scratch}, workflow")\n'
         'op.alter_column("workflow", "title", **{"new_column_name": "heading"})\n'
@@ -342,7 +345,7 @@ class Workflow(Base):
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
     assert err.count("base ORM still maps workflow.title") == 17
-    assert err.count("base ORM still maps workflow ") == 15
+    assert err.count("base ORM still maps workflow ") == 18
 
 
 def test_sql_string_values_and_index_renames_do_not_false_positive(
@@ -378,6 +381,9 @@ class Workflow(Base):
         'revision = "r_safe"\nif True:\n    revision = "r_dup"\ndef upgrade() -> None:\n    pass\n',
         'revision = "r_safe"\nmatch True:\n    case True:\n        revision = "r_dup"\ndef upgrade() -> None:\n    pass\n',
         'revision = "r_safe"\ntry:\n    pass\nexcept* Exception:\n    revision = "r_dup"\ndef upgrade() -> None:\n    pass\n',
+        'revision = "r_safe"\nrevision, branch_labels = "r_dup", None\ndef upgrade() -> None:\n    pass\n',
+        'revision = "r_safe"\nrevision += "_dup"\ndef upgrade() -> None:\n    pass\n',
+        'revision = "r_safe"\n_ = (revision := "r_dup")\ndef upgrade() -> None:\n    pass\n',
     ):
         dup = head / "alembic" / "versions" / "dup_rev.py"
         dup.write_text(dup_src, encoding="utf-8")
