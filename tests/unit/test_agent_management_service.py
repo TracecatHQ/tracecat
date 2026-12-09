@@ -987,6 +987,35 @@ async def test_with_model_config_without_credentials_skips_secret_load_and_check
         side_effect=AssertionError("must not fetch org secret")
     )
 
+    # Direct-provider catalog row resolves plaintext metadata with zero secret loads.
+    direct_catalog_id = uuid.uuid4()
+    service._get_default_model_catalog_id_setting = AsyncMock(
+        return_value=direct_catalog_id
+    )
+    direct_row = SimpleNamespace(
+        id=direct_catalog_id,
+        model_provider="anthropic",
+        model_name="claude-sonnet-4-5",
+        custom_provider_id=None,
+        model_metadata=None,
+        encrypted_config=None,
+    )
+    service.session = AsyncMock()
+    service.session.execute = AsyncMock(
+        return_value=SimpleNamespace(scalar_one_or_none=lambda: direct_row)
+    )
+
+    with patch(
+        "tracecat.agent.service.AgentModelAccessService.is_catalog_enabled",
+        AsyncMock(return_value=True),
+    ):
+        async with service.with_model_config(load_credentials=False) as model_config:
+            assert model_config.provider == "anthropic"
+            assert model_config.name == "claude-sonnet-4-5"
+            assert model_config.catalog_id == direct_catalog_id
+
+    # Cloud catalog row projects its invocation target from plaintext metadata.
+    service._get_default_model_catalog_id_setting = AsyncMock(return_value=catalog_id)
     cloud_row = SimpleNamespace(
         id=catalog_id,
         model_provider="bedrock",
@@ -1110,6 +1139,49 @@ async def test_with_preset_config_without_credentials_skips_decryption_for_direc
             assert resolved_custom.base_url == "https://vllm.internal.example/v1"
             assert resolved_custom.model_name == "llama-3.3-70b"
 
+    # Legacy gateway provider falls back to credential loading to resolve base_url/passthrough.
+    gateway_catalog_id = uuid.uuid4()
+    gateway_config = AgentConfig(
+        model_name="llama3.2",
+        model_provider="ollama",
+        catalog_id=gateway_catalog_id,
+    )
+    service_gateway = _service_with_preset(
+        role,
+        gateway_config,
+        workspace_credentials=None,
+        runtime_credentials=None,
+    )
+    gateway_row = SimpleNamespace(
+        id=gateway_catalog_id,
+        model_provider="ollama",
+        model_name="llama3.2",
+        custom_provider_id=None,
+    )
+    service_gateway.session = AsyncMock()
+    service_gateway.session.execute = AsyncMock(
+        return_value=SimpleNamespace(scalar_one_or_none=lambda: gateway_row)
+    )
+    service_gateway.get_catalog_credentials = AsyncMock(
+        return_value={
+            "OLLAMA_BASE_URL": "http://ollama.internal:11434",
+            "OLLAMA_PASSTHROUGH": "true",
+        }
+    )
+
+    with patch(
+        "tracecat.agent.service.AgentModelAccessService.is_catalog_enabled",
+        AsyncMock(return_value=True),
+    ):
+        async with service_gateway.with_preset_config(
+            preset_id=uuid.uuid4(), load_credentials=False
+        ) as resolved_gateway:
+            assert resolved_gateway.passthrough is True
+            assert resolved_gateway.base_url == "http://ollama.internal:11434"
+            assert resolved_gateway.model_name == "llama3.2"
+
+    service_gateway.get_catalog_credentials.assert_awaited_once_with(gateway_catalog_id)
+
     # Disabled catalog row is still refused even with load_credentials=False.
     service.session.execute = AsyncMock(
         return_value=SimpleNamespace(scalar_one_or_none=lambda: direct_row)
@@ -1125,6 +1197,87 @@ async def test_with_preset_config_without_credentials_skips_decryption_for_direc
             preset_id=uuid.uuid4(), load_credentials=False
         ):
             pass
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("provider", "display_name", "metadata", "expected_target"),
+    [
+        (
+            "bedrock",
+            "Bedrock Claude Display",
+            {"inference_profile_id": "us.anthropic.claude-sonnet-4-5-20250929-v1:0"},
+            "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        ),
+        (
+            "azure_openai",
+            "Azure GPT-4o Display",
+            {"deployment_name": "gpt-4o-prod"},
+            "gpt-4o-prod",
+        ),
+        (
+            "azure_ai",
+            "Azure AI Claude Display",
+            {"azure_ai_model_name": "claude-sonnet-4-5"},
+            "claude-sonnet-4-5",
+        ),
+        (
+            "vertex_ai",
+            "Vertex Gemini Display",
+            {"vertex_model": "gemini-2.5-pro"},
+            "gemini-2.5-pro",
+        ),
+    ],
+)
+async def test_with_preset_config_without_credentials_resolves_cloud_invocation_target(
+    role: Role,
+    provider: str,
+    display_name: str,
+    metadata: dict[str, object],
+    expected_target: str,
+) -> None:
+    """Credential-free preset dispatch maps cloud catalog display names to invocation targets."""
+    catalog_id = uuid.uuid4()
+    preset_config = AgentConfig(
+        model_name=display_name,
+        model_provider=provider,
+        catalog_id=catalog_id,
+    )
+    service = _service_with_preset(
+        role,
+        preset_config,
+        workspace_credentials=None,
+        runtime_credentials=None,
+    )
+    service.get_catalog_credentials = AsyncMock(
+        side_effect=AssertionError("must not fetch/decrypt catalog credentials")
+    )
+    cloud_row = SimpleNamespace(
+        id=catalog_id,
+        model_provider=provider,
+        model_name=display_name,
+        custom_provider_id=None,
+        model_metadata=metadata,
+        encrypted_config=None,
+    )
+    service.session = AsyncMock()
+    service.session.execute = AsyncMock(
+        return_value=SimpleNamespace(scalar_one_or_none=lambda: cloud_row)
+    )
+
+    with patch(
+        "tracecat.agent.service.AgentModelAccessService.is_catalog_enabled",
+        AsyncMock(return_value=True),
+    ):
+        async with service.with_preset_config(
+            preset_id=uuid.uuid4(), load_credentials=False
+        ) as resolved:
+            assert resolved.model_provider == provider
+            assert resolved.model_name == expected_target
+            assert resolved.catalog_id == catalog_id
+
+    cast(AsyncMock, service.get_workspace_provider_credentials).assert_not_awaited()
+    cast(AsyncMock, service.get_runtime_provider_credentials).assert_not_awaited()
 
 
 @pytest.mark.parametrize(

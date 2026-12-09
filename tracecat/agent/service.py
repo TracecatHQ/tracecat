@@ -1463,6 +1463,21 @@ class AgentManagementService(BaseOrgService):
                             )
                             return
                     elif not is_gateway_provider(preset_config.model_provider):
+                        if _is_cloud_provider(row.model_provider):
+                            target_config = self._apply_cloud_model_target(
+                                ModelConfig.model_construct(
+                                    name=preset_config.model_name,
+                                    provider=row.model_provider,
+                                    catalog_id=catalog_id,
+                                ),
+                                provider=row.model_provider,
+                                catalog_id=catalog_id,
+                                target_values=self._catalog_target_credentials(row)
+                                or self._catalog_encrypted_target_credentials(row),
+                            )
+                            preset_config = replace(
+                                preset_config, model_name=target_config.name
+                            )
                         yield preset_config
                         return
             elif not is_gateway_provider(preset_config.model_provider):
