@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 from temporalio.client import Client
@@ -29,7 +29,7 @@ from tracecat.cases.durations.schemas import (
     CaseDurationEventFilters,
 )
 from tracecat.cases.durations.service import CaseDurationDefinitionService
-from tracecat.cases.durations.storage import anchor_columns
+from tracecat.cases.durations.storage import StoredAnchor, anchor_columns
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.locks import pg_advisory_xact_lock
 from tracecat.db.models import CaseDurationDefinition, PlatformSetting
@@ -68,8 +68,8 @@ async def _store_event_definition(
     entity = CaseDurationDefinition(
         workspace_id=role.workspace_id,
         name=name,
-        **anchor_columns(start, "start"),
-        **anchor_columns(end, "end"),
+        **anchor_columns(StoredAnchor(start), "start"),
+        **anchor_columns(StoredAnchor(end), "end"),
     )
     session.add(entity)
     await session.commit()
@@ -233,9 +233,18 @@ async def test_a_write_waits_for_a_running_move() -> None:
     engine = create_async_engine(TEST_DB_CONFIG.test_url, poolclass=NullPool)
     try:
         async with AsyncSession(engine) as mover, AsyncSession(engine) as writer:
+            writer_pid = await writer.scalar(text("SELECT pg_backend_pid()"))
             await pg_advisory_xact_lock(mover, MOVE_LOCK_KEY)
             write = asyncio.create_task(writes_convert_anchors(writer))
-            await asyncio.sleep(0.5)
+            # Commit only once the writer is waiting on the lock, so the test
+            # can't pass by the writer reading after the commit.
+            waiting = text(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                "AND NOT granted AND pid = :pid"
+            ).bindparams(pid=writer_pid)
+            async with asyncio.timeout(10):
+                while not await mover.scalar(waiting):
+                    await asyncio.sleep(0.05)
             assert not write.done()
 
             await record_move_done(mover)

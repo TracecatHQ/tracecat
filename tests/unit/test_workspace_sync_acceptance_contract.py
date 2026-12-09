@@ -31,7 +31,7 @@ from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, SERVICE_PRINCIPAL_SCOPES
 from tracecat.cases.durations.schemas import CaseDurationChangeAnchor
-from tracecat.cases.durations.storage import anchor_columns
+from tracecat.cases.durations.storage import StoredAnchor, anchor_columns
 from tracecat.db.models import (
     Action,
     AgentCatalog,
@@ -7766,12 +7766,17 @@ async def test_case_duration_change_anchors_sync_between_workspaces(
             workspace_id=svc_role.workspace_id,
             name="qa_time_to_gold",
             **anchor_columns(
-                CaseDurationChangeAnchor(field=f"tag:{tag.id}", to_values=[True]),
+                StoredAnchor(
+                    CaseDurationChangeAnchor(field=f"tag:{tag.id}", to_values=[True])
+                ),
                 "start",
             ),
             **anchor_columns(
-                CaseDurationChangeAnchor(
-                    field=f"dropdown:{dropdown.id}", to_values=[str(gold.id), None]
+                StoredAnchor(
+                    CaseDurationChangeAnchor(
+                        field=f"dropdown:{dropdown.id}",
+                        to_values=[str(gold.id), None],
+                    )
                 ),
                 "end",
             ),

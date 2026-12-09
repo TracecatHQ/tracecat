@@ -30,7 +30,11 @@ from tracecat.cases.durations.service import (
     CaseDurationService,
     to_definition_read,
 )
-from tracecat.cases.durations.storage import anchor_columns, read_anchors
+from tracecat.cases.durations.storage import (
+    StoredAnchor,
+    anchor_columns,
+    read_anchors,
+)
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseUpdate
 from tracecat.cases.service import CasesService
@@ -87,8 +91,8 @@ async def _create_unconverted(
         workspace_id=definition_service.workspace_id,
         name=params.name,
         description=params.description,
-        **anchor_columns(params.start_anchor, "start"),
-        **anchor_columns(params.end_anchor, "end"),
+        **anchor_columns(StoredAnchor(params.start_anchor), "start"),
+        **anchor_columns(StoredAnchor(params.end_anchor), "end"),
     )
     definition_service.session.add(entity)
     await definition_service.session.flush()

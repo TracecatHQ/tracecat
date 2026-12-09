@@ -14,6 +14,9 @@ These stay event anchors:
   created, viewed or deleted, and comments and replies.
 - Tags added or removed: they match by tag ref, which Git sync carries
   between workspaces and which a recreated tag keeps.
+- Dropdown value changes: a converted anchor would name its dropdown and
+  options by ref in Git, so one naming a since-deleted dropdown or option
+  would fail every later pull. As event anchors they keep matching as before.
 - Description and payload changes, and task created, deleted or updated:
   older events of these types have no change lines to match.
 - Filters that name more than one custom field.
@@ -190,15 +193,6 @@ def to_change_anchor(
                 return None
             field = parse_change_field(f"field:{filters.field_ids[0]}")
             return _converted(anchor, field) if field else None
-        case CaseEventType.DROPDOWN_VALUE_CHANGED:
-            if filters.dropdown_definition_id is None:
-                return None
-            field = parse_change_field(f"dropdown:{filters.dropdown_definition_id}")
-            if field is None:
-                return None
-            return _converted(
-                anchor, field, to_values=list(filters.dropdown_option_ids) or None
-            )
         case _:
             return None
 
@@ -208,9 +202,7 @@ def anchors_to_store(
     end: CaseDurationAnchor,
     *,
     convert: bool,
-    stored_events: tuple[
-        CaseDurationEventAnchor | None, CaseDurationEventAnchor | None
-    ] = (None, None),
+    existing: tuple[StoredAnchor, StoredAnchor] | None = None,
 ) -> tuple[StoredAnchor, StoredAnchor]:
     """The anchors a write through the API, MCP or Git sync stores.
 
@@ -219,8 +211,8 @@ def anchors_to_store(
         end: The end anchor as written.
         convert: Whether to convert value-change event anchors, from
             ``writes_convert_anchors``.
-        stored_events: The event anchors in the definition's event columns,
-            when it exists. A change anchor written that converts from one,
+        existing: The definition's stored anchors, when it exists. A change
+            anchor written that converts from a stored side's event anchor,
             such as a definition read and written back, keeps it.
 
     Raises:
@@ -232,12 +224,13 @@ def anchors_to_store(
         if convert
         else (StoredAnchor(start), StoredAnchor(end))
     )
-    stored = (
-        _keep_conversion_source(pair[0], stored_events[0]),
-        _keep_conversion_source(pair[1], stored_events[1]),
-    )
-    ensure_anchors_compatible(stored[0].anchor, stored[1].anchor)
-    return stored
+    if existing is not None:
+        pair = (
+            _keep_conversion_source(pair[0], existing[0].event),
+            _keep_conversion_source(pair[1], existing[1].event),
+        )
+    ensure_anchors_compatible(pair[0].anchor, pair[1].anchor)
+    return pair
 
 
 def convert_definition_anchors(
@@ -269,11 +262,10 @@ def convert_stored_definition(entity: CaseDurationDefinition) -> bool:
     stored = read_stored_anchors(entity)
     converted = convert_definition_anchors(stored[0].anchor, stored[1].anchor)
     changed = False
-    for side, before, after in (
-        ("start", stored[0], converted[0]),
-        ("end", stored[1], converted[1]),
-    ):
-        if after.anchor is not before.anchor:
+    for side, after in (("start", converted[0]), ("end", converted[1])):
+        # Only a stored event anchor that converted now needs writing; a side
+        # already a change anchor, or that stays an event anchor, is left.
+        if after.converted_from is not None:
             write_anchor(entity, after, side)
             changed = True
     return changed

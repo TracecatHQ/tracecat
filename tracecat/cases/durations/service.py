@@ -39,6 +39,7 @@ from tracecat.cases.durations.probe_plan import (
 )
 from tracecat.cases.durations.probe_sql import change_match, event_match
 from tracecat.cases.durations.schemas import (
+    CaseDurationAnchor,
     CaseDurationChangeAnchor,
     CaseDurationComputation,
     CaseDurationDefinitionCreate,
@@ -48,10 +49,10 @@ from tracecat.cases.durations.schemas import (
     CaseDurationRead,
 )
 from tracecat.cases.durations.storage import (
+    StoredAnchor,
+    anchor_columns,
     read_anchors,
-    read_event_columns,
     read_stored_anchors,
-    stored_anchor_columns,
     write_anchor,
 )
 from tracecat.cases.durations.types import EventMatch
@@ -155,6 +156,24 @@ async def load_definition_entity(
     return entity
 
 
+def _stored_if_resent(
+    written: CaseDurationAnchor | None, stored: StoredAnchor
+) -> CaseDurationAnchor:
+    """The stored anchor when a side is unset or sent back as it reads.
+
+    The edit dialog sends both anchors on every save, as the read model
+    shows them, and the read model leaves out a legacy event anchor's
+    timestamp path and raw filters. Writing that copy back would overwrite
+    them, so a side that reads the same as the stored one stays the stored
+    one.
+    """
+    if written is None:
+        return stored.anchor
+    if written.model_dump(mode="json") == stored.anchor.model_dump(mode="json"):
+        return stored.anchor
+    return written
+
+
 class CaseDurationDefinitionService(BaseWorkspaceService):
     """Manage case duration definitions stored in the database."""
 
@@ -210,8 +229,8 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             workspace_id=self.workspace_id,
             name=params.name,
             description=params.description,
-            **stored_anchor_columns(start, "start"),
-            **stored_anchor_columns(end, "end"),
+            **anchor_columns(start, "start"),
+            **anchor_columns(end, "end"),
         )
         self.session.add(entity)
         try:
@@ -237,7 +256,9 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
 
         A side given an event anchor clears its change anchor; a side given a
         change anchor that isn't the conversion of its stored event anchor
-        clears the event anchor.
+        clears the event anchor. A side sent back as it reads keeps its
+        stored columns, including a legacy anchor's timestamp path and raw
+        filters, which the read model leaves out.
         """
         await ensure_unmanaged(
             self.session,
@@ -254,6 +275,13 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             return to_definition_read(entity)
 
         set_fields = params.model_fields_set
+        writes_anchors = bool({"start_anchor", "end_anchor"} & set_fields)
+        # Before any attribute change: its SELECT would autoflush the change
+        # and lock the row, then wait on the move's advisory lock while the
+        # move, holding that lock, waits on the row (a deadlock).
+        convert = (
+            await writes_convert_anchors(self.session) if writes_anchors else False
+        )
 
         if (new_name := updates.get("name")) is not None:
             await self._ensure_unique_name(new_name, exclude_id=entity.id)
@@ -262,7 +290,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         if "description" in updates:
             entity.description = updates["description"]
 
-        if {"start_anchor", "end_anchor"} & set_fields:
+        if writes_anchors:
             if params.start_anchor is None and "start_anchor" in set_fields:
                 raise TracecatValidationError(
                     "Start anchor cannot be null when updating a duration definition."
@@ -271,19 +299,19 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
                 raise TracecatValidationError(
                     "End anchor cannot be null when updating a duration definition."
                 )
-            stored_start, stored_end = read_stored_anchors(entity)
+            existing = read_stored_anchors(entity)
             # Convert the new pair together: a legacy side keeps both as given.
             start, end = anchors_to_store(
-                params.start_anchor or stored_start.anchor,
-                params.end_anchor or stored_end.anchor,
-                convert=await writes_convert_anchors(self.session),
-                stored_events=(
-                    read_event_columns(entity, "start"),
-                    read_event_columns(entity, "end"),
-                ),
+                _stored_if_resent(params.start_anchor, existing[0]),
+                _stored_if_resent(params.end_anchor, existing[1]),
+                convert=convert,
+                existing=existing,
             )
-            write_anchor(entity, start, "start")
-            write_anchor(entity, end, "end")
+            # A side stored as it was keeps its columns untouched.
+            if start != existing[0]:
+                write_anchor(entity, start, "start")
+            if end != existing[1]:
+                write_anchor(entity, end, "end")
 
         self.session.add(entity)
         try:
@@ -603,7 +631,7 @@ class CaseDurationService(BaseWorkspaceService):
         events of the anchor's type from ``ix_case_event_anchor_lookup``. A
         single type is read in index order; ``status_changed`` covers three
         types, so its candidates are sorted. A change anchor reads the case's
-        change lines for the field (see ``_change_match``).
+        change lines for the field (see ``probe_sql.change_match``).
 
         Returns:
             One dict per probe, in probe order, from case ID to the matching

@@ -28,28 +28,40 @@ TABLE = "case_event_change"
 
 def upgrade() -> None:
     with op.get_context().autocommit_block():
-        # A build that failed part way leaves an invalid index of this name,
-        # which IF NOT EXISTS would keep; drop it so the build runs again.
-        if _index_is_invalid():
-            op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS public.{INDEX}")
-        op.create_index(
-            INDEX,
-            TABLE,
-            ["case_id", "event_id"],
-            unique=False,
-            postgresql_concurrently=True,
-            if_not_exists=True,
-        )
+        # SET LOCAL would end with the first statement here. A session timeout
+        # keeps a blocked build failing (and retryable) instead of waiting
+        # forever behind a long transaction.
+        op.execute("SET lock_timeout = '10s'")
+        try:
+            # A build that failed part way leaves an invalid index of this
+            # name, which IF NOT EXISTS would keep; drop it so the build runs
+            # again. It holds no data. Offline SQL has no database to ask.
+            if not op.get_context().as_sql and _index_is_invalid():
+                op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS public.{INDEX}")
+            op.create_index(
+                INDEX,
+                TABLE,
+                ["case_id", "event_id"],
+                unique=False,
+                postgresql_concurrently=True,
+                if_not_exists=True,
+            )
+        finally:
+            op.execute("RESET lock_timeout")
 
 
 def downgrade() -> None:
     with op.get_context().autocommit_block():
-        op.drop_index(
-            INDEX,
-            table_name=TABLE,
-            postgresql_concurrently=True,
-            if_exists=True,
-        )
+        op.execute("SET lock_timeout = '10s'")
+        try:
+            op.drop_index(
+                INDEX,
+                table_name=TABLE,
+                postgresql_concurrently=True,
+                if_exists=True,
+            )
+        finally:
+            op.execute("RESET lock_timeout")
 
 
 def _index_is_invalid() -> bool:

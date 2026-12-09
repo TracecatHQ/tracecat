@@ -3854,6 +3854,8 @@ class CaseDurationDefinition(WorkspaceModel):
     end_selection: Mapped[CaseDurationAnchorSelection] = mapped_column(
         default=CaseDurationAnchorSelection.FIRST, nullable=False
     )
+    # Change anchors match only cases with change-line history; the
+    # background worker's backfill writes it for older cases' events.
     start_anchor: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True),
         nullable=True,

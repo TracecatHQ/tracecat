@@ -36,7 +36,7 @@ from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
 )
-from tracecat.cases.durations.storage import anchor_columns
+from tracecat.cases.durations.storage import StoredAnchor, anchor_columns
 from tracecat.cases.enums import (
     CaseEventType,
     CasePriority,
@@ -150,14 +150,6 @@ def _change(field: str, **kwargs: object) -> CaseDurationChangeAnchor:
             _change("attachment:*", to_values=[None]),
         ),
         (_event(CaseEventType.TASK_STATUS_CHANGED), _change("task:*:status")),
-        (
-            _event(
-                CaseEventType.DROPDOWN_VALUE_CHANGED,
-                dropdown_definition_id=str(DROPDOWN_ID),
-                dropdown_option_ids=[OPTION_ID],
-            ),
-            _change(f"dropdown:{DROPDOWN_ID}", to_values=[OPTION_ID]),
-        ),
     ],
 )
 def test_value_change_anchors_convert(
@@ -178,6 +170,13 @@ def test_value_change_anchors_convert(
         # Tags match by ref, which Git sync carries between workspaces.
         _event(CaseEventType.TAG_ADDED, tag_refs=["phishing"]),
         _event(CaseEventType.TAG_REMOVED, tag_refs=["phishing"]),
+        # A converted dropdown anchor would name its dropdown and options by
+        # ref in Git, and fail pulls once either is deleted.
+        _event(
+            CaseEventType.DROPDOWN_VALUE_CHANGED,
+            dropdown_definition_id=str(DROPDOWN_ID),
+            dropdown_option_ids=[OPTION_ID],
+        ),
         # Older events of these types have no change lines.
         _event(CaseEventType.DESCRIPTION_CHANGED),
         _event(CaseEventType.PAYLOAD_CHANGED),
@@ -243,8 +242,8 @@ async def test_converted_anchor_matches_what_the_event_anchor_matched(
     legacy = CaseDurationDefinitionDB(
         workspace_id=svc_role.workspace_id,
         name="Time to high (events)",
-        **anchor_columns(created, "start"),
-        **anchor_columns(to_high, "end"),
+        **anchor_columns(StoredAnchor(created), "start"),
+        **anchor_columns(StoredAnchor(to_high), "end"),
     )
     session.add(legacy)
     await session.flush()
@@ -293,8 +292,8 @@ async def test_updating_one_side_of_a_legacy_pair_keeps_it_an_event_anchor(
     stored = CaseDurationDefinitionDB(
         workspace_id=svc_role.workspace_id,
         name="Legacy close",
-        **anchor_columns(_event(CaseEventType.CASE_CREATED), "start"),
-        **anchor_columns(legacy, "end"),
+        **anchor_columns(StoredAnchor(_event(CaseEventType.CASE_CREATED)), "start"),
+        **anchor_columns(StoredAnchor(legacy), "end"),
     )
     session.add(stored)
     await session.flush()
@@ -582,3 +581,102 @@ async def test_updates_keep_or_clear_the_event_anchor(
     await session.refresh(entity)
     assert entity.end_event_type is CaseEventType.CASE_VIEWED
     assert entity.end_anchor is None
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_a_name_only_save_keeps_legacy_anchor_columns(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """The edit dialog resends both anchors as the read model shows them,
+    which leaves out a legacy timestamp path and raw filters. Saving only a
+    new name must keep them."""
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    assert svc_role.workspace_id is not None
+    legacy_start = _legacy(
+        CaseEventType.STATUS_CHANGED, "data.closed_at", new_values=["closed"]
+    )
+    unsupported_end = CaseDurationEventAnchor.from_stored(
+        CaseEventType.CASE_CLOSED, field_filters={"data.reason": "done"}
+    )
+    assert unsupported_end.has_unsupported_filters
+    stored = CaseDurationDefinitionDB(
+        workspace_id=svc_role.workspace_id,
+        name="Legacy close",
+        **anchor_columns(StoredAnchor(legacy_start), "start"),
+        **anchor_columns(StoredAnchor(unsupported_end), "end"),
+    )
+    session.add(stored)
+    await session.commit()
+
+    # What the dialog sends: the read model as JSON, with a new name.
+    read = (await definitions.get_definition(stored.id)).model_dump(mode="json")
+    await definitions.update_definition(
+        stored.id,
+        CaseDurationDefinitionUpdate.model_validate(
+            {
+                "name": "Legacy close (renamed)",
+                "start_anchor": read["start_anchor"],
+                "end_anchor": read["end_anchor"],
+            }
+        ),
+    )
+
+    entity = await _stored(session, stored.id)
+    await session.refresh(entity)
+    assert entity.name == "Legacy close (renamed)"
+    assert entity.start_event_type is CaseEventType.STATUS_CHANGED
+    assert entity.start_timestamp_path == "data.closed_at"
+    assert entity.start_field_filters == {"new_values": ["closed"]}
+    assert entity.start_anchor is None
+    assert entity.end_event_type is CaseEventType.CASE_CLOSED
+    assert entity.end_field_filters == {"data.reason": "done"}
+    assert entity.end_anchor is None
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_a_rollback_edit_to_a_legacy_anchor_reads_both_sides_as_events(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """An older app version left one side legacy after a rollback. The other
+    side reads as the event anchor it was converted from, so the pair stays
+    one the legacy scan can compute."""
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    durations = CaseDurationService(session=session, role=svc_role)
+    to_high = _event(CaseEventType.PRIORITY_CHANGED, new_values=["high"])
+    created = await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time from high to close",
+            start_anchor=to_high,
+            end_anchor=_event(CaseEventType.STATUS_CHANGED, new_values=["closed"]),
+        )
+    )
+    assert isinstance(created.start_anchor, CaseDurationChangeAnchor)
+    entity = await _stored(session, created.id)
+    # What an older version writes: a legacy timestamp path on the end side.
+    entity.end_timestamp_path = "data.closed_at"
+    await session.commit()
+
+    read = await definitions.get_definition(created.id)
+
+    assert read.start_anchor.model_dump() == to_high.model_dump()
+    assert isinstance(read.end_anchor, CaseDurationEventAnchor)
+    assert read.end_anchor.is_legacy
+    # Computing it doesn't raise on a change anchor paired with a legacy one.
+    case = await CasesService(session=session, role=svc_role).create_case(
+        CaseCreate.model_validate(
+            {
+                "summary": "Rollback",
+                "description": "Rollback edit.",
+                "status": "new",
+                "priority": "low",
+                "severity": "low",
+            }
+        )
+    )
+    results = await durations.compute_durations([case], definition_ids=[created.id])
+    assert [result.duration_id for result in results[case.id]] == [created.id]
+    # The converted document stays where it was.
+    await session.refresh(entity)
+    assert entity.start_anchor is not None

@@ -24,11 +24,10 @@ from tracecat.cases.durations.schemas import (
 )
 from tracecat.cases.durations.storage import (
     StoredAnchor,
+    anchor_columns,
     read_anchors,
-    read_event_columns,
-    stored_anchor_columns,
+    read_stored_anchors,
 )
-from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import CaseDropdownDefinition, CaseDurationDefinition, CaseTag
 from tracecat.exceptions import TracecatValidationError
 from tracecat.tiers.enums import Entitlement
@@ -116,14 +115,13 @@ async def _load_refs_for(
     workspace_id: uuid.UUID,
     specs: Iterable[CaseDurationResourceSpec],
 ) -> _WorkspaceRefs:
-    """The workspace's refs, read only when a spec names a tag or dropdown,
-    or has a dropdown event anchor that may convert to a change anchor."""
+    """The workspace's refs, read only when a spec's change anchor names a
+    tag or dropdown."""
     for spec in specs:
         for anchor in (spec.start, spec.end):
-            if isinstance(anchor, CaseDurationChangeAnchorSpec):
-                if anchor.field.partition(":")[0] in ("tag", "dropdown"):
-                    return await _load_refs(session, workspace_id)
-            elif anchor.event is CaseEventType.DROPDOWN_VALUE_CHANGED:
+            if isinstance(
+                anchor, CaseDurationChangeAnchorSpec
+            ) and anchor.field.partition(":")[0] in ("tag", "dropdown"):
                 return await _load_refs(session, workspace_id)
     return _NO_REFS
 
@@ -304,18 +302,25 @@ def _spec_anchors_to_store(
 
     Raises:
         TracecatValidationError: If a change anchor is paired with a legacy
-            event anchor, or names a tag, dropdown or option this workspace
-            doesn't have.
+            event anchor, names a tag, dropdown or option this workspace
+            doesn't have, or the definition the spec updates can't be read.
     """
+    stored: tuple[StoredAnchor, StoredAnchor] | None = None
+    if existing is not None:
+        try:
+            stored = read_stored_anchors(existing)
+        except ValueError as exc:
+            # Such as a change anchor stored by a newer app version: importing
+            # over it would lose it, so the pull stops instead.
+            raise TracecatValidationError(
+                f"Case duration {spec.name!r} can't be updated from Git: its "
+                f"stored anchors can't be read ({exc})"
+            ) from exc
     return anchors_to_store(
         _spec_anchor(spec.start, refs, duration_name=spec.name),
         _spec_anchor(spec.end, refs, duration_name=spec.name),
         convert=convert,
-        stored_events=(
-            (read_event_columns(existing, "start"), read_event_columns(existing, "end"))
-            if existing is not None
-            else (None, None)
-        ),
+        existing=stored,
     )
 
 
@@ -418,6 +423,11 @@ class CaseDurationAdapter(FlatManifestAdapter):
         """
         durations = workspace_spec.case_durations
         session = workspace_service.session
+        # Before any rename or row write: before the move is done this waits
+        # on the move's advisory lock, and a row this transaction has already
+        # updated would be locked against the move's SELECT ... FOR UPDATE,
+        # which waits on this transaction in turn (a deadlock).
+        convert = await writes_convert_anchors(session)
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: spec.name for source_id, spec in durations.items()},
@@ -431,7 +441,6 @@ class CaseDurationAdapter(FlatManifestAdapter):
         refs = await _load_refs_for(
             session, workspace_service.workspace_id, durations.values()
         )
-        convert = await writes_convert_anchors(session)
         imported: list[ImportedResource] = []
         # Sort for deterministic ordering so import results are reproducible.
         for source_id, spec in sorted(durations.items()):
@@ -449,8 +458,8 @@ class CaseDurationAdapter(FlatManifestAdapter):
             attrs = {
                 "name": spec.name,
                 "description": spec.description,
-                **stored_anchor_columns(start, "start"),
-                **stored_anchor_columns(end, "end"),
+                **anchor_columns(start, "start"),
+                **anchor_columns(end, "end"),
             }
             if duration is None:
                 # No existing match: construct a new definition in this workspace.
