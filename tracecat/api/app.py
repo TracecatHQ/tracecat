@@ -821,6 +821,10 @@ def create_app(**kwargs) -> FastAPI:
         allow_origins = config.TRACECAT__ALLOW_ORIGINS.split(",")
     else:
         allow_origins = ["*"]
+    docs_enabled = config.TRACECAT__API_DOCS_ENABLED
+    openapi_url = kwargs.pop("openapi_url", "/openapi.json" if docs_enabled else None)
+    docs_url = kwargs.pop("docs_url", "/docs" if docs_enabled else None)
+    redoc_url = kwargs.pop("redoc_url", "/redoc" if docs_enabled else None)
     app = FastAPI(
         title="Tracecat API",
         description=(
@@ -834,6 +838,9 @@ def create_app(**kwargs) -> FastAPI:
             "name": "AGPL-3.0",
             "url": "https://www.gnu.org/licenses/agpl-3.0.html",
         },
+        openapi_url=openapi_url,
+        docs_url=docs_url,
+        redoc_url=redoc_url,
         openapi_tags=[
             {"name": "public", "description": "Public facing endpoints"},
             {"name": "workflows", "description": "Workflow management"},

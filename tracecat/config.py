@@ -129,6 +129,16 @@ Used to attribute database connections in `pg_stat_activity` via the PostgreSQL
 
 TRACECAT__API_URL = os.environ.get("TRACECAT__API_URL", "http://localhost:8000")
 TRACECAT__API_ROOT_PATH = os.environ.get("TRACECAT__API_ROOT_PATH", "/api")
+TRACECAT__API_DOCS_ENABLED = env_bool(
+    "TRACECAT__API_DOCS_ENABLED",
+    default=TRACECAT__APP_ENV == "development",
+)
+"""Serve FastAPI OpenAPI schema and interactive docs routes (/openapi.json, /docs, /redoc).
+
+Defaults to enabled in development and disabled in staging/production so
+generating the full OpenAPI schema does not incur permanent RSS overhead or
+block the API event loop.
+"""
 TRACECAT__PUBLIC_API_URL = os.environ.get(
     "TRACECAT__PUBLIC_API_URL", "http://localhost/api"
 )
