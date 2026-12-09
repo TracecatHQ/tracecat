@@ -8345,6 +8345,201 @@ async def test_case_duration_change_anchors_sync_between_workspaces(
     )
 
 
+async def _pull_files(
+    session: AsyncSession, role: Role, files: dict[str, str], *, commit_sha: str
+) -> None:
+    """Parse ``files`` as a commit and import them into ``role``'s workspace."""
+    service = WorkspaceSyncService(session=session, role=role)
+    snapshot, diagnostics = await service.parse_files(files, commit_sha=commit_sha)
+    assert diagnostics == []
+    await WorkspaceResourceImportService(
+        session=session, role=role
+    ).import_non_workflow_resources(snapshot.spec)
+
+
+async def _duration_named(
+    session: AsyncSession, workspace_id: uuid.UUID | None, name: str
+) -> CaseDurationDefinition:
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == workspace_id,
+            CaseDurationDefinition.name == name,
+        )
+    )
+    assert duration is not None
+    return duration
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_change_anchor_on_a_locally_renamed_tag_names_its_synced_id(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A local rename changes a synced tag's ref, but its file keeps the
+    mapped source ID; a change anchor on it names that ID too, so the push
+    pulls back into this workspace and into another."""
+    assert svc_role.workspace_id is not None
+    tag = CaseTag(workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing")
+    session.add(tag)
+    await session.flush()
+    name = "qa_time_to_phishing"
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name=name,
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationChangeAnchor(field=f"tag:{tag.id}", to_values=[True])
+                ),
+                "start",
+            ),
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
+                ),
+                "end",
+            ),
+        )
+    )
+    await session.flush()
+    source = WorkspaceSyncService(session=session, role=svc_role)
+    # The first push maps the tag to source ID "phishing".
+    await source.project_workspace()
+    tag.name = "Phishing email"
+    tag.ref = "phishing-email"
+    await session.flush()
+
+    files = dict((await source.project_workspace(create_missing_mappings=False)).files)
+    bundle = yaml.safe_load(files[f"{CASE_TAG_ROOT}/_all.yml"])
+    assert [entry["id"] for entry in bundle["tags"]] == ["phishing"]
+    duration_path = f"{CASE_DURATION_ROOT}/{name}.yml"
+    assert yaml.safe_load(files[duration_path])["start"]["field"] == "tag:phishing"
+
+    # A preview of the push's own files shows no duration change.
+    snapshot, diagnostics = await source.parse_files(files, commit_sha="r" * 40)
+    assert diagnostics == []
+    diffs = await source._resource_diffs_for_pull(snapshot, sync_schedules=False)
+    assert [diff for diff in diffs if diff.source_path == duration_path] == []
+
+    # Pulling back into this workspace resets the tag's ref to its source ID.
+    await _pull_files(session, svc_role, files, commit_sha="r" * 40)
+    await session.refresh(tag)
+    assert tag.ref == "phishing"
+    duration = await _duration_named(session, svc_role.workspace_id, name)
+    assert duration.start_anchor is not None
+    assert duration.start_anchor["field"] == f"tag:{tag.id}"
+
+    target_role = await _create_workspace_role(
+        session,
+        source_role=svc_role,
+        workspace_name="Renamed tag target",
+        repo_url="git+ssh://git@github.com/TracecatHQ/renamed-tag.git",
+    )
+    await _pull_files(session, target_role, files, commit_sha="s" * 40)
+    target_tag = await session.scalar(
+        select(CaseTag).where(
+            CaseTag.workspace_id == target_role.workspace_id, CaseTag.ref == "phishing"
+        )
+    )
+    assert target_tag is not None and target_tag.id != tag.id
+    target_duration = await _duration_named(session, target_role.workspace_id, name)
+    assert target_duration.start_anchor is not None
+    assert target_duration.start_anchor["field"] == f"tag:{target_tag.id}"
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_change_anchor_on_a_dropdown_whose_ref_is_not_a_path_segment(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A dropdown's free-text ref is written as the sanitized source ID its
+    file uses; a change anchor on it names that ID and round-trips."""
+    assert svc_role.workspace_id is not None
+    dropdown = CaseDropdownDefinition(
+        workspace_id=svc_role.workspace_id, name="Risk tier", ref="Risk Tier"
+    )
+    session.add(dropdown)
+    await session.flush()
+    high = CaseDropdownOption(definition_id=dropdown.id, label="High", ref="high")
+    session.add(high)
+    await session.flush()
+    name = "qa_time_to_high_risk"
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name=name,
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+                ),
+                "start",
+            ),
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationChangeAnchor(
+                        field=f"dropdown:{dropdown.id}", to_values=[str(high.id)]
+                    )
+                ),
+                "end",
+            ),
+        )
+    )
+    await session.flush()
+    source = WorkspaceSyncService(session=session, role=svc_role)
+
+    files = dict((await source.project_workspace()).files)
+    dropdown_ids = [
+        spec["id"]
+        for path, text in files.items()
+        if path.startswith(f"{CASE_DROPDOWN_ROOT}/")
+        and (spec := yaml.safe_load(text) or {}).get("type") == "case_dropdown"
+    ]
+    assert dropdown_ids == ["Risk-Tier"]
+    duration_path = f"{CASE_DURATION_ROOT}/{name}.yml"
+    exported = yaml.safe_load(files[duration_path])
+    assert exported["end"]["field"] == "dropdown:Risk-Tier"
+    assert exported["end"]["to_values"] == ["high"]
+
+    await _pull_files(session, svc_role, files, commit_sha="u" * 40)
+    await session.refresh(dropdown)
+    assert dropdown.ref == "Risk-Tier"
+    duration = await _duration_named(session, svc_role.workspace_id, name)
+    assert duration.end_anchor is not None
+    assert duration.end_anchor["field"] == f"dropdown:{dropdown.id}"
+    assert duration.end_anchor["to_values"] == [str(high.id)]
+
+    target_role = await _create_workspace_role(
+        session,
+        source_role=svc_role,
+        workspace_name="Risk tier target",
+        repo_url="git+ssh://git@github.com/TracecatHQ/risk-tier.git",
+    )
+    await _pull_files(session, target_role, files, commit_sha="v" * 40)
+    target_dropdown = await session.scalar(
+        select(CaseDropdownDefinition).where(
+            CaseDropdownDefinition.workspace_id == target_role.workspace_id,
+            CaseDropdownDefinition.ref == "Risk-Tier",
+        )
+    )
+    assert target_dropdown is not None
+    target_high = await session.scalar(
+        select(CaseDropdownOption).where(
+            CaseDropdownOption.definition_id == target_dropdown.id,
+            CaseDropdownOption.ref == "high",
+        )
+    )
+    assert target_high is not None
+    target_duration = await _duration_named(session, target_role.workspace_id, name)
+    assert target_duration.end_anchor is not None
+    assert target_duration.end_anchor["field"] == f"dropdown:{target_dropdown.id}"
+    assert target_duration.end_anchor["to_values"] == [str(target_high.id)]
+    target = WorkspaceSyncService(session=session, role=target_role)
+    target_files = (await target.project_workspace(create_missing_mappings=False)).files
+    assert yaml.safe_load(target_files[duration_path]) == exported
+
+
 @pytest.mark.anyio
 @pytest.mark.usefixtures("case_duration_move_done")
 async def test_one_pull_adds_a_dropdown_option_and_a_duration_on_it(
@@ -8462,7 +8657,7 @@ async def test_duration_refs_see_options_added_after_the_dropdown_loaded(
     await session.delete(old)
     await session.flush()
 
-    refs = await _load_refs(session, svc_role.workspace_id)
+    refs = await _load_refs(WorkspaceSyncService(session=session, role=svc_role))
 
     assert refs.option_ids[dropdown.id] == {"new": str(new.id)}
 

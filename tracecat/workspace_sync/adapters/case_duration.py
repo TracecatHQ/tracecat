@@ -8,7 +8,6 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.cases.change_fields import DropdownField, TagField, parse_change_field
 from tracecat.cases.durations.conversion import (
@@ -44,9 +43,12 @@ from tracecat.workspace_sync.adapters.base import (
     ImportedResource,
     NameSwapPlan,
     ProjectedResource,
+    ResourceAdapter,
     ResourceProjection,
     SyncMappingService,
 )
+from tracecat.workspace_sync.adapters.case_dropdown import CaseDropdownAdapter
+from tracecat.workspace_sync.adapters.case_tag import CaseTagAdapter
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.schemas import (
     CASE_DURATION_ROOT,
@@ -60,48 +62,104 @@ from tracecat.workspace_sync.schemas import (
 
 @dataclass(frozen=True, slots=True)
 class _WorkspaceRefs:
-    """A workspace's tags, dropdowns and dropdown options, by ID and by ref.
+    """A workspace's tags, dropdowns and dropdown options, by ID and by the
+    name Git files give them.
 
     Change anchors name tags and dropdowns by ID, which differs between
-    workspaces; Git specs name them by ref, which sync carries (a tag's or
-    dropdown's ref is its sync source ID). Option IDs are strings, as change
-    lines store them.
+    workspaces. Git specs name each tag and dropdown by the source ID its
+    own file has: the sync mapping's, else one minted from its ref. A local
+    rename changes the ref but not the mapping, and a dropdown's ref need not
+    be a valid source ID, so the two can differ. Options keep their refs, as
+    the dropdown's file lists them. Option IDs are strings, as change lines
+    store them.
     """
 
-    tag_refs: Mapping[uuid.UUID, str]
+    tag_source_ids: Mapping[uuid.UUID, str]
+    """Each tag's source ID, as the tag's own file has it, by tag ID."""
     tag_ids: Mapping[str, uuid.UUID]
-    dropdown_refs: Mapping[uuid.UUID, str]
+    """Each tag's ID by mapped source ID, else by ref."""
+    dropdown_source_ids: Mapping[uuid.UUID, str]
+    """Each dropdown's source ID, as the dropdown's own file has it, by ID."""
     dropdown_ids: Mapping[str, uuid.UUID]
+    """Each dropdown's ID by mapped source ID, else by ref."""
     option_refs: Mapping[uuid.UUID, Mapping[str, str]]
     """Per dropdown ID, each option's ref by option ID."""
     option_ids: Mapping[uuid.UUID, Mapping[str, str]]
     """Per dropdown ID, each option's ID by option ref."""
 
 
-async def _load_refs(session: AsyncSession, workspace_id: uuid.UUID) -> _WorkspaceRefs:
-    tags = (
-        await session.execute(
-            select(CaseTag.id, CaseTag.ref).where(CaseTag.workspace_id == workspace_id)
-        )
-    ).tuples()
-    tag_refs = dict(tags.all())
+_CASE_TAG_ADAPTER = CaseTagAdapter()
+_CASE_DROPDOWN_ADAPTER = CaseDropdownAdapter()
+
+
+async def _names(
+    adapter: ResourceAdapter,
+    workspace_service: SyncMappingService,
+    rows: Sequence[tuple[uuid.UUID, str]],
+) -> tuple[dict[uuid.UUID, str], dict[str, uuid.UUID]]:
+    """Tags' or dropdowns' source IDs by ID, and IDs by name in a Git file.
+
+    Args:
+        adapter: The tag or dropdown adapter, whose source ID assignment
+            names each row's own file.
+        workspace_service: Workspace-scoped sync service.
+        rows: Each row's ID and ref, in the order the adapter's ``project``
+            assigns source IDs (ref, then ID), so a minted ID's ``-2``
+            suffix lands on the same row.
+
+    Returns:
+        Each row's source ID by row ID, for export, and each row's ID by
+        mapped source ID, else by ref, as the adapter's import resolves a
+        spec, for import.
+    """
+    assigner = await adapter.source_id_assigner(workspace_service)
+    source_ids = {row_id: assigner.assign(row_id, ref) for row_id, ref in rows}
+    row_ids = {ref: row_id for row_id, ref in rows}
+    # A mapping names its row even after a rename, so it wins over a ref.
+    row_ids.update(
+        {
+            source_id: local_id
+            for local_id, source_id in assigner.mapped.items()
+            if local_id in source_ids
+        }
+    )
+    return source_ids, row_ids
+
+
+async def _load_refs(workspace_service: SyncMappingService) -> _WorkspaceRefs:
+    session = workspace_service.session
+    workspace_id = workspace_service.workspace_id
     # Column queries read the database, not loaded objects: a pull that
     # adds or deletes dropdown options in this session leaves already loaded
     # ``options`` collections stale, which a selectinload would not refresh.
-    dropdown_refs = dict(
+    tags = (
         (
             await session.execute(
-                select(CaseDropdownDefinition.id, CaseDropdownDefinition.ref).where(
-                    CaseDropdownDefinition.workspace_id == workspace_id
+                select(CaseTag.id, CaseTag.ref)
+                .where(CaseTag.workspace_id == workspace_id)
+                .order_by(CaseTag.ref.asc(), CaseTag.id.asc())
+            )
+        )
+        .tuples()
+        .all()
+    )
+    tag_source_ids, tag_ids = await _names(_CASE_TAG_ADAPTER, workspace_service, tags)
+    dropdowns = (
+        (
+            await session.execute(
+                select(CaseDropdownDefinition.id, CaseDropdownDefinition.ref)
+                .where(CaseDropdownDefinition.workspace_id == workspace_id)
+                .order_by(
+                    CaseDropdownDefinition.ref.asc(), CaseDropdownDefinition.id.asc()
                 )
             )
         )
         .tuples()
         .all()
     )
-    option_refs: dict[uuid.UUID, dict[str, str]] = {
-        dropdown_id: {} for dropdown_id in dropdown_refs
-    }
+    dropdown_source_ids, dropdown_ids = await _names(
+        _CASE_DROPDOWN_ADAPTER, workspace_service, dropdowns
+    )
     options = (
         await session.execute(
             select(
@@ -116,13 +174,14 @@ async def _load_refs(session: AsyncSession, workspace_id: uuid.UUID) -> _Workspa
             .where(CaseDropdownDefinition.workspace_id == workspace_id)
         )
     ).tuples()
+    option_refs: dict[uuid.UUID, dict[str, str]] = {}
     for definition_id, option_id, option_ref in options:
         option_refs.setdefault(definition_id, {})[str(option_id)] = option_ref
     return _WorkspaceRefs(
-        tag_refs=tag_refs,
-        tag_ids={ref: tag_id for tag_id, ref in tag_refs.items()},
-        dropdown_refs=dropdown_refs,
-        dropdown_ids={ref: dropdown_id for dropdown_id, ref in dropdown_refs.items()},
+        tag_source_ids=tag_source_ids,
+        tag_ids=tag_ids,
+        dropdown_source_ids=dropdown_source_ids,
+        dropdown_ids=dropdown_ids,
         option_refs=option_refs,
         option_ids={
             dropdown_id: {ref: option_id for option_id, ref in refs.items()}
@@ -134,7 +193,8 @@ async def _load_refs(session: AsyncSession, workspace_id: uuid.UUID) -> _Workspa
 def _portable_change_anchor(
     anchor: CaseDurationChangeAnchor, refs: _WorkspaceRefs
 ) -> CaseDurationChangeAnchorSpec:
-    """A change anchor as a spec, naming tags, dropdowns and options by ref.
+    """A change anchor as a spec, naming tags and dropdowns by the source ID
+    their own files have, and options by ref.
 
     An ID the workspace no longer has (a deleted tag, say) is written as it
     is; importing it then fails, rather than storing an anchor on a tag that
@@ -144,12 +204,14 @@ def _portable_change_anchor(
     from_values = anchor.from_values
     to_values = anchor.to_values
     match parse_change_field(anchor.field):
-        case TagField(tag_id) if (ref := refs.tag_refs.get(tag_id)) is not None:
-            field = f"tag:{ref}"
-        case DropdownField(definition_id) if (
-            ref := refs.dropdown_refs.get(definition_id)
+        case TagField(tag_id) if (
+            source_id := refs.tag_source_ids.get(tag_id)
         ) is not None:
-            field = f"dropdown:{ref}"
+            field = f"tag:{source_id}"
+        case DropdownField(definition_id) if (
+            source_id := refs.dropdown_source_ids.get(definition_id)
+        ) is not None:
+            field = f"dropdown:{source_id}"
             option_refs = refs.option_refs.get(definition_id, {})
             from_values = _option_refs(from_values, option_refs)
             to_values = _option_refs(to_values, option_refs)
@@ -169,36 +231,37 @@ def _local_change_anchor(
     spec: CaseDurationChangeAnchorSpec, refs: _WorkspaceRefs, *, duration_name: str
 ) -> CaseDurationChangeAnchor:
     """A spec's change anchor with this workspace's tag, dropdown and option
-    IDs.
+    IDs. A tag or dropdown is resolved as its own import resolves it: by
+    sync mapping, else by ref.
 
     Raises:
         TracecatValidationError: If the tag, dropdown or an option it names
             doesn't exist in this workspace.
     """
-    kind, _, ref = spec.field.partition(":")
+    kind, _, name = spec.field.partition(":")
     field = spec.field
     from_values = spec.from_values
     to_values = spec.to_values
     if kind == "tag":
-        if (tag_id := refs.tag_ids.get(ref)) is None:
+        if (tag_id := refs.tag_ids.get(name)) is None:
             raise TracecatValidationError(
-                f"Case duration {duration_name!r} names tag {ref!r}, which "
+                f"Case duration {duration_name!r} names tag {name!r}, which "
                 "doesn't exist in this workspace"
             )
         field = f"tag:{tag_id}"
     elif kind == "dropdown":
-        if (definition_id := refs.dropdown_ids.get(ref)) is None:
+        if (definition_id := refs.dropdown_ids.get(name)) is None:
             raise TracecatValidationError(
-                f"Case duration {duration_name!r} names dropdown {ref!r}, which "
+                f"Case duration {duration_name!r} names dropdown {name!r}, which "
                 "doesn't exist in this workspace"
             )
         field = f"dropdown:{definition_id}"
         option_ids = refs.option_ids.get(definition_id, {})
         from_values = _option_ids(
-            from_values, option_ids, duration_name=duration_name, dropdown_ref=ref
+            from_values, option_ids, duration_name=duration_name, dropdown_name=name
         )
         to_values = _option_ids(
-            to_values, option_ids, duration_name=duration_name, dropdown_ref=ref
+            to_values, option_ids, duration_name=duration_name, dropdown_name=name
         )
     return CaseDurationChangeAnchor.model_validate(
         {
@@ -228,7 +291,7 @@ def _option_ids(
     option_ids: Mapping[str, str],
     *,
     duration_name: str,
-    dropdown_ref: str,
+    dropdown_name: str,
 ) -> list[ChangeValue] | None:
     """A dropdown anchor's option refs as this workspace's option IDs, for
     import. None (no option) stays None.
@@ -248,7 +311,7 @@ def _option_ids(
         else:
             raise TracecatValidationError(
                 f"Case duration {duration_name!r} names option {value!r} "
-                f"of dropdown {dropdown_ref!r}, which doesn't exist in this "
+                f"of dropdown {dropdown_name!r}, which doesn't exist in this "
                 "workspace"
             )
     return mapped
@@ -365,9 +428,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
         durations = list(
             (await workspace_service.session.execute(stmt)).scalars().all()
         )
-        refs = await _load_refs(
-            workspace_service.session, workspace_service.workspace_id
-        )
+        refs = await _load_refs(workspace_service)
         assigner = await self.source_id_assigner(workspace_service)
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
@@ -408,7 +469,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
             return dict(specs)
         # The workspace's refs, as ``project`` reads them: a stored change
         # anchor can name a tag or dropdown no spec does.
-        refs = await _load_refs(session, workspace_service.workspace_id)
+        refs = await _load_refs(workspace_service)
         # A preview writes nothing, so it reads the setting without the
         # move's lock.
         move = await move_state(session)
@@ -484,7 +545,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
             owner_label="duration",
         )
         # Tags and dropdowns this pull created are already flushed.
-        refs = await _load_refs(session, workspace_service.workspace_id)
+        refs = await _load_refs(workspace_service)
         imported: list[ImportedResource] = []
         requires_backfill = False
         # Sort for deterministic ordering so import results are reproducible.
