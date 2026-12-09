@@ -47,7 +47,6 @@ import {
   type CaseDropdownsUpdateDropdownDefinitionData,
   type CaseDropdownsUpdateDropdownOptionData,
   type CaseDurationDefinitionRead,
-  type CaseDurationRead,
   type CaseEventsWithUsers,
   type CaseFieldReadMinimal,
   type CaseRead,
@@ -386,18 +385,20 @@ import {
   getAuditWebhookTestDescription,
   getAuditWebhookTestTitle,
 } from "@/lib/audit-webhook-test"
+import { listCaseDurationDefinitions } from "@/lib/case-durations"
 import {
-  listCaseDurationDefinitions,
-  listCaseDurations,
-} from "@/lib/case-durations"
-import {
+  activeCaseCommentInvocationIds,
+  activeCaseCommentThreadInvocationIds,
   CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS,
   caseCommentQueryKeys,
   hasActiveCaseCommentInvocations,
   hasActiveCaseCommentThreadInvocations,
   invalidateCaseCommentQueries,
 } from "@/lib/cases/comment-queries"
-import { invalidateCaseActivityQueries } from "@/lib/cases/invalidation"
+import {
+  invalidateAfterCaseUpdate,
+  invalidateCaseActivityQueries,
+} from "@/lib/cases/invalidation"
 import type { ModelInfo } from "@/lib/chat"
 import {
   getApiErrorDetail,
@@ -4125,6 +4126,8 @@ export function useGetCase(
   const {
     data: caseData,
     isLoading: caseDataIsLoading,
+    isFetching: caseDataIsFetching,
+    dataUpdatedAt: caseDataUpdatedAt,
     error: caseDataError,
   } = useQuery<CaseRead, TracecatApiError>({
     queryKey: ["case", caseId],
@@ -4140,6 +4143,8 @@ export function useGetCase(
   return {
     caseData,
     caseDataIsLoading,
+    caseDataIsFetching,
+    caseDataUpdatedAt,
     caseDataError,
   }
 }
@@ -4221,21 +4226,7 @@ export function useUpdateCase({
       await casesUpdateCase({ caseId, workspaceId, requestBody: params }),
 
     onSuccess: (_, params) => {
-      queryClient.invalidateQueries({
-        queryKey: ["cases", workspaceId],
-      })
-      // Use partial matching to invalidate all paginated queries regardless of filters
-      queryClient.invalidateQueries({
-        queryKey: ["cases", "paginated"],
-        exact: false,
-      })
-      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
-      if (params.status === "closed" || params.status === "resolved") {
-        // Closing a parent can also close its sub-cases on the server.
-        queryClient.invalidateQueries({
-          queryKey: ["cases", "search-infinite", workspaceId],
-        })
-      }
+      void invalidateAfterCaseUpdate(queryClient, caseId, workspaceId, params)
       if (params.summary !== undefined || params.description !== undefined) {
         queryClient.invalidateQueries({
           queryKey: ["case-versions", workspaceId, caseId],
@@ -4388,36 +4379,6 @@ export function useBatchDeleteCases({ workspaceId }: { workspaceId: string }) {
   }
 }
 
-export function useCaseDurations({
-  caseId,
-  workspaceId,
-  enabled = true,
-}: {
-  caseId: string
-  workspaceId: string
-  enabled: boolean
-}) {
-  const {
-    data: caseDurations,
-    isLoading: caseDurationsIsLoading,
-    error: caseDurationsError,
-  } = useQuery<CaseDurationRead[], TracecatApiError>({
-    queryKey: ["case-durations", caseId, workspaceId],
-    queryFn: async () => await listCaseDurations(workspaceId, caseId),
-    enabled: Boolean(caseId && workspaceId) && enabled,
-    // Durations materialize asynchronously (Redis consumer), so a mutation's
-    // one-shot invalidation can read before the worker finishes. Poll while
-    // the case is open so the recomputed values eventually appear.
-    refetchInterval: 5000,
-  })
-
-  return {
-    caseDurations,
-    caseDurationsIsLoading,
-    caseDurationsError,
-  }
-}
-
 export function useCaseDurationDefinitions(
   workspaceId: string,
   enabled = true
@@ -4460,6 +4421,31 @@ export function useCaseFields(workspaceId: string, enabled = true) {
     caseFieldsError,
   }
 }
+/**
+ * Refetch a case's activity each time a comment agent invocation settles.
+ *
+ * An agent's reply is written after the comment mutation returns, and it is
+ * a case event: the feed and durations show it. Comment polling sees each
+ * invocation leave the pending or running state; each time one does, case
+ * activity refetches once, even while other invocations are still running.
+ */
+function useRefreshCaseActivityWhenInvocationsSettle(
+  activeInvocationIds: string[],
+  caseId: string,
+  workspaceId: string
+) {
+  const queryClient = useQueryClient()
+  const activeKey = [...activeInvocationIds].sort().join(",")
+  const previous = useRef(new Set(activeInvocationIds))
+  useEffect(() => {
+    const now = new Set(activeInvocationIds)
+    if ([...previous.current].some((id) => !now.has(id))) {
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
+    }
+    previous.current = now
+  }, [activeKey, queryClient, caseId, workspaceId])
+}
+
 export function useCaseComments({
   caseId,
   workspaceId,
@@ -4478,6 +4464,11 @@ export function useCaseComments({
         ? CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         : false,
   })
+  useRefreshCaseActivityWhenInvocationsSettle(
+    activeCaseCommentInvocationIds(caseComments),
+    caseId,
+    workspaceId
+  )
 
   return {
     caseComments,
@@ -4504,6 +4495,11 @@ export function useCaseCommentThreads({
         ? CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         : false,
   })
+  useRefreshCaseActivityWhenInvocationsSettle(
+    activeCaseCommentThreadInvocationIds(caseCommentThreads),
+    caseId,
+    workspaceId
+  )
 
   return {
     caseCommentThreads,
@@ -4531,6 +4527,8 @@ export function useCreateCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error creating comment", error)
@@ -4574,6 +4572,8 @@ export function useUpdateCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error updating comment", error)
@@ -4616,6 +4616,8 @@ export function useDeleteCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error deleting comment", error)

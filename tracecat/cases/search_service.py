@@ -20,6 +20,7 @@ from tracecat.auth.types import Role
 from tracecat.cases import text_search_indexes
 from tracecat.cases.dropdowns.schemas import CaseDropdownValueRead
 from tracecat.cases.durations.schemas import CaseDurationRead
+from tracecat.cases.durations.service import CaseDurationService
 from tracecat.cases.enums import (
     CasePriority,
     CaseSeverity,
@@ -693,8 +694,6 @@ class CaseSearchService(BaseWorkspaceService):
                     ),
                 ]
             )
-            if request.include_durations:
-                hydration_options.append(selectinload(Case.durations))
         selected_payloads: dict[uuid.UUID, dict[str, Any] | None] = {}
         if cases:
             # SQLAlchemy's identity map hydrates the already-paginated objects
@@ -730,6 +729,13 @@ class CaseSearchService(BaseWorkspaceService):
         # Fetch task counts and sub-case relationships for response hydration.
         task_counts = await self.get_task_counts([case.id for case in cases])
         hierarchies = await self.hierarchy.get_hierarchy(cases)
+        durations_by_case: dict[uuid.UUID, list[CaseDurationRead]] = {}
+        if include_case_addons and request.include_durations and cases:
+            durations_by_case = await CaseDurationService(
+                session=self.session, role=self.role
+            ).list_durations_for_cases(
+                cases, definition_ids=request.duration_definition_ids
+            )
 
         # Convert to CaseReadMinimal objects with tags and dropdown values
         case_items = []
@@ -741,7 +747,6 @@ class CaseSearchService(BaseWorkspaceService):
             ]
 
             dropdown_reads = []
-            duration_reads: list[CaseDurationRead] | None = None
             if include_case_addons:
                 # Dropdown values are already loaded via selectinload
                 dropdown_reads = [
@@ -758,12 +763,11 @@ class CaseSearchService(BaseWorkspaceService):
                     )
                     for dv in case.dropdown_values
                 ]
-            if include_case_addons and request.include_durations and case.durations:
-                # Durations are already loaded via selectinload
-                duration_reads = [
-                    CaseDurationRead.model_validate(d, from_attributes=True)
-                    for d in case.durations
-                ]
+            # None, not [], when nothing was computed, as the response did
+            # before durations were computed on read.
+            duration_reads: list[CaseDurationRead] | None = (
+                durations_by_case.get(case.id) or None
+            )
 
             payload: dict[str, Any] | None = None
             if payload_projection is not None:

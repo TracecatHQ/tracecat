@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import selectinload as sa_selectinload
 from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
@@ -33,6 +32,7 @@ from tracecat.cases.dropdowns.service import (
     CaseDropdownDefinitionsService,
     CaseDropdownValuesService,
 )
+from tracecat.cases.durations.service import CaseDurationService
 from tracecat.cases.enums import (
     CaseEventType,
     CasePriority,
@@ -41,6 +41,7 @@ from tracecat.cases.enums import (
     CaseVerdict,
 )
 from tracecat.cases.filters import resolve_tag_ids
+from tracecat.cases.search_schemas import CaseSearchRequest
 from tracecat.cases.schemas import (
     CaseCommentCreate,
     CaseCreate,
@@ -1888,34 +1889,44 @@ class TestCasesService:
         assert back_to_first.next_cursor is not None
         assert back_to_first.prev_cursor is None
 
-    async def test_search_cases_gates_duration_selectinload(
+    async def test_search_cases_gates_duration_computation(
         self, cases_service: CasesService
     ) -> None:
-        """Duration eager loading should be opt-in for cases list/search."""
+        """Durations are computed for a page of cases only when requested."""
+        case = await cases_service.create_case(
+            CaseCreate(
+                summary="Duration case",
+                description="Case for duration gating",
+                status=CaseStatus.NEW,
+                priority=CasePriority.MEDIUM,
+                severity=CaseSeverity.LOW,
+            )
+        )
         params = CursorPaginationParams(limit=10, cursor=None, reverse=False)
-        loader_calls: list[str] = []
+        compute = AsyncMock(return_value={})
 
-        def tracked_selectinload(attr: Any):
-            if key := getattr(attr, "key", None):
-                loader_calls.append(key)
-            return sa_selectinload(attr)
-
-        with patch(
-            "tracecat.cases.search_service.selectinload",
-            side_effect=tracked_selectinload,
-        ):
+        with patch.object(CaseDurationService, "list_durations_for_cases", compute):
             await cases_service.search_cases(params=params)
+        compute.assert_not_awaited()
 
-        assert "durations" not in loader_calls
-
-        loader_calls.clear()
-        with patch(
-            "tracecat.cases.search_service.selectinload",
-            side_effect=tracked_selectinload,
-        ):
+        with patch.object(CaseDurationService, "list_durations_for_cases", compute):
             await cases_service.search_cases(params=params, include_durations=True)
+        compute.assert_awaited_once()
+        assert compute.await_args is not None
+        assert [c.id for c in compute.await_args.args[0]] == [case.id]
+        assert compute.await_args.kwargs == {"definition_ids": None}
 
-        assert "durations" in loader_calls
+        # The cases page asks only for the durations it shows as columns.
+        shown = uuid.uuid4()
+        compute.reset_mock()
+        with patch.object(CaseDurationService, "list_durations_for_cases", compute):
+            await cases_service.query_cases(
+                CaseSearchRequest(
+                    limit=10, include_durations=True, duration_definition_ids=[shown]
+                )
+            )
+        assert compute.await_args is not None
+        assert compute.await_args.kwargs == {"definition_ids": [shown]}
 
     async def test_search_cases_gates_payload(
         self, cases_service: CasesService
