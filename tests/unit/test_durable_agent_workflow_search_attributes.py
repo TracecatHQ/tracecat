@@ -762,12 +762,17 @@ async def test_build_config_resolves_inline_config_through_resolve_step() -> Non
             "tracecat_ee.agent.workflows.durable.workflow.patched", return_value=True
         ),
         patch(
-            "tracecat_ee.agent.workflows.durable.workflow.execute_local_activity",
+            "tracecat_ee.agent.workflows.durable.workflow.execute_activity",
             AsyncMock(return_value=resolved),
         ) as execute_mock,
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.execute_local_activity",
+            AsyncMock(),
+        ) as local_mock,
     ):
         cfg = await workflow_instance._build_config(workflow_args)
 
+    local_mock.assert_not_awaited()
     assert execute_mock.await_args is not None
     activity_input = execute_mock.await_args.args[1]
     assert isinstance(activity_input, ResolveAgentConfigActivityInput)
@@ -782,12 +787,25 @@ async def test_build_config_resolves_inline_config_through_resolve_step() -> Non
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("patched", "execute"),
-    [(True, "execute_local_activity"), (False, "execute_activity")],
-    ids=["resolve-step", "pre-patch"],
+    ("enabled_patches", "execute"),
+    [
+        (
+            {
+                DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG,
+                DurableAgentWorkflowPatch.PREP_REGULAR_ACTIVITIES,
+            },
+            "execute_activity",
+        ),
+        (
+            {DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG},
+            "execute_local_activity",
+        ),
+        (set(), "execute_activity"),
+    ],
+    ids=["regular-resolve-step", "local-resolve-step", "pre-patch"],
 )
 async def test_build_config_prefers_pinned_preset_version_id(
-    patched: bool, execute: str
+    enabled_patches: set[DurableAgentWorkflowPatch], execute: str
 ) -> None:
     role = _user_role()
     pinned_version_id = uuid.uuid4()
@@ -823,7 +841,7 @@ async def test_build_config_prefers_pinned_preset_version_id(
     with (
         patch(
             "tracecat_ee.agent.workflows.durable.workflow.patched",
-            return_value=patched,
+            side_effect=lambda patch_id: patch_id in enabled_patches,
         ),
         patch(
             f"tracecat_ee.agent.workflows.durable.workflow.{execute}",
@@ -836,7 +854,7 @@ async def test_build_config_prefers_pinned_preset_version_id(
     assert execute_activity_mock.await_args is not None
     activity_input = execute_activity_mock.await_args.args[1]
     expected_preset = AgentPresetRef(preset_version_id=pinned_version_id)
-    if patched:
+    if DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG in enabled_patches:
         assert isinstance(activity_input, ResolveAgentConfigActivityInput)
         assert activity_input.source == expected_preset
     else:
@@ -903,7 +921,7 @@ async def test_build_config_applies_preset_output_type_override(
             "tracecat_ee.agent.workflows.durable.workflow.patched", return_value=True
         ),
         patch(
-            "tracecat_ee.agent.workflows.durable.workflow.execute_local_activity",
+            "tracecat_ee.agent.workflows.durable.workflow.execute_activity",
             AsyncMock(return_value=agent_config_to_payload(preset_config)),
         ),
     ):
@@ -963,7 +981,7 @@ async def test_build_config_prunes_tool_tunnels_after_action_override(
             "tracecat_ee.agent.workflows.durable.workflow.patched", return_value=True
         ),
         patch(
-            "tracecat_ee.agent.workflows.durable.workflow.execute_local_activity",
+            "tracecat_ee.agent.workflows.durable.workflow.execute_activity",
             AsyncMock(return_value=agent_config_to_payload(preset_config)),
         ),
     ):

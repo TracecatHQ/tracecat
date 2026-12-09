@@ -473,12 +473,20 @@ class DSLWorkflow:
     async def _resolve_run_limits(self) -> None:
         """Freeze this run's action budget into history at the start of the run."""
         if workflow.patched(WorkflowPatch.ADMISSION_RUN_LIMITS):
-            snapshot = await workflow.execute_local_activity(
-                resolve_run_limits_activity,
-                arg=self.organization_id,
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
-            )
+            if workflow.patched(WorkflowPatch.RUN_LIMITS_REGULAR_ACTIVITY):
+                snapshot = await workflow.execute_activity(
+                    resolve_run_limits_activity,
+                    arg=self.organization_id,
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                )
+            else:
+                snapshot = await workflow.execute_local_activity(
+                    resolve_run_limits_activity,
+                    arg=self.organization_id,
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                )
             self._max_actions_per_run = snapshot.max_action_executions_per_workflow
             # Histories recorded before this field decode it as None: no
             # throttle, so they issue the same commands on replay. A limit of 0

@@ -562,8 +562,49 @@ def _run_boundary_args(workflow: DSLWorkflow) -> DSLRunArgs:
 
 
 @pytest.mark.anyio
-async def test_run_resolves_limits_in_one_local_activity() -> None:
-    """Patched runs read the budget from one local activity, no regular activity."""
+async def test_run_resolves_limits_in_one_regular_activity() -> None:
+    """Patched runs read the budget from one regular activity, no local activity."""
+    workflow = _build_workflow()
+    run_result = InlineObject(data={"ok": True})
+    local_activity_mock = AsyncMock()
+    execute_activity_mock = AsyncMock(
+        return_value=RunLimitsSnapshot(max_action_executions_per_workflow=7)
+    )
+
+    with (
+        patch.object(workflow, "_initialize_run", return_value=None),
+        patch.object(
+            workflow,
+            "_resolve_organization_id",
+            new=AsyncMock(return_value=workflow.organization_id),
+        ),
+        patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
+        patch(
+            "tracecat.dsl.workflow.workflow.execute_local_activity",
+            new=local_activity_mock,
+        ),
+        patch(
+            "tracecat.dsl.workflow.workflow.execute_activity",
+            new=execute_activity_mock,
+        ),
+        patch.object(workflow, "_run_workflow", new=AsyncMock(return_value=run_result)),
+    ):
+        result = await workflow.run(_run_boundary_args(workflow))
+
+    assert execute_activity_mock.await_count == 1
+    assert (
+        execute_activity_mock.await_args_list[0].args[0]
+        is dsl_workflow_module.resolve_run_limits_activity
+    )
+    local_activity_mock.assert_not_awaited()
+    assert workflow._max_actions_per_run == 7
+    assert isinstance(result, InlineObject)
+    assert result.data == {"ok": True}
+
+
+@pytest.mark.anyio
+async def test_run_pre_regular_activity_patch_keeps_local_run_limits() -> None:
+    """Pre-RUN_LIMITS_REGULAR_ACTIVITY histories replay resolve_run_limits_activity locally."""
     workflow = _build_workflow()
     run_result = InlineObject(data={"ok": True})
     local_activity_mock = AsyncMock(
@@ -578,7 +619,12 @@ async def test_run_resolves_limits_in_one_local_activity() -> None:
             "_resolve_organization_id",
             new=AsyncMock(return_value=workflow.organization_id),
         ),
-        patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
+        patch(
+            "tracecat.dsl.workflow.workflow.patched",
+            side_effect=lambda patch_id: (
+                patch_id is not WorkflowPatch.RUN_LIMITS_REGULAR_ACTIVITY
+            ),
+        ),
         patch(
             "tracecat.dsl.workflow.workflow.execute_local_activity",
             new=local_activity_mock,
@@ -658,7 +704,7 @@ async def _resolve_limits_from(
     with (
         patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
         patch(
-            "tracecat.dsl.workflow.workflow.execute_local_activity",
+            "tracecat.dsl.workflow.workflow.execute_activity",
             new=AsyncMock(return_value=snapshot),
         ),
     ):
@@ -773,7 +819,7 @@ async def test_wake_needs_its_marker_and_a_limit(
     with (
         patch("tracecat.dsl.workflow.workflow.patched", side_effect=patched),
         patch(
-            "tracecat.dsl.workflow.workflow.execute_local_activity",
+            "tracecat.dsl.workflow.workflow.execute_activity",
             new=AsyncMock(return_value=RunLimitsSnapshot(max_concurrent_actions=limit)),
         ),
     ):

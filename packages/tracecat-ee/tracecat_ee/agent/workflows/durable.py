@@ -741,17 +741,26 @@ class DurableAgentWorkflow:
         self, source: AgentPresetRef | AgentConfigPayload
     ) -> AgentConfig:
         if workflow.patched(DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG):
-            # Local: runs on this worker, so a rolling deploy never misses it.
-            payload = await workflow.execute_local_activity(
-                resolve_agent_config_activity,
-                ResolveAgentConfigActivityInput(
-                    role=self.role,
-                    source=source,
-                    environment=self.environment,
-                ),
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_slow"],
+            activity_input = ResolveAgentConfigActivityInput(
+                role=self.role,
+                source=source,
+                environment=self.environment,
             )
+            if workflow.patched(DurableAgentWorkflowPatch.PREP_REGULAR_ACTIVITIES):
+                payload = await workflow.execute_activity(
+                    resolve_agent_config_activity,
+                    activity_input,
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RETRY_POLICIES["activity:fail_slow"],
+                )
+            else:
+                # Pre-patch histories ran resolve_agent_config_activity locally.
+                payload = await workflow.execute_local_activity(
+                    resolve_agent_config_activity,
+                    activity_input,
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RETRY_POLICIES["activity:fail_slow"],
+                )
         elif isinstance(source, AgentPresetRef):
             payload = await workflow.execute_activity(
                 resolve_agent_preset_config_activity,
