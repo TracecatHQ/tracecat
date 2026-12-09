@@ -137,14 +137,23 @@ describe("response action runs refresh the open case", () => {
     )
     await waitFor(() => expect(result.current.runs).toHaveLength(1))
 
+    // The run ended 5 s before the clock started; ticks come every 15 s.
     await act(async () => {
-      jest.advanceTimersByTime(60_000)
+      jest.advanceTimersByTime(30_000)
     })
     invalidate.mockClear()
     await act(async () => {
+      jest.advanceTimersByTime(15_000) // 50 s after the run ended
+    })
+    expect(invalidatedKeys(invalidate)).toContainEqual(["case"])
+
+    invalidate.mockClear()
+    await act(async () => {
+      jest.advanceTimersByTime(15_000) // 65 s after the run ended
+    })
+    await act(async () => {
       jest.advanceTimersByTime(60_000)
     })
-
     expect(invalidatedKeys(invalidate)).not.toContainEqual(["case"])
   })
 
