@@ -248,12 +248,6 @@ function ResponseActionTableRow({
 }) {
   const isWorkflow = responseAction.kind === "workflow"
   const isAgent = responseAction.kind === "agent"
-  let subtitle = responseAction.action_name
-  if (isWorkflow) {
-    subtitle = responseAction.workflow_alias ?? responseAction.description
-  } else if (isAgent) {
-    subtitle = responseAction.agent
-  }
   const techniques = responseAction.classification?.defend ?? []
   const taskCount = responseAction.task_count ?? 0
   const inUse = taskCount > 0
@@ -262,7 +256,7 @@ function ResponseActionTableRow({
     <div
       role="row"
       onClick={() => onEdit(responseAction)}
-      className="grid min-h-11 cursor-pointer items-center border-b border-border/50 px-3 py-1.5 transition-colors hover:bg-muted/50"
+      className="grid min-h-11 cursor-pointer items-center border-b border-border/50 px-3 py-2 transition-colors hover:bg-muted/50"
       style={{ gridTemplateColumns: GRID_TEMPLATE_COLUMNS }}
     >
       <div role="gridcell" className="flex min-w-0 items-center gap-2.5 pr-3">
@@ -276,24 +270,9 @@ function ResponseActionTableRow({
             </span>
           }
         />
-        <div className="min-w-0">
-          <div className="truncate text-xs font-medium">
-            {responseAction.title}
-          </div>
-          <div className="truncate text-[11px] text-muted-foreground">
-            <span className="font-mono">{responseAction.ref}</span>
-            {subtitle && subtitle !== responseAction.ref ? (
-              <span
-                className={cn(
-                  !(isWorkflow && !responseAction.workflow_alias) && "font-mono"
-                )}
-              >
-                {" · "}
-                {subtitle}
-              </span>
-            ) : null}
-          </div>
-        </div>
+        <span className="truncate text-xs font-medium">
+          {responseAction.title}
+        </span>
       </div>
       <div
         role="gridcell"
