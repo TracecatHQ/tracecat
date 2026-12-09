@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from collections.abc import (
     AsyncIterable,
@@ -488,6 +489,9 @@ class AgentStream:
             yield StreamEnd.sse()
 
 
+_PEER_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
 def _parse_session_event(msg_id: str, data: object) -> StreamSessionEvent | None:
     """Validate a child session envelope, skipping it when malformed.
 
@@ -500,13 +504,22 @@ def _parse_session_event(msg_id: str, data: object) -> StreamSessionEvent | None
             "event_id": str(event_id),
             "event": dict(raw_event),
         } if event_id:
-            pass
+            raw_peer = data.get("peer")
         case _:
             logger.warning(
                 "Invalid session event envelope",
                 message_id=msg_id,
             )
             return None
+    peer: str | None = None
+    if raw_peer is not None:
+        if isinstance(raw_peer, str) and _PEER_NAME_RE.match(raw_peer):
+            peer = raw_peer
+        else:
+            logger.warning(
+                "Ignoring invalid peer tag on session event",
+                message_id=msg_id,
+            )
     try:
         session_id = uuid.UUID(raw_session_id)
         event = UnifiedStreamEventTA.validate_python(raw_event)
@@ -522,4 +535,5 @@ def _parse_session_event(msg_id: str, data: object) -> StreamSessionEvent | None
         session_id=session_id,
         event_id=event_id,
         event=event,
+        peer=peer,
     )

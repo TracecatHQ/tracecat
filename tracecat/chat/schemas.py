@@ -246,6 +246,42 @@ class MessageAuthor(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class PeerMessagePayload(BaseModel):
+    """Display-only payload for an agent-to-agent peer message."""
+
+    from_peer: str = Field(..., description="Sender peer name (or 'root')")
+    session_id: str | None = Field(
+        default=None, description="Sender session UUID, when known"
+    )
+    hop: int | None = Field(default=None, description="Hop count in the active turn")
+    text: str = Field(..., description="Display text of the peer message")
+
+
+class PeerNoticePayload(BaseModel):
+    """Display-only payload for an agent peer completion notice."""
+
+    peer: str = Field(..., description="Name of the peer that settled")
+    session_id: str | None = Field(
+        default=None, description="Peer session UUID, when known"
+    )
+    status: str = Field(
+        default="unknown",
+        description="Settlement status (completed, failed, max_turns, overflow, cancelled)",
+    )
+    submission_id: int | None = Field(
+        default=None, description="Settled submission id in the peer conversation"
+    )
+    chars: int | None = Field(
+        default=None, description="Character count of the peer output"
+    )
+    excerpt: str | None = Field(
+        default=None, description="Short excerpt of completed peer output"
+    )
+    reason: str | None = Field(
+        default=None, description="Failure or cancellation reason, when not completed"
+    )
+
+
 class ChatMessage(BaseModel):
     """Model for a chat message with typed message payload.
 
@@ -254,6 +290,8 @@ class ChatMessage(BaseModel):
     - kind=APPROVAL_REQUEST/APPROVAL_DECISION: Contains approval field with approval data
     - kind=COMPACTION: Contains compaction field with compaction status data
     - kind=CANCELLED: Contains cancelled field with turn-cancelled marker data
+    - kind=PEER_MESSAGE: Contains peer_message field with agent-to-agent message data
+    - kind=PEER_NOTICE: Contains peer_notice field with peer completion notice data
     """
 
     id: str = Field(..., description="Unique message identifier")
@@ -276,6 +314,14 @@ class ChatMessage(BaseModel):
     cancelled: dict[str, Any] | None = Field(
         default=None,
         description="Turn-cancelled marker data (for kind=CANCELLED)",
+    )
+    peer_message: PeerMessagePayload | None = Field(
+        default=None,
+        description="Agent-to-agent peer message payload (for kind=PEER_MESSAGE)",
+    )
+    peer_notice: PeerNoticePayload | None = Field(
+        default=None,
+        description="Agent peer completion notice payload (for kind=PEER_NOTICE)",
     )
     created_at: datetime | None = Field(
         default=None,

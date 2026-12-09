@@ -65,6 +65,8 @@ from tracecat.chat.constants import (
     CANCELLED_DATA_PART_TYPE,
     CHANNEL_MESSAGE_DATA_PART_TYPE,
     COMPACTION_DATA_PART_TYPE,
+    PEER_MESSAGE_DATA_PART_TYPE,
+    PEER_NOTICE_DATA_PART_TYPE,
     USER_MESSAGE_DATA_PART_TYPE,
 )
 from tracecat.chat.enums import MessageKind
@@ -584,12 +586,19 @@ class AgentChunkData:
 
 
 @dataclasses.dataclass(slots=True, kw_only=True)
+class PeerAgentChunkData(AgentChunkData):
+    """One persistent-peer UI chunk carrying the peer's unique name."""
+
+    peer: str
+
+
+@dataclasses.dataclass(slots=True, kw_only=True)
 class AgentChunkEventPayload:
     """Transient data part wrapping a child session's UI chunk."""
 
     type: str = dataclasses.field(init=False, default=AGENT_CHUNK_DATA_PART_TYPE)
     transient: Literal[True] = dataclasses.field(init=False, default=True)
-    data: AgentChunkData
+    data: AgentChunkData | PeerAgentChunkData
 
 
 VercelSSEPayload = (
@@ -1352,6 +1361,40 @@ def convert_chat_messages_to_ui(
             )
             continue
 
+        # Agent-to-agent peer messages and completion notices never project as
+        # `role: user` so they cannot split turns or impersonate human prompts.
+        if chat_message.kind == MessageKind.PEER_MESSAGE and chat_message.peer_message:
+            mutable_messages.append(
+                MutableMessage(
+                    id=chat_message.id,
+                    role="system",
+                    parts=[
+                        DataUIPart(
+                            type=PEER_MESSAGE_DATA_PART_TYPE,
+                            data=chat_message.peer_message.model_dump(mode="json"),
+                        )
+                    ],
+                    created_at=chat_message.created_at,
+                )
+            )
+            continue
+
+        if chat_message.kind == MessageKind.PEER_NOTICE and chat_message.peer_notice:
+            mutable_messages.append(
+                MutableMessage(
+                    id=chat_message.id,
+                    role="system",
+                    parts=[
+                        DataUIPart(
+                            type=PEER_NOTICE_DATA_PART_TYPE,
+                            data=chat_message.peer_notice.model_dump(mode="json"),
+                        )
+                    ],
+                    created_at=chat_message.created_at,
+                )
+            )
+            continue
+
         # Handle approval request bubbles from DB (kind=APPROVAL_REQUEST)
         # These are inserted by list_messages() when loading session history
         if chat_message.kind == MessageKind.APPROVAL_REQUEST and chat_message.approval:
@@ -1548,8 +1591,36 @@ def convert_chat_messages_to_ui(
     return UIMessagesTA.validate_python(raw_messages)
 
 
+def _agent_chunk_payload(
+    *,
+    session_id: str,
+    event_id: str,
+    index: int,
+    chunk: VercelSSEPayload,
+    peer: str | None = None,
+) -> AgentChunkEventPayload:
+    data: AgentChunkData | PeerAgentChunkData = (
+        PeerAgentChunkData(
+            session_id=session_id,
+            event_id=event_id,
+            index=index,
+            chunk=chunk,
+            peer=peer,
+        )
+        if peer is not None
+        else AgentChunkData(
+            session_id=session_id,
+            event_id=event_id,
+            index=index,
+            chunk=chunk,
+        )
+    )
+    return AgentChunkEventPayload(data=data)
+
+
 async def _session_event_chunks(
     child_contexts: dict[uuid.UUID, VercelStreamContext],
+    child_peers: dict[uuid.UUID, str],
     stream_event: StreamSessionEvent,
 ) -> AsyncIterator[tuple[AgentChunkEventPayload, VercelStreamContext]]:
     """Convert a child session event into addressed ``data-agent-chunk`` parts.
@@ -1564,17 +1635,19 @@ async def _session_event_chunks(
     """
     session_id = str(stream_event.session_id)
     event_id = stream_event.event_id
+    if stream_event.peer is not None:
+        child_peers[stream_event.session_id] = stream_event.peer
+    peer = child_peers.get(stream_event.session_id)
     index = 0
 
     def wrap(chunk: VercelSSEPayload) -> AgentChunkEventPayload:
         nonlocal index
-        payload = AgentChunkEventPayload(
-            data=AgentChunkData(
-                session_id=session_id,
-                event_id=event_id,
-                index=index,
-                chunk=chunk,
-            )
+        payload = _agent_chunk_payload(
+            session_id=session_id,
+            event_id=event_id,
+            index=index,
+            chunk=chunk,
+            peer=peer,
         )
         index += 1
         return payload
@@ -1612,6 +1685,7 @@ async def sse_vercel(
     # One context per child session: part ids and part states are per-session,
     # so sharing the root context would let children collide with each other.
     child_contexts: dict[uuid.UUID, VercelStreamContext] = {}
+    child_peers: dict[uuid.UUID, str] = {}
     resume_cursor = parse_vercel_frame_cursor(resume_from)
 
     # Composite-id state: the Redis id of the entry currently fanning out and a
@@ -1663,7 +1737,7 @@ async def sse_vercel(
                 case StreamSessionEvent(id=entry_id):
                     redis_id, frame_index = entry_id, 0
                     async for msg, child_context in _session_event_chunks(
-                        child_contexts, stream_event
+                        child_contexts, child_peers, stream_event
                     ):
                         if frame := emit(msg, child_context):
                             yield frame
@@ -1698,17 +1772,17 @@ async def sse_vercel(
         # dedupe keys so a full replay closes each child part exactly once.
         if end_event_id is not None:
             for session_id, child_context in child_contexts.items():
+                peer = child_peers.get(session_id)
                 for index, chunk in enumerate(
                     child_context.collect_current_part_end_events()
                 ):
                     yield format_sse(
-                        AgentChunkEventPayload(
-                            data=AgentChunkData(
-                                session_id=str(session_id),
-                                event_id=end_event_id,
-                                index=index,
-                                chunk=chunk,
-                            )
+                        _agent_chunk_payload(
+                            session_id=str(session_id),
+                            event_id=end_event_id,
+                            index=index,
+                            chunk=chunk,
+                            peer=peer,
                         )
                     )
 

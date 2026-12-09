@@ -198,6 +198,8 @@ from tracecat.chat.schemas import (
     ChatResponse,
     ContinueRunRequest,
     MessageAuthor,
+    PeerMessagePayload,
+    PeerNoticePayload,
     VercelChatRequest,
 )
 from tracecat.chat.service import ChatService
@@ -4510,8 +4512,27 @@ class AgentSessionService(BaseWorkspaceService):
                 )
             session_ids.insert(0, agent_session.forked_from_session_id)
 
+        approval_session_ids = list(session_ids)
+        ancestor_id = agent_session.spawned_by_session_id
+        seen_ancestors: set[uuid.UUID] = set(approval_session_ids)
+        # Child and peer approvals are persisted under the root session;
+        # walk spawning ancestors (bounded) and let `_render_history_entries`
+        # attach only approvals matching this session's own assistant calls.
+        for _ in range(4):
+            if ancestor_id is None or ancestor_id in seen_ancestors:
+                break
+            seen_ancestors.add(ancestor_id)
+            ancestor = await self.get_session(ancestor_id)
+            if ancestor is None:
+                break
+            approval_session_ids.append(ancestor.id)
+            ancestor_id = ancestor.spawned_by_session_id
+
         approval_result = await self.session.execute(
-            select(Approval).where(Approval.session_id.in_(session_ids))
+            select(Approval).where(
+                Approval.session_id.in_(approval_session_ids),
+                Approval.workspace_id == self.workspace_id,
+            )
         )
         approval_by_tool_id = {
             approval.tool_call_id: approval
@@ -4689,6 +4710,77 @@ class AgentSessionService(BaseWorkspaceService):
                 )
                 continue
 
+            if entry.kind == MessageKind.PEER_MESSAGE.value:
+                kind = MessageKind.PEER_MESSAGE
+                if kinds and kind not in kinds:
+                    continue
+                if isinstance(text := content.get("text"), str):
+                    from_peer = content.get("from_peer")
+                    raw_sid = content.get("session_id")
+                    raw_hop = content.get("hop")
+                    messages.append(
+                        ChatMessage(
+                            id=str(entry.id),
+                            kind=kind,
+                            peer_message=PeerMessagePayload(
+                                from_peer=from_peer
+                                if isinstance(from_peer, str) and from_peer
+                                else "peer",
+                                session_id=raw_sid
+                                if isinstance(raw_sid, str) and raw_sid
+                                else None,
+                                hop=raw_hop
+                                if isinstance(raw_hop, int)
+                                and not isinstance(raw_hop, bool)
+                                else None,
+                                text=text,
+                            ),
+                            created_at=_session_line_time(content),
+                        )
+                    )
+                continue
+
+            if entry.kind == MessageKind.PEER_NOTICE.value:
+                kind = MessageKind.PEER_NOTICE
+                if kinds and kind not in kinds:
+                    continue
+                peer = content.get("peer")
+                raw_sid = content.get("session_id")
+                raw_status = content.get("status")
+                raw_sub = content.get("submission_id")
+                raw_chars = content.get("chars")
+                raw_excerpt = content.get("excerpt")
+                raw_reason = content.get("reason")
+                messages.append(
+                    ChatMessage(
+                        id=str(entry.id),
+                        kind=kind,
+                        peer_notice=PeerNoticePayload(
+                            peer=peer if isinstance(peer, str) and peer else "peer",
+                            session_id=raw_sid
+                            if isinstance(raw_sid, str) and raw_sid
+                            else None,
+                            status=raw_status
+                            if isinstance(raw_status, str) and raw_status
+                            else "unknown",
+                            submission_id=raw_sub
+                            if isinstance(raw_sub, int)
+                            and not isinstance(raw_sub, bool)
+                            else None,
+                            chars=raw_chars
+                            if isinstance(raw_chars, int)
+                            and not isinstance(raw_chars, bool)
+                            else None,
+                            excerpt=raw_excerpt
+                            if isinstance(raw_excerpt, str)
+                            else None,
+                            reason=raw_reason if isinstance(raw_reason, str) else None,
+                        ),
+                        created_at=_session_line_time(content),
+                    )
+                )
+                continue
+
             msg_type = content.get("type")
             if msg_type not in ("user", "assistant"):
                 continue
@@ -4707,7 +4799,7 @@ class AgentSessionService(BaseWorkspaceService):
                     if entry.origin == UserMessageOrigin.CHANNEL
                     else None,
                     author=authors_by_id.get(entry.author_id)
-                    if entry.author_id
+                    if entry.author_id and msg_type == "user"
                     else None,
                 )
             )

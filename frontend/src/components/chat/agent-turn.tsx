@@ -1,7 +1,7 @@
 "use client"
 
 import { type ChatStatus, isToolUIPart, type UIMessage } from "ai"
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import type { ApprovalDecision } from "@/client"
 import {
   getToolRunKey,
@@ -10,6 +10,7 @@ import {
   isHiddenPart,
   isToolRunFoldable,
   MessageParts,
+  PeerThreadPart,
   ToolRun,
   type ToolRunCall,
 } from "@/components/chat/message-part"
@@ -25,7 +26,9 @@ import {
   type ChatVerbosityPolicy,
   useChatVerbosityPolicy,
 } from "@/hooks/use-chat-verbosity"
+import { useLivePeerSessions } from "@/hooks/use-subagent-stream"
 import { isUserPrompt } from "@/lib/chat"
+import { collectTurnPeers } from "@/lib/subagent-stream"
 
 type ThreadMessage = Pick<UIMessage, "id" | "role" | "parts" | "metadata">
 
@@ -276,6 +279,11 @@ export function AgentTurn({
 }: AgentTurnProps) {
   const policy = useChatVerbosityPolicy()
   const { foldFinishedTurns } = policy
+  const livePeers = useLivePeerSessions()
+  const turnPeers = useMemo(
+    () => collectTurnPeers(messages, isLive ? livePeers : []),
+    [isLive, livePeers, messages]
+  )
   const split =
     isLive || !foldFinishedTurns ? null : splitFinishedTurn(messages)
   const [open, setOpen] = useState(false)
@@ -369,8 +377,28 @@ export function AgentTurn({
     ))
   }
 
+  const peerThreads =
+    turnPeers.length > 0 ? (
+      <Trace className="py-1" data-testid="peer-threads">
+        {turnPeers.map((peer) => (
+          <PeerThreadPart
+            key={peer.sessionId}
+            peer={peer}
+            turnLive={isLive}
+            onSubmitApprovals={onSubmitApprovals}
+            defaultOpen={policy.expandSteps}
+          />
+        ))}
+      </Trace>
+    ) : null
+
   if (!split) {
-    return renderMessages(messages, "all")
+    return (
+      <>
+        {renderMessages(messages, "all")}
+        {peerThreads}
+      </>
+    )
   }
 
   // Cancel and compaction markers carry no timestamp, and a tool's result can
@@ -405,6 +433,7 @@ export function AgentTurn({
           </TraceCollapsibleContent>
         </TraceCollapsible>
       </Trace>
+      {peerThreads}
       <div className="mt-2">{renderMessages(split.answer, "answer")}</div>
     </>
   )

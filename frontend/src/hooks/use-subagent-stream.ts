@@ -15,7 +15,10 @@ import {
   toUIMessage,
   transformMessages,
 } from "@/lib/chat"
-import type { SubagentStreamStore } from "@/lib/subagent-stream"
+import type {
+  PeerSessionSnapshot,
+  SubagentStreamStore,
+} from "@/lib/subagent-stream"
 import { useOptionalWorkspaceId } from "@/providers/workspace-id"
 
 const RECOVERY_TIMEOUT_MS = 60_000
@@ -35,6 +38,22 @@ export const SubagentStreamContext =
   createContext<SubagentStreamContextValue | null>(null)
 
 function noop() {}
+
+const EMPTY_PEER_SESSIONS: readonly PeerSessionSnapshot[] = []
+
+/** Subscribe to all peer-tagged live sessions streaming under the active chat. */
+export function useLivePeerSessions(): readonly PeerSessionSnapshot[] {
+  const store = useContext(SubagentStreamContext)?.store
+  const subscribe = useCallback(
+    (listener: () => void) => (store ? store.subscribePeers(listener) : noop),
+    [store]
+  )
+  const getSnapshot = useCallback(
+    () => (store ? store.getPeerSessions() : EMPTY_PEER_SESSIONS),
+    [store]
+  )
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
 
 function hasSavedChildTranscript(
   chat: AgentSessionsGetSessionVercelResponse | undefined
@@ -81,9 +100,12 @@ export function useSubagentLiveMessage(
 export function useSubagentTranscript({
   sessionId,
   finished,
+  keepLiveOverlay = false,
 }: {
   sessionId: string | null
   finished: boolean
+  /** Persistent peers can stream follow-up runs after earlier history loaded. */
+  keepLiveOverlay?: boolean
 }): {
   messages: UIMessage[]
   isLive: boolean
@@ -142,11 +164,21 @@ export function useSubagentTranscript({
     !chatError &&
     hasSavedChildTranscript(chat)
   useEffect(() => {
-    if (hasPersistedHistory && persistedSessionId) {
+    if (
+      hasPersistedHistory &&
+      persistedSessionId &&
+      (!keepLiveOverlay || !parentStreaming)
+    ) {
       setAdoptedSessionId(persistedSessionId)
       context?.store.release(persistedSessionId)
     }
-  }, [context?.store, hasPersistedHistory, persistedSessionId])
+  }, [
+    context?.store,
+    hasPersistedHistory,
+    keepLiveOverlay,
+    parentStreaming,
+    persistedSessionId,
+  ])
 
   const messages = useMemo(() => {
     if (!hasPersistedHistory && liveMessage) {
@@ -155,16 +187,31 @@ export function useSubagentTranscript({
     if (!persistedSessionId || !chat) {
       return []
     }
-    // The task prompt is shown on the card itself.
-    return transformMessages((chat.messages ?? []).map(toUIMessage)).filter(
-      (message) => message.role !== "user"
-    )
-  }, [chat, liveMessage, hasPersistedHistory, persistedSessionId])
+    // The task prompt is shown on the card itself; peer messages have `role: "system"`
+    // and stay in view for persistent peer threads.
+    const persisted = transformMessages(
+      (chat.messages ?? []).map(toUIMessage)
+    ).filter((message) => message.role !== "user")
+    if (keepLiveOverlay && parentStreaming && liveMessage) {
+      const liveMessages = transformMessages([liveMessage])
+      return [...persisted, ...liveMessages]
+    }
+    return persisted
+  }, [
+    chat,
+    liveMessage,
+    hasPersistedHistory,
+    keepLiveOverlay,
+    parentStreaming,
+    persistedSessionId,
+  ])
 
   return {
     messages,
     isLive:
-      parentStreaming && !hasPersistedHistory && liveMessage !== undefined,
+      parentStreaming &&
+      liveMessage !== undefined &&
+      (!hasPersistedHistory || keepLiveOverlay),
     // A finished child's card keeps loading until its history is saved.
     isLoading:
       persistedSessionId !== undefined &&

@@ -1,10 +1,28 @@
-import { readUIMessageStream, type UIMessage, type UIMessageChunk } from "ai"
+import {
+  getToolName,
+  isToolUIPart,
+  readUIMessageStream,
+  type UIMessage,
+  type UIMessageChunk,
+} from "ai"
 
 /** Tool name the agent runtime uses to run a configured child agent. */
 export const SUBAGENT_TOOL_NAME = "subagent"
 
+/** Tool names for persistent in-tree peer agents. */
+export const PEER_SPAWN_TOOL_NAME = "peer_spawn"
+export const PEER_SEND_TOOL_NAME = "peer_send"
+export const PEER_OUTPUT_TOOL_NAME = "peer_output"
+export const PEER_LIST_TOOL_NAME = "peer_list"
+
 /** Transient data part carrying one child session's UI message chunk. */
 export const AGENT_CHUNK_DATA_PART_TYPE = "data-agent-chunk"
+
+/** Persisted data part for an agent-to-agent peer message (never `role: user`). */
+export const PEER_MESSAGE_DATA_PART_TYPE = "data-peer-message"
+
+/** Persisted data part for a collapsed agent peer completion notice. */
+export const PEER_NOTICE_DATA_PART_TYPE = "data-peer-notice"
 
 /**
  * Payload of a `data-agent-chunk` part. `(event_id, index)` identifies the
@@ -15,6 +33,52 @@ export type AgentChunkData = {
   event_id: string
   index: number
   chunk: UIMessageChunk
+  /** Persistent peer name when this child session is an in-tree peer. */
+  peer?: string
+}
+
+/** Payload of a `data-peer-message` part. */
+export type PeerMessageData = {
+  from_peer: string
+  session_id: string | null
+  hop: number | null
+  text: string
+}
+
+/** Payload of a `data-peer-notice` part. */
+export type PeerNoticeData = {
+  peer: string
+  session_id: string | null
+  status: string
+  submission_id: number | null
+  chars: number | null
+  excerpt: string | null
+  reason: string | null
+}
+
+/** Structured peer metadata extracted from a `peer_spawn` tool result. */
+export type PeerSpawnInfo = {
+  sessionId: string
+  peer: string
+  alias: string | null
+  status: string | null
+}
+
+/** Snapshot of one live peer session tracked in {@link SubagentStreamStore}. */
+export type PeerSessionSnapshot = {
+  sessionId: string
+  peer: string
+  message: UIMessage | undefined
+}
+
+/** Peer thread rendered under an agent turn. */
+export type PeerThreadDescriptor = {
+  sessionId: string
+  peer: string
+  alias: string | null
+  task: string | null
+  status: string | null
+  isLive: boolean
 }
 
 const UUID_PATTERN =
@@ -28,7 +92,10 @@ export function parseAgentChunkData(data: unknown): AgentChunkData | null {
   if (!data || typeof data !== "object") {
     return null
   }
-  const { session_id, event_id, index, chunk } = data as Record<string, unknown>
+  const { session_id, event_id, index, chunk, peer } = data as Record<
+    string,
+    unknown
+  >
   if (
     typeof session_id !== "string" ||
     typeof event_id !== "string" ||
@@ -39,7 +106,224 @@ export function parseAgentChunkData(data: unknown): AgentChunkData | null {
   ) {
     return null
   }
-  return { session_id, event_id, index, chunk: chunk as UIMessageChunk }
+  const parsed: AgentChunkData = {
+    session_id,
+    event_id,
+    index,
+    chunk: chunk as UIMessageChunk,
+  }
+  if (typeof peer === "string" && peer.trim()) {
+    parsed.peer = peer.trim()
+  }
+  return parsed
+}
+
+/** Validate the payload of a `data-peer-message` part. */
+export function parsePeerMessageData(data: unknown): PeerMessageData | null {
+  if (!data || typeof data !== "object") {
+    return null
+  }
+  const record = data as Record<string, unknown>
+  if (typeof record.text !== "string") {
+    return null
+  }
+  return {
+    from_peer:
+      typeof record.from_peer === "string" && record.from_peer.trim()
+        ? record.from_peer.trim()
+        : "peer",
+    session_id:
+      typeof record.session_id === "string" &&
+      UUID_PATTERN.test(record.session_id)
+        ? record.session_id
+        : null,
+    hop: typeof record.hop === "number" ? record.hop : null,
+    text: record.text,
+  }
+}
+
+/** Validate the payload of a `data-peer-notice` part. */
+export function parsePeerNoticeData(data: unknown): PeerNoticeData | null {
+  if (!data || typeof data !== "object") {
+    return null
+  }
+  const record = data as Record<string, unknown>
+  if (typeof record.peer !== "string" || !record.peer.trim()) {
+    return null
+  }
+  return {
+    peer: record.peer.trim(),
+    session_id:
+      typeof record.session_id === "string" &&
+      UUID_PATTERN.test(record.session_id)
+        ? record.session_id
+        : null,
+    status:
+      typeof record.status === "string" && record.status.trim()
+        ? record.status.trim()
+        : "unknown",
+    submission_id:
+      typeof record.submission_id === "number" ? record.submission_id : null,
+    chars: typeof record.chars === "number" ? record.chars : null,
+    excerpt: typeof record.excerpt === "string" ? record.excerpt : null,
+    reason: typeof record.reason === "string" ? record.reason : null,
+  }
+}
+
+/** Extract structured peer spawn metadata from a `peer_spawn` tool output. */
+export function getPeerSpawnInfo(
+  output: unknown,
+  depth = 0
+): PeerSpawnInfo | null {
+  if (output == null || depth > MAX_SESSION_ID_SEARCH_DEPTH) {
+    return null
+  }
+  if (typeof output === "string") {
+    const trimmed = output.trim()
+    if (!trimmed) return null
+    try {
+      return getPeerSpawnInfo(JSON.parse(trimmed), depth + 1)
+    } catch {
+      return null
+    }
+  }
+  if (Array.isArray(output)) {
+    for (const item of output) {
+      const info = getPeerSpawnInfo(item, depth + 1)
+      if (info) return info
+    }
+    return null
+  }
+  if (typeof output !== "object") {
+    return null
+  }
+  const record = output as Record<string, unknown>
+  if (
+    typeof record.session_id === "string" &&
+    UUID_PATTERN.test(record.session_id) &&
+    typeof record.peer === "string" &&
+    record.peer.trim()
+  ) {
+    return {
+      sessionId: record.session_id,
+      peer: record.peer.trim(),
+      alias:
+        typeof record.alias === "string" && record.alias.trim()
+          ? record.alias.trim()
+          : null,
+      status:
+        typeof record.status === "string" && record.status.trim()
+          ? record.status.trim()
+          : null,
+    }
+  }
+  for (const value of Object.values(record)) {
+    const info = getPeerSpawnInfo(value, depth + 1)
+    if (info) return info
+  }
+  return null
+}
+
+/**
+ * Collect distinct peer threads active in one root turn, in first-seen order.
+ *
+ * Combines `peer_spawn` calls, persisted `data-peer-notice` / `data-peer-message`
+ * parts, and (for a live turn) peer-tagged live sessions in {@link SubagentStreamStore}
+ * so peers woken in follow-up turns without a `peer_spawn` still get their own thread.
+ */
+export function collectTurnPeers(
+  messages: readonly Pick<UIMessage, "parts">[],
+  livePeers: readonly PeerSessionSnapshot[]
+): PeerThreadDescriptor[] {
+  const byKey = new Map<string, PeerThreadDescriptor>()
+  const liveByKey = new Map(
+    livePeers.map((item) => [normalizeSessionId(item.sessionId), item])
+  )
+
+  function upsert(
+    sessionId: string,
+    patch: Partial<Omit<PeerThreadDescriptor, "sessionId">> & { peer?: string }
+  ): void {
+    const key = normalizeSessionId(sessionId)
+    const existing = byKey.get(key)
+    const live = liveByKey.get(key)
+    if (existing) {
+      if (patch.peer && existing.peer === "peer") existing.peer = patch.peer
+      if (patch.alias && !existing.alias) existing.alias = patch.alias
+      if (patch.task && !existing.task) existing.task = patch.task
+      if (patch.status) existing.status = patch.status
+      if (patch.isLive || live) existing.isLive = true
+      return
+    }
+    byKey.set(key, {
+      sessionId,
+      peer: patch.peer ?? live?.peer ?? "peer",
+      alias: patch.alias ?? null,
+      task: patch.task ?? null,
+      status: patch.status ?? null,
+      isLive: Boolean(patch.isLive || live),
+    })
+  }
+
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (isToolUIPart(part) && getToolName(part) === PEER_SPAWN_TOOL_NAME) {
+        const input =
+          part.input && typeof part.input === "object"
+            ? (part.input as Record<string, unknown>)
+            : null
+        const info =
+          getPeerSpawnInfo(part.output) ??
+          getPeerSpawnInfo("errorText" in part ? part.errorText : null)
+        const sessionId =
+          info?.sessionId ??
+          getSubagentSessionId(part.output) ??
+          getSubagentSessionId("errorText" in part ? part.errorText : null)
+        if (!sessionId) continue
+        const inputName =
+          typeof input?.name === "string" && input.name.trim()
+            ? input.name.trim()
+            : undefined
+        const inputAlias =
+          typeof input?.alias === "string" && input.alias.trim()
+            ? input.alias.trim()
+            : null
+        const inputTask =
+          typeof input?.task === "string" && input.task.trim()
+            ? input.task.trim()
+            : null
+        upsert(sessionId, {
+          peer: info?.peer ?? inputName ?? "peer",
+          alias: info?.alias ?? inputAlias,
+          task: inputTask,
+          status: info?.status ?? null,
+        })
+        continue
+      }
+      if (part.type === PEER_NOTICE_DATA_PART_TYPE && "data" in part) {
+        const notice = parsePeerNoticeData(part.data)
+        if (notice?.session_id) {
+          upsert(notice.session_id, {
+            peer: notice.peer,
+            status: notice.status,
+          })
+        }
+        continue
+      }
+      if (part.type === PEER_MESSAGE_DATA_PART_TYPE && "data" in part) {
+        const peerMsg = parsePeerMessageData(part.data)
+        if (peerMsg?.session_id && peerMsg.from_peer !== "root") {
+          upsert(peerMsg.session_id, { peer: peerMsg.from_peer })
+        }
+      }
+    }
+  }
+
+  for (const live of livePeers) {
+    upsert(live.sessionId, { peer: live.peer, isLive: true })
+  }
+
+  return [...byKey.values()]
 }
 
 /**
@@ -94,6 +378,8 @@ export function getSubagentSessionId(
 }
 
 type SubagentSession = {
+  sessionId: string
+  peer?: string
   seenKeys: Set<string>
   /** Null until the first chunk arrives, and again once the reader stops. */
   controller: ReadableStreamDefaultController<UIMessageChunk> | null
@@ -106,6 +392,8 @@ function normalizeSessionId(sessionId: string): string {
   return sessionId.toLowerCase()
 }
 
+const EMPTY_PEER_SESSIONS: readonly PeerSessionSnapshot[] = []
+
 /**
  * Live child-session transcripts built from `data-agent-chunk` parts.
  *
@@ -117,6 +405,8 @@ function normalizeSessionId(sessionId: string): string {
 export class SubagentStreamStore {
   private readonly sessions = new Map<string, SubagentSession>()
   private readonly listeners = new Map<string, Set<() => void>>()
+  private readonly peerListeners = new Set<() => void>()
+  private peerSnapshot: readonly PeerSessionSnapshot[] = EMPTY_PEER_SESSIONS
   // Completed children can replay while their parent is still running. Keep
   // only their identities until that turn ends, rather than rehydrate readers.
   private readonly releasedSessions = new Set<string>()
@@ -125,6 +415,10 @@ export class SubagentStreamStore {
   ingest(data: AgentChunkData): void {
     if (this.releasedSessions.has(normalizeSessionId(data.session_id))) return
     const session = this.getOrCreateSession(data.session_id)
+    if (data.peer && session.peer !== data.peer) {
+      session.peer = data.peer
+      this.refreshPeerSnapshot()
+    }
     if (session.closed) return
     const key = `${data.index}:${data.event_id}`
     if (session.seenKeys.has(key)) {
@@ -146,6 +440,24 @@ export class SubagentStreamStore {
   /** Latest live message for a child session, if any chunks have arrived. */
   getMessage(sessionId: string): UIMessage | undefined {
     return this.sessions.get(normalizeSessionId(sessionId))?.message
+  }
+
+  /** Peer name recorded for a session from peer-tagged live chunks, if any. */
+  getPeerName(sessionId: string): string | undefined {
+    return this.sessions.get(normalizeSessionId(sessionId))?.peer
+  }
+
+  /** Snapshot of all peer-tagged sessions currently tracked in this store. */
+  getPeerSessions(): readonly PeerSessionSnapshot[] {
+    return this.peerSnapshot
+  }
+
+  /** Subscribe to changes in the set of peer-tagged live sessions. */
+  subscribePeers(listener: () => void): () => void {
+    this.peerListeners.add(listener)
+    return () => {
+      this.peerListeners.delete(listener)
+    }
   }
 
   /** Subscribe to live message updates for a child session. */
@@ -180,6 +492,7 @@ export class SubagentStreamStore {
         }
       })
     )
+    this.refreshPeerSnapshot()
   }
 
   /** Release a live snapshot after the caller has adopted persisted history. */
@@ -187,17 +500,22 @@ export class SubagentStreamStore {
     const key = normalizeSessionId(sessionId)
     const session = this.sessions.get(key)
     if (!session) return
+    const wasPeer = Boolean(session.peer)
     this.sessions.delete(key)
     this.releasedSessions.add(key)
     this.closeReader(session)
     session.seenKeys.clear()
     this.notify(key)
+    if (wasPeer) {
+      this.refreshPeerSnapshot()
+    }
   }
 
   /** Close readers and discard snapshots when the owning chat changes or unmounts. */
   dispose(): void {
     for (const key of this.sessions.keys()) this.release(key)
     this.releasedSessions.clear()
+    this.refreshPeerSnapshot()
   }
 
   private closeReader(session: SubagentSession): void {
@@ -210,6 +528,31 @@ export class SubagentStreamStore {
     for (const listener of this.listeners.get(key) ?? []) listener()
   }
 
+  private refreshPeerSnapshot(): void {
+    const next: PeerSessionSnapshot[] = []
+    for (const session of this.sessions.values()) {
+      if (session.peer) {
+        next.push({
+          sessionId: session.sessionId,
+          peer: session.peer,
+          message: session.message,
+        })
+      }
+    }
+    const resolved = next.length === 0 ? EMPTY_PEER_SESSIONS : next
+    const same =
+      resolved.length === this.peerSnapshot.length &&
+      resolved.every(
+        (item, index) =>
+          item.sessionId === this.peerSnapshot[index]?.sessionId &&
+          item.peer === this.peerSnapshot[index]?.peer &&
+          item.message === this.peerSnapshot[index]?.message
+      )
+    if (same) return
+    this.peerSnapshot = resolved
+    for (const listener of this.peerListeners) listener()
+  }
+
   private getOrCreateSession(sessionId: string): SubagentSession {
     const key = normalizeSessionId(sessionId)
     const existing = this.sessions.get(key)
@@ -217,6 +560,7 @@ export class SubagentStreamStore {
       return existing
     }
     const session: SubagentSession = {
+      sessionId,
       seenKeys: new Set(),
       controller: null,
       reader: null,
@@ -239,7 +583,12 @@ export class SubagentStreamStore {
     })
     session.reader = readSession(session, stream, () => {
       // A disposed reader can finish draining after a new chat has subscribed.
-      if (this.sessions.get(key) === session) this.notify(key)
+      if (this.sessions.get(key) === session) {
+        this.notify(key)
+        if (session.peer) {
+          this.refreshPeerSnapshot()
+        }
+      }
     })
   }
 }

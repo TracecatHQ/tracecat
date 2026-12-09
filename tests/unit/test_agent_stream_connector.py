@@ -671,3 +671,72 @@ def test_unified_stream_event_preliminary_wire_round_trip() -> None:
     # Default stays off and is omitted, keeping existing payloads unchanged.
     assert final.preliminary is False
     assert "preliminary" not in final.to_dict()
+
+
+@pytest.mark.anyio
+async def test_stream_events_carries_optional_peer_and_ignores_invalid_peer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warning = MagicMock()
+    monkeypatch.setattr(stream_connector.logger, "warning", warning)
+
+    peer_session_id = uuid.uuid4()
+    plain_child_id = uuid.uuid4()
+    bad_peer_id = uuid.uuid4()
+    stream = _stream_with_entries(
+        [
+            (
+                "1-0",
+                {
+                    "kind": "session-event",
+                    "session_id": str(peer_session_id),
+                    "event_id": "peer-e1",
+                    "peer": "researcher-1",
+                    "event": {"type": "text_delta", "part_id": 0, "text": "peer hi"},
+                },
+            ),
+            (
+                "2-0",
+                {
+                    "kind": "session-event",
+                    "session_id": str(plain_child_id),
+                    "event_id": "child-e1",
+                    "event": {"type": "text_delta", "part_id": 0, "text": "child hi"},
+                },
+            ),
+            (
+                "3-0",
+                {
+                    "kind": "session-event",
+                    "session_id": str(bad_peer_id),
+                    "event_id": "bad-e1",
+                    "peer": "INVALID PEER!",
+                    "event": {"type": "text_delta", "part_id": 0, "text": "still kept"},
+                },
+            ),
+        ]
+    )
+
+    events = [
+        event
+        async for event in stream._stream_events(
+            AsyncMock(side_effect=[False, True]), last_id="0-0"
+        )
+    ]
+
+    assert len(events) == 3
+    peer_ev, plain_ev, bad_ev = events
+    assert isinstance(peer_ev, StreamSessionEvent)
+    assert peer_ev.peer == "researcher-1"
+    peer_payload = orjson.loads(peer_ev.sse().splitlines()[2].removeprefix("data: "))
+    assert peer_payload["peer"] == "researcher-1"
+
+    assert isinstance(plain_ev, StreamSessionEvent)
+    assert plain_ev.peer is None
+    plain_payload = orjson.loads(plain_ev.sse().splitlines()[2].removeprefix("data: "))
+    assert "peer" not in plain_payload
+
+    assert isinstance(bad_ev, StreamSessionEvent)
+    assert bad_ev.peer is None
+    assert bad_ev.event.text == "still kept"
+    warning.assert_called_once()

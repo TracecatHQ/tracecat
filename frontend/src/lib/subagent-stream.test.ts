@@ -4,8 +4,14 @@
 import type { UIMessage, UIMessageChunk } from "ai"
 import {
   type AgentChunkData,
+  collectTurnPeers,
+  getPeerSpawnInfo,
   getSubagentSessionId,
+  PEER_MESSAGE_DATA_PART_TYPE,
+  PEER_NOTICE_DATA_PART_TYPE,
   parseAgentChunkData,
+  parsePeerMessageData,
+  parsePeerNoticeData,
   SubagentStreamStore,
 } from "@/lib/subagent-stream"
 
@@ -199,5 +205,162 @@ describe("getSubagentSessionId", () => {
     expect(getSubagentSessionId(`{'session_id': '${CHILD_A}'}`)).toBe(CHILD_A)
     expect(getSubagentSessionId({ session_id: "not-a-uuid" })).toBeNull()
     expect(getSubagentSessionId(undefined)).toBeNull()
+  })
+})
+
+describe("peer stream helpers and grouping", () => {
+  it("parses optional peer tag on agent chunk payloads", () => {
+    const base = {
+      session_id: CHILD_A,
+      event_id: "e1",
+      index: 0,
+      chunk: { type: "start", messageId: CHILD_A },
+    }
+    expect(parseAgentChunkData({ ...base, peer: "researcher" })).toEqual({
+      ...base,
+      peer: "researcher",
+    })
+    expect(parseAgentChunkData({ ...base, peer: "" })).toEqual(base)
+    expect(parseAgentChunkData({ ...base, peer: 123 })).toEqual(base)
+  })
+
+  it("tracks peer sessions in SubagentStreamStore separately from subagents", async () => {
+    const store = new SubagentStreamStore()
+    const peerListener = jest.fn()
+    const unsub = store.subscribePeers(peerListener)
+
+    // Non-peer subagent chunk does not appear in peer sessions.
+    store.ingest(chunk(CHILD_A, "a0", 0, { type: "start", messageId: CHILD_A }))
+    expect(store.getPeerSessions()).toEqual([])
+    expect(store.getPeerName(CHILD_A)).toBeUndefined()
+    expect(peerListener).not.toHaveBeenCalled()
+
+    // Peer-tagged chunk registers the peer session and notifies peer subscribers.
+    store.ingest({
+      ...chunk(CHILD_B, "b0", 0, { type: "start", messageId: CHILD_B }),
+      peer: "analyst",
+    })
+    expect(store.getPeerName(CHILD_B)).toBe("analyst")
+    expect(store.getPeerSessions()).toEqual([
+      { sessionId: CHILD_B, peer: "analyst", message: undefined },
+    ])
+    expect(peerListener).toHaveBeenCalledTimes(1)
+
+    // Referentially stable snapshot when unchanged.
+    const snap1 = store.getPeerSessions()
+    const snap2 = store.getPeerSessions()
+    expect(snap1).toBe(snap2)
+
+    await store.complete()
+    unsub()
+    store.dispose()
+  })
+
+  it("parses peer_spawn, peer-message, and peer-notice payloads", () => {
+    expect(
+      getPeerSpawnInfo({
+        session_id: CHILD_A,
+        peer: "analyst",
+        alias: "Triage",
+        status: "running",
+      })
+    ).toEqual({
+      sessionId: CHILD_A,
+      peer: "analyst",
+      alias: "Triage",
+      status: "running",
+    })
+
+    expect(
+      parsePeerMessageData({
+        from_peer: "root",
+        session_id: CHILD_A,
+        hop: 1,
+        text: "Run triage",
+      })
+    ).toEqual({
+      from_peer: "root",
+      session_id: CHILD_A,
+      hop: 1,
+      text: "Run triage",
+    })
+    expect(parsePeerMessageData({ from_peer: "root" })).toBeNull()
+
+    expect(
+      parsePeerNoticeData({
+        peer: "analyst",
+        session_id: CHILD_A,
+        status: "completed",
+        chars: 120,
+        excerpt: "Done",
+      })
+    ).toEqual({
+      peer: "analyst",
+      session_id: CHILD_A,
+      status: "completed",
+      submission_id: null,
+      chars: 120,
+      excerpt: "Done",
+      reason: null,
+    })
+    expect(parsePeerNoticeData({ peer: "" })).toBeNull()
+  })
+
+  it("groups spawned, noticed, and unanchored live peers deduplicated by sessionId", () => {
+    const messages: UIMessage[] = [
+      {
+        id: "m1",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "call_1",
+            state: "output-available",
+            input: { name: "analyst", task: "Inspect alerts" },
+            output: { session_id: CHILD_A, peer: "analyst", status: "running" },
+          } as never,
+        ],
+      },
+      {
+        id: "m2",
+        role: "system",
+        parts: [
+          {
+            type: PEER_NOTICE_DATA_PART_TYPE,
+            data: {
+              peer: "analyst",
+              session_id: CHILD_A,
+              status: "completed",
+            },
+          } as never,
+          {
+            type: PEER_MESSAGE_DATA_PART_TYPE,
+            data: {
+              from_peer: "reviewer",
+              session_id: CHILD_B,
+              text: "Second opinion ready",
+            },
+          } as never,
+        ],
+      },
+    ]
+
+    const peers = collectTurnPeers(messages, [
+      { sessionId: CHILD_B, peer: "reviewer", message: undefined },
+    ])
+
+    expect(peers).toHaveLength(2)
+    expect(peers[0]).toMatchObject({
+      sessionId: CHILD_A,
+      peer: "analyst",
+      task: "Inspect alerts",
+      status: "completed",
+      isLive: false,
+    })
+    expect(peers[1]).toMatchObject({
+      sessionId: CHILD_B,
+      peer: "reviewer",
+      isLive: true,
+    })
   })
 })

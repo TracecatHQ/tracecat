@@ -40,6 +40,10 @@ import {
 import { ApprovalRequestPart } from "@/components/chat/approval-request-part"
 import { AgentReplyText } from "@/components/chat/artifact-mention"
 import {
+  PeerMessagePart,
+  PeerNoticeLine,
+} from "@/components/chat/peer-thread-part"
+import {
   getResourceToolDisplay,
   ResourceToolName,
   type ResourceToolNames,
@@ -80,7 +84,19 @@ import {
   type ToolDenial,
   USER_MESSAGE_DATA_PART_TYPE,
 } from "@/lib/chat"
-import { getSubagentSessionId, SUBAGENT_TOOL_NAME } from "@/lib/subagent-stream"
+import {
+  getSubagentSessionId,
+  PEER_LIST_TOOL_NAME,
+  PEER_MESSAGE_DATA_PART_TYPE,
+  PEER_NOTICE_DATA_PART_TYPE,
+  PEER_OUTPUT_TOOL_NAME,
+  PEER_SEND_TOOL_NAME,
+  PEER_SPAWN_TOOL_NAME,
+  type PeerThreadDescriptor,
+  parsePeerMessageData,
+  parsePeerNoticeData,
+  SUBAGENT_TOOL_NAME,
+} from "@/lib/subagent-stream"
 import { reconstructActionType } from "@/lib/utils"
 import { ARTIFACT_DATA_PART_TYPE } from "@/types/workspace-chat-artifacts"
 
@@ -227,6 +243,18 @@ export function MessagePart({
         </TraceLine>
       </Trace>
     )
+  }
+
+  if (part.type === PEER_NOTICE_DATA_PART_TYPE) {
+    const notice = parsePeerNoticeData("data" in part ? part.data : null)
+    if (!notice) return null
+    return <PeerNoticeLine key={`${id}-${partIdx}`} notice={notice} />
+  }
+
+  if (part.type === PEER_MESSAGE_DATA_PART_TYPE) {
+    const peerMessage = parsePeerMessageData("data" in part ? part.data : null)
+    if (!peerMessage) return null
+    return <PeerMessagePart key={`${id}-${partIdx}`} message={peerMessage} />
   }
 
   if (part.type === USER_MESSAGE_DATA_PART_TYPE) {
@@ -392,6 +420,7 @@ export function isActivityPart(part: UIMessage["parts"][number]): boolean {
   return (
     part.type === "reasoning" ||
     part.type === "data-compaction" ||
+    part.type === PEER_NOTICE_DATA_PART_TYPE ||
     isToolUIPart(part)
   )
 }
@@ -437,6 +466,10 @@ function isNotableActivity(
 ): boolean {
   if (part.type === "data-compaction") {
     return getCompactionData(part.data).phase === "failed"
+  }
+  if (part.type === PEER_NOTICE_DATA_PART_TYPE) {
+    const notice = parsePeerNoticeData("data" in part ? part.data : null)
+    return notice !== null && notice.status !== "completed"
   }
   if (isToolUIPart(part)) {
     return (
@@ -485,7 +518,10 @@ export function getToolRunKey(part: UIMessage["parts"][number]): string | null {
     return null
   }
   const toolName = reconstructActionType(getToolName(part))
-  return toolName === SUBAGENT_TOOL_NAME ? null : toolName
+  if (toolName === SUBAGENT_TOOL_NAME || toolName === PEER_SPAWN_TOOL_NAME) {
+    return null
+  }
+  return toolName
 }
 
 /**
@@ -847,12 +883,91 @@ function SubagentToolPart({
   )
 }
 
+function derivePeerThreadState(
+  peer: PeerThreadDescriptor,
+  turnLive: boolean
+): { state: ToolState; isRunning: boolean } {
+  const terminal =
+    peer.status === "completed" ||
+    peer.status === "failed" ||
+    peer.status === "max_turns" ||
+    peer.status === "overflow" ||
+    peer.status === "cancelled"
+  const isRunning =
+    turnLive && !terminal && (peer.isLive || peer.status !== null)
+  if (isRunning) {
+    return { state: "input-available", isRunning: true }
+  }
+  if (
+    peer.status === "failed" ||
+    peer.status === "max_turns" ||
+    peer.status === "overflow"
+  ) {
+    return { state: "output-error", isRunning: false }
+  }
+  if (peer.status === "cancelled") {
+    return { state: "output-interrupted", isRunning: false }
+  }
+  return { state: "output-available", isRunning: false }
+}
+
+/**
+ * Collapsible thread card for a persistent in-tree peer agent.
+ * Renders the peer's live and persisted transcript (including follow-up
+ * agent-to-agent messages) and forwards inline approvals to the root handler.
+ */
+export function PeerThreadPart({
+  peer,
+  turnLive,
+  onSubmitApprovals,
+  defaultOpen,
+}: {
+  peer: PeerThreadDescriptor
+  turnLive: boolean
+  onSubmitApprovals?: (decisions: ApprovalDecision[]) => Promise<string[]>
+  defaultOpen: boolean
+}) {
+  const { state, isRunning } = derivePeerThreadState(peer, turnLive)
+  const title =
+    peer.alias && peer.alias !== peer.peer
+      ? `${peer.peer} (${peer.alias})`
+      : peer.peer
+  return (
+    <Tool defaultOpen={defaultOpen || isRunning} data-testid="peer-thread-card">
+      <ToolHeader
+        title={title}
+        state={state}
+        icon={
+          <MousePointerClickIcon className="size-4 text-muted-foreground" />
+        }
+      />
+      <ToolContent>
+        {peer.task ? (
+          <p className="line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">
+            {peer.task}
+          </p>
+        ) : null}
+        <SubagentTranscript
+          sessionId={peer.sessionId}
+          finished={!isRunning}
+          keepLiveOverlay
+          onSubmitApprovals={onSubmitApprovals}
+        />
+      </ToolContent>
+    </Tool>
+  )
+}
+
 function SubagentTranscript({
   sessionId,
   finished,
+  keepLiveOverlay = false,
+  onSubmitApprovals,
 }: {
   sessionId: string | null
   finished: boolean
+  keepLiveOverlay?: boolean
+  onSubmitApprovals?: (decisions: ApprovalDecision[]) => Promise<string[]>
 }) {
   const {
     messages,
@@ -861,7 +976,7 @@ function SubagentTranscript({
     isError,
     isRecoveryPaused,
     retryRecovery,
-  } = useSubagentTranscript({ sessionId, finished })
+  } = useSubagentTranscript({ sessionId, finished, keepLiveOverlay })
   // A cancelled child's own marker lists the tool calls the cancellation
   // aborted, so they render as interrupted rather than failed. Reuse the
   // shared empty set while streaming so memoized parts skip re-rendering.
@@ -909,6 +1024,7 @@ function SubagentTranscript({
             status={status}
             isLastMessage={message.id === lastMessageId}
             interruptedToolCallIds={interruptedToolCallIds}
+            onSubmitApprovals={onSubmitApprovals}
           />
         </div>
       ))}
@@ -952,6 +1068,38 @@ const TARGETED_TOOLS: Record<string, { targetKey: string; verbs: ToolVerbs }> =
     Glob: {
       targetKey: "pattern",
       verbs: { running: "Finding", done: "Found", failed: "Failed to find" },
+    },
+    [PEER_SPAWN_TOOL_NAME]: {
+      targetKey: "name",
+      verbs: {
+        running: "Spawning peer",
+        done: "Spawned peer",
+        failed: "Failed to spawn peer",
+      },
+    },
+    [PEER_SEND_TOOL_NAME]: {
+      targetKey: "to",
+      verbs: {
+        running: "Messaging",
+        done: "Messaged",
+        failed: "Failed to message",
+      },
+    },
+    [PEER_OUTPUT_TOOL_NAME]: {
+      targetKey: "name",
+      verbs: {
+        running: "Reading output from",
+        done: "Read output from",
+        failed: "Failed to read output from",
+      },
+    },
+    [PEER_LIST_TOOL_NAME]: {
+      targetKey: "name",
+      verbs: {
+        running: "Listing peers",
+        done: "Listed peers",
+        failed: "Failed to list peers",
+      },
     },
   }
 
