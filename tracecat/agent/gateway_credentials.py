@@ -481,7 +481,6 @@ async def get_catalog_credentials(
     - **Direct rows with ``encrypted_config``**: decrypt the row blob and
       augment for runtime consumers.
     """
-    check_scopes(role, "agent:read")
     organization_id = _require_organization_id(role)
 
     stmt = select(AgentCatalog).where(

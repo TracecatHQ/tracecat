@@ -8,6 +8,7 @@ import uuid
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import orjson
 import pytest
 from cryptography.fernet import Fernet
 from litellm.proxy._types import ProxyException
@@ -21,6 +22,7 @@ from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     AgentCatalog,
+    AgentCustomProvider,
     AgentModelAccess,
     Organization,
     OrganizationSecret,
@@ -33,7 +35,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
-from tracecat.secrets.encryption import encrypt_keyvalues
+from tracecat.secrets.encryption import encrypt_keyvalues, encrypt_value
 from tracecat.secrets.enums import SecretType
 from tracecat.secrets.schemas import SecretKeyValue
 
@@ -71,21 +73,91 @@ assert not loaded, f"Unexpected modules loaded by gateway: {loaded}"
 
 
 @pytest.mark.anyio
-async def test_get_catalog_credentials_enforces_agent_read_scope() -> None:
-    role = Role(
-        type="service",
-        user_id=None,
-        service_id="tracecat-llm-gateway",
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
+@pytest.mark.usefixtures("db")
+async def test_catalog_scope_gates_match_main_per_row_shape(
+    session: AsyncSession,
+    svc_organization: Organization,
+    svc_workspace: Workspace,
+    encryption_key: str,
+) -> None:
+    """Custom-provider and direct-encrypted rows require no agent:read (matching main); org-secret rows require agent:read."""
+    custom_provider = AgentCustomProvider(
+        organization_id=svc_organization.id,
+        display_name="Synthetic Custom",
+        base_url="https://custom.example.com/v1",
+        passthrough=False,
+        encrypted_config=encrypt_value(
+            orjson.dumps({"api_key": "sk-custom-no-scope"}),
+            key=encryption_key,
+        ),
+    )
+    session.add(custom_provider)
+    await session.flush()
+
+    custom_catalog = AgentCatalog(
+        organization_id=svc_organization.id,
+        custom_provider_id=custom_provider.id,
+        model_provider="custom-model-provider",
+        model_name="synthetic/model",
+        model_metadata={},
+    )
+    direct_encrypted_catalog = AgentCatalog(
+        organization_id=svc_organization.id,
+        model_provider="anthropic",
+        model_name="claude-sonnet-4-5",
+        model_metadata={},
+        encrypted_config=encrypt_keyvalues(
+            [SecretKeyValue(key="ANTHROPIC_API_KEY", value=SecretStr("sk-direct-row"))],
+            key=encryption_key,
+        ),
+    )
+    platform_catalog = AgentCatalog(
+        organization_id=None,
+        model_provider="openai",
+        model_name="gpt-4.1",
+        model_metadata={},
+    )
+    session.add_all([custom_catalog, direct_encrypted_catalog, platform_catalog])
+    await session.flush()
+    for row in (custom_catalog, direct_encrypted_catalog, platform_catalog):
+        session.add(
+            AgentModelAccess(
+                organization_id=svc_organization.id,
+                workspace_id=None,
+                catalog_id=row.id,
+            )
+        )
+    await session.commit()
+
+    role_without_agent_read = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        service_id="tracecat-api",
+        workspace_id=svc_workspace.id,
+        organization_id=svc_organization.id,
         scopes=frozenset({"case:read"}),
     )
-    with pytest.raises(ScopeDeniedError):
+
+    custom_creds = await gateway_credentials.get_catalog_credentials(
+        session, role=role_without_agent_read, catalog_id=custom_catalog.id
+    )
+    assert custom_creds == {
+        "CUSTOM_MODEL_PROVIDER_API_KEY": "sk-custom-no-scope",
+        "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://custom.example.com/v1",
+        "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "false",
+        "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "synthetic/model",
+    }
+
+    direct_creds = await gateway_credentials.get_catalog_credentials(
+        session, role=role_without_agent_read, catalog_id=direct_encrypted_catalog.id
+    )
+    assert direct_creds == {"ANTHROPIC_API_KEY": "sk-direct-row"}
+
+    with pytest.raises(ScopeDeniedError) as exc_info:
         await gateway_credentials.get_catalog_credentials(
-            AsyncMock(spec=AsyncSession),
-            role=role,
-            catalog_id=uuid.uuid4(),
+            session, role=role_without_agent_read, catalog_id=platform_catalog.id
         )
+    assert "agent:read" in exc_info.value.missing_scopes
 
 
 @pytest.mark.anyio
