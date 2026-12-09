@@ -6,6 +6,8 @@ import {
   type UIMessageChunk,
 } from "ai"
 import {
+  addHistoryBaselines,
+  countLiveMessagesBaseline,
   EMPTY_HISTORY_BASELINE,
   type HistoryBaseline,
   maxHistoryBaseline,
@@ -440,6 +442,10 @@ export class SubagentStreamStore {
   // adopted history, so a freshly mounted card in a later turn inherits the
   // exact prior-turn baseline without guessing from query-cache timing.
   private readonly adoptedBaselines = new Map<string, HistoryBaseline>()
+  // Minimum baselines from unobserved closed sessions whose history has not
+  // been re-read yet: `hasBaseline()` stays false so the next turn re-fetches,
+  // while the floor guarantees counts never regress if checkpointing lags.
+  private readonly unobservedFloors = new Map<string, HistoryBaseline>()
   // Archived live snapshots from closed generations that were superseded before
   // persistence caught up, so older cards never drop to empty while recovering.
   private readonly archivedGenerations = new Map<
@@ -559,6 +565,7 @@ export class SubagentStreamStore {
     return (
       this.sessions.get(key)?.baseline ??
       this.adoptedBaselines.get(key) ??
+      this.unobservedFloors.get(key) ??
       EMPTY_HISTORY_BASELINE
     )
   }
@@ -571,10 +578,12 @@ export class SubagentStreamStore {
     const key = normalizeSessionId(sessionId)
     if (this.sessions.has(key)) return
     const existing = this.adoptedBaselines.get(key)
-    this.adoptedBaselines.set(
-      key,
-      existing ? maxHistoryBaseline(existing, baseline) : baseline
-    )
+    const floor = this.unobservedFloors.get(key)
+    let next = existing ? maxHistoryBaseline(existing, baseline) : baseline
+    if (floor) {
+      next = maxHistoryBaseline(next, floor)
+    }
+    this.adoptedBaselines.set(key, next)
   }
 
   /** Peer name recorded for a session from peer-tagged live chunks, if any. */
@@ -609,7 +618,10 @@ export class SubagentStreamStore {
       subscribers.delete(listener)
       if (subscribers.size === 0) {
         this.listeners.delete(key)
-        if (this.sessions.get(key)?.closed) this.release(key)
+        const closing = this.sessions.get(key)
+        if (closing?.closed) {
+          this.dropUnobservedSession(key, closing)
+        }
       }
     }
   }
@@ -622,12 +634,34 @@ export class SubagentStreamStore {
         this.closeReader(session)
         await session.reader
         if (!this.listeners.has(key) && this.sessions.get(key) === session) {
-          session.seenKeys.clear()
-          this.sessions.delete(key)
+          this.dropUnobservedSession(key, session)
         }
       })
     )
     this.refreshPeerSnapshot()
+  }
+
+  /**
+   * Discard a closed session with no active subscribers and invalidate any
+   * stale `adoptedBaselines` entry so the next follow-up turn re-snapshots
+   * persisted history while preserving a monotonic floor from live output.
+   */
+  private dropUnobservedSession(key: string, session: SubagentSession): void {
+    const liveCounts = countLiveMessagesBaseline(session.messagesSnapshot)
+    const floor = addHistoryBaselines(session.baseline, liveCounts)
+    const existingFloor = this.unobservedFloors.get(key)
+    this.unobservedFloors.set(
+      key,
+      existingFloor ? maxHistoryBaseline(existingFloor, floor) : floor
+    )
+    this.adoptedBaselines.delete(key)
+    this.archivedGenerations.delete(key)
+    session.seenKeys.clear()
+    this.sessions.delete(key)
+    this.closeReader(session)
+    if (session.peer) {
+      this.refreshPeerSnapshot()
+    }
   }
 
   /** Release a live snapshot after the caller has adopted persisted history. */
@@ -656,12 +690,15 @@ export class SubagentStreamStore {
     if (!session) return
     if (options?.adoptedBaseline) {
       const existing = this.adoptedBaselines.get(key)
-      this.adoptedBaselines.set(
-        key,
-        existing
-          ? maxHistoryBaseline(existing, options.adoptedBaseline)
-          : options.adoptedBaseline
-      )
+      const floor = this.unobservedFloors.get(key)
+      let next = existing
+        ? maxHistoryBaseline(existing, options.adoptedBaseline)
+        : options.adoptedBaseline
+      if (floor) {
+        next = maxHistoryBaseline(next, floor)
+      }
+      this.adoptedBaselines.set(key, next)
+      this.unobservedFloors.delete(key)
     }
     const wasPeer = Boolean(session.peer)
     this.sessions.delete(key)
@@ -687,6 +724,7 @@ export class SubagentStreamStore {
     for (const key of this.sessions.keys()) this.release(key)
     this.releasedKeys.clear()
     this.adoptedBaselines.clear()
+    this.unobservedFloors.clear()
     this.archivedGenerations.clear()
     this.refreshPeerSnapshot()
   }
@@ -740,6 +778,7 @@ export class SubagentStreamStore {
       baseline:
         baselineOverride ??
         this.adoptedBaselines.get(key) ??
+        this.unobservedFloors.get(key) ??
         EMPTY_HISTORY_BASELINE,
       previousMessages,
       messagesSnapshot: previousMessages,
@@ -796,11 +835,15 @@ async function readSession(
       onError: (error) =>
         console.error("Failed to process subagent stream", error),
     })) {
-      session.message = message
+      const keyedMessage: UIMessage =
+        session.previousMessages.length > 0
+          ? { ...message, id: `${message.id}:gen:${session.generation}` }
+          : message
+      session.message = keyedMessage
       session.messagesSnapshot =
         session.previousMessages.length > 0
-          ? [...session.previousMessages, message]
-          : [message]
+          ? [...session.previousMessages, keyedMessage]
+          : [keyedMessage]
       onMessage()
     }
   } catch (error) {

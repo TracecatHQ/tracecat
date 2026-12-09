@@ -1848,7 +1848,8 @@ describe("persistent peer transcript overlay", () => {
         )
       })
 
-      // Neither card loses Turn 1's uncheckpointed response.
+      // Neither card loses Turn 1's uncheckpointed response, and carried
+      // generations have distinct message IDs so React keys never collide.
       await waitFor(() =>
         expect(
           turn2Card.result.current.messages.flatMap((m) =>
@@ -1856,6 +1857,9 @@ describe("persistent peer transcript overlay", () => {
           )
         ).toEqual(["Important first response", "Second response"])
       )
+      expect(
+        new Set(turn2Card.result.current.messages.map((m) => m.id)).size
+      ).toBe(2)
       expect(
         turn1Card.result.current.messages.flatMap((m) =>
           m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
@@ -1910,5 +1914,101 @@ describe("persistent peer transcript overlay", () => {
       jest.clearAllTimers()
       jest.useRealTimers()
     }
+  })
+
+  it("clears a stale live approval card once recovery loads the completed tool result", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValue(savedHistory())
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let status: ChatStatus = "streaming"
+    let turnLive = true
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+
+    const view = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: !turnLive,
+          isPeer: true,
+          keepLiveOverlay: turnLive,
+        }),
+      { wrapper }
+    )
+    act(() => {
+      const approvalChunks: UIMessageChunk[] = [
+        { type: "start", messageId: CHILD_ID },
+        {
+          type: "data-approval-request",
+          data: [
+            {
+              tool_call_id: "call-decided-elsewhere",
+              tool_name: "run_query",
+              args: { q: "select 1" },
+              status: "pending",
+            },
+          ],
+        } as unknown as UIMessageChunk,
+      ]
+      approvalChunks.forEach((chunk, index) =>
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "appr-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      )
+    })
+    await waitFor(() =>
+      expect(
+        view.result.current.messages.flatMap((m) => m.parts.map((p) => p.type))
+      ).toContain("data-approval-request")
+    )
+
+    // Another tab approves and completes the tool; recovery fetches the terminal tool.
+    fetchHistory.mockResolvedValue({
+      id: CHILD_ID,
+      messages: [
+        {
+          id: "saved-done-tool",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-run_query",
+              toolCallId: "call-decided-elsewhere",
+              state: "output-available",
+              input: { q: "select 1" },
+              output: { rows: 1 },
+            },
+          ],
+        },
+      ],
+    } as unknown as AgentSessionsGetSessionVercelResponse)
+
+    await act(async () => {
+      await store.complete()
+      status = "ready"
+      turnLive = false
+      view.rerender()
+    })
+    await waitFor(() => expect(store.getMessage(CHILD_ID)).toBeUndefined())
+    expect(
+      view.result.current.messages.flatMap((m) => m.parts.map((p) => p.type))
+    ).toEqual(["tool-run_query"])
+
+    view.unmount()
+    store.dispose()
+    queryClient.clear()
   })
 })

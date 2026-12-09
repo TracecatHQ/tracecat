@@ -981,7 +981,10 @@ describe("peer stream helpers and grouping", () => {
       cancellations: 0,
     })
     expect(store.getGenerationMessages(CHILD_A, gen1 as number)).toHaveLength(1)
-    expect(store.getMessages(CHILD_A)).toHaveLength(2)
+    const rolledMessages = store.getMessages(CHILD_A)
+    expect(rolledMessages).toHaveLength(2)
+    // Rolled-over generations must carry distinct message IDs for React keys.
+    expect(rolledMessages[0]?.id).not.toBe(rolledMessages[1]?.id)
 
     const persistedThroughTurn1: UIMessage[] = [
       { id: "m0", role: "assistant", parts: [{ type: "text", text: "Done" }] },
@@ -990,7 +993,7 @@ describe("peer stream helpers and grouping", () => {
     expect(
       hasUncheckpointedLiveParts(
         persistedThroughTurn1,
-        store.getMessages(CHILD_A),
+        rolledMessages,
         store.getBaseline(CHILD_A)
       )
     ).toBe(true)
@@ -1002,5 +1005,96 @@ describe("peer stream helpers and grouping", () => {
 
     unsub()
     store.dispose()
+  })
+
+  it("invalidates stale baselines and advances floor when an unobserved peer turn completes", async () => {
+    const store = new SubagentStreamStore()
+    store.recordPersistedBaseline(CHILD_A, {
+      texts: 1,
+      compactions: 0,
+      cancellations: 0,
+    })
+    expect(store.hasBaseline(CHILD_A)).toBe(true)
+
+    // Turn 2 runs while the peer card is collapsed (no subscribers).
+    for (const [index, chunk] of [
+      { type: "start" as const, messageId: CHILD_A },
+      { type: "text-start" as const, id: "unobs-t2" },
+      { type: "text-delta" as const, id: "unobs-t2", delta: "Done" },
+    ].entries()) {
+      store.ingest({
+        session_id: CHILD_A,
+        event_id: "unobs-e1",
+        index,
+        peer: "analyst",
+        chunk,
+      })
+    }
+    await store.complete()
+
+    // Unobserved session was dropped; `hasBaseline` must be false so the next
+    // send refreshes from the server, while the floor prevents regression to 1.
+    expect(store.hasBaseline(CHILD_A)).toBe(false)
+    expect(store.getBaseline(CHILD_A).texts).toBe(2)
+
+    // Even if a pre-turn fetch sees a lagged server (1 text), the floor keeps 2.
+    store.recordPersistedBaseline(CHILD_A, {
+      texts: 1,
+      compactions: 0,
+      cancellations: 0,
+    })
+    expect(store.hasBaseline(CHILD_A)).toBe(true)
+    expect(store.getBaseline(CHILD_A).texts).toBe(2)
+
+    store.dispose()
+  })
+
+  it("drops a stale live approval card when persisted history already has a terminal tool result", () => {
+    const persistedCompleted: UIMessage[] = [
+      {
+        id: "saved-tool-done",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-run_query",
+            toolCallId: "call-approved-elsewhere",
+            state: "output-available",
+            input: { q: "select 1" },
+            output: { rows: 1 },
+          } as never,
+        ],
+      },
+    ]
+    const livePendingApproval: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [
+          {
+            type: "data-approval-request",
+            data: [
+              {
+                tool_call_id: "call-approved-elsewhere",
+                tool_name: "run_query",
+                args: { q: "select 1" },
+                status: "pending",
+              },
+            ],
+          } as never,
+        ],
+      },
+    ]
+
+    const merged = mergePersistedAndLiveMessages(
+      persistedCompleted,
+      livePendingApproval
+    )
+    expect(merged).toHaveLength(1)
+    expect(merged.flatMap((m) => m.parts.map((p) => p.type))).toEqual([
+      "tool-run_query",
+    ])
+    expect(
+      hasUncheckpointedLiveParts(persistedCompleted, livePendingApproval)
+    ).toBe(false)
   })
 })

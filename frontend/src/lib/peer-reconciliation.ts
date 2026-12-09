@@ -46,6 +46,43 @@ export function maxHistoryBaseline(
   }
 }
 
+/** Return the component-wise sum of two monotonic history baselines. */
+export function addHistoryBaselines(
+  a: HistoryBaseline,
+  b: HistoryBaseline
+): HistoryBaseline {
+  return {
+    texts: a.texts + b.texts,
+    compactions: a.compactions + b.compactions,
+    cancellations: a.cancellations + b.cancellations,
+  }
+}
+
+/** Count persisted-equivalent baseline entries across live messages. */
+export function countLiveMessagesBaseline(
+  messages: readonly UIMessage[]
+): HistoryBaseline {
+  let texts = 0
+  let compactions = 0
+  let cancellations = 0
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (
+        message.role === "assistant" &&
+        (part.type === "text" || part.type === "reasoning") &&
+        part.text.trim()
+      ) {
+        texts += 1
+      } else if (getCompactionPhase(part) === "completed") {
+        compactions += 1
+      } else if (getCancelledSignature(part) !== null) {
+        cancellations += 1
+      }
+    }
+  }
+  return { texts, compactions, cancellations }
+}
+
 /** Count monotonic persisted assistant texts and markers across messages. */
 export function countHistoryBaseline(
   messages: readonly UIMessage[]
@@ -299,18 +336,24 @@ function mergePersistedAndLive(
         "data" in part &&
         Array.isArray(part.data)
       ) {
-        const remainingCards = part.data.filter(
-          (item) =>
-            !(
-              item &&
-              typeof item === "object" &&
-              typeof (item as { tool_call_id?: unknown }).tool_call_id ===
-                "string" &&
-              persistedApprovalIds.has(
-                (item as { tool_call_id: string }).tool_call_id
-              )
-            )
-        )
+        const remainingCards = part.data.filter((item) => {
+          if (
+            !item ||
+            typeof item !== "object" ||
+            typeof (item as { tool_call_id?: unknown }).tool_call_id !==
+              "string"
+          ) {
+            return true
+          }
+          const callId = (item as { tool_call_id: string }).tool_call_id
+          // Drop stale live approval cards once persisted history already
+          // carries that approval card OR a terminal result for the call
+          // (for example when another tab approved and completed the call).
+          return (
+            !persistedApprovalIds.has(callId) &&
+            persistedToolState.get(callId) !== "terminal"
+          )
+        })
         if (remainingCards.length === 0) continue
         remainingParts.push({ ...part, data: remainingCards })
         continue

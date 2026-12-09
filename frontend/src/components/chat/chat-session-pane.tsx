@@ -150,8 +150,8 @@ import { ARTIFACT_DATA_PART_TYPE } from "@/types/workspace-chat-artifacts"
 const APPROVAL_REFRESH_MS = 5_000
 /** Maximum collapsed historical peers to snapshot before a follow-up turn. */
 const MAX_PRE_TURN_PEER_BASELINES = 10
-/** Bound pre-turn peer baseline snapshots so a slow peer never stalls Send. */
-const PEER_BASELINE_PREFETCH_TIMEOUT_MS = 1_500
+/** Bound pre-turn peer baseline snapshots so an unreachable peer never hangs Send. */
+const PEER_BASELINE_PREFETCH_TIMEOUT_MS = 10_000
 /** Bound pre-submit peer approval refetches so a hung peer falls through to server validation. */
 const PEER_APPROVAL_REFETCH_TIMEOUT_MS = 3_000
 
