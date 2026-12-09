@@ -232,7 +232,12 @@ class SyncNames:
     """Each row's id by Git name, for import: by mapped source id, else by
     ref, else by the id minted for it. A mapping names its row even after a
     rename, so it wins over a ref; a minted id can equal another row's ref,
-    so a ref wins over it."""
+    so a ref wins over it, as the tag and dropdown imports bind that name.
+
+    One case differs: a pull that skips an unmapped row's own file as
+    unchanged, while another row's ref equals the id minted for it, binds the
+    name to the ref's row here. That needs the file to come from another
+    workspace or by hand, since a full push maps every row it projects."""
 
 
 _TEMP_NAME_PREFIX = "__tracecat_sync_tmp_"
