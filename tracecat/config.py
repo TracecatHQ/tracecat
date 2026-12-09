@@ -133,12 +133,18 @@ TRACECAT__API_DOCS_ENABLED = env_bool(
     "TRACECAT__API_DOCS_ENABLED",
     default=TRACECAT__APP_ENV == "development",
 )
-"""Serve FastAPI OpenAPI schema and interactive docs routes (/openapi.json, /docs, /redoc).
+"""Serve interactive FastAPI docs UIs (/docs, /redoc) and build /openapi.json in-process.
 
-Defaults to enabled in development and disabled in staging/production so
-generating the full OpenAPI schema does not incur permanent RSS overhead or
-block the API event loop.
+Defaults to enabled in development and disabled in staging/production. When off,
+/docs and /redoc return 404 and /openapi.json is served from the prebuilt file
+at TRACECAT__API_OPENAPI_SPEC_PATH (falling back to in-process generation if
+missing) so pods avoid permanent RSS overhead and event-loop stalls.
 """
+
+TRACECAT__API_OPENAPI_SPEC_PATH = (
+    os.environ.get("TRACECAT__API_OPENAPI_SPEC_PATH") or ""
+).strip() or "/app/openapi.json"
+"""Path to the prebuilt OpenAPI schema served at /openapi.json when API docs UIs are off."""
 TRACECAT__PUBLIC_API_URL = os.environ.get(
     "TRACECAT__PUBLIC_API_URL", "http://localhost/api"
 )

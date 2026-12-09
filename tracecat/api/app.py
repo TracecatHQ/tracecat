@@ -1,5 +1,7 @@
+import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import (
@@ -12,7 +14,7 @@ from fastapi import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import ORJSONResponse
+from fastapi.responses import FileResponse, JSONResponse, ORJSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from sqlalchemy.exc import DBAPIError
@@ -813,6 +815,45 @@ async def check_health() -> HealthResponse:
     return HealthResponse(status="ok")
 
 
+def _has_prebuilt_openapi_spec(path: Path) -> bool:
+    """Return True when ``path`` is a readable, non-empty regular file."""
+    try:
+        return path.is_file() and os.access(path, os.R_OK) and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _register_prebuilt_openapi_route(app: FastAPI) -> None:
+    """Serve ``/openapi.json`` from the prebuilt image artifact when docs UIs are off.
+
+    Falls back to FastAPI's in-process ``app.openapi()`` builder (logging one
+    startup warning) if the prebuilt file is missing or unreadable so callers
+    never receive a 404 for ``/openapi.json``.
+    """
+    spec_path = Path(config.TRACECAT__API_OPENAPI_SPEC_PATH)
+    if not _has_prebuilt_openapi_spec(spec_path):
+        logger.warning(
+            "Prebuilt OpenAPI spec not found; falling back to in-process generation",
+            path=str(spec_path),
+        )
+
+    async def serve_prebuilt_openapi(_request: Request) -> Response:
+        if _has_prebuilt_openapi_spec(spec_path):
+            return FileResponse(
+                spec_path,
+                media_type="application/json",
+                headers={"Cache-Control": "public, max-age=300"},
+            )
+        return JSONResponse(app.openapi())
+
+    app.add_route(
+        "/openapi.json",
+        serve_prebuilt_openapi,
+        methods=["GET"],
+        include_in_schema=False,
+    )
+
+
 def create_app(**kwargs) -> FastAPI:
     # uvicorn's access log writes the raw request path, which carries the
     # secret segment of webhook and ingest URLs.
@@ -1062,6 +1103,8 @@ def create_app(**kwargs) -> FastAPI:
     app.add_api_route("/info", info, methods=["GET"], include_in_schema=False)
     app.add_api_route("/health", check_health, methods=["GET"], tags=["public"])
     app.add_api_route("/version", get_app_version, methods=["GET"], tags=["info"])
+    if not docs_enabled and openapi_url is None:
+        _register_prebuilt_openapi_route(app)
     include_api_extension_routers(app)
     get_channel_bot_admin()  # Fail startup on two installed channel bot admins.
 

@@ -98,7 +98,7 @@ If you build locally with `docker-compose.local.yml`, substitute that file for `
 
 Once deployed, access your instance at:
 - UI: `http://localhost:${PUBLIC_APP_PORT}`
-- API docs: `http://localhost:${PUBLIC_APP_PORT}/api/docs`
+- OpenAPI schema: `http://localhost:${PUBLIC_APP_PORT}/api/openapi.json` (Swagger UI at `/api/docs` and ReDoc at `/api/redoc` are off by default; set `TRACECAT__API_DOCS_ENABLED=true` to enable them)
 - MCP: `http://localhost:${PUBLIC_APP_PORT}/mcp`
 
 <Warning>

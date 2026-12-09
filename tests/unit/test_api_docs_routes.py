@@ -1,4 +1,4 @@
-"""Tests for gating FastAPI OpenAPI and interactive docs routes."""
+"""Tests for prebuilt OpenAPI serving, build-time verification, and docs UI gating."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tracecat import config
+from tracecat.api import app as app_module
 from tracecat.api.app import create_app
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -54,28 +55,218 @@ def test_api_docs_enabled_config_defaults_and_overrides(
         importlib.reload(config)
 
 
-def test_docs_and_openapi_routes_return_404_when_disabled(
+@pytest.mark.parametrize(
+    ("raw_path", "expected"),
+    [
+        (None, "/app/openapi.json"),
+        ("", "/app/openapi.json"),
+        ("   ", "/app/openapi.json"),
+        ("/custom/openapi.json", "/custom/openapi.json"),
+    ],
+)
+def test_api_openapi_spec_path_config(
     monkeypatch: pytest.MonkeyPatch,
+    raw_path: str | None,
+    expected: str,
 ) -> None:
-    """Disabling API docs unmounts OpenAPI/Swagger/ReDoc routes and avoids schema generation."""
+    """TRACECAT__API_OPENAPI_SPEC_PATH falls back to /app/openapi.json when unset or blank."""
+    if raw_path is None:
+        monkeypatch.delenv("TRACECAT__API_OPENAPI_SPEC_PATH", raising=False)
+    else:
+        monkeypatch.setenv("TRACECAT__API_OPENAPI_SPEC_PATH", raw_path)
+
+    try:
+        reloaded = importlib.reload(config)
+        assert reloaded.TRACECAT__API_OPENAPI_SPEC_PATH == expected
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config)
+
+
+def test_prebuilt_openapi_spec_matches_app_openapi_and_skips_in_process_build(
+    tmp_path: Path,
+) -> None:
+    """Generated file equals app.openapi() in production and serves without in-process build."""
+    spec_path = tmp_path / "openapi.json"
+    env = os.environ.copy()
+    env["TRACECAT__APP_ENV"] = "production"
+    env.pop("TRACECAT__API_DOCS_ENABLED", None)
+    env["TRACECAT__AUTH_TYPES"] = "basic,oidc"
+    env["OIDC_ISSUER"] = "https://issuer.example.com"
+    env["OIDC_CLIENT_ID"] = "openapi-client"
+    env["OIDC_CLIENT_SECRET"] = "openapi-client-secret"
+    env["USER_AUTH_SECRET"] = "openapi-stub-secret"
+
+    gen_result = subprocess.run(
+        [sys.executable, "-m", "tracecat.api.openapi_spec", str(spec_path)],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert gen_result.returncode == 0, gen_result.stdout + gen_result.stderr
+
+    # Verify serving and exact equivalence in a clean production-configured process.
+    verify_env = env.copy()
+    verify_env["TRACECAT__API_OPENAPI_SPEC_PATH"] = str(spec_path)
+    verify_script = """
+import json
+from pathlib import Path
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+from tracecat.api.openapi_spec import OpenAPIOpenIDStub
+
+spec_path = Path(__import__("os").environ["TRACECAT__API_OPENAPI_SPEC_PATH"])
+file_bytes = spec_path.read_bytes()
+file_spec = json.loads(file_bytes)
+assert "/openapi.json" not in file_spec["paths"]
+
+with patch("tracecat.auth.oidc.OpenID", OpenAPIOpenIDStub):
+    from tracecat.api.app import app
+
+assert app.openapi_url is None
+assert app.docs_url is None
+assert app.redoc_url is None
+
+client = TestClient(app)
+for path in ("/docs", "/docs/oauth2-redirect", "/redoc"):
+    assert client.get(path).status_code == 404, f"expected 404 for {path}"
+
+response = client.get("/openapi.json")
+assert response.status_code == 200
+assert response.headers["content-type"].startswith("application/json")
+assert response.headers["cache-control"] == "public, max-age=300"
+assert response.content == file_bytes
+assert app.openapi_schema is None
+
+in_process_spec = app.openapi()
+assert file_spec == in_process_spec
+assert list(file_spec["paths"].keys()) == list(in_process_spec["paths"].keys())
+"""
+    verify_result = subprocess.run(
+        [sys.executable, "-c", verify_script],
+        cwd=REPO_ROOT,
+        env=verify_env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert verify_result.returncode == 0, verify_result.stdout + verify_result.stderr
+
+
+def test_openapi_spec_cli_check_mode_detects_match_and_drift(
+    tmp_path: Path,
+) -> None:
+    """`python -m tracecat.api.openapi_spec --check` passes on matching spec and fails on drift."""
+    spec_path = tmp_path / "openapi.json"
+    env = os.environ.copy()
+    env["TRACECAT__APP_ENV"] = "production"
+    env["TRACECAT__API_DOCS_ENABLED"] = "false"
+    env["TRACECAT__AUTH_TYPES"] = "basic,oidc"
+    env["OIDC_ISSUER"] = "https://issuer.example.com"
+    env["OIDC_CLIENT_ID"] = "openapi-client"
+    env["OIDC_CLIENT_SECRET"] = "openapi-client-secret"
+    env["USER_AUTH_SECRET"] = "openapi-stub-secret"
+
+    gen_result = subprocess.run(
+        [sys.executable, "-m", "tracecat.api.openapi_spec", str(spec_path)],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert gen_result.returncode == 0, gen_result.stdout + gen_result.stderr
+
+    ok_result = subprocess.run(
+        [sys.executable, "-m", "tracecat.api.openapi_spec", "--check", str(spec_path)],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert ok_result.returncode == 0, ok_result.stdout + ok_result.stderr
+
+    # Mutate the baked spec and confirm --check exits non-zero.
+    mutated = json.loads(spec_path.read_text())
+    mutated["paths"].pop("/health", None)
+    spec_path.write_text(json.dumps(mutated))
+
+    drift_result = subprocess.run(
+        [sys.executable, "-m", "tracecat.api.openapi_spec", "--check", str(spec_path)],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert drift_result.returncode != 0
+    assert "does not match" in drift_result.stderr
+
+    # Missing file must also exit non-zero.
+    missing_result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tracecat.api.openapi_spec",
+            "--check",
+            str(tmp_path / "missing.json"),
+        ],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert missing_result.returncode != 0
+
+
+def test_missing_prebuilt_openapi_falls_back_with_startup_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Missing prebuilt spec logs one warning at startup and falls back to app.openapi()."""
+    missing_path = tmp_path / "does-not-exist.json"
     monkeypatch.setattr(config, "TRACECAT__API_DOCS_ENABLED", False)
+    monkeypatch.setattr(config, "TRACECAT__API_OPENAPI_SPEC_PATH", str(missing_path))
+
+    warnings: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        app_module.logger,
+        "warning",
+        lambda msg, **kwargs: warnings.append((msg, kwargs)),
+    )
 
     app = create_app()
-    assert app.openapi_url is None
-    assert app.docs_url is None
-    assert app.redoc_url is None
+    assert len(warnings) == 1
+    assert "Prebuilt OpenAPI spec not found" in warnings[0][0]
+    assert warnings[0][1]["path"] == str(missing_path)
 
     client = TestClient(app)
-    for path in ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"):
+    for path in ("/docs", "/docs/oauth2-redirect", "/redoc"):
         assert client.get(path).status_code == 404
 
-    assert app.openapi_schema is None
+    response = client.get("/openapi.json")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["openapi"].startswith("3.")
+    assert "/health" in payload["paths"]
+    assert "/openapi.json" not in payload["paths"]
+    assert app.openapi_schema is not None
 
 
 def test_docs_and_openapi_routes_return_200_when_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Enabling API docs serves OpenAPI schema and Swagger/ReDoc UI routes."""
+    """Enabling TRACECAT__API_DOCS_ENABLED serves Swagger UI, ReDoc, and in-process OpenAPI."""
     monkeypatch.setattr(config, "TRACECAT__API_DOCS_ENABLED", True)
 
     app = create_app()
@@ -96,7 +287,7 @@ def test_docs_and_openapi_routes_return_200_when_enabled(
 def test_generate_openapi_script_succeeds_with_docs_routes_disabled(
     tmp_path: Path,
 ) -> None:
-    """Offline OpenAPI schema generation works even when HTTP docs routes are off."""
+    """Frontend OpenAPI generation script still works when HTTP docs UIs are off."""
     output_path = tmp_path / "openapi.json"
     env = os.environ.copy()
     env["TRACECAT__APP_ENV"] = "production"
