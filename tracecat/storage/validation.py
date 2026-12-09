@@ -261,8 +261,12 @@ class FileSecurityValidator:
         detected_types: set[str] = set()
         detected_equiv: set[str] = set()
 
+        # Resolve the lazy matcher outside the match try-block so polyfile import
+        # or setup failures surface as server errors rather than FileContentMismatchError.
+        matcher = _get_magic_matcher()
+
         try:
-            matches = list(_get_magic_matcher().match(content))
+            matches = list(matcher.match(content))
             for match in matches:
                 mimetypes = getattr(match, "mimetypes", None)
                 if mimetypes:

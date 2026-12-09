@@ -256,3 +256,24 @@ def test_magic_matcher_is_cached_singleton() -> None:
     first = _get_magic_matcher()
     second = _get_magic_matcher()
     assert first is second
+
+
+def test_magic_matcher_setup_failure_propagates_instead_of_mismatch_error(
+    validator_basic: FileSecurityValidator,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Import or setup errors in polyfile must surface as server errors, not FileContentMismatchError."""
+
+    def _broken_matcher() -> object:
+        raise ImportError("synthetic polyfile load failure")
+
+    monkeypatch.setattr(
+        "tracecat.storage.validation._get_magic_matcher", _broken_matcher
+    )
+
+    with pytest.raises(ImportError, match="synthetic polyfile load failure"):
+        validator_basic.validate_file(
+            content=pdf_bytes(),
+            filename="doc.pdf",
+            declared_mime_type="application/pdf",
+        )
