@@ -85,20 +85,49 @@ PARENTS = {
 
 def test_a_parent_drop_covers_its_date_named_partitions() -> None:
     head = without(PARTITIONED, *((t[0], t[1], "old") for t in PARTITIONED))
-    assert find_drops([("base", PARTITIONED), ("r1", head)], PARENTS) == [
-        Drop("r1", "public", "changes", "old")
+    assert find_drops([("base", PARTITIONED), ("r1", head)], [PARENTS, PARENTS]) == [
+        Drop("r1", "public", "changes", "old"),
+        Drop("r1", "public", "changes_p202612", "old", via_parent=True),
+        Drop("r1", "public", "changes_p202701", "old", via_parent=True),
     ]
     tables_dropped = frozenset[tuple[str, str, str | None]]()
-    assert find_drops([("base", PARTITIONED), ("r1", tables_dropped)], PARENTS) == [
-        Drop("r1", "public", "changes", None)
+    assert find_drops(
+        [("base", PARTITIONED), ("r1", tables_dropped)], [PARENTS, {}]
+    ) == [
+        Drop("r1", "public", "changes", None),
+        Drop("r1", "public", "changes_p202612", None, via_parent=True),
+        Drop("r1", "public", "changes_p202701", None, via_parent=True),
     ]
 
 
 def test_a_partition_drop_without_its_parent_is_reported() -> None:
     head = without(PARTITIONED, ("public", "changes_p202612", "old"))
-    assert find_drops([("base", PARTITIONED), ("r1", head)], PARENTS) == [
+    assert find_drops([("base", PARTITIONED), ("r1", head)], [PARENTS, PARENTS]) == [
         Drop("r1", "public", "changes_p202612", "old")
     ]
+
+
+def test_a_partition_detached_earlier_keeps_its_own_drop() -> None:
+    detached = {("public", "changes_p202701"): ("public", "changes")}
+    head = without(PARTITIONED, *((t[0], t[1], "old") for t in PARTITIONED))
+    # r1 detaches changes_p202612; r2 drops "old" from every table.
+    steps = [("base", PARTITIONED), ("r1", PARTITIONED), ("r2", head)]
+    assert find_drops(steps, [PARENTS, detached, detached]) == [
+        Drop("r2", "public", "changes", "old"),
+        Drop("r2", "public", "changes_p202612", "old"),
+        Drop("r2", "public", "changes_p202701", "old", via_parent=True),
+    ]
+
+
+def test_drops_covered_by_a_parent_need_no_entry_but_obey_rule_1() -> None:
+    drops = [
+        Drop("r1", "public", "changes", "old"),
+        Drop("r1", "public", "changes_p202612", "old", via_parent=True),
+        Drop("r1", "public", "agent_preset", "library_skills", via_parent=True),
+    ]
+    errors = check_drops(drops, MAPPED, [entry("r1", "changes", "old")], ["r1"])
+    assert len(errors) == 1
+    assert "agent_preset.library_skills" in errors[0] and "rule 1" in errors[0]
 
 
 def test_a_rename_is_a_drop_of_the_old_name() -> None:

@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +88,9 @@ class Drop:
     schema: str
     table: str
     column: str | None  # None when the whole table is dropped
+    # A partition's drop that its parent's drop covers: rule 1 still applies,
+    # but it needs no entry of its own.
+    via_parent: bool = False
 
     @property
     def name(self) -> str:
@@ -118,14 +121,16 @@ def _last_removal[T](
 
 
 def find_drops(
-    steps: Sequence[tuple[str, Snapshot]], parents: Mapping[Table, Table] | None = None
+    steps: Sequence[tuple[str, Snapshot]],
+    parents: Sequence[Mapping[Table, Table]] | None = None,
 ) -> list[Drop]:
     """Compare the first snapshot (base head) with the last (this checkout's head).
 
     ``steps`` pairs each revision with the schema after it, starting with the
-    base head. Each drop names the revision that last removed it. A partition's
-    drop is left out when its parent (``parents`` maps partition to parent)
-    has the same drop in the same revision.
+    base head. Each drop names the revision that last removed it.
+    ``parents[i]`` maps each partition to its parent after step ``i``. A
+    partition's drop is marked ``via_parent`` when, just before the dropping
+    revision, it was attached to a parent that has the same drop in it.
     """
     if len(steps) < 2:
         return []
@@ -144,11 +149,13 @@ def find_drops(
     if not parents:
         return drops
     keys = {(d.revision, d.schema, d.table, d.column) for d in drops}
+    before = {revision: parents[i - 1] for i, (revision, _) in enumerate(steps) if i}
     return [
-        d
+        replace(d, via_parent=True)
+        if (parent := before[d.revision].get((d.schema, d.table))) is not None
+        and (d.revision, *parent, d.column) in keys
+        else d
         for d in drops
-        if (parent := parents.get((d.schema, d.table))) is None
-        or (d.revision, *parent, d.column) not in keys
     ]
 
 
@@ -219,7 +226,9 @@ def check_drops(
                 "commit's ORM still maps it, so the running app still reads it. "
                 "Stop using it in one release and drop it in a later one."
             )
-        elif not any(_matches(entry, drop) for entry in entries):
+        elif not drop.via_parent and not any(
+            _matches(entry, drop) for entry in entries
+        ):
             errors.append(
                 f"{drop.name} (dropped by {drop.revision}): rule 2, no matching "
                 f"entry in {DROPS_FILE}."
@@ -271,10 +280,10 @@ def load_mapped_tables(base_root: Path) -> dict[Table, frozenset[str]]:
 
 def migrate_and_snapshot(
     db_uri: str, base_head: str, new_revisions: Sequence[str]
-) -> tuple[list[tuple[str, Snapshot]], dict[Table, Table]]:
+) -> tuple[list[tuple[str, Snapshot]], list[dict[Table, Table]]]:
     """Migrate an empty database to ``base_head``, then step through the rest.
 
-    Returns the snapshot after each step and every partition's parent seen.
+    Returns the snapshot and each partition's parent after each step.
     """
     import sqlalchemy as sa
 
@@ -294,7 +303,7 @@ def migrate_and_snapshot(
     if versioned or snapshot():
         raise RuntimeError("The check needs an empty database.")
     steps: list[tuple[str, Snapshot]] = []
-    parents: dict[Table, Table] = {}
+    parents: list[dict[Table, Table]] = []
     for revision in (base_head, *new_revisions):
         # A subprocess per step, like the deploy job: env.py must import the
         # models before any revision file is loaded.
@@ -310,8 +319,10 @@ def migrate_and_snapshot(
                 raise RuntimeError(f"alembic upgrade {revision} did not reach it.")
         steps.append((revision, snapshot()))
         with engine.connect() as connection:
-            for cs, ct, ps, pt in connection.execute(sa.text(PARENTS_SQL)):
-                parents[(str(cs), str(ct))] = (str(ps), str(pt))
+            rows = connection.execute(sa.text(PARENTS_SQL))
+            parents.append(
+                {(str(cs), str(ct)): (str(ps), str(pt)) for cs, ct, ps, pt in rows}
+            )
     engine.dispose()
     return steps, parents
 
@@ -371,7 +382,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     print(
         f"Migration drop check OK: {len(new_revisions)} revision(s) after "
-        f"{base_head}, {len(drops)} drop(s), each listed in {DROPS_FILE}."
+        f"{base_head}, {sum(not d.via_parent for d in drops)} drop(s), each "
+        f"listed in {DROPS_FILE}."
     )
     return 0
 

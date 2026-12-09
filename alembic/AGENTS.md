@@ -50,7 +50,8 @@ to catch these:
   the server version, or existing data. CI migrates an empty database, so it
   only sees what runs there.
 - Changes to the check itself, its workflow step, or `alembic/drops.toml`
-  entries for drops that are not yours, and migrations that write files.
+  entries for drops that are not yours, and revision files that write files
+  or run code when imported.
 
 - Rule 1: a drop fails if the base commit's ORM (`Base.metadata`) still maps
   it. No entry overrides this.
