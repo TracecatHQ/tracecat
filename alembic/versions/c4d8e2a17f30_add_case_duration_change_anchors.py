@@ -54,8 +54,9 @@ def downgrade() -> None:
             sa.text(
                 f"SELECT count(*) FROM {TABLE} "
                 "WHERE start_event_type IS NULL OR end_event_type IS NULL "
-                # Event-only writes can store a JSON null document, which
-                # holds nothing; any other document would be lost.
+                # Writes from before the column stored None as SQL NULL left
+                # a JSON null document, which holds nothing; any other
+                # document would be lost.
                 "OR jsonb_typeof(start_anchor) <> 'null' "
                 "OR jsonb_typeof(end_anchor) <> 'null'"
             )
