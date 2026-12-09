@@ -11464,7 +11464,8 @@ async def create_case_duration_definition(
     assignee, summary, description, payload or parent; field:<ref>;
     tag:<tag_id> (true when added, false when removed);
     dropdown:<definition_id> (the option ID); task:*:<attribute>; or
-    attachment:*, row:* or sub_case:*. Omit from_values or to_values to
+    attachment:*, row:* or sub_case:*. from_values match the value a change
+    replaced, as recorded with the change. Omit from_values or to_values to
     match any value; null in the list means no value. `actor` filters by
     `types` (user, agent, service_account, system), `via` (direct, workflow,
     mcp) and `overrides_only`. `ignore_creation` skips the values a case or

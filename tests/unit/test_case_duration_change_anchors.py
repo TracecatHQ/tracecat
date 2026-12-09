@@ -93,6 +93,7 @@ async def _line(
     old: Any = None,
     change_set_id: uuid.UUID | None = None,
     is_override: bool = False,
+    event_type: CaseEventType = CaseEventType.CASE_UPDATED,
 ) -> uuid.UUID:
     """Write a case event and its one change line, ``minutes`` after the case
     was created."""
@@ -101,7 +102,7 @@ async def _line(
         id=uuid.uuid4(),
         workspace_id=case.workspace_id,
         case_id=case.id,
-        type=CaseEventType.CASE_UPDATED,
+        type=event_type,
         data={},
         change_set_id=change_set_id,
         created_at=at,
@@ -189,25 +190,35 @@ async def test_status_from_and_to_pick_the_right_changes(
 
 
 @pytest.mark.anyio
-async def test_from_value_comes_from_the_previous_line_not_the_stored_old_value(
+async def test_from_value_is_the_lines_stored_old_value(
     session: AsyncSession, svc_role: Role
 ) -> None:
-    """A concurrent writer can store a stale old value; the previous line's
-    new value is what the field actually held."""
+    """``from_values`` match the value the change replaced, as its writer saw
+    it and stored it, not the new value of the line before it. A writer that
+    read the case before another change committed stores the value it saw."""
     case = await _case(session, svc_role)
     start = await _line(session, case, "priority", "high", minutes=1)
-    # Stored old value is stale: the field was "high", not "low".
+    # This writer saw "low", not the "high" the line before it set.
     end = await _line(session, case, "priority", "critical", old="low", minutes=2)
+    to_high = CaseDurationChangeAnchor(field="priority", to_values=["high"])
 
-    result = await _compute(
+    from_high = await _compute(
         session,
         svc_role,
         case,
-        start=CaseDurationChangeAnchor(field="priority", to_values=["high"]),
+        start=to_high,
         end=CaseDurationChangeAnchor(field="priority", from_values=["high"]),
     )
+    from_low = await _compute(
+        session,
+        svc_role,
+        case,
+        start=to_high,
+        end=CaseDurationChangeAnchor(field="priority", from_values=["low"]),
+    )
 
-    assert (result.start_event_id, result.end_event_id) == (start, end)
+    assert (from_high.start_event_id, from_high.end_event_id) == (start, None)
+    assert (from_low.start_event_id, from_low.end_event_id) == (start, end)
 
 
 async def _status_events_in_one_transaction(
@@ -215,8 +226,7 @@ async def _status_events_in_one_transaction(
 ) -> tuple[uuid.UUID, uuid.UUID]:
     """Two status changes written in one transaction, so with the same time:
     new to in progress, then in progress to closed. Their lines' random IDs
-    sort the other way round, and the second line's stored old value is
-    stale, as a concurrent writer can leave it."""
+    sort the other way round."""
     at = case.created_at + timedelta(minutes=1)
     events: list[CaseEvent] = []
     for old, new in (("new", "in_progress"), ("in_progress", "closed")):
@@ -251,7 +261,7 @@ async def _status_events_in_one_transaction(
                 case_id=case.id,
                 event_id=second.id,
                 field_key="status",
-                old_value="new",
+                old_value="in_progress",
                 new_value="closed",
                 created_at=at,
             ),
@@ -302,26 +312,6 @@ async def test_changes_in_one_transaction_match_in_event_order(
     assert last_change.end_event_id == second
 
 
-@pytest.mark.anyio
-async def test_previous_value_in_one_transaction_follows_event_order(
-    session: AsyncSession, svc_role: Role
-) -> None:
-    """The second change's previous value is the first one's new value, as
-    the events were written, not its stale stored old value."""
-    case = await _case(session, svc_role)
-    _, second = await _status_events_in_one_transaction(session, case)
-
-    result = await _compute(
-        session,
-        svc_role,
-        case,
-        start=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
-        end=_status(from_values=["in_progress"], to_values=["closed"]),
-    )
-
-    assert result.end_event_id == second
-
-
 async def _status_events_in_overlapping_transactions(
     session: AsyncSession, case: Case
 ) -> tuple[uuid.UUID, uuid.UUID]:
@@ -362,8 +352,8 @@ async def test_changes_in_overlapping_transactions_match_in_event_time_order(
     session: AsyncSession, svc_role: Role
 ) -> None:
     """Lines are ordered by their events' times, not their own, so FIRST and
-    LAST pick the events an event anchor picks, and the previous value
-    follows the events too."""
+    LAST pick the events an event anchor picks. Each line's from value is
+    the one its writer saw, as its event recorded."""
     case = await _case(session, svc_role)
     first, second = await _status_events_in_overlapping_transactions(session, case)
     created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
@@ -403,46 +393,194 @@ async def test_changes_in_overlapping_transactions_match_in_event_time_order(
         start=created,
         end=_status(selection=CaseDurationAnchorSelection.LAST),
     )
-    # The second event's previous value is the first event's in progress.
+    # Both writers replaced new, as both events record; neither left in
+    # progress, though the second came after the first in event order.
     left_in_progress = await _compute(
         session, svc_role, case, start=created, end=_status(from_values=["in_progress"])
+    )
+    left_new_last = await _compute(
+        session,
+        svc_role,
+        case,
+        start=created,
+        end=_status(from_values=["new"], selection=CaseDurationAnchorSelection.LAST),
     )
 
     assert events_ends == {by_events[0].id: first, by_events[1].id: second}
     assert first_change.end_event_id == first
     assert last_change.end_event_id == second
-    assert left_in_progress.end_event_id == second
+    assert left_in_progress.end_event_id is None
+    assert left_new_last.end_event_id == second
+
+
+@pytest.mark.anyio
+def _converted_reopen(
+    selection: CaseDurationAnchorSelection = CaseDurationAnchorSelection.FIRST,
+) -> CaseDurationChangeAnchor:
+    reopen = to_change_anchor(
+        CaseDurationEventAnchor(
+            event_type=CaseEventType.CASE_REOPENED, selection=selection
+        ),
+        skip_event_types=frozenset(),
+    )
+    assert reopen is not None
+    return reopen
 
 
 @pytest.mark.anyio
 async def test_converted_reopen_skips_a_second_overlapping_close(
     session: AsyncSession, svc_role: Role
 ) -> None:
-    """Two overlapping closes each write a line to closed; the second line's
-    previous value is the first's closed. That was never a reopen, as no
-    ``case_reopened`` event was recorded for it, so only the real reopen
-    after it matches."""
+    """Two overlapping closes each store new, the status they replaced, so
+    neither is a reopen, as no ``case_reopened`` event was recorded for
+    either. Only the real reopen after them matches."""
     case = await _case(session, svc_role)
     await _line(session, case, "status", "closed", old="new", minutes=1)
     await _line(session, case, "status", "closed", old="new", minutes=2)
     reopened = await _line(
         session, case, "status", "in_progress", old="closed", minutes=3
     )
-    reopen = to_change_anchor(
-        CaseDurationEventAnchor(event_type=CaseEventType.CASE_REOPENED),
-        skip_event_types=frozenset(),
-    )
-    assert reopen is not None
 
     result = await _compute(
         session,
         svc_role,
         case,
         start=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
-        end=reopen,
+        end=_converted_reopen(),
     )
 
     assert result.end_event_id == reopened
+
+
+@pytest.mark.anyio
+async def test_converted_reopen_skips_a_change_that_overlapped_a_close(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A status change whose writer read the case before a close committed
+    stores new as its old value and records ``status_changed``, not
+    ``case_reopened``, though it follows the close in event order. It is not
+    a reopen."""
+    case = await _case(session, svc_role)
+    await _line(
+        session,
+        case,
+        "status",
+        "closed",
+        old="new",
+        minutes=1,
+        event_type=CaseEventType.CASE_CLOSED,
+    )
+    await _line(
+        session,
+        case,
+        "status",
+        "in_progress",
+        old="new",
+        minutes=2,
+        event_type=CaseEventType.STATUS_CHANGED,
+    )
+
+    result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+        end=_converted_reopen(),
+    )
+
+    assert result.end_event_id is None
+
+
+@pytest.mark.anyio
+async def test_converted_reopen_matches_both_overlapping_reopens(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Two writers that both read the case as closed each record a
+    ``case_reopened`` event and store closed as their old value. Both are
+    reopens, so FIRST and LAST pick the events an event anchor picks."""
+    case = await _case(session, svc_role)
+    await _line(
+        session,
+        case,
+        "status",
+        "closed",
+        old="new",
+        minutes=1,
+        event_type=CaseEventType.CASE_CLOSED,
+    )
+    first = await _line(
+        session,
+        case,
+        "status",
+        "in_progress",
+        old="closed",
+        minutes=2,
+        event_type=CaseEventType.CASE_REOPENED,
+    )
+    second = await _line(
+        session,
+        case,
+        "status",
+        "on_hold",
+        old="closed",
+        minutes=3,
+        event_type=CaseEventType.CASE_REOPENED,
+    )
+    created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+    last_reopen = CaseDurationEventAnchor(
+        event_type=CaseEventType.CASE_REOPENED,
+        selection=CaseDurationAnchorSelection.LAST,
+    )
+    # Stored before the move, so it is matched on case events.
+    assert svc_role.workspace_id is not None
+    by_events = CaseDurationDefinitionDB(
+        workspace_id=svc_role.workspace_id,
+        name="Last reopen (events)",
+        **anchor_columns(StoredAnchor(created), "start"),
+        **anchor_columns(StoredAnchor(last_reopen), "end"),
+    )
+    session.add(by_events)
+    await session.flush()
+    service = CaseDurationService(session=session, role=svc_role)
+    events_result = (
+        await service.compute_durations([case], definition_ids=[by_events.id])
+    )[case.id][0]
+
+    first_change = await _compute(
+        session, svc_role, case, start=created, end=_converted_reopen()
+    )
+    last_change = await _compute(
+        session,
+        svc_role,
+        case,
+        start=created,
+        end=_converted_reopen(CaseDurationAnchorSelection.LAST),
+    )
+
+    assert events_result.end_event_id == second
+    assert first_change.end_event_id == first
+    assert last_change.end_event_id == second
+
+
+@pytest.mark.anyio
+async def test_from_closed_skips_a_close_that_overlapped_a_close(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A built anchor from closed doesn't match a second overlapping close:
+    its writer replaced new, though the line before it set closed."""
+    case = await _case(session, svc_role)
+    await _line(session, case, "status", "closed", old="new", minutes=1)
+    await _line(session, case, "status", "closed", old="new", minutes=2)
+
+    result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+        end=_status(from_values=["closed"]),
+    )
+
+    assert result.end_event_id is None
 
 
 @pytest.mark.anyio
@@ -607,8 +745,8 @@ async def test_change_anchor_on_real_status_updates(
 async def test_from_value_of_a_fields_first_change_is_its_old_value(
     session: AsyncSession, svc_role: Role
 ) -> None:
-    """Creating a case writes no status line, so the first status change has
-    no line before it; its own old value says what the status was."""
+    """Creating a case writes no status line; the first status change stores
+    the status it replaced, which ``from_values`` match."""
     cases_service = CasesService(session=session, role=svc_role)
     case = await _case(session, svc_role)
     case = await cases_service.update_case(

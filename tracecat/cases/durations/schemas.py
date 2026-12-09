@@ -364,9 +364,8 @@ class CaseDurationChangeAnchor(BaseModel):
     """A duration boundary on a change to one case field.
 
     For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
-    matches the status changing from new to in progress. The previous value is
-    the field's value before the change: the new value of the field's change
-    before it, or for the field's first change, that change's own old value.
+    matches the status changing from new to in progress. The value a change
+    is from is the value it replaced, as recorded with the change.
     """
 
     kind: Literal["change"] = Field(
@@ -387,7 +386,8 @@ class CaseDurationChangeAnchor(BaseModel):
     from_values: list[ChangeValue] | None = Field(
         default=None,
         description=(
-            "Match only changes from one of these values. Null in the list "
+            "Match only changes from one of these values: the value the "
+            "change replaced, as recorded with the change. Null in the list "
             "matches a field that had no value. Omit to match any value."
         ),
     )

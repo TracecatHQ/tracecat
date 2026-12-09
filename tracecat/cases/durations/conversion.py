@@ -190,16 +190,11 @@ _CHANGE_BY_EVENT_TYPE: Mapping[CaseEventType, _Change] = {
     CaseEventType.CASE_CLOSED: _Change(
         FixedField("status"), to_values=[CaseStatus.CLOSED.value]
     ),
-    # Reopening is leaving closed; leaving resolved is a status change. The
-    # new value must not be closed: two overlapping closes each write a
-    # line to closed, and the second line's previous value is the first's
-    # closed, which was never a reopen.
+    # Reopening is leaving closed; leaving resolved is a status change. A
+    # line's old value is the status its writer replaced, which is what
+    # decided whether it recorded a reopen.
     CaseEventType.CASE_REOPENED: _Change(
-        FixedField("status"),
-        from_values=[CaseStatus.CLOSED.value],
-        to_values=[
-            status.value for status in CaseStatus if status is not CaseStatus.CLOSED
-        ],
+        FixedField("status"), from_values=[CaseStatus.CLOSED.value]
     ),
     CaseEventType.ASSIGNEE_CHANGED: _Change(FixedField("assignee")),
     CaseEventType.CASE_UPDATED: _Change(FixedField("summary")),

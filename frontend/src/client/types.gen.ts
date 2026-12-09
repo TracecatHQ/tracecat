@@ -3533,9 +3533,8 @@ export type CaseDurationCapabilities = {
  * A duration boundary on a change to one case field.
  *
  * For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
- * matches the status changing from new to in progress. The previous value is
- * the field's value before the change: the new value of the field's change
- * before it, or for the field's first change, that change's own old value.
+ * matches the status changing from new to in progress. The value a change
+ * is from is the value it replaced, as recorded with the change.
  */
 export type CaseDurationChangeAnchor_Input = {
   /**
@@ -3547,7 +3546,7 @@ export type CaseDurationChangeAnchor_Input = {
    */
   field: string
   /**
-   * Match only changes from one of these values. Null in the list matches a field that had no value. Omit to match any value.
+   * Match only changes from one of these values: the value the change replaced, as recorded with the change. Null in the list matches a field that had no value. Omit to match any value.
    */
   from_values?: Array<ChangeValue> | null
   /**
@@ -3572,9 +3571,8 @@ export type CaseDurationChangeAnchor_Input = {
  * A duration boundary on a change to one case field.
  *
  * For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
- * matches the status changing from new to in progress. The previous value is
- * the field's value before the change: the new value of the field's change
- * before it, or for the field's first change, that change's own old value.
+ * matches the status changing from new to in progress. The value a change
+ * is from is the value it replaced, as recorded with the change.
  */
 export type CaseDurationChangeAnchor_Output = {
   /**
@@ -3586,7 +3584,7 @@ export type CaseDurationChangeAnchor_Output = {
    */
   field: string
   /**
-   * Match only changes from one of these values. Null in the list matches a field that had no value. Omit to match any value.
+   * Match only changes from one of these values: the value the change replaced, as recorded with the change. Null in the list matches a field that had no value. Omit to match any value.
    */
   from_values?: Array<ChangeValue> | null
   /**

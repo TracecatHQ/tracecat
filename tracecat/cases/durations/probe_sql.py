@@ -20,11 +20,10 @@ from sqlalchemy import (
     literal,
     or_,
     select,
-    tuple_,
 )
 from sqlalchemy import case as sql_case
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import InstrumentedAttribute, aliased
+from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -105,7 +104,7 @@ def event_match(
             CaseEvent.created_at >= lower_bound,
             *_build_sql_filter_conditions(anchor),
         )
-        .order_by(*_sql_anchor_order_by(anchor))
+        .order_by(*_sql_anchor_order_by(anchor.selection))
         .limit(1)
     )
 
@@ -118,16 +117,15 @@ def change_match(
 ) -> Select[Any]:
     """The case's first change line matching a change anchor, in anchor order.
 
-    Lines are ordered by their event's ``created_at``, then its
-    ``surrogate_id``, exactly as event anchors order events, so a converted
-    anchor picks the event an event anchor picked. A line's own
-    ``created_at`` is statement time while its event's is transaction time,
-    so two overlapping transactions can order their lines differently from
-    their events; the line's time is never used to order. A line's random
-    ``id`` only orders lines of one event. The previous value is the new
-    value of the field's line just before, in the same order, not the line's
-    stored old value, which a concurrent writer can leave stale. A field's
-    first line has no line before it, so its own old value is used.
+    Lines are ordered by their event, exactly as event anchors order events
+    (see ``_sql_anchor_order_by``), so a converted anchor picks the event an
+    event anchor picked. A line's own ``created_at`` is statement time while
+    its event's is transaction time, so two overlapping transactions can
+    order their lines differently from their events; the line's time is
+    never used to order.
+
+    ``from_values`` matches the line's stored old value: the value the
+    change replaced, as its writer saw it and as its event recorded it.
 
     The match reports its event and the event's time, so a change anchor
     and an event anchor on the same event agree.
@@ -141,41 +139,7 @@ def change_match(
     if anchor.to_values is not None:
         conditions.append(_sql_value_in(line.new_value, anchor.to_values))
     if anchor.from_values is not None:
-        previous = aliased(CaseEventChange, name="previous_line")
-        previous_event = aliased(CaseEvent, name="previous_event")
-        earlier_lines = (
-            select(previous.new_value)
-            .join(previous_event, previous_event.id == previous.event_id)
-            .where(
-                previous.workspace_id == workspace_id,
-                previous.case_id == line.case_id,
-                previous.field_key == line.field_key,
-                tuple_(
-                    previous_event.created_at,
-                    previous_event.surrogate_id,
-                    previous.id,
-                )
-                < tuple_(CaseEvent.created_at, CaseEvent.surrogate_id, line.id),
-            )
-            .correlate(line, CaseEvent)
-        )
-        previous_value = (
-            earlier_lines.order_by(
-                previous_event.created_at.desc(),
-                previous_event.surrogate_id.desc(),
-                previous.id.desc(),
-            )
-            .limit(1)
-            .scalar_subquery()
-        )
-        # A field's first line has no line before it: case creation writes
-        # none for status, nor for unset fields. Its own old value is then
-        # the only record of what the field held.
-        from_value = sql_case(
-            (earlier_lines.exists(), previous_value),
-            else_=line.old_value,
-        )
-        conditions.append(_sql_value_in(from_value, anchor.from_values))
+        conditions.append(_sql_value_in(line.old_value, anchor.from_values))
     if anchor.actor is not None:
         conditions.extend(_actor_conditions(workspace_id, anchor.actor, line))
     if anchor.ignore_creation:
@@ -185,11 +149,6 @@ def change_match(
                 (CaseEventType.CASE_CREATED, CaseEventType.TASK_CREATED)
             )
         )
-    order_by = (
-        (CaseEvent.created_at.desc(), CaseEvent.surrogate_id.desc(), line.id.desc())
-        if anchor.selection is CaseDurationAnchorSelection.LAST
-        else (CaseEvent.created_at.asc(), CaseEvent.surrogate_id.asc(), line.id.asc())
-    )
     return (
         select(
             line.event_id.label("event_id"),
@@ -203,7 +162,7 @@ def change_match(
             # anchors are.
             CaseEvent.created_at >= lower_bound,
         )
-        .order_by(*order_by)
+        .order_by(*_sql_anchor_order_by(anchor.selection, line_id=line.id))
         .limit(1)
     )
 
@@ -249,13 +208,24 @@ def _sql_event_type_condition(anchor: CaseDurationEventAnchor) -> ColumnElement[
 
 
 def _sql_anchor_order_by(
-    anchor: CaseDurationEventAnchor,
-) -> tuple[ColumnElement[Any], ColumnElement[Any]]:
-    return (
-        (CaseEvent.created_at.desc(), CaseEvent.surrogate_id.desc())
-        if anchor.selection is CaseDurationAnchorSelection.LAST
-        else (CaseEvent.created_at.asc(), CaseEvent.surrogate_id.asc())
-    )
+    selection: CaseDurationAnchorSelection,
+    *,
+    line_id: InstrumentedAttribute[uuid.UUID] | None = None,
+) -> list[ColumnElement[Any]]:
+    """The order an anchor's matches are picked in: by event time, then the
+    event's ``surrogate_id``, newest first for ``LAST``.
+
+    Change anchors pass ``line_id``, which orders the lines of one event.
+    """
+    keys: list[ColumnElement[Any] | InstrumentedAttribute[Any]] = [
+        CaseEvent.created_at,
+        CaseEvent.surrogate_id,
+    ]
+    if line_id is not None:
+        keys.append(line_id)
+    if selection is CaseDurationAnchorSelection.LAST:
+        return [key.desc() for key in keys]
+    return [key.asc() for key in keys]
 
 
 def _build_sql_filter_conditions(
