@@ -22,6 +22,7 @@ import {
 } from "@/client"
 import { invalidateOpenCaseActivity } from "@/lib/cases/invalidation"
 import {
+  type QueryClient,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -266,6 +267,17 @@ export function useResponseActionMutations(workspaceId: string) {
   }
 }
 
+/**
+ * Refetch what starting a run, check or revert touched: the task's runs, and
+ * the open case's activity, where the run is recorded.
+ */
+async function invalidateRunQueries(queryClient: QueryClient): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),
+    invalidateOpenCaseActivity(queryClient),
+  ])
+}
+
 /** Start a run of a response action on behalf of a case task. */
 export function useRunResponseAction(workspaceId: string) {
   const queryClient = useQueryClient()
@@ -280,15 +292,7 @@ export function useRunResponseAction(workspaceId: string) {
         responseActionId,
         requestBody: { case_task_id: caseTaskId },
       }),
-    onSuccess: async () => {
-      // The run is recorded on its case; refresh the open case's activity.
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["case-task-workflow-runs"],
-        }),
-        invalidateOpenCaseActivity(queryClient),
-      ])
-    },
+    onSuccess: () => invalidateRunQueries(queryClient),
   })
 }
 
@@ -321,15 +325,7 @@ export function useCheckResponseActionRun(workspaceId: string) {
             ? { wf_exec_id: of.wfExecId }
             : { case_task_id: of.caseTaskId },
       }),
-    onSuccess: async () => {
-      // The run is recorded on its case; refresh the open case's activity.
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["case-task-workflow-runs"],
-        }),
-        invalidateOpenCaseActivity(queryClient),
-      ])
-    },
+    onSuccess: () => invalidateRunQueries(queryClient),
   })
 }
 
@@ -342,14 +338,6 @@ export function useRevertResponseActionRun(workspaceId: string) {
         workspaceId,
         requestBody: { wf_exec_id: wfExecId },
       }),
-    onSuccess: async () => {
-      // The run is recorded on its case; refresh the open case's activity.
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["case-task-workflow-runs"],
-        }),
-        invalidateOpenCaseActivity(queryClient),
-      ])
-    },
+    onSuccess: () => invalidateRunQueries(queryClient),
   })
 }
