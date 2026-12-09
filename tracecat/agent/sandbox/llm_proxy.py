@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from uuid import uuid4
 
 import httpx
@@ -78,7 +78,6 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
     ToolUseStreamRewriter,
     sanitize_messages_response_body,
 )
-from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
@@ -90,6 +89,9 @@ from tracecat.observability.sentry import capture_activity_failure
 from tracecat.observability.types import PlatformErrorCapture, ProxyFailureContext
 from tracecat.outbound import create_outbound_http_client
 from tracecat.runtime.errors import RuntimeErrorClassification, RuntimeErrorKind
+
+if TYPE_CHECKING:
+    from tracecat.agent.service import AgentManagementService
 
 # Strip a trailing "/vN" segment (with optional trailing slash) from a
 # passthrough upstream URL. The contract for stored ``base_url`` is the
@@ -828,6 +830,10 @@ class LLMRoutingPlan:
         direct_authorizations: dict[str, str | None] = {}
 
         if self.direct_routes and role is not None:
+            # Deferred so runtimes that only import LLMSocketProxy do not pull in
+            # the full AgentManagementService / API dependency graph at import time.
+            from tracecat.agent.service import AgentManagementService
+
             async with AgentManagementService.with_session(role) as svc:
                 for route_key, route in self.direct_routes.items():
                     # Credentials follow the selected route, not the root execution.

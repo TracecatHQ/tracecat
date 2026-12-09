@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import gzip
 import ssl
+import subprocess
+import sys
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from dataclasses import replace
@@ -3457,3 +3459,21 @@ async def test_upstream_span_joins_the_trace_the_proxy_started_in(
     assert span.parent.span_id == parent.get_span_context().span_id
     assert span.context is not None
     assert span.context.trace_id == parent.get_span_context().trace_id
+
+
+def test_importing_llm_proxy_does_not_load_agent_service() -> None:
+    """Importing llm_proxy must not eagerly pull in AgentManagementService."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, tracecat.agent.sandbox.llm_proxy; "
+                "assert 'tracecat.agent.service' not in sys.modules"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
