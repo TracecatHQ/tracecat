@@ -192,7 +192,13 @@ async def list_case_durations(
     session: AsyncDBSession,
     case_id: uuid.UUID,
 ) -> list[CaseDurationRead]:
-    """List materialized case durations for the provided case."""
+    """List a case's durations, computed from its events.
+
+    A duration's ``id`` is the case's stored record ID for its definition, or
+    the definition's ID when the case has no stored record. A record edited
+    through the deprecated record endpoints shows its stored values until a
+    later event of a type its definition's anchors use.
+    """
     service = CaseDurationService(session=session, role=role)
     try:
         return await service.list_durations(case_id)
@@ -212,7 +218,11 @@ async def get_case_duration(
     case_id: uuid.UUID,
     duration_id: uuid.UUID,
 ) -> CaseDurationRead:
-    """Retrieve a persisted case duration."""
+    """Get one of a case's durations, computed from its events.
+
+    ``duration_id`` is a stored record ID, as list returns it, or a duration
+    definition's ID.
+    """
     service = CaseDurationService(session=session, role=role)
     try:
         return await service.get_duration(case_id, duration_id)
@@ -230,7 +240,10 @@ async def get_case_duration(
 
 
 @durations_router.post(
-    "", response_model=CaseDurationRead, status_code=status.HTTP_201_CREATED
+    "",
+    response_model=CaseDurationRead,
+    status_code=status.HTTP_201_CREATED,
+    deprecated=True,
 )
 @require_scope("case:create")
 async def create_case_duration(
@@ -240,7 +253,12 @@ async def create_case_duration(
     case_id: uuid.UUID,
     params: CaseDurationCreate,
 ) -> CaseDurationRead:
-    """Create a persisted case duration."""
+    """Deprecated, with no replacement: store a case duration record.
+
+    Durations are computed from case events when read. A record edited here
+    shows its stored values, under its own ID, until a later event of a type
+    its definition's anchors use; after that, reads show the computed values.
+    """
     service = CaseDurationRecordsService(session=session, role=role)
     try:
         return await service.create_duration(case_id, params)
@@ -268,7 +286,9 @@ async def create_case_duration(
         ) from err
 
 
-@durations_router.patch("/{duration_id}", response_model=CaseDurationRead)
+@durations_router.patch(
+    "/{duration_id}", response_model=CaseDurationRead, deprecated=True
+)
 @require_scope("case:update")
 async def update_case_duration(
     *,
@@ -278,7 +298,15 @@ async def update_case_duration(
     duration_id: uuid.UUID,
     params: CaseDurationUpdate,
 ) -> CaseDurationRead:
-    """Update a persisted case duration."""
+    """Deprecated, with no replacement: edit a stored case duration record.
+
+    ``duration_id`` is the record's ID, or a definition's ID, which finds the
+    case's stored record for that definition; with no such record, 404.
+
+    Durations are computed from case events when read. A record edited here
+    shows its stored values, under its own ID, until a later event of a type
+    its definition's anchors use; after that, reads show the computed values.
+    """
     service = CaseDurationRecordsService(session=session, role=role)
     try:
         return await service.update_duration(case_id, duration_id, params)
@@ -308,7 +336,10 @@ async def update_case_duration(
 
 
 @durations_router.delete(
-    "/{duration_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None
+    "/{duration_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    deprecated=True,
 )
 @require_scope("case:delete")
 async def delete_case_duration(
@@ -318,7 +349,16 @@ async def delete_case_duration(
     case_id: uuid.UUID,
     duration_id: uuid.UUID,
 ) -> None:
-    """Delete a persisted case duration."""
+    """Deprecated, with no replacement: delete a stored case duration record.
+
+    ``duration_id`` is the record's ID, or a definition's ID, which finds the
+    case's stored record for that definition; with no such record, 404.
+
+    Durations are computed from case events when read. After a delete here,
+    reads leave that duration out until a later event of a type its
+    definition's anchors use; after that, reads show the computed value under
+    the definition's ID until the stored record is written again.
+    """
     service = CaseDurationRecordsService(session=session, role=role)
     try:
         await service.delete_duration(case_id, duration_id)

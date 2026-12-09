@@ -235,19 +235,23 @@ function CasesPageBody({
       .filter((fieldId) => validFieldIds.has(fieldId))
   }, [caseFields, visibleColumnIds])
 
-  const includeDurations = useMemo(() => {
+  // Compute only the durations shown as columns, not every definition.
+  const durationDefinitionIds = useMemo(() => {
     if (!caseAddonsEnabled || !caseDurationDefinitions) {
-      return false
+      return []
     }
-    const durationColumnIds = new Set(
-      caseDurationDefinitions.map((definition) => `duration:${definition.id}`)
+    const definitionIds = new Set(
+      caseDurationDefinitions.map((definition) => definition.id)
     )
-    return visibleColumnIds.some((columnId) => durationColumnIds.has(columnId))
+    return visibleColumnIds
+      .filter((columnId) => columnId.startsWith("duration:"))
+      .map((columnId) => columnId.slice("duration:".length))
+      .filter((definitionId) => definitionIds.has(definitionId))
   }, [caseAddonsEnabled, caseDurationDefinitions, visibleColumnIds])
 
   const casesResult = useCases({
     fieldIds: selectedFieldIds,
-    includeDurations,
+    durationDefinitionIds,
     view: activeView.mapped ?? undefined,
   })
   const viewControls = useCaseViewControls({

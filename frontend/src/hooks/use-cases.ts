@@ -64,7 +64,11 @@ export interface UseCasesOptions {
   enabled?: boolean
   autoRefresh?: boolean
   fieldIds?: string[]
-  includeDurations?: boolean
+  /**
+   * Duration definitions shown for each case; none skips durations. For now
+   * the request asks for every duration (see `includeDurations`).
+   */
+  durationDefinitionIds?: string[]
   /**
    * An open saved view. The list starts from its filters instead of the ones
    * saved in this browser, sends its other conditions with every request,
@@ -517,7 +521,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     enabled = true,
     autoRefresh = true,
     fieldIds = [],
-    includeDurations = false,
+    durationDefinitionIds = [],
     view,
   } = options
   const initialFilters = view?.filters
@@ -528,6 +532,11 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     () => [...new Set(fieldIds)].sort(),
     [fieldIds]
   )
+  // Ask for every duration, not only `durationDefinitionIds`: during a
+  // rolling deploy an API pod from the previous release still serves search,
+  // and its request schema rejects `duration_definition_ids` with a 422. A
+  // later release can send the IDs, so the API computes fewer durations.
+  const includeDurations = durationDefinitionIds.length > 0
   const initialFilterStateRef = useRef<CasesFilterStateSnapshot | null>(null)
   if (initialFilterStateRef.current === null) {
     initialFilterStateRef.current = initialFilters
@@ -947,6 +956,8 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
         sort: serverSortParams.sort,
         fieldIds: normalizedFieldIds,
         includeDurations,
+        // Not sent, but a newly shown duration column refetches the list.
+        durationDefinitionIds: [...durationDefinitionIds].sort(),
       }),
     [
       filtersKey,
@@ -954,6 +965,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       serverSortParams.sort,
       normalizedFieldIds,
       includeDurations,
+      durationDefinitionIds,
     ]
   )
 

@@ -1,4 +1,10 @@
-"""Consumer for async case duration materialization jobs."""
+"""Consumer for async case duration materialization jobs.
+
+Kept for rollback compatibility; removed in the contract release. Reads
+compute durations from case events, but the API released before that change
+reads the ``case_duration`` rows this pipeline writes, so it keeps writing
+them with the same triggers, keys and Redis stream until then.
+"""
 
 from __future__ import annotations
 

@@ -80,7 +80,10 @@ def enqueue_case_event_duration_sync(
     case_id: uuid.UUID,
     event_type: str,
 ) -> None:
-    """Sync a case's durations for an event type after commit."""
+    """Sync a case's stored durations for an event type after commit.
+
+    Kept for rollback compatibility; removed in the contract release.
+    """
     enqueue_case_duration_sync_after_commit(
         session,
         workspace_id=workspace_id,

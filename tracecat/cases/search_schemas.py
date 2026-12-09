@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from tracecat_ee.cases.views.types import BuiltinCaseViewId
 
 from tracecat.cases.constants import (
+    MAX_DURATION_DEFINITION_IDS,
     MAX_PAYLOAD_FIELDS,
     MAX_PAYLOAD_PATH_KEYS,
     MAX_PAYLOAD_PATHS,
@@ -279,6 +280,14 @@ class CaseSearchRequest(CaseQuery, CursorPaginationParams):
     include_rows: bool = Field(default=False)
     field_ids: list[str] | None = Field(default=None)
     include_durations: bool = Field(default=False)
+    duration_definition_ids: list[UUID] | None = Field(
+        default=None,
+        max_length=MAX_DURATION_DEFINITION_IDS,
+        description=(
+            "With include_durations, compute only these duration definitions. "
+            "Omit to compute every definition; unknown IDs are ignored."
+        ),
+    )
     include_payload: bool = Field(default=False)
     payload_fields: list[str] | None = Field(
         default=None, max_length=MAX_PAYLOAD_FIELDS
