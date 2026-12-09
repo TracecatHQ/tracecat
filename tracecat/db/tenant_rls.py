@@ -281,6 +281,8 @@ GLOBAL_TABLES: dict[str, str] = {
     "platform_registry_index": "Platform registry shared by every organization.",
     "platform_secret": "Platform-owned secrets, read only by platform code.",
     "platform_settings": "Platform-wide settings shared by every organization.",
+    "tunnel_ca": "One tunnel CA per installation; signs every organization's agents.",
+    "tunnel_server_status": "One tunnel server per installation reports every agent.",
 }
 
 CURRENT_WORKSPACE_SCOPED_TABLES = (

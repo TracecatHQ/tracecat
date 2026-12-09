@@ -34240,6 +34240,143 @@ Keys match the TypeScript SDK's \`\`ModelUsage\`\` shape (camelCase), since
 the value is passed through verbatim from the CLI's \`\`modelUsage\`\` field.`,
 } as const
 
+export const $NativeTunnelCreate = {
+  properties: {
+    name: {
+      type: "string",
+      maxLength: 63,
+      minLength: 1,
+      pattern: "^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$",
+      title: "Name",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    allowed_targets: {
+      items: {
+        $ref: "#/components/schemas/TunnelTarget",
+      },
+      type: "array",
+      maxItems: 100,
+      minItems: 1,
+      title: "Allowed Targets",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["name", "allowed_targets"],
+  title: "NativeTunnelCreate",
+  description:
+    "Create a native tunnel. A site agent connects it to Tracecat's tunnel server.",
+} as const
+
+export const $NativeTunnelCreated = {
+  properties: {
+    tunnel: {
+      $ref: "#/components/schemas/TunnelRead",
+    },
+    enrollment: {
+      $ref: "#/components/schemas/NativeTunnelEnrollment",
+    },
+  },
+  type: "object",
+  required: ["tunnel", "enrollment"],
+  title: "NativeTunnelCreated",
+  description: "A new native tunnel and its one-time enrollment.",
+} as const
+
+export const $NativeTunnelEnrollment = {
+  properties: {
+    tunnel_id: {
+      type: "string",
+      format: "uuid",
+      title: "Tunnel Id",
+    },
+    enroll_code: {
+      type: "string",
+      title: "Enroll Code",
+    },
+    enroll_code_expires_at: {
+      type: "string",
+      format: "date-time",
+      title: "Enroll Code Expires At",
+    },
+    server: {
+      type: "string",
+      title: "Server",
+      description: "Tunnel server address agents dial, host:port.",
+    },
+    ca_sha256: {
+      type: "string",
+      title: "Ca Sha256",
+      description:
+        "SHA-256 of the tunnel CA certificate. Agents pin the CA by it.",
+    },
+    docker_install_command: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Docker Install Command",
+      description: "None when no agent image is configured.",
+    },
+    kubernetes_install_command: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kubernetes Install Command",
+      description:
+        "kubectl apply with the agent's manifest, for the current namespace. None when no agent image is configured.",
+    },
+    linux_install_command: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Linux Install Command",
+      description:
+        "None until the tunnel server has reported its install script hash.",
+    },
+  },
+  type: "object",
+  required: [
+    "tunnel_id",
+    "enroll_code",
+    "enroll_code_expires_at",
+    "server",
+    "ca_sha256",
+    "docker_install_command",
+    "kubernetes_install_command",
+    "linux_install_command",
+  ],
+  title: "NativeTunnelEnrollment",
+  description: `A one-time enrollment code and the commands that install a site agent with it.
+
+Only returned once, when the code is issued. Only a hash of the code is stored.`,
+} as const
+
 export const $NotClause_Input = {
   properties: {
     not: {
@@ -54119,7 +54256,32 @@ export const $TunnelAvailabilityRead = {
       type: "boolean",
       title: "Available",
       description:
-        "False when Tracecat runs without the Kubernetes gateway backend, e.g. on Docker Compose or Fargate.",
+        "False when Tracecat runs without a tunnel gateway backend, or with the tunnel server backend but no `TRACECAT__TUNNEL_PUBLIC_HOST`.",
+    },
+    provider: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TunnelProvider",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Provider of tunnels created here: `pangolin` with the Kubernetes gateway backend, `native` with the tunnel server backend.",
+    },
+    reason: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reason",
+      description:
+        "Why tunnels can't be created here, naming the setting to change.",
     },
   },
   type: "object",
@@ -54150,7 +54312,9 @@ export const $TunnelCreate = {
       title: "Description",
     },
     provider: {
-      $ref: "#/components/schemas/TunnelProvider",
+      type: "string",
+      const: "pangolin",
+      title: "Provider",
       default: "pangolin",
     },
     endpoint: {
@@ -54233,12 +54397,28 @@ export const $TunnelDetailRead = {
       $ref: "#/components/schemas/TunnelProvider",
     },
     endpoint: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Endpoint",
+      description: "Pangolin server URL. Native tunnels have none.",
     },
     client_id: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Client Id",
+      description: "Pangolin machine client ID. Native tunnels have none.",
     },
     allowed_targets: {
       items: {
@@ -54323,7 +54503,7 @@ export const $TunnelGatewayKeyRead = {
 
 export const $TunnelProvider = {
   type: "string",
-  enum: ["pangolin"],
+  enum: ["pangolin", "native"],
   title: "TunnelProvider",
 } as const
 
@@ -54358,12 +54538,28 @@ export const $TunnelRead = {
       $ref: "#/components/schemas/TunnelProvider",
     },
     endpoint: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Endpoint",
+      description: "Pangolin server URL. Native tunnels have none.",
     },
     client_id: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Client Id",
+      description: "Pangolin machine client ID. Native tunnels have none.",
     },
     allowed_targets: {
       items: {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,28 +32,141 @@ from tracecat_ee.tunnels.k8s import (
     gateway_backend,
     reconcile_forever,
 )
+from tracecat_ee.tunnels.schemas import TunnelHost, TunnelProvider
 
 # Arbitrary constant that identifies the gateway reconcile leader lock.
 _RECONCILE_LOCK_KEY = 0x7472_6163_7475_6E6C
 
 
-TUNNELS_REQUIRE_KUBERNETES = (
-    "Tunnels require Tracecat on Kubernetes with tunnel gateways enabled "
-    "(TRACECAT__TUNNEL_GATEWAY_BACKEND=kubernetes)"
-)
+_PUBLIC_HOST = TypeAdapter(TunnelHost)
 
 
 class TunnelGatewayUnavailableError(TracecatValidationError):
-    """No gateway backend is configured, so tunnels cannot be used."""
+    """This deployment cannot serve the tunnel's provider."""
+
+
+_PROVIDER_REQUIREMENTS: dict[TunnelProvider, str] = {
+    TunnelProvider.PANGOLIN: (
+        "Pangolin tunnels require Tracecat on Kubernetes with tunnel gateways "
+        "enabled (TRACECAT__TUNNEL_GATEWAY_BACKEND=kubernetes)"
+    ),
+    TunnelProvider.NATIVE: (
+        "Native tunnels require the tunnel server "
+        "(TRACECAT__TUNNEL_GATEWAY_BACKEND=server)"
+    ),
+}
+NO_GATEWAY_BACKEND = (
+    "Tunnels require a tunnel gateway backend: set TRACECAT__TUNNEL_GATEWAY_BACKEND "
+    "to server (tunnel server) or kubernetes (Pangolin gateways)"
+)
+NATIVE_REQUIRES_PUBLIC_HOST = (
+    "Native tunnels require TRACECAT__TUNNEL_PUBLIC_HOST, the host site agents dial"
+)
+TUNNEL_SERVER_KEY_MIN_LENGTH = 32
+NATIVE_REQUIRES_SERVER_KEY = (
+    "Native tunnels require TRACECAT__TUNNEL_SERVER_KEY, a secret of at least "
+    f"{TUNNEL_SERVER_KEY_MIN_LENGTH} characters shared with the tunnel server"
+)
+
+
+def deployment_provider() -> TunnelProvider | None:
+    """The tunnel provider this deployment serves, from its gateway backend.
+
+    Each provider has exactly one backend: Pangolin tunnels need per-tunnel
+    gateways on Kubernetes, and native tunnels need the shared tunnel server.
+    """
+    match gateway_backend():
+        case TunnelGatewayBackend.KUBERNETES:
+            return TunnelProvider.PANGOLIN
+        case TunnelGatewayBackend.SERVER:
+            return TunnelProvider.NATIVE
+        case TunnelGatewayBackend.NONE:
+            return None
+
+
+def provider_requirement(provider: TunnelProvider) -> str:
+    """What a deployment needs to serve ``provider``, for error messages."""
+    return _PROVIDER_REQUIREMENTS[provider]
+
+
+def public_host() -> str | None:
+    """``TRACECAT__TUNNEL_PUBLIC_HOST``, normalized like a tunnel target host.
+
+    ``None`` when unset. Raises ``ValueError`` when it is not a hostname or IP
+    address.
+    """
+    if not (raw := config.TRACECAT__TUNNEL_PUBLIC_HOST):
+        return None
+    return _PUBLIC_HOST.validate_python(raw)
+
+
+def require_public_host() -> str:
+    """The normalized public host, or ``TunnelGatewayUnavailableError`` if unset."""
+    if (host := public_host()) is None:
+        raise TunnelGatewayUnavailableError(NATIVE_REQUIRES_PUBLIC_HOST)
+    return host
+
+
+def tunnel_server_key() -> str | None:
+    """``TRACECAT__TUNNEL_SERVER_KEY``, or ``None`` if unset or too short."""
+    key = config.TRACECAT__TUNNEL_SERVER_KEY
+    return key if len(key) >= TUNNEL_SERVER_KEY_MIN_LENGTH else None
+
+
+def require_provider(provider: TunnelProvider) -> None:
+    """Raise unless this deployment can manage tunnels of ``provider``.
+
+    Managing native tunnels also needs the public host, which install commands
+    and the tunnel server's certificate name.
+    """
+    if deployment_provider() is not provider:
+        raise TunnelGatewayUnavailableError(provider_requirement(provider))
+    if provider is TunnelProvider.NATIVE:
+        require_public_host()
 
 
 def kubernetes_enabled() -> bool:
     return gateway_backend() is TunnelGatewayBackend.KUBERNETES
 
 
-def require_kubernetes_gateways() -> None:
-    if not kubernetes_enabled():
-        raise TunnelGatewayUnavailableError(TUNNELS_REQUIRE_KUBERNETES)
+def validate_gateway_config() -> None:
+    """Fail at startup on tunnel settings that can't work.
+
+    The API, executor, agent-executor and agent-worker call this at startup.
+    Each fails on an unknown ``TRACECAT__TUNNEL_GATEWAY_BACKEND`` and, with the
+    ``server`` backend, on a host template containing ``{tunnel_id}``: one
+    tunnel server serves every native tunnel. With the ``server`` backend, each
+    also requires ``TRACECAT__TUNNEL_SERVER_KEY``: the API checks the tunnel
+    server's requests with it, and the others sign proxy tokens with a key
+    derived from it. Each also rejects an invalid
+    ``TRACECAT__TUNNEL_PUBLIC_HOST`` when set; in practice only the API checks
+    it, because Compose and Helm pass the public host only to the API.
+    """
+    if gateway_backend() is not TunnelGatewayBackend.SERVER:
+        return
+    if "{tunnel_id}" in config.TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE:
+        raise ValueError(
+            "TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE must be the tunnel server's "
+            "host, without {tunnel_id}, when TRACECAT__TUNNEL_GATEWAY_BACKEND=server"
+        )
+    if tunnel_server_key() is None:
+        raise ValueError(NATIVE_REQUIRES_SERVER_KEY)
+    try:
+        public_host()
+    except ValidationError as exc:
+        raise ValueError(
+            "TRACECAT__TUNNEL_PUBLIC_HOST must be a hostname or IP address"
+        ) from exc
+
+
+def gateway_host(provider: TunnelProvider, tunnel_id: uuid.UUID) -> str:
+    """The host executors send a tunnel's traffic to."""
+    template = config.TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE
+    match provider:
+        case TunnelProvider.NATIVE:
+            return template  # The one tunnel server.
+        case TunnelProvider.PANGOLIN:
+            return template.format(tunnel_id=tunnel_id)  # The tunnel's own gateway.
 
 
 def _decrypt(value: bytes) -> str:
@@ -62,8 +176,17 @@ def _decrypt(value: bytes) -> str:
 def gateway_spec(
     tunnel: WorkspaceTunnel, *, entitled: bool = True
 ) -> GatewaySpec | None:
-    """Return the gateway spec for a tunnel, or ``None`` if it has no gateway key."""
-    if tunnel.encrypted_gateway_key is None:
+    """Return the gateway spec for a tunnel, or ``None`` if it has no gateway.
+
+    Only Pangolin tunnels with a gateway key have one; native tunnels use the
+    shared tunnel server.
+    """
+    if (
+        tunnel.encrypted_gateway_key is None
+        or tunnel.endpoint is None
+        or tunnel.client_id is None
+        or tunnel.encrypted_client_secret is None
+    ):
         return None
     return GatewaySpec(
         tunnel_id=tunnel.id,
