@@ -58,6 +58,18 @@ export function addHistoryBaselines(
   }
 }
 
+/** Whether `actual` persisted history has caught up to every count in `target`. */
+export function meetsHistoryBaseline(
+  actual: HistoryBaseline,
+  target: HistoryBaseline
+): boolean {
+  return (
+    actual.texts >= target.texts &&
+    actual.compactions >= target.compactions &&
+    actual.cancellations >= target.cancellations
+  )
+}
+
 /** Count persisted-equivalent baseline entries across live messages. */
 export function countLiveMessagesBaseline(
   messages: readonly UIMessage[]

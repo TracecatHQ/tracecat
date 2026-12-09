@@ -150,8 +150,8 @@ import { ARTIFACT_DATA_PART_TYPE } from "@/types/workspace-chat-artifacts"
 const APPROVAL_REFRESH_MS = 5_000
 /** Maximum collapsed historical peers to snapshot before a follow-up turn. */
 const MAX_PRE_TURN_PEER_BASELINES = 10
-/** Bound pre-turn peer baseline snapshots so an unreachable peer never hangs Send. */
-const PEER_BASELINE_PREFETCH_TIMEOUT_MS = 10_000
+/** Bound pre-turn peer baseline snapshots so a slow peer never stalls Send (falls back to unknown-baseline locking). */
+const PEER_BASELINE_PREFETCH_TIMEOUT_MS = 1_500
 /** Bound pre-submit peer approval refetches so a hung peer falls through to server validation. */
 const PEER_APPROVAL_REFETCH_TIMEOUT_MS = 3_000
 
@@ -973,21 +973,61 @@ export function ChatSessionPane({
             )
           } catch {
             // Best-effort baseline capture; never block submitting a turn.
+            // Mark the baseline unknown so the peer card locks from its first
+            // persisted read rather than assuming zero prior history.
+            subagentStore.markBaselineUnknown(sessionId)
           }
         })
       )
-      await Promise.race([
-        fetchAll,
-        new Promise<void>((resolve) => {
-          timeoutHandle = setTimeout(resolve, PEER_BASELINE_PREFETCH_TIMEOUT_MS)
+      const timedOut = await Promise.race([
+        fetchAll.then(() => false),
+        new Promise<boolean>((resolve) => {
+          timeoutHandle = setTimeout(
+            () => resolve(true),
+            PEER_BASELINE_PREFETCH_TIMEOUT_MS
+          )
         }),
       ])
+      if (timedOut) {
+        for (const sessionId of unbaselinedPeerIds) {
+          if (!subagentStore.hasBaseline(sessionId)) {
+            subagentStore.markBaselineUnknown(sessionId)
+          }
+        }
+      }
     } finally {
       if (timeoutHandle !== undefined) {
         clearTimeout(timeoutHandle)
       }
     }
   }, [messages, queryClient, subagentStore, workspaceId])
+
+  // If another tab or external surface starts a follow-up turn while this pane
+  // was idle with collapsed peers, mark any unbaselined historical peers as
+  // unknown so they do not treat earlier saved replies as current output.
+  const idlePeerIdsRef = useRef<string[]>([])
+  const prevStatusForPeersRef = useRef<ChatStatus>(status)
+  useEffect(() => {
+    const prevStatus = prevStatusForPeersRef.current
+    prevStatusForPeersRef.current = status
+    if (status === "ready") {
+      idlePeerIdsRef.current = collectTurnPeers(messages, []).map(
+        (peer) => peer.sessionId
+      )
+      return
+    }
+    if (
+      prevStatus === "ready" &&
+      (status === "submitted" || status === "streaming") &&
+      subagentStore
+    ) {
+      for (const peerId of idlePeerIdsRef.current) {
+        if (!subagentStore.hasBaseline(peerId)) {
+          subagentStore.markBaselineUnknown(peerId)
+        }
+      }
+    }
+  }, [messages, status, subagentStore])
 
   const [sentDecisions, setSentDecisions] = useState<ApprovalDecision[]>([])
   const handleSubmitApprovals = useCallback(

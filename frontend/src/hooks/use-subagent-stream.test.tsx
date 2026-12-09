@@ -2011,4 +2011,219 @@ describe("persistent peer transcript overlay", () => {
     store.dispose()
     queryClient.clear()
   })
+
+  it("retains and polls for an unobserved peer answer after collapsing before settlement", async () => {
+    jest.useFakeTimers()
+    try {
+      const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+      fetchHistory.mockResolvedValue(savedHistory("Earlier reply"))
+      const store = new SubagentStreamStore()
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      let status: ChatStatus = "ready"
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <SubagentStreamContext.Provider
+            value={{ store, workspaceId: "workspace-1", status }}
+          >
+            {children}
+          </SubagentStreamContext.Provider>
+        </QueryClientProvider>
+      )
+
+      // Turn 1 recorded baseline = 1 ("Earlier reply").
+      store.recordPersistedBaseline(CHILD_ID, {
+        texts: 1,
+        compactions: 0,
+        cancellations: 0,
+      })
+
+      // Turn 2 streams "Current answer" while the peer card is collapsed (unsubscribed),
+      // then root settles before checkpointing.
+      status = "streaming"
+      for (const [index, chunk] of [
+        { type: "start" as const, messageId: CHILD_ID },
+        { type: "text-start" as const, id: "unobs-ans" },
+        {
+          type: "text-delta" as const,
+          id: "unobs-ans",
+          delta: "Current answer",
+        },
+      ].entries()) {
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "unobs-ans-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      }
+      await store.complete()
+      status = "ready"
+
+      // Reopen the peer card while server still only returns "Earlier reply".
+      const reopened = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: true,
+            isPeer: true,
+            keepLiveOverlay: false,
+          }),
+        { wrapper }
+      )
+      await waitFor(() =>
+        expect(
+          reopened.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Earlier reply", "Current answer"])
+      )
+      expect(fetchHistory).toHaveBeenCalledTimes(1)
+      expect(store.getUnobservedFloor(CHILD_ID)?.texts).toBe(2)
+
+      // Once the checkpoint lands on the server, the 3 s poll adopts it and clears the floor.
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m1",
+            role: "assistant",
+            parts: [{ type: "text", text: "Earlier reply" }],
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            parts: [{ type: "text", text: "Current answer" }],
+          },
+        ],
+      } as AgentSessionsGetSessionVercelResponse)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() =>
+        expect(fetchHistory.mock.calls.length).toBeGreaterThanOrEqual(2)
+      )
+      await waitFor(() =>
+        expect(store.getUnobservedFloor(CHILD_ID)).toBeUndefined()
+      )
+      expect(
+        reopened.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Earlier reply", "Current answer"])
+
+      reopened.unmount()
+      store.dispose()
+      queryClient.clear()
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
+  })
+
+  it("locks baseline from first persisted read when pre-turn capture marked baseline unknown", async () => {
+    jest.useFakeTimers()
+    try {
+      const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+      fetchHistory.mockResolvedValue(savedHistory("Done"))
+      const store = new SubagentStreamStore()
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      let status: ChatStatus = "streaming"
+      let turnLive = true
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <SubagentStreamContext.Provider
+            value={{ store, workspaceId: "workspace-1", status }}
+          >
+            {children}
+          </SubagentStreamContext.Provider>
+        </QueryClientProvider>
+      )
+
+      // Pre-turn baseline capture failed on a known prior-turn peer.
+      store.markBaselineUnknown(CHILD_ID)
+
+      const view = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: !turnLive,
+            isPeer: true,
+            keepLiveOverlay: turnLive,
+          }),
+        { wrapper }
+      )
+      act(() => {
+        for (const [index, chunk] of [
+          { type: "start" as const, messageId: CHILD_ID },
+          { type: "text-start" as const, id: "unk-t2" },
+          { type: "text-delta" as const, id: "unk-t2", delta: "Done" },
+        ].entries()) {
+          store.ingest({
+            session_id: CHILD_ID,
+            event_id: "unk-t2-e1",
+            index,
+            peer: "analyst",
+            chunk,
+          })
+        }
+      })
+      await waitFor(() =>
+        expect(
+          view.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Done", "Done"])
+      )
+
+      // Settle before Turn 2 checkpoints: old "Done" must NOT release live snapshot.
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turnLive = false
+        view.rerender()
+      })
+      await waitFor(() =>
+        expect(fetchHistory.mock.calls.length).toBeGreaterThanOrEqual(2)
+      )
+      expect(store.getMessage(CHILD_ID)).toBeDefined()
+      expect(
+        view.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Done", "Done"])
+
+      // Once Turn 2 checkpoints on the server, the 3 s poll adopts and releases.
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m1",
+            role: "assistant",
+            parts: [{ type: "text", text: "Done" }],
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            parts: [{ type: "text", text: "Done" }],
+          },
+        ],
+      } as AgentSessionsGetSessionVercelResponse)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() => expect(store.getMessage(CHILD_ID)).toBeUndefined())
+
+      view.unmount()
+      store.dispose()
+      queryClient.clear()
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
+  })
 })

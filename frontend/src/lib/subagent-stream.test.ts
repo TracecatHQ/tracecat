@@ -1037,13 +1037,25 @@ describe("peer stream helpers and grouping", () => {
     expect(store.hasBaseline(CHILD_A)).toBe(false)
     expect(store.getBaseline(CHILD_A).texts).toBe(2)
 
-    // Even if a pre-turn fetch sees a lagged server (1 text), the floor keeps 2.
+    // While a pre-turn fetch still sees a lagged server (1 text < floor 2),
+    // `hasBaseline` stays false and the floor remains active at 2.
     store.recordPersistedBaseline(CHILD_A, {
       texts: 1,
       compactions: 0,
       cancellations: 0,
     })
+    expect(store.hasBaseline(CHILD_A)).toBe(false)
+    expect(store.getBaseline(CHILD_A).texts).toBe(2)
+
+    // Once persisted catches up to the floor (2 texts), baseline adopts and
+    // clears the unobserved floor.
+    store.recordPersistedBaseline(CHILD_A, {
+      texts: 2,
+      compactions: 0,
+      cancellations: 0,
+    })
     expect(store.hasBaseline(CHILD_A)).toBe(true)
+    expect(store.getUnobservedFloor(CHILD_A)).toBeUndefined()
     expect(store.getBaseline(CHILD_A).texts).toBe(2)
 
     store.dispose()

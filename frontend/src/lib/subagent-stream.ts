@@ -11,6 +11,7 @@ import {
   EMPTY_HISTORY_BASELINE,
   type HistoryBaseline,
   maxHistoryBaseline,
+  meetsHistoryBaseline,
   PEER_MESSAGE_DATA_PART_TYPE,
 } from "@/lib/peer-reconciliation"
 
@@ -21,6 +22,7 @@ export {
   type HistoryBaseline,
   hasUncheckpointedLiveParts,
   maxHistoryBaseline,
+  meetsHistoryBaseline,
   mergePersistedAndLiveMessages,
   PEER_MESSAGE_DATA_PART_TYPE,
 } from "@/lib/peer-reconciliation"
@@ -404,6 +406,8 @@ type SubagentSession = {
   sessionId: string
   generation: number
   baseline: HistoryBaseline
+  /** True when a known prior peer started this generation without a captured baseline. */
+  baselineUnknown: boolean
   /** Live snapshots carried forward from earlier uncheckpointed generations. */
   previousMessages: readonly UIMessage[]
   /** Stable array snapshot `[...previousMessages, ...(message ? [message] : [])]`. */
@@ -415,6 +419,11 @@ type SubagentSession = {
   reader: Promise<void> | null
   closed: boolean
   message: UIMessage | undefined
+}
+
+export type UnobservedPeerSnapshot = {
+  baseline: HistoryBaseline
+  messages: readonly UIMessage[]
 }
 
 function normalizeSessionId(sessionId: string): string {
@@ -442,10 +451,18 @@ export class SubagentStreamStore {
   // adopted history, so a freshly mounted card in a later turn inherits the
   // exact prior-turn baseline without guessing from query-cache timing.
   private readonly adoptedBaselines = new Map<string, HistoryBaseline>()
-  // Minimum baselines from unobserved closed sessions whose history has not
-  // been re-read yet: `hasBaseline()` stays false so the next turn re-fetches,
-  // while the floor guarantees counts never regress if checkpointing lags.
+  // Minimum baselines and snapshots from unobserved closed sessions whose
+  // history has not been re-read yet: `hasBaseline()` stays false so the next
+  // turn re-fetches, while reopening the card overlays the unsaved answer and
+  // keeps polling until persisted history catches up to the floor.
   private readonly unobservedFloors = new Map<string, HistoryBaseline>()
+  private readonly unobservedSnapshots = new Map<
+    string,
+    UnobservedPeerSnapshot
+  >()
+  // Sessions that existed in a prior turn but whose pre-turn baseline capture
+  // failed, timed out, or was bypassed by an external turn start.
+  private readonly unknownBaselineSessions = new Set<string>()
   // Archived live snapshots from closed generations that were superseded before
   // persistence caught up, so older cards never drop to empty while recovering.
   private readonly archivedGenerations = new Map<
@@ -496,7 +513,8 @@ export class SubagentStreamStore {
         session.seenKeys,
         session.peer,
         session.baseline,
-        priorMessages
+        priorMessages,
+        session.baselineUnknown
       )
       this.sessions.set(key, session)
       generationAdvanced = true
@@ -559,6 +577,38 @@ export class SubagentStreamStore {
     return this.adoptedBaselines.has(normalizeSessionId(sessionId))
   }
 
+  /** Mark a known prior-turn peer as missing a captured pre-turn baseline. */
+  markBaselineUnknown(sessionId: string): void {
+    const key = normalizeSessionId(sessionId)
+    if (this.adoptedBaselines.has(key)) return
+    const active = this.sessions.get(key)
+    if (active) {
+      active.baselineUnknown = true
+      this.notify(key)
+      return
+    }
+    this.unknownBaselineSessions.add(key)
+  }
+
+  /** Whether the active (or pending) turn for `sessionId` lacks a pre-turn baseline. */
+  hasUnknownBaseline(sessionId: string): boolean {
+    const key = normalizeSessionId(sessionId)
+    return (
+      this.sessions.get(key)?.baselineUnknown ??
+      this.unknownBaselineSessions.has(key)
+    )
+  }
+
+  /** Minimum baseline expected from an unobserved completed turn, if still unrecovered. */
+  getUnobservedFloor(sessionId: string): HistoryBaseline | undefined {
+    return this.unobservedFloors.get(normalizeSessionId(sessionId))
+  }
+
+  /** Unsaved live snapshot retained from an unobserved completed turn, if any. */
+  getUnobservedSnapshot(sessionId: string): UnobservedPeerSnapshot | undefined {
+    return this.unobservedSnapshots.get(normalizeSessionId(sessionId))
+  }
+
   /** Pre-turn history baseline recorded before the active live session began. */
   getBaseline(sessionId: string): HistoryBaseline {
     const key = normalizeSessionId(sessionId)
@@ -577,13 +627,21 @@ export class SubagentStreamStore {
   recordPersistedBaseline(sessionId: string, baseline: HistoryBaseline): void {
     const key = normalizeSessionId(sessionId)
     if (this.sessions.has(key)) return
-    const existing = this.adoptedBaselines.get(key)
     const floor = this.unobservedFloors.get(key)
-    let next = existing ? maxHistoryBaseline(existing, baseline) : baseline
-    if (floor) {
-      next = maxHistoryBaseline(next, floor)
+    if (floor && !meetsHistoryBaseline(baseline, floor)) {
+      return
     }
+    if (floor) {
+      this.unobservedFloors.delete(key)
+      this.unobservedSnapshots.delete(key)
+    }
+    this.unknownBaselineSessions.delete(key)
+    const existing = this.adoptedBaselines.get(key)
+    const next = existing ? maxHistoryBaseline(existing, baseline) : baseline
     this.adoptedBaselines.set(key, next)
+    if (floor) {
+      this.notify(key)
+    }
   }
 
   /** Peer name recorded for a session from peer-tagged live chunks, if any. */
@@ -654,6 +712,12 @@ export class SubagentStreamStore {
       key,
       existingFloor ? maxHistoryBaseline(existingFloor, floor) : floor
     )
+    if (session.messagesSnapshot.length > 0) {
+      this.unobservedSnapshots.set(key, {
+        baseline: session.baseline,
+        messages: session.messagesSnapshot,
+      })
+    }
     this.adoptedBaselines.delete(key)
     this.archivedGenerations.delete(key)
     session.seenKeys.clear()
@@ -699,6 +763,8 @@ export class SubagentStreamStore {
       }
       this.adoptedBaselines.set(key, next)
       this.unobservedFloors.delete(key)
+      this.unobservedSnapshots.delete(key)
+      this.unknownBaselineSessions.delete(key)
     }
     const wasPeer = Boolean(session.peer)
     this.sessions.delete(key)
@@ -725,6 +791,8 @@ export class SubagentStreamStore {
     this.releasedKeys.clear()
     this.adoptedBaselines.clear()
     this.unobservedFloors.clear()
+    this.unobservedSnapshots.clear()
+    this.unknownBaselineSessions.clear()
     this.archivedGenerations.clear()
     this.refreshPeerSnapshot()
   }
@@ -769,19 +837,37 @@ export class SubagentStreamStore {
     seenKeys?: ReadonlySet<string>,
     peer?: string,
     baselineOverride?: HistoryBaseline,
-    previousMessages: readonly UIMessage[] = EMPTY_LIVE_MESSAGES
+    previousMessages: readonly UIMessage[] = EMPTY_LIVE_MESSAGES,
+    baselineUnknownOverride?: boolean
   ): SubagentSession {
     const key = normalizeSessionId(sessionId)
+    const unobservedSnapshot =
+      previousMessages.length === 0
+        ? this.unobservedSnapshots.get(key)
+        : undefined
+    const carriedMessages = unobservedSnapshot
+      ? unobservedSnapshot.messages
+      : previousMessages
+    const resolvedBaseline =
+      baselineOverride ??
+      unobservedSnapshot?.baseline ??
+      this.adoptedBaselines.get(key) ??
+      this.unobservedFloors.get(key) ??
+      EMPTY_HISTORY_BASELINE
+    if (unobservedSnapshot) {
+      this.unobservedSnapshots.delete(key)
+      this.unobservedFloors.delete(key)
+    }
+    const baselineUnknown =
+      baselineUnknownOverride ?? this.unknownBaselineSessions.has(key)
+    this.unknownBaselineSessions.delete(key)
     return {
       sessionId,
       generation: this.nextGeneration++,
-      baseline:
-        baselineOverride ??
-        this.adoptedBaselines.get(key) ??
-        this.unobservedFloors.get(key) ??
-        EMPTY_HISTORY_BASELINE,
-      previousMessages,
-      messagesSnapshot: previousMessages,
+      baseline: resolvedBaseline,
+      baselineUnknown,
+      previousMessages: carriedMessages,
+      messagesSnapshot: carriedMessages,
       peer,
       seenKeys: seenKeys ? new Set(seenKeys) : new Set(),
       controller: null,

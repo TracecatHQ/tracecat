@@ -22,6 +22,7 @@ import {
   type HistoryBaseline,
   hasUncheckpointedLiveParts,
   maxHistoryBaseline,
+  meetsHistoryBaseline,
   mergePersistedAndLiveMessages,
   type PeerSessionSnapshot,
   type SubagentStreamStore,
@@ -170,11 +171,18 @@ export function useSubagentTranscript({
     sessionId: string
     generation: number
   } | null>(null)
+  const unobservedFloor =
+    peer && sessionId ? context?.store.getUnobservedFloor(sessionId) : undefined
+  const unobservedSnapshot =
+    peer && sessionId
+      ? context?.store.getUnobservedSnapshot(sessionId)
+      : undefined
   const isDirty = sessionId !== null && dirtyGeneration?.sessionId === sessionId
   const canUseLiveStore =
     !peer ||
     keepLiveOverlay ||
     isDirty ||
+    unobservedFloor !== undefined ||
     (ownedLiveRef.current?.sessionId === sessionId && !parentSettled)
   const currentGeneration =
     canUseLiveStore && context?.store && sessionId
@@ -221,9 +229,25 @@ export function useSubagentTranscript({
       ? liveMessages
       : EMPTY_LIVE_MESSAGES
   const hasEffectiveLive = effectiveLiveMessages.length > 0
+  const [unknownBaselineLocked, setUnknownBaselineLocked] = useState<{
+    sessionId: string
+    generation: number
+  } | null>(null)
+  const hasUnknownBaseline =
+    peer && sessionId && context?.store
+      ? context.store.hasUnknownBaseline(sessionId)
+      : false
+  const isUnknownBaselinePending =
+    hasUnknownBaseline &&
+    isActiveDirty &&
+    ownedGeneration !== null &&
+    (unknownBaselineLocked?.sessionId !== sessionId ||
+      unknownBaselineLocked.generation !== ownedGeneration)
+  const [belowUnobservedFloor, setBelowUnobservedFloor] = useState(false)
   const recovering =
     (adoptedSessionId !== sessionId && (finished || !parentStreaming)) ||
-    (isActiveDirty && parentSettled)
+    (isActiveDirty && parentSettled) ||
+    (belowUnobservedFloor && parentSettled)
   useEffect(() => {
     setRecoveryPaused(false)
     if (!recovering || !sessionId) return
@@ -265,6 +289,12 @@ export function useSubagentTranscript({
     () => countHistoryBaseline(persistedMessages),
     [persistedMessages]
   )
+  const isBelowUnobservedFloor =
+    unobservedFloor !== undefined &&
+    !meetsHistoryBaseline(persistedBaseline, unobservedFloor)
+  useEffect(() => {
+    setBelowUnobservedFloor(isBelowUnobservedFloor)
+  }, [isBelowUnobservedFloor])
   const settledBaselineRef = useRef<{
     sessionId: string
     baseline: HistoryBaseline
@@ -285,6 +315,7 @@ export function useSubagentTranscript({
       persistedSessionId &&
       !isActiveDirty &&
       ownedGeneration === null &&
+      !isBelowUnobservedFloor &&
       chat !== undefined &&
       !chatError &&
       hasSavedChildTranscript(chat)
@@ -309,11 +340,34 @@ export function useSubagentTranscript({
     chatError,
     context?.store,
     isActiveDirty,
+    isBelowUnobservedFloor,
     ownedGeneration,
     parentSettled,
     peer,
     persistedBaseline,
     persistedSessionId,
+  ])
+  // When a known prior-turn peer started this generation without a captured
+  // pre-turn baseline (failed/timed-out prefetch or external turn start), lock
+  // the baseline from the first persisted read so older saved replies cannot
+  // substitute for uncheckpointed output.
+  useEffect(() => {
+    if (
+      !isUnknownBaselinePending ||
+      !sessionId ||
+      ownedGeneration === null ||
+      !hasPersistedHistory
+    ) {
+      return
+    }
+    setLiveBaseline((prev) => maxHistoryBaseline(prev, persistedBaseline))
+    setUnknownBaselineLocked({ sessionId, generation: ownedGeneration })
+  }, [
+    hasPersistedHistory,
+    isUnknownBaselinePending,
+    ownedGeneration,
+    persistedBaseline,
+    sessionId,
   ])
   // Mark any active peer card dirty as soon as live chunks arrive for a new
   // generation. Take the pre-turn baseline strictly from settled history
@@ -349,6 +403,8 @@ export function useSubagentTranscript({
   liveMessagesRef.current = effectiveLiveMessages
   const liveBaselineRef = useRef(liveBaseline)
   liveBaselineRef.current = liveBaseline
+  const unknownBaselinePendingRef = useRef(isUnknownBaselinePending)
+  unknownBaselinePendingRef.current = isUnknownBaselinePending
   const hadPersistedBeforeSettleRef = useRef(false)
   hadPersistedBeforeSettleRef.current =
     adoptedSessionId === sessionId || chat !== undefined
@@ -388,11 +444,22 @@ export function useSubagentTranscript({
       const freshPersisted = transformMessages(
         (freshChat.messages ?? []).map(toUIMessage)
       ).filter((message) => message.role !== "user")
+      let effectiveBaseline = liveBaselineRef.current
+      if (unknownBaselinePendingRef.current && ownedGeneration !== null) {
+        effectiveBaseline = maxHistoryBaseline(
+          effectiveBaseline,
+          countHistoryBaseline(freshPersisted)
+        )
+        liveBaselineRef.current = effectiveBaseline
+        unknownBaselinePendingRef.current = false
+        setLiveBaseline(effectiveBaseline)
+        setUnknownBaselineLocked({ sessionId, generation: ownedGeneration })
+      }
       if (
         !hasUncheckpointedLiveParts(
           freshPersisted,
           transformMessages([...currentLive]),
-          liveBaselineRef.current
+          effectiveBaseline
         )
       ) {
         setDirtyGeneration(null)
@@ -402,7 +469,7 @@ export function useSubagentTranscript({
     return () => {
       cancelled = true
     }
-  }, [isActiveDirty, parentSettled, refetchChat, sessionId])
+  }, [isActiveDirty, ownedGeneration, parentSettled, refetchChat, sessionId])
   useEffect(() => {
     if (
       recovering &&
@@ -420,7 +487,8 @@ export function useSubagentTranscript({
       !isActiveDirty ||
       !settledRefreshAttempted ||
       !hasPersistedHistory ||
-      !chat
+      !chat ||
+      isUnknownBaselinePending
     ) {
       return
     }
@@ -445,13 +513,19 @@ export function useSubagentTranscript({
     hasEffectiveLive,
     hasPersistedHistory,
     isActiveDirty,
+    isUnknownBaselinePending,
     liveBaseline,
     parentSettled,
     persistedMessages,
     settledRefreshAttempted,
   ])
   useEffect(() => {
-    if (hasPersistedHistory && persistedSessionId && !isActiveDirty) {
+    if (
+      hasPersistedHistory &&
+      persistedSessionId &&
+      !isActiveDirty &&
+      !isBelowUnobservedFloor
+    ) {
       setAdoptedSessionId(persistedSessionId)
       if (!peer) {
         context?.store.release(persistedSessionId)
@@ -477,6 +551,7 @@ export function useSubagentTranscript({
     context?.store,
     hasPersistedHistory,
     isActiveDirty,
+    isBelowUnobservedFloor,
     ownedGeneration,
     parentSettled,
     peer,
@@ -493,6 +568,9 @@ export function useSubagentTranscript({
     if (!hasPersistedHistory && hasEffectiveLive) {
       return transformMessages([...effectiveLiveMessages])
     }
+    if (!hasPersistedHistory && isBelowUnobservedFloor && unobservedSnapshot) {
+      return transformMessages([...unobservedSnapshot.messages])
+    }
     if (!persistedSessionId || !chat) {
       return []
     }
@@ -506,16 +584,25 @@ export function useSubagentTranscript({
         liveBaseline
       )
     }
+    if (isBelowUnobservedFloor && unobservedSnapshot) {
+      return mergePersistedAndLiveMessages(
+        persistedMessages,
+        transformMessages([...unobservedSnapshot.messages]),
+        unobservedSnapshot.baseline
+      )
+    }
     return persistedMessages
   }, [
     chat,
     effectiveLiveMessages,
     hasEffectiveLive,
+    isBelowUnobservedFloor,
     liveBaseline,
     hasPersistedHistory,
     persistedMessages,
     persistedSessionId,
     shouldOverlayLive,
+    unobservedSnapshot,
   ])
 
   return {
