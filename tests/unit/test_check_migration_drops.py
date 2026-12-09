@@ -232,6 +232,12 @@ class OrgDomain(Base):
     __tablename__ = "organization_domain"
     id: Mapped[int] = mapped_column(primary_key=True)
     domain: Mapped[str] = mapped_column()
+
+class Example(Base):
+    __tablename__ = "example"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    identity: Mapped[str] = mapped_column()
+    expression: Mapped[str] = mapped_column()
 """
     base, head, _ = _setup_roots(tmp_path, base_models=base_models)
     _write_rev(
@@ -241,29 +247,71 @@ class OrgDomain(Base):
         'op.execute("ALTER TABLE workflow RENAME title TO heading")\n'
         'op.execute("ALTER TABLE action DROP type")\n'
         'op.execute("ALTER TABLE organization_domain DROP domain")\n'
+        'op.execute("ALTER TABLE example DROP identity")\n'
+        'op.execute("ALTER TABLE example DROP expression")\n'
         'op.execute("ALTER TABLE widget DROP IF EXISTS legacy")\n'
         'op.execute("ALTER TABLE widget RENAME old_name TO new_name")\n'
         'op.execute(f"ALTER TABLE {dyn_tbl} DROP dyn_col")\n'
         'op.execute(f"ALTER TABLE {dyn_tbl} RENAME dyn_col TO new_col")\n'
         # Non-column ALTER TABLE DROP/RENAME forms must not false-positive.
         'op.execute("ALTER TABLE widget DROP CONSTRAINT IF EXISTS uq_widget")\n'
-        'op.execute("ALTER TABLE widget ALTER COLUMN keep DROP DEFAULT")\n'
+        'op.execute("ALTER TABLE widget ALTER COLUMN keep DROP  DEFAULT")\n'
         'op.execute("ALTER TABLE widget ALTER COLUMN keep DROP NOT NULL")\n'
+        'op.execute("ALTER TABLE widget ALTER keep DROP IDENTITY IF EXISTS")\n'
+        'op.execute("ALTER TABLE widget ALTER COLUMN keep DROP EXPRESSION IF EXISTS")\n'
         'op.execute("ALTER TABLE widget RENAME CONSTRAINT old_ck TO new_ck")',
     )
 
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
-    assert err.count("rule 1") == 4
+    assert err.count("rule 1") == 6
     assert "workflow.title" in err
     assert "action.type" in err
     assert "organization_domain.domain" in err
+    assert "example.identity" in err
+    assert "example.expression" in err
     assert "widget.legacy" in err
     assert "widget.old_name" in err
     assert err.count("add an entry naming what this drops") == 2
     assert "uq_widget" not in err
     assert "keep" not in err
     assert "old_ck" not in err
+
+
+def test_double_space_and_comment_before_column_and_single_quoted_dashes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base_models = """
+class Workflow(Base):
+    __tablename__ = "workflow"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column()
+"""
+    base, head, drops = _setup_roots(tmp_path, base_models=base_models)
+    _write_rev(
+        head,
+        "r_ws",
+        'op.execute("ALTER TABLE retired DROP  COLUMN old")\n'
+        'op.execute("ALTER TABLE retired DROP/*cleanup*/COLUMN old2")',
+    )
+    drops.write_text(
+        '[[drop]]\nrevision = "r_ws"\ntable = "retired"\n'
+        'columns = ["old", "old2"]\nreason = "Retired."\n',
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 0, err
+
+    # Single-quoted '--' default must not mask a live DROP COLUMN on the same line.
+    _write_rev(
+        head,
+        "r_q",
+        "op.execute(\"ALTER TABLE workflow ADD COLUMN note text DEFAULT '--', DROP COLUMN title\")",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "rule 1" in err
+    assert "workflow.title" in err
 
 
 def test_schema_qualified_sql_and_comments_and_drop_table_suffix_trigger_rule_1(

@@ -24,8 +24,9 @@ DOCS = 'alembic/AGENTS.md, section "Dropping tables and columns"'
 _ID_RAW = r'(?:"((?:[^"\x00]|"")+)"|(?<!\x00)([a-z_][a-z0-9_$]*))'
 _ID = rf'{_ID_RAW}(?![.\w%$"\x00])'
 _TBL = rf"(?:{_ID_RAW}\s*\.\s*)?{_ID}"
-_NON_DROP_COL = r"(?:CONSTRAINT|DEFAULT|NOT\s+NULL|EXPRESSION|IDENTITY)\b"
-_SQL_COMMENT_RE = re.compile(r'"(?:[^"\x00]|"")*"|--[^\n]*|/\*[\s\S]*?\*/')
+_SQL_COMMENT_RE = re.compile(
+    r"'(?:[^'\x00]|'')*'|\"(?:[^\"\x00]|\"\")*\"|--[^\n]*|/\*[\s\S]*?\*/"
+)
 _SQL_RE = re.compile(
     r"\b(DROP\s+TABLE|DROP\s+COLUMN|RENAME\s+COLUMN|RENAME\s+TO|DETACH\s+PARTITION)\b",
     re.I,
@@ -37,10 +38,12 @@ _ALTER_RE = re.compile(
     rf"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY\s+)?){_TBL}", re.I
 )
 _ALT_DROP_COL_RE = re.compile(
-    rf"\bDROP\s+(?!COLUMN\b)(?!{_NON_DROP_COL})(?>(?:IF\s+EXISTS\s+)?)", re.I
+    r"\bDROP(?>\s+)(?!COLUMN\b)(?!CONSTRAINT\b)(?>(?:IF\s+EXISTS\s+)?)", re.I
 )
+_ALTER_COL_PREFIX = re.compile(rf"\bALTER\s+(?:COLUMN\s+)?{_ID}\s*$", re.I)
+_COL_DROP_ATTR = re.compile(r"^(?:DEFAULT|NOT\s+NULL|EXPRESSION|IDENTITY)\b", re.I)
 _ALT_REN_COL_RE = re.compile(
-    rf"\bRENAME\s+(?!(?:COLUMN|TO|CONSTRAINT)\b)(?=(?:{_ID}|[^\s;]+)\s+TO\b)", re.I
+    rf"\bRENAME(?>\s+)(?!(?:COLUMN|TO|CONSTRAINT)\b)(?=(?:{_ID}|[^\s;]+)\s+TO\b)", re.I
 )
 _AFTER_TBL = re.compile(rf"^\s*(?>(?:IF\s+EXISTS\s+)?){_TBL}", re.I)
 _AFTER_COL = re.compile(rf"^\s*(?>(?:IF\s+EXISTS\s+)?){_ID}", re.I)
@@ -257,7 +260,7 @@ def _op_finding(file: str, rev: str, node: ast.Call) -> Finding | None:
 def _strip_sql_comments(text: str) -> str:
     def _repl(m: re.Match[str]) -> str:
         s = m.group(0)
-        return s if s.startswith('"') else re.sub(r"[^\n]", " ", s)
+        return s if s.startswith(("'", '"')) else re.sub(r"[^\n]", " ", s)
 
     return _SQL_COMMENT_RE.sub(_repl, text)
 
@@ -314,9 +317,16 @@ def _scan_sql(
                 (_ALT_REN_COL_RE, "SQL RENAME COLUMN"),
             ):
                 for m in regex.finditer(rest_alter):
+                    tail_m = rest_alter[m.end() :]
+                    if (
+                        rule == "SQL DROP COLUMN"
+                        and _ALTER_COL_PREFIX.search(rest_alter[: m.start()])
+                        and _COL_DROP_ATTR.match(tail_m)
+                    ):
+                        continue
                     pos = alter_hdr.end() + m.start()
                     line = lineno + norm_text[: off + pos].count("\n")
-                    cm = _AFTER_COL.match(rest_alter[m.end() :])
+                    cm = _AFTER_COL.match(tail_m)
                     col = _unq(cm.group(1), cm.group(2)) if cm else None
                     out.append(Finding(file, line, rev, rule, stmt, True, tbl, col))
         off += len(chunk) + 1
