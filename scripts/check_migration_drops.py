@@ -26,8 +26,12 @@ _ID = rf'{_ID_RAW}(?![.\w%$"\x00])'
 _TBL = rf"(?:{_ID_RAW}\s*\.\s*)?{_ID}"
 _DOLLAR_TAG_RE = re.compile(r"\$(?:[a-z_][a-z0-9_]*)?\$", re.I)
 _EXEC_BODY_RE = re.compile(
-    r"(?:\bDO(?:\s+LANGUAGE\s+\S+)?|\bAS|\bEXECUTE(?:\s+FORMAT)?)(?:\s|\()*$", re.I
+    r"(?:(?:\bDO(?:\s+LANGUAGE\s+\S+)?|\bAS)"
+    r"|(?:^\s*|\b(?:BEGIN|THEN|ELSE|LOOP)\b\s*)EXECUTE(?:\s+FORMAT)?)"
+    r"(?:\s|\()*$",
+    re.I,
 )
+_UESCAPE_RE = re.compile(r"^\s*UESCAPE\s+'([^'])'", re.I)
 _NON_TABLE_ALTER_RE = re.compile(
     r"\bALTER\s+(?!(?:TABLE|FOREIGN\s+TABLE|SCHEMA)\b)[a-z_]\w*\b",
     re.I,
@@ -50,7 +54,7 @@ _ALTER_RE = re.compile(
 _ALT_DROP_COL_RE = re.compile(
     r"\bDROP(?>\s+)(?!COLUMN\b)(?!CONSTRAINT\b)(?>(?:IF\s+EXISTS\s+)?)", re.I
 )
-_ALTER_COL_PREFIX = re.compile(rf"\bALTER\s+(?:COLUMN\s+)?{_ID}\s*$", re.I)
+_ALTER_COL_PREFIX = re.compile(rf"\bALTER\s+(?:COLUMN\s+)?(?:{_ID}|[^\s,;]+)\s*$", re.I)
 _COL_DROP_ATTR = re.compile(r"^(?:DEFAULT|NOT\s+NULL|EXPRESSION|IDENTITY)\b", re.I)
 _ALT_REN_COL_RE = re.compile(
     rf"\bRENAME(?>\s+)(?!(?:COLUMN|TO|CONSTRAINT)\b)(?=(?:{_ID}|[^\s;]+)\s+TO\b)", re.I
@@ -115,19 +119,42 @@ def _attr_name(e: ast.expr | None) -> str | None:
     return None
 
 
+def _dict_lookup(d: ast.Dict, name: str) -> ast.expr | None:
+    found: ast.expr | None = None
+    for k, v in zip(d.keys, d.values, strict=True):
+        if k is None and isinstance(v, ast.Dict):
+            if (nested := _dict_lookup(v, name)) is not None:
+                found = nested
+        elif _str(k) == name:
+            found = v
+    return found
+
+
+def _is_static_dict(e: ast.expr) -> bool:
+    if not isinstance(e, ast.Dict):
+        return False
+    for k, v in zip(e.keys, e.values, strict=True):
+        if k is None:
+            if not _is_static_dict(v):
+                return False
+        elif _str(k) is None:
+            return False
+    return True
+
+
 def _arg(call: ast.Call, pos: int | None, name: str) -> ast.expr | None:
     if pos is not None and len(call.args) > pos:
         if any(isinstance(a, ast.Starred) for a in call.args[: pos + 1]):
             return None
         return call.args[pos]
+    found: ast.expr | None = None
     for kw in call.keywords:
         if kw.arg == name:
-            return kw.value
-        if kw.arg is None and isinstance(kw.value, ast.Dict):
-            for k, v in zip(kw.value.keys, kw.value.values, strict=True):
-                if _str(k) == name:
-                    return v
-    return None
+            found = kw.value
+        elif kw.arg is None and isinstance(kw.value, ast.Dict):
+            if (nested := _dict_lookup(kw.value, name)) is not None:
+                found = nested
+    return found
 
 
 def _walk(node: ast.AST) -> Iterator[ast.AST]:
@@ -262,12 +289,7 @@ def _op_finding(file: str, rev: str, node: ast.Call) -> Finding | None:
         return None
     se = _arg(node, 2 if a == "rename_table" else None, "schema")
     has_unknown_kw = any(
-        k.arg is None
-        and not (
-            isinstance(k.value, ast.Dict)
-            and all(_str(dk) is not None for dk in k.value.keys)
-        )
-        for k in node.keywords
+        k.arg is None and not _is_static_dict(k.value) for k in node.keywords
     )
     s_none = isinstance(se, ast.Constant) and se.value is None
     s_ok = (se is None and not has_unknown_kw) or s_none or _str(se) is not None
@@ -302,16 +324,37 @@ def _decode_pg_escape(text: str) -> str:
     return _PG_ESC_RE.sub(_repl, text)
 
 
+def _decode_pg_unicode(text: str, esc: str = "\\") -> str:
+    """Decode PostgreSQL U&'...' unicode escapes (\\XXXX, \\+XXXXXX, doubled esc)."""
+    e = re.escape(esc)
+    pat = re.compile(rf"{e}(?:({e})|([0-9a-fA-F]{{4}})|\+([0-9a-fA-F]{{6}}))")
+
+    def _repl(m: re.Match[str]) -> str:
+        dbl, u4, u6 = m.groups()
+        if dbl is not None:
+            return esc
+        if u4 is not None:
+            return chr(int(u4, 16))
+        if u6 is not None:
+            return chr(int(u6, 16))
+        return m.group(0)
+
+    return pat.sub(_repl, text)
+
+
 def _in_spans(pos: int, spans: Sequence[tuple[int, int]]) -> bool:
     return any(lo <= pos < hi for lo, hi in spans)
 
 
-def _lex_sql(text: str, base_off: int = 0) -> list[tuple[int, str]]:
-    """Lex PostgreSQL SQL into (offset, statement) chunks respecting quotes/comments."""
-    chunks: list[tuple[int, str]] = []
-    extra: list[tuple[int, str]] = []
+def _lex_sql(
+    text: str, base_line: int = 0, *, fixed_line: bool = False
+) -> list[tuple[int, str, bool]]:
+    """Lex PostgreSQL SQL into (line_offset, statement, is_fixed_line) chunks."""
+    chunks: list[tuple[int, str, bool]] = []
+    extra: list[tuple[int, str, bool]] = []
     buf: list[str] = []
-    chunk_start = base_off
+    cur_line = base_line
+    chunk_line = base_line
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
@@ -334,12 +377,18 @@ def _lex_sql(text: str, base_off: int = 0) -> list[tuple[int, str]]:
                     buf.append("  ")
                     i += 2
                 else:
-                    buf.append("\n" if text[i] == "\n" else " ")
+                    if text[i] == "\n":
+                        cur_line += 1
+                        buf.append("\n")
+                    else:
+                        buf.append(" ")
                     i += 1
         elif ch == '"':
             buf.append(ch)
             i += 1
             while i < n:
+                if text[i] == "\n":
+                    cur_line += 1
                 buf.append(text[i])
                 if text[i] == '"':
                     i += 1
@@ -365,11 +414,12 @@ def _lex_sql(text: str, base_off: int = 0) -> list[tuple[int, str]]:
             )
         ):
             is_esc = ch in ("e", "E")
-            prefix_len = 3 if ch in ("u", "U") else (2 if is_esc else 1)
-            start_inner = i + prefix_len
+            is_uni = ch in ("u", "U")
+            prefix_len = 3 if is_uni else (2 if is_esc else 1)
+            lit_line = cur_line
             parts: list[str] = []
             nl_count = 0
-            cur = start_inner
+            cur = i + prefix_len
             while True:
                 j = cur
                 while j < n:
@@ -388,41 +438,65 @@ def _lex_sql(text: str, base_off: int = 0) -> list[tuple[int, str]]:
                 )
                 nl_count += seg.count("\n")
                 i = j + 1 if j < n else n
-                # PostgreSQL concatenates string literals separated by whitespace with a newline.
+                # PostgreSQL quotecontinue allows whitespace and line comments with a newline.
                 k = i
                 saw_nl = False
-                while k < n and text[k].isspace():
-                    if text[k] == "\n":
-                        saw_nl = True
-                    k += 1
+                while k < n:
+                    if text[k].isspace():
+                        if text[k] == "\n":
+                            saw_nl = True
+                        k += 1
+                    elif text[k : k + 2] == "--":
+                        while k < n and text[k] != "\n":
+                            k += 1
+                    else:
+                        break
                 if saw_nl and k < n and text[k] == "'":
                     nl_count += text[i:k].count("\n")
                     cur = k + 1
                     continue
                 break
+            uesc = "\\"
+            if is_uni and (um := _UESCAPE_RE.match(text[i:])):
+                uesc = um.group(1)
+                nl_count += um.group(0).count("\n")
+                i += um.end()
+            cur_line += nl_count
             if _EXEC_BODY_RE.search("".join(buf)):
-                extra.extend(_lex_sql("".join(parts), base_off + start_inner))
+                body = "".join(parts)
+                if is_uni:
+                    body = _decode_pg_unicode(body, uesc)
+                extra.extend(_lex_sql(body, lit_line, fixed_line=(is_esc or is_uni)))
             buf.append("''" + "\n" * nl_count)
-        elif ch == "$" and (dm := _DOLLAR_TAG_RE.match(text, i)):
+        elif (
+            ch == "$"
+            and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in ("_", "$")))
+            and (dm := _DOLLAR_TAG_RE.match(text, i))
+        ):
             tag = dm.group(0)
+            lit_line = cur_line
             start_inner = dm.end()
             end = text.find(tag, start_inner)
             raw_inner = text[start_inner : (n if end == -1 else end)]
+            nl_count = raw_inner.count("\n")
+            cur_line += nl_count
             if _EXEC_BODY_RE.search("".join(buf)):
-                extra.extend(_lex_sql(raw_inner, base_off + start_inner))
-            buf.append("''" + "\n" * raw_inner.count("\n"))
+                extra.extend(_lex_sql(raw_inner, lit_line, fixed_line=fixed_line))
+            buf.append("''" + "\n" * nl_count)
             i = n if end == -1 else end + len(tag)
         elif ch == ";":
             if stmt := "".join(buf):
-                chunks.append((chunk_start, stmt))
+                chunks.append((chunk_line, stmt, fixed_line))
             buf = []
             i += 1
-            chunk_start = base_off + i
+            chunk_line = cur_line
         else:
+            if ch == "\n":
+                cur_line += 1
             buf.append(ch)
             i += 1
     if stmt := "".join(buf):
-        chunks.append((chunk_start, stmt))
+        chunks.append((chunk_line, stmt, fixed_line))
     return chunks + extra
 
 
@@ -435,7 +509,7 @@ def _scan_sql(
     stmt_override: str | None = None,
 ) -> list[Finding]:
     out: list[Finding] = []
-    for off, chunk in _lex_sql(text):
+    for chunk_line, chunk, is_fixed in _lex_sql(text):
         qspans = [m.span() for m in _DQUOTE_SPAN_RE.finditer(chunk)]
         alter = _ALTER_RE.search(chunk)
         if alter is not None and _in_spans(alter.start(), qspans):
@@ -445,7 +519,11 @@ def _scan_sql(
             if _in_spans(m.start(), qspans):
                 continue
             kw = " ".join(m.group(1).upper().split())
-            line = lineno + text[:off].count("\n") + chunk[: m.start()].count("\n")
+            line = (
+                lineno
+                + chunk_line
+                + (0 if is_fixed else chunk[: m.start()].count("\n"))
+            )
             tail = chunk[m.end() :]
             if kw == "DROP TABLE":
                 tm, tbls = _AFTER_TBL.match(tail), []
@@ -493,7 +571,11 @@ def _scan_sql(
                         and _COL_DROP_ATTR.match(tail_m)
                     ):
                         continue
-                    line = lineno + text[:off].count("\n") + chunk[:pos].count("\n")
+                    line = (
+                        lineno
+                        + chunk_line
+                        + (0 if is_fixed else chunk[:pos].count("\n"))
+                    )
                     cm = _AFTER_COL.match(tail_m)
                     col = _unq(cm.group(1), cm.group(2)) if cm else None
                     out.append(Finding(file, line, rev, rule, stmt, True, tbl, col))
@@ -502,17 +584,28 @@ def _scan_sql(
 
 def _read_revision(source: str, file: str) -> str:
     tree = ast.parse(source, filename=file)
+    revs: list[str] = []
     for s in tree.body:
-        rev: str | None = None
         if isinstance(s, ast.Assign):
             if any(isinstance(t, ast.Name) and t.id == "revision" for t in s.targets):
-                rev = _str(s.value)
+                val = _str(s.value)
+                if val is None:
+                    raise ValueError(f"{file}: revision must be a string literal.")
+                revs.append(val)
         elif isinstance(s, ast.AnnAssign):
             if isinstance(s.target, ast.Name) and s.target.id == "revision":
-                rev = _str(s.value)
-        if rev is not None:
-            return rev
-    raise ValueError(f"{file}: missing static revision = '...' assignment.")
+                if s.value is None:
+                    continue
+                val = _str(s.value)
+                if val is None:
+                    raise ValueError(f"{file}: revision must be a string literal.")
+                revs.append(val)
+    if len(revs) != 1:
+        raise ValueError(
+            f"{file}: expected exactly one static revision = '...' assignment "
+            f"(found {len(revs)})."
+        )
+    return revs[0]
 
 
 def scan_source(source: str, file: str) -> tuple[str, list[Finding]]:

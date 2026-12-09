@@ -317,13 +317,19 @@ class Workflow(Base):
         "op.execute(\"DO $$ BEGIN EXECUTE ( ('DROP TABLE workflow')); END $$\")\n"
         "op.execute(\"DO 'BEGIN '\\n'DROP TABLE workflow; END;'\")\n"
         "op.execute(\"DO U&'BEGIN DROP TABLE workflow; END'\")\n"
+        "op.execute(r\"DO U&'BEGIN \\0044ROP TABLE workflow; END;'\")\n"
+        "op.execute(r\"DO U&'BEGIN \\+000044ROP TABLE workflow; END;'\")\n"
+        "op.execute(\"DO U&'BEGIN !0044ROP TABLE workflow; END;' UESCAPE '!'\")\n"
+        "op.execute(\"DO 'BEGIN '\\n-- cleanup\\n'DROP TABLE workflow; END;'\")\n"
+        'op.execute("ALTER TABLE workflow ADD COLUMN note$$flag int, DROP COLUMN title")\n'
         'op.execute("ALTER TABLE ONLY (workflow) DROP COLUMN title")\n'
-        'op.alter_column("workflow", "title", **{"new_column_name": "heading"})',
+        'op.alter_column("workflow", "title", **{"new_column_name": "heading"})\n'
+        'op.alter_column("workflow", "title", **{**{"new_column_name": "heading"}})',
     )
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
-    assert err.count("base ORM still maps workflow.title") == 7
-    assert err.count("base ORM still maps workflow ") == 6
+    assert err.count("base ORM still maps workflow.title") == 9
+    assert err.count("base ORM still maps workflow ") == 10
 
 
 def test_sql_string_values_and_index_renames_do_not_false_positive(
@@ -341,6 +347,11 @@ class Workflow(Base):
         "r_safe",
         "op.execute(\"ALTER TABLE workflow ADD COLUMN note TEXT DEFAULT 'DROP TABLE workflow'\")\n"
         "op.execute('ALTER TABLE workflow ADD COLUMN \"DROP COLUMN title\" TEXT')\n"
+        "op.execute(\"SELECT execute('DROP TABLE hidden')\")\n"
+        'op.execute(f"ALTER TABLE {tbl} ALTER COLUMN {col} DROP DEFAULT")\n'
+        'op.execute(f"ALTER TABLE {tbl} ALTER COLUMN {col} DROP NOT NULL")\n'
+        'op.execute(f"ALTER TABLE {tbl} ALTER COLUMN {col} DROP IDENTITY")\n'
+        'op.execute(f"ALTER TABLE {tbl} ALTER COLUMN {col} DROP EXPRESSION")\n'
         'op.execute("ALTER INDEX ix_widget RENAME TO ix_widget_v2")\n'
         'op.execute("ALTER SEQUENCE seq_old RENAME TO seq_new")\n'
         'op.execute("ALTER COLLATION c_old RENAME TO c_new")',
@@ -348,6 +359,17 @@ class Workflow(Base):
     rc, out, err = _run(base, head, capsys)
     assert rc == 0, err
     assert "0 drop(s)" in out
+
+    # Duplicate revision assignments in a new file must fail closed.
+    dup = head / "alembic" / "versions" / "dup_rev.py"
+    dup.write_text(
+        'revision = "r_safe"\nrevision = "r_dup"\ndef upgrade() -> None:\n    pass\n',
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "exactly one static revision" in err
+    dup.unlink()
 
     # ALTER SCHEMA ... RENAME TO moves every table in the schema and must still be flagged.
     _write_rev(head, "r_schema", 'op.execute("ALTER SCHEMA ws RENAME TO ws_v2")')
