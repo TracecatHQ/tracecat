@@ -149,7 +149,7 @@ describe("formValuesToAnchor", () => {
         })
       )
     ).toEqual({
-      kind: "event",
+      // No kind: API versions from before change anchors reject it.
       event_type: "comment_created",
       selection: "first",
     })
@@ -256,7 +256,6 @@ describe("anchorToFormValues", () => {
       legacyFilters: undefined,
     })
     expect(formValuesToAnchor(values)).toEqual({
-      kind: "event",
       event_type: "case_viewed",
       selection: "first",
     })
@@ -273,7 +272,10 @@ describe("anchorToFormValues", () => {
       event_type: eventType,
       selection: "last",
     }
-    expect(formValuesToAnchor(anchorToFormValues(anchor))).toEqual(anchor)
+    expect(formValuesToAnchor(anchorToFormValues(anchor))).toEqual({
+      event_type: eventType,
+      selection: "last",
+    })
   })
 
   it("keeps a legacy event anchor's filters until its type changes", () => {
@@ -284,7 +286,6 @@ describe("anchorToFormValues", () => {
       selection: "first",
     })
     expect(formValuesToAnchor(values)).toEqual({
-      kind: "event",
       event_type: "tag_added",
       filters: { tag_refs: ["phishing"] },
       selection: "first",

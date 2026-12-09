@@ -274,7 +274,12 @@ def _duration_spec(
     end: CaseDurationAnchor,
     refs: _WorkspaceRefs,
 ) -> CaseDurationResourceSpec:
-    """A duration as a spec. Only a change anchor needs version 2."""
+    """A duration as a spec, with its anchors as definitions show them.
+
+    Only a change anchor built as one needs version 2: a converted side is
+    shown as its event anchor, so a duration from before change anchors
+    keeps its version 1 file, which older Tracecat versions read.
+    """
     has_change_anchor = isinstance(start, CaseDurationChangeAnchor) or isinstance(
         end, CaseDurationChangeAnchor
     )
@@ -292,19 +297,20 @@ def _spec_anchors_to_store(
     spec: CaseDurationResourceSpec,
     refs: _WorkspaceRefs,
     *,
-    convert: bool,
+    move_done: bool,
     existing: CaseDurationDefinition | None = None,
 ) -> tuple[StoredAnchor, StoredAnchor]:
     """A spec's anchors, as ``anchors_to_store`` stores them.
 
     Args:
-        existing: The definition the spec updates, whose event anchors a
-            change anchor converted from them keeps.
+        existing: The definition the spec updates. A side the spec names as
+            it is exported stays as it is stored, converted or not.
 
     Raises:
         TracecatValidationError: If a change anchor is paired with a legacy
             event anchor, names a tag, dropdown or option this workspace
-            doesn't have, or the definition the spec updates can't be read.
+            doesn't have, is given before the move to change anchors is
+            done, or the definition the spec updates can't be read.
     """
     stored: tuple[StoredAnchor, StoredAnchor] | None = None
     if existing is not None:
@@ -320,7 +326,7 @@ def _spec_anchors_to_store(
     return anchors_to_store(
         _spec_anchor(spec.start, refs, duration_name=spec.name),
         _spec_anchor(spec.end, refs, duration_name=spec.name),
-        convert=convert,
+        move_done=move_done,
         existing=stored,
     )
 
@@ -379,11 +385,11 @@ class CaseDurationAdapter(FlatManifestAdapter):
         workspace_service: SyncMappingService,
         specs: Mapping[str, BaseModel],
     ) -> dict[str, BaseModel]:
-        """The specs as importing them would store them, for pull diffs.
+        """The specs as importing them would store them, and exporting would
+        write them back, for pull diffs.
 
-        A version 1 file whose anchors import as change anchors then doesn't
-        show as changed. A spec the import would reject, or that names a tag
-        or dropdown the pull itself creates, is left as it is.
+        A spec the import would reject, or that names a tag or dropdown the
+        pull itself creates, is left as it is.
         """
         session = workspace_service.session
         refs = await _load_refs_for(
@@ -397,19 +403,19 @@ class CaseDurationAdapter(FlatManifestAdapter):
         )
         # A preview writes nothing, so it reads the setting without the
         # move's lock.
-        convert = await move_is_done(session)
+        move_done = await move_is_done(session)
         normalized: dict[str, BaseModel] = {}
         for source_id, spec in specs.items():
             if not isinstance(spec, CaseDurationResourceSpec):
                 normalized[source_id] = spec
                 continue
             try:
-                start, end = _spec_anchors_to_store(spec, refs, convert=convert)
+                start, end = _spec_anchors_to_store(spec, refs, move_done=move_done)
             except TracecatValidationError:
                 normalized[source_id] = spec
                 continue
             normalized[source_id] = _duration_spec(
-                spec.id, spec.name, spec.description, start.anchor, end.anchor, refs
+                spec.id, spec.name, spec.description, start.shown, end.shown, refs
             )
         return normalized
 
@@ -422,7 +428,8 @@ class CaseDurationAdapter(FlatManifestAdapter):
 
         Raises:
             TracecatValidationError: If a duration's change anchor names a
-                tag, dropdown or option this workspace doesn't have.
+                tag, dropdown or option this workspace doesn't have, or is
+                given before the move to change anchors is done.
         """
         durations = workspace_spec.case_durations
         session = workspace_service.session
@@ -430,7 +437,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
         # on the move's advisory lock, and a row this transaction has already
         # updated would be locked against the move's SELECT ... FOR UPDATE,
         # which waits on this transaction in turn (a deadlock).
-        convert = await writes_convert_anchors(session)
+        move_done = await writes_convert_anchors(session)
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: spec.name for source_id, spec in durations.items()},
@@ -455,7 +462,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 swap=swap,
             )
             start, end = _spec_anchors_to_store(
-                spec, refs, convert=convert, existing=duration
+                spec, refs, move_done=move_done, existing=duration
             )
             # Build the column values once; reused by both the create and update paths.
             attrs = {

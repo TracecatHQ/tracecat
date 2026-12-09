@@ -31,7 +31,10 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { useCaseDurationLookups } from "@/hooks/use-case-duration-lookups"
+import {
+  useCaseDurationChangeAnchors,
+  useCaseDurationLookups,
+} from "@/hooks/use-case-duration-lookups"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /** Props for {@link CaseDurationDialog}. */
@@ -48,22 +51,28 @@ export interface CaseDurationDialogProps {
 
 /**
  * Form values for a new duration: from case creation to the status changing
- * to closed.
+ * to closed, or the case closed event until field changes are available.
  */
-export const createEmptyCaseDurationFormValues =
-  (): CaseDurationFormValues => ({
-    name: "",
-    description: "",
-    start: createEmptyAnchorFormValues({
-      kind: "event",
-      eventType: "case_created",
-    }),
-    end: createEmptyAnchorFormValues({
-      kind: "change",
-      field: "status",
-      toValues: ["closed"],
-    }),
-  })
+export const createEmptyCaseDurationFormValues = (
+  changeAnchors = true
+): CaseDurationFormValues => ({
+  name: "",
+  description: "",
+  start: createEmptyAnchorFormValues({
+    kind: "event",
+    eventType: "case_created",
+  }),
+  end: changeAnchors
+    ? createEmptyAnchorFormValues({
+        kind: "change",
+        field: "status",
+        toValues: ["closed"],
+      })
+    : createEmptyAnchorFormValues({
+        kind: "event",
+        eventType: "case_closed",
+      }),
+})
 
 /** The shared create and update dialog for a case duration definition. */
 export function CaseDurationDialog({
@@ -76,19 +85,23 @@ export function CaseDurationDialog({
   isSubmitting = false,
   initialValues,
 }: CaseDurationDialogProps) {
+  const workspaceId = useWorkspaceId()
+  const changeAnchors = useCaseDurationChangeAnchors(workspaceId)
+  const lookups = useCaseDurationLookups(workspaceId, { enabled: open })
+
   const form = useForm<CaseDurationFormValues>({
     resolver: zodResolver(caseDurationFormSchema),
-    defaultValues: initialValues ?? createEmptyCaseDurationFormValues(),
+    defaultValues:
+      initialValues ?? createEmptyCaseDurationFormValues(changeAnchors),
   })
 
   useEffect(() => {
     if (open) {
-      form.reset(initialValues ?? createEmptyCaseDurationFormValues())
+      form.reset(
+        initialValues ?? createEmptyCaseDurationFormValues(changeAnchors)
+      )
     }
-  }, [open, initialValues, form])
-
-  const workspaceId = useWorkspaceId()
-  const lookups = useCaseDurationLookups(workspaceId, { enabled: open })
+  }, [open, initialValues, form, changeAnchors])
 
   const nameValue = form.watch("name")
   const isSubmitDisabled = isSubmitting || !nameValue?.trim()
@@ -146,12 +159,14 @@ export function CaseDurationDialog({
                 title="From"
                 icon={Timer}
                 lookups={lookups}
+                changeAnchors={changeAnchors}
               />
               <CaseDurationAnchorEditor
                 side="end"
                 title="To"
                 icon={FlagTriangleRight}
                 lookups={lookups}
+                changeAnchors={changeAnchors}
               />
             </DialogBody>
             <DialogFooter>

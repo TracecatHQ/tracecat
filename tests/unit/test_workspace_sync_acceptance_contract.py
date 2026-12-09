@@ -30,8 +30,14 @@ from tests.support.fake_vcs import FakeVcsServer
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, SERVICE_PRINCIPAL_SCOPES
-from tracecat.cases.durations.schemas import CaseDurationChangeAnchor
+from tracecat.cases.durations.move_activities import move_definitions
+from tracecat.cases.durations.schemas import (
+    CaseDurationChangeAnchor,
+    CaseDurationEventAnchor,
+    CaseDurationEventFilters,
+)
 from tracecat.cases.durations.storage import StoredAnchor, anchor_columns
+from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import (
     Action,
     AgentCatalog,
@@ -7646,6 +7652,7 @@ async def test_case_duration_sync_preserves_anchor_fields(
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
 async def test_case_duration_sync_round_trips_change_anchors(
     session: AsyncSession,
     svc_role: Role,
@@ -7717,7 +7724,7 @@ async def test_pull_preview_compares_durations_as_imported(
     svc_role: Role,
 ) -> None:
     """A version 1 file whose anchors import as change anchors doesn't show as
-    changed on the next pull, though the workspace now exports version 2."""
+    changed on the next pull, and the workspace still exports it unchanged."""
     service = WorkspaceSyncService(session=session, role=svc_role)
     duration_path = f"{CASE_DURATION_ROOT}/qa_time_to_close.yml"
     files = {
@@ -7739,12 +7746,132 @@ async def test_pull_preview_compares_durations_as_imported(
         session=session, role=svc_role
     ).import_non_workflow_resources(snapshot.spec)
 
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == svc_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_to_close",
+        )
+    )
+    assert duration is not None
+    assert duration.end_anchor is not None
+
     diffs = await service._resource_diffs_for_pull(snapshot, sync_schedules=False)
 
     assert [diff for diff in diffs if diff.source_path == duration_path] == []
+    projection = await service.project_workspace(create_missing_mappings=False)
+    assert yaml.safe_load(projection.files[duration_path]) == {
+        "version": 1,
+        "type": "case_duration",
+        "id": "qa_time_to_close",
+        "name": "qa_time_to_close",
+        "start": {
+            "event": "case_created",
+            "selection": "first",
+            "timestamp_path": "created_at",
+            "field_filters": {},
+        },
+        "end": {
+            "event": "case_closed",
+            "selection": "last",
+            "timestamp_path": "created_at",
+            "field_filters": {},
+        },
+    }
+
+    # Pulling the same file again keeps the stored conversion.
+    await WorkspaceResourceImportService(
+        session=session, role=svc_role
+    ).import_non_workflow_resources(snapshot.spec)
+    await session.refresh(duration)
+    assert duration.end_anchor is not None
 
 
 @pytest.mark.anyio
+# Its teardown clears the marker the move records.
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_moved_durations_export_the_same_files(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """The first push after the move rewrites no duration file: moved sides
+    export as the event anchors they were converted from, as version 1."""
+    assert svc_role.workspace_id is not None
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name="qa_time_to_high",
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+                ),
+                "start",
+            ),
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(
+                        event_type=CaseEventType.PRIORITY_CHANGED,
+                        filters=CaseDurationEventFilters(new_values=["high"]),
+                    )
+                ),
+                "end",
+            ),
+        )
+    )
+    await session.commit()
+    path = f"{CASE_DURATION_ROOT}/qa_time_to_high.yml"
+    before = (await service.project_workspace(create_missing_mappings=False)).files[
+        path
+    ]
+
+    await move_definitions(session)
+
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == svc_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_to_high",
+        )
+    )
+    assert duration is not None
+    assert duration.end_anchor is not None
+    after = (await service.project_workspace(create_missing_mappings=False)).files[path]
+    assert after == before
+    assert yaml.safe_load(after)["version"] == 1
+
+
+@pytest.mark.anyio
+async def test_case_duration_import_rejects_change_anchors_until_the_move(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """An older Tracecat version can't read a duration with no event type, so
+    change anchors import only once the move is done."""
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    duration_path = f"{CASE_DURATION_ROOT}/qa_time_in_triage.yml"
+    files = {
+        MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+        duration_path: _yaml(
+            {
+                "version": 2,
+                "type": "case_duration",
+                "id": "qa_time_in_triage",
+                "name": "qa_time_in_triage",
+                "start": {"event": "case_created"},
+                "end": {"kind": "change", "field": "status", "to_values": ["closed"]},
+            }
+        ),
+    }
+    snapshot, diagnostics = await service.parse_files(files, commit_sha="x" * 40)
+    assert diagnostics == []
+
+    with pytest.raises(TracecatValidationError, match="about a day after"):
+        await WorkspaceResourceImportService(
+            session=session, role=svc_role
+        ).import_non_workflow_resources(snapshot.spec)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
 async def test_case_duration_change_anchors_sync_between_workspaces(
     session: AsyncSession,
     svc_role: Role,

@@ -13,9 +13,9 @@ import {
   encodeChangeValue,
   formatAnchorValue,
   getChangeValuePicker,
+  getOfferedEventTypes,
   isBuilderEventType,
   MEMBERSHIP_OPTIONS,
-  OFFERED_EVENT_TYPES,
   summarizeChangeAnchor,
 } from "@/components/cases/case-duration-anchors"
 import {
@@ -64,6 +64,12 @@ export interface CaseDurationAnchorEditorProps {
   title: string
   icon: LucideIcon
   lookups: CaseDurationLookups
+  /**
+   * Whether field changes can be stored yet. Until then, the field change
+   * mode is hidden and the event picker also lists the value changes that
+   * need no filters.
+   */
+  changeAnchors: boolean
 }
 
 /**
@@ -78,9 +84,12 @@ export function CaseDurationAnchorEditor({
   title,
   icon: Icon,
   lookups,
+  changeAnchors,
 }: CaseDurationAnchorEditorProps) {
   const form = useFormContext<CaseDurationFormValues>()
   const kind = useWatch({ control: form.control, name: `${side}.kind` })
+  // A stored field change keeps its toggle, so it can be switched to an event.
+  const showKindToggle = changeAnchors || kind === "change"
 
   return (
     <section
@@ -92,19 +101,21 @@ export function CaseDurationAnchorEditor({
           <Icon className="size-3.5 text-muted-foreground" />
           <span>{title}</span>
         </h4>
-        <ToggleTabs<CaseDurationAnchorKind>
-          size="sm"
-          options={KIND_OPTIONS}
-          value={kind}
-          onValueChange={(next) =>
-            form.setValue(`${side}.kind`, next, { shouldValidate: false })
-          }
-        />
+        {showKindToggle && (
+          <ToggleTabs<CaseDurationAnchorKind>
+            size="sm"
+            options={KIND_OPTIONS}
+            value={kind}
+            onValueChange={(next) =>
+              form.setValue(`${side}.kind`, next, { shouldValidate: false })
+            }
+          />
+        )}
       </div>
       {kind === "change" ? (
         <ChangeAnchorFields side={side} lookups={lookups} />
       ) : (
-        <EventAnchorFields side={side} />
+        <EventAnchorFields side={side} changeAnchors={changeAnchors} />
       )}
       <FormField
         control={form.control}
@@ -134,17 +145,22 @@ export function CaseDurationAnchorEditor({
   )
 }
 
-function EventAnchorFields({ side }: { side: "start" | "end" }) {
+function EventAnchorFields({
+  side,
+  changeAnchors,
+}: {
+  side: "start" | "end"
+  changeAnchors: boolean
+}) {
   const form = useFormContext<CaseDurationFormValues>()
   const eventType = useWatch({
     control: form.control,
     name: `${side}.eventType`,
   })
-  const isLegacy = !isBuilderEventType(eventType)
+  const offeredEventTypes = getOfferedEventTypes(changeAnchors)
   // A stored anchor's type that the picker doesn't list, legacy or not.
-  const isUnlisted = !(OFFERED_EVENT_TYPES as readonly string[]).includes(
-    eventType
-  )
+  const isUnlisted = !offeredEventTypes.includes(eventType)
+  const isLegacy = isUnlisted && !isBuilderEventType(eventType)
 
   return (
     <FormField
@@ -173,7 +189,7 @@ function EventAnchorFields({ side }: { side: "start" | "end" }) {
                     : getCaseEventOption(eventType).label}
                 </SelectItem>
               )}
-              {OFFERED_EVENT_TYPES.map((value) => {
+              {offeredEventTypes.map((value) => {
                 const option = getCaseEventOption(value)
                 return (
                   <SelectItem key={value} value={value}>

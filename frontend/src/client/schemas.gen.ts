@@ -12465,6 +12465,21 @@ export const $CaseDurationAnchorSelection = {
     "Strategies for choosing which matching event should anchor a duration.",
 } as const
 
+export const $CaseDurationCapabilities = {
+  properties: {
+    change_anchors: {
+      type: "boolean",
+      title: "Change Anchors",
+      description:
+        "Whether definitions can use change anchors (kind: change). False until the upgrade finishes moving existing durations, about a day after upgrading; until then, writes with a change anchor are rejected and event anchors are stored as given.",
+    },
+  },
+  type: "object",
+  required: ["change_anchors"],
+  title: "CaseDurationCapabilities",
+  description: "What duration definitions this deployment can store.",
+} as const
+
 export const $CaseDurationChangeAnchor_Input = {
   properties: {
     kind: {

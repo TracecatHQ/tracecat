@@ -8,6 +8,8 @@ before change anchors keep reading every moved definition.
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio import activity
@@ -19,6 +21,7 @@ from tracecat.cases.durations.conversion import (
     record_move_done,
 )
 from tracecat.cases.durations.types import CaseDurationMoveReport
+from tracecat.cases.enums import CaseEventType
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.locks import pg_advisory_xact_lock
 from tracecat.db.models import CaseDurationDefinition
@@ -27,7 +30,9 @@ from tracecat.logger import logger
 _LOCK_TIMEOUT = "1min"
 
 
-async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
+async def move_definitions(
+    session: AsyncSession, *, skip_event_types: Collection[CaseEventType] = ()
+) -> CaseDurationMoveReport:
     """Convert every workspace's value-change event anchors, and record that
     the move is done in the same transaction, so writes convert from then on.
 
@@ -36,7 +41,18 @@ async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
     anchors that stay event anchors, are left as they are. A definition that
     can't be read is logged and left as it is, so one bad row doesn't hold
     up every other workspace.
+
+    Args:
+        skip_event_types: Event types the change line backfill couldn't
+            parse some events of. Definitions with an anchor on one of them
+            stay event anchors (see ``convert_stored_definition``).
     """
+    if skip_event_types:
+        logger.warning(
+            "Leaving case duration anchors on event types with unparsed "
+            "events as event anchors",
+            event_types=sorted(skip_event_types),
+        )
     # Fail fast rather than wait on a long transaction; the activity retries.
     await session.execute(text(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'"))
     # Writes that read the move as not done hold this lock shared until they
@@ -56,7 +72,7 @@ async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
     failed = 0
     for definition in definitions:
         try:
-            if convert_stored_definition(definition):
+            if convert_stored_definition(definition, skip_event_types=skip_event_types):
                 moved += 1
         except ValueError as exc:
             failed += 1
@@ -78,10 +94,18 @@ async def move_definitions(session: AsyncSession) -> CaseDurationMoveReport:
 
 
 @activity.defn
-async def move_case_duration_definitions_activity() -> CaseDurationMoveReport:
-    """Move every workspace's definitions and record that the move is done."""
+async def move_case_duration_definitions_activity(
+    skip_event_types: list[CaseEventType] | None = None,
+) -> CaseDurationMoveReport:
+    """Move every workspace's definitions and record that the move is done.
+
+    Args:
+        skip_event_types: Event types the change line backfill couldn't parse
+            some events of; anchors on them stay event anchors. None skips
+            none.
+    """
     async with get_async_session_bypass_rls_context_manager() as session:
-        return await move_definitions(session)
+        return await move_definitions(session, skip_event_types=skip_event_types or ())
 
 
 @activity.defn

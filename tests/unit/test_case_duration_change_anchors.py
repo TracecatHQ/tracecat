@@ -29,6 +29,8 @@ from tracecat.cases.durations.service import (
     CaseDurationService,
 )
 from tracecat.cases.durations.storage import (
+    StoredAnchor,
+    anchor_columns,
     change_anchor_from_storage,
     change_anchor_to_storage,
 )
@@ -40,7 +42,8 @@ from tracecat.db.models import Case, CaseEvent, CaseEventChange, ChangeSet
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
 from tracecat.exceptions import TracecatValidationError
 
-pytestmark = pytest.mark.usefixtures("db")
+# Change anchors built as such are accepted once the move is done.
+pytestmark = pytest.mark.usefixtures("db", "case_duration_move_done")
 
 
 @pytest.fixture(autouse=True)
@@ -199,6 +202,118 @@ async def test_from_value_comes_from_the_previous_line_not_the_stored_old_value(
     )
 
     assert (result.start_event_id, result.end_event_id) == (start, end)
+
+
+async def _status_events_in_one_transaction(
+    session: AsyncSession, case: Case
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """Two status changes written in one transaction, so with the same time:
+    new to in progress, then in progress to closed. Their lines' random IDs
+    sort the other way round, and the second line's stored old value is
+    stale, as a concurrent writer can leave it."""
+    at = case.created_at + timedelta(minutes=1)
+    events: list[CaseEvent] = []
+    for old, new in (("new", "in_progress"), ("in_progress", "closed")):
+        event = CaseEvent(
+            id=uuid.uuid4(),
+            workspace_id=case.workspace_id,
+            case_id=case.id,
+            type=CaseEventType.STATUS_CHANGED,
+            data={"old": old, "new": new},
+            created_at=at,
+        )
+        session.add(event)
+        # One flush per event, so the first gets the lower surrogate ID.
+        await session.flush()
+        events.append(event)
+    first, second = events
+    session.add_all(
+        [
+            CaseEventChange(
+                id=uuid.UUID(int=2**128 - 1),
+                workspace_id=case.workspace_id,
+                case_id=case.id,
+                event_id=first.id,
+                field_key="status",
+                old_value="new",
+                new_value="in_progress",
+                created_at=at,
+            ),
+            CaseEventChange(
+                id=uuid.UUID(int=1),
+                workspace_id=case.workspace_id,
+                case_id=case.id,
+                event_id=second.id,
+                field_key="status",
+                old_value="new",
+                new_value="closed",
+                created_at=at,
+            ),
+        ]
+    )
+    await session.flush()
+    assert first.surrogate_id < second.surrogate_id
+    return first.id, second.id
+
+
+@pytest.mark.anyio
+async def test_changes_in_one_transaction_match_in_event_order(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Lines of events written together are ordered by their events, as event
+    anchors order events, so a change anchor matches the same event."""
+    case = await _case(session, svc_role)
+    first, second = await _status_events_in_one_transaction(session, case)
+    created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+    # Any status change: stored anchors may leave out the filter.
+    any_status = CaseDurationEventAnchor.from_stored(CaseEventType.STATUS_CHANGED)
+    # Stored before the move, so it is matched on case events.
+    assert svc_role.workspace_id is not None
+    by_events = CaseDurationDefinitionDB(
+        workspace_id=svc_role.workspace_id,
+        name="First status change (events)",
+        **anchor_columns(StoredAnchor(created), "start"),
+        **anchor_columns(StoredAnchor(any_status), "end"),
+    )
+    session.add(by_events)
+    await session.flush()
+    service = CaseDurationService(session=session, role=svc_role)
+    events_result = (
+        await service.compute_durations([case], definition_ids=[by_events.id])
+    )[case.id][0]
+
+    first_change = await _compute(session, svc_role, case, start=created, end=_status())
+    last_change = await _compute(
+        session,
+        svc_role,
+        case,
+        start=created,
+        end=_status(selection=CaseDurationAnchorSelection.LAST),
+    )
+
+    assert events_result.end_event_id == first
+    assert first_change.end_event_id == first
+    assert last_change.end_event_id == second
+
+
+@pytest.mark.anyio
+async def test_previous_value_in_one_transaction_follows_event_order(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """The second change's previous value is the first one's new value, as
+    the events were written, not its stale stored old value."""
+    case = await _case(session, svc_role)
+    _, second = await _status_events_in_one_transaction(session, case)
+
+    result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+        end=_status(from_values=["in_progress"], to_values=["closed"]),
+    )
+
+    assert result.end_event_id == second
 
 
 @pytest.mark.anyio
@@ -443,7 +558,7 @@ async def test_change_anchor_cannot_pair_with_a_legacy_anchor(
     with pytest.raises(TracecatValidationError, match="legacy event anchor"):
         await definitions.update_definition(
             entity.id,
-            CaseDurationDefinitionUpdate(end_anchor=_status(to_values=["closed"])),
+            CaseDurationDefinitionUpdate(end_anchor=_status(to_values=["resolved"])),
         )
 
 

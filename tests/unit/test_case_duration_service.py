@@ -28,6 +28,7 @@ from tracecat.cases.durations.schemas import (
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
+    to_computed_definition,
     to_definition_read,
 )
 from tracecat.cases.durations.storage import (
@@ -548,23 +549,40 @@ async def test_duration_definition_update_accepts_nested_anchor_models(
 
     updated = await definition_service.update_definition(definition.id, update_payload)
 
-    # Value-change event anchors are stored as the equivalent change anchors.
-    expected_start = CaseDurationChangeAnchor(
+    # Definitions show the event anchors as written.
+    assert update_payload.start_anchor is not None
+    assert update_payload.end_anchor is not None
+    written = (
+        update_payload.start_anchor.model_dump(),
+        update_payload.end_anchor.model_dump(),
+    )
+    assert (updated.start_anchor.model_dump(), updated.end_anchor.model_dump()) == (
+        written
+    )
+    persisted = await definition_service.get_definition(definition.id)
+    assert (
+        persisted.start_anchor.model_dump(),
+        persisted.end_anchor.model_dump(),
+    ) == written
+
+    # Value-change event anchors are computed as the equivalent change anchors.
+    entity = await session.scalar(
+        select(CaseDurationDefinitionDB).where(
+            CaseDurationDefinitionDB.id == definition.id
+        )
+    )
+    assert entity is not None
+    computed = to_computed_definition(entity)
+    assert computed.start_anchor == CaseDurationChangeAnchor(
         field="status",
         to_values=[CaseStatus.IN_PROGRESS.value],
         selection=CaseDurationAnchorSelection.LAST,
     )
-    expected_end = CaseDurationChangeAnchor(
+    assert computed.end_anchor == CaseDurationChangeAnchor(
         field="status",
         to_values=[CaseStatus.RESOLVED.value],
         selection=CaseDurationAnchorSelection.FIRST,
     )
-    assert updated.start_anchor == expected_start
-    assert updated.end_anchor == expected_end
-
-    persisted = await definition_service.get_definition(definition.id)
-    assert persisted.start_anchor == expected_start
-    assert persisted.end_anchor == expected_end
 
 
 @pytest.mark.anyio

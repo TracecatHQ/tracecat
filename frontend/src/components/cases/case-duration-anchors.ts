@@ -144,6 +144,30 @@ export const OFFERED_EVENT_TYPES = [
 ] as const satisfies readonly (typeof OCCURRENCE_EVENT_TYPES)[number][]
 
 /**
+ * Event types on a value change that need no filters, which the builder also
+ * offers until change anchors are available: until then, a field change
+ * can't be stored, and these cover the common ones, such as time to close.
+ */
+export const PRE_CHANGE_ANCHOR_EVENT_TYPES = [
+  "case_closed",
+  "case_reopened",
+  "assignee_changed",
+  "case_updated",
+] as const satisfies readonly CaseEventType[]
+
+/**
+ * The event types the builder's event picker lists: occurrences, and until
+ * change anchors are available, the value changes that need no filters.
+ */
+export function getOfferedEventTypes(
+  changeAnchors: boolean
+): readonly CaseEventType[] {
+  return changeAnchors
+    ? OFFERED_EVENT_TYPES
+    : [...OFFERED_EVENT_TYPES, ...PRE_CHANGE_ANCHOR_EVENT_TYPES]
+}
+
+/**
  * Whether the builder edits an event type as a plain event anchor without
  * filters. Any other type is legacy: the builder keeps its filters as they
  * are until the user replaces it.
@@ -289,8 +313,9 @@ export function formValuesToAnchor(
       selection: values.selection,
     }
   }
+  // No `kind`: an anchor without one is an event anchor, and API versions
+  // from before change anchors reject the field.
   return {
-    kind: "event",
     event_type: values.eventType,
     selection: values.selection,
     ...(values.legacyFilters ? { filters: values.legacyFilters } : {}),

@@ -29,6 +29,7 @@ from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.cases.durations.conversion import (
     anchors_to_store,
+    move_is_done,
     writes_convert_anchors,
 )
 from tracecat.cases.durations.legacy_scan import compute_scanned_durations
@@ -40,6 +41,7 @@ from tracecat.cases.durations.probe_plan import (
 from tracecat.cases.durations.probe_sql import change_match, event_match
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchor,
+    CaseDurationCapabilities,
     CaseDurationChangeAnchor,
     CaseDurationComputation,
     CaseDurationDefinitionCreate,
@@ -52,6 +54,7 @@ from tracecat.cases.durations.storage import (
     StoredAnchor,
     anchor_columns,
     read_anchors,
+    read_computed_anchors,
     read_stored_anchors,
     write_anchor,
 )
@@ -98,8 +101,24 @@ def _computed_read_model(
 
 
 def to_definition_read(entity: CaseDurationDefinitionDB) -> CaseDurationDefinitionRead:
-    """A stored definition in the read model."""
-    start_anchor, end_anchor = read_anchors(entity)
+    """A stored definition in the read model, with its anchors as definitions
+    show them: a converted side as the event anchor it was converted from."""
+    return _definition_read(entity, read_anchors(entity))
+
+
+def to_computed_definition(
+    entity: CaseDurationDefinitionDB,
+) -> CaseDurationDefinitionRead:
+    """A stored definition with the anchors durations are computed from: a
+    converted side as its change anchor."""
+    return _definition_read(entity, read_computed_anchors(entity))
+
+
+def _definition_read(
+    entity: CaseDurationDefinitionDB,
+    anchors: tuple[CaseDurationAnchor, CaseDurationAnchor],
+) -> CaseDurationDefinitionRead:
+    start_anchor, end_anchor = anchors
     return CaseDurationDefinitionRead(
         id=entity.id,
         name=entity.name,
@@ -115,13 +134,39 @@ async def load_definitions(
     *,
     definition_ids: Sequence[uuid.UUID] | None = None,
 ) -> list[CaseDurationDefinitionRead]:
-    """A workspace's duration definitions, oldest first, with no scope or
-    entitlement check: callers check them.
+    """A workspace's duration definitions, oldest first, as the read model
+    shows them, with no scope or entitlement check: callers check them.
 
     Args:
         definition_ids: Return only these definitions; None returns all.
             IDs that match no definition are ignored.
     """
+    entities = await _load_definition_entities(
+        session, workspace_id, definition_ids=definition_ids
+    )
+    return [to_definition_read(entity) for entity in entities]
+
+
+async def load_computed_definitions(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    definition_ids: Sequence[uuid.UUID] | None = None,
+) -> list[CaseDurationDefinitionRead]:
+    """Like ``load_definitions``, with the anchors durations are computed
+    from (see ``to_computed_definition``)."""
+    entities = await _load_definition_entities(
+        session, workspace_id, definition_ids=definition_ids
+    )
+    return [to_computed_definition(entity) for entity in entities]
+
+
+async def _load_definition_entities(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    definition_ids: Sequence[uuid.UUID] | None,
+) -> Sequence[CaseDurationDefinitionDB]:
     stmt = select(CaseDurationDefinitionDB).where(
         CaseDurationDefinitionDB.workspace_id == workspace_id
     )
@@ -131,8 +176,7 @@ async def load_definitions(
         CaseDurationDefinitionDB.created_at.asc(),
         CaseDurationDefinitionDB.id.asc(),
     )
-    result = await session.execute(stmt)
-    return [to_definition_read(row) for row in result.scalars().all()]
+    return (await session.scalars(stmt)).all()
 
 
 async def load_definition_entity(
@@ -164,13 +208,14 @@ def _stored_if_resent(
     The edit dialog sends both anchors on every save, as the read model
     shows them, and the read model leaves out a legacy event anchor's
     timestamp path and raw filters. Writing that copy back would overwrite
-    them, so a side that reads the same as the stored one stays the stored
-    one.
+    them, so a side that reads the same as the stored one is the stored one,
+    which ``anchors_to_store`` keeps as it is stored, conversion included.
     """
+    shown = stored.shown
     if written is None:
-        return stored.anchor
-    if written.model_dump(mode="json") == stored.anchor.model_dump(mode="json"):
-        return stored.anchor
+        return shown
+    if written.model_dump(mode="json") == shown.model_dump(mode="json"):
+        return shown
     return written
 
 
@@ -208,12 +253,24 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         )
         return to_definition_read(entity)
 
+    @require_scope("case:read")
+    @requires_entitlement(Entitlement.CASE_ADDONS)
+    async def get_capabilities(self) -> CaseDurationCapabilities:
+        """What definitions this deployment can store."""
+        return CaseDurationCapabilities(change_anchors=await move_is_done(self.session))
+
     @require_scope("case:create")
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def create_definition(
         self, params: CaseDurationDefinitionCreate
     ) -> CaseDurationDefinitionRead:
-        """Create a new case duration definition."""
+        """Create a new case duration definition.
+
+        Raises:
+            TracecatValidationError: If the name is taken, a change anchor is
+                paired with a legacy event anchor, or a change anchor is given
+                before the move to change anchors is done.
+        """
         await hold_for_customer_write(self.session, self.workspace_id)
 
         await self._ensure_unique_name(params.name)
@@ -222,7 +279,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         start, end = anchors_to_store(
             params.start_anchor,
             params.end_anchor,
-            convert=await writes_convert_anchors(self.session),
+            move_done=await writes_convert_anchors(self.session),
         )
 
         entity = CaseDurationDefinitionDB(
@@ -257,9 +314,10 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         A side given an event anchor stores it, and once the move is done also
         its conversion; a side given a change anchor that isn't the
         conversion of its stored event anchor clears the event anchor. A side
-        sent back as it reads keeps its stored columns, including a legacy
-        anchor's timestamp path and raw filters, which the read model leaves
-        out.
+        sent back as it reads keeps its stored columns, converted or not,
+        including a legacy anchor's timestamp path and raw filters, which the
+        read model leaves out. Change anchors built as such are rejected until
+        the move is done.
         """
         await ensure_unmanaged(
             self.session,
@@ -280,7 +338,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         # Before any attribute change: its SELECT would autoflush the change
         # and lock the row, then wait on the move's advisory lock while the
         # move, holding that lock, waits on the row (a deadlock).
-        convert = (
+        move_done = (
             await writes_convert_anchors(self.session) if writes_anchors else False
         )
 
@@ -305,7 +363,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             start, end = anchors_to_store(
                 _stored_if_resent(params.start_anchor, existing[0]),
                 _stored_if_resent(params.end_anchor, existing[1]),
-                convert=convert,
+                move_done=move_done,
                 existing=existing,
             )
             # A side stored as it was keeps its columns untouched.
@@ -430,7 +488,7 @@ class CaseDurationService(BaseWorkspaceService):
         """
 
         case_obj = await self._resolve_case(case)
-        definition = to_definition_read(
+        definition = to_computed_definition(
             await load_definition_entity(self.session, self.workspace_id, duration_id)
         )
         computations = await self._compute_for_cases([case_obj.id], [definition])
@@ -460,7 +518,7 @@ class CaseDurationService(BaseWorkspaceService):
         if not cases:
             return {}
 
-        definitions = await load_definitions(
+        definitions = await load_computed_definitions(
             self.session, self.workspace_id, definition_ids=definition_ids
         )
         if not definitions:

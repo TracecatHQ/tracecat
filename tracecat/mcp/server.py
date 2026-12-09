@@ -11445,11 +11445,12 @@ async def create_case_duration_definition(
     `types` (user, agent, service_account, system), `via` (direct, workflow,
     mcp) and `overrides_only`. `ignore_creation` skips the values a case or
     task was created with. `selection` picks the first or last match; the end only
-    counts matches at or after the start. A change anchor matches only cases
-    with change-line history: older cases match once the automatic backfill
-    after an upgrade has run. Once the one-off move after that backfill has
-    run, an event anchor on a value change (such as status_changed) is
-    stored as the equivalent change anchor.
+    counts matches at or after the start. Change anchors are accepted once
+    the upgrade finishes moving existing durations, about a day after
+    upgrading; until then a change anchor is rejected, so use an event
+    anchor. After that move, an event anchor on a value change (such as
+    status_changed) is computed from change lines, but still reads back as
+    the event anchor it was written as.
 
     Returns JSON with the created definition.
     """
@@ -11491,9 +11492,10 @@ async def update_case_duration_definition(
         start_anchor: New start anchor.
         end_anchor: New end anchor.
 
-    Anchors take the same shape as in `create_case_duration_definition`. A
-    change anchor matches only cases with change-line history: older cases
-    match once the automatic backfill after an upgrade has run.
+    Anchors take the same shape as in `create_case_duration_definition`.
+    Change anchors are accepted once the upgrade finishes moving existing
+    durations, about a day after upgrading; until then a change anchor is
+    rejected. An anchor sent back as it reads keeps how it is stored.
 
     Returns JSON with the updated definition.
     """

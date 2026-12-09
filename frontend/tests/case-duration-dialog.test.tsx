@@ -31,6 +31,17 @@ jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
 
+const mockCapabilities = { changeAnchors: true }
+
+jest.mock("@/hooks/use-case-duration-lookups", () => ({
+  ...jest.requireActual("@/hooks/use-case-duration-lookups"),
+  useCaseDurationChangeAnchors: () => mockCapabilities.changeAnchors,
+}))
+
+afterEach(() => {
+  mockCapabilities.changeAnchors = true
+})
+
 beforeAll(() => {
   Element.prototype.hasPointerCapture = () => false
   Element.prototype.setPointerCapture = () => {}
@@ -303,7 +314,10 @@ it("shows a stored occurrence type the picker doesn't list by its label", async 
 
   await waitFor(() => expect(onSubmit).toHaveBeenCalled())
   const values = onSubmit.mock.calls[0][0] as CaseDurationFormValues
-  expect(formValuesToAnchor(values.start)).toEqual(anchor)
+  expect(formValuesToAnchor(values.start)).toEqual({
+    event_type: "comment_updated",
+    selection: "first",
+  })
 })
 
 it("labels a stored value-change event type as legacy", () => {
@@ -394,5 +408,46 @@ it("drops a hidden from-value when the membership direction changes", async () =
     field: "sub_case:*",
     from_values: null,
     to_values: [false],
+  })
+})
+
+it("offers only events until field changes are available", async () => {
+  mockCapabilities.changeAnchors = false
+  const user = userEvent.setup()
+  const onSubmit = jest.fn()
+  render(
+    <CaseDurationDialog
+      open
+      onOpenChange={jest.fn()}
+      onSubmit={onSubmit}
+      title="Create duration"
+      description="Track elapsed time"
+      submitLabel="Create duration"
+    />
+  )
+  const from = screen.getByRole("region", { name: "From" })
+  const to = screen.getByRole("region", { name: "To" })
+
+  expect(
+    screen.queryByRole("button", { name: "Field change" })
+  ).not.toBeInTheDocument()
+  expect(within(from).getAllByRole("combobox")[0]).toHaveTextContent(
+    "Case created"
+  )
+  const toEvent = within(to).getAllByRole("combobox")[0]
+  expect(toEvent).toHaveTextContent("Case closed")
+  expect(toEvent).not.toHaveTextContent("legacy")
+  await user.click(toEvent)
+  expect(screen.getByRole("option", { name: "Case reopened" })).toBeVisible()
+  await user.keyboard("{Escape}")
+
+  await user.type(screen.getByLabelText("Name"), "Time to close")
+  await user.click(screen.getByRole("button", { name: "Create duration" }))
+
+  await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+  const values = onSubmit.mock.calls[0][0] as CaseDurationFormValues
+  expect(formValuesToAnchor(values.end)).toEqual({
+    event_type: "case_closed",
+    selection: "first",
   })
 })

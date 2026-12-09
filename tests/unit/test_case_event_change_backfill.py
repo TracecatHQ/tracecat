@@ -375,6 +375,10 @@ async def test_backfill_skips_and_counts_events_it_cannot_backfill(
         events_backfilled=1,
         lines_written=1,
         parse_failures=2,
+        parse_failure_types={
+            CaseEventType.STATUS_CHANGED: 1,
+            CaseEventType.TAG_ADDED: 1,
+        },
         skipped={
             CaseEventChangeBackfillSkipReason.CASE_CREATED_WITHOUT_SNAPSHOT: 1,
             CaseEventChangeBackfillSkipReason.NO_CHANGES: 1,

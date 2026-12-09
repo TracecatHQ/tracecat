@@ -480,6 +480,10 @@ async def test_workspace_collection_scope_guards(endpoint: AsyncEndpoint) -> Non
             "case:read",
         ),
         (
+            case_durations_router.get_case_duration_capabilities,
+            "case:read",
+        ),
+        (
             case_durations_router.create_case_duration_definition,
             "case:create",
         ),

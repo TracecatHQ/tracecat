@@ -702,8 +702,10 @@ class CaseDurationResourceSpec(BaseModel):
     Version 1 anchors are event boundaries. Version 2 also allows change
     anchors (``kind: change``); a duration with no change anchor is still
     written as version 1. Once the one-off move to change anchors is done,
-    event anchors on value changes are stored as change anchors on import, so
-    such a version 1 file exports as version 2.
+    event anchors on value changes are also stored as change anchors on
+    import, but still export as the event anchors they came from, so such a
+    version 1 file stays version 1. Change anchors are accepted on import
+    only once that move is done.
     """
 
     model_config = ConfigDict(extra="forbid")

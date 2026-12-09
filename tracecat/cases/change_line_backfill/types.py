@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from tracecat.cases.enums import CaseEventType
+
 
 class CaseEventChangeBackfillSkipReason(StrEnum):
     """Why a scanned event got no change lines."""
@@ -40,6 +42,9 @@ class CaseEventChangeBackfillReport:
     lines_written: int = 0
     parse_failures: int = 0
     """Events whose stored data the event schema no longer accepts."""
+    parse_failure_types: Mapping[CaseEventType, int] = field(default_factory=dict)
+    """``parse_failures`` by event type. The move leaves anchors on these
+    types as event anchors, as their unparsed events have no change lines."""
     skipped: Mapping[CaseEventChangeBackfillSkipReason, int] = field(
         default_factory=dict
     )

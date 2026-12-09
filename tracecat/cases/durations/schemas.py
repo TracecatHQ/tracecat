@@ -541,6 +541,20 @@ class CaseDurationDefinitionRead(CaseDurationDefinitionBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CaseDurationCapabilities(BaseModel):
+    """What duration definitions this deployment can store."""
+
+    change_anchors: bool = Field(
+        ...,
+        description=(
+            "Whether definitions can use change anchors (kind: change). False "
+            "until the upgrade finishes moving existing durations, about a "
+            "day after upgrading; until then, writes with a change anchor are "
+            "rejected and event anchors are stored as given."
+        ),
+    )
+
+
 class CaseDurationBase(BaseModel):
     """Shared fields for persisted case durations."""
 

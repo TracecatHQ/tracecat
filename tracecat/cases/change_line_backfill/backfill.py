@@ -84,7 +84,7 @@ class _StoredEvent:
 class _BatchResult:
     lines: list[CaseEventChange]
     events_backfilled: int
-    parse_failures: int
+    parse_failures: Counter[CaseEventType]
     skipped: Counter[CaseEventChangeBackfillSkipReason]
 
 
@@ -122,7 +122,7 @@ def _skip_reason(event: CaseEventVariant) -> CaseEventChangeBackfillSkipReason |
 def _batch_lines(events: Sequence[_StoredEvent]) -> _BatchResult:
     lines: list[CaseEventChange] = []
     events_backfilled = 0
-    parse_failures = 0
+    parse_failures: Counter[CaseEventType] = Counter()
     skipped: Counter[CaseEventChangeBackfillSkipReason] = Counter()
     for stored in events:
         try:
@@ -131,7 +131,7 @@ def _batch_lines(events: Sequence[_StoredEvent]) -> _BatchResult:
                 {"type": stored.type, **(stored.data or {})}
             )
         except ValidationError:
-            parse_failures += 1
+            parse_failures[stored.type] += 1
             continue
         if (reason := _skip_reason(event)) is not None:
             skipped[reason] += 1
@@ -228,6 +228,9 @@ class CaseEventChangeBackfill:
 
         report = resume_from or CaseEventChangeBackfillReport()
         skipped: Counter[CaseEventChangeBackfillSkipReason] = Counter(report.skipped)
+        parse_failure_types: Counter[CaseEventType] = Counter(
+            report.parse_failure_types
+        )
         while True:
             # A stalled attempt holding the lock fails this one rather than
             # blocking it, unseen, behind the keep-alive heartbeat.
@@ -248,13 +251,15 @@ class CaseEventChangeBackfill:
             self.session.expunge_all()
 
             skipped.update(batch.skipped)
+            parse_failure_types.update(batch.parse_failures)
             report = CaseEventChangeBackfillReport(
                 last_surrogate_id=events[-1].surrogate_id,
                 batches_processed=report.batches_processed + 1,
                 events_scanned=report.events_scanned + len(events),
                 events_backfilled=report.events_backfilled + batch.events_backfilled,
                 lines_written=report.lines_written + len(batch.lines),
-                parse_failures=report.parse_failures + batch.parse_failures,
+                parse_failures=report.parse_failures + batch.parse_failures.total(),
+                parse_failure_types=dict(sorted(parse_failure_types.items())),
                 skipped=dict(sorted(skipped.items())),
             )
             if on_progress is not None:
@@ -266,7 +271,7 @@ class CaseEventChangeBackfill:
                 events=len(events),
                 events_backfilled=batch.events_backfilled,
                 lines_written=len(batch.lines),
-                parse_failures=batch.parse_failures,
+                parse_failures=batch.parse_failures.total(),
                 skipped=sum(batch.skipped.values()),
             )
             await asyncio.sleep(_BATCH_PAUSE_SECONDS)

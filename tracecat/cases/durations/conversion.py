@@ -28,7 +28,7 @@ These stay event anchors:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -53,6 +53,8 @@ from tracecat.cases.durations.schemas import (
 )
 from tracecat.cases.durations.storage import (
     StoredAnchor,
+    as_event_anchor,
+    is_stored_as,
     read_stored_anchors,
     write_anchor,
 )
@@ -73,11 +75,22 @@ A write that reads the move as not done holds it shared and reads again, so
 it can't store an unconverted anchor after the move has committed."""
 
 
+CHANGE_ANCHORS_UNAVAILABLE = (
+    "Durations on a field change are available once the upgrade finishes "
+    "moving existing durations, about a day after upgrading. Until then, use "
+    "an event anchor."
+)
+"""Why a change anchor built as one is rejected before the move is done."""
+
+
 async def move_is_done(session: AsyncSession) -> bool:
     """Whether stored definitions moved to change anchors.
 
     Until then, old case events may have no change lines, so writes keep event
-    anchors as given and the move converts them later.
+    anchors as given and the move converts them later. Change anchors built as
+    such are rejected until then too: their sides have no event type, which
+    app versions from before change anchors can't read, and the move waits a
+    day after the upgrade so those can still be rolled back to.
     """
     return (
         await session.scalar(
@@ -206,7 +219,7 @@ def anchors_to_store(
     start: CaseDurationAnchor,
     end: CaseDurationAnchor,
     *,
-    convert: bool,
+    move_done: bool,
     existing: tuple[StoredAnchor, StoredAnchor] | None = None,
 ) -> tuple[StoredAnchor, StoredAnchor]:
     """The anchors a write through the API, MCP or Git sync stores.
@@ -214,27 +227,36 @@ def anchors_to_store(
     Args:
         start: The start anchor as written.
         end: The end anchor as written.
-        convert: Whether to convert value-change event anchors, from
-            ``writes_convert_anchors``.
-        existing: The definition's stored anchors, when it exists. A change
-            anchor written that converts from a stored side's event anchor,
-            such as a definition read and written back, keeps it.
+        move_done: Whether the move is done, from ``writes_convert_anchors``.
+            Once it is, value-change event anchors convert; until then,
+            change anchors built as such are rejected.
+        existing: The definition's stored anchors, when it exists. A side
+            written as it shows, such as a definition read and written back,
+            stays as it is stored, converted or not. A change anchor written
+            that converts from a stored side's event anchor keeps it too.
 
     Raises:
         TracecatValidationError: If a change anchor would be paired with a
-            legacy event anchor.
+            legacy event anchor, or a change anchor built as one is written
+            before the move is done.
     """
     pair = (
         convert_definition_anchors(start, end)
-        if convert
+        if move_done
         else (StoredAnchor(start), StoredAnchor(end))
     )
     if existing is not None:
         pair = (
-            _keep_conversion_source(pair[0], existing[0].event),
-            _keep_conversion_source(pair[1], existing[1].event),
+            _kept_side(pair[0], start, existing[0]),
+            _kept_side(pair[1], end, existing[1]),
         )
+        if has_legacy_anchor(pair[0].anchor, pair[1].anchor):
+            # A kept converted side can't pair with a legacy anchor written
+            # next to it: it goes back to the event anchor it came from.
+            pair = (as_event_anchor(pair[0]), as_event_anchor(pair[1]))
     ensure_anchors_compatible(pair[0].anchor, pair[1].anchor)
+    if not move_done and (pair[0].event is None or pair[1].event is None):
+        raise TracecatValidationError(CHANGE_ANCHORS_UNAVAILABLE)
     return pair
 
 
@@ -252,11 +274,21 @@ def convert_definition_anchors(
     return _converted_side(start), _converted_side(end)
 
 
-def convert_stored_definition(entity: CaseDurationDefinition) -> bool:
+def convert_stored_definition(
+    entity: CaseDurationDefinition,
+    *,
+    skip_event_types: Collection[CaseEventType] = (),
+) -> bool:
     """Store a definition's value-change event anchors as change anchors,
     next to the event anchors, which stay as they are.
 
     Used by the one-off move of stored definitions.
+
+    Args:
+        skip_event_types: Event types whose anchors stay event anchors: the
+            backfill couldn't parse some of their events, so those have no
+            change lines a converted anchor could match. A definition with
+            a side on one of them isn't converted at all.
 
     Returns:
         Whether either anchor changed.
@@ -266,6 +298,12 @@ def convert_stored_definition(entity: CaseDurationDefinition) -> bool:
     """
     stored = read_stored_anchors(entity)
     converted = convert_definition_anchors(stored[0].anchor, stored[1].anchor)
+    if any(
+        after.converted_from is not None
+        and after.converted_from.event_type in skip_event_types
+        for after in converted
+    ):
+        return False
     changed = False
     for side, after in (("start", converted[0]), ("end", converted[1])):
         # Only a stored event anchor that converted now needs writing; a side
@@ -303,6 +341,15 @@ def _converted_side(anchor: CaseDurationAnchor) -> StoredAnchor:
         if (change := to_change_anchor(anchor)) is not None:
             return StoredAnchor(change, converted_from=anchor)
     return StoredAnchor(anchor)
+
+
+def _kept_side(
+    converted: StoredAnchor, written: CaseDurationAnchor, existing: StoredAnchor
+) -> StoredAnchor:
+    """The side to store for a write to an existing definition."""
+    if is_stored_as(written, existing):
+        return existing
+    return _keep_conversion_source(converted, existing.event)
 
 
 def _keep_conversion_source(

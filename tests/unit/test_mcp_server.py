@@ -89,6 +89,7 @@ from tracecat.agent.stream.events import StreamDelta, StreamEnd
 from tracecat.audit.service import AuditService
 from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
+from tracecat.cases.durations.conversion import CHANGE_ANCHORS_UNAVAILABLE
 from tracecat.cases.durations.schemas import (
     CaseDurationChangeAnchor,
     CaseDurationDefinitionRead,
@@ -4519,6 +4520,27 @@ async def test_create_case_duration_definition_rejects_bad_field(monkeypatch):
             name="Bad",
             start_anchor={"kind": "change", "field": "colour"},
             end_anchor={"event_type": "case_closed"},
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_create_case_duration_definition_reports_unavailable_change_anchors(
+    monkeypatch,
+):
+    async def _create_definition(params):
+        raise TracecatValidationError(CHANGE_ANCHORS_UNAVAILABLE)
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(create_definition=_create_definition)
+    )
+
+    with pytest.raises(ToolError, match="about a day after upgrading"):
+        await _tool(mcp_server.create_case_duration_definition)(
+            workspace_id=str(uuid.uuid4()),
+            name="Time to close",
+            start_anchor={"event_type": "case_created"},
+            end_anchor={"kind": "change", "field": "status", "to_values": ["closed"]},
         )
 
 

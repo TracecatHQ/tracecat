@@ -44,6 +44,7 @@ Changes recorded before actors were tracked have no actor, so they never match a
 ### Event
 
 An event matches something that happens without changing a field: `Case created`, `Case viewed`, `Comment added`, `Comment deleted`, `Comment reply added` or `Comment reply deleted`.
+Until field changes are available after an upgrade (see [Durations from before field changes](#durations-from-before-field-changes)), it also offers `Case closed`, `Case reopened`, `Assignee changed` and `Case updated`.
 
 ### Occurrence
 
@@ -72,15 +73,16 @@ Durations defined on event types such as `Status changed` or `Case closed` now u
 After an upgrade, the background worker records the field changes of older cases and waits a day.
 It then records field changes again, scanning every case event for ones still without them, such as changes made during the upgrade.
 Then it moves existing durations onto field changes, so they keep their values.
-Until the move, durations keep their event types, including ones you create or edit.
-Durations you build on a field change before then can show as not started for cases from before the upgrade.
+Until the move, durations keep their event types, including ones you create or edit, and you can't build a duration on a field change: the duration builder offers events only, and the API, MCP and Git sync reject field changes.
+Event types with events the worker couldn't read stay event types, so their durations keep matching those events.
 
 These stay on event types: durations from older versions that use legacy filters, filters on more than one custom field, `Tag added` and `Tag removed`, `Dropdown value changed`, description and payload changes, `Task created`, `Task updated` and `Task deleted`, and occurrences that change no field, such as `Case created`, `Case viewed` and comments.
 If either side of a duration uses legacy filters, both sides stay on event types.
 
 The move keeps each duration's original event type next to its field change.
-Durations synced from Git with version 1 specs move the same way.
-After the move, the next export writes a duration with a field change as version 2, which older Tracecat versions pulling the same repository can't read.
+The duration builder, the API, MCP and Git export still show a moved duration with its original event type, and saving it unchanged keeps it moved.
+Durations synced from Git with version 1 specs move the same way and still export as version 1.
+Only a duration you build on a field change exports as version 2, which older Tracecat versions pulling the same repository can't read.
 A version 2 spec names tags and dropdowns by ref, and dropdown options by option ref, so it imports into any workspace that has them.
 
 <Note>

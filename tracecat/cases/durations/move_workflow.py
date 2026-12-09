@@ -22,6 +22,7 @@ with workflow.unsafe.imports_passed_through():
         move_case_duration_definitions_activity,
     )
     from tracecat.cases.durations.types import CaseDurationMoveReport
+    from tracecat.cases.enums import CaseEventType
 
 
 ROLLBACK_WINDOW = timedelta(days=1)
@@ -54,20 +55,25 @@ class CaseDurationMoveWorkflow:
             return CaseDurationMoveReport(
                 definitions_seen=0, definitions_moved=0, definitions_failed=0
             )
-        await self._backfill()
+        unparsed = await self._backfill()
         await workflow.sleep(ROLLBACK_WINDOW)
         # Lines for events older app versions wrote during the rollout. It
         # rescans from the first event: an event whose ID was taken before
         # the first scan passed it but that committed after has no lines
         # yet, and the scan reads only events without lines.
-        await self._backfill()
+        unparsed |= await self._backfill()
+        # Anchors on a type with unparsed events stay event anchors, so their
+        # durations keep matching those events.
         return await workflow.execute_activity(
             move_case_duration_definitions_activity,
+            arg=sorted(unparsed),
             start_to_close_timeout=timedelta(minutes=30),
             retry_policy=_RETRY_POLICY,
         )
 
-    async def _backfill(self) -> None:
+    async def _backfill(self) -> set[CaseEventType]:
+        """Run the backfill; returns the event types it couldn't parse
+        some events of."""
         report = await workflow.execute_activity(
             case_event_change_backfill_activity,
             start_to_close_timeout=timedelta(days=1),
@@ -77,7 +83,9 @@ class CaseDurationMoveWorkflow:
         if report.parse_failures:
             workflow.logger.warning(
                 "Change line backfill skipped %d events it could not parse; "
-                "value-change anchors won't match them",
+                "anchors on their types stay event anchors: %s",
                 report.parse_failures,
+                dict(report.parse_failure_types),
             )
         workflow.logger.info("Backfilled change lines: %s", report)
+        return set(report.parse_failure_types)

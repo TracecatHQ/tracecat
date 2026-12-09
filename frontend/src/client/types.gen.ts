@@ -3520,6 +3520,16 @@ export type CaseDurationAnchor_Output =
 export type CaseDurationAnchorSelection = "first" | "last"
 
 /**
+ * What duration definitions this deployment can store.
+ */
+export type CaseDurationCapabilities = {
+  /**
+   * Whether definitions can use change anchors (kind: change). False until the upgrade finishes moving existing durations, about a day after upgrading; until then, writes with a change anchor are rejected and event anchors are stored as given.
+   */
+  change_anchors: boolean
+}
+
+/**
  * A duration boundary on a change to one case field.
  *
  * For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
@@ -22118,6 +22128,13 @@ export type CaseDurationsCreateCaseDurationDefinitionData = {
 export type CaseDurationsCreateCaseDurationDefinitionResponse =
   CaseDurationDefinitionRead
 
+export type CaseDurationsGetCaseDurationCapabilitiesData = {
+  workspaceId: string
+}
+
+export type CaseDurationsGetCaseDurationCapabilitiesResponse =
+  CaseDurationCapabilities
+
 export type CaseDurationsGetCaseDurationDefinitionData = {
   durationId: string
   workspaceId: string
@@ -30313,6 +30330,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         201: CaseDurationDefinitionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-durations/capabilities": {
+    get: {
+      req: CaseDurationsGetCaseDurationCapabilitiesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseDurationCapabilities
         /**
          * Validation Error
          */

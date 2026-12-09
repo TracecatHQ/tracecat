@@ -28,7 +28,10 @@ from tracecat.cases.durations.schemas import (
     CaseDurationEventAnchor,
     CaseDurationEventFilters,
 )
-from tracecat.cases.durations.service import CaseDurationDefinitionService
+from tracecat.cases.durations.service import (
+    CaseDurationDefinitionService,
+    to_computed_definition,
+)
 from tracecat.cases.durations.storage import StoredAnchor, anchor_columns
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.locks import pg_advisory_xact_lock
@@ -101,10 +104,12 @@ async def test_move_converts_value_anchors_and_records_done(
     assert report.definitions_seen >= 2
     # The move records that it's done in the same transaction.
     assert await move_is_done(session)
-    service = CaseDurationDefinitionService(session=session, role=svc_role)
-    close = await service.get_definition(time_to_close.id)
-    view = await service.get_definition(time_to_view.id)
-    # Occurrences stay event anchors; value changes become change anchors.
+    await session.refresh(time_to_close)
+    await session.refresh(time_to_view)
+    close = to_computed_definition(time_to_close)
+    view = to_computed_definition(time_to_view)
+    # Occurrences stay event anchors; value changes are computed as change
+    # anchors.
     assert close.start_anchor == created
     assert close.end_anchor == CaseDurationChangeAnchor(
         field="status", to_values=["closed"]
@@ -113,6 +118,10 @@ async def test_move_converts_value_anchors_and_records_done(
         field="priority", to_values=["high"], ignore_creation=True
     )
     assert view.end_anchor == viewed
+    # Definitions still show the event anchors they were written as.
+    service = CaseDurationDefinitionService(session=session, role=svc_role)
+    shown = await service.get_definition(time_to_close.id)
+    assert shown.end_anchor.model_dump() == closed.model_dump()
 
     # The move is additive: the event anchors stay in their columns.
     await session.refresh(time_to_close)
@@ -125,6 +134,43 @@ async def test_move_converts_value_anchors_and_records_done(
     # A second run changes nothing.
     again = await move_definitions(session)
     assert again.definitions_moved == 0
+
+
+@pytest.mark.anyio
+async def test_move_leaves_types_with_unparsed_events_as_event_anchors(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """The backfill skipped some priority_changed events it couldn't parse:
+    they have no change lines, so definitions on that type stay event
+    anchors and keep matching them. Other types still move."""
+    created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+    to_high = CaseDurationEventAnchor(
+        event_type=CaseEventType.PRIORITY_CHANGED,
+        filters=CaseDurationEventFilters(new_values=["high"]),
+    )
+    closed = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
+    from_high = await _store_event_definition(
+        session, svc_role, "Time from high to close", to_high, closed
+    )
+    to_close = await _store_event_definition(
+        session, svc_role, "Time to close", created, closed
+    )
+
+    report = await move_definitions(
+        session, skip_event_types=[CaseEventType.PRIORITY_CHANGED]
+    )
+
+    assert report.definitions_moved == 1
+    assert await move_is_done(session)
+    await session.refresh(from_high)
+    await session.refresh(to_close)
+    # Neither side moves, not even the case_closed one.
+    assert from_high.start_anchor is None
+    assert from_high.end_anchor is None
+    assert to_computed_definition(from_high).end_anchor.model_dump() == (
+        closed.model_dump()
+    )
+    assert to_close.end_anchor is not None
 
 
 @pytest.mark.anyio
