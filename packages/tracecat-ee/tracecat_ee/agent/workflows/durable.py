@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import functools
 import uuid
 from collections.abc import Awaitable, Callable
@@ -676,13 +675,11 @@ class DurableAgentWorkflow:
         """
         if args.source_wf_exec_id is not None:
             self._prep_mode = _PrepRetryMode.UNCAPPED
-            self._prep_deadline = None
         elif workflow.info().parent is None:
             self._prep_mode = _PrepRetryMode.DIRECT_CHAT
             self._prep_deadline = workflow.now() + _DIRECT_CHAT_PREP_DEADLINE
         else:
             self._prep_mode = _PrepRetryMode.BOUNDED
-            self._prep_deadline = None
 
     async def _execute_prep[ArgT, ResultT](
         self,
@@ -711,10 +708,7 @@ class DurableAgentWorkflow:
                 schedule_to_close_timeout = fresh_timeout
             else:
                 deadline = self._prep_deadline
-                if deadline is None:
-                    raise_application_error_from_classification(
-                        agent_workflow_internal_error()
-                    )
+                assert deadline is not None
                 remaining = deadline - workflow.now()
                 if remaining <= timedelta(0):
                     raise_application_error_from_classification(
@@ -739,8 +733,10 @@ class DurableAgentWorkflow:
                 handle.cancel()
             try:
                 result = await handle
-            except (ActivityError, asyncio.CancelledError) as e:
-                if self._cancel_requested and is_cancelled_exception(e):
+            except ActivityError as e:
+                if self._cancel_requested and isinstance(
+                    e.cause, TemporalCancelledError
+                ):
                     raise _CancelledBeforeDispatch() from None
                 raise
             if self._cancel_requested:

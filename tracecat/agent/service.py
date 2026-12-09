@@ -319,15 +319,14 @@ async def _resolve_azure_ad_token(
         ) from exc
     try:
         token = await credential.get_token(_AZURE_COGNITIVE_SCOPE)
-    except ClientAuthenticationError as exc:
-        if exc.status_code in _AZURE_PERMANENT_AUTH_STATUS_CODES:
+    except Exception as exc:
+        if (
+            isinstance(exc, ClientAuthenticationError)
+            and exc.status_code in _AZURE_PERMANENT_AUTH_STATUS_CODES
+        ):
             raise TracecatValidationError(
                 "Azure Entra rejected the configured client credentials."
             ) from exc
-        raise ValueError(
-            "Failed to acquire Azure Entra token from client credentials."
-        ) from exc
-    except Exception as exc:
         raise ValueError(
             "Failed to acquire Azure Entra token from client credentials."
         ) from exc

@@ -21,6 +21,7 @@ from typing import cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from botocore.exceptions import HTTPClientError
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from temporalio.exceptions import ApplicationError
 from tracecat_ee.agent.schemas import AgentActionArgs, PresetAgentActionArgs
@@ -945,3 +946,84 @@ async def test_prepare_slackbot_io_errors_remain_retryable(role: Role) -> None:
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
     assert classification.cause_type == "ConnectionError"
     assert "slack api unreachable" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("phase", "error", "expected_non_retryable", "expected_kind"),
+    [
+        pytest.param(
+            "initial",
+            FileNotFoundError("stored object missing"),
+            True,
+            RuntimeErrorKind.STORAGE_MATERIALIZATION_INVALID_DATA,
+            id="initial-missing-object",
+        ),
+        pytest.param(
+            "post-vars",
+            FileNotFoundError("stored object missing after vars"),
+            True,
+            RuntimeErrorKind.STORAGE_MATERIALIZATION_INVALID_DATA,
+            id="post-vars-missing-object",
+        ),
+        pytest.param(
+            "initial",
+            HTTPClientError(error=RuntimeError("s3 timeout")),
+            False,
+            RuntimeErrorKind.STORAGE_MATERIALIZATION_TRANSPORT_UNAVAILABLE,
+            id="initial-transport-error",
+        ),
+    ],
+)
+async def test_build_preset_agent_args_materialize_context_boundary(
+    role: Role,
+    phase: str,
+    error: Exception,
+    expected_non_retryable: bool,
+    expected_kind: RuntimeErrorKind,
+) -> None:
+    """Missing/corrupt stored objects fail fast; storage transport errors stay retryable."""
+    args: dict[str, object] = {
+        "preset": "my-preset",
+        "user_prompt": "${{ VARS.prompt }}" if phase == "post-vars" else "Hello",
+    }
+    input = BuildAgentArgsActivityInput(
+        args=args,
+        operand=_make_context(),
+        role=role,
+        task_environment=None,
+        default_environment="default",
+    )
+    materialize_calls = 0
+
+    async def fake_materialize(operand: ExecutionContext) -> dict[str, object]:
+        nonlocal materialize_calls
+        materialize_calls += 1
+        if phase == "initial" or materialize_calls == 2:
+            raise error
+        return {"TRIGGER": {}, "ACTIONS": {}, "VARS": {}, "CONTEXT": {}}
+
+    with (
+        patch(
+            "tracecat.dsl.action.materialize_context",
+            side_effect=fake_materialize,
+        ),
+        patch(
+            "tracecat.dsl.action.get_workspace_variables",
+            new=AsyncMock(return_value={"prompt": InlineObject(data="hi")}),
+        ),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await DSLActivities.build_preset_agent_args_activity(input)
+
+    assert exc_info.value.non_retryable is expected_non_retryable
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is expected_kind
+    expected_disposition = (
+        RetryDisposition.NON_RETRYABLE
+        if expected_non_retryable
+        else RetryDisposition.RETRYABLE
+    )
+    assert classification.retry_disposition is expected_disposition

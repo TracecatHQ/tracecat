@@ -97,7 +97,6 @@ from tracecat.cases.agent_invocations import schemas as case_schemas
 from tracecat.cases.agent_invocations.workflows import (
     CaseCommentAgentInvocationWorkflow,
 )
-from tracecat.dsl import workflow as dsl_workflow_module
 from tracecat.dsl._converter import get_data_converter
 from tracecat.dsl.action import BuildAgentArgsActivityInput, DSLActivities
 from tracecat.dsl.common import RETRY_POLICIES, DSLEntrypoint, DSLInput, DSLRunArgs
@@ -106,7 +105,6 @@ from tracecat.dsl.init_activities import (
     RunLimitsSnapshot,
     resolve_run_limits_activity,
     resolve_time_anchor_activity,
-    resolve_workflow_concurrency_limits_enabled_activity,
 )
 from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
 from tracecat.dsl.schemas import ActionStatement, PlatformAction, RunActionInput
@@ -122,7 +120,7 @@ from tracecat.temporal.errors import (
     extract_error_classification,
     raise_application_error_from_classification,
 )
-from tracecat.temporal.patches import DurableAgentWorkflowPatch, WorkflowPatch
+from tracecat.temporal.patches import DurableAgentWorkflowPatch
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 
 pytestmark = [pytest.mark.temporal, pytest.mark.integration]
@@ -1079,110 +1077,122 @@ async def test_case_comment_child_prep_failure_stays_bounded_and_records_parent_
 
 
 @pytest.mark.anyio
-async def test_replay_pre_patch_dsl_local_activity_and_fail_fast_prep_failure(
+async def test_replay_pre_prep_cancel_patch_batch_prep_approval_and_reload(
     local_env: WorkflowEnvironment,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Pre-patch DSL histories with local run-limits markers and fail_fast prep failures replay cleanly."""
-    queue = f"dsl-replay-pre-patch-{uuid.uuid4()}"
-    monkeypatch.setattr(
-        config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
-    )
-    monkeypatch.setattr(object_module, "_object_storage", None)
+    """In-flight batch-prep direct-chat history without PREP_PLATFORM_RETRY_CANCEL replays across approval + reload."""
+    queue = f"agent-replay-batch-approval-{uuid.uuid4()}"
+    exec_queue = f"agent-replay-batch-approval-exec-{uuid.uuid4()}"
+    monkeypatch.setattr(config, "TRACECAT__AGENT_EXECUTOR_QUEUE", queue)
+    monkeypatch.setattr(config, "TRACECAT__EXECUTOR_QUEUE", exec_queue)
+    role = _role()
+    args = _agent_workflow_args(role, source_wf_exec_id=None)
 
-    @activity.defn(name=_activity_name(resolve_run_limits_activity))
-    async def stub_run_limits(_org_id: OrganizationID) -> RunLimitsSnapshot:
-        return RunLimitsSnapshot(max_action_executions_per_workflow=50)
+    approval_paused = asyncio.Event()
+    turn_calls = 0
+    emitted_errors: list[EmitSessionErrorInputs] = []
+    emitted_cancels: list[EmitSessionCancelledInputs] = []
+    finalized_turns: list[FinalizeTurnInput] = []
 
-    @activity.defn(
-        name=_activity_name(resolve_workflow_concurrency_limits_enabled_activity)
-    )
-    async def stub_limits_disabled() -> bool:
-        return False
+    async def approval_then_complete(_inp: AgentExecutorInput) -> AgentExecutorResult:
+        nonlocal turn_calls
+        turn_calls += 1
+        if turn_calls == 1:
+            return AgentExecutorResult(
+                success=True,
+                approval_requested=True,
+                approval_items=[
+                    ToolCallContent(
+                        id="call-replay-approval",
+                        name="core__http_request",
+                        input={"url": "https://example.com"},
+                    )
+                ],
+            )
+        return AgentExecutorResult(success=True, output={"answer": "resumed"})
 
-    @activity.defn(name=_activity_name(resolve_time_anchor_activity))
-    async def stub_time_anchor(_inp: ResolveTimeAnchorActivityInputs) -> datetime:
-        return datetime(2026, 12, 9, tzinfo=UTC)
+    @activity.defn(name="emit_session_done")
+    async def signal_pause_done(_inp: EmitSessionDoneInputs) -> None:
+        approval_paused.set()
 
-    @activity.defn(name=_activity_name(DSLActivities.build_preset_agent_args_activity))
-    async def failing_build_preset_args(
-        _inp: BuildAgentArgsActivityInput,
-    ) -> PresetAgentActionArgs:
-        raise ApplicationError("pre-patch fail_fast prep failure", non_retryable=True)
+    @activity.defn(name="execute_action_activity")
+    async def stub_exec_action(
+        _inp: RunActionInput, _role: Role
+    ) -> InlineObject[dict[str, str]]:
+        return InlineObject(data={"status": "ok"})
 
-    run_args = DSLRunArgs(
-        role=_role(),
-        wf_id=WorkflowUUID.new_uuid4(),
-        dsl=DSLInput(
-            title="DSL pre-patch fail_fast replay probe",
-            description="Record local run-limits + fail_fast preset-agent prep failure",
-            entrypoint=DSLEntrypoint(ref="triage"),
-            actions=[
-                ActionStatement(
-                    ref="triage",
-                    action=PlatformAction.AI_PRESET_AGENT.value,
-                    args={"preset": "triage-agent", "user_prompt": "Investigate"},
-                )
-            ],
-        ),
-        trigger_inputs=InlineObject(data={"alert": "high"}),
-        registry_lock=RegistryLock(origins={}, actions={}),
-        time_anchor=datetime(2026, 12, 9, tzinfo=UTC),
-    )
+    base_activities = [
+        act
+        for act in _make_base_agent_activities(
+            emitted_errors=emitted_errors,
+            emitted_cancels=emitted_cancels,
+            finalized_turns=finalized_turns,
+            run_agent_fn=approval_then_complete,
+        )
+        if _activity_name(act) != "emit_session_done"
+    ]
 
-    orig_patched = dsl_workflow_module.workflow.patched
-    orig_policies = dict(dsl_workflow_module.RETRY_POLICIES)
+    orig_patched = temporal_workflow.patched
     with monkeypatch.context() as pre_patch:
         pre_patch.setattr(
-            dsl_workflow_module.workflow,
+            temporal_workflow,
             "patched",
             lambda patch_id: (
                 False
-                if patch_id is WorkflowPatch.RUN_LIMITS_REGULAR_ACTIVITY
+                if patch_id is DurableAgentWorkflowPatch.PREP_PLATFORM_RETRY_CANCEL
                 else orig_patched(patch_id)
             ),
         )
-        # Simulate pre-PR-4 history where preset-agent prep used activity:fail_fast.
-        pre_patch.setitem(
-            dsl_workflow_module.RETRY_POLICIES,
-            "activity:platform_retry",
-            orig_policies["activity:fail_fast"],
-        )
-        with ThreadPoolExecutor(max_workers=4) as executor:
-            async with Worker(
+        async with (
+            Worker(
                 client=local_env.client,
                 task_queue=queue,
-                activities=[
-                    stub_run_limits,
-                    stub_limits_disabled,
-                    stub_time_anchor,
-                    DSLActivities.compile_dsl_dependencies_activity,
-                    failing_build_preset_args,
-                ],
-                workflows=[DSLWorkflow],
-                workflow_runner=new_dsl_sandbox_runner(),
+                activities=[*base_activities, signal_pause_done],
+                workflows=[DurableAgentWorkflow],
+                workflow_runner=new_agent_sandbox_runner(),
                 interceptors=[RuntimeErrorAttributionInterceptor()],
-                activity_executor=executor,
-            ):
-                handle = await local_env.client.start_workflow(
-                    DSLWorkflow.run,
-                    run_args,
-                    id=generate_exec_id(run_args.wf_id),
-                    task_queue=queue,
-                    execution_timeout=timedelta(seconds=30),
-                )
-                with pytest.raises(WorkflowFailureError):
-                    await handle.result()
-                pre_patch_history = await handle.fetch_history()
+            ),
+            Worker(
+                client=local_env.client,
+                task_queue=exec_queue,
+                activities=[stub_exec_action],
+            ),
+        ):
+            handle = await local_env.client.start_workflow(
+                DurableAgentWorkflow.run,
+                args,
+                id=AgentWorkflowID(args.agent_args.session_id),
+                task_queue=queue,
+                retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+                execution_timeout=timedelta(seconds=30),
+            )
+            await asyncio.wait_for(approval_paused.wait(), timeout=10)
+            await handle.execute_update(
+                "set_approvals",
+                WorkflowApprovalSubmission(
+                    approvals={"call-replay-approval": True},
+                    approved_by=role.user_id,
+                    new_stream_id=uuid.uuid4(),
+                ),
+            )
+            output = await asyncio.wait_for(handle.result(), timeout=10)
+            pre_patch_history = await handle.fetch_history()
 
-    assert "resolve_run_limits_activity" in _local_activity_types(pre_patch_history)
-    prep_attrs = _scheduled_attrs(pre_patch_history)[
-        "build_preset_agent_args_activity"
-    ][0]
-    assert prep_attrs.retry_policy.maximum_attempts == 1
+    assert output.output == {"answer": "resumed"}
+    assert turn_calls == 2
+    patch_ids = await recorded_patch_ids(local_env.client, pre_patch_history)
+    assert DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES in patch_ids
+    assert DurableAgentWorkflowPatch.PREP_PLATFORM_RETRY_CANCEL not in patch_ids
+    scheduled = _scheduled_attrs(pre_patch_history)
+    assert "prepare_agent_run_activity" in scheduled
+    assert "load_session_activity" in scheduled
+    assert scheduled["load_session_activity"][-1].retry_policy.maximum_attempts == (
+        RETRY_POLICIES["activity:retry_idempotent"].maximum_attempts
+    )
 
-    # Replay on unmodified current DSLWorkflow (with activity:platform_retry restored).
-    await _replay_dsl(local_env.client, pre_patch_history)
+    # Replay on unmodified current DurableAgentWorkflow.
+    await _replay_agent(local_env.client, pre_patch_history)
 
 
 @pytest.mark.anyio

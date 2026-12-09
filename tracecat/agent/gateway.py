@@ -58,7 +58,7 @@ from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
-from tracecat.exceptions import AgentModelNotEnabledError
+from tracecat.exceptions import AgentModelNotEnabledError, TracecatValidationError
 from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.logger import logger
 from tracecat.temporal.error_chain import iter_error_chain
@@ -374,7 +374,7 @@ async def get_provider_credentials(
                 param=None,
                 code=403,
             ) from exc
-        except ValueError as exc:
+        except (ValueError, TracecatValidationError) as exc:
             raise ProxyException(
                 message=str(exc),
                 type="config_error",

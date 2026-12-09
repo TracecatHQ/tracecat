@@ -1487,7 +1487,8 @@ async def _evaluate_agent_args(
 ) -> _EvaluatedAgentArgs:
     """Resolve environment and VARS, materialize the operand, and evaluate templated args."""
     operand = input.operand
-    materialized = await materialize_context(operand)
+    with activity_error_boundary(_materialization_error_classification):
+        materialized = await materialize_context(operand)
     with activity_error_boundary(_agent_preparation_compute_error_classification):
         environment = await asyncio.to_thread(
             _resolve_environment,
@@ -1505,7 +1506,8 @@ async def _evaluate_agent_args(
             )
         if workspace_variables:
             operand["VARS"] = workspace_variables
-            materialized = await materialize_context(operand)
+            with activity_error_boundary(_materialization_error_classification):
+                materialized = await materialize_context(operand)
     with activity_error_boundary(_agent_preparation_compute_error_classification):
         args = _strip_string_values(input.args)
         evaluated_args = await asyncio.to_thread(
