@@ -392,6 +392,122 @@ function normalizeSessionId(sessionId: string): string {
   return sessionId.toLowerCase()
 }
 
+/**
+ * Append live peer chunks onto persisted history without duplicating parts
+ * that were already checkpointed (for example after a reconnect replay).
+ */
+export function mergePersistedAndLiveMessages(
+  persisted: readonly UIMessage[],
+  liveMessages: readonly UIMessage[]
+): UIMessage[] {
+  if (persisted.length === 0) return [...liveMessages]
+  if (liveMessages.length === 0) return [...persisted]
+
+  const persistedToolCallIds = new Set<string>()
+  const persistedApprovalIds = new Set<string>()
+  for (const message of persisted) {
+    for (const part of message.parts) {
+      if (isToolUIPart(part)) {
+        persistedToolCallIds.add(part.toolCallId)
+      } else if (
+        part.type === "data-approval-request" &&
+        "data" in part &&
+        Array.isArray(part.data)
+      ) {
+        for (const item of part.data) {
+          if (
+            item &&
+            typeof item === "object" &&
+            typeof (item as { tool_call_id?: unknown }).tool_call_id ===
+              "string"
+          ) {
+            persistedApprovalIds.add(
+              (item as { tool_call_id: string }).tool_call_id
+            )
+          }
+        }
+      }
+    }
+  }
+
+  // Only match text/reasoning against the latest persisted assistant segment
+  // (after the last system/peer-message divider) so an identical short reply
+  // in an earlier turn never hides a fresh follow-up turn.
+  let tailStart = 0
+  for (let i = persisted.length - 1; i >= 0; i--) {
+    if (persisted[i]?.role !== "assistant") {
+      tailStart = i + 1
+      break
+    }
+  }
+  const tailTexts = new Set<string>()
+  const tailReasonings = new Set<string>()
+  for (let i = tailStart; i < persisted.length; i++) {
+    const message = persisted[i]
+    if (!message) continue
+    for (const part of message.parts) {
+      if (part.type === "text" && part.text.trim()) {
+        tailTexts.add(part.text.trim())
+      } else if (part.type === "reasoning" && part.text.trim()) {
+        tailReasonings.add(part.text.trim())
+      }
+    }
+  }
+
+  const dedupedLive: UIMessage[] = []
+  for (const message of liveMessages) {
+    const remainingParts: UIMessage["parts"] = []
+    for (const part of message.parts) {
+      if (isToolUIPart(part)) {
+        if (persistedToolCallIds.has(part.toolCallId)) continue
+        remainingParts.push(part)
+        continue
+      }
+      if (
+        part.type === "data-approval-request" &&
+        "data" in part &&
+        Array.isArray(part.data)
+      ) {
+        const remainingCards = part.data.filter(
+          (item) =>
+            !(
+              item &&
+              typeof item === "object" &&
+              typeof (item as { tool_call_id?: unknown }).tool_call_id ===
+                "string" &&
+              persistedApprovalIds.has(
+                (item as { tool_call_id: string }).tool_call_id
+              )
+            )
+        )
+        if (remainingCards.length === 0) continue
+        remainingParts.push({ ...part, data: remainingCards })
+        continue
+      }
+      if (part.type === "text") {
+        const trimmed = part.text.trim()
+        if (trimmed && tailTexts.has(trimmed)) continue
+        remainingParts.push(part)
+        continue
+      }
+      if (part.type === "reasoning") {
+        const trimmed = part.text.trim()
+        if (trimmed && tailReasonings.has(trimmed)) continue
+        remainingParts.push(part)
+        continue
+      }
+      remainingParts.push(part)
+    }
+    if (remainingParts.some((part) => part.type !== "step-start")) {
+      dedupedLive.push({ ...message, parts: remainingParts })
+    }
+  }
+
+  return dedupedLive.length > 0
+    ? [...persisted, ...dedupedLive]
+    : [...persisted]
+}
+
 const EMPTY_PEER_SESSIONS: readonly PeerSessionSnapshot[] = []
 
 /**
@@ -407,24 +523,42 @@ export class SubagentStreamStore {
   private readonly listeners = new Map<string, Set<() => void>>()
   private readonly peerListeners = new Set<() => void>()
   private peerSnapshot: readonly PeerSessionSnapshot[] = EMPTY_PEER_SESSIONS
-  // Completed children can replay while their parent is still running. Keep
-  // only their identities until that turn ends, rather than rehydrate readers.
-  private readonly releasedSessions = new Set<string>()
+  // Completed children can replay while their parent is still running. Remember
+  // only the chunk keys already adopted until the turn ends, so reconnect
+  // replays of those chunks stay suppressed while a persistent peer's fresh
+  // follow-up chunks (new event IDs) stream normally.
+  private readonly releasedKeys = new Map<string, Set<string>>()
 
   /** Route one child chunk into its session's stream, dropping replays. */
   ingest(data: AgentChunkData): void {
-    if (this.releasedSessions.has(normalizeSessionId(data.session_id))) return
-    const session = this.getOrCreateSession(data.session_id)
+    const key = normalizeSessionId(data.session_id)
+    const chunkKey = `${data.index}:${data.event_id}`
+    const released = this.releasedKeys.get(key)
+    if (released) {
+      if (released.has(chunkKey)) return
+      this.releasedKeys.delete(key)
+      const reopened = this.createSession(data.session_id, released)
+      this.sessions.set(key, reopened)
+    }
+    let session = this.getOrCreateSession(data.session_id)
+    if (session.seenKeys.has(chunkKey)) {
+      return
+    }
+    if (session.closed) {
+      // A brand-new event arrived after the previous run completed (e.g. a
+      // persistent peer woken in a follow-up turn before release() ran).
+      session = this.createSession(
+        data.session_id,
+        session.seenKeys,
+        session.peer
+      )
+      this.sessions.set(key, session)
+    }
     if (data.peer && session.peer !== data.peer) {
       session.peer = data.peer
       this.refreshPeerSnapshot()
     }
-    if (session.closed) return
-    const key = `${data.index}:${data.event_id}`
-    if (session.seenKeys.has(key)) {
-      return
-    }
-    session.seenKeys.add(key)
+    session.seenKeys.add(chunkKey)
     if (!session.reader) {
       this.startReader(data.session_id, session)
     }
@@ -481,13 +615,13 @@ export class SubagentStreamStore {
 
   /** Drain completed readers, retaining displayed snapshots until history loads. */
   async complete(): Promise<void> {
-    this.releasedSessions.clear()
+    this.releasedKeys.clear()
     await Promise.all(
       [...this.sessions].map(async ([key, session]) => {
         this.closeReader(session)
         await session.reader
-        session.seenKeys.clear()
         if (!this.listeners.has(key) && this.sessions.get(key) === session) {
+          session.seenKeys.clear()
           this.sessions.delete(key)
         }
       })
@@ -502,7 +636,14 @@ export class SubagentStreamStore {
     if (!session) return
     const wasPeer = Boolean(session.peer)
     this.sessions.delete(key)
-    this.releasedSessions.add(key)
+    if (session.seenKeys.size > 0) {
+      const existing = this.releasedKeys.get(key)
+      if (existing) {
+        for (const seenKey of session.seenKeys) existing.add(seenKey)
+      } else {
+        this.releasedKeys.set(key, new Set(session.seenKeys))
+      }
+    }
     this.closeReader(session)
     session.seenKeys.clear()
     this.notify(key)
@@ -514,7 +655,7 @@ export class SubagentStreamStore {
   /** Close readers and discard snapshots when the owning chat changes or unmounts. */
   dispose(): void {
     for (const key of this.sessions.keys()) this.release(key)
-    this.releasedSessions.clear()
+    this.releasedKeys.clear()
     this.refreshPeerSnapshot()
   }
 
@@ -553,20 +694,29 @@ export class SubagentStreamStore {
     for (const listener of this.peerListeners) listener()
   }
 
+  private createSession(
+    sessionId: string,
+    seenKeys?: ReadonlySet<string>,
+    peer?: string
+  ): SubagentSession {
+    return {
+      sessionId,
+      peer,
+      seenKeys: seenKeys ? new Set(seenKeys) : new Set(),
+      controller: null,
+      reader: null,
+      closed: false,
+      message: undefined,
+    }
+  }
+
   private getOrCreateSession(sessionId: string): SubagentSession {
     const key = normalizeSessionId(sessionId)
     const existing = this.sessions.get(key)
     if (existing) {
       return existing
     }
-    const session: SubagentSession = {
-      sessionId,
-      seenKeys: new Set(),
-      controller: null,
-      reader: null,
-      closed: false,
-      message: undefined,
-    }
+    const session = this.createSession(sessionId)
     this.sessions.set(key, session)
     return session
   }

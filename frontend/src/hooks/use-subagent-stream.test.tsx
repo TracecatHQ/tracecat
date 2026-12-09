@@ -362,3 +362,190 @@ describe("finished child transcript", () => {
     view.cleanup()
   })
 })
+
+describe("persistent peer transcript overlay", () => {
+  beforeEach(() => {
+    jest.mocked(agentSessionsGetSessionVercel).mockReset()
+  })
+
+  it("streams follow-up turn chunks after turn 1 history was adopted and released", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValue(savedHistory("Turn 1 saved"))
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let status: ChatStatus = "streaming"
+    let finished = false
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+    const view = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished,
+          keepLiveOverlay: true,
+        }),
+      { wrapper }
+    )
+
+    // Turn 1 streams, settles, adopts history, and calls release().
+    act(() => {
+      LIVE_CHUNKS.forEach((chunk, index) =>
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "turn1-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      )
+    })
+    await waitFor(() => expect(view.result.current.isLive).toBe(true))
+
+    await act(async () => {
+      await store.complete()
+      status = "ready"
+      finished = true
+      view.rerender()
+    })
+    await waitFor(() => {
+      expect(view.result.current.messages[0]?.parts).toContainEqual(
+        expect.objectContaining({ text: "Turn 1 saved" })
+      )
+      expect(store.getMessage(CHILD_ID)).toBeUndefined()
+    })
+
+    // Turn 2 wakes the same peer with fresh event IDs while root streams.
+    act(() => {
+      status = "streaming"
+      finished = false
+      view.rerender()
+      const turn2Chunks: UIMessageChunk[] = [
+        { type: "start", messageId: CHILD_ID },
+        { type: "text-start", id: "t2" },
+        { type: "text-delta", id: "t2", delta: "Turn 2 live reply" },
+      ]
+      turn2Chunks.forEach((chunk, index) =>
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "turn2-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      )
+    })
+
+    await waitFor(() => {
+      const texts = view.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+      expect(texts).toEqual(["Turn 1 saved", "Turn 2 live reply"])
+    })
+
+    view.unmount()
+    store.dispose()
+    queryClient.clear()
+  })
+
+  it("does not duplicate checkpointed follow-up output on reconnect replay", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValue({
+      id: CHILD_ID,
+      messages: [
+        {
+          id: "saved-turn-2",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-bash",
+              toolCallId: "call-42",
+              state: "output-available",
+              input: { command: "echo hi" },
+              output: "hi",
+            },
+            { type: "text", text: "Follow-up answer" },
+          ],
+        },
+      ],
+    } as AgentSessionsGetSessionVercelResponse)
+
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status: "streaming" }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+    const view = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: true,
+          keepLiveOverlay: true,
+        }),
+      { wrapper }
+    )
+
+    // Reconnect replays the same checkpointed tool call and answer.
+    act(() => {
+      const replayChunks: UIMessageChunk[] = [
+        { type: "start", messageId: CHILD_ID },
+        {
+          type: "tool-input-available",
+          toolCallId: "call-42",
+          toolName: "bash",
+          input: { command: "echo hi" },
+        },
+        {
+          type: "tool-output-available",
+          toolCallId: "call-42",
+          output: "hi",
+        },
+        { type: "text-start", id: "t-replay" },
+        { type: "text-delta", id: "t-replay", delta: "Follow-up answer" },
+        { type: "text-end", id: "t-replay" },
+      ]
+      replayChunks.forEach((chunk, index) =>
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "replay-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      )
+    })
+
+    await waitFor(() => {
+      expect(fetchHistory).toHaveBeenCalledTimes(1)
+      expect(store.getMessage(CHILD_ID)).toBeDefined()
+    })
+
+    const allParts = view.result.current.messages.flatMap((m) => m.parts)
+    const texts = allParts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+    const toolCalls = allParts.filter(
+      (p) => "toolCallId" in p && p.toolCallId === "call-42"
+    )
+    expect(texts).toEqual(["Follow-up answer"])
+    expect(toolCalls).toHaveLength(1)
+
+    view.unmount()
+    store.dispose()
+    queryClient.clear()
+  })
+})

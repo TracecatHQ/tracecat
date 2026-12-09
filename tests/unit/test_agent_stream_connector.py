@@ -714,6 +714,16 @@ async def test_stream_events_carries_optional_peer_and_ignores_invalid_peer(
                     "event": {"type": "text_delta", "part_id": 0, "text": "still kept"},
                 },
             ),
+            (
+                "4-0",
+                {
+                    "kind": "session-event",
+                    "session_id": str(bad_peer_id),
+                    "event_id": "bad-e2",
+                    "peer": "analyst\n",
+                    "event": {"type": "text_delta", "part_id": 0, "text": "no newline"},
+                },
+            ),
         ]
     )
 
@@ -724,8 +734,8 @@ async def test_stream_events_carries_optional_peer_and_ignores_invalid_peer(
         )
     ]
 
-    assert len(events) == 3
-    peer_ev, plain_ev, bad_ev = events
+    assert len(events) == 4
+    peer_ev, plain_ev, bad_ev, newline_ev = events
     assert isinstance(peer_ev, StreamSessionEvent)
     assert peer_ev.peer == "researcher-1"
     peer_payload = orjson.loads(peer_ev.sse().splitlines()[2].removeprefix("data: "))
@@ -739,4 +749,8 @@ async def test_stream_events_carries_optional_peer_and_ignores_invalid_peer(
     assert isinstance(bad_ev, StreamSessionEvent)
     assert bad_ev.peer is None
     assert bad_ev.event.text == "still kept"
-    warning.assert_called_once()
+
+    assert isinstance(newline_ev, StreamSessionEvent)
+    assert newline_ev.peer is None
+    assert newline_ev.event.text == "no newline"
+    assert warning.call_count == 2

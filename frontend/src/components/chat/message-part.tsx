@@ -950,7 +950,7 @@ export function PeerThreadPart({
         <SubagentTranscript
           sessionId={peer.sessionId}
           finished={!isRunning}
-          keepLiveOverlay
+          keepLiveOverlay={turnLive}
           onSubmitApprovals={onSubmitApprovals}
         />
       </ToolContent>

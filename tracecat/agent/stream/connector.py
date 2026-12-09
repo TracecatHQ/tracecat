@@ -489,7 +489,7 @@ class AgentStream:
             yield StreamEnd.sse()
 
 
-_PEER_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_PEER_NAME_RE = re.compile(r"\A[a-z][a-z0-9_-]{0,31}\Z")
 
 
 def _parse_session_event(msg_id: str, data: object) -> StreamSessionEvent | None:
@@ -513,7 +513,7 @@ def _parse_session_event(msg_id: str, data: object) -> StreamSessionEvent | None
             return None
     peer: str | None = None
     if raw_peer is not None:
-        if isinstance(raw_peer, str) and _PEER_NAME_RE.match(raw_peer):
+        if isinstance(raw_peer, str) and _PEER_NAME_RE.fullmatch(raw_peer):
             peer = raw_peer
         else:
             logger.warning(

@@ -15,9 +15,10 @@ import {
   toUIMessage,
   transformMessages,
 } from "@/lib/chat"
-import type {
-  PeerSessionSnapshot,
-  SubagentStreamStore,
+import {
+  mergePersistedAndLiveMessages,
+  type PeerSessionSnapshot,
+  type SubagentStreamStore,
 } from "@/lib/subagent-stream"
 import { useOptionalWorkspaceId } from "@/providers/workspace-id"
 
@@ -119,10 +120,42 @@ export function useSubagentTranscript({
   const workspaceId = context?.workspaceId ?? fallbackWorkspaceId
   const liveMessage = useSubagentLiveMessage(sessionId)
   const [adoptedSessionId, setAdoptedSessionId] = useState<string | null>(null)
+  const [dirtySessionId, setDirtySessionId] = useState<string | null>(null)
   const [recoveryPaused, setRecoveryPaused] = useState(false)
   const [recoveryAttempt, setRecoveryAttempt] = useState(0)
   const parentStreaming =
     context?.status === "streaming" || context?.status === "submitted"
+  // When a persistent peer receives new live chunks after its earlier history
+  // was adopted, mark it dirty so we refetch fresh persisted history once the
+  // follow-up turn settles.
+  useEffect(() => {
+    if (
+      keepLiveOverlay &&
+      parentStreaming &&
+      liveMessage !== undefined &&
+      sessionId &&
+      adoptedSessionId === sessionId
+    ) {
+      setDirtySessionId(sessionId)
+    }
+  }, [
+    adoptedSessionId,
+    keepLiveOverlay,
+    liveMessage,
+    parentStreaming,
+    sessionId,
+  ])
+  useEffect(() => {
+    if (
+      keepLiveOverlay &&
+      !parentStreaming &&
+      sessionId &&
+      dirtySessionId === sessionId
+    ) {
+      setDirtySessionId(null)
+      setAdoptedSessionId(null)
+    }
+  }, [dirtySessionId, keepLiveOverlay, parentStreaming, sessionId])
   const recovering =
     adoptedSessionId !== sessionId && (finished || !parentStreaming)
   useEffect(() => {
@@ -194,7 +227,7 @@ export function useSubagentTranscript({
     ).filter((message) => message.role !== "user")
     if (keepLiveOverlay && parentStreaming && liveMessage) {
       const liveMessages = transformMessages([liveMessage])
-      return [...persisted, ...liveMessages]
+      return mergePersistedAndLiveMessages(persisted, liveMessages)
     }
     return persisted
   }, [

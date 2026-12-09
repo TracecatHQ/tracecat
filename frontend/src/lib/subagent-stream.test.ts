@@ -7,6 +7,7 @@ import {
   collectTurnPeers,
   getPeerSpawnInfo,
   getSubagentSessionId,
+  mergePersistedAndLiveMessages,
   PEER_MESSAGE_DATA_PART_TYPE,
   PEER_NOTICE_DATA_PART_TYPE,
   parseAgentChunkData,
@@ -362,5 +363,129 @@ describe("peer stream helpers and grouping", () => {
       peer: "reviewer",
       isLive: true,
     })
+  })
+
+  it("streams a persistent peer's next turn after release while still dropping old replays", async () => {
+    const store = new SubagentStreamStore()
+    const unsub = store.subscribe(CHILD_A, jest.fn())
+    const turn1 = [
+      {
+        ...chunk(CHILD_A, "t1-0", 0, { type: "start", messageId: CHILD_A }),
+        peer: "analyst",
+      },
+      ...textChunks(CHILD_A, "t1-1", "Turn 1 reply").map((c) => ({
+        ...c,
+        peer: "analyst",
+      })),
+    ]
+    for (const data of turn1) store.ingest(data)
+    await store.complete()
+    expect(messageText(store.getMessage(CHILD_A))).toBe("Turn 1 reply")
+
+    // History adoption releases Turn 1 AFTER complete().
+    store.release(CHILD_A)
+    expect(store.getMessage(CHILD_A)).toBeUndefined()
+    expect(store.getPeerSessions()).toEqual([])
+
+    // Replaying Turn 1 chunks stays suppressed.
+    for (const data of turn1) store.ingest(data)
+    expect(store.getMessage(CHILD_A)).toBeUndefined()
+
+    // Turn 2 wakes the same persistent peer with fresh event IDs (no second complete() yet).
+    const turn2 = [
+      {
+        ...chunk(CHILD_A, "t2-0", 0, { type: "start", messageId: CHILD_A }),
+        peer: "analyst",
+      },
+      ...textChunks(CHILD_A, "t2-1", "Turn 2 reply").map((c) => ({
+        ...c,
+        peer: "analyst",
+      })),
+    ]
+    for (const data of turn2) store.ingest(data)
+
+    const message = await waitForText(store, CHILD_A, "Turn 2 reply")
+    expect(messageText(message)).toBe("Turn 2 reply")
+    expect(store.getPeerSessions()).toEqual([
+      { sessionId: CHILD_A, peer: "analyst", message },
+    ])
+    unsub()
+    store.dispose()
+  })
+
+  it("deduplicates already-checkpointed parts when overlaying live peer messages", () => {
+    const persisted: UIMessage[] = [
+      {
+        id: "p1",
+        role: "assistant",
+        parts: [{ type: "text", text: "Turn 1 reply" }],
+      },
+      {
+        id: "pm",
+        role: "system",
+        parts: [
+          {
+            type: PEER_MESSAGE_DATA_PART_TYPE,
+            data: { from_peer: "root", text: "Check again" },
+          } as never,
+        ],
+      },
+      {
+        id: "p2",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-bash",
+            toolCallId: "call-2",
+            state: "output-available",
+            input: { command: "ls" },
+            output: "ok",
+          } as never,
+          { type: "text", text: "Follow-up answer" },
+        ],
+      },
+    ]
+
+    const replayedLive: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [
+          { type: "step-start" },
+          {
+            type: "tool-bash",
+            toolCallId: "call-2",
+            state: "output-available",
+            input: { command: "ls" },
+            output: "ok",
+          } as never,
+          { type: "text", text: "Follow-up answer" },
+        ],
+      },
+    ]
+
+    expect(mergePersistedAndLiveMessages(persisted, replayedLive)).toEqual(
+      persisted
+    )
+
+    // Uncheckpointed follow-up parts stay visible.
+    const freshLive: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-bash",
+            toolCallId: "call-3",
+            state: "input-available",
+            input: { command: "pwd" },
+          } as never,
+          { type: "text", text: "Brand new progress" },
+        ],
+      },
+    ]
+    const merged = mergePersistedAndLiveMessages(persisted, freshLive)
+    expect(merged).toHaveLength(4)
+    expect(merged[3]?.parts).toHaveLength(2)
   })
 })
