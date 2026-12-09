@@ -78,6 +78,7 @@ from tracecat.agent.sandbox.llm_proxy import (
     LLMRoute,
     LLMRoutingPlan,
 )
+from tracecat.agent.service import AgentManagementService
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.types import AgentConfig
@@ -992,7 +993,7 @@ def _patch_agent_management_credentials(monkeypatch: pytest.MonkeyPatch) -> None
         yield _FakeAgentManagementService()
 
     monkeypatch.setattr(
-        llm_proxy_module.AgentManagementService,
+        AgentManagementService,
         "with_session",
         fake_agent_management_context,
     )
@@ -3262,7 +3263,7 @@ async def test_executor_classifies_revoked_passthrough_catalog_as_invalid_config
         yield _RevokedCatalogService()
 
     monkeypatch.setattr(
-        llm_proxy_module.AgentManagementService,
+        AgentManagementService,
         "with_session",
         fake_agent_management_context,
     )

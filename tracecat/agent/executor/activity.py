@@ -115,6 +115,7 @@ from tracecat.agent.sandbox.llm_proxy import (
     LLMSocketProxy,
     build_llm_routing_plan,
 )
+from tracecat.agent.sandbox.llm_routing import materialize_routing_plan
 from tracecat.agent.sandbox.otel_relay import (
     OTEL_SOCKET_NAME,
     OtelRoutingPlan,
@@ -596,7 +597,9 @@ class SandboxedAgentExecutor:
             self._fatal_error_event.set()
 
         routing_plan = build_llm_routing_plan(self.input.config, self.input.subagents)
-        runtime_routing_plan = await routing_plan.materialize(self.input.role)
+        runtime_routing_plan = await materialize_routing_plan(
+            routing_plan, self.input.role
+        )
 
         logger.info(
             "Creating LLM socket proxy",
