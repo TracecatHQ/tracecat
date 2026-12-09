@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import Executor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -82,8 +83,10 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
     RuntimeErrorOwner,
 )
+from tracecat.storage.backends import s3 as s3_storage_module
+from tracecat.storage.backends.s3 import S3ObjectStorage
 from tracecat.storage.blob import StorageUploadError
-from tracecat.storage.object import InlineObject
+from tracecat.storage.object import ExternalObject, InlineObject
 from tracecat.temporal.errors import (
     build_error_transport_detail,
     extract_error_classification,
@@ -1042,6 +1045,85 @@ class TestExecuteActionActivity:
 
         activity_mocks.dispatch.assert_awaited_once()
         storage.store.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_result_store_s3_retry_uses_store_serialized_off_rejoin_path(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """S3 retries serialize once via to_thread and call store_serialized off rejoin."""
+        started = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+        clock = _patch_fake_clock(monkeypatch, started)
+        monkeypatch.setattr(config, "TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL", 0)
+
+        async def fake_sleep(delay: float) -> None:
+            clock[0] += timedelta(seconds=delay)
+
+        monkeypatch.setattr(executor_activities.asyncio, "sleep", fake_sleep)
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            started_time=started,
+            scheduled_time=started,
+            start_to_close_timeout=timedelta(seconds=180),
+            schedule_to_close_timeout=None,
+        )
+
+        # >64 KiB payload ensures attempt 1 takes the rejoin serialization path in s3.py.
+        activity_mocks.dispatch.return_value = {"payload": "x" * (80 * 1024)}
+        s3_storage = S3ObjectStorage(bucket="test-bucket", threshold_bytes=16)
+        rejoin_calls = 0
+        orig_rejoin = s3_storage_module.run_blocking_rejoin_on_cancel
+
+        async def counted_rejoin(
+            operation: Callable[[], bytes], *, executor: Executor | None = None
+        ) -> bytes:
+            nonlocal rejoin_calls
+            rejoin_calls += 1
+            return await orig_rejoin(operation, executor=executor)
+
+        store_serialized_spy = AsyncMock(wraps=s3_storage.store_serialized)
+        monkeypatch.setattr(s3_storage, "store_serialized", store_serialized_spy)
+        monkeypatch.setattr(
+            s3_storage_module, "run_blocking_rejoin_on_cancel", counted_rejoin
+        )
+
+        upload_calls = 0
+
+        async def flaky_upload(**_kwargs: object) -> None:
+            nonlocal upload_calls
+            upload_calls += 1
+            if upload_calls < 3:
+                raise HTTPClientError(error=RuntimeError(f"blip {upload_calls}"))
+
+        with (
+            patch(
+                "tracecat.executor.activities.get_object_storage",
+                return_value=s3_storage,
+            ),
+            patch(
+                "tracecat.storage.backends.s3.blob.ensure_bucket_exists_once",
+                new=AsyncMock(),
+            ),
+            patch(
+                "tracecat.storage.backends.s3.blob.upload_file",
+                new=AsyncMock(side_effect=flaky_upload),
+            ),
+        ):
+            stored = await ExecutorActivities.execute_action_activity(
+                mock_run_action_input, mock_role
+            )
+
+        assert isinstance(stored, ExternalObject)
+        # Attempt 1 serialized through s3.store (1 rejoin call); retries 2 and 3
+        # called store_serialized directly without re-entering rejoin.
+        assert rejoin_calls == 1
+        assert store_serialized_spy.await_count == 3
+        assert upload_calls == 3
+        activity_mocks.dispatch.assert_awaited_once()
 
     @pytest.mark.anyio
     async def test_loop_platform_failure_preserves_origin_kind(

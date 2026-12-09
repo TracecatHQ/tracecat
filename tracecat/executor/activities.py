@@ -57,13 +57,17 @@ from tracecat.runtime.errors import (
     RuntimeErrorClassification,
     RuntimeErrorOwner,
 )
+from tracecat.storage.backends.s3 import S3ObjectStorage
 from tracecat.storage.object import (
     ObjectStorage,
     StoredObject,
     action_key,
     get_object_storage,
 )
-from tracecat.storage.utils import is_retryable_storage_transport_error
+from tracecat.storage.utils import (
+    is_retryable_storage_transport_error,
+    serialize_object,
+)
 from tracecat.temporal.errors import (
     activity_error_boundary,
     build_error_transport_detail,
@@ -135,6 +139,7 @@ async def _store_result_with_retry(
     attempt = 1
     base_delay = RESULT_STORE_RETRY_INITIAL_DELAY_SECONDS
     last_error: Exception | None = None
+    serialized_for_retry: bytes | None = None
     while True:
         remaining = (
             (cutoff - datetime.now(UTC)).total_seconds() if cutoff is not None else 0.0
@@ -152,6 +157,14 @@ async def _store_result_with_retry(
         try:
             if remaining > 0:
                 async with asyncio.timeout(remaining) as timeout_cm:
+                    if attempt > 1 and isinstance(storage, S3ObjectStorage):
+                        if serialized_for_retry is None:
+                            serialized_for_retry = await asyncio.to_thread(
+                                serialize_object, result
+                            )
+                        return await storage.store_serialized(
+                            key, result, serialized_for_retry
+                        )
                     return await storage.store(key, result)
             return await storage.store(key, result)
         except Exception as e:
