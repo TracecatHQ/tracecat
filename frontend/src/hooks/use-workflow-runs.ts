@@ -493,13 +493,22 @@ const CASE_ACTIVITY_REFRESH_MS = 15_000
  */
 const RECENT_RUN_MS = 60_000
 
-function isLiveRun(run: WorkflowRunReadMinimal, now: number): boolean {
-  if (run.status === "RUNNING") {
-    return true
+/**
+ * Until when the runs' case activity should keep refreshing, in epoch
+ * milliseconds: forever while a run is running, else a minute after the last
+ * run ended.
+ */
+function refreshCaseActivityUntil(runs: WorkflowRunReadMinimal[]): number {
+  let until = 0
+  for (const run of runs) {
+    if (run.status === "RUNNING") {
+      return Number.POSITIVE_INFINITY
+    }
+    if (run.close_time) {
+      until = Math.max(until, Date.parse(run.close_time) + RECENT_RUN_MS)
+    }
   }
-  return Boolean(
-    run.close_time && now - Date.parse(run.close_time) < RECENT_RUN_MS
-  )
+  return until
 }
 
 /** Workflow runs started from a case task, newest first. */
@@ -531,12 +540,19 @@ export function useCaseTaskWorkflowRuns({
   // A run, and later its outcome, is recorded on the task's case. While a run
   // is live, keep the open case's activity (and durations) current.
   const queryClient = useQueryClient()
-  const hasLiveRun = runs.some((run) => isLiveRun(run, Date.now()))
+  // Changes when a run starts or ends, which restarts the timer below.
+  const refreshUntil = refreshCaseActivityUntil(runs)
   useEffect(() => {
-    if (!hasLiveRun) {
+    if (refreshUntil <= Date.now()) {
       return
     }
     const timer = setInterval(() => {
+      // The runs poll doesn't re-render once a run's minute is up, so the
+      // timer stops itself.
+      if (Date.now() >= refreshUntil) {
+        clearInterval(timer)
+        return
+      }
       // A hidden tab catches up when it is shown: the case query refetches on
       // window focus.
       if (document.hidden) {
@@ -545,7 +561,7 @@ export function useCaseTaskWorkflowRuns({
       void invalidateOpenCaseActivity(queryClient)
     }, CASE_ACTIVITY_REFRESH_MS)
     return () => clearInterval(timer)
-  }, [hasLiveRun, queryClient])
+  }, [refreshUntil, queryClient])
   return {
     runs,
     isLoading: query.isLoading,

@@ -122,6 +122,32 @@ describe("response action runs refresh the open case", () => {
     expect(invalidatedKeys(invalidate)).toContainEqual(["case"])
   })
 
+  it("stops refreshing a minute after the last run ended", async () => {
+    jest.useFakeTimers()
+    const justEnded = new Date(Date.now() - 5_000).toISOString()
+    jest.mocked(workflowExecutionsSearchWorkflowExecutions).mockResolvedValue({
+      items: [run("COMPLETED", justEnded)],
+      has_more: false,
+    } as never)
+    const queryClient = new QueryClient()
+    const invalidate = jest.spyOn(queryClient, "invalidateQueries")
+    const { result } = renderHook(
+      () => useCaseTaskWorkflowRuns({ workspaceId: "ws", taskId: "task" }),
+      { wrapper: wrapper(queryClient) }
+    )
+    await waitFor(() => expect(result.current.runs).toHaveLength(1))
+
+    await act(async () => {
+      jest.advanceTimersByTime(60_000)
+    })
+    invalidate.mockClear()
+    await act(async () => {
+      jest.advanceTimersByTime(60_000)
+    })
+
+    expect(invalidatedKeys(invalidate)).not.toContainEqual(["case"])
+  })
+
   it("skips the refresh while the tab is hidden", async () => {
     jest.useFakeTimers()
     jest.spyOn(document, "hidden", "get").mockReturnValue(true)
