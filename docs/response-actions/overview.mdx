@@ -1,0 +1,193 @@
+---
+title: "Response actions"
+sidebarTitle: "Overview"
+description: "Define response actions as YAML: what runs, what checks it, and what reverts it."
+---
+
+Response actions are agentic response-as-code: each one is a YAML file that names what to run from a case, what checks it, and what reverts it.
+Each of the three slots takes a workflow, an action, or an agent.
+
+```yaml response_actions/contain-host.yml
+version: 1
+type: response_action
+id: 0b8d7e31-4a2f-4d0c-9c65-7f3a1e52d840
+ref: contain_host
+title: Contain host
+description: Network-contain the host in CrowdStrike Falcon.
+
+# Respond
+action: tools.crowdstrike.contain_hosts
+args:
+  ids:
+    - ${{ TRIGGER.device_id }}
+
+# Check
+check:
+  action: tools.crowdstrike.get_hosts
+  args:
+    ids:
+      - ${{ TRIGGER.device_id }}
+
+# Revert
+revert:
+  action: tools.crowdstrike.lift_host_containment
+  args:
+    ids:
+      - ${{ TRIGGER.device_id }}
+
+classification:
+  defend:
+    - D3-NI
+```
+
+![Response actions list](/img/response-actions/response-actions-list.png)
+
+## Respond, check, revert
+
+| Slot | YAML | Runs |
+| --- | --- | --- |
+| Respond | Top level | When an analyst or agent starts the response action |
+| Check | `check:` | On demand, before a run or on a finished run |
+| Revert | `revert:` | On demand, once per completed run |
+
+- Each slot sets exactly one of `action`, `workflow_alias`, `workflow_id`, or `agent`.
+- `action` and workflows take `args`. `agent` takes a `prompt`.
+- Slots mix freely: an action can be checked by an agent and reverted by a workflow.
+- `check` and `revert` are optional.
+- `check` and `revert` read the run: `TRIGGER` holds its inputs, `RUN.result` holds what it returned.
+
+## Attach a workflow, action, or agent
+
+<CodeGroup>
+
+```yaml Action
+ref: suspend_user
+title: Suspend user
+action: tools.okta.suspend_user
+args:
+  user_id: ${{ TRIGGER.user_id }}
+check:
+  action: tools.okta.get_user
+  args:
+    user_id: ${{ TRIGGER.user_id }}
+revert:
+  action: tools.okta.unsuspend_user
+  args:
+    user_id: ${{ TRIGGER.user_id }}
+```
+
+```yaml Workflow
+ref: block_sender_domain
+title: Block sender domain
+workflow_alias: block_sender_domain
+args:
+  list_name: phishing_blocklist
+check:
+  workflow_alias: lookup_blocked_domain
+revert:
+  workflow_alias: unblock_sender_domain
+  args:
+    domain: ${{ TRIGGER.domain }}
+    entry_id: ${{ RUN.result.entry_id }}
+```
+
+```yaml Agent
+ref: delete_database
+title: Delete database
+agent: rds-operator
+prompt: Delete ${{ TRIGGER.db_instance_id }} after taking a final snapshot.
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: rds
+    method_name: describe_db_snapshots
+    params:
+      DBSnapshotIdentifier: ${{ RUN.result.output.final_snapshot_id }}
+revert:
+  agent: rds-operator
+  prompt: Restore ${{ TRIGGER.db_instance_id }} from ${{ RUN.result.output.final_snapshot_id }}.
+```
+
+</CodeGroup>
+
+| Target | YAML | Inputs | Use it for |
+| --- | --- | --- | --- |
+| Action | `action: tools.okta.suspend_user` | `args`: the action's arguments | One API call from an [integration](/integrations/overview) |
+| Workflow | `workflow_alias: block_sender_domain` | `args`: the trigger payload | Multi-step, deterministic response |
+| Agent | `agent: rds-operator` | `prompt` | Response that needs judgment, with [tool approvals](/agents/human-in-the-loop) |
+
+## How response actions relate to cases
+
+```yaml case_types/phishing.yml
+ref: phishing
+name: Phishing
+fields:
+  - sender_domain
+  - reporter_email
+task_groups:
+  - title: Contain
+    tasks:
+      - title: Block ${{ case.fields.sender_domain }}
+        response_action: block_sender_domain
+      - title: Suspend the reporter's account
+        response_action: suspend_user
+```
+
+- A [case type](/automations/cases/case-types) lists tasks. Each task names one response action by its `ref`.
+- A case of that type is created with those tasks.
+- An analyst runs a task's response action from the task row, or any response action with a `/` command in a comment.
+- Each run belongs to the task and the case, and shows in the case activity.
+- A completed run can be checked and reverted from the task.
+- Case tasks and `/` commands list response actions only. Tracecat rejects every other workflow, action, and agent there.
+
+![Case task with a response action, its run, check, and revert](/img/response-actions/case-task-runs.png)
+
+## Schema
+
+| Field | Value |
+| --- | --- |
+| `version`, `type` | `1` and `response_action`. |
+| `id` | A UUID. Use any new UUID in a file you write by hand. |
+| `ref` | Name that case types, the API, and MCP tools use. Lowercase letters, digits, and underscores, starting with a letter. |
+| `title`, `description` | Display text. Defaults to the workflow's or action's own. |
+| `action` | Registry action to run, such as `tools.okta.suspend_user`. |
+| `workflow_alias`, `workflow_id` | Workflow to run, by alias or by the `id` in its `definition.yml`. |
+| `agent`, `prompt` | Slug of the agent to run, and what you ask it to do. |
+| `args` | Saved inputs of an action or workflow. |
+| `check`, `revert` | A nested target: one of `action`, `workflow_alias`, `workflow_id`, or `agent`, with `args` or `prompt`. |
+| `classification.defend` | [MITRE D3FEND](https://d3fend.mitre.org/) technique IDs, such as `D3-NI`. |
+| `icon`, `icon_color` | Workflows only, such as `lucide:shield-check` and `#ef4444`. |
+
+## Expressions
+
+| Expression | In the run | In `check` and `revert` |
+| --- | --- | --- |
+| `${{ TRIGGER.<field> }}` | A field of the inputs the run starts with | A field of the inputs the run started with |
+| `${{ RUN.result.<field> }}` | Unavailable | A field of what the run returned |
+| `${{ SECRETS.<name>.<key> }}`, `${{ VARS.<name>.<key> }}` | Action `args` only | Action `args` only |
+
+- An agent run returns its answer in `RUN.result.output`.
+- `RUN.result` is empty when a check runs before the run. Fall back with `${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}`.
+- A revert that reads a field the run lacks does not start.
+
+## Sync with Git
+
+[Workspace Git sync](/gitops/workspace-git-sync#response-actions) writes one file per response action under `response_actions/` and one per case type under `case_types/`.
+A pull imports workflows and agents first, then response actions, then case types.
+
+```text
+response_actions/
+  contain-host.yml
+  suspend-user.yml
+  block-sender-domain.yml
+  delete-database.yml
+case_types/
+  phishing.yml
+```
+
+## Related pages
+
+- See [Pre-built and custom response actions](/response-actions/prebuilt-and-custom) to pick what a response action runs.
+- See [Create a response action](/response-actions/create-response-action) to add, check, revert, and run one in the app.
+- See [Case types](/automations/cases/case-types) to give a kind of case its tasks and response actions.
+- See [Workspace Git sync](/gitops/workspace-git-sync#response-actions) to push and pull response action files.

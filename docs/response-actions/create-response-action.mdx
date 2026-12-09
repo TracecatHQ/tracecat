@@ -1,0 +1,284 @@
+---
+title: "Create a response action"
+sidebarTitle: "Create a response action"
+description: "Add a response action, set its inputs, check, and revert, then run it from a case."
+---
+
+Response-as-code works both ways: create a response action in the app and push it to Git as YAML, or write the YAML and pull it into your workspace.
+
+```yaml response_actions/suspend-user.yml
+version: 1
+type: response_action
+id: 3c9e1f70-5d2b-4a86-b1c4-8e0d7a2f6b15
+ref: suspend_user                    # Edit details
+title: Suspend user                  # Edit details
+action: tools.okta.suspend_user      # New response action
+args:                                # Run
+  user_id: ${{ TRIGGER.user_id }}
+check:                               # Add check
+  action: tools.okta.get_user
+  args:
+    user_id: ${{ TRIGGER.user_id }}
+revert:                              # Add revert
+  action: tools.okta.unsuspend_user
+  args:
+    user_id: ${{ TRIGGER.user_id }}
+classification:                      # Edit details
+  defend:
+    - D3-AL
+```
+
+![Response action editor with run, check, and revert](/img/response-actions/response-action-editor.png)
+
+## Add a response action
+
+<Steps>
+  <Step title="Open the response actions list">
+    Open `Response` in the workspace sidebar, then select `New response action`.
+  </Step>
+  <Step title="Pick what it runs">
+    Select `Workflow`, `Action`, or `Agent`. Pick a workflow, pick a Python UDF or YAML template, or pick an agent and enter its prompt.
+
+    ![New response action dialog](/img/response-actions/response-action-new.png)
+  </Step>
+  <Step title="Set its inputs">
+    Select the row under `Run` and enter the inputs as YAML, or the prompt of an agent.
+  </Step>
+  <Step title="Add a check and a revert">
+    Select `Add check` and `Add revert`, pick a workflow, action, or agent for each, and enter its inputs.
+  </Step>
+  <Step title="Run it from a case">
+    Set the response action on a [case task](/automations/cases/tasks), or add it to a [case type](/automations/cases/case-types) so every case of that type starts with it.
+  </Step>
+</Steps>
+
+Select a row in the list to open the editor again. Search by title, filter by type, D3FEND tactic, or `Revertible`, and sort from the controls above the list.
+
+## Set inputs
+
+A response action runs with the inputs you save on it.
+
+1. Select the response action, then the row under `Run`.
+2. Enter the inputs as YAML.
+3. Select `Save`.
+
+<CodeGroup>
+
+```yaml Action
+action: tools.okta.suspend_user
+args:
+  user_id: ${{ TRIGGER.user_id }}
+```
+
+```yaml Workflow
+workflow_alias: block_sender_domain
+args:
+  list_name: phishing_blocklist
+```
+
+```yaml Agent
+agent: rds-operator
+prompt: Delete ${{ TRIGGER.db_instance_id }} after taking a final snapshot.
+```
+
+</CodeGroup>
+
+![Edit inputs dialog](/img/response-actions/response-action-inputs.png)
+
+| Type | What the inputs are |
+| --- | --- |
+| Action | The arguments the action runs with |
+| Workflow | The base of the trigger payload the workflow starts with |
+| Agent | The prompt. It reads the run's inputs with `TRIGGER` and `FN` expressions. |
+
+- `${{ TRIGGER.case_id }}` and `${{ TRIGGER.task_id }}` hold the case and the task the run starts from.
+- For a workflow, trigger defaults set on a case task replace saved inputs with the same name. See [Task triggers](/automations/triggers/task-triggers) for the payload.
+- An [agent](/agents/ai-preset-agent) keeps its own instructions, skills, tools, and tool approvals. Each agent run has its own session, which opens from the run on the case task.
+- A run that waits on a tool approval shows `Awaiting approval`. Approve or deny the tool call in the session.
+
+## Set a check
+
+A check is the workflow, action, or agent that checks a run, such as a lookup that confirms the target exists. Run it before you start a run, or on a finished run to confirm what the run did.
+
+1. Select the response action, then `Add check` or the row under `Check`.
+2. Under `Runs`, select `Workflow`, `Action`, or `Agent`, then pick the workflow, enter the action name, or pick the agent.
+3. Enter the inputs as YAML, or the prompt of an agent.
+4. Select `Save`.
+
+```yaml
+check:
+  action: tools.aws_boto3.call_api
+  args:
+    service_name: rds
+    method_name: describe_db_snapshots
+    region_name: ${{ TRIGGER.region }}
+    params:
+      DBSnapshotIdentifier: ${{ RUN.result.snapshot_id || TRIGGER.snapshot_id }}
+```
+
+| Expression | Check before a run | Check on a finished run |
+| --- | --- | --- |
+| `${{ TRIGGER.<field> }}` | A field of the inputs the run would start with | A field of the inputs the run started with |
+| `${{ RUN.result.<field> }}` | Empty | A field of what the run returned |
+
+- `RUN.result` is empty before a run. Fall back to the inputs with `||` to use one check both before and after a run.
+- A check workflow with empty inputs starts with the inputs of the run.
+- A workflow's inputs and an agent's prompt accept `TRIGGER`, `RUN`, and `FN` expressions. An action's inputs also accept `SECRETS`, `VARS`, and `ENV`.
+
+## Set a revert
+
+A revert is the workflow, action, or agent that undoes a run, such as an action that releases the host `Contain host` contained.
+
+1. Select the response action, then `Add revert` or the row under `Revert`.
+2. Under `Runs`, select `Workflow`, `Action`, or `Agent`, then pick the workflow, enter the action name, or pick the agent.
+3. Enter the inputs as YAML, or the prompt of an agent.
+4. Select `Save`.
+
+<CodeGroup>
+
+```yaml Action
+revert:
+  action: tools.okta.unsuspend_user
+  args:
+    user_id: ${{ TRIGGER.user_id }}
+```
+
+```yaml Workflow
+revert:
+  workflow_alias: restore_database
+  args:
+    db_instance_id: ${{ TRIGGER.db_instance_id }}
+    snapshot_id: ${{ RUN.result.final_snapshot_id }}
+```
+
+```yaml Agent
+revert:
+  agent: rds-operator
+  prompt: Restore ${{ TRIGGER.db_instance_id }} from ${{ RUN.result.output.final_snapshot_id }}.
+```
+
+</CodeGroup>
+
+![Set revert dialog](/img/response-actions/response-action-revert.png)
+
+| Expression | Value |
+| --- | --- |
+| `${{ TRIGGER.<field> }}` | A field of the trigger payload the run started with |
+| `${{ RUN.result.<field> }}` | A field of what the run returned: the workflow's output schema, the action's result, or the agent's `output`, `duration`, `usage`, and `session_id` |
+
+- A revert workflow with empty inputs starts with the inputs of the run.
+- Set an output type on an agent to read fields of a structured answer, such as `${{ RUN.result.output.final_snapshot_id }}`.
+- The `Revertible` column shows `True` for a response action with a revert.
+- Select `Nothing` under `Runs` to remove the revert or the check.
+
+## Run, check, and revert from a case
+
+| From | How |
+| --- | --- |
+| Case task | Set the response action with `Action`, then select its button on the task row |
+| Comment | Type `/` in a case comment and pick the response action |
+
+![Response action picker on a case task](/img/cases/case-response-action-picker.png)
+
+Open the case task to check or revert:
+
+| To | Select |
+| --- | --- |
+| Check before a run | `Check` under `Response action` |
+| Check a finished run | `Check` on the completed run under `Runs` |
+| Revert a run | `Revert` on the completed run under `Runs` |
+
+![Runs of a response action on a case task](/img/response-actions/case-task-runs.png)
+
+- A check run appears under `Runs`, marked `Check`. Select it to read its inputs, result, and error, or to open the session of an agent check.
+- A check does not start the run, and the run does not depend on it. A revert or a check cannot itself be checked.
+- A revert run appears under the run it reverts, and the original run shows `Reverted`.
+- Each run is reverted on its own, and only once. If the revert run fails, select `Retry revert`.
+- Revert a run while Tracecat still holds its history, 30 days by default.
+- A revert run that reads a field the run lacks does not start.
+
+## Edit details
+
+### Rename
+
+A response action uses the title and description of its workflow or action until you set your own.
+
+1. Select the response action, then `Edit details`.
+2. Enter a title and a description.
+3. Select `Save`.
+
+Clear a field to use the workflow's or action's own value again.
+
+### Change the ref
+
+Each response action has a ref, such as `isolate_endpoint`. Case types, Git sync files, the API, and MCP tools name the response action by its ref or its ID.
+Tracecat builds the ref from the workflow alias or the title when you add the response action.
+
+1. Select the response action, then `Edit details`.
+2. Enter a ref with lowercase letters, digits, and underscores, starting with a letter.
+3. Select `Save`.
+
+You can change the ref only while no case type and no case task uses the response action.
+
+### Tag D3FEND techniques
+
+Tag a response action with the [MITRE D3FEND](https://d3fend.mitre.org/) techniques it carries out, such as `D3-NI` (Network Isolation) or `D3-PT` (Process Termination).
+
+1. Select the response action, then `Edit details`.
+2. Select `Add technique` and pick techniques. The picker groups them by tactic and indents each under its parent technique.
+3. Select `Save`.
+
+The table shows tactic names and each technique as its ID followed by its name, such as `D3-NI Network Isolation`.
+Filter the list by tactic with the `D3FEND tactic` filter.
+
+Tracecat bundles the D3FEND catalog, so tagging works without internet access.
+Git sync writes the IDs to the response action's YAML file:
+
+```yaml
+classification:
+  defend:
+    - D3-NI
+    - D3-PT
+```
+
+A pull keeps IDs that this version's catalog does not list, such as IDs added in a newer D3FEND release, and shows them as unknown.
+
+## Set an icon
+
+A workflow shows a custom icon on the response actions list, the task action picker, and the run button of a task.
+An action always shows its own icon.
+
+1. Select a workflow response action, then `Edit icon`.
+2. Pick an icon under `Icons` and enter an optional hex color such as `#ef4444`, or pick an integration logo under `Logos`.
+3. Select `Save`.
+
+![Edit icon dialog](/img/cases/response-action-icon.png)
+
+Select `Remove icon` to clear it. The run button of a workflow without an icon shows its title only.
+
+## Remove a response action
+
+Open the row menu and select `Remove`.
+Tracecat keeps a response action while a case task uses it, so clear it from those tasks first.
+It also keeps one that is the revert action of another, so clear it there first.
+Tracecat also keeps an agent while a response action uses it, so pick another agent on those response actions before you delete it.
+
+## Permissions
+
+| Operation | Scope |
+| --- | --- |
+| List response actions | `case:read` |
+| Add, edit, or remove | `workflow:update` |
+| Run | `workflow:execute` |
+
+Workflows already set on case tasks before response actions existed are added for you.
+
+## Related pages
+
+- See [Response actions](/response-actions/overview) for the YAML schema and how respond, check, and revert relate.
+- See [Pre-built and custom response actions](/response-actions/prebuilt-and-custom) for examples to start from.
+- See [Case types](/automations/cases/case-types) to create cases with tasks that run response actions.
+- See [Case tasks](/automations/cases/tasks) to set a response action on a task and read the results of its runs.
+- See [Comment triggers](/automations/triggers/comment-triggers) to run a response action with a `/` command.
+- See [Workflow triggers](/automations/cases/workflow-triggers) to compare response actions with case triggers.
+- See [Workspace Git sync](/gitops/workspace-git-sync#response-actions) to store response actions as YAML in a repository.
