@@ -692,6 +692,9 @@ class AgentSessionService(BaseWorkspaceService):
         persist_agents_binding: bool = True,
         trigger_chain: Sequence[uuid.UUID] = (),
         source_wf_exec_id: str | None = None,
+        curr_run_id: uuid.UUID | None = None,
+        turn_generation: int = 0,
+        turn_claim_run_id: str | None = None,
     ) -> AgentSession:
         """Create a new agent session.
 
@@ -782,6 +785,9 @@ class AgentSessionService(BaseWorkspaceService):
             # Harness
             backend_id=args.backend_id,
             harness_type=args.harness_type or backend.default_harness,
+            curr_run_id=curr_run_id,
+            turn_generation=turn_generation,
+            turn_claim_run_id=turn_claim_run_id,
             spawned_by_session_id=args.spawned_by_session_id,
             trigger_chain=list(trigger_chain),
             source_wf_exec_id=source_wf_exec_id,
@@ -1138,6 +1144,9 @@ class AgentSessionService(BaseWorkspaceService):
         persist_agents_binding: bool = True,
         trigger_chain: Sequence[uuid.UUID] = (),
         source_wf_exec_id: str | None = None,
+        curr_run_id: uuid.UUID | None = None,
+        turn_generation: int = 0,
+        turn_claim_run_id: str | None = None,
     ) -> tuple[AgentSession, bool]:
         """Get an existing session or create a new one.
 
@@ -1161,6 +1170,9 @@ class AgentSessionService(BaseWorkspaceService):
             persist_agents_binding=persist_agents_binding,
             trigger_chain=trigger_chain,
             source_wf_exec_id=source_wf_exec_id,
+            curr_run_id=curr_run_id,
+            turn_generation=turn_generation,
+            turn_claim_run_id=turn_claim_run_id,
         )
         return new_session, True
 

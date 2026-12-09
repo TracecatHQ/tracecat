@@ -1048,3 +1048,48 @@ async def test_reset_workflow_finalizer_releases_session_using_recorded_claim_ru
     assert released.curr_run_id is None
     assert released.turn_claim_run_id is None
     assert released.turn_generation == 2
+
+
+async def test_fresh_session_insert_claims_atomically_and_missing_nonzero_generation_rejects(
+    seeded: SeededFence,
+) -> None:
+    """Fresh session creation commits curr_run_id, turn_generation=1, and
+    turn_claim_run_id in one INSERT (no split-commit window), and a non-zero
+    expected_turn_generation for a missing session rejects without inserting."""
+    missing_id = uuid.uuid4()
+    with pytest.raises(ApplicationError) as exc_info:
+        await _activity_env("wf-missing-nonzero").run(
+            create_session_activity,
+            _create_input(
+                seeded,
+                session_id=missing_id,
+                expected_turn_generation=2,
+            ),
+        )
+    assert exc_info.value.non_retryable is True
+    async with seeded.sessions() as db:
+        orphan = await db.scalar(
+            sa.select(AgentSession).where(AgentSession.id == missing_id)
+        )
+        assert orphan is None
+
+    # Fresh session creation commits claimed state in a single INSERT so
+    # finalize_turn can immediately release it without a split-commit gap.
+    fresh_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    wf_run_id = f"wf-fresh-atomic-{uuid.uuid4()}"
+    result = await _activity_env(wf_run_id).run(
+        create_session_activity,
+        _create_input(
+            seeded,
+            session_id=fresh_id,
+            curr_run_id=run_id,
+            expected_turn_generation=0,
+        ),
+    )
+    assert result.success is True
+    assert result.claim_run_id == wf_run_id
+    row = await _fetch_session(seeded, fresh_id)
+    assert row.curr_run_id == run_id
+    assert row.turn_generation == 1
+    assert row.turn_claim_run_id == wf_run_id

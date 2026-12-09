@@ -199,6 +199,7 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
     claimed_run_id: str | None = None
     auto_title_plan: AutoTitlePlan | None = None
     created = False
+    claimed_at_create = False
 
     with activity_error_boundary(_create_session_platform_error):
         try:
@@ -213,26 +214,73 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                     refuse_channel_envelope(input.initial_user_prompt or "")
                     created = False
                 else:
-                    agent_session, created = await service.get_or_create_session(
-                        AgentSessionCreate(
-                            id=input.session_id,
-                            # This activity belongs to the built-in durable workflow,
-                            # so the sessions it creates run on that backend.
-                            backend_id=DEFAULT_AGENT_BACKEND,
-                            title=input.title,
-                            created_by=input.created_by,
-                            entity_type=input.entity_type,
-                            entity_id=input.entity_id,
-                            tools=input.tools,
-                            agent_preset_id=input.agent_preset_id,
-                            agent_preset_version_id=input.agent_preset_version_id,
-                            harness_type=input.harness_type,
-                        ),
-                        agents_binding=input.agents_binding,
-                        persist_agents_binding=input.enforce_session_agents_binding,
-                        trigger_chain=input.trigger_chain,
-                        source_wf_exec_id=input.source_wf_exec_id,
-                    )
+                    if (
+                        input.curr_run_id is not None
+                        and input.expected_turn_generation is not None
+                    ):
+                        if input.expected_turn_generation == 0:
+                            initial_claim_run_id = activity.info().workflow_run_id
+                            (
+                                agent_session,
+                                created,
+                            ) = await service.get_or_create_session(
+                                AgentSessionCreate(
+                                    id=input.session_id,
+                                    # This activity belongs to the built-in durable workflow,
+                                    # so the sessions it creates run on that backend.
+                                    backend_id=DEFAULT_AGENT_BACKEND,
+                                    title=input.title,
+                                    created_by=input.created_by,
+                                    entity_type=input.entity_type,
+                                    entity_id=input.entity_id,
+                                    tools=input.tools,
+                                    agent_preset_id=input.agent_preset_id,
+                                    agent_preset_version_id=input.agent_preset_version_id,
+                                    harness_type=input.harness_type,
+                                ),
+                                agents_binding=input.agents_binding,
+                                persist_agents_binding=input.enforce_session_agents_binding,
+                                trigger_chain=input.trigger_chain,
+                                source_wf_exec_id=input.source_wf_exec_id,
+                                curr_run_id=input.curr_run_id,
+                                turn_generation=1,
+                                turn_claim_run_id=initial_claim_run_id,
+                            )
+                            if created:
+                                claimed_at_create = True
+                                claimed_run_id = initial_claim_run_id
+                                started = (
+                                    agent_session.workspace_id,
+                                    agent_session.active_stream_id,
+                                )
+                        else:
+                            agent_session = await service.get_session(input.session_id)
+                            if agent_session is None:
+                                raise_application_error_from_classification(
+                                    invalid_agent_configuration()
+                                )
+                            created = False
+                    else:
+                        agent_session, created = await service.get_or_create_session(
+                            AgentSessionCreate(
+                                id=input.session_id,
+                                # This activity belongs to the built-in durable workflow,
+                                # so the sessions it creates run on that backend.
+                                backend_id=DEFAULT_AGENT_BACKEND,
+                                title=input.title,
+                                created_by=input.created_by,
+                                entity_type=input.entity_type,
+                                entity_id=input.entity_id,
+                                tools=input.tools,
+                                agent_preset_id=input.agent_preset_id,
+                                agent_preset_version_id=input.agent_preset_version_id,
+                                harness_type=input.harness_type,
+                            ),
+                            agents_binding=input.agents_binding,
+                            persist_agents_binding=input.enforce_session_agents_binding,
+                            trigger_chain=input.trigger_chain,
+                            source_wf_exec_id=input.source_wf_exec_id,
+                        )
 
                 # This activity belongs to the built-in durable workflow. Never let
                 # a caller-supplied session ID redirect a different backend's session.
@@ -294,7 +342,7 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                 # Set curr_run_id if provided (for workflow-initiated sessions) and
                 # clear any prior error. Clearing last_error here is what makes the
                 # previous run's error irrelevant once a new turn starts.
-                if input.curr_run_id is not None:
+                if input.curr_run_id is not None and not claimed_at_create:
                     if input.expected_turn_generation is None:
                         # Pre-patch replay / legacy input: preserve the legacy write
                         # while still advancing turn_generation for concurrent patched turns.
