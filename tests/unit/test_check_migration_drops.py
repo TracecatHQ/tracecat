@@ -313,12 +313,17 @@ class Workflow(Base):
         'op.execute("ALTER TABLE workflow /* outer /* inner */ still comment */ DROP COLUMN title")\n'
         "op.execute(\"DO $$ BEGIN EXECUTE $q$--$q$; EXECUTE 'DROP TABLE workflow'; END $$\")\n"
         "op.execute(r\"DO E'BEGIN\\nDROP TABLE workflow;\\nEND'\")\n"
-        "op.execute(\"DO $$ BEGIN EXECUTE ('DROP TABLE workflow'); END $$\")",
+        "op.execute(\"DO $$ BEGIN EXECUTE ('DROP TABLE workflow'); END $$\")\n"
+        "op.execute(\"DO $$ BEGIN EXECUTE ( ('DROP TABLE workflow')); END $$\")\n"
+        "op.execute(\"DO 'BEGIN '\\n'DROP TABLE workflow; END;'\")\n"
+        "op.execute(\"DO U&'BEGIN DROP TABLE workflow; END'\")\n"
+        'op.execute("ALTER TABLE ONLY (workflow) DROP COLUMN title")\n'
+        'op.alter_column("workflow", "title", **{"new_column_name": "heading"})',
     )
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
-    assert err.count("base ORM still maps workflow.title") == 5
-    assert err.count("base ORM still maps workflow ") == 3
+    assert err.count("base ORM still maps workflow.title") == 7
+    assert err.count("base ORM still maps workflow ") == 6
 
 
 def test_sql_string_values_and_index_renames_do_not_false_positive(

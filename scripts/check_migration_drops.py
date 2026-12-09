@@ -26,7 +26,7 @@ _ID = rf'{_ID_RAW}(?![.\w%$"\x00])'
 _TBL = rf"(?:{_ID_RAW}\s*\.\s*)?{_ID}"
 _DOLLAR_TAG_RE = re.compile(r"\$(?:[a-z_][a-z0-9_]*)?\$", re.I)
 _EXEC_BODY_RE = re.compile(
-    r"(?:\bDO(?:\s+LANGUAGE\s+\S+)?|\bAS|\bEXECUTE(?:\s+FORMAT)?)\s*\(*\s*$", re.I
+    r"(?:\bDO(?:\s+LANGUAGE\s+\S+)?|\bAS|\bEXECUTE(?:\s+FORMAT)?)(?:\s|\()*$", re.I
 )
 _NON_TABLE_ALTER_RE = re.compile(
     r"\bALTER\s+(?!(?:TABLE|FOREIGN\s+TABLE|SCHEMA)\b)[a-z_]\w*\b",
@@ -44,7 +44,8 @@ _ALTER_HDR_RE = re.compile(
     r"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY\s+)?)", re.I
 )
 _ALTER_RE = re.compile(
-    rf"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY\s+)?){_TBL}", re.I
+    rf"\bALTER\s+TABLE\s+(?>(?:IF\s+EXISTS\s+)?)(?>(?:ONLY\s+)?)(?>\(\s*)?{_TBL}(?:\s*\))?",
+    re.I,
 )
 _ALT_DROP_COL_RE = re.compile(
     r"\bDROP(?>\s+)(?!COLUMN\b)(?!CONSTRAINT\b)(?>(?:IF\s+EXISTS\s+)?)", re.I
@@ -119,7 +120,14 @@ def _arg(call: ast.Call, pos: int | None, name: str) -> ast.expr | None:
         if any(isinstance(a, ast.Starred) for a in call.args[: pos + 1]):
             return None
         return call.args[pos]
-    return next((k.value for k in call.keywords if k.arg == name), None)
+    for kw in call.keywords:
+        if kw.arg == name:
+            return kw.value
+        if kw.arg is None and isinstance(kw.value, ast.Dict):
+            for k, v in zip(kw.value.keys, kw.value.values, strict=True):
+                if _str(k) == name:
+                    return v
+    return None
 
 
 def _walk(node: ast.AST) -> Iterator[ast.AST]:
@@ -253,9 +261,16 @@ def _op_finding(file: str, rev: str, node: ast.Call) -> Finding | None:
     elif a not in ("drop_table", "rename_table", "drop_column"):
         return None
     se = _arg(node, 2 if a == "rename_table" else None, "schema")
-    has_kw = any(k.arg is None for k in node.keywords)
+    has_unknown_kw = any(
+        k.arg is None
+        and not (
+            isinstance(k.value, ast.Dict)
+            and all(_str(dk) is not None for dk in k.value.keys)
+        )
+        for k in node.keywords
+    )
     s_none = isinstance(se, ast.Constant) and se.value is None
-    s_ok = (se is None and not has_kw) or s_none or _str(se) is not None
+    s_ok = (se is None and not has_unknown_kw) or s_none or _str(se) is not None
     t_key = "old_table_name" if a == "rename_table" else "table_name"
     t_raw = _str(_arg(node, 0, t_key))
     is_col = a in ("drop_column", "alter_column")
@@ -334,35 +349,60 @@ def _lex_sql(text: str, base_off: int = 0) -> list[tuple[int, str]]:
                         continue
                     break
                 i += 1
-        elif ch == "'" or (
-            ch in ("e", "E")
-            and i + 1 < n
-            and text[i + 1] == "'"
-            and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in ("_", "$")))
+        elif (
+            ch == "'"
+            or (
+                ch in ("e", "E")
+                and i + 1 < n
+                and text[i + 1] == "'"
+                and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in ("_", "$")))
+            )
+            or (
+                ch in ("u", "U")
+                and i + 2 < n
+                and text[i + 1 : i + 3] == "&'"
+                and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in ("_", "$")))
+            )
         ):
             is_esc = ch in ("e", "E")
-            start_inner = i + (2 if is_esc else 1)
-            j = start_inner
-            while j < n:
-                if is_esc and text[j] == "\\" and j + 1 < n:
-                    j += 2
-                elif text[j] == "'":
-                    if j + 1 < n and text[j + 1] == "'":
+            prefix_len = 3 if ch in ("u", "U") else (2 if is_esc else 1)
+            start_inner = i + prefix_len
+            parts: list[str] = []
+            nl_count = 0
+            cur = start_inner
+            while True:
+                j = cur
+                while j < n:
+                    if is_esc and text[j] == "\\" and j + 1 < n:
                         j += 2
+                    elif text[j] == "'":
+                        if j + 1 < n and text[j + 1] == "'":
+                            j += 2
+                        else:
+                            break
                     else:
-                        break
-                else:
-                    j += 1
-            raw_inner = text[start_inner:j]
-            if _EXEC_BODY_RE.search("".join(buf)):
-                decoded = (
-                    _decode_pg_escape(raw_inner)
-                    if is_esc
-                    else raw_inner.replace("''", "'")
+                        j += 1
+                seg = text[cur:j]
+                parts.append(
+                    _decode_pg_escape(seg) if is_esc else seg.replace("''", "'")
                 )
-                extra.extend(_lex_sql(decoded, base_off + start_inner))
-            buf.append("''" + "\n" * raw_inner.count("\n"))
-            i = j + 1 if j < n else n
+                nl_count += seg.count("\n")
+                i = j + 1 if j < n else n
+                # PostgreSQL concatenates string literals separated by whitespace with a newline.
+                k = i
+                saw_nl = False
+                while k < n and text[k].isspace():
+                    if text[k] == "\n":
+                        saw_nl = True
+                    k += 1
+                if saw_nl and k < n and text[k] == "'":
+                    nl_count += text[i:k].count("\n")
+                    cur = k + 1
+                    continue
+                break
+            if _EXEC_BODY_RE.search("".join(buf)):
+                extra.extend(_lex_sql("".join(parts), base_off + start_inner))
+            buf.append("''" + "\n" * nl_count)
         elif ch == "$" and (dm := _DOLLAR_TAG_RE.match(text, i)):
             tag = dm.group(0)
             start_inner = dm.end()
