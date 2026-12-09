@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Iterator
 from decimal import Decimal
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import sqlalchemy as sa
@@ -75,6 +75,7 @@ from tracecat.db.models import (
     CaseComment,
     CaseCommentAgentInvocation,
     CaseCommentMention,
+    CaseDurationDefinition,
     CaseEvent,
     CaseEventChange,
     CaseTask,
@@ -99,8 +100,14 @@ pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db")]
 
 @pytest.fixture(autouse=True)
 def no_after_commit_work() -> Iterator[None]:
-    """Skip agent turns: they run in their own sessions."""
-    with patch("tracecat.cases.service.invoke_comment_agent_turns_after_commit"):
+    """Skip duration syncs and agent turns: they run in their own sessions."""
+    with (
+        patch(
+            "tracecat.cases.events.sync_case_duration",
+            new=AsyncMock(return_value=True),
+        ),
+        patch("tracecat.cases.service.invoke_comment_agent_turns_after_commit"),
+    ):
         yield
 
 
@@ -458,6 +465,42 @@ async def test_deletes_keep_history(session: AsyncSession, svc_role: Role) -> No
     # An ID that never was a case, and has no events, is not found.
     with pytest.raises(TracecatNotFoundError):
         await events.list_events_with_users(uuid.uuid4())
+
+
+async def test_definition_deletes_sync_only_the_affected_cases_durations(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    assert svc_role.workspace_id is not None
+    tags = CaseTagsService(session=session, role=svc_role)
+    cases = CasesService(session=session, role=svc_role)
+    first = await tags.create_tag(TagCreate(name="First"))
+    second = await tags.create_tag(TagCreate(name="Second"))
+    tagged = await cases.create_case(_case_create(), tags=[first.ref, second.ref])
+    await cases.create_case(_case_create())
+
+    with patch(
+        "tracecat.cases.events.enqueue_case_duration_sync_after_commit"
+    ) as enqueue:
+        # No duration definitions: nothing can start or end on the removal.
+        await tags.delete_tag(first)
+        assert enqueue.call_count == 0
+
+        session.add(
+            CaseDurationDefinition(
+                workspace_id=svc_role.workspace_id,
+                name="Time to triage",
+                start_event_type=CaseEventType.CASE_CREATED,
+                end_event_type=CaseEventType.TAG_REMOVED,
+            )
+        )
+        await session.commit()
+        await tags.delete_tag(second)
+
+    # Only the case that had the tag, not a workspace-wide backfill.
+    assert [
+        (call.kwargs["case_id"], call.kwargs["event_type"])
+        for call in enqueue.call_args_list
+    ] == [(tagged.id, CaseEventType.TAG_REMOVED.value)]
 
 
 async def test_agent_reply_is_credited_to_the_agent(

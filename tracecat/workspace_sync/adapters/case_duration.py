@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel
 from sqlalchemy import select
 
 from tracecat.cases.durations.schemas import (
+    CaseDurationAnchorSelection,
     CaseDurationChangeAnchor,
     change_anchor_from_storage,
     change_anchor_to_storage,
 )
+from tracecat.cases.durations.sync_queue import (
+    enqueue_workspace_case_duration_backfill_after_commit,
+)
+from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import CaseDurationDefinition
 from tracecat.tiers.enums import Entitlement
 from tracecat.workspace_sync.adapters.base import (
@@ -81,6 +86,62 @@ def _anchor_columns(
         f"{side}_field_filters": anchor.field_filters,
         f"{side}_anchor": None,
     }
+
+
+class _DurationMaterializationState(NamedTuple):
+    """Definition columns that affect persisted case-duration calculations.
+
+    Includes each side's change anchor document, so changing a change anchor
+    is a change too. A side with a change anchor has no event type.
+    """
+
+    start_event_type: CaseEventType | None
+    start_selection: CaseDurationAnchorSelection
+    start_timestamp_path: str
+    start_field_filters: dict[str, Any]
+    start_anchor: dict[str, Any] | None
+    end_event_type: CaseEventType | None
+    end_selection: CaseDurationAnchorSelection
+    end_timestamp_path: str
+    end_field_filters: dict[str, Any]
+    end_anchor: dict[str, Any] | None
+
+
+def _definition_materialization_state(
+    duration: CaseDurationDefinition,
+) -> _DurationMaterializationState:
+    return _DurationMaterializationState(
+        start_event_type=duration.start_event_type,
+        start_selection=duration.start_selection,
+        start_timestamp_path=duration.start_timestamp_path,
+        start_field_filters=dict(duration.start_field_filters or {}),
+        start_anchor=duration.start_anchor,
+        end_event_type=duration.end_event_type,
+        end_selection=duration.end_selection,
+        end_timestamp_path=duration.end_timestamp_path,
+        end_field_filters=dict(duration.end_field_filters or {}),
+        end_anchor=duration.end_anchor,
+    )
+
+
+def _spec_materialization_state(
+    spec: CaseDurationResourceSpec,
+) -> _DurationMaterializationState:
+    """The state a definition has once ``spec``'s anchors are written to it."""
+    start = _anchor_columns(spec.start, "start")
+    end = _anchor_columns(spec.end, "end")
+    return _DurationMaterializationState(
+        start_event_type=start["start_event_type"],
+        start_selection=start["start_selection"],
+        start_timestamp_path=start["start_timestamp_path"],
+        start_field_filters=dict(start["start_field_filters"]),
+        start_anchor=start["start_anchor"],
+        end_event_type=end["end_event_type"],
+        end_selection=end["end_selection"],
+        end_timestamp_path=end["end_timestamp_path"],
+        end_field_filters=dict(end["end_field_filters"]),
+        end_anchor=end["end_anchor"],
+    )
 
 
 class CaseDurationAdapter(FlatManifestAdapter):
@@ -153,6 +214,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
             owner_label="duration",
         )
         imported: list[ImportedResource] = []
+        requires_backfill = False
         # Sort for deterministic ordering so import results are reproducible.
         for source_id, spec in sorted(durations.items()):
             # Find the row this spec maps to, or None if it should be created.
@@ -171,11 +233,16 @@ class CaseDurationAdapter(FlatManifestAdapter):
             }
             if duration is None:
                 # No existing match: construct a new definition in this workspace.
+                requires_backfill = True
                 duration = CaseDurationDefinition(
                     workspace_id=workspace_service.workspace_id,
                     **attrs,
                 )
             else:
+                if _definition_materialization_state(
+                    duration
+                ) != _spec_materialization_state(spec):
+                    requires_backfill = True
                 # Existing match: overwrite each field in place to reconcile it.
                 for key, value in attrs.items():
                     setattr(duration, key, value)
@@ -184,6 +251,12 @@ class CaseDurationAdapter(FlatManifestAdapter):
             await workspace_service.session.flush()
             imported.append(self.imported_resource(source_id, duration.id))
 
+        if requires_backfill:
+            enqueue_workspace_case_duration_backfill_after_commit(
+                workspace_service.session,
+                workspace_id=workspace_service.workspace_id,
+                reason="duration_definition_updated",
+            )
         return imported
 
     async def _duration_for_import(

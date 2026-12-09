@@ -1,14 +1,14 @@
 """Lifespan-owned supervision for API in-process background tasks.
 
 The API server runs several asyncio tasks alongside request handling, e.g.
-registry sync on startup and case trigger consumers.
+registry sync on startup, case trigger consumers, and case duration sync.
 These tasks are not ASGI requests, so uvicorn's connection drain does not
 cover them. This module owns that task lifecycle explicitly:
 
 - Every supervised task is kept in a strong reference set (asyncio only keeps
   weak references, so unowned tasks can be garbage collected mid-flight).
 - Once shutdown begins, no new tasks are spawned.
-- On shutdown, stoppable consumers (such as case triggers) are
+- On shutdown, stoppable consumers (case triggers, case duration sync) are
   signalled via a stop event so they finish their in-flight batch — including
   Redis stream acks — and exit cleanly; this prevents rolling upgrades from
   stranding unacked events behind the terminating pod. Consumers without a

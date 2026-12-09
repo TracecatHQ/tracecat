@@ -74,8 +74,14 @@ pytestmark = pytest.mark.usefixtures("db")
 
 
 @pytest.fixture(autouse=True)
-def stub_comment_agent_turns() -> Iterator[None]:
-    with patch("tracecat.cases.service.invoke_comment_agent_turns_after_commit"):
+def stub_case_duration_sync() -> Iterator[None]:
+    with (
+        patch(
+            "tracecat.cases.events.sync_case_duration",
+            new=AsyncMock(return_value=True),
+        ),
+        patch("tracecat.cases.service.invoke_comment_agent_turns_after_commit"),
+    ):
         yield
 
 
@@ -1400,8 +1406,10 @@ class TestCaseCommentsService:
                 ),
             )
 
-        # No trigger work runs after commit.
-        assert callbacks == []
+        # Only the duration sync is deferred; no trigger work runs after commit.
+        assert [getattr(cb, "__qualname__", None) for cb in callbacks] == [
+            "enqueue_case_duration_sync_after_commit.<locals>._publish"
+        ]
         rows = (
             await session.scalars(
                 select(CaseTriggerOutbox).where(

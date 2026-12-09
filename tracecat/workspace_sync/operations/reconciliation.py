@@ -7,6 +7,8 @@ from temporalio.client import ScheduleAlreadyRunningError
 from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat.auth.types import Role
+from tracecat.cases.durations.reconciliation import CaseDurationBackfills
+from tracecat.cases.durations.sync_queue import publish_case_duration_sync
 from tracecat.db.models import Schedule, WorkspaceSyncOperation
 from tracecat.dsl.client import get_temporal_client
 from tracecat.identifiers import ScheduleUUID
@@ -16,6 +18,21 @@ from tracecat.workflow.schedules.reconciliation import ScheduleChanges
 from tracecat.workflow.schedules.schemas import ScheduleUpdate
 
 SCHEDULE_CHANGES = TypeAdapter(ScheduleChanges)
+CASE_DURATION_BACKFILLS = TypeAdapter(CaseDurationBackfills)
+
+
+async def reconcile_case_duration_backfills(operation: WorkspaceSyncOperation) -> None:
+    """Publish committed backfills before completion; retries may safely republish."""
+    backfills = CASE_DURATION_BACKFILLS.validate_python(
+        (operation.summary or {}).get("case_duration_backfills", {})
+    )
+    for workspace_id in backfills.workspaces:
+        # Redis errors must reach the activity retry, never a lossy fallback.
+        # The consumer recalculates from current definitions, so duplicate
+        # messages after a lost acknowledgement cannot restore stale values.
+        await publish_case_duration_sync(
+            workspace_id=workspace_id, reason="duration_definition_updated"
+        )
 
 
 async def reconcile_schedules(
