@@ -214,6 +214,53 @@ def test_flashpoint_list_indicators_passes_pagination_offset(
     assert eval_templated_object(params, operand={"inputs": inputs})["from"] == offset
 
 
+@pytest.mark.parametrize(
+    ("completion", "error"),
+    [
+        ({"HasErrors": False, "Cancelled": False}, None),
+        ({"HasErrors": True, "Cancelled": False}, "query reported errors"),
+        (
+            {"OneApiErrors": [{"error": {"code": "PartialError"}}]},
+            "query reported errors",
+        ),
+        ({"HasErrors": False, "Cancelled": True}, "query was cancelled"),
+    ],
+    ids=["complete", "has-errors", "one-api-errors", "cancelled"],
+)
+def test_azure_data_explorer_query_checks_completion(
+    completion: dict[str, Any], error: str | None
+) -> None:
+    path = TEMPLATES_DIR / "azure_data_explorer/query/query.yml"
+    definition = TemplateAction.from_yaml(path).definition
+    request, check = definition.steps
+    response = {
+        "status_code": 200,
+        "headers": {"content-type": "application/json"},
+        "data": [
+            {"FrameType": "DataSetHeader", "Version": "v2.0", "IsProgressive": False},
+            {
+                "FrameType": "DataTable",
+                "TableId": 0,
+                "TableKind": "PrimaryResult",
+                "TableName": "PrimaryResult",
+                "Columns": [{"ColumnName": "Count", "ColumnType": "long"}],
+                "Rows": [[1]],
+            },
+            {"FrameType": "DataSetCompletion", **completion},
+        ],
+    }
+    operand = {"steps": {request.ref: {"result": response}}}
+    args = eval_templated_object(check.args, operand=operand)
+    namespace: dict[str, Any] = {}
+    exec(compile(args["script"], str(path), "exec"), namespace)
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            namespace["main"](**args["inputs"])
+    else:
+        namespace["main"](**args["inputs"])
+        assert eval_templated_object(definition.returns, operand=operand) == response
+
+
 def test_graph_security_templates_call_the_generic_graph_sdk():
     actions = _load_templates("microsoft_graph_security")
     assert len(actions) == 19
