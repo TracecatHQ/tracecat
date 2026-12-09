@@ -89,9 +89,13 @@ jest.mock("@/components/icons", () => ({
 }))
 
 jest.mock("@/components/ai-elements/tool", () => ({
-  Tool: ({ children }: { children?: ReactNode }) => (
-    <div data-testid="tool">{children}</div>
-  ),
+  Tool: ({
+    children,
+    "data-testid": testId = "tool",
+  }: {
+    children?: ReactNode
+    "data-testid"?: string
+  }) => <div data-testid={testId}>{children}</div>,
   ToolContent: ({ children }: { children?: ReactNode }) => (
     <div>{children}</div>
   ),
@@ -170,6 +174,11 @@ jest.mock("@/lib/hooks", () => ({
     mcpIntegrations: [],
     mcpIntegrationsIsLoading: false,
     mcpIntegrationsError: null,
+  }),
+  useUnconfiguredRegistryActions: () => ({
+    unconfiguredActions: undefined,
+    unconfiguredActionsIsLoading: false,
+    unconfiguredActionsError: null,
   }),
 }))
 jest.mock("@/components/auth/scope-guard", () => ({

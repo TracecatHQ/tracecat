@@ -210,6 +210,7 @@ import {
   rbacUpdateRole,
   rbacUpdateUserAssignment,
   registryActionsGetRegistryAction,
+  registryActionsGetRegistryActionReadiness,
   registryActionsListRegistryActions,
   registryRepositoriesDeleteRegistryRepository,
   registryRepositoriesListRegistryRepositories,
@@ -2083,6 +2084,32 @@ export function useUserManager() {
   return {
     updateCurrentUser,
     updateCurrentUserPending,
+  }
+}
+
+/**
+ * Registry actions missing a required workspace secret, secret key, or
+ * connected OAuth integration. `undefined` until loaded or when the lookup
+ * fails, so callers can tell an unknown readiness from a fully set up one.
+ */
+export function useUnconfiguredRegistryActions(
+  workspaceId: string,
+  options?: { enabled?: boolean }
+) {
+  const { data, isLoading, error } = useQuery<ReadonlySet<string>>({
+    queryKey: ["registry_action_readiness", workspaceId],
+    queryFn: async () => {
+      const readiness = await registryActionsGetRegistryActionReadiness({
+        workspaceId,
+      })
+      return new Set(readiness.unconfigured_actions)
+    },
+    enabled: Boolean(workspaceId) && (options?.enabled ?? true),
+  })
+  return {
+    unconfiguredActions: data,
+    unconfiguredActionsIsLoading: isLoading,
+    unconfiguredActionsError: error,
   }
 }
 

@@ -113,7 +113,11 @@ export function GitSyncBranchPicker({
         <PopoverContent
           align="start"
           side={isFooter ? "top" : "bottom"}
-          className="w-[var(--radix-popover-trigger-width)] min-w-72 p-2"
+          avoidCollisions={isFooter ? false : undefined}
+          className={cn(
+            "w-[var(--radix-popover-trigger-width)] min-w-72 p-2",
+            "max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
+          )}
         >
           <form className="flex flex-col gap-1.5" onSubmit={handleCreate}>
             <label

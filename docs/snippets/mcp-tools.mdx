@@ -555,6 +555,8 @@
 
 <ResponseField name="list_case_events" type="tool">
   List activity events for a case. Events are system-generated audit entries that track every change to a case — status changes, priority changes, assignee changes, comments, tasks, tags, field changes, etc.
+
+  Case response runs, pre- and post-response checks, and revert attempts record both a dispatch and its outcome. These events name the response action and execution; post-checks and reverts also name the source run.
 </ResponseField>
 
 <ResponseField name="get_case_state_at" type="tool">

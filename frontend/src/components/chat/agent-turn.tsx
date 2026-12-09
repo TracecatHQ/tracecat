@@ -4,9 +4,14 @@ import { type ChatStatus, isToolUIPart, type UIMessage } from "ai"
 import { useState } from "react"
 import type { ApprovalDecision } from "@/client"
 import {
+  getToolRunKey,
   isActivityPart,
+  isHiddenInternalTool,
   isHiddenPart,
+  isToolRunFoldable,
   MessageParts,
+  ToolRun,
+  type ToolRunCall,
 } from "@/components/chat/message-part"
 import {
   Trace,
@@ -16,7 +21,10 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace"
-import { useChatVerbosityPolicy } from "@/hooks/use-chat-verbosity"
+import {
+  type ChatVerbosityPolicy,
+  useChatVerbosityPolicy,
+} from "@/hooks/use-chat-verbosity"
 import { isUserPrompt } from "@/lib/chat"
 
 type ThreadMessage = Pick<UIMessage, "id" | "role" | "parts" | "metadata">
@@ -105,7 +113,107 @@ function formatDuration(ms: number): string {
   return rest ? `${minutes}m ${rest}s` : `${minutes}m`
 }
 
+const EMPTY_TOOL_CALL_IDS: ReadonlySet<string> = new Set()
+
 type TurnSplit = { work: ThreadMessage[]; answer: ThreadMessage[] }
+
+type ThreadEntry = {
+  message: ThreadMessage
+  part: ThreadMessage["parts"][number]
+}
+
+/** A message's drawn parts, one entry each, in thread order. */
+function toEntries(messages: ThreadMessage[]): ThreadEntry[] {
+  return messages.flatMap((message) =>
+    message.parts
+      .filter((part) => !isHiddenPart(part))
+      .map((part) => ({ message, part }))
+  )
+}
+
+/** Rejoin entries into messages, one per contiguous run of the same message. */
+function regroup(slice: ThreadEntry[]): ThreadMessage[] {
+  const grouped: ThreadMessage[] = []
+  for (const { message, part } of slice) {
+    const last = grouped.at(-1)
+    if (last?.id === message.id) {
+      last.parts.push(part)
+    } else {
+      grouped.push({ ...message, parts: [part] })
+    }
+  }
+  return grouped
+}
+
+/** Messages drawn as is, or consecutive calls to one tool folded together. */
+export type ThreadSegment =
+  | { kind: "messages"; messages: ThreadMessage[] }
+  | { kind: "tool-run"; toolName: string; messages: ThreadMessage[] }
+
+/**
+ * Fold two or more consecutive calls to the same tool into a run, across
+ * message boundaries. Steps the level draws nothing for, like tool search,
+ * stay inside a run instead of breaking it. Returns null when nothing folds,
+ * so the messages draw unchanged.
+ */
+export function groupToolRuns(
+  messages: ThreadMessage[],
+  policy: ChatVerbosityPolicy,
+  isFoldable: (
+    part: ThreadMessage["parts"][number],
+    message: ThreadMessage
+  ) => boolean = () => true
+): ThreadSegment[] | null {
+  if (!policy.showSteps) {
+    return null
+  }
+  const entries = toEntries(messages)
+  const segments: ThreadSegment[] = []
+  let plain: ThreadEntry[] = []
+  let folded = false
+  let i = 0
+  while (i < entries.length) {
+    const runKey = (entry: ThreadEntry) =>
+      isFoldable(entry.part, entry.message) ? getToolRunKey(entry.part) : null
+    const toolName = runKey(entries[i])
+    let count = 1
+    let last = i
+    if (toolName !== null) {
+      for (let j = i + 1; j < entries.length; j++) {
+        const { part } = entries[j]
+        if (isHiddenInternalTool(part, policy) || part.type === "reasoning") {
+          continue
+        }
+        if (runKey(entries[j]) !== toolName) break
+        count++
+        last = j
+      }
+    }
+    if (toolName === null || count < 2) {
+      plain.push(entries[i])
+      i++
+      continue
+    }
+    if (plain.length > 0) {
+      segments.push({ kind: "messages", messages: regroup(plain) })
+      plain = []
+    }
+    segments.push({
+      kind: "tool-run",
+      toolName,
+      messages: regroup(entries.slice(i, last + 1)),
+    })
+    folded = true
+    i = last + 1
+  }
+  if (!folded) {
+    return null
+  }
+  if (plain.length > 0) {
+    segments.push({ kind: "messages", messages: regroup(plain) })
+  }
+  return segments
+}
 
 /**
  * Split a finished turn at its last step: the steps and any interim text go
@@ -114,11 +222,7 @@ type TurnSplit = { work: ThreadMessage[]; answer: ThreadMessage[] }
  * as is.
  */
 function splitFinishedTurn(messages: ThreadMessage[]): TurnSplit | null {
-  const entries = messages.flatMap((message) =>
-    message.parts
-      .filter((part) => !isHiddenPart(part))
-      .map((part) => ({ message, part }))
-  )
+  const entries = toEntries(messages)
   // An approval card must stay in view, and the wait would inflate the time.
   if (entries.some(({ part }) => part.type === "data-approval-request")) {
     return null
@@ -127,18 +231,6 @@ function splitFinishedTurn(messages: ThreadMessage[]): TurnSplit | null {
   const workEntries = entries.slice(0, lastStep + 1)
   if (!workEntries.some(({ part }) => isToolUIPart(part))) {
     return null
-  }
-  function regroup(slice: typeof entries): ThreadMessage[] {
-    const grouped: ThreadMessage[] = []
-    for (const { message, part } of slice) {
-      const last = grouped.at(-1)
-      if (last?.id === message.id) {
-        last.parts.push(part)
-      } else {
-        grouped.push({ ...message, parts: [part] })
-      }
-    }
-    return grouped
   }
   return {
     work: regroup(workEntries),
@@ -182,7 +274,8 @@ export function AgentTurn({
   showAuthor = false,
   currentUserId = null,
 }: AgentTurnProps) {
-  const { foldFinishedTurns } = useChatVerbosityPolicy()
+  const policy = useChatVerbosityPolicy()
+  const { foldFinishedTurns } = policy
   const split =
     isLive || !foldFinishedTurns ? null : splitFinishedTurn(messages)
   const [open, setOpen] = useState(false)
@@ -225,6 +318,40 @@ export function AgentTurn({
   }
 
   function renderMessages(group: ThreadMessage[], keySuffix: string) {
+    const segments = groupToolRuns(group, policy, (part, message) =>
+      isToolRunFoldable(
+        part,
+        cancelledMessageIds?.has(message.id) ?? false,
+        interruptedToolCallIds ?? EMPTY_TOOL_CALL_IDS
+      )
+    )
+    if (!segments) {
+      return renderSlices(group, keySuffix)
+    }
+    return segments.map((segment, segmentIdx) => {
+      const segmentKey = `${keySuffix}-${segmentIdx}`
+      if (segment.kind === "messages") {
+        return renderSlices(segment.messages, segmentKey)
+      }
+      const calls: ToolRunCall[] = segment.messages.flatMap((message) =>
+        message.parts.filter(isToolUIPart).map((part) => ({
+          part,
+          turnCancelled: cancelledMessageIds?.has(message.id) ?? false,
+        }))
+      )
+      return (
+        <ToolRun
+          key={`${segment.messages[0].id}-run-${segmentKey}`}
+          calls={calls.filter(({ part }) => getToolRunKey(part) !== null)}
+          interruptedToolCallIds={interruptedToolCallIds}
+        >
+          {renderSlices(segment.messages, segmentKey)}
+        </ToolRun>
+      )
+    })
+  }
+
+  function renderSlices(group: ThreadMessage[], keySuffix: string) {
     // Live and persisted copies of a turn can share a message id.
     return group.map((message, messageIdx) => (
       <MessageParts

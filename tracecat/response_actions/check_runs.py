@@ -6,13 +6,19 @@ from typing import Any
 
 from sqlalchemy import select
 
+from tracecat.cases.event_schemas import ResponsePostCheckEvent, ResponsePreCheckEvent
 from tracecat.db.models import CaseTask, ResponseAction
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.identifiers.workflow import generate_exec_id
 from tracecat.response_actions.calls import (
     AGENT_PROMPT_ARG,
     build_action_call,
     build_call_inputs,
     reads_run_result,
+)
+from tracecat.response_actions.case_events import (
+    case_of_response_run,
+    record_response_dispatch,
 )
 from tracecat.response_actions.enums import (
     ResponseActionCallKind,
@@ -108,6 +114,7 @@ async def start_check_run(
             raise TracecatValidationError("The check agent has no prompt")
         check_args = {AGENT_PROMPT_ARG: check_target.prompt}
     result: Any = None
+    run = None
     if params.wf_exec_id is None:
         inputs, task = await build_run_inputs(service, response_action, params)
         case_id = task.case_id if task is not None else None
@@ -126,7 +133,10 @@ async def start_check_run(
         )
         inputs, result = run.inputs, run.result
         # The check runs on the same case task as the run it checks
-        case_id, correlation_id = run.case_id, run.correlation_id
+        correlation_id = run.correlation_id
+        case_id = await case_of_response_run(
+            service.session, service.workspace_id, params.wf_exec_id, correlation_id
+        )
     action_args: dict[str, Any] | None = None
     payload: Any
     if check_target.runs_as_action:
@@ -160,9 +170,29 @@ async def start_check_run(
             response_action, ResponseActionCallKind.CHECK, action_args=action_args
         )
     async with service.starting(target):
+        execution_id = None
+        if case_id is not None:
+            execution_id = generate_exec_id(target.wf_id)
+            event = (
+                ResponsePreCheckEvent(
+                    response_action_id=response_action.id, execution_id=execution_id
+                )
+                if run is None
+                else ResponsePostCheckEvent(
+                    response_action_id=response_action.id,
+                    execution_id=execution_id,
+                    source_execution_id=run.wf_exec_id,
+                    source_run_id=run.run_id,
+                )
+            )
+            await record_response_dispatch(
+                service.session, service.role, case_id, event
+            )
+            await service.session.commit()
         response = executions.create_workflow_execution_nowait(
             dsl=target.dsl,
             wf_id=target.wf_id,
+            wf_exec_id=execution_id,
             payload=payload,
             registry_lock=target.registry_lock,
             correlation_id=correlation_id,

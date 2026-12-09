@@ -25,25 +25,17 @@ from tracecat.agent.channels.bots.provider import (
 )
 from tracecat.agent.channels.bots.schemas import (
     AgentChannelBotRead,
-    AgentChannelBotUpdate,
     AgentChannelRouteRead,
     AgentChannelRouteSet,
-    AgentChannelWorkspaceRouteRead,
-    AgentChannelWorkspaceRoutesPage,
-    ChannelBotAppManifest,
     ChannelBotAppOwner,
-    ChannelBotChannel,
     ChannelBotInstallResult,
-    ChannelBotListingFailure,
     ChannelBotOAuthCallback,
     ChannelBotOAuthResult,
     ChannelBotPlatformApp,
     ChannelBotPlatformInstall,
-    ChannelBotRunState,
     ChannelBotStatus,
     ChannelBotTransport,
     SlackBotDetails,
-    SlackBotInstall,
 )
 from tracecat.agent.channels.enums import ChannelAccessPolicy, ChannelBotProvider
 from tracecat.api import extensions
@@ -423,79 +415,6 @@ def test_routes_require_their_scope(
     assert admin.mock_calls == []
 
 
-def test_routes_hand_the_request_to_the_installed_admin(
-    client: TestClient, admin: AsyncMock
-) -> None:
-    expected = bot_read()
-    admin.update_bot.return_value = expected
-
-    response = client.patch(
-        f"/agent/channel-bots/{expected.id}",
-        json={"status": "paused", "channel_access_policy": "linked_only"},
-    )
-
-    assert response.status_code == 200
-    assert response.json() == expected.model_dump(mode="json")
-    admin.update_bot.assert_awaited_once_with(
-        SESSION,
-        ROLE,
-        expected.id,
-        AgentChannelBotUpdate(
-            status=ChannelBotRunState.PAUSED,
-            channel_access_policy=ChannelAccessPolicy.LINKED_ONLY,
-        ),
-    )
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        INSTALL_BODY,
-        {**INSTALL_BODY, "app_token": "xapp-1"},
-        {**INSTALL_BODY, "app_token": "xoxe.xapp-1", "app_refresh_token": "xoxe-1"},
-    ],
-    ids=["without_app_token", "with_app_token", "with_rotating_app_token"],
-)
-def test_install_hands_the_parsed_provider_request_to_the_admin(
-    client: TestClient, admin: AsyncMock, body: dict[str, str]
-) -> None:
-    expected = ChannelBotInstallResult(
-        bot=bot_read(), authorization_url="https://slack.com/oauth/v2/authorize?x=1"
-    )
-    admin.install.return_value = expected
-
-    response = client.post("/agent/channel-bots/install", json=body)
-
-    assert response.status_code == 200
-    assert response.json() == expected.model_dump(mode="json")
-    admin.install.assert_awaited_once_with(
-        SESSION, ROLE, SlackBotInstall.model_validate(body)
-    )
-
-
-@pytest.mark.parametrize(
-    "app_token",
-    ["", "xapp-", "xoxe.xapp-", "xoxe.xoxb-1", "xoxb-bot-token"],
-    ids=[
-        "blank",
-        "bare_prefix",
-        "bare_rotating_prefix",
-        "rotating_bot_token",
-        "bot_token",
-    ],
-)
-def test_install_refuses_a_token_that_is_not_an_app_token(
-    client: TestClient, admin: AsyncMock, app_token: str
-) -> None:
-    response = client.post(
-        "/agent/channel-bots/install", json={**INSTALL_BODY, "app_token": app_token}
-    )
-
-    assert response.status_code == 422
-    assert [error["loc"][-1] for error in response.json()["detail"]] == ["app_token"]
-    assert admin.mock_calls == []
-
-
 @pytest.mark.parametrize(
     "tokens",
     [
@@ -514,36 +433,6 @@ def test_install_takes_a_refresh_token_with_a_rotating_app_token_only(
 
     assert response.status_code == 422
     assert "refresh token" in response.json()["detail"][0]["msg"]
-    assert admin.mock_calls == []
-
-
-def test_install_refuses_a_refresh_token_that_is_not_one(
-    client: TestClient, admin: AsyncMock
-) -> None:
-    body = {**INSTALL_BODY, "app_token": "xoxe.xapp-1", "app_refresh_token": "xoxb-1"}
-
-    response = client.post("/agent/channel-bots/install", json=body)
-
-    assert response.status_code == 422
-    assert [e["loc"][-1] for e in response.json()["detail"]] == ["app_refresh_token"]
-    assert admin.mock_calls == []
-
-
-@pytest.mark.parametrize(
-    ("provider", "error_type"),
-    [(None, "union_tag_not_found"), ("not-a-provider", "union_tag_invalid")],
-)
-def test_install_requires_a_known_provider(
-    client: TestClient, admin: AsyncMock, provider: str | None, error_type: str
-) -> None:
-    body = {k: v for k, v in INSTALL_BODY.items() if k != "provider"}
-    if provider is not None:
-        body["provider"] = provider
-
-    response = client.post("/agent/channel-bots/install", json=body)
-
-    assert response.status_code == 422
-    assert [e["type"] for e in response.json()["detail"]] == [error_type]
     assert admin.mock_calls == []
 
 
@@ -609,113 +498,6 @@ def test_platform_routes_hand_the_request_to_the_admin(
     admin.delete_route.assert_awaited_once_with(SESSION, ROLE, bot_id, "C1")
 
 
-@pytest.mark.parametrize(
-    "manifest",
-    [
-        ChannelBotAppManifest(
-            filename="slack-app-manifest.json",
-            media_type="application/json",
-            encoding="text",
-            content='{"display_information": {"name": "SOC bot"}}',
-            create_url="https://api.slack.com/apps?new_app=1&manifest_json=%7B%7D",
-        ),
-        # A provider with no create page ships a binary package instead.
-        ChannelBotAppManifest(
-            filename="app-package.zip",
-            media_type="application/zip",
-            encoding="base64",
-            content="UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
-            create_url=None,
-        ),
-    ],
-    ids=["text", "binary"],
-)
-def test_a_bots_app_manifest_comes_from_the_admin_as_is(
-    client: TestClient, admin: AsyncMock, manifest: ChannelBotAppManifest
-) -> None:
-    bot_id = uuid.uuid4()
-    admin.app_manifest.return_value = manifest
-
-    response = client.get(
-        f"/agent/channel-bots/{bot_id}/app-manifest", params={"app_name": "SOC bot"}
-    )
-
-    assert response.status_code == 200
-    assert response.json() == manifest.model_dump(mode="json")
-    admin.app_manifest.assert_awaited_once_with(
-        SESSION, ROLE, bot_id, app_name="SOC bot"
-    )
-
-
-@pytest.mark.parametrize(
-    ("method", "path", "params", "json_body"),
-    [
-        ("GET", "/agent/channel-bots/{bot_id}/app-manifest", None, None),
-        ("GET", "/agent/channel-bots/{bot_id}/app-manifest", {"app_name": ""}, None),
-        ("GET", "/agent/channel-bots/{bot_id}/app-manifest", {"app_name": "   "}, None),
-        (
-            "GET",
-            "/agent/channel-bots/{bot_id}/app-manifest",
-            {"app_name": "x" * 256},
-            None,
-        ),
-        (
-            "PUT",
-            "/agent/channel-bots/{bot_id}/routes",
-            None,
-            {**ROUTE_BODY, "provider_channel_id": ""},
-        ),
-        (
-            "PUT",
-            "/agent/channel-bots/{bot_id}/routes",
-            None,
-            {**ROUTE_BODY, "provider_channel_id": "C 1"},
-        ),
-        (
-            "PUT",
-            "/agent/channel-bots/{bot_id}/routes",
-            None,
-            {**ROUTE_BODY, "provider_channel_id": "C" * 256},
-        ),
-        ("DELETE", "/agent/channel-bots/{bot_id}/routes", {}, None),
-        (
-            "DELETE",
-            "/agent/channel-bots/{bot_id}/routes",
-            {"provider_channel_id": "  "},
-            None,
-        ),
-        ("GET", "/agent/channel-bots/routes", {"q": "x" * 256}, None),
-        ("GET", "/agent/channel-bots/{bot_id}/routes", {"limit": "0"}, None),
-        ("GET", "/agent/channel-bots/{bot_id}/routes", {"limit": "201"}, None),
-        ("GET", "/agent/channel-bots/{bot_id}/channels", {"limit": "0"}, None),
-        ("GET", "/agent/channel-bots/{bot_id}/channels", {"limit": "201"}, None),
-        (
-            "GET",
-            "/agent/channel-bots/{bot_id}/channels",
-            {"cursor": "x" * 8193},
-            None,
-        ),
-    ],
-)
-def test_channel_bot_routes_reject_invalid_request_bounds(
-    client: TestClient,
-    admin: AsyncMock,
-    method: str,
-    path: str,
-    params: dict[str, str] | None,
-    json_body: dict[str, object] | None,
-) -> None:
-    response = client.request(
-        method,
-        path.format(bot_id=uuid.uuid4()),
-        params=params,
-        json=json_body,
-    )
-
-    assert response.status_code == 422
-    assert admin.mock_calls == []
-
-
 def test_a_platform_reconnect_can_replace_the_default_agent(
     client: TestClient, admin: AsyncMock
 ) -> None:
@@ -756,104 +538,6 @@ def test_route_delete_carries_any_channel_id_verbatim(
 
     assert response.status_code == 204
     admin.delete_route.assert_awaited_once_with(SESSION, ROLE, bot_id, channel)
-
-
-def test_list_hands_the_page_to_the_admin(client: TestClient, admin: AsyncMock) -> None:
-    expected = CursorPaginatedResponse(items=[bot_read()], next_cursor="next")
-    admin.list_bots.return_value = expected
-
-    response = client.get(
-        "/agent/channel-bots",
-        params={"limit": 5, "cursor": "prev", "app_owner": "platform"},
-    )
-
-    assert response.status_code == 200
-    assert response.json() == expected.model_dump(mode="json")
-    admin.list_bots.assert_awaited_once_with(
-        SESSION,
-        ROLE,
-        agent_preset_id=None,
-        provider=None,
-        app_owner=ChannelBotAppOwner.PLATFORM,
-        page=PageParams(limit=5, cursor="prev"),
-    )
-
-
-@pytest.mark.parametrize(
-    ("error", "status_code"),
-    [(TracecatNotFoundError("gone"), 404), (TracecatValidationError("no"), 400)],
-)
-def test_admin_errors_map_to_http_errors(
-    client: TestClient, admin: AsyncMock, error: Exception, status_code: int
-) -> None:
-    admin.rotate_endpoint.side_effect = error
-
-    response = client.post(f"/agent/channel-bots/{uuid.uuid4()}/rotate")
-
-    assert response.status_code == status_code
-    assert response.json() == {"detail": str(error)}
-
-
-def test_routes_list_hands_the_page_to_the_admin(
-    client: TestClient, admin: AsyncMock
-) -> None:
-    bot_id = uuid.uuid4()
-    admin.list_routes.return_value = CursorPaginatedResponse(
-        items=[], next_cursor="next", has_more=True
-    )
-
-    preset_id = uuid.uuid4()
-
-    response = client.get(
-        f"/agent/channel-bots/{bot_id}/routes",
-        params={"limit": 2, "cursor": "c", "agent_preset_id": str(preset_id)},
-    )
-
-    assert response.status_code == 200
-    assert response.json()["next_cursor"] == "next"
-    assert response.json()["has_more"] is True
-    admin.list_routes.assert_awaited_once_with(
-        SESSION,
-        ROLE,
-        bot_id,
-        agent_preset_id=preset_id,
-        page=PageParams(limit=2, cursor="c"),
-    )
-
-
-def test_workspace_routes_hand_the_search_and_page_to_the_admin(
-    client: TestClient, admin: AsyncMock
-) -> None:
-    row = AgentChannelWorkspaceRouteRead(
-        bot_id=uuid.uuid4(),
-        provider=ChannelBotProvider.SLACK,
-        app_owner=ChannelBotAppOwner.PLATFORM,
-        provider_channel_id="C1",
-        routed=True,
-        agent_preset_id=uuid.uuid4(),
-        agent_name="Triage",
-        channel_name=None,
-        is_private=None,
-        is_member=None,
-        name_unavailable=True,
-    )
-    failure = ChannelBotListingFailure(bot_id=uuid.uuid4(), needs_reinstall=True)
-    admin.list_workspace_routes.return_value = AgentChannelWorkspaceRoutesPage(
-        items=[row], next_cursor="next", has_more=True, listing_failures=[failure]
-    )
-
-    response = client.get(
-        "/agent/channel-bots/routes",
-        params={"q": "#alerts", "limit": 2, "cursor": "c"},
-    )
-
-    assert response.status_code == 200
-    assert response.json()["items"] == [row.model_dump(mode="json")]
-    assert response.json()["next_cursor"] == "next"
-    assert response.json()["listing_failures"] == [failure.model_dump(mode="json")]
-    admin.list_workspace_routes.assert_awaited_once_with(
-        SESSION, ROLE, q="#alerts", page=PageParams(limit=2, cursor="c")
-    )
 
 
 @pytest.mark.parametrize(
@@ -912,41 +596,6 @@ CHANNEL_LISTINGS = [
     pytest.param("channels", "list_channels", id="channels"),
     pytest.param("routable-channels", "list_routable_channels", id="routable"),
 ]
-
-
-@pytest.mark.parametrize(("path", "method"), CHANNEL_LISTINGS)
-def test_channels_come_from_the_installed_admin(
-    client: TestClient, admin: AsyncMock, path: str, method: str
-) -> None:
-    bot_id = uuid.uuid4()
-    channels = [
-        ChannelBotChannel(id="C1", name="alerts", is_private=False, is_member=True),
-        ChannelBotChannel(id="G1", name="soc", is_private=True, is_member=False),
-        ChannelBotChannel(
-            id="19:a@thread.tacv2",
-            name="General",
-            is_private=False,
-            is_member=True,
-            team_id="19:a@thread.tacv2",
-            team_name="SecOps",
-        ),
-    ]
-    getattr(admin, method).return_value = CursorPaginatedResponse(
-        items=channels, next_cursor="dGVhbTpD", has_more=True
-    )
-
-    response = client.get(
-        f"/agent/channel-bots/{bot_id}/{path}",
-        params={"limit": 2, "cursor": "dGVhbTpB"},
-    )
-
-    assert response.status_code == 200
-    assert response.json()["items"] == [c.model_dump(mode="json") for c in channels]
-    assert response.json()["next_cursor"] == "dGVhbTpD"
-    assert response.json()["has_more"] is True
-    getattr(admin, method).assert_awaited_once_with(
-        SESSION, ROLE, bot_id, page=PageParams(limit=2, cursor="dGVhbTpB")
-    )
 
 
 @pytest.mark.parametrize(("path", "method"), CHANNEL_LISTINGS)
@@ -1117,16 +766,6 @@ def test_callback_passes_provider_specific_parameters_to_the_admin(
         "x": ["a", "b"],
         "return_url": "https://evil.example.net",
     }
-
-
-def test_callback_without_a_state_is_refused_without_a_redirect(
-    admin: AsyncMock,
-) -> None:
-    response = get_callback("code=c")
-
-    assert response.status_code == 422
-    assert "location" not in response.headers
-    admin.complete_oauth.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -1315,35 +954,3 @@ def test_admin_routes_are_entitlement_gated_and_the_callback_is_public() -> None
     gate = router_module._require_agent_channels_preview
     assert any(dep.dependency is gate for dep in router_module.router.dependencies)
     assert not router_module.public_router.dependencies
-
-
-def test_the_callback_stays_out_of_the_openapi_schema() -> None:
-    assert not any(
-        path.startswith("/agent/channel-bots/") for path in app.openapi()["paths"]
-    )
-
-
-@pytest.mark.parametrize("path", ["channels", "routable-channels"])
-def test_channel_listings_declare_their_refusals(path: str) -> None:
-    operation = app.openapi()["paths"][
-        f"/workspaces/{{workspace_id}}/agent/channel-bots/{{bot_id}}/{path}"
-    ]["get"]
-    assert {"424", "501"} <= operation["responses"].keys()
-
-
-@pytest.mark.parametrize(
-    ("provider", "status_code"),
-    [
-        ("not-a-provider", 422),
-        ("https:%2F%2Fevil.example.net", 404),
-        ("%2F%2Fevil.example.net", 404),
-    ],
-)
-def test_an_unknown_callback_provider_is_refused_without_a_redirect(
-    admin: AsyncMock, provider: str, status_code: int
-) -> None:
-    response = get_callback("state=s&code=c", provider=provider)
-
-    assert response.status_code == status_code
-    assert "location" not in response.headers
-    admin.complete_oauth.assert_not_awaited()

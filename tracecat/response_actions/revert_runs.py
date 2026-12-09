@@ -7,16 +7,22 @@ from typing import Any
 
 from temporalio.client import WorkflowExecutionStatus
 
+from tracecat.cases.event_schemas import ResponseRevertEvent
 from tracecat.db.models import ResponseActionRevert
 from tracecat.exceptions import (
     TracecatConflictError,
     TracecatValidationError,
 )
+from tracecat.identifiers.workflow import generate_exec_id
 from tracecat.response_actions.calls import (
     AGENT_PROMPT_ARG,
     build_action_call,
     build_call_inputs,
     reads_run_result,
+)
+from tracecat.response_actions.case_events import (
+    case_of_response_run,
+    record_response_dispatch,
 )
 from tracecat.response_actions.enums import (
     ResponseActionCallKind,
@@ -118,6 +124,9 @@ async def start_revert_run(
     run = await read_finished_run(
         service, executions, wf_exec_id, with_result=reads_run_result(revert_args)
     )
+    case_id = await case_of_response_run(
+        service.session, service.workspace_id, wf_exec_id, run.correlation_id
+    )
     inputs = run.inputs
     action_args: dict[str, Any] | None = None
     payload: Any
@@ -153,16 +162,33 @@ async def start_revert_run(
                 response_action,
                 ResponseActionCallKind.REVERT,
                 prompt=action_args[AGENT_PROMPT_ARG],
-                case_id=run.case_id,
+                case_id=case_id,
             )
         else:
             target = await service.build_call_target(
                 response_action, ResponseActionCallKind.REVERT, action_args=action_args
             )
         async with service.starting(target):
+            execution_id = None
+            if case_id is not None:
+                execution_id = generate_exec_id(target.wf_id)
+                await record_response_dispatch(
+                    service.session,
+                    service.role,
+                    case_id,
+                    ResponseRevertEvent(
+                        response_action_id=response_action.id,
+                        execution_id=execution_id,
+                        source_execution_id=run.wf_exec_id,
+                        source_run_id=run.run_id,
+                        attempt=revert.attempt,
+                    ),
+                )
+                await service.session.commit()
             response = executions.create_workflow_execution_nowait(
                 dsl=target.dsl,
                 wf_id=target.wf_id,
+                wf_exec_id=execution_id,
                 payload=payload,
                 registry_lock=target.registry_lock,
                 correlation_id=run.correlation_id,
