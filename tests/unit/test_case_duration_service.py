@@ -372,6 +372,66 @@ async def test_definition_change_applies_on_next_read(
 
 
 @pytest.mark.anyio
+async def test_update_with_a_duplicate_name_leaves_the_anchors_unchanged(
+    session: AsyncSession, svc_role
+) -> None:
+    """The name is checked before the anchors are written, so a rejected
+    update leaves no anchor change pending in the session."""
+    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+    resolved = CaseDurationEventAnchor(
+        event_type=CaseEventType.STATUS_CHANGED,
+        filters=CaseDurationEventFilters(new_values=[CaseStatus.RESOLVED.value]),
+    )
+    await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Taken", start_anchor=created, end_anchor=resolved
+        )
+    )
+    definition = await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to resolve", start_anchor=created, end_anchor=resolved
+        )
+    )
+
+    with pytest.raises(TracecatValidationError, match="already exists"):
+        await definition_service.update_definition(
+            definition.id,
+            CaseDurationDefinitionUpdate(
+                name="Taken",
+                end_anchor=CaseDurationEventAnchor(
+                    event_type=CaseEventType.STATUS_CHANGED,
+                    filters=CaseDurationEventFilters(
+                        new_values=[CaseStatus.CLOSED.value]
+                    ),
+                ),
+            ),
+        )
+
+    entity = (
+        await session.execute(
+            select(CaseDurationDefinitionDB).where(
+                CaseDurationDefinitionDB.id == definition.id
+            )
+        )
+    ).scalar_one()
+    stored = read_definition(entity).shown
+    assert stored.name == "Time to resolve"
+    assert stored.end_anchor.model_dump() == resolved.model_dump()
+    stored_filters = (
+        await session.execute(
+            select(CaseDurationDefinitionDB.end_field_filters).where(
+                CaseDurationDefinitionDB.id == definition.id
+            )
+        )
+    ).scalar_one()
+    assert (
+        stored_filters
+        == anchor_columns(StoredAnchor(resolved), "end")["end_field_filters"]
+    )
+
+
+@pytest.mark.anyio
 async def test_compute_case_durations_from_events(
     session: AsyncSession, svc_role
 ) -> None:

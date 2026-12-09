@@ -66,7 +66,7 @@ from tracecat.cases.durations.sync_queue import (
     enqueue_case_duration_sync_after_commit,
     sync_workspace_case_durations_inline,
 )
-from tracecat.cases.durations.types import ComputedDefinition, EventMatch
+from tracecat.cases.durations.types import ComputedDefinition, EventMatch, MoveState
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import Case, CaseDuration
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
@@ -277,7 +277,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             return read_definition(entity).shown
 
         set_fields = params.model_fields_set
-        changes_measure = False
+        move: MoveState | None = None
         if {"start_anchor", "end_anchor"} & set_fields:
             if params.start_anchor is None and "start_anchor" in set_fields:
                 raise TracecatValidationError(
@@ -292,6 +292,15 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             # while the move, holding that lock, waits on the row (a
             # deadlock).
             move = await move_state_for_write(self.session)
+
+        # Validate before any attribute change too: its SELECT would
+        # autoflush pending anchor writes, then raise and leave them pending.
+        new_name = updates.get("name")
+        if new_name is not None:
+            await self._ensure_unique_name(new_name, exclude_id=entity.id)
+
+        changes_measure = False
+        if move is not None:
             existing = read_stored_anchors(entity)
             # Converting a side, or keeping its conversion, computes the same
             # durations, so only a change to the anchors as shown backfills.
@@ -303,8 +312,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
                 move=move,
             )
 
-        if (new_name := updates.get("name")) is not None:
-            await self._ensure_unique_name(new_name, exclude_id=entity.id)
+        if new_name is not None:
             entity.name = new_name
 
         if "description" in updates:

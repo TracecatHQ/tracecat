@@ -125,7 +125,18 @@ def _change(field: str, **kwargs: object) -> CaseDurationChangeAnchor:
         ),
         (
             _event(CaseEventType.CASE_REOPENED),
-            _change("status", from_values=["closed"]),
+            _change(
+                "status",
+                from_values=["closed"],
+                to_values=[
+                    "unknown",
+                    "new",
+                    "in_progress",
+                    "on_hold",
+                    "resolved",
+                    "other",
+                ],
+            ),
         ),
         (
             _event(CaseEventType.PRIORITY_CHANGED, new_values=["high", "critical"]),

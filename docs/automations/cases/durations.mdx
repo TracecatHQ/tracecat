@@ -91,6 +91,7 @@ Import also accepts a tag's or dropdown's ref.
 Rolling back to a version before durations on field changes is safe, before or after the move: older versions keep reading the event type each moved duration keeps.
 If an older version then edits that event type, the edit is what the newer version reads after you upgrade again.
 Durations you build on a field change, rather than moved onto one, show no value in the older version until you upgrade again; nothing else breaks.
+A field change matches only cases with recorded field changes. Older cases match once the background worker's backfill has recorded theirs.
 Editing such a duration's anchors in the older version, including saving it from the duration builder, replaces its field change.
 If an older version's Git pull gives the other side of a built field change legacy filters, the field change shows as `Case created` until you update that other side, and then it returns.
 </Note>

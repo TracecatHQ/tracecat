@@ -118,10 +118,12 @@ def change_match(
 ) -> Select[Any]:
     """The case's first change line matching a change anchor, in anchor order.
 
-    Lines are read from ``ix_case_event_change_case_field_created`` and
-    ordered by ``created_at``, then their event's ``surrogate_id``, as event
-    anchors order events, so lines of several events written in one
-    transaction match the event an event anchor matched. A line's random
+    Lines are ordered by their event's ``created_at``, then its
+    ``surrogate_id``, exactly as event anchors order events, so a converted
+    anchor picks the event an event anchor picked. A line's own
+    ``created_at`` is statement time while its event's is transaction time,
+    so two overlapping transactions can order their lines differently from
+    their events; the line's time is never used to order. A line's random
     ``id`` only orders lines of one event. The previous value is the new
     value of the field's line just before, in the same order, not the line's
     stored old value, which a concurrent writer can leave stale. A field's
@@ -148,14 +150,18 @@ def change_match(
                 previous.workspace_id == workspace_id,
                 previous.case_id == line.case_id,
                 previous.field_key == line.field_key,
-                tuple_(previous.created_at, previous_event.surrogate_id, previous.id)
-                < tuple_(line.created_at, CaseEvent.surrogate_id, line.id),
+                tuple_(
+                    previous_event.created_at,
+                    previous_event.surrogate_id,
+                    previous.id,
+                )
+                < tuple_(CaseEvent.created_at, CaseEvent.surrogate_id, line.id),
             )
             .correlate(line, CaseEvent)
         )
         previous_value = (
             earlier_lines.order_by(
-                previous.created_at.desc(),
+                previous_event.created_at.desc(),
                 previous_event.surrogate_id.desc(),
                 previous.id.desc(),
             )
@@ -180,9 +186,9 @@ def change_match(
             )
         )
     order_by = (
-        (line.created_at.desc(), CaseEvent.surrogate_id.desc(), line.id.desc())
+        (CaseEvent.created_at.desc(), CaseEvent.surrogate_id.desc(), line.id.desc())
         if anchor.selection is CaseDurationAnchorSelection.LAST
-        else (line.created_at.asc(), CaseEvent.surrogate_id.asc(), line.id.asc())
+        else (CaseEvent.created_at.asc(), CaseEvent.surrogate_id.asc(), line.id.asc())
     )
     return (
         select(

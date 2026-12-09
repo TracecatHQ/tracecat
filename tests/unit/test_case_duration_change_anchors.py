@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
-from tracecat.cases.durations.conversion import apply_anchor_write
+from tracecat.cases.durations.conversion import apply_anchor_write, to_change_anchor
 from tracecat.cases.durations.materialization import _event_types_require_sync
 from tracecat.cases.durations.probe_plan import plan_probes
 from tracecat.cases.durations.schemas import (
@@ -320,6 +320,129 @@ async def test_previous_value_in_one_transaction_follows_event_order(
     )
 
     assert result.end_event_id == second
+
+
+async def _status_events_in_overlapping_transactions(
+    session: AsyncSession, case: Case
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """Two status changes in overlapping transactions: the first starts at
+    minute 1 and sets in progress, the second starts at minute 2 and sets on
+    hold. The second writes its line at minute 3, before the first writes
+    its own at minute 4, so the lines' statement times sort the other way
+    round from their events' transaction times. Both read the case before
+    the other committed, so both store new as the old value."""
+    events: list[CaseEvent] = []
+    for event_minute, line_minute, new in ((1, 4, "in_progress"), (2, 3, "on_hold")):
+        event = CaseEvent(
+            id=uuid.uuid4(),
+            workspace_id=case.workspace_id,
+            case_id=case.id,
+            type=CaseEventType.STATUS_CHANGED,
+            data={"old": "new", "new": new},
+            created_at=case.created_at + timedelta(minutes=event_minute),
+        )
+        line = CaseEventChange(
+            workspace_id=case.workspace_id,
+            case_id=case.id,
+            event_id=event.id,
+            field_key="status",
+            old_value="new",
+            new_value=new,
+            created_at=case.created_at + timedelta(minutes=line_minute),
+        )
+        session.add_all([event, line])
+        await session.flush()
+        events.append(event)
+    first, second = events
+    return first.id, second.id
+
+
+@pytest.mark.anyio
+async def test_changes_in_overlapping_transactions_match_in_event_time_order(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Lines are ordered by their events' times, not their own, so FIRST and
+    LAST pick the events an event anchor picks, and the previous value
+    follows the events too."""
+    case = await _case(session, svc_role)
+    first, second = await _status_events_in_overlapping_transactions(session, case)
+    created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+    any_status = CaseDurationEventAnchor.from_stored(CaseEventType.STATUS_CHANGED)
+    last_status = CaseDurationEventAnchor.from_stored(
+        CaseEventType.STATUS_CHANGED, selection=CaseDurationAnchorSelection.LAST
+    )
+    # Stored before the move, so they are matched on case events.
+    assert svc_role.workspace_id is not None
+    by_events = [
+        CaseDurationDefinitionDB(
+            workspace_id=svc_role.workspace_id,
+            name=name,
+            **anchor_columns(StoredAnchor(created), "start"),
+            **anchor_columns(StoredAnchor(end), "end"),
+        )
+        for name, end in (
+            ("First status change (events)", any_status),
+            ("Last status change (events)", last_status),
+        )
+    ]
+    session.add_all(by_events)
+    await session.flush()
+    service = CaseDurationService(session=session, role=svc_role)
+    events_results = (
+        await service.compute_durations(
+            [case], definition_ids=[definition.id for definition in by_events]
+        )
+    )[case.id]
+    events_ends = {result.duration_id: result.end_event_id for result in events_results}
+
+    first_change = await _compute(session, svc_role, case, start=created, end=_status())
+    last_change = await _compute(
+        session,
+        svc_role,
+        case,
+        start=created,
+        end=_status(selection=CaseDurationAnchorSelection.LAST),
+    )
+    # The second event's previous value is the first event's in progress.
+    left_in_progress = await _compute(
+        session, svc_role, case, start=created, end=_status(from_values=["in_progress"])
+    )
+
+    assert events_ends == {by_events[0].id: first, by_events[1].id: second}
+    assert first_change.end_event_id == first
+    assert last_change.end_event_id == second
+    assert left_in_progress.end_event_id == second
+
+
+@pytest.mark.anyio
+async def test_converted_reopen_skips_a_second_overlapping_close(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Two overlapping closes each write a line to closed; the second line's
+    previous value is the first's closed. That was never a reopen, as no
+    ``case_reopened`` event was recorded for it, so only the real reopen
+    after it matches."""
+    case = await _case(session, svc_role)
+    await _line(session, case, "status", "closed", old="new", minutes=1)
+    await _line(session, case, "status", "closed", old="new", minutes=2)
+    reopened = await _line(
+        session, case, "status", "in_progress", old="closed", minutes=3
+    )
+    reopen = to_change_anchor(
+        CaseDurationEventAnchor(event_type=CaseEventType.CASE_REOPENED),
+        skip_event_types=frozenset(),
+    )
+    assert reopen is not None
+
+    result = await _compute(
+        session,
+        svc_role,
+        case,
+        start=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+        end=reopen,
+    )
+
+    assert result.end_event_id == reopened
 
 
 @pytest.mark.anyio
