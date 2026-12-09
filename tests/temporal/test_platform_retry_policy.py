@@ -687,11 +687,83 @@ async def test_trigger_started_agent_run_prep_fails_10_times_then_succeeds(
     )
     assert list(prep_attrs.retry_policy.non_retryable_error_types) == []
     assert prep_attrs.schedule_to_close_timeout.ToTimedelta() == timedelta(minutes=30)
-    assert DurableAgentWorkflowPatch.PREP_PLATFORM_RETRY_CANCEL not in (
+    assert DurableAgentWorkflowPatch.PREP_PLATFORM_RETRY_CANCEL in (
         await recorded_patch_ids(time_skipping_env.client, history)
     )
 
     await _replay_agent(time_skipping_env.client, history)
+
+
+@pytest.mark.anyio
+async def test_trigger_started_agent_run_prep_cancel_stops_immediately(
+    local_env: WorkflowEnvironment,
+) -> None:
+    """Session cancel stops an uncapped trigger-started run stuck retrying prep."""
+    queue = f"trigger-prep-cancel-{uuid.uuid4()}"
+    role = _role()
+    args = _agent_workflow_args(
+        role,
+        source_wf_exec_id=None,
+        trigger_chain=[uuid.uuid4()],
+    )
+    prep_started = asyncio.Event()
+    prep_attempts = 0
+    emitted_errors: list[EmitSessionErrorInputs] = []
+    emitted_cancels: list[EmitSessionCancelledInputs] = []
+    finalized_turns: list[FinalizeTurnInput] = []
+
+    async def always_fail_prepare(
+        _inp: PrepareAgentRunActivityInput,
+    ) -> PrepareAgentRunResult:
+        nonlocal prep_attempts
+        prep_attempts += 1
+        prep_started.set()
+        raise_application_error_from_classification(
+            agent_preparation_failed(retryable=True)
+        )
+
+    activities = _make_base_agent_activities(
+        emitted_errors=emitted_errors,
+        emitted_cancels=emitted_cancels,
+        finalized_turns=finalized_turns,
+        prepare_fn=always_fail_prepare,
+    )
+
+    async with Worker(
+        client=local_env.client,
+        task_queue=queue,
+        activities=activities,
+        workflows=[DurableAgentWorkflow],
+        workflow_runner=new_agent_sandbox_runner(),
+        interceptors=[RuntimeErrorAttributionInterceptor()],
+    ):
+        handle = await local_env.client.start_workflow(
+            DurableAgentWorkflow.run,
+            args,
+            id=AgentWorkflowID(args.agent_args.session_id),
+            task_queue=queue,
+            retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+        )
+        await asyncio.wait_for(prep_started.wait(), timeout=10)
+        await handle.execute_update(
+            "request_cancel",
+            WorkflowCancelRequest(reason="user_cancel"),
+        )
+        output = await asyncio.wait_for(handle.result(), timeout=10)
+        history = await handle.fetch_history()
+
+    assert output.output is None
+    assert prep_attempts >= 1
+    assert _has_activity_cancel_requested(history)
+    assert emitted_errors == []
+    assert len(emitted_cancels) == 1
+    assert emitted_cancels[0].emit_stream is True
+    assert len(finalized_turns) == 1
+    assert DurableAgentWorkflowPatch.PREP_PLATFORM_RETRY_CANCEL in (
+        await recorded_patch_ids(local_env.client, history)
+    )
+
+    await _replay_agent(local_env.client, history)
 
 
 @pytest.mark.anyio

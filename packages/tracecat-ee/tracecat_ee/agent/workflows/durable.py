@@ -692,19 +692,32 @@ class DurableAgentWorkflow:
         fresh_timeout: timedelta | None = None,
     ) -> ResultT:
         """Execute a prep read activity under the run's prep retry mode."""
-        if self._prep_mode is _PrepRetryMode.UNCAPPED:
+        if self._prep_mode is _PrepRetryMode.BOUNDED:
             return await workflow.execute_activity(
                 activity_fn,
                 arg,
                 start_to_close_timeout=start_to_close_timeout,
-                retry_policy=RETRY_POLICIES["activity:platform_retry"],
+                retry_policy=bounded_retry_policy,
             )
 
-        if self._prep_mode is _PrepRetryMode.DIRECT_CHAT and workflow.patched(
-            DurableAgentWorkflowPatch.PREP_PLATFORM_RETRY_CANCEL
-        ):
-            if self._cancel_requested:
-                raise _CancelledBeforeDispatch()
+        if not workflow.patched(DurableAgentWorkflowPatch.PREP_PLATFORM_RETRY_CANCEL):
+            retry_policy = (
+                RETRY_POLICIES["activity:platform_retry"]
+                if self._prep_mode is _PrepRetryMode.UNCAPPED
+                else bounded_retry_policy
+            )
+            return await workflow.execute_activity(
+                activity_fn,
+                arg,
+                start_to_close_timeout=start_to_close_timeout,
+                retry_policy=retry_policy,
+            )
+
+        if self._cancel_requested:
+            raise _CancelledBeforeDispatch()
+
+        schedule_to_close_timeout: timedelta | None = None
+        if self._prep_mode is _PrepRetryMode.DIRECT_CHAT:
             if fresh_timeout is not None:
                 schedule_to_close_timeout = fresh_timeout
             else:
@@ -716,40 +729,30 @@ class DurableAgentWorkflow:
                         agent_preparation_failed(retryable=True)
                     )
                 schedule_to_close_timeout = remaining
-            handle = workflow.start_activity(
-                activity_fn,
-                arg,
-                start_to_close_timeout=start_to_close_timeout,
-                schedule_to_close_timeout=schedule_to_close_timeout,
-                retry_policy=RETRY_POLICIES["activity:platform_retry"],
-                cancellation_type=workflow.ActivityCancellationType.TRY_CANCEL,
-            )
-            # ActivityHandle is an asyncio.Task subclass, so .done() is valid.
-            # Neither wait_condition nor .done() emits history commands; only
-            # handle.cancel() emits RequestCancelActivityTask (patch-gated above).
-            await workflow.wait_condition(
-                lambda: handle.done() or self._cancel_requested
-            )
-            if not handle.done():
-                handle.cancel()
-            try:
-                result = await handle
-            except ActivityError as e:
-                if self._cancel_requested and isinstance(
-                    e.cause, TemporalCancelledError
-                ):
-                    raise _CancelledBeforeDispatch() from None
-                raise
-            if self._cancel_requested:
-                raise _CancelledBeforeDispatch()
-            return result
 
-        return await workflow.execute_activity(
+        handle = workflow.start_activity(
             activity_fn,
             arg,
             start_to_close_timeout=start_to_close_timeout,
-            retry_policy=bounded_retry_policy,
+            schedule_to_close_timeout=schedule_to_close_timeout,
+            retry_policy=RETRY_POLICIES["activity:platform_retry"],
+            cancellation_type=workflow.ActivityCancellationType.TRY_CANCEL,
         )
+        # ActivityHandle is an asyncio.Task subclass, so .done() is valid.
+        # Neither wait_condition nor .done() emits history commands; only
+        # handle.cancel() emits RequestCancelActivityTask (patch-gated above).
+        await workflow.wait_condition(lambda: handle.done() or self._cancel_requested)
+        if not handle.done():
+            handle.cancel()
+        try:
+            result = await handle
+        except ActivityError as e:
+            if self._cancel_requested and isinstance(e.cause, TemporalCancelledError):
+                raise _CancelledBeforeDispatch() from None
+            raise
+        if self._cancel_requested:
+            raise _CancelledBeforeDispatch()
+        return result
 
     def _upsert_tracecat_search_attributes(self) -> None:
         """Ensure direct agent runs have core Tracecat search attributes.

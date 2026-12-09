@@ -153,10 +153,73 @@ async def test_execute_prep_uncapped_uses_platform_retry_without_schedule_to_clo
         session=LoadSessionResult(found=False),
     )
 
-    with patch(
-        "tracecat_ee.agent.workflows.durable.workflow.execute_activity",
-        AsyncMock(return_value=expected),
-    ) as exec_mock:
+    class _DoneHandle:
+        def done(self) -> bool:
+            return True
+
+        def cancel(self) -> bool:
+            raise AssertionError("done handle must not be cancelled")
+
+        def __await__(self):
+            async def _coro() -> PrepareAgentRunResult:
+                return expected
+
+            return _coro().__await__()
+
+    with (
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.patched", return_value=True
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.start_activity",
+            return_value=_DoneHandle(),
+        ) as start_mock,
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.wait_condition",
+            AsyncMock(return_value=None),
+        ),
+    ):
+        result = await wf._execute_prep(
+            prepare_agent_run_activity,
+            PrepareAgentRunActivityInput(
+                role=args.role,
+                source=expected.config,
+                session_id=args.agent_args.session_id,
+            ),
+            start_to_close_timeout=timedelta(seconds=30),
+            bounded_retry_policy=RETRY_POLICIES["activity:retry_rollout"],
+        )
+
+    assert result is expected
+    start_mock.assert_called_once()
+    kwargs = start_mock.call_args.kwargs
+    assert kwargs["retry_policy"] == RETRY_POLICIES["activity:platform_retry"]
+    assert kwargs["schedule_to_close_timeout"] is None
+
+
+@pytest.mark.anyio
+async def test_execute_prep_uncapped_unpatched_falls_back_to_execute_activity() -> None:
+    args = _make_args(source_wf_exec_id="wfe-123")
+    wf = DurableAgentWorkflow(args)
+    wf._initialize_prep_mode(args)
+    expected = PrepareAgentRunResult(
+        config=AgentConfigPayload(
+            model_name="claude-3-5-sonnet-20241022",
+            model_provider="anthropic",
+            retries=3,
+        ),
+        session=LoadSessionResult(found=False),
+    )
+
+    with (
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.patched", return_value=False
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.execute_activity",
+            AsyncMock(return_value=expected),
+        ) as exec_mock,
+    ):
         result = await wf._execute_prep(
             prepare_agent_run_activity,
             PrepareAgentRunActivityInput(
@@ -173,6 +236,43 @@ async def test_execute_prep_uncapped_uses_platform_retry_without_schedule_to_clo
     kwargs = exec_mock.call_args.kwargs
     assert kwargs["retry_policy"] == RETRY_POLICIES["activity:platform_retry"]
     assert "schedule_to_close_timeout" not in kwargs
+
+
+@pytest.mark.anyio
+async def test_execute_prep_uncapped_cancels_before_start_if_cancel_already_requested() -> (
+    None
+):
+    args = _make_args(source_wf_exec_id=None, trigger_chain=[uuid.uuid4()])
+    wf = DurableAgentWorkflow(args)
+    wf._prep_mode = _PrepRetryMode.UNCAPPED
+    wf._cancel_requested = True
+
+    with (
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.patched", return_value=True
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.start_activity",
+            MagicMock(side_effect=AssertionError("must not start after cancel")),
+        ) as start_mock,
+    ):
+        with pytest.raises(_CancelledBeforeDispatch):
+            await wf._execute_prep(
+                prepare_agent_run_activity,
+                PrepareAgentRunActivityInput(
+                    role=args.role,
+                    source=AgentConfigPayload(
+                        model_name="claude-3-5-sonnet-20241022",
+                        model_provider="anthropic",
+                        retries=3,
+                    ),
+                    session_id=args.agent_args.session_id,
+                ),
+                start_to_close_timeout=timedelta(seconds=30),
+                bounded_retry_policy=RETRY_POLICIES["activity:retry_rollout"],
+            )
+
+    start_mock.assert_not_called()
 
 
 @pytest.mark.anyio
