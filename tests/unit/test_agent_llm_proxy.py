@@ -4021,8 +4021,16 @@ async def test_injected_client_validation_rejects_stateful_or_unguarded_clients(
         cookies=create_disabled_cookie_jar(),
         follow_redirects=False,
     ) as mounted_managed_client:
-        with pytest.raises(ValueError, match="transport mounts"):
+        with pytest.raises(ValueError, match="TLS certificate and hostname"):
             LLMSocketProxy(sock, plan, managed_client=mounted_managed_client)
+
+    async with httpx.AsyncClient(
+        mounts={"https://": _CustomTransport()},
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    ) as custom_mounted_managed_client:
+        with pytest.raises(ValueError, match="AsyncHTTPTransport"):
+            LLMSocketProxy(sock, plan, managed_client=custom_mounted_managed_client)
 
     # An origin-bound outbound client cannot be shared across routes.
     async with create_outbound_http_client(
@@ -4114,6 +4122,23 @@ async def test_start_failure_closes_owned_client_but_preserves_injected_client(
     assert len(created) == 1
     assert created[0].is_closed
     assert proxy_owned._client is None
+
+
+@pytest.mark.anyio
+async def test_create_managed_llm_http_client_passes_validation_with_env_proxies(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Managed shared clients honor HTTPS_PROXY and NO_PROXY mounts and pass validation."""
+    sock = tmp_path / "llm.sock"
+    plan = _routing_plan()
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:8080")
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1")
+    async with create_managed_llm_http_client() as proxied_managed:
+        assert proxied_managed._mounts
+        proxy = LLMSocketProxy(sock, plan, managed_client=proxied_managed)
+        assert proxy._injected_managed_client is proxied_managed
 
 
 @pytest.mark.anyio

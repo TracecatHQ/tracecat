@@ -1417,6 +1417,39 @@ def create_direct_llm_http_client(
     )
 
 
+def _assert_verified_ssl_context(ssl_context: object) -> None:
+    """Require an SSLContext that verifies peer certificates and hostnames."""
+    if (
+        not isinstance(ssl_context, ssl.SSLContext)
+        or ssl_context.verify_mode != ssl.CERT_REQUIRED
+        or not ssl_context.check_hostname
+    ):
+        raise ValueError(
+            "Shared LLM HTTP client must enforce TLS certificate and "
+            "hostname verification"
+        )
+
+
+def _validate_managed_transport(transport: httpx.AsyncBaseTransport) -> None:
+    """Verify one managed-client transport (primary or mount) enforces TLS."""
+    if not isinstance(transport, httpx.AsyncHTTPTransport):
+        raise ValueError(
+            "Shared managed LLM HTTP client must use httpx.AsyncHTTPTransport "
+            "(use create_managed_llm_http_client)"
+        )
+    pool = transport._pool
+    if not isinstance(pool, httpcore.AsyncConnectionPool):
+        raise ValueError(
+            "Shared LLM HTTP client must use a verified AsyncConnectionPool"
+        )
+    _assert_verified_ssl_context(pool._ssl_context)
+    if (
+        isinstance(pool, httpcore.AsyncHTTPProxy)
+        and pool._proxy_ssl_context is not None
+    ):
+        _assert_verified_ssl_context(pool._proxy_ssl_context)
+
+
 def _validate_shared_client(client: httpx.AsyncClient, *, is_direct: bool) -> None:
     """Ensure an injected HTTP client cannot leak state across tenants or bypass egress checks."""
     if client.is_closed:
@@ -1449,10 +1482,12 @@ def _validate_shared_client(client: httpx.AsyncClient, *, is_direct: bool) -> No
             "(use create_managed_llm_http_client, create_direct_llm_http_client, "
             "or create_disabled_cookie_jar)"
         )
-    if client._mounts:
-        raise ValueError("Shared LLM HTTP client must not configure transport mounts")
     transport = client._transport
     if is_direct:
+        if client._mounts:
+            raise ValueError(
+                "Shared direct LLM HTTP client must not configure transport mounts"
+            )
         if not isinstance(transport, OutboundHTTPTransport):
             raise ValueError(
                 "Shared direct LLM HTTP client must use OutboundHTTPTransport "
@@ -1460,34 +1495,25 @@ def _validate_shared_client(client: httpx.AsyncClient, *, is_direct: bool) -> No
             )
         if transport._origin is not None:
             raise ValueError("Shared direct LLM HTTP client must not bind origin_url")
-    elif not isinstance(transport, httpx.AsyncHTTPTransport):
-        raise ValueError(
-            "Shared managed LLM HTTP client must use httpx.AsyncHTTPTransport "
-            "(use create_managed_llm_http_client)"
-        )
-    pool = transport._pool
-    if not isinstance(pool, httpcore.AsyncConnectionPool):
-        raise ValueError(
-            "Shared LLM HTTP client must use a verified AsyncConnectionPool"
-        )
-    ssl_context = pool._ssl_context
-    if (
-        not isinstance(ssl_context, ssl.SSLContext)
-        or ssl_context.verify_mode != ssl.CERT_REQUIRED
-        or not ssl_context.check_hostname
-    ):
-        raise ValueError(
-            "Shared LLM HTTP client must enforce TLS certificate and "
-            "hostname verification"
-        )
-    if is_direct and (
-        isinstance(pool, httpcore.AsyncHTTPProxy)
-        or not isinstance(pool._network_backend, OutboundNetworkBackend)
-    ):
-        raise ValueError(
-            "Shared direct LLM HTTP client must use OutboundNetworkBackend "
-            "(tunnel-proxied transports cannot be shared across tenants)"
-        )
+        pool = transport._pool
+        if not isinstance(pool, httpcore.AsyncConnectionPool):
+            raise ValueError(
+                "Shared LLM HTTP client must use a verified AsyncConnectionPool"
+            )
+        _assert_verified_ssl_context(pool._ssl_context)
+        if isinstance(pool, httpcore.AsyncHTTPProxy) or not isinstance(
+            pool._network_backend, OutboundNetworkBackend
+        ):
+            raise ValueError(
+                "Shared direct LLM HTTP client must use OutboundNetworkBackend "
+                "(tunnel-proxied transports cannot be shared across tenants)"
+            )
+        return
+
+    _validate_managed_transport(transport)
+    for mounted_transport in client._mounts.values():
+        if mounted_transport is not None:
+            _validate_managed_transport(mounted_transport)
 
 
 class LLMSocketProxy:
