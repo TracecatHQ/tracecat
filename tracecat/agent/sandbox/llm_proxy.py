@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from uuid import uuid4
 
+import httpcore
 import httpx
 import orjson
 from fastapi import HTTPException
@@ -87,7 +88,12 @@ from tracecat.network import DisallowedUrlError
 from tracecat.observability.otel import get_platform_tracing
 from tracecat.observability.sentry import capture_activity_failure
 from tracecat.observability.types import PlatformErrorCapture, ProxyFailureContext
-from tracecat.outbound import OutboundHTTPTransport, create_outbound_http_client
+from tracecat.outbound import (
+    OutboundHTTPTransport,
+    OutboundNetworkBackend,
+    create_outbound_http_client,
+    tunnel_proxy_url,
+)
 from tracecat.runtime.errors import RuntimeErrorClassification, RuntimeErrorKind
 
 if TYPE_CHECKING:
@@ -1265,6 +1271,10 @@ _ALLOWED_SHARED_CLIENT_HEADERS = frozenset(
         "user-agent",
     }
 )
+# Per-proxy in-flight upstream request cap applied by default when sharing
+# pod-wide HTTP clients so one tenant slice cannot exhaust the shared pool and
+# starve co-tenants.
+_DEFAULT_SHARED_MAX_CONCURRENT_REQUESTS = 16
 
 
 class _RejectAllCookiesPolicy(http.cookiejar.DefaultCookiePolicy):
@@ -1375,7 +1385,17 @@ def create_direct_llm_http_client(
     origin binding, ``trust_env=False``, and a disabled cookie jar. Direct
     routes carry credentials per request and use no per-route proxy or TLS
     overrides, so one pool can safely be shared across tenants in a pod.
+
+    Raises:
+        RuntimeError: If ``TRACECAT__TUNNEL_PROXY_URL`` is set in the process
+            environment, since a workspace tunnel proxy must never be shared
+            across tenants.
     """
+    if tunnel_proxy_url() is not None:
+        raise RuntimeError(
+            "Shared direct LLM HTTP client cannot be created while "
+            "TRACECAT__TUNNEL_PROXY_URL is set"
+        )
     resolved_timeout = timeout or _upstream_timeout()
     if limits is not None:
         return create_outbound_http_client(
@@ -1425,12 +1445,25 @@ def _validate_shared_client(client: httpx.AsyncClient, *, is_direct: bool) -> No
             "(use create_managed_llm_http_client, create_direct_llm_http_client, "
             "or create_disabled_cookie_jar)"
         )
+    transport = client._transport
+    if isinstance(transport, httpx.AsyncHTTPTransport):
+        pool = transport._pool
+        if isinstance(pool, httpcore.AsyncConnectionPool):
+            ssl_context = pool._ssl_context
+            if (
+                not isinstance(ssl_context, ssl.SSLContext)
+                or ssl_context.verify_mode != ssl.CERT_REQUIRED
+                or not ssl_context.check_hostname
+            ):
+                raise ValueError(
+                    "Shared LLM HTTP client must enforce TLS certificate and "
+                    "hostname verification"
+                )
     if is_direct:
         if client._mounts:
             raise ValueError(
                 "Shared direct LLM HTTP client must not configure transport mounts"
             )
-        transport = client._transport
         if not isinstance(transport, OutboundHTTPTransport):
             raise ValueError(
                 "Shared direct LLM HTTP client must use OutboundHTTPTransport "
@@ -1438,6 +1471,16 @@ def _validate_shared_client(client: httpx.AsyncClient, *, is_direct: bool) -> No
             )
         if transport._origin is not None:
             raise ValueError("Shared direct LLM HTTP client must not bind origin_url")
+        pool = transport._pool
+        if (
+            isinstance(pool, httpcore.AsyncHTTPProxy)
+            or not isinstance(pool, httpcore.AsyncConnectionPool)
+            or not isinstance(pool._network_backend, OutboundNetworkBackend)
+        ):
+            raise ValueError(
+                "Shared direct LLM HTTP client must use OutboundNetworkBackend "
+                "(tunnel-proxied transports cannot be shared across tenants)"
+            )
 
 
 class LLMSocketProxy:
@@ -1458,6 +1501,7 @@ class LLMSocketProxy:
         backend: str | None = None,
         managed_client: httpx.AsyncClient | None = None,
         direct_client: httpx.AsyncClient | None = None,
+        max_concurrent_requests: int | None = None,
     ):
         """Initialize the LLM socket proxy.
 
@@ -1480,11 +1524,17 @@ class LLMSocketProxy:
                 for direct passthrough requests, built with
                 ``create_direct_llm_http_client``. The caller retains ownership;
                 ``stop()`` does not close it.
+            max_concurrent_requests: Maximum in-flight upstream requests allowed
+                for this proxy instance. Defaults to ``16`` when sharing an
+                injected client so one slice cannot exhaust a pod-wide pool, and
+                unbounded (``None``) when using proxy-owned clients.
         """
         if managed_client is not None:
             _validate_shared_client(managed_client, is_direct=False)
         if direct_client is not None:
             _validate_shared_client(direct_client, is_direct=True)
+        if max_concurrent_requests is not None and max_concurrent_requests <= 0:
+            raise ValueError("max_concurrent_requests must be a positive integer")
         self.socket_path = socket_path
         self.routing_plan = routing_plan
         self.rewrite_tool_use = rewrite_tool_use
@@ -1493,6 +1543,16 @@ class LLMSocketProxy:
         self._injected_direct_client = direct_client
         self._owns_client = managed_client is None
         self._owns_direct_client = direct_client is None
+        self._max_concurrent_requests = (
+            max_concurrent_requests
+            if max_concurrent_requests is not None
+            else (
+                _DEFAULT_SHARED_MAX_CONCURRENT_REQUESTS
+                if (managed_client is not None or direct_client is not None)
+                else None
+            )
+        )
+        self._active_upstream_requests = 0
         self._server: asyncio.Server | None = None
         self._client: httpx.AsyncClient | None = None
         self._direct_client: httpx.AsyncClient | None = None
@@ -1540,6 +1600,7 @@ class LLMSocketProxy:
         self._stopping = False
         self._error_emitted = False
         self._stream_recoveries = 0
+        self._active_upstream_requests = 0
 
         # Start Unix socket server
         try:
@@ -1848,13 +1909,30 @@ class LLMSocketProxy:
                 )
                 return
 
-            await self._forward_http_backend_request(
-                writer=writer,
-                request=request,
-                trace_request_id=trace_request_id,
-                request_counter=request_counter,
-                started_at=started_at,
-            )
+            if (
+                self._max_concurrent_requests is not None
+                and self._active_upstream_requests >= self._max_concurrent_requests
+            ):
+                await self._write_error_response(
+                    writer,
+                    status_code=429,
+                    detail="Too many concurrent LLM requests for this proxy",
+                    request_counter=request_counter,
+                    trace_request_id=trace_request_id,
+                )
+                return
+
+            self._active_upstream_requests += 1
+            try:
+                await self._forward_http_backend_request(
+                    writer=writer,
+                    request=request,
+                    trace_request_id=trace_request_id,
+                    request_counter=request_counter,
+                    started_at=started_at,
+                )
+            finally:
+                self._active_upstream_requests -= 1
         except Exception as e:
             if not self._is_client_disconnect_error(e) and not writer.is_closing():
                 raise
@@ -2544,12 +2622,13 @@ class LLMSocketProxy:
         reason = _ERROR_MESSAGES.get(status_code, detail)
         # RFC 9110: 405 responses must advertise the accepted methods.
         allow_header = "Allow: GET, POST\r\n" if status_code == 405 else ""
+        retry_after_header = "Retry-After: 1\r\n" if status_code == 429 else ""
         response_head = (
             f"HTTP/1.1 {status_code} {reason}\r\n"
             "Content-Type: application/json\r\n"
             f"Content-Length: {len(body)}\r\n"
             f"X-Request-ID: {trace_request_id}\r\n"
-            "Connection: close\r\n" + allow_header + "\r\n"
+            "Connection: close\r\n" + allow_header + retry_after_header + "\r\n"
         )
         writer.write(response_head.encode("utf-8") + body)
         await writer.drain()
