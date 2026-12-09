@@ -879,4 +879,121 @@ describe("peer stream helpers and grouping", () => {
       true
     )
   })
+
+  it("rejects non-UUID session_id values in parseAgentChunkData", () => {
+    const base = {
+      event_id: "e1",
+      index: 0,
+      chunk: { type: "start", messageId: CHILD_A },
+    }
+    expect(
+      parseAgentChunkData({
+        ...base,
+        session_id: "x/../../other-endpoint",
+        peer: "analyst",
+      })
+    ).toBeNull()
+    expect(
+      parseAgentChunkData({ ...base, session_id: "not-a-uuid" })
+    ).toBeNull()
+    expect(
+      parseAgentChunkData({ ...base, session_id: `  ${CHILD_A}  ` })
+    ).toEqual({
+      ...base,
+      session_id: CHILD_A,
+    })
+  })
+
+  it("records idle persisted baselines monotonically and advances baseline across overlapping generations", async () => {
+    const store = new SubagentStreamStore()
+    store.recordPersistedBaseline(CHILD_A, {
+      texts: 1,
+      compactions: 0,
+      cancellations: 0,
+    })
+    expect(store.getBaseline(CHILD_A)).toEqual({
+      texts: 1,
+      compactions: 0,
+      cancellations: 0,
+    })
+    // Lower baseline cannot regress an already recorded count.
+    store.recordPersistedBaseline(CHILD_A, {
+      texts: 0,
+      compactions: 0,
+      cancellations: 0,
+    })
+    expect(store.getBaseline(CHILD_A)).toEqual({
+      texts: 1,
+      compactions: 0,
+      cancellations: 0,
+    })
+
+    // Turn 1 streams "Done" and closes without release() (overlapping recovery).
+    const unsub = store.subscribe(CHILD_A, () => undefined)
+    for (const [index, chunk] of [
+      { type: "start" as const, messageId: CHILD_A },
+      { type: "text-start" as const, id: "t1" },
+      { type: "text-delta" as const, id: "t1", delta: "Done" },
+    ].entries()) {
+      store.ingest({
+        session_id: CHILD_A,
+        event_id: "t1-e1",
+        index,
+        peer: "analyst",
+        chunk,
+      })
+    }
+    await store.complete()
+
+    // While live session exists, idle recordPersistedBaseline is ignored.
+    store.recordPersistedBaseline(CHILD_A, {
+      texts: 99,
+      compactions: 0,
+      cancellations: 0,
+    })
+    expect(store.getBaseline(CHILD_A).texts).toBe(1)
+
+    // Turn 2 arrives before Turn 1 releases: generation 2 must advance the
+    // baseline past Turn 1's live reply ("Done") so Turn 1's delayed checkpoint
+    // cannot substitute for Turn 2's uncheckpointed "Done".
+    for (const [index, chunk] of [
+      { type: "start" as const, messageId: CHILD_A },
+      { type: "text-start" as const, id: "t2" },
+      { type: "text-delta" as const, id: "t2", delta: "Done" },
+    ].entries()) {
+      store.ingest({
+        session_id: CHILD_A,
+        event_id: "t2-e1",
+        index,
+        peer: "analyst",
+        chunk,
+      })
+    }
+    expect(store.getBaseline(CHILD_A)).toEqual({
+      texts: 2,
+      compactions: 0,
+      cancellations: 0,
+    })
+    const persistedThroughTurn1: UIMessage[] = [
+      { id: "m0", role: "assistant", parts: [{ type: "text", text: "Done" }] },
+      { id: "m1", role: "assistant", parts: [{ type: "text", text: "Done" }] },
+    ]
+    const liveTurn2: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [{ type: "text", text: "Done" }],
+      },
+    ]
+    expect(
+      hasUncheckpointedLiveParts(
+        persistedThroughTurn1,
+        liveTurn2,
+        store.getBaseline(CHILD_A)
+      )
+    ).toBe(true)
+
+    unsub()
+    store.dispose()
+  })
 })

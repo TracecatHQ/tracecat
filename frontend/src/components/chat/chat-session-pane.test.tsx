@@ -38,6 +38,7 @@ import { useGetChatVercel } from "@/hooks/use-chat"
 import { useSessionChannelSync } from "@/hooks/use-session-channel-sync"
 import type { RunningComposer, RunningComposerContext } from "@/lib/extensions"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
+import { SubagentStreamStore } from "@/lib/subagent-stream"
 import { WorkspaceIdProvider } from "@/providers/workspace-id"
 
 // jsdom lacks structuredClone, which readUIMessageStream uses per update.
@@ -57,6 +58,7 @@ const mockUseVercelChatResult = {
   }),
   sendMessage: jest.fn(),
   status: "ready" as ChatStatus,
+  subagentStore: undefined as SubagentStreamStore | undefined,
 }
 
 // Tracecat installs no running composer; tests opt in through this mock.
@@ -1395,6 +1397,137 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     expect(sent.parts[0].data.decisions).toEqual([
       { tool_call_id: "peer-call-err", action: "approve" },
     ])
+  })
+
+  it("still submits a live peer approval when peer recovery is paused (query disabled)", async () => {
+    const peerSessionId = "7c8e9a1b-2d3f-4e5a-8b9c-0d1e2f3a4b5c"
+    const rootMessages: UIMessage[] = [
+      PROMPT,
+      {
+        id: "root-spawn-paused",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "spawn-paused",
+            state: "output-available",
+            input: { name: "analyst", task: "Check alerts" },
+            output: {
+              session_id: peerSessionId,
+              peer: "analyst",
+              status: "running",
+            },
+          } as never,
+        ],
+      },
+    ]
+
+    const store = new SubagentStreamStore()
+    mockUseVercelChatResult.status = "streaming"
+    mockUseVercelChatResult.messages = rootMessages
+    mockUseVercelChatResult.subagentStore = store
+    fetchSession.mockImplementation(((args: { sessionId: string }) => {
+      if (args.sessionId === peerSessionId) {
+        return Promise.reject({ status: 404 })
+      }
+      return Promise.resolve(serverChat(rootMessages))
+    }) as never)
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function PeerApprovalPausedPane() {
+      const { chat } = useGetChatVercel({
+        chatId: SESSION_ID,
+        workspaceId: "workspace-1",
+      })
+      return chat ? (
+        <ChatSessionPane
+          chat={chat}
+          workspaceId="workspace-1"
+          modelInfo={{ name: "gpt-test", provider: "openai" }}
+          placeholder="Ask Tracecat..."
+          surface="workspace-chat"
+          toolsEnabled={false}
+        />
+      ) : null
+    }
+    try {
+      const view = render(
+        <WorkspaceIdProvider workspaceId="workspace-1">
+          <QueryClientProvider client={queryClient}>
+            <PeerApprovalPausedPane />
+          </QueryClientProvider>
+        </WorkspaceIdProvider>
+      )
+
+      const liveApprovalChunks: UIMessageChunk[] = [
+        { type: "start", messageId: peerSessionId },
+        {
+          type: "data-approval-request",
+          data: [
+            {
+              tool_call_id: "peer-call-paused",
+              tool_name: TOOL,
+              args: {},
+              status: "pending",
+            },
+          ],
+        } as unknown as UIMessageChunk,
+      ]
+      act(() => {
+        liveApprovalChunks.forEach((chunk, index) => {
+          store.ingest({
+            session_id: peerSessionId,
+            event_id: "paused-e1",
+            index,
+            peer: "analyst",
+            chunk,
+          })
+        })
+      })
+
+      await screen.findByTestId("approval-card-peer-call-paused")
+
+      // Parent settles while peer history returns 404 -> recovery pauses and
+      // disables the peer query, while the live approval card stays visible.
+      await act(async () => {
+        await store.complete()
+        mockUseVercelChatResult.status = "ready"
+        view.rerender(
+          <WorkspaceIdProvider workspaceId="workspace-1">
+            <QueryClientProvider client={queryClient}>
+              <PeerApprovalPausedPane />
+            </QueryClientProvider>
+          </WorkspaceIdProvider>
+        )
+      })
+
+      await waitFor(() => {
+        const peerQuery = queryClient.getQueryCache().find({
+          queryKey: ["chat", peerSessionId, "workspace-1", "vercel"],
+          exact: true,
+        })
+        expect(peerQuery?.isDisabled()).toBe(true)
+      })
+
+      const peerCard = within(
+        screen.getByTestId("approval-card-peer-call-paused")
+      )
+      fireEvent.click(peerCard.getByRole("button", { name: "Approve" }))
+
+      await waitFor(() =>
+        expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
+      )
+      const [sent] = mockUseVercelChatResult.sendMessage.mock.calls[0]
+      expect(sent.parts[0].data.decisions).toEqual([
+        { tool_call_id: "peer-call-paused", action: "approve" },
+      ])
+    } finally {
+      mockUseVercelChatResult.subagentStore = undefined
+      store.dispose()
+      queryClient.clear()
+    }
   })
 
   it("refreshes a batch in which another surface decided one approval", async () => {

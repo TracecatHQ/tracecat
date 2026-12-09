@@ -21,6 +21,7 @@ import {
   EMPTY_HISTORY_BASELINE,
   type HistoryBaseline,
   hasUncheckpointedLiveParts,
+  maxHistoryBaseline,
   mergePersistedAndLiveMessages,
   type PeerSessionSnapshot,
   type SubagentStreamStore,
@@ -239,16 +240,60 @@ export function useSubagentTranscript({
     () => countHistoryBaseline(persistedMessages),
     [persistedMessages]
   )
+  const settledBaselineRef = useRef<{
+    sessionId: string
+    baseline: HistoryBaseline
+  } | null>(null)
   const hasPersistedHistory =
     persistedSessionId !== undefined &&
     chat !== undefined &&
     !chatFetching &&
     !chatError &&
     hasSavedChildTranscript(chat)
+  // Record settled persisted history while idle (`parentSettled` with no live
+  // generation owned) so reopening Chat populates the store's pre-turn baseline
+  // for both this card and any newly mounted follow-up turn card.
+  useEffect(() => {
+    if (
+      peer &&
+      parentSettled &&
+      persistedSessionId &&
+      !isActiveDirty &&
+      ownedGeneration === null &&
+      chat !== undefined &&
+      !chatError &&
+      hasSavedChildTranscript(chat)
+    ) {
+      settledBaselineRef.current = {
+        sessionId: persistedSessionId,
+        baseline:
+          settledBaselineRef.current?.sessionId === persistedSessionId
+            ? maxHistoryBaseline(
+                settledBaselineRef.current.baseline,
+                persistedBaseline
+              )
+            : persistedBaseline,
+      }
+      context?.store.recordPersistedBaseline(
+        persistedSessionId,
+        persistedBaseline
+      )
+    }
+  }, [
+    chat,
+    chatError,
+    context?.store,
+    isActiveDirty,
+    ownedGeneration,
+    parentSettled,
+    peer,
+    persistedBaseline,
+    persistedSessionId,
+  ])
   // Mark any active peer card dirty as soon as live chunks arrive for a new
-  // generation. Take the pre-turn baseline strictly from history already
-  // adopted by this card or recorded by `SubagentStreamStore` when the
-  // previous turn released — never guessing from query-cache timing.
+  // generation. Take the pre-turn baseline strictly from settled history
+  // recorded by this card or `SubagentStreamStore` — never from mid-turn
+  // reconnect fetches.
   useEffect(() => {
     if (
       keepLiveOverlay &&
@@ -260,19 +305,19 @@ export function useSubagentTranscript({
     ) {
       const storeBaseline =
         context?.store.getBaseline(sessionId) ?? EMPTY_HISTORY_BASELINE
-      setLiveBaseline(
-        adoptedSessionId === sessionId ? persistedBaseline : storeBaseline
-      )
+      const settledBaseline =
+        settledBaselineRef.current?.sessionId === sessionId
+          ? settledBaselineRef.current.baseline
+          : EMPTY_HISTORY_BASELINE
+      setLiveBaseline(maxHistoryBaseline(storeBaseline, settledBaseline))
       setDirtyGeneration({ sessionId, generation: currentGeneration })
     }
   }, [
-    adoptedSessionId,
     context?.store,
     currentGeneration,
     dirtyGeneration,
     effectiveLiveMessage,
     keepLiveOverlay,
-    persistedBaseline,
     sessionId,
   ])
   const liveMessageRef = useRef(effectiveLiveMessage)
@@ -386,6 +431,16 @@ export function useSubagentTranscript({
         context?.store.release(persistedSessionId)
       } else if (parentSettled && ownedGeneration !== null) {
         ownedLiveRef.current = null
+        settledBaselineRef.current = {
+          sessionId: persistedSessionId,
+          baseline:
+            settledBaselineRef.current?.sessionId === persistedSessionId
+              ? maxHistoryBaseline(
+                  settledBaselineRef.current.baseline,
+                  persistedBaseline
+                )
+              : persistedBaseline,
+        }
         context?.store.release(persistedSessionId, {
           expectedGeneration: ownedGeneration,
           adoptedBaseline: persistedBaseline,

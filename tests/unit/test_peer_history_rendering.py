@@ -172,8 +172,8 @@ async def test_list_messages_does_not_attach_author_to_assistant_rows() -> None:
     author_id = uuid.uuid4()
     user_row = SimpleNamespace(
         id=author_id,
-        name="Daryl",
-        email="daryl@example.com",
+        name="Alex Example",
+        email="alex@example.com",
     )
     entries = [
         SimpleNamespace(

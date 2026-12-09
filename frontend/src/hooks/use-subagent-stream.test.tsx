@@ -1466,4 +1466,282 @@ describe("persistent peer transcript overlay", () => {
     store.dispose()
     queryClient.clear()
   })
+
+  it("preserves a repeated reply after reopening Chat when settlement precedes checkpointing", async () => {
+    jest.useFakeTimers()
+    try {
+      const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+      fetchHistory.mockResolvedValue(savedHistory("Done"))
+      const store = new SubagentStreamStore()
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      let status: ChatStatus = "ready"
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <SubagentStreamContext.Provider
+            value={{ store, workspaceId: "workspace-1", status }}
+          >
+            {children}
+          </SubagentStreamContext.Provider>
+        </QueryClientProvider>
+      )
+
+      // Reopened Chat mounts the historical Turn 1 card while idle and loads "Done".
+      const turn1Card = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: true,
+            isPeer: true,
+            keepLiveOverlay: false,
+          }),
+        { wrapper }
+      )
+      await waitFor(() =>
+        expect(
+          turn1Card.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Done"])
+      )
+      expect(store.getBaseline(CHILD_ID).texts).toBe(1)
+
+      // User starts Turn 2: peer replies "Done" again and a new Turn 2 card mounts.
+      let turn2Live = true
+      status = "streaming"
+      turn1Card.rerender()
+      const turn2Card = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: !turn2Live,
+            isPeer: true,
+            keepLiveOverlay: turn2Live,
+          }),
+        { wrapper }
+      )
+      act(() => {
+        const chunks: UIMessageChunk[] = [
+          { type: "start", messageId: CHILD_ID },
+          { type: "text-start", id: "reopen-t2" },
+          { type: "text-delta", id: "reopen-t2", delta: "Done" },
+        ]
+        chunks.forEach((chunk, index) =>
+          store.ingest({
+            session_id: CHILD_ID,
+            event_id: "reopen-t2-e1",
+            index,
+            peer: "analyst",
+            chunk,
+          })
+        )
+      })
+      await waitFor(() =>
+        expect(
+          turn2Card.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Done", "Done"])
+      )
+
+      // Settlement arrives before Turn 2 checkpoints (server still returns single "Done").
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turn2Live = false
+        turn1Card.rerender()
+        turn2Card.rerender()
+      })
+      await waitFor(() =>
+        expect(fetchHistory.mock.calls.length).toBeGreaterThanOrEqual(2)
+      )
+      // Must NOT discard Turn 2's "Done" or release the live snapshot.
+      expect(store.getMessage(CHILD_ID)).toBeDefined()
+      expect(
+        turn2Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Done", "Done"])
+
+      // Once Turn 2 checkpoints on the server, the 3 s recovery poll adopts and releases.
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m1",
+            role: "assistant",
+            parts: [{ type: "text", text: "Done" }],
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            parts: [{ type: "text", text: "Done" }],
+          },
+        ],
+      } as AgentSessionsGetSessionVercelResponse)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() => expect(store.getMessage(CHILD_ID)).toBeUndefined())
+      expect(
+        turn2Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Done", "Done"])
+
+      turn2Card.unmount()
+      turn1Card.unmount()
+      store.dispose()
+      queryClient.clear()
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
+  })
+
+  it("advances baseline when turn 2 overlaps uncheckpointed turn 1 recovery with an identical reply", async () => {
+    jest.useFakeTimers()
+    try {
+      const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+      fetchHistory.mockResolvedValue(savedHistory())
+      const store = new SubagentStreamStore()
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      let status: ChatStatus = "streaming"
+      let turn1Live = true
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <SubagentStreamContext.Provider
+            value={{ store, workspaceId: "workspace-1", status }}
+          >
+            {children}
+          </SubagentStreamContext.Provider>
+        </QueryClientProvider>
+      )
+
+      const turn1Card = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: !turn1Live,
+            isPeer: true,
+            keepLiveOverlay: turn1Live,
+          }),
+        { wrapper }
+      )
+      act(() => {
+        const t1Chunks: UIMessageChunk[] = [
+          { type: "start", messageId: CHILD_ID },
+          { type: "text-start", id: "ov-t1" },
+          { type: "text-delta", id: "ov-t1", delta: "Done" },
+        ]
+        t1Chunks.forEach((chunk, index) =>
+          store.ingest({
+            session_id: CHILD_ID,
+            event_id: "ov-t1-e1",
+            index,
+            peer: "analyst",
+            chunk,
+          })
+        )
+      })
+      await waitFor(() => expect(turn1Card.result.current.isLive).toBe(true))
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turn1Live = false
+        turn1Card.rerender()
+      })
+      // Turn 1 still recovering (server has not checkpointed Turn 1 yet).
+      expect(store.getMessage(CHILD_ID)).toBeDefined()
+
+      // Turn 2 starts before Turn 1 releases; server now catches up through Turn 1 only.
+      fetchHistory.mockResolvedValue(savedHistory("Done"))
+      let turn2Live = true
+      status = "streaming"
+      turn1Card.rerender()
+      const turn2Card = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: !turn2Live,
+            isPeer: true,
+            keepLiveOverlay: turn2Live,
+          }),
+        { wrapper }
+      )
+      act(() => {
+        const t2Chunks: UIMessageChunk[] = [
+          { type: "start", messageId: CHILD_ID },
+          { type: "text-start", id: "ov-t2" },
+          { type: "text-delta", id: "ov-t2", delta: "Done" },
+        ]
+        t2Chunks.forEach((chunk, index) =>
+          store.ingest({
+            session_id: CHILD_ID,
+            event_id: "ov-t2-e1",
+            index,
+            peer: "analyst",
+            chunk,
+          })
+        )
+      })
+      await waitFor(() =>
+        expect(
+          turn2Card.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Done", "Done"])
+      )
+
+      // Turn 2 settles before Turn 2 checkpoints: Turn 1's "Done" must NOT release Turn 2.
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turn2Live = false
+        turn1Card.rerender()
+        turn2Card.rerender()
+      })
+      await waitFor(() =>
+        expect(fetchHistory.mock.calls.length).toBeGreaterThanOrEqual(2)
+      )
+      expect(store.getMessage(CHILD_ID)).toBeDefined()
+      expect(
+        turn2Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Done", "Done"])
+
+      // Once Turn 2 checkpoints, recovery completes and releases the live snapshot.
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m1",
+            role: "assistant",
+            parts: [{ type: "text", text: "Done" }],
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            parts: [{ type: "text", text: "Done" }],
+          },
+        ],
+      } as AgentSessionsGetSessionVercelResponse)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() => expect(store.getMessage(CHILD_ID)).toBeUndefined())
+
+      turn2Card.unmount()
+      turn1Card.unmount()
+      store.dispose()
+      queryClient.clear()
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
+  })
 })

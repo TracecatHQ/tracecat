@@ -98,6 +98,7 @@ export function parseAgentChunkData(data: unknown): AgentChunkData | null {
   >
   if (
     typeof session_id !== "string" ||
+    !UUID_PATTERN.test(session_id.trim()) ||
     typeof event_id !== "string" ||
     typeof index !== "number" ||
     !chunk ||
@@ -107,7 +108,7 @@ export function parseAgentChunkData(data: unknown): AgentChunkData | null {
     return null
   }
   const parsed: AgentChunkData = {
-    session_id,
+    session_id: session_id.trim(),
     event_id,
     index,
     chunk: chunk as UIMessageChunk,
@@ -429,6 +430,49 @@ function normalizeBaseline(
     return { texts: baseline, compactions: 0, cancellations: 0 }
   }
   return baseline
+}
+
+/** Return the component-wise maximum of two monotonic history baselines. */
+export function maxHistoryBaseline(
+  a: HistoryBaseline,
+  b: HistoryBaseline
+): HistoryBaseline {
+  return {
+    texts: Math.max(a.texts, b.texts),
+    compactions: Math.max(a.compactions, b.compactions),
+    cancellations: Math.max(a.cancellations, b.cancellations),
+  }
+}
+
+function addHistoryBaselines(
+  a: HistoryBaseline,
+  b: HistoryBaseline
+): HistoryBaseline {
+  return {
+    texts: a.texts + b.texts,
+    compactions: a.compactions + b.compactions,
+    cancellations: a.cancellations + b.cancellations,
+  }
+}
+
+function countLiveHistoryBaseline(message: UIMessage): HistoryBaseline {
+  let texts = 0
+  let compactions = 0
+  let cancellations = 0
+  for (const part of message.parts) {
+    if (
+      message.role === "assistant" &&
+      (part.type === "text" || part.type === "reasoning") &&
+      part.text.trim()
+    ) {
+      texts += 1
+    } else if (getCompactionPhase(part) === "completed") {
+      compactions += 1
+    } else if (getCancelledSignature(part) !== null) {
+      cancellations += 1
+    }
+  }
+  return { texts, compactions, cancellations }
 }
 
 /** Count monotonic persisted assistant texts and markers across messages. */
@@ -866,6 +910,16 @@ export class SubagentStreamStore {
     if (session.closed) {
       // A brand-new event arrived after the previous run completed (e.g. a
       // persistent peer woken in a follow-up turn before release() ran).
+      // Carry forward the previous generation's live output into the baseline
+      // so its delayed checkpoint cannot later substitute for this new turn.
+      const prevLiveBaseline = session.message
+        ? countLiveHistoryBaseline(session.message)
+        : EMPTY_HISTORY_BASELINE
+      const nextBaseline = maxHistoryBaseline(
+        this.adoptedBaselines.get(key) ?? EMPTY_HISTORY_BASELINE,
+        addHistoryBaselines(session.baseline, prevLiveBaseline)
+      )
+      this.adoptedBaselines.set(key, nextBaseline)
       session = this.createSession(
         data.session_id,
         session.seenKeys,
@@ -911,6 +965,20 @@ export class SubagentStreamStore {
       this.sessions.get(key)?.baseline ??
       this.adoptedBaselines.get(key) ??
       EMPTY_HISTORY_BASELINE
+    )
+  }
+
+  /**
+   * Record a settled persisted history baseline observed while no live session
+   * is active, so a follow-up turn after reopening Chat inherits prior counts.
+   */
+  recordPersistedBaseline(sessionId: string, baseline: HistoryBaseline): void {
+    const key = normalizeSessionId(sessionId)
+    if (this.sessions.has(key)) return
+    const existing = this.adoptedBaselines.get(key)
+    this.adoptedBaselines.set(
+      key,
+      existing ? maxHistoryBaseline(existing, baseline) : baseline
     )
   }
 
@@ -985,7 +1053,13 @@ export class SubagentStreamStore {
       return
     }
     if (options?.adoptedBaseline) {
-      this.adoptedBaselines.set(key, options.adoptedBaseline)
+      const existing = this.adoptedBaselines.get(key)
+      this.adoptedBaselines.set(
+        key,
+        existing
+          ? maxHistoryBaseline(existing, options.adoptedBaseline)
+          : options.adoptedBaseline
+      )
     }
     const wasPeer = Boolean(session.peer)
     this.sessions.delete(key)

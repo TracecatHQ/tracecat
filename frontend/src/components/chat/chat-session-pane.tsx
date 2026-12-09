@@ -868,6 +868,19 @@ export function ChatSessionPane({
       await Promise.all(
         [...peerIds].map(async (peerId) => {
           const peerKey = ["chat", peerId, workspaceId, "vercel"]
+          const peerQuery = queryClient
+            .getQueryCache()
+            .find({ queryKey: peerKey, exact: true })
+          if (!peerQuery) {
+            return
+          }
+          if (peerQuery.isDisabled()) {
+            // Paused recovery disables the peer query so `refetchQueries`
+            // silently skips it; fall through to server validation instead of
+            // falsely reporting the approval as already decided.
+            peerRefreshFailed = true
+            return
+          }
           try {
             await queryClient.refetchQueries(
               { queryKey: peerKey, exact: true },
@@ -876,12 +889,14 @@ export function ChatSessionPane({
             const peerChat = queryClient.getQueryData<
               AgentSessionReadVercel | ChatReadVercel
             >(peerKey)
-            if (peerChat) {
-              for (const id of getPendingApprovalIds(
-                (peerChat.messages ?? []).map(toUIMessage)
-              )) {
-                pending.add(id)
-              }
+            if (!peerChat || peerQuery.state.status === "error") {
+              peerRefreshFailed = true
+              return
+            }
+            for (const id of getPendingApprovalIds(
+              (peerChat.messages ?? []).map(toUIMessage)
+            )) {
+              pending.add(id)
             }
           } catch {
             // If we cannot verify fresh peer approval state, return null so
