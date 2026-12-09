@@ -2187,7 +2187,9 @@ async def test_build_token_scoped_tools_lists_granted_resource_tools(
     )
     monkeypatch.setattr(trusted_server, "list_resource_tools", fake_list_resource_tools)
 
-    build = await trusted_server._build_token_scoped_tools(_resource_claims())
+    build = await trusted_server._build_token_scoped_tools(
+        _resource_claims().model_copy(update={"allowed_actions": []})
+    )
 
     assert [tool.name for tool in build.tools] == [
         "resource__table__alerts__search_rows"
@@ -2210,7 +2212,9 @@ async def test_listing_missing_a_resource_tool_is_not_cached(
     )
     monkeypatch.setattr(trusted_server, "list_resource_tools", no_resource_tools)
 
-    build = await trusted_server._build_token_scoped_tools(_resource_claims())
+    build = await trusted_server._build_token_scoped_tools(
+        _resource_claims().model_copy(update={"allowed_actions": []})
+    )
 
     assert build.tools == []
     assert not build.cacheable
@@ -2997,6 +3001,33 @@ async def test_scope_tool_cache_never_shares_across_org_workspace_or_scope_chang
             f"Cache key collided for {label}"
         )
 
+    # Identical legacy user-MCP claims differing only in headers must also get distinct keys.
+    legacy_a = base.model_copy(
+        update={
+            "user_mcp_servers": [
+                UserMCPServerClaim(
+                    name="Legacy",
+                    url="https://mcp.example.com",
+                    headers={"Authorization": "Bearer secret-a"},
+                )
+            ]
+        }
+    )
+    legacy_b = base.model_copy(
+        update={
+            "user_mcp_servers": [
+                UserMCPServerClaim(
+                    name="Legacy",
+                    url="https://mcp.example.com",
+                    headers={"Authorization": "Bearer secret-b"},
+                )
+            ]
+        }
+    )
+    assert trusted_server._tool_cache_key(legacy_a) != trusted_server._tool_cache_key(
+        legacy_b
+    )
+
     # Also verify end-to-end through TokenScopedFastMCP for different orgs and workspaces.
     build_count = 0
 
@@ -3238,3 +3269,88 @@ async def test_scope_tool_cache_respects_lru_bound_and_mutable_ttl(
     now[0] += trusted_server._USER_MCP_DISCOVERY_CACHE_TTL_SECONDS + 1.0
     await server.list_tools()
     assert build_calls == 7
+
+
+@pytest.mark.anyio
+async def test_scope_tool_cache_skips_degraded_registry_or_internal_catalog_and_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A build missing a registry or internal tool definition is not cached, so the next slice retries."""
+    monkeypatch.setattr("tracecat.config.TRACECAT__SERVICE_KEY", "test-service-key")
+    org_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    lock = RegistryLock(
+        origins={"tracecat_registry": "v1"},
+        actions={
+            "core.alpha": "tracecat_registry",
+            "core.beta": "tracecat_registry",
+        },
+    )
+    token = mint_mcp_token(
+        workspace_id=workspace_id,
+        organization_id=org_id,
+        session_id=uuid.uuid4(),
+        allowed_actions=["core.alpha", "core.beta"],
+        registry_lock=lock,
+    )
+
+    fetch_calls = 0
+
+    async def flaky_fetch(
+        action_names: list[str],
+        registry_lock: RegistryLock,
+        organization_id: uuid.UUID,
+    ) -> dict[str, MCPToolDefinition]:
+        nonlocal fetch_calls
+        del registry_lock, organization_id
+        fetch_calls += 1
+        # First call drops core.beta (simulating a transient definition fetch error).
+        present = action_names[:1] if fetch_calls == 1 else action_names
+        return {
+            name: MCPToolDefinition(
+                name=name,
+                description=f"Desc {name}",
+                parameters_json_schema={"type": "object"},
+            )
+            for name in present
+        }
+
+    monkeypatch.setattr(trusted_server, "fetch_tool_definitions_for_lock", flaky_fetch)
+    monkeypatch.setattr(
+        trusted_server,
+        "get_http_headers",
+        lambda include: {"authorization": f"Bearer {token}"},
+    )
+
+    server = trusted_server.TokenScopedFastMCP("test")
+
+    # Build 1 is degraded (missing core.beta) -> must NOT populate _tool_cache.
+    degraded = await server.list_tools()
+    assert [tool.name for tool in degraded] == ["core__alpha"]
+    assert fetch_calls == 1
+    assert len(server._tool_cache) == 0
+
+    # Build 2 retries and gets all tools -> populates _tool_cache.
+    complete = await server.list_tools()
+    assert [tool.name for tool in complete] == ["core__alpha", "core__beta"]
+    assert fetch_calls == 2
+    assert len(server._tool_cache) == 1
+
+    # Build 3 hits the cache.
+    cached = await server.list_tools()
+    assert [tool.name for tool in cached] == ["core__alpha", "core__beta"]
+    assert fetch_calls == 2
+
+    # Missing internal tool definition is likewise marked non-cacheable.
+    missing_internal_claims = MCPTokenClaims(
+        organization_id=org_id,
+        workspace_id=workspace_id,
+        session_id=uuid.uuid4(),
+        allowed_actions=[],
+        allowed_internal_tools=["internal.nonexistent.tool"],
+        registry_lock=RegistryLock(origins={}, actions={}),
+    )
+    internal_build = await trusted_server._build_token_scoped_tools(
+        missing_internal_claims
+    )
+    assert internal_build.cacheable is False

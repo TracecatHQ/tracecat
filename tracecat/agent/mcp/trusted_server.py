@@ -1057,7 +1057,8 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
         **get_builder_internal_tool_definitions(),
         **plugin_internal_tool_definitions(),
     }
-    for tool_name in _internal_tool_names(claims):
+    internal_tool_names = _internal_tool_names(claims)
+    for tool_name in internal_tool_names:
         if definition := internal_definitions.get(tool_name):
             tools.append(
                 _build_scoped_tool(
@@ -1134,9 +1135,12 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
     return _TokenScopedToolBuild(
         tools=tools,
         failed_user_mcp_servers=failed_user_mcp_servers,
-        # Resource tools missing from the listing are dropped live; do not cache.
+        # Missing registry, internal, resource, or user-MCP definitions must
+        # not be pinned in the shared scope cache.
         cacheable=not unavailable_user_mcp_tool_names
         and not failed_user_mcp_servers
+        and registry_tool_count == len(registry_action_names)
+        and internal_tool_count == len(internal_tool_names)
         and len(resource_definitions) == len(claims.resource_grants),
     )
 
