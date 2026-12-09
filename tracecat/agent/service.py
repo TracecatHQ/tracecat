@@ -794,9 +794,7 @@ class AgentManagementService(BaseOrgService):
         if credentials is None:
             return None
 
-        target_credentials = self._catalog_target_credentials(row)
-        if not target_credentials:
-            target_credentials = self._catalog_encrypted_target_credentials(row)
+        target_credentials = self._resolve_cloud_target_values(row)
         runtime_credentials = credentials | target_credentials
         return await self._augment_runtime_provider_credentials(
             row.model_provider,
@@ -1169,6 +1167,34 @@ class AgentManagementService(BaseOrgService):
             registry_secrets.reset_context(secrets_token)
 
     @staticmethod
+    def _has_cloud_model_target(
+        provider: str, target_values: Mapping[str, str]
+    ) -> bool:
+        """Whether ``target_values`` carries the invocation target for ``provider``."""
+        if provider == "bedrock":
+            return bool(
+                target_values.get("AWS_INFERENCE_PROFILE_ID")
+                or target_values.get("AWS_MODEL_ID")
+            )
+        if provider == "azure_openai":
+            return bool(target_values.get("AZURE_DEPLOYMENT_NAME"))
+        if provider == "azure_ai":
+            return bool(target_values.get("AZURE_AI_MODEL_NAME"))
+        if provider == "vertex_ai":
+            return bool(target_values.get("VERTEX_AI_MODEL"))
+        return True
+
+    def _resolve_cloud_target_values(self, row: AgentCatalog) -> dict[str, str]:
+        """Resolve cloud invocation targets from plaintext metadata, falling back to
+        migrated encrypted config whenever the invocation target key itself is absent
+        (for example after a Converse-only metadata update).
+        """
+        targets = self._catalog_target_credentials(row)
+        if not self._has_cloud_model_target(row.model_provider, targets):
+            targets = self._catalog_encrypted_target_credentials(row) | targets
+        return targets
+
+    @staticmethod
     def _apply_cloud_model_target(
         model_config: ModelConfig,
         *,
@@ -1297,17 +1323,18 @@ class AgentManagementService(BaseOrgService):
                     catalog_id=catalog_id,
                 )
                 if _is_cloud_provider(row.model_provider):
-                    targets = self._catalog_target_credentials(
-                        row
-                    ) or self._catalog_encrypted_target_credentials(row)
-                    model_config = self._apply_cloud_model_target(
-                        model_config,
-                        provider=row.model_provider,
-                        catalog_id=catalog_id,
-                        target_values=targets,
-                    )
-                yield model_config
-                return
+                    targets = self._resolve_cloud_target_values(row)
+                    if self._has_cloud_model_target(row.model_provider, targets):
+                        yield self._apply_cloud_model_target(
+                            model_config,
+                            provider=row.model_provider,
+                            catalog_id=catalog_id,
+                            target_values=targets,
+                        )
+                        return
+                else:
+                    yield model_config
+                    return
 
         model_config = ModelConfig.model_construct(
             name=catalog_entry.model_name if catalog_entry else "",
@@ -1464,25 +1491,27 @@ class AgentManagementService(BaseOrgService):
                             return
                     elif not is_gateway_provider(preset_config.model_provider):
                         if _is_cloud_provider(row.model_provider):
-                            target_config = self._apply_cloud_model_target(
-                                ModelConfig.model_construct(
-                                    name=preset_config.model_name,
+                            targets = self._resolve_cloud_target_values(row)
+                            if self._has_cloud_model_target(
+                                row.model_provider, targets
+                            ):
+                                target_config = self._apply_cloud_model_target(
+                                    ModelConfig.model_construct(
+                                        name=preset_config.model_name,
+                                        provider=row.model_provider,
+                                        catalog_id=catalog_id,
+                                    ),
                                     provider=row.model_provider,
                                     catalog_id=catalog_id,
-                                ),
-                                provider=row.model_provider,
-                                catalog_id=catalog_id,
-                                target_values=self._catalog_target_credentials(row)
-                                or self._catalog_encrypted_target_credentials(row),
-                            )
-                            preset_config = replace(
-                                preset_config, model_name=target_config.name
-                            )
-                        yield preset_config
-                        return
-            elif not is_gateway_provider(preset_config.model_provider):
-                yield preset_config
-                return
+                                    target_values=targets,
+                                )
+                                yield replace(
+                                    preset_config, model_name=target_config.name
+                                )
+                                return
+                        else:
+                            yield preset_config
+                            return
 
         credentials: dict[str, str] | None = None
         workspace_credentials_checked = False

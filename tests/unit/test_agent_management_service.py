@@ -1280,6 +1280,108 @@ async def test_with_preset_config_without_credentials_resolves_cloud_invocation_
     cast(AsyncMock, service.get_runtime_provider_credentials).assert_not_awaited()
 
 
+@pytest.mark.anyio
+async def test_with_preset_config_without_credentials_keeps_external_secret_check_for_legacy_preset(
+    role: Role,
+) -> None:
+    """Non-catalog presets keep workspace credential loading so external secret entitlements
+    still run before dispatch."""
+    legacy_config = replace(_OPUS_CONFIG, catalog_id=None)
+    service = _service_with_preset(
+        role,
+        legacy_config,
+        workspace_credentials=None,
+        runtime_credentials=None,
+    )
+    service.get_workspace_runtime_provider_credentials = AsyncMock(
+        side_effect=TracecatNotFoundError("EXTERNAL_SECRET_STORES entitlement required")
+    )
+
+    with pytest.raises(
+        TracecatNotFoundError, match="EXTERNAL_SECRET_STORES entitlement required"
+    ):
+        async with service.with_preset_config(
+            preset_id=uuid.uuid4(), load_credentials=False
+        ):
+            pass
+
+    service.get_workspace_runtime_provider_credentials.assert_awaited_once_with(
+        legacy_config.model_provider
+    )
+
+
+@pytest.mark.anyio
+async def test_with_model_config_without_credentials_handles_converse_only_bedrock_metadata(
+    role: Role,
+) -> None:
+    """Converse-only Bedrock metadata still resolves invocation targets from encrypted
+    catalog config or org secrets instead of failing on a truthy metadata dict."""
+    catalog_id = uuid.uuid4()
+    service = AgentManagementService(AsyncMock(), role=role)
+    service._get_default_model_catalog_id_setting = AsyncMock(return_value=catalog_id)
+
+    # Case 1: Converse-only metadata + target inside migrated encrypted_config.
+    converse_encrypted_row = SimpleNamespace(
+        id=catalog_id,
+        model_provider="bedrock",
+        model_name="Bedrock Claude",
+        custom_provider_id=None,
+        model_metadata={"use_converse": True},
+        encrypted_config=b"encrypted-blob",
+    )
+    service.session = AsyncMock()
+    service.session.execute = AsyncMock(
+        return_value=SimpleNamespace(scalar_one_or_none=lambda: converse_encrypted_row)
+    )
+    service.get_catalog_credentials = AsyncMock(
+        side_effect=AssertionError("should resolve from encrypted_config fallback")
+    )
+    service._catalog_encrypted_target_credentials = lambda row: {
+        "AWS_INFERENCE_PROFILE_ID": "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    }
+
+    with patch(
+        "tracecat.agent.service.AgentModelAccessService.is_catalog_enabled",
+        AsyncMock(return_value=True),
+    ):
+        async with service.with_model_config(load_credentials=False) as model_config:
+            assert model_config.provider == "bedrock"
+            assert model_config.name == "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+
+    # Case 2: Converse-only metadata + no encrypted_config (target lives in org secret).
+    converse_org_secret_row = SimpleNamespace(
+        id=catalog_id,
+        model_provider="bedrock",
+        model_name="Bedrock Claude",
+        custom_provider_id=None,
+        model_metadata={"use_converse": True},
+        encrypted_config=None,
+    )
+    service.session.execute = AsyncMock(
+        side_effect=[
+            SimpleNamespace(scalar_one_or_none=lambda: converse_org_secret_row),
+            SimpleNamespace(scalar_one=lambda: converse_org_secret_row),
+        ]
+    )
+    service._catalog_encrypted_target_credentials = lambda row: {}
+    service.get_catalog_credentials = AsyncMock(
+        return_value={
+            "AWS_MODEL_ID": "anthropic.claude-3-7-sonnet-20250219-v1:0",
+            "AWS_BEDROCK_USE_CONVERSE": "true",
+        }
+    )
+
+    with patch(
+        "tracecat.agent.service.AgentModelAccessService.is_catalog_enabled",
+        AsyncMock(return_value=True),
+    ):
+        async with service.with_model_config(load_credentials=False) as model_config:
+            assert model_config.provider == "bedrock"
+            assert model_config.name == "anthropic.claude-3-7-sonnet-20250219-v1:0"
+
+    service.get_catalog_credentials.assert_awaited_once_with(catalog_id)
+
+
 @pytest.mark.parametrize(
     ("metadata", "target_key", "expected_flag"),
     [
