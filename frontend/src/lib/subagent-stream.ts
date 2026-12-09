@@ -392,9 +392,14 @@ function normalizeSessionId(sessionId: string): string {
   return sessionId.toLowerCase()
 }
 
+function isTerminalToolState(state: string): boolean {
+  return state === "output-available" || state === "output-error"
+}
+
 /**
  * Append live peer chunks onto persisted history without duplicating parts
- * that were already checkpointed (for example after a reconnect replay).
+ * that were already checkpointed (for example after a reconnect replay),
+ * while allowing live terminal tool outputs to supersede earlier pending calls.
  */
 export function mergePersistedAndLiveMessages(
   persisted: readonly UIMessage[],
@@ -403,12 +408,24 @@ export function mergePersistedAndLiveMessages(
   if (persisted.length === 0) return [...liveMessages]
   if (liveMessages.length === 0) return [...persisted]
 
-  const persistedToolCallIds = new Set<string>()
+  const persistedToolState = new Map<string, "terminal" | "pending">()
+  const persistedToolInput = new Map<string, unknown>()
   const persistedApprovalIds = new Set<string>()
   for (const message of persisted) {
     for (const part of message.parts) {
       if (isToolUIPart(part)) {
-        persistedToolCallIds.add(part.toolCallId)
+        const nextState = isTerminalToolState(part.state)
+          ? "terminal"
+          : "pending"
+        if (
+          nextState === "terminal" ||
+          !persistedToolState.has(part.toolCallId)
+        ) {
+          persistedToolState.set(part.toolCallId, nextState)
+        }
+        if (part.input !== undefined) {
+          persistedToolInput.set(part.toolCallId, part.input)
+        }
       } else if (
         part.type === "data-approval-request" &&
         "data" in part &&
@@ -454,12 +471,25 @@ export function mergePersistedAndLiveMessages(
     }
   }
 
+  const supersededToolCallIds = new Set<string>()
   const dedupedLive: UIMessage[] = []
   for (const message of liveMessages) {
     const remainingParts: UIMessage["parts"] = []
     for (const part of message.parts) {
       if (isToolUIPart(part)) {
-        if (persistedToolCallIds.has(part.toolCallId)) continue
+        const existingState = persistedToolState.get(part.toolCallId)
+        if (existingState === "terminal") continue
+        if (existingState === "pending") {
+          if (!isTerminalToolState(part.state)) continue
+          supersededToolCallIds.add(part.toolCallId)
+          const savedInput = persistedToolInput.get(part.toolCallId)
+          if (part.input === undefined && savedInput !== undefined) {
+            remainingParts.push({ ...part, input: savedInput })
+          } else {
+            remainingParts.push(part)
+          }
+          continue
+        }
         remainingParts.push(part)
         continue
       }
@@ -503,9 +533,50 @@ export function mergePersistedAndLiveMessages(
     }
   }
 
-  return dedupedLive.length > 0
-    ? [...persisted, ...dedupedLive]
-    : [...persisted]
+  if (dedupedLive.length === 0) {
+    return [...persisted]
+  }
+  if (supersededToolCallIds.size === 0) {
+    return [...persisted, ...dedupedLive]
+  }
+
+  // Drop persisted pending tool calls and approval cards that now have a
+  // live terminal result in `dedupedLive`.
+  const filteredPersisted: UIMessage[] = []
+  for (const message of persisted) {
+    const keptParts: UIMessage["parts"] = []
+    for (const part of message.parts) {
+      if (isToolUIPart(part) && supersededToolCallIds.has(part.toolCallId)) {
+        continue
+      }
+      if (
+        part.type === "data-approval-request" &&
+        "data" in part &&
+        Array.isArray(part.data)
+      ) {
+        const remainingCards = part.data.filter(
+          (item) =>
+            !(
+              item &&
+              typeof item === "object" &&
+              typeof (item as { tool_call_id?: unknown }).tool_call_id ===
+                "string" &&
+              supersededToolCallIds.has(
+                (item as { tool_call_id: string }).tool_call_id
+              )
+            )
+        )
+        if (remainingCards.length === 0) continue
+        keptParts.push({ ...part, data: remainingCards })
+        continue
+      }
+      keptParts.push(part)
+    }
+    if (keptParts.length > 0) {
+      filteredPersisted.push({ ...message, parts: keptParts })
+    }
+  }
+  return [...filteredPersisted, ...dedupedLive]
 }
 
 const EMPTY_PEER_SESSIONS: readonly PeerSessionSnapshot[] = []

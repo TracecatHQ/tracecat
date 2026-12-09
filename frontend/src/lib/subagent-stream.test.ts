@@ -488,4 +488,64 @@ describe("peer stream helpers and grouping", () => {
     expect(merged).toHaveLength(4)
     expect(merged[3]?.parts).toHaveLength(2)
   })
+
+  it("supersedes persisted pending tool calls and approvals when live terminal output arrives", () => {
+    const persisted: UIMessage[] = [
+      {
+        id: "p-pending",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-bash",
+            toolCallId: "call-approval",
+            state: "input-available",
+            input: { command: "rm -rf /tmp/test" },
+          } as never,
+          {
+            type: "data-approval-request",
+            data: [
+              {
+                tool_call_id: "call-approval",
+                tool_name: "bash",
+                args: { command: "rm -rf /tmp/test" },
+              },
+            ],
+          } as never,
+        ],
+      },
+    ]
+
+    const liveCompleted: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-bash",
+            toolCallId: "call-approval",
+            state: "output-available",
+            output: "deleted",
+          } as never,
+          { type: "text", text: "Cleanup complete" },
+        ],
+      },
+    ]
+
+    const merged = mergePersistedAndLiveMessages(persisted, liveCompleted)
+    const allParts = merged.flatMap((m) => m.parts)
+    const toolParts = allParts.filter(
+      (p) => "toolCallId" in p && p.toolCallId === "call-approval"
+    )
+    expect(toolParts).toHaveLength(1)
+    expect(toolParts[0]).toMatchObject({
+      state: "output-available",
+      input: { command: "rm -rf /tmp/test" },
+      output: "deleted",
+    })
+    expect(allParts.some((p) => p.type === "data-approval-request")).toBe(false)
+    expect(allParts).toContainEqual({
+      type: "text",
+      text: "Cleanup complete",
+    })
+  })
 })

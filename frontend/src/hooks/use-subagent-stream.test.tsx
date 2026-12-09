@@ -548,4 +548,199 @@ describe("persistent peer transcript overlay", () => {
     store.dispose()
     queryClient.clear()
   })
+
+  it("does not terminate an active peer stream when an older turn card opens", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValue(savedHistory("Turn 1 saved"))
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status: "streaming" }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+
+    // Current turn peer card is streaming live.
+    const liveCard = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: false,
+          isPeer: true,
+          keepLiveOverlay: true,
+        }),
+      { wrapper }
+    )
+    act(() => {
+      const startChunks: UIMessageChunk[] = [
+        { type: "start", messageId: CHILD_ID },
+        { type: "text-start", id: "live-t1" },
+        { type: "text-delta", id: "live-t1", delta: "New progress" },
+      ]
+      startChunks.forEach((chunk, index) =>
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "live-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      )
+    })
+    await waitFor(() =>
+      expect(liveCard.result.current.messages[0]?.parts).toContainEqual(
+        expect.objectContaining({ text: "New progress" })
+      )
+    )
+
+    // User opens an older turn's historical card for the same peer while live streams.
+    const historicalCard = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: true,
+          isPeer: true,
+          keepLiveOverlay: false,
+        }),
+      { wrapper }
+    )
+    await waitFor(() => {
+      expect(fetchHistory).toHaveBeenCalledTimes(1)
+      expect(historicalCard.result.current.messages[0]?.parts).toContainEqual(
+        expect.objectContaining({ text: "Turn 1 saved" })
+      )
+    })
+
+    // The active reader must remain open and accept subsequent deltas cleanly.
+    act(() => {
+      store.ingest({
+        session_id: CHILD_ID,
+        event_id: "live-e2",
+        index: 0,
+        peer: "analyst",
+        chunk: { type: "text-delta", id: "live-t1", delta: " and more" },
+      })
+    })
+    await waitFor(() =>
+      expect(liveCard.result.current.messages[0]?.parts).toContainEqual(
+        expect.objectContaining({ text: "New progress and more" })
+      )
+    )
+
+    historicalCard.unmount()
+    liveCard.unmount()
+    store.dispose()
+    queryClient.clear()
+  })
+
+  it("refetches updated peer history when an approval continuation settles", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValueOnce(savedHistory("Before approval"))
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let status: ChatStatus = "ready"
+    let finished = true
+    let keepLiveOverlay = false
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+
+    const view = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished,
+          isPeer: true,
+          keepLiveOverlay,
+        }),
+      { wrapper }
+    )
+
+    // Initial paused history adopted.
+    await waitFor(() => {
+      expect(fetchHistory).toHaveBeenCalledTimes(1)
+      expect(view.result.current.messages[0]?.parts).toContainEqual(
+        expect.objectContaining({ text: "Before approval" })
+      )
+    })
+
+    // Approval resumes the same turn: root streams and peer emits new output.
+    act(() => {
+      status = "streaming"
+      finished = false
+      keepLiveOverlay = true
+      view.rerender()
+      const resumedChunks: UIMessageChunk[] = [
+        { type: "start", messageId: CHILD_ID },
+        { type: "text-start", id: "resumed-t1" },
+        { type: "text-delta", id: "resumed-t1", delta: "After approval" },
+      ]
+      resumedChunks.forEach((chunk, index) =>
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "resumed-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      )
+    })
+    await waitFor(() => {
+      const texts = view.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+      expect(texts).toEqual(["Before approval", "After approval"])
+    })
+
+    // Root settles and `turnLive` (`keepLiveOverlay`) flips false on the same render.
+    fetchHistory.mockResolvedValueOnce({
+      id: CHILD_ID,
+      messages: [
+        {
+          id: "m1",
+          role: "assistant",
+          parts: [{ type: "text", text: "Before approval" }],
+        },
+        {
+          id: "m2",
+          role: "assistant",
+          parts: [{ type: "text", text: "After approval" }],
+        },
+      ],
+    } as AgentSessionsGetSessionVercelResponse)
+    await act(async () => {
+      await store.complete()
+      status = "ready"
+      finished = true
+      keepLiveOverlay = false
+      view.rerender()
+    })
+
+    await waitFor(() => {
+      expect(fetchHistory).toHaveBeenCalledTimes(2)
+      const texts = view.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+      expect(texts).toEqual(["Before approval", "After approval"])
+      expect(store.getMessage(CHILD_ID)).toBeUndefined()
+    })
+
+    view.unmount()
+    store.dispose()
+    queryClient.clear()
+  })
 })
