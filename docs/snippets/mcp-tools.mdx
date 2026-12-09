@@ -676,13 +676,13 @@
 </ResponseField>
 
 <ResponseField name="list_case_duration_definitions" type="tool">
-  List case duration definitions in a workspace, oldest first. Requires the case add-ons entitlement.
+  List case duration definitions in a workspace, oldest first. Needs `case:read` and the case add-ons entitlement.
 
   Returns a paginated JSON array of definitions with `id`, `name`, `description`, `start_anchor` and `end_anchor`. Durations themselves are computed per case: use `search_cases` with `include_durations`.
 </ResponseField>
 
 <ResponseField name="get_case_duration_definition" type="tool">
-  Get one case duration definition. Requires the case add-ons entitlement.
+  Get one case duration definition. Needs `case:read` and the case add-ons entitlement.
 
   Returns JSON with `id`, `name`, `description`, `start_anchor` and `end_anchor`.
 </ResponseField>
@@ -694,11 +694,11 @@
 </ResponseField>
 
 <ResponseField name="create_case_duration_definition" type="tool">
-  Create a case duration definition: the time from a start anchor to an end anchor on each case. Requires the case add-ons entitlement.
+  Create a case duration definition: the time from a start anchor to an end anchor on each case. Needs `case:create` and the case add-ons entitlement.
 </ResponseField>
 
 <ResponseField name="update_case_duration_definition" type="tool">
-  Update a case duration definition. Omitted arguments are unchanged. Requires the case add-ons entitlement. The next read of any case's durations uses the new definition, over the case's whole history.
+  Update a case duration definition. Omitted arguments are unchanged. Needs `case:update` and the case add-ons entitlement. The next read of any case's durations uses the new definition, over the case's whole history.
 </ResponseField>
 
 <ResponseField name="list_case_dropdowns" type="tool">

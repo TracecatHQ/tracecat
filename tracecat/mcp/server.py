@@ -11370,8 +11370,8 @@ async def list_case_duration_definitions(
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[CaseDurationDefinitionRead]:
-    """List case duration definitions in a workspace, oldest first. Requires
-    the case add-ons entitlement.
+    """List case duration definitions in a workspace, oldest first. Needs
+    `case:read` and the case add-ons entitlement.
 
     Returns a paginated JSON array of definitions with `id`, `name`,
     `description`, `start_anchor` and `end_anchor`. Durations themselves are
@@ -11403,8 +11403,8 @@ async def get_case_duration_definition(
     workspace_id: uuid.UUID,
     definition_id: uuid.UUID,
 ) -> CaseDurationDefinitionRead:
-    """Get one case duration definition. Requires the case add-ons
-    entitlement.
+    """Get one case duration definition. Needs `case:read` and the case
+    add-ons entitlement.
 
     Returns JSON with `id`, `name`, `description`, `start_anchor` and
     `end_anchor`.
@@ -11452,7 +11452,8 @@ async def create_case_duration_definition(
     description: str | None = None,
 ) -> CaseDurationDefinitionRead:
     """Create a case duration definition: the time from a start anchor to an
-    end anchor on each case. Requires the case add-ons entitlement.
+    end anchor on each case. Needs `case:create` and the case add-ons
+    entitlement.
 
     Args:
         workspace_id: The workspace ID.
@@ -11517,8 +11518,9 @@ async def update_case_duration_definition(
     end_anchor: CaseDurationAnchor | None = None,
 ) -> CaseDurationDefinitionRead:
     """Update a case duration definition. Omitted arguments are unchanged.
-    Requires the case add-ons entitlement. The next read of any case's
-    durations uses the new definition, over the case's whole history.
+    Needs `case:update` and the case add-ons entitlement. The next read of
+    any case's durations uses the new definition, over the case's whole
+    history.
 
     Args:
         workspace_id: The workspace ID.
