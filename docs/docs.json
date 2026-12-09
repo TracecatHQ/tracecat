@@ -115,12 +115,31 @@
               "automations/cases/linked-rows",
               "automations/cases/sub-cases",
               "automations/cases/tasks",
-              "automations/cases/response-actions",
               "automations/cases/correlations",
+              "automations/cases/views"
+            ]
+          },
+          {
+            "group": "Automated cases",
+            "icon": "bot",
+            "pages": [
               "automations/cases/case-types",
               "automations/cases/agent-mentions",
-              "automations/cases/workflow-triggers",
-              "automations/cases/views"
+              "automations/cases/workflow-triggers"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Response Actions",
+        "groups": [
+          {
+            "group": "Response Actions",
+            "icon": "shield-check",
+            "pages": [
+              "response-actions/overview",
+              "response-actions/prebuilt-and-custom",
+              "response-actions/create-response-action"
             ]
           }
         ]
@@ -529,6 +548,10 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/automations/cases/response-actions",
+      "destination": "/response-actions/create-response-action"
+    },
     {
       "source": "/automations/integrations/chatops",
       "destination": "/cheatsheets/connection-guides/connect-to-slack"
