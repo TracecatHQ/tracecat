@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from tracecat.cases.durations.schemas import (
@@ -227,10 +227,21 @@ class CaseDurationRecordsService(CaseDurationService):
     async def _get_case_duration_entity(
         self, duration_id: uuid.UUID, case_id: uuid.UUID, *, for_update: bool = False
     ) -> CaseDuration:
-        stmt = select(CaseDuration).where(
-            CaseDuration.id == duration_id,
-            CaseDuration.workspace_id == self.workspace_id,
-            CaseDuration.case_id == case_id,
+        # Reads list a duration with no stored record under its definition's
+        # ID, so that ID finds the case's record for the definition, if any.
+        stmt = (
+            select(CaseDuration)
+            .where(
+                or_(
+                    CaseDuration.id == duration_id,
+                    CaseDuration.definition_id == duration_id,
+                ),
+                CaseDuration.workspace_id == self.workspace_id,
+                CaseDuration.case_id == case_id,
+            )
+            # A record's own ID wins over a definition ID.
+            .order_by((CaseDuration.id == duration_id).desc())
+            .limit(1)
         )
         if for_update:
             # Lock and reload, so the caller's before-and-after history
