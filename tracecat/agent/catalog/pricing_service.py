@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from decimal import Decimal
+from typing import cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -19,6 +20,7 @@ from tracecat.agent.catalog.types import (
     AgentCatalogLongContextRates,
     AgentCatalogTokenRates,
     CatalogCallPricing,
+    PricingRowValues,
 )
 from tracecat.authz.controls import check_scopes
 from tracecat.db.models import AgentCatalog, AgentCatalogPricing
@@ -62,23 +64,27 @@ def _row_values(
     organization_id: UUID | None,
     source: PricingSource,
     rates: AgentCatalogTokenRates | AgentCatalogCustomerRates,
-) -> dict[str, object]:
+) -> PricingRowValues:
     """Row values for ``insert(AgentCatalogPricing)``."""
     tier = rates.long_context
-    return {
-        "organization_id": organization_id,
-        "catalog_id": catalog_id,
-        "source": source,
-        **{field: _decimal(getattr(rates, field)) for field in TOKEN_RATE_FIELDS},
-        # Customer rows store no threshold; pricing uses the list tier's.
-        "long_context_threshold_tokens": tier.threshold_tokens
-        if isinstance(tier, AgentCatalogLongContextRates)
-        else None,
-        **{
-            column: _decimal(getattr(tier, field)) if tier else None
-            for field, column in _LONG_CONTEXT_COLUMNS.items()
+    # cast: rate keys come from TOKEN_RATE_FIELDS; a unit test pins them to the TypedDict.
+    return cast(
+        PricingRowValues,
+        {
+            "organization_id": organization_id,
+            "catalog_id": catalog_id,
+            "source": source,
+            **{field: _decimal(getattr(rates, field)) for field in TOKEN_RATE_FIELDS},
+            # Customer rows store no threshold; pricing uses the list tier's.
+            "long_context_threshold_tokens": tier.threshold_tokens
+            if isinstance(tier, AgentCatalogLongContextRates)
+            else None,
+            **{
+                column: _decimal(getattr(tier, field)) if tier else None
+                for field, column in _LONG_CONTEXT_COLUMNS.items()
+            },
         },
-    }
+    )
 
 
 def _tier_rates(row: AgentCatalogPricing) -> dict[str, Decimal | None]:
@@ -112,7 +118,7 @@ def _customer_rates(row: AgentCatalogPricing) -> AgentCatalogCustomerRates:
     )
 
 
-def _upsert(rows: Sequence[Mapping[str, object]]) -> Insert:
+def _upsert(rows: Sequence[PricingRowValues]) -> Insert:
     stmt = insert(AgentCatalogPricing).values(list(rows))
     return stmt.on_conflict_do_update(
         index_elements=["catalog_id", "organization_id", "source"],

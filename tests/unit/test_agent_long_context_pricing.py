@@ -19,8 +19,10 @@ from tracecat.agent.catalog.pricing import (
     resolve_list_rates,
 )
 from tracecat.agent.catalog.types import (
+    TOKEN_RATE_FIELDS,
     AgentCatalogCustomerRates,
     AgentCatalogTokenRates,
+    PricingRowValues,
 )
 from tracecat.agent.usage.types import LLMUsage
 
@@ -254,3 +256,17 @@ def test_resolve_list_rates_by_row_kind(
     )
 
     assert (rates is not None) == has_list_rates
+
+
+def test_pricing_row_values_lists_every_rate_column() -> None:
+    rate_columns = {
+        *TOKEN_RATE_FIELDS,
+        *(f"long_context_{field}" for field in TOKEN_RATE_FIELDS),
+    }
+    assert set(PricingRowValues.__annotations__) == {
+        "organization_id",
+        "catalog_id",
+        "source",
+        "long_context_threshold_tokens",
+        *rate_columns,
+    }

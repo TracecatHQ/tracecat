@@ -3,12 +3,13 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal, NamedTuple, NotRequired, Self, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.enums import PricingSource, ReasoningLevel
 from tracecat.agent.catalog.reasoning import read_reasoning_levels
 
 
@@ -154,6 +155,24 @@ TOKEN_RATE_FIELDS = (
     "cache_creation_input_token_cost",
 )
 """Per-token rate names, in LiteLLM's spelling, shared by base and long-context tiers."""
+
+
+class PricingRowValues(TypedDict):
+    """Row shape passed to ``insert(AgentCatalogPricing).values(...)``."""
+
+    organization_id: UUID | None
+    catalog_id: UUID
+    source: PricingSource
+    input_cost_per_token: Decimal
+    output_cost_per_token: Decimal
+    cache_read_input_token_cost: Decimal | None
+    cache_creation_input_token_cost: Decimal | None
+    long_context_threshold_tokens: int | None
+    long_context_input_cost_per_token: Decimal | None
+    long_context_output_cost_per_token: Decimal | None
+    long_context_cache_read_input_token_cost: Decimal | None
+    long_context_cache_creation_input_token_cost: Decimal | None
+
 
 TokenRate = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 """A USD per-token rate."""
