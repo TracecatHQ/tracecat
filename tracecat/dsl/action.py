@@ -822,6 +822,8 @@ def _result_persistence_error_classification(
 
 def _agent_preparation_error_classification(
     error: Exception,
+    *,
+    retryable: bool = True,
 ) -> RuntimeErrorClassification:
     """Classify agent argument preparation at its typed activity boundary."""
     if isinstance(error, (TracecatException, ValidationError, UserError)):
@@ -834,9 +836,18 @@ def _agent_preparation_error_classification(
     return RuntimeErrorClassification.platform(
         kind=RuntimeErrorKind.WORKFLOW_AGENT_PREPARATION_FAILED,
         message="Tracecat could not prepare the agent action",
-        retry_disposition=RetryDisposition.RETRYABLE,
+        retry_disposition=(
+            RetryDisposition.RETRYABLE if retryable else RetryDisposition.NON_RETRYABLE
+        ),
         cause=error,
     )
+
+
+def _agent_preparation_compute_error_classification(
+    error: Exception,
+) -> RuntimeErrorClassification:
+    """Classify deterministic compute/validation failures during agent arg building."""
+    return _agent_preparation_error_classification(error, retryable=False)
 
 
 async def materialize_context(ctx: ExecutionContext) -> MaterializedExecutionContext:
@@ -1247,7 +1258,12 @@ class DSLActivities:
         with activity_error_boundary(_agent_preparation_error_classification):
             evaluated = await _evaluate_agent_args(input)
             await _apply_mcp_servers(evaluated.args, input=input)
-            return AgentActionArgs(**evaluated.args, environment=evaluated.environment)
+            with activity_error_boundary(
+                _agent_preparation_compute_error_classification
+            ):
+                return AgentActionArgs(
+                    **evaluated.args, environment=evaluated.environment
+                )
 
     @staticmethod
     @activity.defn
@@ -1263,14 +1279,24 @@ class DSLActivities:
                 registry_lock=input.registry_lock,
                 environment=evaluated.environment,
             ):
-                prepared = await prepare_slackbot(
-                    event=evaled_args.get("event"),
-                    prompt=evaled_args["prompt"],
-                    instructions=evaled_args["instructions"],
-                    channel_id=evaled_args["channel_id"],
-                    actions=evaled_args.get("actions"),
-                    limit_messages=evaled_args.get("limit_messages", 5),
-                )
+                try:
+                    prepared = await prepare_slackbot(
+                        event=evaled_args.get("event"),
+                        prompt=evaled_args["prompt"],
+                        instructions=evaled_args["instructions"],
+                        channel_id=evaled_args["channel_id"],
+                        actions=evaled_args.get("actions"),
+                        limit_messages=evaled_args.get("limit_messages", 5),
+                    )
+                except (KeyError, ValueError) as error:
+                    raise_application_error_from_classification(
+                        RuntimeErrorClassification.user(
+                            kind=RuntimeErrorKind.WORKFLOW_AGENT_INPUT_INVALID,
+                            message="The agent action inputs are invalid",
+                            retry_disposition=RetryDisposition.NON_RETRYABLE,
+                            cause=error,
+                        )
+                    )
                 try:
                     for key in ("event", "prompt", "channel_id", "limit_messages"):
                         evaled_args.pop(key, None)
@@ -1278,12 +1304,15 @@ class DSLActivities:
                     evaled_args["instructions"] = prepared.instructions
                     evaled_args["actions"] = prepared.actions
                     await _apply_mcp_servers(evaled_args, input=input)
-                    return PreparedSlackbot(
-                        args=AgentActionArgs(
-                            **evaled_args, environment=evaluated.environment
-                        ),
-                        context=prepared.context,
-                    )
+                    with activity_error_boundary(
+                        _agent_preparation_compute_error_classification
+                    ):
+                        return PreparedSlackbot(
+                            args=AgentActionArgs(
+                                **evaled_args, environment=evaluated.environment
+                            ),
+                            context=prepared.context,
+                        )
                 except BaseException:
                     # Slack was already acked; clear it even on cancellation.
                     try:
@@ -1314,9 +1343,12 @@ class DSLActivities:
         """Build PresetAgentActionArgs via the shared _evaluate_agent_args helper."""
         with activity_error_boundary(_agent_preparation_error_classification):
             evaluated = await _evaluate_agent_args(input)
-            return PresetAgentActionArgs(
-                **evaluated.args, environment=evaluated.environment
-            )
+            with activity_error_boundary(
+                _agent_preparation_compute_error_classification
+            ):
+                return PresetAgentActionArgs(
+                    **evaluated.args, environment=evaluated.environment
+                )
 
     @staticmethod
     @activity.defn
@@ -1456,29 +1488,32 @@ async def _evaluate_agent_args(
     """Resolve environment and VARS, materialize the operand, and evaluate templated args."""
     operand = input.operand
     materialized = await materialize_context(operand)
-    environment = await asyncio.to_thread(
-        _resolve_environment,
-        input.task_environment,
-        input.default_environment,
-        materialized,
-    )
-    collected = await asyncio.to_thread(collect_expressions, input.args)
-    if collected.variables:
-        workspace_variables = await get_workspace_variables(
-            variable_exprs=collected.variables,
-            environment=environment,
-            role=input.role,
+    with activity_error_boundary(_agent_preparation_compute_error_classification):
+        environment = await asyncio.to_thread(
+            _resolve_environment,
+            input.task_environment,
+            input.default_environment,
+            materialized,
         )
+        collected = await asyncio.to_thread(collect_expressions, input.args)
+    if collected.variables:
+        with activity_error_boundary(_agent_preparation_error_classification):
+            workspace_variables = await get_workspace_variables(
+                variable_exprs=collected.variables,
+                environment=environment,
+                role=input.role,
+            )
         if workspace_variables:
             operand["VARS"] = workspace_variables
             materialized = await materialize_context(operand)
-    args = _strip_string_values(input.args)
-    evaluated_args = await asyncio.to_thread(
-        eval_templated_object, args, operand=materialized
-    )
-    # Action args must never override the server-resolved environment.
-    evaluated_args.pop("environment", None)
-    return _EvaluatedAgentArgs(args=evaluated_args, environment=environment)
+    with activity_error_boundary(_agent_preparation_compute_error_classification):
+        args = _strip_string_values(input.args)
+        evaluated_args = await asyncio.to_thread(
+            eval_templated_object, args, operand=materialized
+        )
+        # Action args must never override the server-resolved environment.
+        evaluated_args.pop("environment", None)
+        return _EvaluatedAgentArgs(args=evaluated_args, environment=environment)
 
 
 def _subflow_error_classification(error: Exception) -> RuntimeErrorClassification:
