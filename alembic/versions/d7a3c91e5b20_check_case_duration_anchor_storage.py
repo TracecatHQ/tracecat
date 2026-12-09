@@ -27,12 +27,9 @@ TABLE = "case_duration_definition"
 
 
 def _check(side: str) -> str:
-    # jsonb_typeof(SQL NULL) is NULL; coalesce so the check is never NULL,
-    # which PostgreSQL would accept.
-    document_type = f"coalesce(jsonb_typeof({side}_anchor), 'null')"
     return (
-        f"({side}_event_type IS NOT NULL AND {document_type} IN ('null', 'object')) "
-        f"OR ({side}_event_type IS NULL AND {document_type} = 'object')"
+        f"({side}_event_type IS NOT NULL OR {side}_anchor IS NOT NULL) "
+        f"AND ({side}_anchor IS NULL OR jsonb_typeof({side}_anchor) = 'object')"
     )
 
 

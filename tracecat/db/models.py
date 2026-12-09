@@ -3810,17 +3810,13 @@ class CaseDurationDefinition(WorkspaceModel):
         # (a converted change anchor keeps its event anchor); a document is
         # a JSON object.
         CheckConstraint(
-            "(start_event_type IS NOT NULL AND "
-            "coalesce(jsonb_typeof(start_anchor), 'null') IN ('null', 'object')) "
-            "OR (start_event_type IS NULL AND "
-            "coalesce(jsonb_typeof(start_anchor), 'null') = 'object')",
+            "(start_event_type IS NOT NULL OR start_anchor IS NOT NULL) "
+            "AND (start_anchor IS NULL OR jsonb_typeof(start_anchor) = 'object')",
             name="start_anchor_stored",
         ),
         CheckConstraint(
-            "(end_event_type IS NOT NULL AND "
-            "coalesce(jsonb_typeof(end_anchor), 'null') IN ('null', 'object')) "
-            "OR (end_event_type IS NULL AND "
-            "coalesce(jsonb_typeof(end_anchor), 'null') = 'object')",
+            "(end_event_type IS NOT NULL OR end_anchor IS NOT NULL) "
+            "AND (end_anchor IS NULL OR jsonb_typeof(end_anchor) = 'object')",
             name="end_anchor_stored",
         ),
     )
