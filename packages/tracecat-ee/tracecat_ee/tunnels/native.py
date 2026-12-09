@@ -110,7 +110,11 @@ def agent_instance_id(tunnel_id: uuid.UUID) -> str:
     """The first 8 hex characters of the tunnel ID.
 
     Names the agent's container, volume, service or Kubernetes objects, so
-    agents for different tunnels on one host never share a name or an identity.
+    agents for different tunnels on one host get separate names and
+    identities. Native tunnel IDs are random UUIDs (version 4), so these are 32
+    random bits: two of ten tunnels on one host share a prefix about once in
+    100 million installs. The tunnel server's install script takes it as
+    ``--instance``, which allows at most 40 characters.
     """
     return tunnel_id.hex[:8]
 
