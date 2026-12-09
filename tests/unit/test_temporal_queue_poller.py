@@ -714,9 +714,18 @@ def test_parse_poll_queues_valid_and_deduplicates() -> None:
 
 def test_parse_poll_queues_accepts_default_config() -> None:
     targets = parse_poll_queues(tracecat_config.TEMPORAL__BACKLOG_POLL_QUEUES)
-    assert QueueTarget("tracecat-task-queue", QueueType.WORKFLOW) in targets
-    assert QueueTarget("shared-agent-queue", QueueType.WORKFLOW) in targets
-    assert QueueTarget("shared-action-queue", QueueType.ACTIVITY) in targets
+    assert (
+        QueueTarget(tracecat_config.TEMPORAL__CLUSTER_QUEUE, QueueType.WORKFLOW)
+        in targets
+    )
+    assert (
+        QueueTarget(tracecat_config.TRACECAT__AGENT_QUEUE, QueueType.WORKFLOW)
+        in targets
+    )
+    assert (
+        QueueTarget(tracecat_config.TRACECAT__EXECUTOR_QUEUE, QueueType.ACTIVITY)
+        in targets
+    )
 
 
 @pytest.mark.parametrize(
@@ -836,6 +845,45 @@ def test_default_backlog_poll_queues_derive_from_configured_worker_queues(
             )
     finally:
         importlib.reload(tracecat_config)
+
+
+@pytest.mark.anyio
+async def test_main_shutdown_cancels_pending_temporal_connect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connect_started = asyncio.Event()
+    connect_cancelled = False
+
+    class FakeServer:
+        def __init__(self, _config: object) -> None:
+            self.started = False
+            self.should_exit = False
+
+        async def serve(self) -> None:
+            self.started = True
+            while not self.should_exit:
+                await asyncio.sleep(0.01)
+
+    async def hanging_connect() -> object:
+        nonlocal connect_cancelled
+        connect_started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            connect_cancelled = True
+            raise
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(poller_module, "WorkerOwnedUvicornServer", FakeServer)
+    monkeypatch.setattr(poller_module, "get_temporal_client", hanging_connect)
+
+    shutdown_event = asyncio.Event()
+    main_task = asyncio.create_task(poller_module.main(shutdown_event))
+    await asyncio.wait_for(connect_started.wait(), timeout=2.0)
+    shutdown_event.set()
+    await asyncio.wait_for(main_task, timeout=2.0)
+
+    assert connect_cancelled is True
 
 
 def test_poller_import_does_not_pull_in_db_redis_or_storage_clients() -> None:

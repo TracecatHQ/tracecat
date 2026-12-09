@@ -372,7 +372,19 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             target_count=len(targets),
             interval_seconds=interval_seconds,
         )
-        client = await get_temporal_client()
+        connect_task = asyncio.create_task(get_temporal_client())
+        shutdown_task = asyncio.create_task(shutdown_event.wait())
+        done, pending = await asyncio.wait(
+            (connect_task, shutdown_task),
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        if shutdown_event.is_set() and connect_task not in done:
+            return
+        client = connect_task.result()
         await poller.run(
             client.workflow_service,
             shutdown_event,
