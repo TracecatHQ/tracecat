@@ -4299,7 +4299,8 @@ async def test_shared_proxy_enforces_per_proxy_concurrency_cap() -> None:
             owned_proxy = LLMSocketProxy(
                 Path(directory) / "owned.sock", _routing_plan()
             )
-            assert proxy_b._max_concurrent_requests == 16
+            assert proxy_a._max_concurrent_requests == 2
+            assert proxy_b._max_concurrent_requests is None
             assert owned_proxy._max_concurrent_requests is None
 
             await proxy_a.start()

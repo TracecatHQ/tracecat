@@ -1271,10 +1271,6 @@ _ALLOWED_SHARED_CLIENT_HEADERS = frozenset(
         "user-agent",
     }
 )
-# Per-proxy in-flight upstream request cap applied by default when sharing
-# pod-wide HTTP clients so one tenant slice cannot exhaust the shared pool and
-# starve co-tenants.
-_DEFAULT_SHARED_MAX_CONCURRENT_REQUESTS = 16
 
 
 class _RejectAllCookiesPolicy(http.cookiejar.DefaultCookiePolicy):
@@ -1557,10 +1553,11 @@ class LLMSocketProxy:
                 for direct passthrough requests, built with
                 ``create_direct_llm_http_client``. The caller retains ownership;
                 ``stop()`` does not close it.
-            max_concurrent_requests: Maximum in-flight upstream requests allowed
-                for this proxy instance. Defaults to ``16`` when sharing an
-                injected client so one slice cannot exhaust a pod-wide pool, and
-                unbounded (``None``) when using proxy-owned clients.
+            max_concurrent_requests: Optional opt-in cap on concurrent in-flight
+                upstream requests for this proxy instance. Defaults to ``None``
+                (unbounded) in all cases; callers sharing a pod-wide pool should
+                size ``httpx.Limits`` on the shared clients and only set this
+                when they want an explicit per-proxy HTTP 429 limit.
         """
         if managed_client is not None:
             _validate_shared_client(managed_client, is_direct=False)
@@ -1576,15 +1573,7 @@ class LLMSocketProxy:
         self._injected_direct_client = direct_client
         self._owns_client = managed_client is None
         self._owns_direct_client = direct_client is None
-        self._max_concurrent_requests = (
-            max_concurrent_requests
-            if max_concurrent_requests is not None
-            else (
-                _DEFAULT_SHARED_MAX_CONCURRENT_REQUESTS
-                if (managed_client is not None or direct_client is not None)
-                else None
-            )
-        )
+        self._max_concurrent_requests = max_concurrent_requests
         self._active_upstream_requests = 0
         self._server: asyncio.Server | None = None
         self._client: httpx.AsyncClient | None = None
