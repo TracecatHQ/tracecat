@@ -33,7 +33,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.cases.change_fields import (
     ChangeField,
@@ -97,16 +97,18 @@ async def writes_convert_anchors(session: AsyncSession) -> bool:
     ends, so the move converts what this transaction writes. Once the move
     is done, no lock is taken: the setting is permanent.
 
-    After the lock, the setting is read on a fresh session: a REPEATABLE READ
-    or SERIALIZABLE transaction (Git sync runs in one) still sees its
-    snapshot from before the wait, which can predate the move's commit.
+    After the lock, a READ COMMITTED transaction reads the setting again. A
+    REPEATABLE READ or SERIALIZABLE one (Git sync runs in one) still sees its
+    snapshot from before the wait, which can predate the move's commit, so it
+    reads the setting on a fresh session.
     """
     if await move_is_done(session):
         return True
     await pg_advisory_xact_lock_shared(session, MOVE_LOCK_KEY)
-    bind = session.bind
-    engine = bind.engine if isinstance(bind, AsyncConnection) else bind
-    async with AsyncSession(engine) as fresh:
+    connection = await session.connection()
+    if await connection.get_isolation_level() == "READ COMMITTED":
+        return await move_is_done(session)
+    async with AsyncSession(connection.engine) as fresh:
         return await move_is_done(fresh)
 
 
