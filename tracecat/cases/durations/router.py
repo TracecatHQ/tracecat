@@ -194,7 +194,10 @@ async def list_case_durations(
 ) -> list[CaseDurationRead]:
     """List a case's durations, computed from its events.
 
-    Each duration's ``id`` is its definition's ID.
+    A duration's ``id`` is the case's stored record ID for its definition, or
+    the definition's ID when the case has no stored record. A record edited
+    through the deprecated record endpoints shows its stored values until a
+    later event of a type its definition's anchors use.
     """
     service = CaseDurationService(session=session, role=role)
     try:
@@ -215,7 +218,11 @@ async def get_case_duration(
     case_id: uuid.UUID,
     duration_id: uuid.UUID,
 ) -> CaseDurationRead:
-    """Compute one of a case's durations; ``duration_id`` is its definition's ID."""
+    """Get one of a case's durations, computed from its events.
+
+    ``duration_id`` is a stored record ID, as list returns it, or a duration
+    definition's ID.
+    """
     service = CaseDurationService(session=session, role=role)
     try:
         return await service.get_duration(case_id, duration_id)
@@ -248,11 +255,9 @@ async def create_case_duration(
 ) -> CaseDurationRead:
     """Deprecated, with no replacement: store a case duration record.
 
-    Durations are computed from case events when read, so a stored record no
-    longer changes any duration this API, the UI or MCP returns, except
-    through the ``duration_changed`` event each edit records. A stored
-    record's ID is its own; the IDs that list and get return are definition
-    IDs and do not address stored records.
+    Durations are computed from case events when read. A record edited here
+    shows its stored values, under its own ID, until a later event of a type
+    its definition's anchors use; after that, reads show the computed values.
     """
     service = CaseDurationRecordsService(session=session, role=role)
     try:
@@ -295,11 +300,9 @@ async def update_case_duration(
 ) -> CaseDurationRead:
     """Deprecated, with no replacement: edit a stored case duration record.
 
-    Durations are computed from case events when read, so a stored record no
-    longer changes any duration this API, the UI or MCP returns, except
-    through the ``duration_changed`` event each edit records. A stored
-    record's ID is its own; the IDs that list and get return are definition
-    IDs and do not address stored records.
+    Durations are computed from case events when read. A record edited here
+    shows its stored values, under its own ID, until a later event of a type
+    its definition's anchors use; after that, reads show the computed values.
     """
     service = CaseDurationRecordsService(session=session, role=role)
     try:
@@ -345,11 +348,9 @@ async def delete_case_duration(
 ) -> None:
     """Deprecated, with no replacement: delete a stored case duration record.
 
-    Durations are computed from case events when read, so a stored record no
-    longer changes any duration this API, the UI or MCP returns, except
-    through the ``duration_changed`` event each edit records. A stored
-    record's ID is its own; the IDs that list and get return are definition
-    IDs and do not address stored records.
+    Durations are computed from case events when read. A record edited here
+    shows its stored values, under its own ID, until a later event of a type
+    its definition's anchors use; after that, reads show the computed values.
     """
     service = CaseDurationRecordsService(session=session, role=role)
     try:

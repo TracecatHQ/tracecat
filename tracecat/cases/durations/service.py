@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any, Literal, NamedTuple
 
@@ -13,6 +13,7 @@ from sqlalchemy import (
     DateTime,
     bindparam,
     column,
+    delete,
     false,
     func,
     literal,
@@ -25,6 +26,7 @@ from sqlalchemy import (
 from sqlalchemy import case as sql_case
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
@@ -42,6 +44,11 @@ from tracecat.cases.durations.schemas import (
     CaseDurationMetric,
     CaseDurationRead,
 )
+from tracecat.cases.durations.sync_queue import (
+    CaseDurationSyncReason,
+    enqueue_case_duration_sync_after_commit,
+    sync_workspace_case_durations_inline,
+)
 from tracecat.cases.durations.types import (
     AnchorKey,
     AnchorProbe,
@@ -53,7 +60,7 @@ from tracecat.cases.durations.types import (
 from tracecat.cases.enums import CaseEventType
 from tracecat.concurrency import cooperative_every
 from tracecat.db.errors import is_unique_violation
-from tracecat.db.models import Case, CaseEvent
+from tracecat.db.models import Case, CaseDuration, CaseEvent
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
 from tracecat.exceptions import (
     TracecatNotFoundError,
@@ -77,13 +84,23 @@ _NO_LOWER_BOUND = literal_column(
     "'-infinity'::timestamptz", type_=DateTime(timezone=True)
 )
 
+# Sorts durations with no stored record after those with one.
+_NO_RECORD = datetime.max.replace(tzinfo=UTC)
+
 
 def _computed_read_model(
-    case_id: uuid.UUID, computation: CaseDurationComputation
+    case_id: uuid.UUID,
+    computation: CaseDurationComputation,
+    *,
+    record_id: uuid.UUID | None,
 ) -> CaseDurationRead:
-    """A computed duration in the read model, identified by its definition."""
+    """A computed duration in the read model.
+
+    Identified by its stored record's ID when one exists, as before durations
+    were computed on read, otherwise by its definition's ID.
+    """
     return CaseDurationRead(
-        id=computation.duration_id,
+        id=record_id or computation.duration_id,
         case_id=case_id,
         definition_id=computation.duration_id,
         start_event_id=computation.start_event_id,
@@ -106,6 +123,17 @@ def _anchor_event_types(
             CaseEventType.CASE_REOPENED,
         )
     return (anchor.event_type,)
+
+
+def _definition_event_types(
+    definition: CaseDurationDefinitionRead,
+) -> set[CaseEventType]:
+    """The event types either of a definition's anchors matches."""
+    return {
+        event_type
+        for anchor in (definition.start_anchor, definition.end_anchor)
+        for event_type in _anchor_event_types(anchor)
+    }
 
 
 def _anchor_requires_event_scan(anchor: CaseDurationEventAnchor) -> bool:
@@ -268,6 +296,9 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         )
         self.session.add(entity)
         try:
+            await self._backfill_after_definition_change(
+                reason="duration_definition_created"
+            )
             await self.session.commit()
         except IntegrityError as exc:
             await self.session.rollback()
@@ -299,6 +330,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             return self._to_read_model(entity)
 
         set_fields = params.model_fields_set
+        anchor_state_before = self._anchor_storage_state(entity)
 
         if (new_name := updates.get("name")) is not None:
             await self._ensure_unique_name(new_name, exclude_id=entity.id)
@@ -325,6 +357,10 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
 
         self.session.add(entity)
         try:
+            if self._anchor_storage_state(entity) != anchor_state_before:
+                await self._backfill_after_definition_change(
+                    reason="duration_definition_updated"
+                )
             await self.session.commit()
         except IntegrityError as exc:
             await self.session.rollback()
@@ -351,6 +387,36 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         entity = await self._get_definition_entity(duration_id)
         await self.session.delete(entity)
         await self.session.commit()
+
+    async def _backfill_after_definition_change(
+        self, *, reason: CaseDurationSyncReason
+    ) -> None:
+        """Rewrite the workspace's stored durations after commit.
+
+        Kept for rollback compatibility; removed in the contract release.
+        Reads compute durations from events, but a rolled-back API reads the
+        stored rows, so they must still follow definition changes.
+        """
+        enqueue_case_duration_sync_after_commit(
+            self.session,
+            workspace_id=self.workspace_id,
+            reason=reason,
+            inline_fallback=self._sync_existing_case_durations_inline_after_commit,
+        )
+
+    async def _sync_existing_case_durations_inline_after_commit(self) -> bool:
+        """Backfill workspace cases through the locked per-case sync path.
+
+        Each case syncs in its own transaction under the case's advisory lock,
+        so two concurrent fallbacks (or a fallback racing the consumer) can no
+        longer insert the same ``(case_id, definition_id)`` row and roll back
+        a whole workspace-wide transaction. Returns False when any case was
+        skipped because its lock was held, so the caller's bounded retry can
+        re-run this backfill.
+        """
+        return await sync_workspace_case_durations_inline(
+            workspace_id=self.workspace_id
+        )
 
     async def _get_definition_entity(
         self, duration_id: uuid.UUID
@@ -442,6 +508,14 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             f"{prefix}_field_filters": filters,
             f"{prefix}_selection": anchor.selection,
         }
+
+    def _anchor_storage_state(
+        self, entity: CaseDurationDefinitionDB
+    ) -> tuple[_AnchorStorage, _AnchorStorage]:
+        return (
+            self._read_anchor_storage(entity, "start"),
+            self._read_anchor_storage(entity, "end"),
+        )
 
     def _read_anchor_storage(
         self, entity: CaseDurationDefinitionDB, prefix: Literal["start", "end"]
@@ -622,8 +696,8 @@ class CaseDurationService(BaseWorkspaceService):
             case: The case, or its ID.
 
         Returns:
-            One duration per definition, in definition order. Each duration's
-            ``id`` is its definition's ID.
+            One duration per definition, as ``list_durations_for_cases``
+            returns them.
         """
 
         case_obj = await self._resolve_case(case)
@@ -638,44 +712,262 @@ class CaseDurationService(BaseWorkspaceService):
     ) -> dict[uuid.UUID, list[CaseDurationRead]]:
         """List durations for many cases, computed from their events.
 
+        A duration keeps its stored record's ID when the case has one for
+        the definition, so IDs stay what they were before durations were
+        computed on read; otherwise its ID is its definition's ID. A record
+        edited by hand through the deprecated record endpoints shows its
+        stored values until a later event of a type the definition's
+        anchors use, and a record removed by hand is left out until then.
+
         Args:
             cases: Cases in the active workspace.
             definition_ids: Compute only these definitions; None computes
                 every definition. IDs that match no definition are ignored.
 
         Returns:
-            Each case's durations, as ``list_durations`` returns them.
+            Each case's durations: those with a stored record first, in the
+            order the records were stored, then the rest in definition order.
         """
-
-        computations_by_case = await self.compute_durations(
-            cases, definition_ids=definition_ids
+        if not cases:
+            return {}
+        case_ids = list(dict.fromkeys(case.id for case in cases))
+        definitions = await self.definitions.list_definitions(
+            definition_ids=definition_ids
         )
-        return {
-            case_id: [
-                _computed_read_model(case_id, computation)
-                for computation in computations
-            ]
-            for case_id, computations in computations_by_case.items()
-        }
+        if not definitions:
+            return {case_id: [] for case_id in case_ids}
+        return await self._read_durations(case_ids, definitions)
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def get_duration(
         self, case: Case | uuid.UUID, duration_id: uuid.UUID
     ) -> CaseDurationRead:
-        """Compute one of a case's durations.
+        """Get one of a case's durations, computed from its events.
 
         Args:
             case: The case, or its ID.
-            duration_id: The duration definition's ID.
+            duration_id: The stored record's ID, or the definition's ID.
 
         Raises:
-            TracecatNotFoundError: The workspace has no such definition.
+            TracecatNotFoundError: Neither a record of this case nor a
+                definition in the workspace has this ID, or the case's record
+                for the definition was removed by hand.
         """
 
         case_obj = await self._resolve_case(case)
-        definition = await self.definitions.get_definition(duration_id)
-        computations = await self._compute_for_cases([case_obj.id], [definition])
-        return _computed_read_model(case_obj.id, computations[case_obj.id][0])
+        record_definition_id = await self.session.scalar(
+            select(CaseDuration.definition_id).where(
+                CaseDuration.workspace_id == self.workspace_id,
+                CaseDuration.case_id == case_obj.id,
+                CaseDuration.id == duration_id,
+            )
+        )
+        definition = await self.definitions.get_definition(
+            record_definition_id or duration_id
+        )
+        reads = (await self._read_durations([case_obj.id], [definition]))[case_obj.id]
+        if not reads:
+            raise TracecatNotFoundError(
+                f"Case duration {duration_id} not found for this case"
+            )
+        return reads[0]
+
+    async def sync_case_durations(
+        self, case: Case | uuid.UUID
+    ) -> list[CaseDurationComputation]:
+        """Store a case's computed durations in ``case_duration``.
+
+        Kept for rollback compatibility; removed in the contract release.
+        Reads compute durations from events, but a rolled-back API reads
+        these rows. The values are the ones reads compute.
+        """
+        if not await self.has_entitlement(Entitlement.CASE_ADDONS):
+            return []
+        case_obj = await self._resolve_case(case)
+        computations = (await self.compute_durations([case_obj]))[case_obj.id]
+
+        seen = [computation.duration_id for computation in computations]
+        if computations:
+            stmt = pg_insert(CaseDuration).values(
+                [
+                    {
+                        "workspace_id": self.workspace_id,
+                        "case_id": case_obj.id,
+                        "definition_id": computation.duration_id,
+                        "start_event_id": computation.start_event_id,
+                        "end_event_id": computation.end_event_id,
+                        "started_at": computation.started_at,
+                        "ended_at": computation.ended_at,
+                        "duration": computation.duration,
+                    }
+                    for computation in computations
+                ]
+            )
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["case_id", "definition_id"],
+                set_={
+                    "start_event_id": stmt.excluded.start_event_id,
+                    "end_event_id": stmt.excluded.end_event_id,
+                    "started_at": stmt.excluded.started_at,
+                    "ended_at": stmt.excluded.ended_at,
+                    "duration": stmt.excluded.duration,
+                    "updated_at": func.now(),
+                },
+            )
+            # RETURNING + populate_existing refreshes any CaseDuration rows
+            # already loaded in this session, which the bulk upsert bypasses.
+            upserted = await self.session.scalars(
+                stmt.returning(CaseDuration),
+                execution_options={"populate_existing": True},
+            )
+            upserted.all()
+
+        delete_stmt = delete(CaseDuration).where(
+            CaseDuration.workspace_id == self.workspace_id,
+            CaseDuration.case_id == case_obj.id,
+        )
+        if computations:
+            delete_stmt = delete_stmt.where(CaseDuration.definition_id.not_in(seen))
+        await self.session.execute(delete_stmt)
+
+        return computations
+
+    async def _read_durations(
+        self,
+        case_ids: Sequence[uuid.UUID],
+        definitions: Sequence[CaseDurationDefinitionRead],
+    ) -> dict[uuid.UUID, list[CaseDurationRead]]:
+        """Compute durations and apply the cases' stored records.
+
+        Stored records keep duration IDs and order as they were before
+        durations were computed on read, and records edited by hand stay
+        visible until the definition's anchors see a newer event, as the
+        stored-record reads showed them. Removed in the contract release.
+        """
+        computed = await self._compute_for_cases(case_ids, definitions)
+        definition_ids = [definition.id for definition in definitions]
+        records = await self._stored_records(case_ids, definition_ids)
+        edits = await self._latest_hand_edits(case_ids, definition_ids)
+        definitions_by_id = {definition.id: definition for definition in definitions}
+        # Only edited records need the time of the latest anchor event.
+        anchor_events = await self._latest_anchor_events(
+            {case_id for case_id, _ in edits},
+            {
+                event_type
+                for _, definition_id in edits
+                for event_type in _definition_event_types(
+                    definitions_by_id[definition_id]
+                )
+            },
+        )
+        position = {definition_id: i for i, definition_id in enumerate(definition_ids)}
+
+        results: dict[uuid.UUID, list[CaseDurationRead]] = {}
+        for case_id in case_ids:
+            reads: list[tuple[datetime, int, CaseDurationRead]] = []
+            for computation in computed[case_id]:
+                key = (case_id, computation.duration_id)
+                record = records.get(key)
+                edited_at = edits.get(key)
+                definition = definitions_by_id[computation.duration_id]
+                if edited_at is not None and self._edit_is_current(
+                    edited_at, case_id, definition, anchor_events
+                ):
+                    # A record removed by hand stays removed until then.
+                    if record is None:
+                        continue
+                    read = CaseDurationRead.model_validate(record)
+                else:
+                    read = _computed_read_model(
+                        case_id,
+                        computation,
+                        record_id=record.id if record else None,
+                    )
+                reads.append(
+                    (
+                        record.created_at if record else _NO_RECORD,
+                        position[computation.duration_id],
+                        read,
+                    )
+                )
+            reads.sort(key=lambda item: (item[0], item[1]))
+            results[case_id] = [read for _, _, read in reads]
+        return results
+
+    def _edit_is_current(
+        self,
+        edited_at: datetime,
+        case_id: uuid.UUID,
+        definition: CaseDurationDefinitionRead,
+        anchor_events: Mapping[tuple[uuid.UUID, CaseEventType], datetime],
+    ) -> bool:
+        """Whether no event the definition's anchors use came after the edit.
+
+        A stored-record sync ran only after such an event, so until one comes
+        the stored record shows the edit.
+        """
+        return all(
+            at < edited_at
+            for event_type in _definition_event_types(definition)
+            if (at := anchor_events.get((case_id, event_type))) is not None
+        )
+
+    async def _stored_records(
+        self, case_ids: Sequence[uuid.UUID], definition_ids: Sequence[uuid.UUID]
+    ) -> dict[tuple[uuid.UUID, uuid.UUID], CaseDuration]:
+        """The cases' stored duration records, by case and definition."""
+        result = await self.session.scalars(
+            select(CaseDuration).where(
+                CaseDuration.workspace_id == self.workspace_id,
+                CaseDuration.case_id.in_(case_ids),
+                CaseDuration.definition_id.in_(definition_ids),
+            )
+        )
+        return {(record.case_id, record.definition_id): record for record in result}
+
+    async def _latest_hand_edits(
+        self, case_ids: Sequence[uuid.UUID], definition_ids: Sequence[uuid.UUID]
+    ) -> dict[tuple[uuid.UUID, uuid.UUID], datetime]:
+        """When each case's stored record for a definition was last edited by hand.
+
+        Hand edits are ``duration_changed`` events. A removal names the
+        definition only in ``old``.
+        """
+        definition_id = func.coalesce(
+            CaseEvent.data["new"]["definition_id"].astext,
+            CaseEvent.data["old"]["definition_id"].astext,
+        )
+        rows = await self.session.execute(
+            select(CaseEvent.case_id, definition_id, func.max(CaseEvent.created_at))
+            .where(
+                CaseEvent.workspace_id == self.workspace_id,
+                CaseEvent.case_id.in_(case_ids),
+                CaseEvent.type == CaseEventType.DURATION_CHANGED,
+                definition_id.in_([str(item) for item in definition_ids]),
+            )
+            .group_by(CaseEvent.case_id, definition_id)
+        )
+        return {
+            (case_id, uuid.UUID(edited_definition_id)): edited_at
+            for case_id, edited_definition_id, edited_at in rows.tuples()
+        }
+
+    async def _latest_anchor_events(
+        self, case_ids: set[uuid.UUID], event_types: set[CaseEventType]
+    ) -> dict[tuple[uuid.UUID, CaseEventType], datetime]:
+        """Each case's latest event of each type."""
+        if not case_ids or not event_types:
+            return {}
+        rows = await self.session.execute(
+            select(CaseEvent.case_id, CaseEvent.type, func.max(CaseEvent.created_at))
+            .where(
+                CaseEvent.workspace_id == self.workspace_id,
+                CaseEvent.case_id.in_(case_ids),
+                CaseEvent.type.in_(event_types),
+            )
+            .group_by(CaseEvent.case_id, CaseEvent.type)
+        )
+        return {(case_id, event_type): at for case_id, event_type, at in rows.tuples()}
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     async def compute_durations(

@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from tracecat.cases.durations.reconciliation import CaseDurationBackfills
 from tracecat.contexts import ctx_role
 from tracecat.db.models import WorkspaceSyncOperation
 from tracecat.exceptions import TracecatNotFoundError
@@ -32,7 +33,9 @@ from tracecat.workspace_sync.operations.lifecycle_types import (
     SyncReceiptStatus,
 )
 from tracecat.workspace_sync.operations.reconciliation import (
+    CASE_DURATION_BACKFILLS,
     SCHEDULE_CHANGES,
+    reconcile_case_duration_backfills,
     reconcile_schedules,
 )
 from tracecat.workspace_sync.operations.schemas import SyncPushResult
@@ -189,7 +192,10 @@ async def workspace_sync_apply_lifecycle(params: SyncApplyInput) -> bool:
                 raise StaleSyncPreviewError(
                     "Preview artifact is no longer available"
                 ) from None
-            with ScheduleChanges.capture(session) as changes:
+            with (
+                ScheduleChanges.capture(session) as changes,
+                CaseDurationBackfills.capture(session) as backfills,
+            ):
                 result = await sync.apply(start.inputs, prepared, start.inputs.id)
             operation.result = json_document(
                 result.model_dump(mode="json")
@@ -200,6 +206,9 @@ async def workspace_sync_apply_lifecycle(params: SyncApplyInput) -> bool:
                 **(operation.summary or {}),
                 "schedule_changes": SCHEDULE_CHANGES.dump_python(changes, mode="json"),
                 "schedule_role": role.model_dump(mode="json"),
+                "case_duration_backfills": CASE_DURATION_BACKFILLS.dump_python(
+                    backfills, mode="json"
+                ),
             }
             await session.commit()
         finally:
@@ -231,6 +240,7 @@ async def workspace_sync_finish_lifecycle(start: SyncLifecycleInput) -> None:
                 if operation.result is None:
                     raise ApplicationError("Missing write receipt", non_retryable=True)
                 await reconcile_schedules(session, start.role, operation)
+                await reconcile_case_duration_backfills(operation)
                 await session.commit()
         except TracecatNotFoundError:
             # Workspace deletion also removes its resources and pending effects.
