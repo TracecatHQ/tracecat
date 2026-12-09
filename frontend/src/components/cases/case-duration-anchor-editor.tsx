@@ -305,11 +305,14 @@ function ChangeAnchorFields({
                     ? encodeChangeValue(field.value[0])
                     : ANY_MEMBERSHIP
                 }
-                onValueChange={(value) =>
+                onValueChange={(value) => {
                   field.onChange(
                     value === ANY_MEMBERSHIP ? [] : [decodeChangeValue(value)]
                   )
-                }
+                  // The editor shows only the direction; a from-value stored
+                  // through the API would contradict the new one.
+                  form.setValue(`${side}.fromValues`, [])
+                }}
               >
                 <FormControl>
                   <SelectTrigger>

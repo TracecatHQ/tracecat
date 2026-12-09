@@ -370,3 +370,29 @@ it("describes stored values on fields without a picker", () => {
     within(from).getByText("Matches changes from any value to Resolved.")
   ).toBeInTheDocument()
 })
+
+it("drops a hidden from-value when the membership direction changes", async () => {
+  const user = userEvent.setup()
+  const onSubmit = renderDialog({
+    ...initialValues,
+    start: anchorToFormValues({
+      kind: "change",
+      field: "sub_case:*",
+      from_values: [false],
+      to_values: [true],
+    }),
+  })
+  const from = screen.getByRole("region", { name: "From" })
+
+  await user.click(within(from).getByRole("combobox", { name: "Change" }))
+  await user.click(screen.getByRole("option", { name: "Removed" }))
+  await user.click(screen.getByRole("button", { name: "Create duration" }))
+
+  await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+  const values = onSubmit.mock.calls[0][0] as CaseDurationFormValues
+  expect(formValuesToAnchor(values.start)).toMatchObject({
+    field: "sub_case:*",
+    from_values: null,
+    to_values: [false],
+  })
+})
