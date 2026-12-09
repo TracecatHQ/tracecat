@@ -267,7 +267,12 @@ export function collectTurnPeers(
 
   for (const message of messages) {
     for (const part of message.parts) {
-      if (isToolUIPart(part) && getToolName(part) === PEER_SPAWN_TOOL_NAME) {
+      if (
+        isToolUIPart(part) &&
+        (getToolName(part) === PEER_SPAWN_TOOL_NAME ||
+          getToolName(part) === PEER_SEND_TOOL_NAME)
+      ) {
+        const isSpawn = getToolName(part) === PEER_SPAWN_TOOL_NAME
         const input =
           part.input && typeof part.input === "object"
             ? (part.input as Record<string, unknown>)
@@ -280,16 +285,17 @@ export function collectTurnPeers(
           getSubagentSessionId(part.output) ??
           getSubagentSessionId("errorText" in part ? part.errorText : null)
         if (!sessionId) continue
+        const rawInputPeer = input?.name ?? input?.peer ?? input?.to
         const inputName =
-          typeof input?.name === "string" && input.name.trim()
-            ? input.name.trim()
+          typeof rawInputPeer === "string" && rawInputPeer.trim()
+            ? rawInputPeer.trim()
             : undefined
         const inputAlias =
-          typeof input?.alias === "string" && input.alias.trim()
+          isSpawn && typeof input?.alias === "string" && input.alias.trim()
             ? input.alias.trim()
             : null
         const inputTask =
-          typeof input?.task === "string" && input.task.trim()
+          isSpawn && typeof input?.task === "string" && input.task.trim()
             ? input.task.trim()
             : null
         upsert(sessionId, {
@@ -401,6 +407,31 @@ type TextEntry = {
   text: string
 }
 
+/** Count non-empty assistant text and reasoning entries across messages. */
+export function countAssistantTextEntries(
+  messages: readonly UIMessage[]
+): number {
+  let count = 0
+  for (const message of messages) {
+    if (message.role !== "assistant") continue
+    for (const part of message.parts) {
+      if (
+        (part.type === "text" || part.type === "reasoning") &&
+        part.text.trim()
+      ) {
+        count += 1
+      }
+    }
+  }
+  return count
+}
+
+function isPeerSubmissionDivider(message: UIMessage | undefined): boolean {
+  return Boolean(
+    message?.parts.some((part) => part.type === PEER_MESSAGE_DATA_PART_TYPE)
+  )
+}
+
 function getCompactionPhase(part: UIMessage["parts"][number]): string | null {
   if (part.type !== "data-compaction" || !("data" in part)) return null
   const data = part.data
@@ -437,7 +468,7 @@ type MergeLiveResult = {
 function mergePersistedAndLive(
   persisted: readonly UIMessage[],
   liveMessages: readonly UIMessage[],
-  baselinePersistedCount = 0
+  baselineTextCount = 0
 ): MergeLiveResult {
   if (persisted.length === 0) {
     const hasContent = liveMessages.some((m) =>
@@ -449,21 +480,14 @@ function mergePersistedAndLive(
     return { messages: [...persisted], hasUncheckpointedLive: false }
   }
 
-  const startIdx = Math.max(
-    0,
-    Math.min(baselinePersistedCount, persisted.length)
-  )
   const persistedToolState = new Map<string, "terminal" | "pending">()
   const persistedToolInput = new Map<string, unknown>()
   const persistedApprovalIds = new Set<string>()
-  const persistedTextSequence: TextEntry[] = []
+  const allPersistedTexts: TextEntry[] = []
   const persistedCompactionPhases = new Set<string>()
   const persistedCancellations = new Set<string>()
 
-  for (let i = 0; i < persisted.length; i++) {
-    const message = persisted[i]
-    if (!message) continue
-    const inCurrentWindow = i >= startIdx
+  for (const message of persisted) {
     for (const part of message.parts) {
       if (isToolUIPart(part)) {
         const nextState = isTerminalToolState(part.state)
@@ -503,7 +527,7 @@ function mergePersistedAndLive(
             }
           }
         }
-      } else if (inCurrentWindow) {
+      } else {
         const compactionPhase = getCompactionPhase(part)
         if (compactionPhase !== null) {
           persistedCompactionPhases.add(compactionPhase)
@@ -516,12 +540,12 @@ function mergePersistedAndLive(
         }
         if (message.role === "assistant") {
           if (part.type === "text" && part.text.trim()) {
-            persistedTextSequence.push({
+            allPersistedTexts.push({
               kind: "text",
               text: part.text.trim(),
             })
           } else if (part.type === "reasoning" && part.text.trim()) {
-            persistedTextSequence.push({
+            allPersistedTexts.push({
               kind: "reasoning",
               text: part.text.trim(),
             })
@@ -531,12 +555,19 @@ function mergePersistedAndLive(
     }
   }
 
+  // Slice persisted assistant text/reasoning entries by the monotonic pre-turn
+  // text count (immune to message-count shrinkage when approval cards resolve).
+  const textStart = Math.max(
+    0,
+    Math.min(baselineTextCount, allPersistedTexts.length)
+  )
+  const persistedTextSequence = allPersistedTexts.slice(textStart)
+
   // Match the longest prefix of live text/reasoning parts against the suffix
   // of persisted assistant text/reasoning parts within the current window.
-  // When persisted ends with a non-assistant divider (e.g. a peer-message for
-  // a new submission with no saved reply yet), reserve at least the final live
-  // entry so an identical short reply like "Done" in the new submission is
-  // never swallowed by an earlier submission.
+  // When persisted ends with a `data-peer-message` divider (not compaction or
+  // cancellation markers), reserve at least the final live entry so an
+  // identical short reply like "Done" in a new submission is never swallowed.
   const liveTextSequence: TextEntry[] = []
   for (const message of liveMessages) {
     for (const part of message.parts) {
@@ -547,8 +578,7 @@ function mergePersistedAndLive(
       }
     }
   }
-  const endsWithDivider =
-    persisted.length > startIdx && persisted.at(-1)?.role !== "assistant"
+  const endsWithDivider = isPeerSubmissionDivider(persisted.at(-1))
   const maxOverlap = Math.min(
     persistedTextSequence.length,
     endsWithDivider
@@ -722,9 +752,9 @@ function mergePersistedAndLive(
 export function mergePersistedAndLiveMessages(
   persisted: readonly UIMessage[],
   liveMessages: readonly UIMessage[],
-  baselinePersistedCount = 0
+  baselineTextCount = 0
 ): UIMessage[] {
-  return mergePersistedAndLive(persisted, liveMessages, baselinePersistedCount)
+  return mergePersistedAndLive(persisted, liveMessages, baselineTextCount)
     .messages
 }
 
@@ -735,9 +765,9 @@ export function mergePersistedAndLiveMessages(
 export function hasUncheckpointedLiveParts(
   persisted: readonly UIMessage[],
   liveMessages: readonly UIMessage[],
-  baselinePersistedCount = 0
+  baselineTextCount = 0
 ): boolean {
-  return mergePersistedAndLive(persisted, liveMessages, baselinePersistedCount)
+  return mergePersistedAndLive(persisted, liveMessages, baselineTextCount)
     .hasUncheckpointedLive
 }
 

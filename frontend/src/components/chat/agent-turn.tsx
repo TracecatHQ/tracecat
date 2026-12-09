@@ -280,9 +280,12 @@ export function AgentTurn({
   const policy = useChatVerbosityPolicy()
   const { foldFinishedTurns } = policy
   const livePeers = useLivePeerSessions()
+  // Keep unanchored live peers mounted in the latest turn across disconnects
+  // (`status === "error"`) and settlement until their store snapshots release.
+  const attachLivePeers = isLive || !isSuperseded
   const turnPeers = useMemo(
-    () => collectTurnPeers(messages, isLive ? livePeers : []),
-    [isLive, livePeers, messages]
+    () => collectTurnPeers(messages, attachLivePeers ? livePeers : []),
+    [attachLivePeers, livePeers, messages]
   )
   const split =
     isLive || !foldFinishedTurns ? null : splitFinishedTurn(messages)

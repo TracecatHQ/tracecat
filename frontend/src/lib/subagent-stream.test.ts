@@ -5,6 +5,7 @@ import type { UIMessage, UIMessageChunk } from "ai"
 import {
   type AgentChunkData,
   collectTurnPeers,
+  countAssistantTextEntries,
   getPeerSpawnInfo,
   getSubagentSessionId,
   hasUncheckpointedLiveParts,
@@ -720,5 +721,113 @@ describe("peer stream helpers and grouping", () => {
 
     expect(mergePersistedAndLiveMessages(persisted, live)).toEqual(persisted)
     expect(hasUncheckpointedLiveParts(persisted, live)).toBe(false)
+  })
+
+  it("keeps text dedupe working when persisted history ends with compaction or cancellation markers", () => {
+    for (const marker of [
+      {
+        type: "data-cancelled",
+        data: { reason: "user_cancel", tool_call_ids: [] },
+      },
+      {
+        type: "data-compaction",
+        data: { phase: "completed", pre_tokens: 900 },
+      },
+    ]) {
+      const persisted: UIMessage[] = [
+        {
+          id: "p-answer",
+          role: "assistant",
+          parts: [{ type: "text", text: "Partial work" }],
+        },
+        {
+          id: "p-marker",
+          role: "system",
+          parts: [marker as never],
+        },
+      ]
+      const live: UIMessage[] = [
+        {
+          id: CHILD_A,
+          role: "assistant",
+          parts: [{ type: "text", text: "Partial work" }, marker as never],
+        },
+      ]
+
+      expect(mergePersistedAndLiveMessages(persisted, live)).toEqual(persisted)
+      expect(hasUncheckpointedLiveParts(persisted, live)).toBe(false)
+    }
+  })
+
+  it("keeps baseline accurate when approval resolution removes an approval message", () => {
+    const pausedPersisted: UIMessage[] = [
+      {
+        id: "m1",
+        role: "assistant",
+        parts: [{ type: "text", text: "Before approval" }],
+      },
+      {
+        id: "m2-approval",
+        role: "assistant",
+        parts: [
+          {
+            type: "data-approval-request",
+            data: [{ tool_call_id: "c1", tool_name: "bash", args: {} }],
+          } as never,
+        ],
+      },
+    ]
+    const baseline = countAssistantTextEntries(pausedPersisted)
+    expect(baseline).toBe(1)
+
+    // After approval completes, the approval message is removed and the new
+    // answer lands at message index 1 (below the old array length of 2).
+    const resolvedPersisted: UIMessage[] = [
+      {
+        id: "m1",
+        role: "assistant",
+        parts: [{ type: "text", text: "Before approval" }],
+      },
+      {
+        id: "m3",
+        role: "assistant",
+        parts: [{ type: "text", text: "After approval" }],
+      },
+    ]
+    const live: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [{ type: "text", text: "After approval" }],
+      },
+    ]
+
+    expect(
+      mergePersistedAndLiveMessages(resolvedPersisted, live, baseline)
+    ).toEqual(resolvedPersisted)
+    expect(hasUncheckpointedLiveParts(resolvedPersisted, live, baseline)).toBe(
+      false
+    )
+  })
+
+  it("anchors peers from peer_send tool results", () => {
+    const messages: UIMessage[] = [
+      {
+        id: "m-send",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_send",
+            toolCallId: "send-1",
+            state: "output-available",
+            input: { peer: "analyst", message: "Check logs" },
+            output: { session_id: CHILD_A, status: "sent" },
+          } as never,
+        ],
+      },
+    ]
+    expect(collectTurnPeers(messages, [])).toEqual([
+      expect.objectContaining({ sessionId: CHILD_A, peer: "analyst" }),
+    ])
   })
 })

@@ -370,7 +370,9 @@ describe("persistent peer transcript overlay", () => {
 
   it("streams follow-up turn chunks after turn 1 history was adopted and released", async () => {
     const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
-    fetchHistory.mockResolvedValue(savedHistory("Partial reply — saved"))
+    fetchHistory
+      .mockResolvedValueOnce(savedHistory())
+      .mockResolvedValue(savedHistory("Partial reply — saved"))
     const store = new SubagentStreamStore()
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -594,9 +596,9 @@ describe("persistent peer transcript overlay", () => {
       )
     })
     await waitFor(() =>
-      expect(liveCard.result.current.messages[0]?.parts).toContainEqual(
-        expect.objectContaining({ text: "New progress" })
-      )
+      expect(
+        liveCard.result.current.messages.flatMap((m) => m.parts)
+      ).toContainEqual(expect.objectContaining({ text: "New progress" }))
     )
 
     // User opens an older turn's historical card for the same peer while live streams.
@@ -611,7 +613,7 @@ describe("persistent peer transcript overlay", () => {
       { wrapper }
     )
     await waitFor(() => {
-      expect(fetchHistory).toHaveBeenCalledTimes(1)
+      expect(fetchHistory).toHaveBeenCalled()
       expect(historicalCard.result.current.messages[0]?.parts).toContainEqual(
         expect.objectContaining({ text: "Turn 1 saved" })
       )
@@ -628,7 +630,9 @@ describe("persistent peer transcript overlay", () => {
       })
     })
     await waitFor(() =>
-      expect(liveCard.result.current.messages[0]?.parts).toContainEqual(
+      expect(
+        liveCard.result.current.messages.flatMap((m) => m.parts)
+      ).toContainEqual(
         expect.objectContaining({ text: "New progress and more" })
       )
     )
@@ -985,6 +989,11 @@ describe("persistent peer transcript overlay", () => {
 
     try {
       // Freshly mounted peer card during a new root turn (never adopted before).
+      // Prior turn already saved "Done"; new turn also replies "Done".
+      fetchHistory.mockReset()
+      fetchHistory
+        .mockResolvedValueOnce(savedHistory("Done"))
+        .mockResolvedValueOnce(savedHistory("Done"))
       const view = renderHook(
         () =>
           useSubagentTranscript({
@@ -999,7 +1008,7 @@ describe("persistent peer transcript overlay", () => {
         const chunks: UIMessageChunk[] = [
           { type: "start", messageId: CHILD_ID },
           { type: "text-start", id: "new-t1" },
-          { type: "text-delta", id: "new-t1", delta: "Current submission" },
+          { type: "text-delta", id: "new-t1", delta: "Done" },
         ]
         chunks.forEach((chunk, index) =>
           store.ingest({
@@ -1011,13 +1020,16 @@ describe("persistent peer transcript overlay", () => {
           })
         )
       })
-      await waitFor(() =>
-        expect(view.result.current.messages[0]?.parts).toContainEqual(
-          expect.objectContaining({ text: "Current submission" })
-        )
-      )
+      await waitFor(() => {
+        expect(fetchHistory).toHaveBeenCalledTimes(1)
+        expect(
+          view.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Done", "Done"])
+      })
 
-      // Turn settles BEFORE the new checkpoint is saved (server still returns earlier one).
+      // Turn settles BEFORE the new checkpoint is saved (server still returns only the earlier "Done").
       await act(async () => {
         await store.complete()
         status = "ready"
@@ -1025,13 +1037,13 @@ describe("persistent peer transcript overlay", () => {
         keepLiveOverlay = false
         view.rerender()
       })
-      await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(1))
-      // Must NOT lose "Current submission" or release live snapshot prematurely.
+      await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2))
+      // Must NOT confuse the earlier "Done" for the new checkpoint or release prematurely.
       expect(
         view.result.current.messages.flatMap((m) =>
           m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
         )
-      ).toEqual(["Earlier submission", "Current submission"])
+      ).toEqual(["Done", "Done"])
       expect(store.getMessage(CHILD_ID)).toBeDefined()
 
       // Delayed checkpoint lands on the next poll; recovery completes and releases.
@@ -1041,12 +1053,12 @@ describe("persistent peer transcript overlay", () => {
           {
             id: "s1",
             role: "assistant",
-            parts: [{ type: "text", text: "Earlier submission" }],
+            parts: [{ type: "text", text: "Done" }],
           },
           {
             id: "s2",
             role: "assistant",
-            parts: [{ type: "text", text: "Current submission" }],
+            parts: [{ type: "text", text: "Done" }],
           },
         ],
       } as AgentSessionsGetSessionVercelResponse)
@@ -1054,14 +1066,14 @@ describe("persistent peer transcript overlay", () => {
         await jest.advanceTimersByTimeAsync(3_000)
       })
       await waitFor(() => {
-        expect(fetchHistory).toHaveBeenCalledTimes(2)
+        expect(fetchHistory).toHaveBeenCalledTimes(3)
         expect(store.getMessage(CHILD_ID)).toBeUndefined()
       })
       expect(
         view.result.current.messages.flatMap((m) =>
           m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
         )
-      ).toEqual(["Earlier submission", "Current submission"])
+      ).toEqual(["Done", "Done"])
 
       view.unmount()
     } finally {

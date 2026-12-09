@@ -354,4 +354,73 @@ describe("AgentTurn peer thread grouping", () => {
       ])
     )
   })
+
+  it("keeps unanchored live peer threads mounted when the connection drops with error", async () => {
+    const store = new SubagentStreamStore()
+    const messages: UIMessage[] = [
+      {
+        id: "a-follow-up",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_send",
+            toolCallId: "send-1",
+            state: "output-available",
+            input: { peer: "reviewer", message: "Check again" },
+            output: { status: "sent" },
+          } as never,
+        ],
+      },
+    ]
+
+    for (const [index, chunk] of [
+      { type: "start", messageId: PEER_B },
+      { type: "text-start", id: "pb-err" },
+      { type: "text-delta", id: "pb-err", delta: "Current progress" },
+    ].entries()) {
+      store.ingest({
+        session_id: PEER_B,
+        event_id: "ev-err",
+        index,
+        peer: "reviewer",
+        chunk: chunk as never,
+      })
+    }
+
+    const renderWith = (isLive: boolean, status: "streaming" | "error") => (
+      <WorkspaceIdProvider workspaceId="workspace-1">
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          <ChatVerbosityContext.Provider value="default">
+            <AgentTurn
+              messages={messages}
+              startedAt={null}
+              isLive={isLive}
+              isSuperseded={false}
+              status={status}
+              lastMessageId="a-follow-up"
+            />
+          </ChatVerbosityContext.Provider>
+        </SubagentStreamContext.Provider>
+      </WorkspaceIdProvider>
+    )
+
+    const { rerender } = render(renderWith(true, "streaming"))
+    expect(
+      await within(screen.getByTestId("peer-threads")).findByText(
+        "Current progress"
+      )
+    ).toBeInTheDocument()
+
+    // Connection drops (`status = "error"`, `isLive = false`): thread stays mounted.
+    rerender(renderWith(false, "error"))
+    expect(
+      within(screen.getByTestId("peer-threads")).getByText("reviewer")
+    ).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId("peer-threads")).getByText("Current progress")
+    ).toBeInTheDocument()
+    act(() => store.dispose())
+  })
 })

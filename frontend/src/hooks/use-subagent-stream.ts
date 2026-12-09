@@ -17,6 +17,7 @@ import {
   transformMessages,
 } from "@/lib/chat"
 import {
+  countAssistantTextEntries,
   hasUncheckpointedLiveParts,
   mergePersistedAndLiveMessages,
   type PeerSessionSnapshot,
@@ -164,7 +165,9 @@ export function useSubagentTranscript({
     setRecoveryAttempt((attempt) => attempt + 1)
   }, [])
   const persistedSessionId =
-    (recovering || adoptedSessionId === sessionId) && sessionId && workspaceId
+    (peer || recovering || adoptedSessionId === sessionId) &&
+    sessionId &&
+    workspaceId
       ? sessionId
       : undefined
   const { chat, chatLoading, chatFetching, chatError, refetchChat } =
@@ -173,7 +176,9 @@ export function useSubagentTranscript({
       workspaceId: workspaceId ?? "",
       ...(recovering
         ? { refetchInterval: 3_000, enabled: !recoveryPaused, retry: false }
-        : {}),
+        : peer
+          ? { retry: false }
+          : {}),
     })
   const persistedMessages = useMemo(
     () =>
@@ -184,10 +189,22 @@ export function useSubagentTranscript({
         : [],
     [chat, persistedSessionId]
   )
+  const persistedTextCount = useMemo(
+    () => countAssistantTextEntries(persistedMessages),
+    [persistedMessages]
+  )
+  const baselineLockedRef = useRef(false)
+  const hasPersistedHistory =
+    persistedSessionId !== undefined &&
+    chat !== undefined &&
+    !chatFetching &&
+    !chatError &&
+    hasSavedChildTranscript(chat)
   // Mark any active peer card dirty as soon as live chunks arrive (whether it
-  // previously adopted history or just mounted in a follow-up turn), capturing
-  // the pre-turn persisted count so identical short replies like "Done" in a
-  // new turn are never deduplicated against earlier turns.
+  // previously adopted history or just mounted in a follow-up turn). Lock the
+  // pre-turn assistant text count once prior history is loaded while the peer
+  // is still running (`!finished`), so identical repeated replies like "Done"
+  // are never mistaken for an earlier turn's checkpoint.
   useEffect(() => {
     if (
       keepLiveOverlay &&
@@ -196,26 +213,59 @@ export function useSubagentTranscript({
       sessionId &&
       dirtySessionId !== sessionId
     ) {
-      setLiveBaselineCount(
-        adoptedSessionId === sessionId ? persistedMessages.length : 0
-      )
+      if (
+        adoptedSessionId === sessionId ||
+        (!finished && hasPersistedHistory)
+      ) {
+        setLiveBaselineCount(persistedTextCount)
+        baselineLockedRef.current = true
+      } else {
+        setLiveBaselineCount(0)
+        baselineLockedRef.current = false
+      }
       setDirtySessionId(sessionId)
     }
   }, [
     adoptedSessionId,
     dirtySessionId,
+    finished,
+    hasPersistedHistory,
     keepLiveOverlay,
     liveMessage,
     parentStreaming,
-    persistedMessages.length,
+    persistedTextCount,
     sessionId,
+  ])
+  // If a newly mounted peer card's mount fetch resolves with prior-turn history
+  // while the current peer turn is still running (`!finished`), capture that
+  // monotonic text count as the pre-turn baseline before settlement.
+  useEffect(() => {
+    if (
+      keepLiveOverlay &&
+      parentStreaming &&
+      !finished &&
+      isDirty &&
+      hasPersistedHistory &&
+      !baselineLockedRef.current
+    ) {
+      setLiveBaselineCount(persistedTextCount)
+      baselineLockedRef.current = true
+    }
+  }, [
+    finished,
+    hasPersistedHistory,
+    isDirty,
+    keepLiveOverlay,
+    parentStreaming,
+    persistedTextCount,
   ])
   const liveMessageRef = useRef(liveMessage)
   liveMessageRef.current = liveMessage
   const liveBaselineRef = useRef(liveBaselineCount)
   liveBaselineRef.current = liveBaselineCount
-  const hadAdoptedBeforeSettleRef = useRef(false)
-  hadAdoptedBeforeSettleRef.current = adoptedSessionId === sessionId
+  const hadPersistedBeforeSettleRef = useRef(false)
+  hadPersistedBeforeSettleRef.current =
+    adoptedSessionId === sessionId || chat !== undefined
   const [settledRefreshAttempted, setSettledRefreshAttempted] = useState(false)
   useEffect(() => {
     if (!isDirty || !parentSettled) {
@@ -227,7 +277,7 @@ export function useSubagentTranscript({
   // actually reflects the live parts (otherwise keep polling via `recovering`).
   useEffect(() => {
     if (!parentSettled || !sessionId || dirtySessionId !== sessionId) return
-    if (!hadAdoptedBeforeSettleRef.current) {
+    if (!hadPersistedBeforeSettleRef.current) {
       // Newly mounted query just enabled via `recovering`; let its initial
       // fetch complete and be checked by the watcher effect below.
       setSettledRefreshAttempted(true)
@@ -246,6 +296,7 @@ export function useSubagentTranscript({
       if (!currentLive) {
         setDirtySessionId(null)
         setLiveBaselineCount(0)
+        baselineLockedRef.current = false
         return
       }
       if (!freshChat) return
@@ -261,6 +312,7 @@ export function useSubagentTranscript({
       ) {
         setDirtySessionId(null)
         setLiveBaselineCount(0)
+        baselineLockedRef.current = false
       }
     })
     return () => {
@@ -276,12 +328,6 @@ export function useSubagentTranscript({
       setRecoveryPaused(true)
     }
   }, [recovering, chatFetching, chatError])
-  const hasPersistedHistory =
-    persistedSessionId !== undefined &&
-    chat !== undefined &&
-    !chatFetching &&
-    !chatError &&
-    hasSavedChildTranscript(chat)
   // If a newly mounted card's initial fetch or a delayed server checkpoint
   // poll catches up to the live message after settlement, clear dirty.
   useEffect(() => {
@@ -297,6 +343,7 @@ export function useSubagentTranscript({
     if (!liveMessage) {
       setDirtySessionId(null)
       setLiveBaselineCount(0)
+      baselineLockedRef.current = false
       return
     }
     if (
@@ -308,6 +355,7 @@ export function useSubagentTranscript({
     ) {
       setDirtySessionId(null)
       setLiveBaselineCount(0)
+      baselineLockedRef.current = false
     }
   }, [
     chat,
