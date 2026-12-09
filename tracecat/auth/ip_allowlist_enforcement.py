@@ -140,6 +140,12 @@ async def emit_ip_allowlist_denial_audit(
     data: dict[str, str] = {"operation": operation}
     if auth_method is not None:
         data["auth_method"] = auth_method
+    request_audit = ctx_request_audit.get()
+    if request_audit is not None:
+        if request_audit.http_method:
+            data["http_method"] = request_audit.http_method
+        if request_audit.request_path:
+            data["request_path"] = request_audit.request_path
     try:
         async with AuditService.with_session(
             role=role,

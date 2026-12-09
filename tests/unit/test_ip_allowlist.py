@@ -714,3 +714,76 @@ async def test_login_allowlist_denial_emits_audit_event_with_auth_method(
         status=AuditEventStatus.FAILURE,
         data={"operation": "sign_in", "auth_method": "saml"},
     )
+
+
+@pytest.mark.anyio
+async def test_denial_audit_includes_http_method_and_redacted_request_path(
+    allowlist_stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from starlette.requests import Request
+
+    from tracecat.audit.sanitization import sanitize_audit_metadata
+    from tracecat.audit.types import AuditMetadataValue
+    from tracecat.auth.types import Role
+    from tracecat.middleware.request import build_request_audit_context
+
+    org_id = uuid.uuid4()
+    allowlist_stub[str(org_id)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+
+    scope = {
+        "type": "http",
+        "method": "post",
+        "path": "/agent/channel-links/secret-link-token/sign-in",
+        "headers": [
+            (b"x-forwarded-for", b"198.51.100.42"),
+            (b"user-agent", b"curl/8.7.1"),
+        ],
+        "client": ("127.0.0.1", 12345),
+    }
+    audit_ctx = build_request_audit_context(Request(scope))
+    assert audit_ctx.http_method == "POST"
+    assert audit_ctx.request_path == "/agent/channel-links/[redacted]/sign-in"
+
+    captured_data: list[dict[str, AuditMetadataValue] | None] = []
+
+    @asynccontextmanager
+    async def _fake_audit_with_session(role=None, *, session=None, audit_sink=None):
+        svc = MagicMock()
+
+        async def _capture_event(**kwargs):
+            captured_data.append(sanitize_audit_metadata(kwargs.get("data")))
+
+        svc.create_event = AsyncMock(side_effect=_capture_event)
+        yield svc
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement.AuditService,
+        "with_session",
+        _fake_audit_with_session,
+    )
+
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        organization_id=org_id,
+        service_id="tracecat-api",
+    )
+    token = ctx_request_audit.set(audit_ctx)
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            await ip_allowlist_enforcement.enforce_org_ip_allowlist(
+                org_id, role=role, operation="channel_link"
+            )
+    finally:
+        ctx_request_audit.reset(token)
+
+    assert exc_info.value.status_code == 403
+    assert captured_data == [
+        {
+            "operation": "channel_link",
+            "http_method": "POST",
+            "request_path": "/agent/channel-links/[redacted]/sign-in",
+        }
+    ]
