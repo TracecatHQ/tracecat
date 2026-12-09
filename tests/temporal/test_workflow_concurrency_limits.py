@@ -27,6 +27,7 @@ from temporalio.api.operatorservice.v1 import AddSearchAttributesRequest
 from temporalio.client import WorkflowFailureError, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
+from temporalio.worker._workflow import _WorkflowWorker
 
 from tests.shared import TEST_WF_ID, generate_test_exec_id, recorded_patch_ids
 from tracecat import config
@@ -80,6 +81,8 @@ pytestmark = [
 ]
 
 EXECUTE_ACTION = ExecutorActivities.execute_action_activity.__name__
+_DEFAULT_OVERLOAD_LOOP_LAG = config.TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS
+_REPLAY_DEADLOCK_TIMEOUT_SECONDS = 30
 
 
 @pytest.fixture
@@ -112,12 +115,18 @@ async def limits_enabled(
     # The time-skipping server advances its clock past real-time heartbeats.
     monkeypatch.setattr(config, "TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT", 0)
     # Parallel xdist workers on shared CI runners can stall the lease I/O
-    # thread for >1 s, which trips the 1.0 s Redis timeout + 0.25 s overload
-    # lag threshold and turns normal admission into EXECUTOR_OVERLOADED.
-    # Tests that exercise overload deferral restore the threshold explicitly.
+    # thread or event loop for >1-2 s, which trips the 1-2 s gate/lease/signal
+    # timeouts + 0.25 s overload lag threshold and turns normal admission into
+    # EXECUTOR_OVERLOADED or drops a release/wake onto the 48-60 s fallback
+    # timer. Tests that exercise overload deferral restore the default lag
+    # threshold explicitly.
     monkeypatch.setattr(gate, "ATTEMPT_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(gate, "RELEASE_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(gate, "RENEW_TIMEOUT_SECONDS", 10.0)
     monkeypatch.setattr(leases, "LEASE_STORE_SOCKET_TIMEOUT_SECONDS", 10.0)
     monkeypatch.setattr(leases, "LEASE_STORE_SOCKET_CONNECT_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(executor_activities, "ADMISSION_WAKE_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(executor_activities, "ADMISSION_ACK_TIMEOUT_SECONDS", 10.0)
     monkeypatch.setattr(
         config, "TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS", float("inf")
     )
@@ -441,7 +450,7 @@ async def test_capped_org_waits_while_other_org_starts_at_once(
             async def second_bounced() -> bool:
                 return await _busy_count(second) >= 1
 
-            await _wait_until(second_bounced, timeout=10)
+            await _wait_until(second_bounced)
             assert "capped_2" not in fake_actions.started
 
             fake_actions.holds["capped_1"].set()
@@ -868,7 +877,11 @@ async def test_overloaded_executor_defers_without_using_a_retry(
     await _configure_org_limits(org_id, max_concurrent_actions=1)
 
     runtime = get_lease_store_runtime()
-    monkeypatch.setattr(config, "TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS", 0.25)
+    monkeypatch.setattr(
+        config,
+        "TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS",
+        _DEFAULT_OVERLOAD_LOOP_LAG,
+    )
     monkeypatch.setattr(
         runtime.loop_lag, "max_lag_seconds", MagicMock(return_value=1.0)
     )
@@ -1027,19 +1040,25 @@ async def _action_counts(handle: WorkflowHandle[Any, Any]) -> _ActionCounts:
 
 
 async def _replay(env: WorkflowEnvironment, handle: WorkflowHandle[Any, Any]) -> None:
-    # Disable the 2 s wall-clock deadlock detector during sandboxed replay so
-    # 200-item fan-out histories do not trip TMPRL1101 on CPU-contended CI
-    # runners; determinism and sandbox checks remain fully active.
-    result = await asyncio.wait_for(
-        Replayer(
+    # Keep threaded sandboxed replay (debug_mode=False) so real deadlocks are
+    # still detected and interrupted, while raising the 2 s wall-clock detector
+    # so 200-item fan-out replays do not trip TMPRL1101 on CPU-contended CI
+    # runners.
+    orig_init = _WorkflowWorker.__init__
+
+    def _init_with_replay_deadlock_timeout(
+        self: _WorkflowWorker, *args: Any, **kwargs: Any
+    ) -> None:
+        orig_init(self, *args, **kwargs)
+        self._deadlock_timeout_seconds = _REPLAY_DEADLOCK_TIMEOUT_SECONDS
+
+    with patch.object(_WorkflowWorker, "__init__", _init_with_replay_deadlock_timeout):
+        result = await Replayer(
             workflows=[DSLWorkflow],
             workflow_runner=new_sandbox_runner(),
             data_converter=env.client.data_converter,
             interceptors=[RuntimeErrorAttributionInterceptor()],
-            debug_mode=True,
-        ).replay_workflow(await handle.fetch_history(), raise_on_replay_failure=False),
-        timeout=60,
-    )
+        ).replay_workflow(await handle.fetch_history(), raise_on_replay_failure=False)
     assert result.replay_failure is None
 
 

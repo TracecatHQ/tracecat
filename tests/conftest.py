@@ -160,7 +160,7 @@ TRIGGER_SYNC_MIGRATIONS = (
 
 
 def _trigger_installed(conn: Any, trigger_name: str, table_name: str) -> bool:
-    """Whether a non-internal trigger already exists on ``public.<table_name>``.
+    """Whether an enabled non-internal trigger exists on ``public.<table_name>``.
 
     Rerunning ``DROP TRIGGER`` / ``CREATE TRIGGER`` takes ``AccessExclusiveLock``
     on the table, which deadlocks against other xdist workers running DML on
@@ -179,6 +179,7 @@ def _trigger_installed(conn: Any, trigger_name: str, table_name: str) -> bool:
                       AND c.relname = :table_name
                       AND t.tgname = :trigger_name
                       AND NOT t.tgisinternal
+                      AND t.tgenabled = 'O'
                 )
                 """
             ),
@@ -235,31 +236,27 @@ def _install_trigger_sync(conn: Any) -> None:
     do not take ``AccessExclusiveLock`` on live tables in the shared database.
     """
     for path, trigger_name, table_name in TRIGGER_SYNC_MIGRATIONS:
-        if _trigger_installed(conn, trigger_name, table_name):
-            continue
         spec = importlib.util.spec_from_file_location(path.stem, path)
         if spec is None or spec.loader is None:
             raise RuntimeError(f"Unable to load {path}")
         migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(migration)
+        # Updating the function body takes no table AccessExclusiveLock; only
+        # skip DROP/CREATE TRIGGER once the enabled trigger is present.
         conn.execute(text(migration.SYNC_FUNCTION_SQL))
-        conn.execute(text(migration.DROP_SYNC_TRIGGER_SQL))
-        conn.execute(text(migration.SYNC_TRIGGER_SQL))
+        if not _trigger_installed(conn, trigger_name, table_name):
+            conn.execute(text(migration.DROP_SYNC_TRIGGER_SQL))
+            conn.execute(text(migration.SYNC_TRIGGER_SQL))
 
 
 def _install_membership_token_revoker(conn: Any) -> None:
     """Install the production trigger that revokes MCP tokens on member removal.
 
     The function SQL comes from the migration that defines it, so tests cannot
-    drift from what deployments run. Skipped once installed to avoid taking
-    ``AccessExclusiveLock`` against concurrent xdist workers.
+    drift from what deployments run. Trigger recreation is skipped once
+    installed to avoid taking ``AccessExclusiveLock`` against concurrent xdist
+    workers.
     """
-    if _trigger_installed(
-        conn,
-        "trg_organization_membership_revoke_mcp_tokens",
-        "organization_membership",
-    ):
-        return
     spec = importlib.util.spec_from_file_location(
         "mcp_token_revoker_migration", MCP_TOKEN_REVOKER_MIGRATION
     )
@@ -269,30 +266,31 @@ def _install_membership_token_revoker(conn: Any) -> None:
     spec.loader.exec_module(migration)
     conn.execute(text(migration.REVOKER_FUNCTION_SQL))
     conn.execute(text(migration.REVOKER_PRIVILEGES_SQL))
-    conn.execute(
-        text(
-            "DROP TRIGGER IF EXISTS trg_organization_membership_revoke_mcp_tokens "
-            "ON organization_membership"
+    if not _trigger_installed(
+        conn,
+        "trg_organization_membership_revoke_mcp_tokens",
+        "organization_membership",
+    ):
+        conn.execute(
+            text(
+                "DROP TRIGGER IF EXISTS trg_organization_membership_revoke_mcp_tokens "
+                "ON organization_membership"
+            )
         )
-    )
-    conn.execute(
-        text(
-            """
-            CREATE TRIGGER trg_organization_membership_revoke_mcp_tokens
-            AFTER DELETE ON organization_membership
-            FOR EACH ROW
-            EXECUTE FUNCTION revoke_mcp_tokens_on_membership_delete()
-            """
+        conn.execute(
+            text(
+                """
+                CREATE TRIGGER trg_organization_membership_revoke_mcp_tokens
+                AFTER DELETE ON organization_membership
+                FOR EACH ROW
+                EXECUTE FUNCTION revoke_mcp_tokens_on_membership_delete()
+                """
+            )
         )
-    )
 
 
 def _install_case_number_allocator(conn: Any) -> None:
     """Mirror the production trigger used to allocate workspace-local case numbers."""
-    if _trigger_installed(
-        conn, "trg_case_require_assigned_number", "case"
-    ) and _trigger_installed(conn, "trg_case_assign_workspace_case_number", "case"):
-        return
     conn.execute(
         text(
             """
@@ -364,34 +362,38 @@ def _install_case_number_allocator(conn: Any) -> None:
             """
         )
     )
-    conn.execute(
-        text('DROP TRIGGER IF EXISTS trg_case_require_assigned_number ON "case"')
-    )
-    conn.execute(
-        text(
-            """
-            CREATE CONSTRAINT TRIGGER trg_case_require_assigned_number
-            AFTER INSERT OR UPDATE OF case_number ON "case"
-            DEFERRABLE INITIALLY DEFERRED
-            FOR EACH ROW
-            WHEN (NEW.case_number <= 0)
-            EXECUTE FUNCTION require_assigned_workspace_case_number()
-            """
+    if not _trigger_installed(conn, "trg_case_require_assigned_number", "case"):
+        conn.execute(
+            text('DROP TRIGGER IF EXISTS trg_case_require_assigned_number ON "case"')
         )
-    )
-    conn.execute(
-        text('DROP TRIGGER IF EXISTS trg_case_assign_workspace_case_number ON "case"')
-    )
-    conn.execute(
-        text(
-            """
-            CREATE TRIGGER trg_case_assign_workspace_case_number
-            BEFORE INSERT ON "case"
-            FOR EACH ROW
-            EXECUTE FUNCTION assign_workspace_case_number()
-            """
+        conn.execute(
+            text(
+                """
+                CREATE CONSTRAINT TRIGGER trg_case_require_assigned_number
+                AFTER INSERT OR UPDATE OF case_number ON "case"
+                DEFERRABLE INITIALLY DEFERRED
+                FOR EACH ROW
+                WHEN (NEW.case_number <= 0)
+                EXECUTE FUNCTION require_assigned_workspace_case_number()
+                """
+            )
         )
-    )
+    if not _trigger_installed(conn, "trg_case_assign_workspace_case_number", "case"):
+        conn.execute(
+            text(
+                'DROP TRIGGER IF EXISTS trg_case_assign_workspace_case_number ON "case"'
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE TRIGGER trg_case_assign_workspace_case_number
+                BEFORE INSERT ON "case"
+                FOR EACH ROW
+                EXECUTE FUNCTION assign_workspace_case_number()
+                """
+            )
+        )
 
 
 def _lock_test_db_setup(conn: Any, db_uri: str) -> None:
