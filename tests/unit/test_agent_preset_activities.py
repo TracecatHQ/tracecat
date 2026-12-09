@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from cryptography.fernet import Fernet
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.api.failure.v1 import Failure
 from temporalio.exceptions import ActivityError, ApplicationError
@@ -23,10 +24,12 @@ from tracecat.agent.preset.activities import (
     PrepareAgentRunActivityInput,
     ResolveAgentConfigActivityInput,
     ResolveAgentPresetConfigActivityInput,
+    ResolveAgentPresetVersionRefActivityInput,
     ResolveAgentsConfigActivityInput,
     prepare_agent_run_activity,
     resolve_agent_config_activity,
     resolve_agent_preset_config_activity,
+    resolve_agent_preset_version_ref_activity,
     resolve_agents_config_activity,
     resolve_custom_model_provider_config_activity,
 )
@@ -444,10 +447,13 @@ async def test_preparation_boundary_distinguishes_denials_from_platform_errors(
         assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
         assert str(error).encode() not in failure.SerializeToString()
     else:
-        assert raised.value is error
+        assert isinstance(restored, ApplicationError)
+        assert not restored.non_retryable
         assert classification.owner is RuntimeErrorOwner.PLATFORM
         assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
         assert classification.retry_disposition is RetryDisposition.RETRYABLE
+        assert classification.cause_type == type(error).__name__
+        assert str(error).encode() not in failure.SerializeToString()
 
 
 def test_resolve_agents_config_result_derives_session_binding() -> None:
@@ -1631,3 +1637,360 @@ async def test_resolve_agent_config_activity_gateway_preset_populates_non_passth
     assert result.base_url == "https://managed.example.com/v1"
     assert result.passthrough is False
     assert result.model_name == "managed-routed-model"
+
+
+def _make_validation_error() -> ValidationError:
+    try:
+        AgentPresetRef.model_validate({})
+    except ValidationError as exc:
+        return exc
+    raise AssertionError("Expected ValidationError")
+
+
+def _make_sqlalchemy_errors() -> list[tuple[Exception, str]]:
+    return [
+        (
+            ProgrammingError(
+                "SELECT 1", {}, Exception("column agent_preset.missing does not exist")
+            ),
+            "programming-error",
+        ),
+        (
+            OperationalError(
+                "SELECT 1", {}, Exception("connection to server lost unexpectedly")
+            ),
+            "operational-error",
+        ),
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("error", "expected_owner", "expected_kind"),
+    [
+        (
+            TracecatNotFoundError("Preset not found"),
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            TracecatAuthorizationError("Missing scope"),
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            TracecatValidationError("Invalid preset ref"),
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            _make_validation_error(),
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+    ],
+    ids=["not-found", "authorization", "validation", "pydantic-validation"],
+)
+async def test_resolve_agent_preset_version_ref_activity_classifies_non_retryable_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    expected_owner: RuntimeErrorOwner,
+    expected_kind: RuntimeErrorKind,
+) -> None:
+    service = SimpleNamespace(
+        resolve_agent_preset_version=AsyncMock(side_effect=error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentPresetService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_preset_version_ref_activity(
+            ResolveAgentPresetVersionRefActivityInput(
+                role=_role(),
+                preset_slug="triage-agent",
+            )
+        )
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is expected_owner
+    assert classification.kind is expected_kind
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == type(error).__name__
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("db_error",),
+    [(err,) for err, _ in _make_sqlalchemy_errors()],
+    ids=[label for _, label in _make_sqlalchemy_errors()],
+)
+async def test_resolve_agent_preset_version_ref_activity_classifies_db_errors_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+    db_error: Exception,
+) -> None:
+    service = SimpleNamespace(
+        resolve_agent_preset_version=AsyncMock(side_effect=db_error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentPresetService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_preset_version_ref_activity(
+            ResolveAgentPresetVersionRefActivityInput(
+                role=_role(),
+                preset_slug="triage-agent",
+            )
+        )
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert classification.cause_type == type(db_error).__name__
+    assert "SELECT 1" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_config_activity_classifies_validation_error_non_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(side_effect=_make_validation_error()),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_config_activity(
+            ResolveAgentConfigActivityInput(
+                role=_role(),
+                source=AgentPresetRef(preset_slug="broken-agent"),
+            )
+        )
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == "ValidationError"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("db_error",),
+    [(err,) for err, _ in _make_sqlalchemy_errors()],
+    ids=[label for _, label in _make_sqlalchemy_errors()],
+)
+async def test_resolve_agent_config_activity_classifies_db_errors_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+    db_error: Exception,
+) -> None:
+    service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(side_effect=db_error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_config_activity(
+            ResolveAgentConfigActivityInput(
+                role=_role(),
+                source=AgentPresetRef(preset_slug="triage-agent"),
+            )
+        )
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert classification.cause_type == type(db_error).__name__
+    assert "SELECT 1" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("db_error",),
+    [(err,) for err, _ in _make_sqlalchemy_errors()],
+    ids=[label for _, label in _make_sqlalchemy_errors()],
+)
+async def test_resolve_agents_config_activity_classifies_db_errors_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+    db_error: Exception,
+) -> None:
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentPresetService.with_session",
+        lambda **_: _AsyncContext(SimpleNamespace(session=object())),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.resolve_agents_config",
+        AsyncMock(side_effect=db_error),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agents_config_activity(
+            ResolveAgentsConfigActivityInput(role=_role())
+        )
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert classification.cause_type == type(db_error).__name__
+    assert "SELECT 1" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("error", "expected_owner", "expected_kind"),
+    [
+        (
+            PresetDefaultModelUnavailableError("No default model available"),
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            _make_validation_error(),
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+    ],
+    ids=["default-model-unavailable", "pydantic-validation"],
+)
+async def test_prepare_agent_run_activity_classifies_default_model_and_validation_non_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    expected_owner: RuntimeErrorOwner,
+    expected_kind: RuntimeErrorKind,
+) -> None:
+    mgmt_service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(side_effect=error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(mgmt_service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await prepare_agent_run_activity(
+            PrepareAgentRunActivityInput(
+                role=_role(),
+                source=AgentPresetRef(preset_slug="broken-agent"),
+                session_id=uuid.uuid4(),
+            )
+        )
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is expected_owner
+    assert classification.kind is expected_kind
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == type(error).__name__
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("db_error",),
+    [(err,) for err, _ in _make_sqlalchemy_errors()],
+    ids=[label for _, label in _make_sqlalchemy_errors()],
+)
+async def test_prepare_agent_run_activity_classifies_db_errors_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+    db_error: Exception,
+) -> None:
+    mgmt_service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(side_effect=db_error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(mgmt_service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await prepare_agent_run_activity(
+            PrepareAgentRunActivityInput(
+                role=_role(),
+                source=AgentPresetRef(preset_slug="triage-agent"),
+                session_id=uuid.uuid4(),
+            )
+        )
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert classification.cause_type == type(db_error).__name__
+    assert "SELECT 1" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+async def test_prepare_agent_run_activity_classifies_session_load_db_error_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _role()
+    root_config = AgentConfigPayload(
+        model_name="claude-sonnet-4-6",
+        model_provider="anthropic",
+        retries=3,
+    )
+    mgmt_service = SimpleNamespace(session=object())
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(mgmt_service),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities._apply_model_replacement",
+        AsyncMock(return_value=root_config),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.load_session_metadata",
+        AsyncMock(
+            side_effect=OperationalError(
+                "SELECT * FROM agent_session",
+                {},
+                Exception("connection terminated"),
+            )
+        ),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await prepare_agent_run_activity(
+            PrepareAgentRunActivityInput(
+                role=role,
+                source=root_config,
+                session_id=uuid.uuid4(),
+            )
+        )
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert classification.cause_type == "OperationalError"
+    assert "agent_session" not in str(exc_info.value)

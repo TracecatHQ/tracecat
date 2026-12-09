@@ -4,19 +4,34 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from temporalio.exceptions import ApplicationError
 
 from tracecat.agent import channel_notifier
 from tracecat.agent.channel_notifier import TurnFinished
 from tracecat.agent.session.activities import (
     FinalizeTurnInput,
+    LoadSessionInput,
+    LoadSessionResult,
     PendingToolResult,
     ReconcileToolResultsInput,
     finalize_turn_activity,
+    load_session_activity,
     reconcile_tool_results_activity,
 )
 from tracecat.auth.types import Role
+from tracecat.exceptions import (
+    TracecatAuthorizationError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
+from tracecat.runtime.errors import (
+    RetryDisposition,
+    RuntimeErrorKind,
+    RuntimeErrorOwner,
+)
 from tracecat.storage.object import ExternalObject, ObjectRef
+from tracecat.temporal.errors import extract_error_classification
 
 
 @pytest.mark.anyio
@@ -275,3 +290,144 @@ async def test_reconcile_tool_results_appends_artifact_side_effect(
     assert apply_args[0] == input.session_id
     assert len(apply_args[1]) == 1
     assert apply_args[1][0].op == "upsert"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "db_error",
+    [
+        ProgrammingError(
+            "SELECT * FROM agent_session",
+            {},
+            Exception("column agent_session.missing does not exist"),
+        ),
+        OperationalError(
+            "SELECT * FROM agent_session",
+            {},
+            Exception("connection refused"),
+        ),
+    ],
+    ids=["programming-error", "operational-error"],
+)
+async def test_load_session_activity_raises_retryable_platform_error_on_db_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    db_error: Exception,
+) -> None:
+    service = AsyncMock()
+    service.get_session.side_effect = db_error
+    ctx = AsyncMock()
+    ctx.__aenter__.return_value = service
+    monkeypatch.setattr(
+        "tracecat.agent.session.activities.AgentSessionService.with_session",
+        MagicMock(return_value=ctx),
+    )
+
+    role = Role(
+        type="service",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        service_id="tracecat-service",
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await load_session_activity(
+            LoadSessionInput(role=role, session_id=uuid.uuid4())
+        )
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert classification.cause_type == type(db_error).__name__
+    assert "agent_session" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "error",
+    [
+        TracecatAuthorizationError("Workspace access denied"),
+        TracecatNotFoundError("Session workspace not found"),
+        TracecatValidationError("Invalid session query"),
+    ],
+    ids=["authorization", "not-found", "validation"],
+)
+async def test_load_session_activity_classifies_typed_user_errors_non_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    service = AsyncMock()
+    service.get_session.side_effect = error
+    ctx = AsyncMock()
+    ctx.__aenter__.return_value = service
+    monkeypatch.setattr(
+        "tracecat.agent.session.activities.AgentSessionService.with_session",
+        MagicMock(return_value=ctx),
+    )
+
+    role = Role(
+        type="service",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        service_id="tracecat-service",
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await load_session_activity(
+            LoadSessionInput(role=role, session_id=uuid.uuid4())
+        )
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == type(error).__name__
+
+
+@pytest.mark.anyio
+async def test_load_session_activity_classifies_corrupt_binding_non_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = AsyncMock()
+    service.get_session.return_value = MagicMock(
+        sdk_session_id=None,
+        forked_from_session_id=None,
+        forked_from_sdk_session_id=None,
+        agents_binding={"subagents": "not-a-list"},
+    )
+    ctx = AsyncMock()
+    ctx.__aenter__.return_value = service
+    monkeypatch.setattr(
+        "tracecat.agent.session.activities.AgentSessionService.with_session",
+        MagicMock(return_value=ctx),
+    )
+
+    role = Role(
+        type="service",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        service_id="tracecat-service",
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await load_session_activity(
+            LoadSessionInput(role=role, session_id=uuid.uuid4())
+        )
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == "ValidationError"
+
+
+def test_load_session_result_keeps_legacy_error_field_for_replay() -> None:
+    result = LoadSessionResult.model_validate({"found": False, "error": "old error"})
+    assert result.found is False
+    assert result.error == "old error"

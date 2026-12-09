@@ -966,6 +966,7 @@ class AgentActivities:
                 str(e),
                 e.detail,
                 type=e.__class__.__name__,
+                non_retryable=True,
             ) from e
         except EntitlementRequired as e:
             raise_application_error_from_classification(

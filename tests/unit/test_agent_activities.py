@@ -702,7 +702,7 @@ class TestBuildToolDefinitionsActivity:
 
         app_error = exc_info.value
         assert app_error.type == "BuiltinRegistryHasNoSelectionError"
-        assert app_error.non_retryable is False
+        assert app_error.non_retryable is True
         assert app_error.details[0] == {"origin": "tracecat_registry"}
 
     @pytest.mark.anyio

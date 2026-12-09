@@ -46,8 +46,17 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.runtime.errors import RuntimeErrorClassification
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
-from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat.temporal.errors import (
+    activity_error_boundary,
+    raise_application_error_from_classification,
+)
+
+
+def _agent_prep_platform_error(error: Exception) -> RuntimeErrorClassification:
+    """Classify unexpected platform I/O failures during agent prep as retryable."""
+    return agent_preparation_failed(error, retryable=True)
 
 
 class AgentPresetRef(BaseModel):
@@ -311,28 +320,35 @@ async def resolve_agent_config_activity(
     args: ResolveAgentConfigActivityInput,
 ) -> AgentConfigPayload:
     """Resolve the config a durable run executes, including its model."""
-    try:
-        async with AgentManagementService.with_session(role=args.role) as service:
-            return await _resolve_root_agent_config(
-                service,
-                role=args.role,
-                source=args.source,
-                environment=args.environment,
+    with activity_error_boundary(_agent_prep_platform_error):
+        try:
+            async with AgentManagementService.with_session(role=args.role) as service:
+                return await _resolve_root_agent_config(
+                    service,
+                    role=args.role,
+                    source=args.source,
+                    environment=args.environment,
+                )
+        except AgentProviderCredentialsNotFoundError as exc:
+            raise_application_error_from_classification(
+                agent_provider_credentials_missing(exc)
             )
-    except AgentProviderCredentialsNotFoundError as exc:
-        raise_application_error_from_classification(
-            agent_provider_credentials_missing(exc)
-        )
-    except PresetDefaultModelUnavailableError as exc:
-        raise_application_error_from_classification(
-            agent_default_model_unavailable(exc)
-        )
-    except (
-        TracecatAuthorizationError,
-        TracecatNotFoundError,
-        TracecatValidationError,
-    ) as exc:
-        raise_application_error_from_classification(invalid_agent_configuration(exc))
+        except PresetDefaultModelUnavailableError as exc:
+            raise_application_error_from_classification(
+                agent_default_model_unavailable(exc)
+            )
+        except ValidationError as exc:
+            raise_application_error_from_classification(
+                agent_preparation_failed(exc, retryable=False)
+            )
+        except (
+            TracecatAuthorizationError,
+            TracecatNotFoundError,
+            TracecatValidationError,
+        ) as exc:
+            raise_application_error_from_classification(
+                invalid_agent_configuration(exc)
+            )
 
 
 @activity.defn
@@ -349,59 +365,78 @@ async def resolve_agent_preset_config_activity(
 async def resolve_agent_preset_version_ref_activity(
     args: ResolveAgentPresetVersionRefActivityInput,
 ) -> AgentPresetVersionRef:
-    async with AgentPresetService.with_session(role=args.role) as service:
-        version = await service.resolve_agent_preset_version(
-            slug=args.preset_slug,
-        )
-        return AgentPresetVersionRef(
-            preset_id=version.preset_id,
-            preset_version_id=version.id,
-        )
+    with activity_error_boundary(_agent_prep_platform_error):
+        try:
+            async with AgentPresetService.with_session(role=args.role) as service:
+                version = await service.resolve_agent_preset_version(
+                    slug=args.preset_slug,
+                )
+                return AgentPresetVersionRef(
+                    preset_id=version.preset_id,
+                    preset_version_id=version.id,
+                )
+        except ValidationError as exc:
+            raise_application_error_from_classification(
+                agent_preparation_failed(exc, retryable=False)
+            )
+        except (
+            TracecatAuthorizationError,
+            TracecatNotFoundError,
+            TracecatValidationError,
+        ) as exc:
+            raise_application_error_from_classification(
+                invalid_agent_configuration(exc)
+            )
 
 
 @activity.defn
 async def resolve_agents_config_activity(
     args: ResolveAgentsConfigActivityInput,
 ) -> ResolvedAgentsRuntimeConfig:
-    try:
-        async with AgentPresetService.with_session(role=args.role) as service:
-            # ``False`` is reserved for rebuilding an already-resolved session
-            # binding. Fresh executions (including legacy payloads with ``None``)
-            # always follow child heads.
-            follow_latest_versions = args.follow_latest_versions is not False
-            resolved = await resolve_agents_config(
-                service,
-                agents=args.agents,
-                parent_preset_id=args.parent_preset_id,
-                parent_slug=args.parent_slug,
-                include_runtime_config=True,
-                follow_latest_versions=follow_latest_versions,
-                environment=args.environment,
-            )
-            runtime_config = resolved.to_runtime_config()
-            if any(
-                is_gateway_provider(subagent.config.model_provider)
-                for subagent in runtime_config.subagents
-            ):
-                mgmt_service = AgentManagementService(service.session, role=args.role)
-                runtime_config = await _apply_gateway_provider_configs_to_subagents(
-                    mgmt_service, runtime_config
+    with activity_error_boundary(_agent_prep_platform_error):
+        try:
+            async with AgentPresetService.with_session(role=args.role) as service:
+                # ``False`` is reserved for rebuilding an already-resolved session
+                # binding. Fresh executions (including legacy payloads with ``None``)
+                # always follow child heads.
+                follow_latest_versions = args.follow_latest_versions is not False
+                resolved = await resolve_agents_config(
+                    service,
+                    agents=args.agents,
+                    parent_preset_id=args.parent_preset_id,
+                    parent_slug=args.parent_slug,
+                    include_runtime_config=True,
+                    follow_latest_versions=follow_latest_versions,
+                    environment=args.environment,
                 )
-            return runtime_config
-    except ValidationError as exc:
-        raise_application_error_from_classification(
-            agent_preparation_failed(exc, retryable=False)
-        )
-    except PresetDefaultModelUnavailableError as exc:
-        raise_application_error_from_classification(
-            agent_default_model_unavailable(exc)
-        )
-    except (
-        TracecatAuthorizationError,
-        TracecatNotFoundError,
-        TracecatValidationError,
-    ) as exc:
-        raise_application_error_from_classification(invalid_agent_configuration(exc))
+                runtime_config = resolved.to_runtime_config()
+                if any(
+                    is_gateway_provider(subagent.config.model_provider)
+                    for subagent in runtime_config.subagents
+                ):
+                    mgmt_service = AgentManagementService(
+                        service.session, role=args.role
+                    )
+                    runtime_config = await _apply_gateway_provider_configs_to_subagents(
+                        mgmt_service, runtime_config
+                    )
+                return runtime_config
+        except ValidationError as exc:
+            raise_application_error_from_classification(
+                agent_preparation_failed(exc, retryable=False)
+            )
+        except PresetDefaultModelUnavailableError as exc:
+            raise_application_error_from_classification(
+                agent_default_model_unavailable(exc)
+            )
+        except (
+            TracecatAuthorizationError,
+            TracecatNotFoundError,
+            TracecatValidationError,
+        ) as exc:
+            raise_application_error_from_classification(
+                invalid_agent_configuration(exc)
+            )
 
 
 @activity.defn
@@ -409,78 +444,83 @@ async def prepare_agent_run_activity(
     args: PrepareAgentRunActivityInput,
 ) -> PrepareAgentRunResult:
     """Resolve root config, load session metadata, and resolve subagents in one DB session."""
-    try:
-        async with AgentManagementService.with_session(role=args.role) as service:
-            gateway_cache: dict[
-                tuple[str, uuid.UUID | None], CustomModelProviderConfigResult
-            ] = {}
-            root_config = await _resolve_root_agent_config(
-                service,
-                role=args.role,
-                source=args.source,
-                environment=args.environment,
-                gateway_cache=gateway_cache,
-            )
-
-            session_service = AgentSessionService(service.session, role=args.role)
-            session_result = await load_session_metadata(
-                session_service, args.session_id
-            )
-            if (
-                preserved_binding := _preserved_agents_binding(session_result)
-            ) is not None:
-                effective_agents = AgentSubagentsConfig.model_validate(
-                    preserved_binding.model_dump(mode="json")
+    with activity_error_boundary(_agent_prep_platform_error):
+        try:
+            async with AgentManagementService.with_session(role=args.role) as service:
+                gateway_cache: dict[
+                    tuple[str, uuid.UUID | None], CustomModelProviderConfigResult
+                ] = {}
+                root_config = await _resolve_root_agent_config(
+                    service,
+                    role=args.role,
+                    source=args.source,
+                    environment=args.environment,
+                    gateway_cache=gateway_cache,
                 )
-                follow_latest_versions = False
-            else:
-                effective_agents = root_config.agents
-                follow_latest_versions = True
 
-            if not effective_agents.subagents:
+                session_service = AgentSessionService(service.session, role=args.role)
+                session_result = await load_session_metadata(
+                    session_service, args.session_id
+                )
+                if (
+                    preserved_binding := _preserved_agents_binding(session_result)
+                ) is not None:
+                    effective_agents = AgentSubagentsConfig.model_validate(
+                        preserved_binding.model_dump(mode="json")
+                    )
+                    follow_latest_versions = False
+                else:
+                    effective_agents = root_config.agents
+                    follow_latest_versions = True
+
+                if not effective_agents.subagents:
+                    return PrepareAgentRunResult(
+                        config=root_config,
+                        session=session_result,
+                    )
+
+                preset_service = AgentPresetService(
+                    session=service.session, role=args.role
+                )
+                resolved = await resolve_agents_config(
+                    preset_service,
+                    agents=effective_agents,
+                    parent_preset_id=args.parent_preset_id,
+                    parent_slug=args.parent_slug,
+                    include_runtime_config=True,
+                    follow_latest_versions=follow_latest_versions,
+                    environment=args.environment,
+                )
+                runtime_config = await _apply_gateway_provider_configs_to_subagents(
+                    service,
+                    resolved.to_runtime_config(),
+                    resolved_by_key=gateway_cache,
+                )
                 return PrepareAgentRunResult(
                     config=root_config,
                     session=session_result,
+                    agents=runtime_config,
                 )
-
-            preset_service = AgentPresetService(session=service.session, role=args.role)
-            resolved = await resolve_agents_config(
-                preset_service,
-                agents=effective_agents,
-                parent_preset_id=args.parent_preset_id,
-                parent_slug=args.parent_slug,
-                include_runtime_config=True,
-                follow_latest_versions=follow_latest_versions,
-                environment=args.environment,
+        except AgentProviderCredentialsNotFoundError as exc:
+            raise_application_error_from_classification(
+                agent_provider_credentials_missing(exc)
             )
-            runtime_config = await _apply_gateway_provider_configs_to_subagents(
-                service,
-                resolved.to_runtime_config(),
-                resolved_by_key=gateway_cache,
+        except PresetDefaultModelUnavailableError as exc:
+            raise_application_error_from_classification(
+                agent_default_model_unavailable(exc)
             )
-            return PrepareAgentRunResult(
-                config=root_config,
-                session=session_result,
-                agents=runtime_config,
+        except ValidationError as exc:
+            raise_application_error_from_classification(
+                agent_preparation_failed(exc, retryable=False)
             )
-    except AgentProviderCredentialsNotFoundError as exc:
-        raise_application_error_from_classification(
-            agent_provider_credentials_missing(exc)
-        )
-    except PresetDefaultModelUnavailableError as exc:
-        raise_application_error_from_classification(
-            agent_default_model_unavailable(exc)
-        )
-    except ValidationError as exc:
-        raise_application_error_from_classification(
-            agent_preparation_failed(exc, retryable=False)
-        )
-    except (
-        TracecatAuthorizationError,
-        TracecatNotFoundError,
-        TracecatValidationError,
-    ) as exc:
-        raise_application_error_from_classification(invalid_agent_configuration(exc))
+        except (
+            TracecatAuthorizationError,
+            TracecatNotFoundError,
+            TracecatValidationError,
+        ) as exc:
+            raise_application_error_from_classification(
+                invalid_agent_configuration(exc)
+            )
 
 
 @activity.defn
