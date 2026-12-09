@@ -27,6 +27,7 @@ from tracecat.agent.preset.activities import (
 from tracecat.agent.worker import get_activities as get_agent_worker_activities
 from tracecat.cases.triggers import dispatcher as case_trigger_dispatcher
 from tracecat.cases.triggers.dispatcher import CaseTriggerDispatcher
+from tracecat.dsl.init_activities import resolve_run_limits_activity
 from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
 from tracecat.dsl.worker import get_activities as get_dsl_worker_activities
 from tracecat.search import indexing_schedule
@@ -64,6 +65,7 @@ def _activity_names(activities: Sequence[object]) -> set[str]:
 def test_dsl_worker_registers_preset_version_resolution_activity() -> None:
     names = _activity_names(get_dsl_worker_activities())
     assert _activity_name(resolve_agent_preset_version_ref_activity) in names
+    assert _activity_name(resolve_run_limits_activity) in names
     # Semantic-search indexing runs on the background worker instead.
     assert not {"discover_search_collections", "index_search_collection"} & names
 
