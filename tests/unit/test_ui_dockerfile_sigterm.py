@@ -32,7 +32,8 @@ def test_frontend_prod_dockerfile_execs_node_with_hostname_override() -> None:
     cmd_args = json.loads(cmd_lines[0].removeprefix("CMD ").strip())
     assert cmd_args[:2] == ["sh", "-c"]
     shell_cmd = cmd_args[2]
-    assert "HOSTNAME=0.0.0.0" in shell_cmd
-    assert re.search(r"\bexec\s+node\s+server\.js\b", shell_cmd), (
-        f"Runner CMD must exec node server.js so SIGTERM reaches Node directly: {shell_cmd!r}"
+    assert re.fullmatch(
+        r"export HOSTNAME=0\.0\.0\.0 && exec node server\.js", shell_cmd
+    ), (
+        f"Runner CMD must preserve HOSTNAME=0.0.0.0 and exec node server.js: {shell_cmd!r}"
     )
