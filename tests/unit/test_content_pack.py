@@ -47,6 +47,8 @@ from tracecat.content_pack.types import (
 from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.feature_flags import FeatureFlag
 
+pytestmark = pytest.mark.usefixtures("fixture_content_pack_dir")
+
 TEMPLATES_DIR = (
     Path(__file__).resolve().parents[2]
     / "packages/tracecat-registry/tracecat_registry/templates"

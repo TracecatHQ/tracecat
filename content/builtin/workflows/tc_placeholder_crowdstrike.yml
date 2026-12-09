@@ -1,0 +1,19 @@
+type: workflow
+version: 1
+alias: tc_placeholder_crowdstrike
+schedules:
+  - status: offline
+    every: 3600
+definition:
+  title: DO NOT USE – placeholder workflow
+  description: Placeholder for testing onboarding. Will be removed.
+  entrypoint:
+    ref: list_hosts
+  actions:
+    - ref: list_hosts
+      action: tools.crowdstrike.list_hosts
+      description: List one CrowdStrike Falcon host ID.
+      args:
+        limit: 1
+  returns:
+    hosts: ${{ ACTIONS.list_hosts.result.body.resources || [] }}

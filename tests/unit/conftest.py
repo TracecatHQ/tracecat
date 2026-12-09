@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -17,10 +19,25 @@ from tests._forms_utils import (
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, INTAKE_SCOPES
+from tracecat.content_pack.dependencies import load_registry_catalog
+from tracecat.content_pack.manifest import load_manifest
 from tracecat.db.models import ServiceAccount, User, Workspace
 from tracecat.dsl._converter import get_data_converter
 from tracecat.storage import blob
 from tracecat.workflow.executions.service import WorkflowExecutionsService
+
+
+@pytest.fixture
+def fixture_content_pack_dir(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    content_pack_dir = (
+        Path(__file__).resolve().parents[1] / "data" / "content_pack_fixture"
+    )
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(content_pack_dir))
+    load_manifest.cache_clear()
+    load_registry_catalog.cache_clear()
+    yield
+    load_manifest.cache_clear()
+    load_registry_catalog.cache_clear()
 
 
 @pytest.fixture

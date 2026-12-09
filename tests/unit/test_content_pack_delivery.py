@@ -69,7 +69,10 @@ from tracecat.workspace_sync.adapters.base import CONTENT_PACK_MAPPING_NAMESPACE
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.schemas import WorkspaceSyncExportRequest
 
-pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db", "blob_store")]
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.usefixtures("db", "blob_store", "fixture_content_pack_dir"),
+]
 
 _IS_PACK_ROW = ManagedResource.source_id.startswith(CONTENT_PACK_SOURCE_ID_PREFIX)
 

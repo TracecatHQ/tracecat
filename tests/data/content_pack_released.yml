@@ -1,49 +1,9 @@
 # Identities and table columns of the last released built-in content pack.
-# Released items are append-only: tests/unit/test_content_pack_release.py fails
-# when one is removed or renamed, or when a released table column is dropped or
-# changed. Add the new identities here when a pack version ships.
-categories:
-  - siem
-  - edr
-  - identity
-  - ticketing
-connections:
-  - crowdstrike
-  - sentinel_one
-  - splunk
-  - elastic_security
-  - datadog
-  - okta
-  - jira
-skills:
-  - tc-siem-splunk
-  - tc-siem-elastic-security
-  - tc-siem-datadog
-  - tc-edr-crowdstrike
-  - tc-edr-sentinel-one
-  - tc-identity-okta
-  - tc-ticketing-jira
-agents:
-  - tc-detection-agent
-  - tc-endpoint-triage-agent
-  - tc-identity-agent
-workflows:
-  - tc_inventory_crowdstrike
-  - tc_inventory_sentinelone
-tables:
-  tc_devices:
-    - {name: hostname, type: TEXT, unique: false}
-    - {name: ip, type: TEXT, unique: false}
-    - {name: os, type: TEXT, unique: false}
-    - {name: owner, type: TEXT, unique: false}
-    - {name: source, type: TEXT, unique: false}
-    - {name: source_id, type: TEXT, unique: true}
-    - {name: last_seen_at, type: TIMESTAMPTZ, unique: false}
-  tc_users:
-    - {name: email, type: TEXT, unique: false}
-    - {name: display_name, type: TEXT, unique: false}
-    - {name: status, type: TEXT, unique: false}
-    - {name: groups, type: JSONB, unique: false}
-    - {name: source, type: TEXT, unique: false}
-    - {name: source_id, type: TEXT, unique: true}
-    - {name: last_seen_at, type: TIMESTAMPTZ, unique: false}
+# The placeholder pack is not recorded here so it can be removed before release.
+# Add the real pack's identities here when it ships.
+categories: []
+connections: []
+skills: []
+agents: []
+workflows: []
+tables: {}

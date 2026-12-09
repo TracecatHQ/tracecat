@@ -14227,6 +14227,7 @@ async def test_install_content_pack_requires_agent_create(
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("fixture_content_pack_dir")
 async def test_get_content_pack_status_returns_agents(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -14393,6 +14394,7 @@ async def test_install_content_pack_requires_workflow_create_and_surfaces_confli
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("fixture_content_pack_dir")
 async def test_get_content_pack_status_includes_workflows_and_last_test(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
