@@ -43,7 +43,10 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.dsl.common import DSLInput
-from tracecat.exceptions import AgentProviderCredentialsNotFoundError
+from tracecat.exceptions import (
+    AgentProviderCredentialsNotFoundError,
+    PresetDefaultModelUnavailableError,
+)
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers import dispatch
 from tracecat.triggers import dispatcher as dispatcher_module
@@ -794,9 +797,10 @@ async def test_unpublished_workflows_and_deleted_presets_are_dropped(
     "error",
     [
         AgentProviderCredentialsNotFoundError("no openai key"),
+        PresetDefaultModelUnavailableError("no usable workspace default model"),
         SessionAwaitingApprovalsError("waiting for approvals"),
     ],
-    ids=["missing_credentials", "awaiting_approvals"],
+    ids=["missing_credentials", "unavailable_default_model", "awaiting_approvals"],
 )
 async def test_fixable_agent_start_errors_keep_the_row_for_a_retry(
     outbox: AsyncSession, svc_workspace: Workspace, starts: Starts, error: Exception

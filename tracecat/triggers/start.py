@@ -45,6 +45,7 @@ from tracecat.dsl.schemas import TriggerInputs
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     TracecatDSLError,
     TracecatNotFoundError,
     TracecatValidationError,
@@ -113,6 +114,7 @@ PERMANENT_START_ERRORS: tuple[type[Exception], ...] = (
 # the agent's provider credentials. They fail the start so it retries.
 RETRYABLE_START_ERRORS: tuple[type[Exception], ...] = (
     AgentProviderCredentialsNotFoundError,
+    PresetDefaultModelUnavailableError,
     # The session is paused on approvals someone else's message raised; it
     # can take the event once they are decided.
     SessionAwaitingApprovalsError,

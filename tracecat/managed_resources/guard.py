@@ -56,9 +56,9 @@ class ManagedResourceLockedError(TracecatAuthorizationError):
 
 @contextmanager
 def managed_write_bypass() -> Iterator[None]:
-    """Let the rollout engine or detach write managed resources.
+    """Let the rollout engine, detach, or content pack write managed resources.
 
-    Only those two internal paths may enter this context. It is a context
+    Only those three internal paths may enter this context. It is a context
     variable, so it covers exactly the code awaited inside the block.
     """
     token = _bypass.set(True)

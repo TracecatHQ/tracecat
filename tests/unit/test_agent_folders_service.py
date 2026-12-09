@@ -16,7 +16,10 @@ from tracecat.agent.folders.service import (
     AgentFolderErrorCode,
     AgentFolderService,
 )
-from tracecat.agent.preset.schemas import AgentPresetToolSummary
+from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
+    AgentPresetToolSummary,
+)
 from tracecat.auth.types import Role
 from tracecat.db.models import AgentFolder, AgentPreset, MCPIntegration
 from tracecat.exceptions import (
@@ -520,3 +523,48 @@ async def test_directory_presets_include_tool_summaries_in_one_batch(
             tool_count=1, namespaces=["tools.synthetic"], mcp_slugs=["synthetic"]
         )
     assert integration_loads == 1
+
+
+@pytest.mark.anyio
+async def test_directory_items_normalize_inherited_and_pinned_models(
+    folder_service: AgentFolderService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
+    folder_service.session.add_all(
+        [
+            AgentPreset(
+                workspace_id=folder_service.workspace_id,
+                name="Inherited preset",
+                slug="inherited-preset",
+                model_name=INHERITED_MODEL_SENTINEL,
+                model_provider=INHERITED_MODEL_SENTINEL,
+                actions=[],
+                namespaces=[],
+            ),
+            AgentPreset(
+                workspace_id=folder_service.workspace_id,
+                name="Pinned preset",
+                slug="pinned-preset",
+                model_name="gpt-4o-mini",
+                model_provider="openai",
+                actions=[],
+                namespaces=[],
+            ),
+        ]
+    )
+    await folder_service.session.commit()
+
+    items = await folder_service.get_directory_items("/")
+    presets = {
+        item.slug: item for item in items if isinstance(item, AgentPresetDirectoryItem)
+    }
+
+    inherited = presets["inherited-preset"]
+    assert inherited.inherit_default_model is True
+    assert inherited.model_name is None
+    assert inherited.model_provider is None
+    pinned = presets["pinned-preset"]
+    assert pinned.inherit_default_model is False
+    assert pinned.model_name == "gpt-4o-mini"
+    assert pinned.model_provider == "openai"
