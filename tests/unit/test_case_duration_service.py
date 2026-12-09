@@ -665,6 +665,12 @@ async def test_duration_definition_update_accepts_nested_anchor_models(
     assert persisted.start_anchor.filters == CaseDurationEventFilters(
         new_values=[CaseStatus.IN_PROGRESS.value]
     )
+    assert isinstance(persisted.end_anchor, CaseDurationEventAnchor)
+    assert persisted.end_anchor.event_type == CaseEventType.STATUS_CHANGED
+    assert persisted.end_anchor.selection == CaseDurationAnchorSelection.FIRST
+    assert persisted.end_anchor.filters == CaseDurationEventFilters(
+        new_values=[CaseStatus.RESOLVED.value]
+    )
 
 
 @pytest.mark.anyio
