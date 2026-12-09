@@ -956,6 +956,8 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
         sort: serverSortParams.sort,
         fieldIds: normalizedFieldIds,
         includeDurations,
+        // Not sent, but a newly shown duration column refetches the list.
+        durationDefinitionIds: [...durationDefinitionIds].sort(),
       }),
     [
       filtersKey,
@@ -963,6 +965,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       serverSortParams.sort,
       normalizedFieldIds,
       includeDurations,
+      durationDefinitionIds,
     ]
   )
 
