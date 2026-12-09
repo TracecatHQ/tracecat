@@ -19,6 +19,20 @@ jobs:
     name: Alembic migration history
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      # deployments/postgres/images.json's trixie image (pgvector included),
+      # pinned to the digest of its multi-arch index.
+      postgres:
+        image: ghcr.io/tracecathq/tracecat-postgres:1@sha256:02937b809bd823b57c217f0ec5f32a1439f409a743d0d1bbcc5e2cf8a9bc282f
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       # The default PR checkout validates the candidate merged with its base.
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -42,7 +56,10 @@ jobs:
 
       - name: Test the migration checker
         # Skip project fixtures, which require Postgres, Redis and MinIO.
-        run: uv run --no-sync pytest --noconftest -q tests/unit/test_check_migrations.py
+        run: >-
+          uv run --no-sync pytest --noconftest -q
+          tests/unit/test_check_migrations.py
+          tests/unit/test_check_migration_drops.py
 
       # Compare with the exact base used by this event, not a moving branch tip.
       - name: Check out previous migration history
@@ -54,3 +71,11 @@ jobs:
 
       - name: Check Alembic migration history
         run: uv run --no-sync python scripts/check_migrations.py --base-dir .migration-base/alembic
+
+      # Migrates an empty database to the base head, then through the new
+      # revisions, and fails on dropped tables or columns. See
+      # alembic/AGENTS.md, "Dropping tables and columns".
+      - name: Check dropped tables and columns
+        env:
+          TRACECAT__DB_URI: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
+        run: uv run --no-sync python scripts/check_migration_drops.py --base-root .migration-base

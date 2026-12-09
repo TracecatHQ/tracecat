@@ -30,6 +30,33 @@ Do not collapse expand, data rewrite, and destructive cleanup into one revision
 unless the change is trivially reversible and the old app version does not need
 to run against the migrated schema.
 
+## Dropping tables and columns
+
+The pre-upgrade job migrates while the previous app version still serves
+traffic. A table or column that version reads must still exist afterwards.
+
+CI enforces this with `scripts/check_migration_drops.py`. It migrates an empty
+database to the base commit's head, then through the PR's new revisions, and
+compares the tables and columns. It sees drops made with `op.drop_column`,
+`op.drop_table`, raw SQL, and renames (a rename drops the old name).
+
+- Rule 1: a drop fails if the base commit's ORM (`Base.metadata`) still maps
+  it. No entry overrides this.
+- Rule 2: every other drop needs an entry in `alembic/drops.toml` with the
+  revision, the table, the columns (leave them out for a whole table), and a
+  one-line reason. An entry for a new revision that matches no drop also fails.
+  Entries for older revisions are history; leave them in place.
+
+A contract change takes two PRs, released in order:
+
+1. Remove the table or column from the models and from every query. Do not
+   drop it yet.
+2. After that release is deployed, add the revision that drops it and its
+   `alembic/drops.toml` entry.
+
+To run the check locally, point `TRACECAT__DB_URI` at an empty database and run
+`uv run python scripts/check_migration_drops.py --base-root <base-checkout>`.
+
 ## What is safe in an upgrade migration
 
 Usually safe:
@@ -97,7 +124,8 @@ tables in workspace schemas. For these migrations:
 
 - New revisions must extend the current head in a single linear chain. CI checks
   the PR merge result with `uv run python scripts/check_migrations.py`, without
-  running migrations or connecting to a database.
+  running migrations or connecting to a database. The drop check above is the
+  only CI migration check that needs a database.
 - CI also compares existing revisions against the PR base (or previous commit
   on push). Revision IDs, metadata, and file contents must stay unchanged,
   including comments and formatting. Add a new revision for new operations;
