@@ -13,17 +13,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Collection, Sequence
-from typing import Final
-
-from azure.core.exceptions import (
-    ClientAuthenticationError,
-    HttpResponseError,
-    ResourceNotFoundError,
-    ServiceRequestError,
-    ServiceResponseError,
-)
-from azure.identity.aio import ClientSecretCredential
-from azure.keyvault.secrets.aio import SecretClient
+from typing import TYPE_CHECKING, Final
 
 from tracecat.exceptions import TracecatConflictError
 from tracecat.logger import logger
@@ -40,6 +30,11 @@ from tracecat_ee.secrets.providers.backend_helpers import (
     apply_config_update,
     fail_all,
 )
+
+if TYPE_CHECKING:
+    from azure.core.exceptions import HttpResponseError
+    from azure.identity.aio import ClientSecretCredential
+    from azure.keyvault.secrets.aio import SecretClient
 
 FETCH_TIMEOUT_SECONDS: Final = 20.0
 """One deadline for signing in and reading every reference of a store."""
@@ -66,8 +61,33 @@ def _vendor_code(error: HttpResponseError) -> str | None:
     return f"http_{error.status_code}" if error.status_code else None
 
 
+def _load_azure_clients() -> tuple[type[ClientSecretCredential], type[SecretClient]]:
+    """Import Azure Key Vault SDK client classes on first fetch.
+
+    Deferred from module scope (an exception to the backend import rule) so
+    importing the EE secrets resolver does not load ``azure.identity.aio`` on
+    deployments that never use Azure Key Vault.
+    """
+    from azure.identity.aio import ClientSecretCredential
+    from azure.keyvault.secrets.aio import SecretClient
+
+    return ClientSecretCredential, SecretClient
+
+
 def classify_error(error: Exception) -> Failure:
-    """Map an Azure SDK exception to a sanitized failure by type and status."""
+    """Map an Azure SDK exception to a sanitized failure by type and status.
+
+    Imports ``azure.core.exceptions`` lazily (an exception to the backend
+    import rule) so importing this module does not load the Azure SDK.
+    """
+    from azure.core.exceptions import (
+        ClientAuthenticationError,
+        HttpResponseError,
+        ResourceNotFoundError,
+        ServiceRequestError,
+        ServiceResponseError,
+    )
+
     if isinstance(error, ServiceRequestError | ServiceResponseError):
         return Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection")
     if not isinstance(error, HttpResponseError):
@@ -119,17 +139,18 @@ async def fetch_from_vault(
     """Read every reference with one credential within one deadline."""
     if not references:
         return {}
+    credential_cls, client_cls = _load_azure_clients()
     slots = asyncio.Semaphore(MAX_CONCURRENT_READS)
     try:
         async with asyncio.timeout(FETCH_TIMEOUT_SECONDS):
             async with (
-                ClientSecretCredential(
+                credential_cls(
                     tenant_id=str(config.tenant_id),
                     client_id=str(config.client_id),
                     client_secret=client_secret,
                     authority=config.authority,
                 ) as credential,
-                SecretClient(
+                client_cls(
                     vault_url=config.vault_url,
                     credential=credential,
                     verify_challenge_resource=True,

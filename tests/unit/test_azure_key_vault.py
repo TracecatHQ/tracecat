@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import subprocess
+import sys
 import uuid
 from collections.abc import Sequence
 from types import SimpleNamespace
@@ -125,8 +127,7 @@ class FakeVault:
                     raise http_error(ResourceNotFoundError, 404, "SecretNotFound")
                 return SimpleNamespace(value=VALUES[name])
 
-        monkeypatch.setattr(akv, "ClientSecretCredential", Credential)
-        monkeypatch.setattr(akv, "SecretClient", Client)
+        monkeypatch.setattr(akv, "_load_azure_clients", lambda: (Credential, Client))
         return self
 
 
@@ -478,6 +479,58 @@ def test_persisted_config_round_trips() -> None:
             CONFIG.model_dump(mode="json"),
             provider=SecretStoreProvider.BITWARDEN_SECRETS_MANAGER,
         )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "import tracecat_ee.secrets.resolver",
+        (
+            "from tracecat.secrets.enums import SecretStoreProvider\n"
+            "from tracecat_ee.secrets.stores.backends import get_backend\n"
+            "get_backend(SecretStoreProvider.AWS_SECRETS_MANAGER)"
+        ),
+        (
+            "import uuid\n"
+            "from tracecat.secrets.enums import SecretStoreProvider\n"
+            "from tracecat.secrets.schemas import AzureKeyVaultStoreConfig\n"
+            "from tracecat_ee.secrets.stores.backends import get_backend\n"
+            "config = AzureKeyVaultStoreConfig(\n"
+            "    vault_url='https://example-vault.vault.azure.net',\n"
+            "    tenant_id=uuid.UUID('00000000-0000-4000-8000-000000000001'),\n"
+            "    client_id=uuid.UUID('00000000-0000-4000-8000-000000000002'),\n"
+            ")\n"
+            "backend = get_backend(SecretStoreProvider.AZURE_KEY_VAULT)\n"
+            "backend.validate_reference(config, 'api-token')"
+        ),
+    ],
+    ids=["resolver-import", "aws-backend", "azure-metadata-only"],
+)
+def test_importing_resolver_does_not_load_azure_sdk(statement: str) -> None:
+    """Importing the EE secrets resolver must not pull in Azure SDK packages."""
+    check = (
+        "import sys\n"
+        f"{statement}\n"
+        "loaded = sorted(m for m in sys.modules if m == 'azure' or m.startswith('azure.'))\n"
+        "print(loaded)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", check],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "[]"
+
+
+def test_load_azure_clients_returns_sdk_classes() -> None:
+    """The lazy loader resolves the real Azure SDK classes on demand."""
+    from azure.identity.aio import ClientSecretCredential
+    from azure.keyvault.secrets.aio import SecretClient
+
+    assert akv._load_azure_clients() == (ClientSecretCredential, SecretClient)
 
 
 def _create(name: str, secret: str | None = CLIENT_SECRET) -> SecretStoreCreate:
