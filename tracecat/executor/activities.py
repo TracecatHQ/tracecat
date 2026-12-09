@@ -57,17 +57,13 @@ from tracecat.runtime.errors import (
     RuntimeErrorClassification,
     RuntimeErrorOwner,
 )
-from tracecat.storage.backends.s3 import S3ObjectStorage
 from tracecat.storage.object import (
     ObjectStorage,
     StoredObject,
     action_key,
     get_object_storage,
 )
-from tracecat.storage.utils import (
-    is_retryable_storage_transport_error,
-    serialize_object,
-)
+from tracecat.storage.utils import is_retryable_storage_transport_error
 from tracecat.temporal.errors import (
     activity_error_boundary,
     build_error_transport_detail,
@@ -103,69 +99,18 @@ RESULT_STORE_RETRY_INITIAL_DELAY_SECONDS: Final = 1.0
 RESULT_STORE_RETRY_MAX_DELAY_SECONDS: Final = 30.0
 """Maximum backoff between transient result-storage transport retries."""
 
-RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS: Final = 15.0
-"""Base headroom reserved before the activity deadline so retries fail cleanly."""
-
-RESULT_STORE_RETRY_CLEANUP_SLACK_SECONDS: Final = 5.0
-"""Extra headroom added above worst-case lease release + waiter wake cleanup."""
-
-
-def _utc_now() -> datetime:
-    """Return the current UTC timestamp (indirection for deterministic tests)."""
-    return datetime.now(UTC)
-
-
-async def _store_retry_sleep(delay: float) -> None:
-    """Sleep between result-store retries (indirection for deterministic tests)."""
-    await asyncio.sleep(delay)
-
-
-def _store_retry_timeout(delay: float) -> asyncio.Timeout:
-    """Bound one store attempt (indirection for deterministic tests)."""
-    return asyncio.timeout(delay)
-
-
-def _as_utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS: Final = 60.0
+"""Headroom reserved before the activity deadline for cleanup and non-cancellable work."""
 
 
 def _activity_deadline(info: activity.Info) -> datetime | None:
     """Return the earliest Temporal deadline for this activity attempt, if set."""
     deadlines: list[datetime] = []
     if info.start_to_close_timeout is not None:
-        deadlines.append(_as_utc(info.started_time) + info.start_to_close_timeout)
+        deadlines.append(info.started_time + info.start_to_close_timeout)
     if info.schedule_to_close_timeout is not None:
-        deadlines.append(_as_utc(info.scheduled_time) + info.schedule_to_close_timeout)
+        deadlines.append(info.scheduled_time + info.schedule_to_close_timeout)
     return min(deadlines) if deadlines else None
-
-
-def _store_retry_deadline_margin(lease: Lease | None) -> timedelta:
-    """Return headroom before the activity deadline covering terminal cleanup.
-
-    When a concurrency lease is held, ``_stop_heartbeat_and_release`` runs
-    ``lease.release(pop_waiters=True)`` plus sequential ``_wake_waiters`` RPCs
-    for each freed unit and up to ``ADMISSION_WAKE_MAX_SKIPS`` closed-run
-    replacements (pop + signal). Reserve that worst-case cleanup budget plus
-    slack so a terminal failure still returns before Temporal's deadline.
-    """
-    margin_seconds = RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS
-    if lease is not None:
-        cleanup_worst_case = (
-            gate.RELEASE_TIMEOUT_SECONDS
-            + (lease.units + ADMISSION_WAKE_MAX_SKIPS) * ADMISSION_WAKE_TIMEOUT_SECONDS
-            + ADMISSION_WAKE_MAX_SKIPS * ADMISSION_WAKE_TIMEOUT_SECONDS
-        )
-        margin_seconds = max(
-            margin_seconds,
-            cleanup_worst_case + RESULT_STORE_RETRY_CLEANUP_SLACK_SECONDS,
-        )
-    return timedelta(seconds=margin_seconds)
-
-
-def _jittered_store_retry_delay(base_delay: float) -> float:
-    """Return an equal-jitter backoff delay in ``[0.5 * base, base]`` seconds."""
-    capped = min(base_delay, RESULT_STORE_RETRY_MAX_DELAY_SECONDS)
-    return random.uniform(capped * 0.5, capped)
 
 
 async def _store_result_with_retry(
@@ -174,74 +119,44 @@ async def _store_result_with_retry(
     key: str,
     result: Any,
     deadline: datetime | None,
-    lease: Lease | None,
     log: Any,
 ) -> StoredObject:
     """Persist an action result, retrying transient storage transport failures.
 
     Retries stay inside the current activity attempt so an already-executed
     action is never re-dispatched for an object-storage blip. Non-transport
-    errors, cancellations, and failures without enough time before the
-    activity deadline margin raise immediately. Every write attempt is bounded
-    by the remaining deadline budget so a stalled store cannot push past
-    Temporal's activity timeout and replay the completed action.
+    errors, cancellations, and exhausted budgets raise immediately.
     """
     cutoff = (
-        deadline - _store_retry_deadline_margin(lease) if deadline is not None else None
+        deadline - timedelta(seconds=RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS)
+        if deadline is not None
+        else None
     )
     attempt = 1
     base_delay = RESULT_STORE_RETRY_INITIAL_DELAY_SECONDS
     last_error: Exception | None = None
-    serialized_for_retry: bytes | None = None
     while True:
-        attempt_timeout: float | None = None
-        if deadline is not None and cutoff is not None:
-            now = _utc_now()
-            remaining_before_cutoff = (cutoff - now).total_seconds()
-            if remaining_before_cutoff > 0:
-                attempt_timeout = remaining_before_cutoff
-            elif attempt > 1:
-                if last_error is None:
-                    raise RuntimeError("Result store retry entered without prior error")
-                log.warning(
-                    "Result storage retry budget exhausted after backoff sleep",
-                    store_attempt=attempt - 1,
-                    remaining_before_cutoff_seconds=0.0,
-                    error_type=type(last_error).__name__,
-                )
-                raise last_error
-            else:
-                # Action finished inside the cleanup margin (or under clock
-                # skew / synthetic past started_time): only bound the first
-                # write when positive time remains before the hard deadline,
-                # never passing <= 0 to asyncio.timeout.
-                remaining_before_deadline = (deadline - now).total_seconds()
-                if remaining_before_deadline > 0:
-                    attempt_timeout = remaining_before_deadline
+        remaining = (
+            (cutoff - datetime.now(UTC)).total_seconds() if cutoff is not None else 0.0
+        )
+        if remaining <= 0 and last_error is not None:
+            log.warning(
+                "Result storage retry budget exhausted after backoff sleep",
+                store_attempt=attempt - 1,
+                remaining_before_cutoff_seconds=0.0,
+                error_type=type(last_error).__name__,
+            )
+            raise last_error
 
         timeout_cm: asyncio.Timeout | None = None
-        timed_out = False
-        error: Exception
         try:
-            if attempt_timeout is None:
-                return await storage.store(key, result)
-            async with _store_retry_timeout(attempt_timeout) as timeout_cm:
-                # For S3ObjectStorage retries, serialize once on the default
-                # cancellable thread pool and call store_serialized() directly
-                # so retries never block behind run_blocking_rejoin_on_cancel.
-                # Exact-type check keeps MagicMock/custom test doubles on store().
-                if attempt > 1 and type(storage) is S3ObjectStorage:
-                    if serialized_for_retry is None:
-                        serialized_for_retry = await asyncio.to_thread(
-                            serialize_object, result
-                        )
-                    return await storage.store_serialized(
-                        key, result, serialized_for_retry
-                    )
-                return await storage.store(key, result)
-        except TimeoutError as e:
+            if remaining > 0:
+                async with asyncio.timeout(remaining) as timeout_cm:
+                    return await storage.store(key, result)
+            return await storage.store(key, result)
+        except Exception as e:
             if (
-                attempt_timeout is not None
+                isinstance(e, TimeoutError)
                 and timeout_cm is not None
                 and timeout_cm.expired()
             ):
@@ -249,45 +164,37 @@ async def _store_result_with_retry(
                 log.warning(
                     "Result storage attempt exceeded activity deadline budget",
                     store_attempt=attempt,
-                    timeout_seconds=round(attempt_timeout, 3),
+                    timeout_seconds=round(remaining, 3),
                     error_type=type(terminal_error).__name__,
                 )
-                error = terminal_error
-                timed_out = True
-            else:
-                error = e
-        except Exception as e:
-            error = e
-
-        if timed_out:
-            raise error
-
-        if is_cancelled_exception(error) or not is_retryable_storage_transport_error(
-            error
-        ):
-            raise error
-        if cutoff is None:
-            raise error
-        remaining = (cutoff - _utc_now()).total_seconds()
-        delay = _jittered_store_retry_delay(base_delay)
-        if remaining <= 0 or delay > remaining:
+                if last_error is not None:
+                    raise last_error from last_error.__cause__
+                raise
+            if is_cancelled_exception(e) or not is_retryable_storage_transport_error(e):
+                raise
+            if cutoff is None:
+                raise
+            remaining = (cutoff - datetime.now(UTC)).total_seconds()
+            delay = random.uniform(base_delay * 0.5, base_delay)
+            if remaining <= 0 or delay > remaining:
+                log.warning(
+                    "Result storage retry budget exhausted before activity deadline",
+                    store_attempt=attempt,
+                    remaining_before_cutoff_seconds=round(max(remaining, 0.0), 3),
+                    next_delay_seconds=round(delay, 3),
+                    error_type=type(e).__name__,
+                )
+                raise
             log.warning(
-                "Result storage retry budget exhausted before activity deadline",
+                "Retrying action result storage after transient transport error",
                 store_attempt=attempt,
-                remaining_before_cutoff_seconds=round(max(remaining, 0.0), 3),
-                next_delay_seconds=round(delay, 3),
-                error_type=type(error).__name__,
+                delay_seconds=round(delay, 3),
+                remaining_before_cutoff_seconds=round(remaining, 3),
+                error_type=type(e).__name__,
             )
-            raise error
-        log.warning(
-            "Retrying action result storage after transient transport error",
-            store_attempt=attempt,
-            delay_seconds=round(delay, 3),
-            remaining_before_cutoff_seconds=round(remaining, 3),
-            error_type=type(error).__name__,
-        )
-        last_error = error
-        await _store_retry_sleep(delay)
+            last_error = e
+
+        await asyncio.sleep(delay)
         attempt += 1
         base_delay = min(base_delay * 2, RESULT_STORE_RETRY_MAX_DELAY_SECONDS)
 
@@ -673,7 +580,6 @@ class ExecutorActivities:
                         key=key,
                         result=result,
                         deadline=_activity_deadline(act_info),
-                        lease=lease,
                         log=log,
                     )
             _ACTIONS.add(1, {"outcome": "succeeded"})
