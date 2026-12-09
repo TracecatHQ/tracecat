@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.enums import ReasoningLevel, StoredReasoningLevel
 from tracecat.agent.common.types import read_enable_thinking_as_reasoning_effort
 from tracecat.case_types.schemas import (
     CaseTypeDefinition,
@@ -431,7 +431,7 @@ class AgentPresetResourceSpec(BaseModel):
         ge=0,
         description="Maximum agent run retries.",
     )
-    reasoning_effort: ReasoningLevel = Field(
+    reasoning_effort: StoredReasoningLevel = Field(
         default=ReasoningLevel.HIGH,
         description="Reasoning effort agent runs request.",
     )

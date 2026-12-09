@@ -4,8 +4,9 @@ Older app versions write a boolean ``enable_thinking`` into the agent configs
 they put on Temporal. While both versions share task queues, this version must
 decode those payloads through the production converter: ``true`` runs as
 ``high`` and ``false`` as ``off``. An explicit ``reasoning_effort`` wins, and
-payloads in today's shape decode unchanged. Constructing a config directly, as
-in ``AgentConfig(**payload)``, must map the keys the same way.
+payloads in today's shape decode unchanged. A null level, which a later release
+writes for the model's default, runs as ``high``. Constructing a config
+directly, as in ``AgentConfig(**payload)``, must map the keys the same way.
 """
 
 import json
@@ -43,6 +44,7 @@ CONFIG_CASES: list[tuple[dict[str, Any], ReasoningLevel]] = [
     ({"enable_thinking": False, "reasoning_effort": "high"}, ReasoningLevel.HIGH),
     ({"enable_thinking": True, "reasoning_effort": "off"}, ReasoningLevel.OFF),
     ({"reasoning_effort": "max"}, ReasoningLevel.MAX),
+    ({"reasoning_effort": None}, ReasoningLevel.HIGH),
 ]
 CONFIG_CASE_IDS = [
     "default",
@@ -51,6 +53,7 @@ CONFIG_CASE_IDS = [
     "explicit-level-wins",
     "explicit-off-wins",
     "current-shape",
+    "null-level",
 ]
 
 

@@ -1194,6 +1194,58 @@ class TestAgentPresetService:
         assert updated.reasoning_effort == expected
         assert updated.description == "Edited"
 
+    async def test_preset_saved_without_a_reasoning_level_reads_as_high(
+        self,
+        session: AsyncSession,
+        agent_preset_service: AgentPresetService,
+        agent_preset_create_params: AgentPresetCreate,
+    ) -> None:
+        agent_preset_create_params.reasoning_effort = ReasoningLevel.OFF
+        preset = await agent_preset_service.create_preset(agent_preset_create_params)
+        preset_id = preset.id
+        version_id = preset.current_version_id
+        # A later release makes the column nullable and writes NULL.
+        for table, row_id in (
+            ("agent_preset", preset_id),
+            ("agent_preset_version", version_id),
+        ):
+            await session.execute(
+                sa.text(
+                    f"ALTER TABLE {table} ALTER COLUMN reasoning_effort DROP NOT NULL"
+                )
+            )
+            await session.execute(
+                sa.text(f"UPDATE {table} SET reasoning_effort = NULL WHERE id = :id"),
+                {"id": row_id},
+            )
+            assert (
+                await session.scalar(
+                    sa.text(f"SELECT reasoning_effort FROM {table} WHERE id = :id"),
+                    {"id": row_id},
+                )
+                is None
+            )
+        session.expire_all()
+
+        preset = await agent_preset_service.get_preset(preset_id)
+        assert preset is not None
+        version = await agent_preset_service.get_version(version_id)
+        assert version is not None
+        preset_read = await agent_preset_service.build_preset_read(preset)
+        version_read = await agent_preset_service.build_version_read(version)
+        config = await agent_preset_service.resolve_agent_preset_config(
+            preset_id=preset_id
+        )
+        assert preset_read.reasoning_effort == ReasoningLevel.HIGH
+        assert version_read.reasoning_effort == ReasoningLevel.HIGH
+        assert config.reasoning_effort == ReasoningLevel.HIGH
+
+        # Publishing a new version copies the head's level.
+        updated = await agent_preset_service.update_preset(
+            preset, AgentPresetUpdate(description="Edited")
+        )
+        assert updated.reasoning_effort == ReasoningLevel.HIGH
+
     @pytest.mark.parametrize("enabled", [None, False])
     async def test_publishing_existing_head_normalizes_enabled(
         self,

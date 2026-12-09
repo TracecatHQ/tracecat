@@ -9,7 +9,7 @@ import pydantic
 from claude_agent_sdk.types import Message as ClaudeSDKMessage
 from pydantic import Discriminator, TypeAdapter, model_validator
 
-from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.enums import ReasoningLevel, StoredReasoningLevel
 from tracecat.agent.common.stream_types import ToolCallContent
 from tracecat.agent.common.types import (
     MCPServerConfig,
@@ -149,7 +149,7 @@ class AgentConfig:
     deps_type: type[Any] | None = None
     custom_tools: CustomToolList | None = None
     # Sandbox
-    reasoning_effort: ReasoningLevel = ReasoningLevel.HIGH
+    reasoning_effort: StoredReasoningLevel = ReasoningLevel.HIGH
     enable_internet_access: bool = False
     resolved_skills: list[ResolvedSkillRef] | None = None
     builtin_skills: list[str] | None = None

@@ -16,7 +16,7 @@ from pydantic import (
 )
 from pydantic_core import ArgsKwargs
 
-from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.enums import ReasoningLevel, StoredReasoningLevel
 from tracecat.agent.subagents import AgentSubagentsConfig
 from tracecat.integrations.schemas import MCPToolStatus
 
@@ -274,7 +274,7 @@ class SandboxAgentConfig(BaseModel):
     """Expected output type for structured outputs (e.g., "int", "str", or a JSON schema dict)."""
 
     # Sandbox
-    reasoning_effort: ReasoningLevel = ReasoningLevel.HIGH
+    reasoning_effort: StoredReasoningLevel = ReasoningLevel.HIGH
     """Reasoning effort, resolved against the model's supported levels."""
     enable_internet_access: bool = False
     """Whether to enable internet access tools (WebSearch, WebFetch)."""

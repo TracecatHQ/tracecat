@@ -3,7 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.enums import ReasoningLevel, StoredReasoningLevel
 from tracecat.agent.common.types import (
     MCPServerConfig,
     read_enable_thinking_as_reasoning_effort,
@@ -68,7 +68,7 @@ class AgentActionArgs(BaseModel):
         description="The maximum number of model requests per agent run. None is unlimited.",
     )
     retries: int = 3
-    reasoning_effort: ReasoningLevel = ReasoningLevel.HIGH
+    reasoning_effort: StoredReasoningLevel = ReasoningLevel.HIGH
     base_url: str | None = None
     tool_approvals: dict[str, bool] | None = None
     tool_tunnels: dict[str, str] | None = None

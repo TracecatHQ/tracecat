@@ -3881,3 +3881,12 @@ def test_agent_preset_spec_also_writes_the_legacy_thinking_flag(
 
     assert exported["enable_thinking"] is enable_thinking
     assert AgentPresetResourceSpec.model_validate(exported) == spec
+
+
+def test_agent_preset_spec_reads_a_null_level_as_high() -> None:
+    # A later release exports null for the model's default level.
+    spec = AgentPresetResourceSpec.model_validate(
+        {"id": "preset-1", "slug": "triage", "name": "Triage", "reasoning_effort": None}
+    )
+
+    assert spec.reasoning_effort == ReasoningLevel.HIGH
