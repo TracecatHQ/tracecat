@@ -73,10 +73,7 @@ export async function invalidateCaseListAndDetails(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ["cases"] }),
-    // Reading a case records a case_viewed event, so read events after it.
-    queryClient
-      .invalidateQueries({ queryKey: ["case"] })
-      .then(() => queryClient.invalidateQueries({ queryKey: ["case-events"] })),
+    invalidateOpenCaseActivity(queryClient),
   ])
 }
 

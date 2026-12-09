@@ -71,6 +71,7 @@ import {
   SidebarGroupLabel,
 } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useCaseDurations } from "@/hooks/use-case-durations"
 import { useDigitShortcuts } from "@/hooks/use-digit-shortcuts"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useIsAtLeastWidth } from "@/hooks/use-is-at-least-width"
@@ -82,7 +83,6 @@ import {
 import {
   useCaseDropdownDefinitions,
   useCaseDurationDefinitions,
-  useCaseDurations,
   useCaseFields,
   useCaseTasks,
   useGetCase,
