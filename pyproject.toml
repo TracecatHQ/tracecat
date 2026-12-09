@@ -236,7 +236,7 @@ markers = [
 extra-paths = ["scripts"]
 
 [tool.ty.src]
-include = ["tracecat", "packages", "alembic", "tests"]
+include = ["tracecat", "packages", "alembic", "alembic_event_queue", "tests"]
 
 [tool.ty.terminal]
 error-on-warning = true

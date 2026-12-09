@@ -22,3 +22,5 @@ class FeatureFlag(StrEnum):
     WORKSPACE_SYNC_GITHUB_ARCHIVE = "workspace-sync-github-archive"
     # Ship the built-in content pack and its first-run setup on single-tenant deployments.
     BUILTIN_CONTENT_PACK = "builtin-content-pack"
+    # Enable the event queue intake, coalescing, and relay pipeline.
+    EVENT_QUEUE = "event-queue"

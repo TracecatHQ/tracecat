@@ -773,3 +773,62 @@ def test_percent_and_dot_format_sql_without_column_keyword_are_flagged(
     )
     rc, _, err = _run(base, head, capsys)
     assert rc == 0, err
+
+
+def test_event_queue_versions_directory_is_scanned_for_rule_1_and_rule_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, drops = _setup_roots(tmp_path)
+    eq_model = base / "tracecat" / "db" / "event_queue" / "models.py"
+    eq_model.parent.mkdir(parents=True)
+    eq_model.write_text(
+        "class EventReceiver(EventQueueBase):\n"
+        '    __tablename__ = "event_receiver"\n'
+        "    id: Mapped[int] = mapped_column(primary_key=True)\n"
+        "    last_n: Mapped[int] = mapped_column()\n",
+        encoding="utf-8",
+    )
+    (head / "alembic_event_queue.ini").write_text(
+        "[alembic]\nscript_location = alembic_event_queue\n",
+        encoding="utf-8",
+    )
+    eq_versions = head / "alembic_event_queue" / "versions"
+    eq_versions.mkdir(parents=True)
+    (eq_versions / "eq0001_drop_live.py").write_text(
+        'revision: str = "eq0001"\n'
+        "down_revision: str | None = None\n\n"
+        "def upgrade() -> None:\n"
+        '    op.drop_column("event_receiver", "last_n")\n\n'
+        "def downgrade() -> None:\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+
+    # Rule 1 catches dropping a live event queue column even when base lacks alembic_event_queue/.
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "rule 1" in err
+    assert "event_receiver.last_n" in err
+
+    # Dropping an unmapped event queue column requires a drops.toml entry (Rule 2).
+    (eq_versions / "eq0001_drop_live.py").write_text(
+        'revision: str = "eq0001"\n'
+        "down_revision: str | None = None\n\n"
+        "def upgrade() -> None:\n"
+        '    op.drop_column("event_receiver", "retired_col")\n\n'
+        "def downgrade() -> None:\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "rule 2" in err
+    assert "event_receiver.retired_col" in err
+
+    drops.write_text(
+        '[[drop]]\nrevision = "eq0001"\ntable = "event_receiver"\n'
+        'columns = ["retired_col"]\nreason = "Removed in prior release."\n',
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 0, err

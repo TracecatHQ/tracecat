@@ -343,6 +343,13 @@ TRACECAT__DB_PORT = os.environ.get("TRACECAT__DB_PORT")
 """The port to connect to the database on."""
 TRACECAT__DB_SSLMODE = os.environ.get("TRACECAT__DB_SSLMODE", "require")
 """The SSL mode to connect to the database with."""
+TRACECAT__EVENT_QUEUE_DB_URI: str | None = (
+    os.environ.get("TRACECAT__EVENT_QUEUE_DB_URI") or ""
+).strip() or None
+"""Connection URI for the separate event queue Postgres database.
+
+Empty or unset leaves the event queue database disabled.
+"""
 
 
 def _parse_db_auth() -> DbAuth:

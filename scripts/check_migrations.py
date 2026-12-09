@@ -443,7 +443,7 @@ AUDITED_REWRITES: Mapping[str, tuple[tuple[bytes, bytes], ...]] = {
 def check_migrations(
     scripts: ScriptDirectory,
     *,
-    linear_since: str = LINEAR_HISTORY_BASE,
+    linear_since: str | None = LINEAR_HISTORY_BASE,
     base: ScriptDirectory | None = None,
     audited_rewrites: Mapping[str, tuple[tuple[bytes, bytes], ...]] = AUDITED_REWRITES,
 ) -> str:
@@ -516,17 +516,31 @@ def check_migrations(
                         "Existing migration files are immutable, including formatting; "
                         "put new operations in a new revision."
                     )
-        historical = {
-            revision.revision for revision in scripts.walk_revisions(head=linear_since)
-        }
+        historical = (
+            {
+                revision.revision
+                for revision in scripts.walk_revisions(head=linear_since)
+            }
+            if linear_since is not None
+            else set()
+        )
+        root_revision = bases[0]
         for revision in revisions:
             if revision.revision in historical:
                 continue
+            if linear_since is None and revision.revision == root_revision:
+                if revision.dependencies:
+                    raise ValueError(
+                        f"Revision {revision.revision} uses depends_on; "
+                        "new migrations must form a single down_revision chain."
+                    )
+                continue
             if not isinstance(revision.down_revision, str):
+                boundary = f" after {linear_since}" if linear_since is not None else ""
                 raise ValueError(
                     f"Revision {revision.revision} must have exactly one parent; "
                     f"found {revision.down_revision!r}. New merge revisions are "
-                    f"not allowed after {linear_since}."
+                    f"not allowed{boundary}."
                 )
             if revision.dependencies:
                 raise ValueError(
@@ -539,14 +553,28 @@ def check_migrations(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--config",
+        default="alembic.ini",
+        help="Path to the Alembic config file (default: alembic.ini).",
+    )
+    parser.add_argument(
+        "--all-linear",
+        action="store_true",
+        help="Require the entire revision history from root to head to be linear.",
+    )
+    parser.add_argument(
         "--base-dir",
         help="Base checkout's Alembic directory; also reject changes to existing revisions.",
     )
     args = parser.parse_args(argv)
+    linear_since = None if args.all_linear else LINEAR_HISTORY_BASE
+    audited_rewrites = {} if args.all_linear else AUDITED_REWRITES
     try:
         head = check_migrations(
-            ScriptDirectory.from_config(Config("alembic.ini")),
+            ScriptDirectory.from_config(Config(args.config)),
+            linear_since=linear_since,
             base=ScriptDirectory(args.base_dir) if args.base_dir is not None else None,
+            audited_rewrites=audited_rewrites,
         )
     except (
         ValueError,
@@ -558,9 +586,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     ) as exc:
         print(f"Alembic migration history check failed: {exc}", file=sys.stderr)
         return 1
-    print(
-        f"Alembic migration history OK: one head ({head}), linear after {LINEAR_HISTORY_BASE}."
+    scope = (
+        "linear from root" if linear_since is None else f"linear after {linear_since}"
     )
+    print(f"Alembic migration history OK: one head ({head}), {scope}.")
     return 0
 
 

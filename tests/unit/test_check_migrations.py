@@ -440,3 +440,22 @@ def test_accepts_unchanged_bodies_and_new_migration_operations(
         )
         == "new"
     )
+
+
+def test_all_linear_mode_checks_entire_chain_from_root(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    eq_dir = tmp_path / "alembic_event_queue"
+    eq_dir.mkdir()
+    write_revision(eq_dir, "eq_root", None)
+    write_revision(eq_dir, "eq_next", "eq_root")
+    ini = tmp_path / "alembic_event_queue.ini"
+    ini.write_text(f"[alembic]\nscript_location = {eq_dir}\n")
+
+    assert main(["--config", str(ini), "--all-linear"]) == 0
+    assert "linear from root" in capsys.readouterr().out
+
+    write_revision(eq_dir, "eq_branch", "eq_root")
+    write_revision(eq_dir, "eq_merge", ("eq_next", "eq_branch"))
+    assert main(["--config", str(ini), "--all-linear"]) == 1
+    assert "New merge revisions are not allowed" in capsys.readouterr().err

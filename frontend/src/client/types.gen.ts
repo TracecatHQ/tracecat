@@ -8197,6 +8197,7 @@ export type FeatureFlag =
   | "agent-fs-persistence"
   | "workspace-sync-github-archive"
   | "builtin-content-pack"
+  | "event-queue"
 
 /**
  * Response model for feature flags.

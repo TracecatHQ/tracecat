@@ -26037,6 +26037,7 @@ export const $FeatureFlag = {
     "agent-fs-persistence",
     "workspace-sync-github-archive",
     "builtin-content-pack",
+    "event-queue",
   ],
   title: "FeatureFlag",
   description: "Feature flag enum reserved for engineering rollouts.",

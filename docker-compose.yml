@@ -816,6 +816,28 @@ services:
       retries: 12
       start_period: 180s
 
+  event_queue_postgres_db:
+    image: ${TRACECAT__PGVECTOR_IMAGE:-ghcr.io/tracecathq/tracecat-postgres:1}
+    container_name: event_queue_postgres_db
+    profiles: ["event-queue"]
+    command: ["postgres"]
+    restart: unless-stopped
+    networks:
+      - core-db
+    shm_size: 128mb
+    environment:
+      POSTGRES_DB: event_queue
+      POSTGRES_USER: ${TRACECAT__EVENT_QUEUE_POSTGRES_USER:-${TRACECAT__POSTGRES_USER:-}}
+      POSTGRES_PASSWORD: ${TRACECAT__EVENT_QUEUE_POSTGRES_PASSWORD:-${TRACECAT__POSTGRES_PASSWORD:-}}
+    volumes:
+      - event-queue-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 180s
+
   migrations:
     image: ghcr.io/tracecathq/tracecat:${TRACECAT__IMAGE_TAG:-latest}
     container_name: migrations
@@ -836,6 +858,7 @@ services:
       TRACECAT__DB_APP_PASSWORD: ${TRACECAT__DB_APP_PASSWORD:-} # Sensitive
       TRACECAT__DB_ROLE_LOGIN: ${TRACECAT__DB_ROLE_LOGIN:-}
       TRACECAT__DB_SSLMODE: ${TRACECAT__DB_SSLMODE}
+      TRACECAT__EVENT_QUEUE_DB_URI: ${TRACECAT__EVENT_QUEUE_DB_URI:-} # Sensitive
       TRACECAT__FEATURE_FLAGS: ${TRACECAT__FEATURE_FLAGS}
     # Role setup (when on) as the admin, then migrations as migrator.
     command:
@@ -856,6 +879,13 @@ services:
         # Again once the schema exists: installs the dynamic-table RLS guard on a new install.
         if [ -n "$${TRACECAT__DB_ROLE_LOGIN}" ]; then
           python3 -m tracecat.db.roles upgrade --login "$${TRACECAT__DB_ROLE_LOGIN}"
+        fi
+        # Event queue migrations run only when TRACECAT__EVENT_QUEUE_DB_URI is set.
+        if [ -n "$${TRACECAT__EVENT_QUEUE_DB_URI}" ]; then
+          (
+            unset TRACECAT__DB_ADMIN_URI TRACECAT__DB_MIGRATOR_PASSWORD TRACECAT__DB_APP_PASSWORD
+            exec python3 -m tracecat.db.event_queue migrate
+          )
         fi
     depends_on:
       postgres_db:
@@ -963,6 +993,7 @@ services:
 
 volumes:
   core-db:
+  event-queue-db:
   temporal-db:
   minio-data:
   redis-data:

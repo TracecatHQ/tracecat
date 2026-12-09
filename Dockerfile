@@ -530,8 +530,9 @@ COPY --chown=apiuser:apiuser ./packages /app/packages
 COPY --from=plugin-skills --chown=apiuser:apiuser /skills/ /var/lib/tracecat/copilot-skills/
 COPY --chown=apiuser:apiuser ./content/builtin /var/lib/tracecat/content-pack
 ENV TRACECAT__CONTENT_PACK_DIR=/var/lib/tracecat/content-pack
-COPY --chown=apiuser:apiuser ./pyproject.toml ./uv.lock ./.python-version ./README.md ./LICENSE ./alembic.ini /app/
+COPY --chown=apiuser:apiuser ./pyproject.toml ./uv.lock ./.python-version ./README.md ./LICENSE ./alembic.ini ./alembic_event_queue.ini /app/
 COPY --chown=apiuser:apiuser ./alembic /app/alembic
+COPY --chown=apiuser:apiuser ./alembic_event_queue /app/alembic_event_queue
 
 RUN --mount=type=cache,target=/home/apiuser/.cache/uv,uid=1001,gid=1001 \
     uv sync --locked --no-dev --group admin --no-editable

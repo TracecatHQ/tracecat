@@ -132,6 +132,17 @@ services:
       start_interval: 2s
     mem_limit: 1g
 
+  event_queue_postgres_db:
+    profiles: ["event-queue"]
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+    healthcheck:
+      interval: 30s
+      start_interval: 2s
+    mem_limit: 512m
+
   minio:
     healthcheck:
       interval: 30s

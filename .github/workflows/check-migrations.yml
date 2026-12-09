@@ -56,6 +56,17 @@ jobs:
       - name: Check Alembic migration history
         run: uv run --no-sync python scripts/check_migrations.py --base-dir .migration-base/alembic
 
+      - name: Check Event Queue Alembic migration history
+        run: |
+          base_args=()
+          if [ -d .migration-base/alembic_event_queue/versions ]; then
+            base_args=(--base-dir .migration-base/alembic_event_queue)
+          fi
+          uv run --no-sync python scripts/check_migrations.py \
+            --config alembic_event_queue.ini \
+            --all-linear \
+            "${base_args[@]}"
+
       # After the checks, so test code cannot touch their files first.
       - name: Test the migration checker
         # Skip project fixtures, which require Postgres, Redis and MinIO.

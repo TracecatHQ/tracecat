@@ -692,30 +692,49 @@ def check_findings(
     return errors
 
 
-def _check_alembic_ini(ini_text: str) -> None:
+_ALEMBIC_ENVS: tuple[tuple[str, str, bool], ...] = (
+    ("alembic.ini", "alembic", True),
+    ("alembic_event_queue.ini", "alembic_event_queue", False),
+)
+
+
+def _check_alembic_ini(
+    ini_text: str,
+    *,
+    ini_name: str = "alembic.ini",
+    dir_name: str = "alembic",
+) -> None:
     cfg = configparser.RawConfigParser(inline_comment_prefixes=None)
     cfg.read_string(ini_text)
     if not cfg.has_section("alembic"):
-        raise ValueError("alembic.ini is missing [alembic] section.")
+        raise ValueError(f"{ini_name} is missing [alembic] section.")
     sec = cfg["alembic"]
     for key, exp in (
-        ("script_location", "alembic"),
-        ("version_locations", "alembic/versions"),
+        ("script_location", dir_name),
+        ("version_locations", f"{dir_name}/versions"),
     ):
         if (val := sec.get(key, "").strip()) and Path(val) != Path(exp):
             raise ValueError(
-                f"alembic.ini {key}={val!r} is unsupported by the static drop scanner."
+                f"{ini_name} {key}={val!r} is unsupported by the static drop scanner."
             )
     for flag in ("recursive_version_locations", "sourceless"):
         if sec.get(flag, "").strip().lower() in ("1", "true", "yes", "on"):
             raise ValueError(
-                f"alembic.ini {flag}=true is unsupported by the static drop scanner."
+                f"{ini_name} {flag}=true is unsupported by the static drop scanner."
             )
 
 
-def _version_files(root: Path, label: str) -> list[Path]:
-    vdir = root / "alembic" / "versions"
+def _version_files(
+    root: Path,
+    label: str,
+    *,
+    dir_name: str = "alembic",
+    required: bool = True,
+) -> list[Path]:
+    vdir = root / dir_name / "versions"
     if not vdir.is_dir():
+        if not required:
+            return []
         raise ValueError(f"{label} versions directory not found: {vdir}")
     return [p for p in sorted(vdir.glob("*.py")) if p.name != "__init__.py"]
 
@@ -723,23 +742,42 @@ def _version_files(root: Path, label: str) -> list[Path]:
 def _load_sources(
     base_root: Path, head_root: Path
 ) -> tuple[list[tuple[str, str]], list[str], bool]:
-    if (head_ini := head_root / "alembic.ini").is_file():
-        _check_alembic_ini(head_ini.read_text(encoding="utf-8"))
-    base_revs = {
-        _read_revision(p.read_text(encoding="utf-8"), str(p))
-        for p in _version_files(base_root, "Base")
-    }
-    new_files = [
-        (str(p), src)
-        for p in _version_files(head_root, "Head")
-        if _read_revision(src := p.read_text(encoding="utf-8"), str(p)) not in base_revs
-    ]
+    new_files: list[tuple[str, str]] = []
+    for ini_name, dir_name, required in _ALEMBIC_ENVS:
+        head_ini = head_root / ini_name
+        has_env = (
+            required
+            or head_ini.is_file()
+            or (head_root / dir_name / "versions").is_dir()
+            or (base_root / dir_name / "versions").is_dir()
+        )
+        if not has_env:
+            continue
+        if head_ini.is_file():
+            _check_alembic_ini(
+                head_ini.read_text(encoding="utf-8"),
+                ini_name=ini_name,
+                dir_name=dir_name,
+            )
+        base_revs = {
+            _read_revision(p.read_text(encoding="utf-8"), str(p))
+            for p in _version_files(
+                base_root, "Base", dir_name=dir_name, required=required
+            )
+        }
+        new_files.extend(
+            (str(p), src)
+            for p in _version_files(head_root, "Head", dir_name=dir_name, required=True)
+            if _read_revision(src := p.read_text(encoding="utf-8"), str(p))
+            not in base_revs
+        )
     require_orm = (base_root / "tracecat").is_dir()
     orm_root = base_root / "tracecat" if require_orm else base_root
     orm_sources = [
         text
         for p in sorted(orm_root.rglob("*.py"))
-        if p.relative_to(base_root).parts[0] not in ("alembic", "tests", ".venv")
+        if p.relative_to(base_root).parts[0]
+        not in ("alembic", "alembic_event_queue", "tests", ".venv")
         and "__tablename__" in (text := p.read_text(encoding="utf-8"))
     ]
     return new_files, orm_sources, require_orm
