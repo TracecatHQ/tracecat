@@ -21,15 +21,16 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, Any, NamedTuple
 
+import orjson
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.tools.base import Tool, ToolResult
 from fastmcp.utilities.versions import VersionSpec
 from mcp.types import CallToolRequest, CallToolResult, ServerResult, TextContent
-from pydantic import Field, JsonValue
+from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import select
 from temporalio.exceptions import is_cancelled_exception
@@ -65,6 +66,10 @@ from tracecat.agent.mcp.stdio_runner import (
     StdioMCPServer,
     stdio_mcp_tool_definition,
     usable_stdio_mcp_tools,
+)
+from tracecat.agent.mcp.types import (
+    CachedToolCatalog,
+    ToolCacheKeyPayload,
 )
 from tracecat.agent.mcp.user_client import UserMCPClient
 from tracecat.agent.mcp.utils import (
@@ -160,15 +165,6 @@ class _StdioMCPTarget:
         return tool
 
 
-@dataclass(frozen=True, slots=True)
-class _CachedToolCatalog:
-    """Claim-free cached tool definitions keyed by a scope digest."""
-
-    tools: tuple[Tool, ...]
-    by_name: dict[str, Tool]
-    expires_at: float
-
-
 class TracecatScopedTool(Tool):
     """A concrete token-scoped tool exposed by the trusted MCP server."""
 
@@ -196,31 +192,6 @@ def _bind_claims(tool: Tool, claims: MCPTokenClaims) -> Tool:
     return tool
 
 
-class _ToolCacheUserMCPServerPayload(TypedDict):
-    """Normalized user-MCP server entry included in the scope cache digest."""
-
-    name: str
-    id: str | None
-    url: str | None
-    transport: Literal["http", "sse"]
-    timeout: int | None
-    headers_digest: str
-
-
-class _ToolCacheKeyPayload(TypedDict):
-    """Canonical scope-claim structure hashed for ``TokenScopedFastMCP._tool_cache``."""
-
-    organization_id: str
-    workspace_id: str
-    allowed_actions: list[str]
-    deferred_actions: list[str]
-    allowed_internal_tools: list[str]
-    always_load_actions: list[str]
-    registry_lock: dict[str, JsonValue] | None
-    resource_grants: dict[str, dict[str, JsonValue]]
-    user_mcp_servers: list[_ToolCacheUserMCPServerPayload]
-
-
 def _tool_cache_key(claims: MCPTokenClaims) -> str:
     """Deterministic SHA-256 digest of the catalog-determining scope claims.
 
@@ -231,7 +202,7 @@ def _tool_cache_key(claims: MCPTokenClaims) -> str:
     share cached tool definitions. Execution always binds the current request's
     freshly verified claims before running a tool.
     """
-    payload: _ToolCacheKeyPayload = {
+    payload: ToolCacheKeyPayload = {
         "organization_id": str(claims.organization_id),
         "workspace_id": str(claims.workspace_id),
         "allowed_actions": list(dict.fromkeys(claims.allowed_actions)),
@@ -272,7 +243,7 @@ def _tool_cache_key(claims: MCPTokenClaims) -> str:
         ],
     }
     return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
     ).hexdigest()
 
 
@@ -308,7 +279,7 @@ class TokenScopedFastMCP(FastMCP[None]):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self._tool_cache: OrderedDict[str, _CachedToolCatalog] = OrderedDict()
+        self._tool_cache: OrderedDict[str, CachedToolCatalog] = OrderedDict()
         handlers = self._mcp_server.request_handlers
         call_tool = handlers[CallToolRequest]
 
@@ -331,7 +302,7 @@ class TokenScopedFastMCP(FastMCP[None]):
 
     async def _catalog_from_request(
         self,
-    ) -> tuple[_CachedToolCatalog, MCPTokenClaims]:
+    ) -> tuple[CachedToolCatalog, MCPTokenClaims]:
         authorization = _authorization_header_from_request()
         if authorization is None:
             raise ToolError("Authentication failed")
@@ -345,7 +316,7 @@ class TokenScopedFastMCP(FastMCP[None]):
 
         build = await _build_token_scoped_tools(claims)
         stripped = tuple(_strip_claims(tool) for tool in build.tools)
-        catalog = _CachedToolCatalog(
+        catalog = CachedToolCatalog(
             tools=stripped,
             by_name={tool.name: tool for tool in stripped},
             expires_at=_tool_cache_expires_at(claims),
