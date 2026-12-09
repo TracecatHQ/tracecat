@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import event, select
+from sqlalchemy import event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.cases.durations import (
@@ -16,6 +16,7 @@ from tracecat.cases.durations import (
     CaseDurationDefinitionUpdate,
     CaseDurationEventAnchor,
     CaseDurationEventFilters,
+    CaseDurationUpdate,
 )
 from tracecat.cases.durations.records import CaseDurationRecordsService
 from tracecat.cases.durations.service import (
@@ -30,7 +31,7 @@ from tracecat.cases.service import CasesService
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.db.models import Case, CaseDuration, CaseEvent
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
-from tracecat.exceptions import TracecatNotFoundError
+from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.tags.schemas import TagCreate
 
 pytestmark = pytest.mark.usefixtures("db")
@@ -53,6 +54,14 @@ def stub_case_duration_entitlements() -> Iterator[None]:
             CasesService,
             "has_entitlement",
             new=AsyncMock(return_value=False),
+        ),
+        patch(
+            "tracecat.cases.durations.service.enqueue_case_duration_sync_after_commit",
+            return_value=None,
+        ),
+        patch(
+            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
+            return_value=None,
         ),
     ):
         yield
@@ -196,6 +205,107 @@ async def test_delete_definition_uses_database_duration_cascade_without_loading(
 
 
 @pytest.mark.anyio
+async def test_create_definition_enqueues_backfill_after_commit(
+    session: AsyncSession,
+    svc_role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fake_enqueue(*args, **kwargs) -> None:
+        calls.append(kwargs)
+
+    monkeypatch.setattr(
+        "tracecat.cases.durations.service.enqueue_case_duration_sync_after_commit",
+        fake_enqueue,
+    )
+
+    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Backfilled Duration",
+            start_anchor=CaseDurationEventAnchor(
+                event_type=CaseEventType.CASE_CREATED,
+            ),
+            end_anchor=CaseDurationEventAnchor(
+                event_type=CaseEventType.STATUS_CHANGED,
+                filters=CaseDurationEventFilters(
+                    new_values=[CaseStatus.RESOLVED.value]
+                ),
+            ),
+        )
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["workspace_id"] == svc_role.workspace_id
+    assert calls[0]["reason"] == "duration_definition_created"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("update", "expected_reasons"),
+    [
+        pytest.param(
+            CaseDurationDefinitionUpdate(
+                name="Renamed Duration",
+                description="Updated description",
+            ),
+            [],
+            id="metadata-only",
+        ),
+        pytest.param(
+            CaseDurationDefinitionUpdate(
+                end_anchor=CaseDurationEventAnchor(
+                    event_type=CaseEventType.STATUS_CHANGED,
+                    filters=CaseDurationEventFilters(
+                        new_values=[CaseStatus.CLOSED.value]
+                    ),
+                ),
+            ),
+            ["duration_definition_updated"],
+            id="anchor-change",
+        ),
+    ],
+)
+async def test_update_definition_enqueues_backfill_only_for_anchor_changes(
+    session: AsyncSession,
+    svc_role,
+    monkeypatch: pytest.MonkeyPatch,
+    update: CaseDurationDefinitionUpdate,
+    expected_reasons: list[str],
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fake_enqueue(*args, **kwargs) -> None:
+        calls.append(kwargs)
+
+    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    definition = await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Backfilled Duration",
+            start_anchor=CaseDurationEventAnchor(
+                event_type=CaseEventType.CASE_CREATED,
+            ),
+            end_anchor=CaseDurationEventAnchor(
+                event_type=CaseEventType.STATUS_CHANGED,
+                filters=CaseDurationEventFilters(
+                    new_values=[CaseStatus.RESOLVED.value]
+                ),
+            ),
+        )
+    )
+    monkeypatch.setattr(
+        "tracecat.cases.durations.service.enqueue_case_duration_sync_after_commit",
+        fake_enqueue,
+    )
+
+    await definition_service.update_definition(definition.id, update)
+
+    assert [call["reason"] for call in calls] == expected_reasons
+    assert all(call["workspace_id"] == svc_role.workspace_id for call in calls)
+
+
+@pytest.mark.anyio
 async def test_definition_change_applies_on_next_read(
     session: AsyncSession, svc_role
 ) -> None:
@@ -268,6 +378,15 @@ async def test_compute_case_durations_from_events(
     assert value.end_event_id is None
     assert value.duration is None
 
+    # The stored rows kept for rollback hold the values reads compute.
+    await duration_service.sync_case_durations(case)
+    initial_stmt = select(CaseDuration).where(CaseDuration.case_id == case.id)
+    initial_duration = await session.execute(initial_stmt)
+    initial_record = initial_duration.scalar_one()
+    assert initial_record.definition_id == metric.id
+    assert initial_record.start_event_id == value.start_event_id
+    assert initial_record.end_event_id is None
+
     updated_case = await cases_service.update_case(
         case,
         CaseUpdate(status=CaseStatus.RESOLVED),
@@ -281,6 +400,17 @@ async def test_compute_case_durations_from_events(
     assert value.ended_at is not None
     assert value.duration is not None
     assert value.duration.total_seconds() >= 0
+
+    await duration_service.sync_case_durations(updated_case)
+    duration_stmt = select(CaseDuration).where(CaseDuration.case_id == case.id)
+    stored_duration = await session.execute(duration_stmt)
+    record = stored_duration.scalar_one()
+    assert record.definition_id == metric.id
+    assert record.start_event_id == value.start_event_id
+    assert record.end_event_id == value.end_event_id
+    assert record.started_at == value.started_at
+    assert record.ended_at == value.ended_at
+    assert record.duration == value.duration
 
 
 @pytest.mark.anyio
@@ -1695,3 +1825,221 @@ async def test_list_durations_for_cases_computes_only_requested_definitions(
         [case], definition_ids=[]
     ) == {case.id: []}
     assert len((await duration_service.list_durations_for_cases([case]))[case.id]) == 2
+
+
+async def _move_event(session: AsyncSession, event_id: uuid.UUID, at: datetime) -> None:
+    """Move an event in time: a test's events share its transaction's now()."""
+    await session.execute(
+        update(CaseEvent).where(CaseEvent.id == event_id).values(created_at=at)
+    )
+
+
+async def _latest_duration_changed_event(
+    session: AsyncSession, case_id: uuid.UUID
+) -> CaseEvent:
+    return (
+        await session.scalars(
+            select(CaseEvent)
+            .where(
+                CaseEvent.case_id == case_id,
+                CaseEvent.type == CaseEventType.DURATION_CHANGED,
+            )
+            .order_by(CaseEvent.surrogate_id.desc())
+            .limit(1)
+        )
+    ).one()
+
+
+@pytest.mark.anyio
+async def test_durations_keep_stored_record_ids_and_order(
+    session: AsyncSession, svc_role
+) -> None:
+    """A duration with a stored record is identified by the record's ID, as
+    before durations were computed on read; one without falls back to its
+    definition's ID."""
+    cases_service = CasesService(session=session, role=svc_role)
+    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    duration_service = CaseDurationService(session=session, role=svc_role)
+    first = await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="First",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED),
+        )
+    )
+    second = await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Second",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_REOPENED),
+        )
+    )
+    case = await cases_service.create_case(make_case_create())
+    await duration_service.sync_case_durations(case)
+    # Created after the sync, so the case has no stored record for it yet.
+    unsynced = await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Unsynced",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_VIEWED),
+        )
+    )
+    record_ids = {
+        record.definition_id: record.id
+        for record in await session.scalars(
+            select(CaseDuration).where(CaseDuration.case_id == case.id)
+        )
+    }
+
+    durations = await duration_service.list_durations(case)
+
+    # Records first, in the order stored; records stored together keep
+    # definition order, which for definitions created in one transaction
+    # comes from list_definitions. Then durations with no record.
+    synced = [
+        definition.id
+        for definition in await definition_service.list_definitions()
+        if definition.id != unsynced.id
+    ]
+    assert set(synced) == {first.id, second.id}
+    assert [(d.definition_id, d.id) for d in durations] == [
+        *((definition_id, record_ids[definition_id]) for definition_id in synced),
+        (unsynced.id, unsynced.id),
+    ]
+    assert (await duration_service.list_durations_for_cases([case]))[
+        case.id
+    ] == durations
+    # Get accepts the record ID, as before, and the definition ID.
+    first_read = next(d for d in durations if d.definition_id == first.id)
+    assert (
+        await duration_service.get_duration(case, record_ids[first.id])
+        == await duration_service.get_duration(case, first.id)
+        == first_read
+    )
+    assert await duration_service.get_duration(case, unsynced.id) == durations[2]
+
+
+@pytest.mark.anyio
+async def test_hand_edited_record_shows_until_an_anchor_event(
+    session: AsyncSession, svc_role
+) -> None:
+    """A record edited through the deprecated endpoints shows its stored
+    values until an event the definition's anchors use, as the stored-record
+    reads did, since the sync ran only after such an event."""
+    cases_service = CasesService(session=session, role=svc_role)
+    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    duration_service = CaseDurationService(session=session, role=svc_role)
+    records = CaseDurationRecordsService(session=session, role=svc_role)
+    definition = await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to close",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED),
+        )
+    )
+    case = await cases_service.create_case(make_case_create())
+    await duration_service.sync_case_durations(case)
+    record = (
+        await session.scalars(
+            select(CaseDuration).where(CaseDuration.case_id == case.id)
+        )
+    ).one()
+    # A synced record already exists, so adding one by hand is refused.
+    with pytest.raises(TracecatValidationError, match="already exists"):
+        await records.create_duration(
+            case, CaseDurationCreate(definition_id=definition.id)
+        )
+
+    base = datetime.now(UTC) + timedelta(minutes=1)
+    edited = await records.update_duration(
+        case,
+        record.id,
+        CaseDurationUpdate(ended_at=base, duration=timedelta(hours=5)),
+    )
+    edit_event = await _latest_duration_changed_event(session, case.id)
+    await _move_event(session, edit_event.id, base)
+
+    listed = await duration_service.list_durations(case)
+    assert listed == [edited]
+    assert listed[0].id == record.id and listed[0].duration == timedelta(hours=5)
+    assert await duration_service.get_duration(case, definition.id) == edited
+
+    # An event the anchors don't use leaves the edit in place.
+    session.add(
+        CaseEvent(
+            workspace_id=case.workspace_id,
+            case_id=case.id,
+            type=CaseEventType.PRIORITY_CHANGED,
+            data={"old": "low", "new": "high"},
+            created_at=base + timedelta(minutes=1),
+        )
+    )
+    await session.flush()
+    assert await duration_service.list_durations(case) == [edited]
+
+    # An anchor event after the edit: reads compute again.
+    closed_at = base + timedelta(minutes=2)
+    closed = CaseEvent(
+        workspace_id=case.workspace_id,
+        case_id=case.id,
+        type=CaseEventType.CASE_CLOSED,
+        data={"old": "new", "new": "closed"},
+        created_at=closed_at,
+    )
+    session.add(closed)
+    await session.flush()
+    [computed] = await duration_service.list_durations(case)
+    assert computed.id == record.id
+    assert computed.end_event_id == closed.id
+    assert computed.ended_at == closed_at
+    assert record.started_at is not None
+    assert computed.duration == closed_at - record.started_at
+
+
+@pytest.mark.anyio
+async def test_record_removed_by_hand_stays_removed_until_an_anchor_event(
+    session: AsyncSession, svc_role
+) -> None:
+    cases_service = CasesService(session=session, role=svc_role)
+    definition_service = CaseDurationDefinitionService(session=session, role=svc_role)
+    duration_service = CaseDurationService(session=session, role=svc_role)
+    records = CaseDurationRecordsService(session=session, role=svc_role)
+    definition = await definition_service.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Time to close",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED),
+        )
+    )
+    case = await cases_service.create_case(make_case_create())
+    await duration_service.sync_case_durations(case)
+    record = (
+        await session.scalars(
+            select(CaseDuration).where(CaseDuration.case_id == case.id)
+        )
+    ).one()
+    base = datetime.now(UTC) + timedelta(minutes=1)
+
+    await records.delete_duration(case, record.id)
+    edit_event = await _latest_duration_changed_event(session, case.id)
+    await _move_event(session, edit_event.id, base)
+
+    assert await duration_service.list_durations(case) == []
+    for duration_id in (record.id, definition.id):
+        with pytest.raises(TracecatNotFoundError):
+            await duration_service.get_duration(case, duration_id)
+
+    session.add(
+        CaseEvent(
+            workspace_id=case.workspace_id,
+            case_id=case.id,
+            type=CaseEventType.CASE_CLOSED,
+            data={"old": "new", "new": "closed"},
+            created_at=base + timedelta(minutes=1),
+        )
+    )
+    await session.flush()
+    [computed] = await duration_service.list_durations(case)
+    # No stored record: the definition's ID identifies it.
+    assert computed.id == definition.id
+    assert computed.ended_at == base + timedelta(minutes=1)

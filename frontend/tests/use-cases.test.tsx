@@ -364,10 +364,12 @@ describe("useCases", () => {
         requestBody: expect.objectContaining({
           field_ids: ["priority_reason"],
           include_durations: true,
-          // Deduplicated and sorted, so the cache key is stable.
-          duration_definition_ids: ["time-to-close", "time-to-triage"],
         }),
       })
+    )
+    // An API pod from the previous release rejects unknown request fields.
+    expect(mockSearchCases.mock.calls[0][0].requestBody).not.toHaveProperty(
+      "duration_definition_ids"
     )
   })
 

@@ -1,10 +1,10 @@
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 import sqlalchemy as sa
@@ -13,6 +13,7 @@ from temporalio.client import WorkflowExecutionStatus
 
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, SERVICE_PRINCIPAL_SCOPES
+from tracecat.cases.durations import CaseDurationAnchorSelection
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.event_schemas import (
     AssigneeChangedEvent,
@@ -29,7 +30,13 @@ from tracecat.cases.schemas import (
     CaseCreate,
 )
 from tracecat.cases.service import CaseEventsService, CasesService
-from tracecat.db.models import Case, CaseEvent, CaseEventChange, CaseResponseExecution
+from tracecat.db.models import (
+    Case,
+    CaseDurationDefinition,
+    CaseEvent,
+    CaseEventChange,
+    CaseResponseExecution,
+)
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.response_actions import case_events as response_activity
 from tracecat.workflow.executions.enums import TemporalSearchAttr
@@ -66,6 +73,8 @@ async def test_response_activity_is_append_only_and_idempotent(
         source_execution_id="wf_response/exec_response",
         source_run_id="source-run",
     )
+    sync = Mock()
+    monkeypatch.setattr(response_activity, "enqueue_case_event_duration_sync", sync)
     for _ in range(2):
         await response_activity.record_response_dispatch(
             session, svc_role, test_case.id, event
@@ -110,6 +119,10 @@ async def test_response_activity_is_append_only_and_idempotent(
     for _ in range(2):
         await response_activity._reconcile(client, cursor)
 
+    assert sync.call_args_list == [
+        call(session, test_case.workspace_id, test_case.id, event.type.value),
+        call(session, test_case.workspace_id, test_case.id, event.type.value),
+    ]
     read = await CaseEventsService(session, role=svc_role).list_events_with_users(
         test_case.id
     )
@@ -136,6 +149,17 @@ async def test_response_activity_is_append_only_and_idempotent(
             )
         )
     )
+
+
+@pytest.fixture(autouse=True)
+def stub_case_duration_sync() -> Iterator[None]:
+    with (
+        patch(
+            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
+            return_value=None,
+        ),
+    ):
+        yield
 
 
 @pytest.mark.anyio
@@ -187,6 +211,36 @@ async def test_case(cases_service: CasesService):
 
 @pytest.mark.anyio
 class TestCaseEventsService:
+    async def test_create_event_queues_duration_sync_by_default(
+        self,
+        case_events_service: CaseEventsService,
+        test_case,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Case events should enqueue duration sync outside the request transaction."""
+        enqueue_calls: list[dict[str, object]] = []
+
+        def fake_enqueue(*args, **kwargs) -> None:
+            enqueue_calls.append(kwargs)
+
+        monkeypatch.setattr(
+            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
+            fake_enqueue,
+        )
+        event_data = StatusChangedEvent(
+            type=CaseEventType.STATUS_CHANGED,
+            old=CaseStatus.NEW,
+            new=CaseStatus.IN_PROGRESS,
+        )
+        await case_events_service.create_event(test_case, event_data)
+
+        assert len(enqueue_calls) == 1
+        assert enqueue_calls[0]["workspace_id"] == test_case.workspace_id
+        assert enqueue_calls[0]["case_id"] == test_case.id
+        assert enqueue_calls[0]["event_type"] == CaseEventType.STATUS_CHANGED.value
+        assert enqueue_calls[0]["reason"] == "case_event"
+        assert callable(enqueue_calls[0]["inline_fallback"])
+
     @pytest.mark.parametrize(
         ("event_data", "expected_type", "expected_data", "exact"),
         [
@@ -447,18 +501,81 @@ class TestCaseEventsService:
         self,
         case_events_service: CaseEventsService,
         test_case,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Case viewed events should be created at most once within the dedupe window."""
+        enqueue_calls: list[dict[str, object]] = []
+
+        def fake_enqueue(*args, **kwargs) -> None:
+            enqueue_calls.append(kwargs)
+
+        monkeypatch.setattr(
+            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
+            fake_enqueue,
+        )
+
         first_event = await case_events_service.create_case_viewed_event(test_case)
         assert first_event is not None
         assert first_event.type == CaseEventType.CASE_VIEWED
         assert first_event.user_id == case_events_service.role.user_id
+        # Recorded views enqueue unconditionally; the consumer's event-type
+        # filter decides whether any definition cares.
+        assert len(enqueue_calls) == 1
+        assert enqueue_calls[0]["event_type"] == CaseEventType.CASE_VIEWED.value
         await case_events_service.session.commit()
 
         duplicate_event = await case_events_service.create_case_viewed_event(
             test_case, dedupe_window=timedelta(minutes=5)
         )
         assert duplicate_event is None
+        assert len(enqueue_calls) == 1
+
+    async def test_case_viewed_event_syncs_duration_definitions(
+        self,
+        case_events_service: CaseEventsService,
+        test_case,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """case_viewed-anchored definitions get async materialization on view,
+        keeping the read path free of synchronous duration recomputes."""
+        enqueue_calls: list[dict[str, object]] = []
+
+        def fake_enqueue(*args, **kwargs) -> None:
+            enqueue_calls.append(kwargs)
+
+        assert case_events_service.role.workspace_id is not None
+        case_events_service.session.add(
+            CaseDurationDefinition(
+                workspace_id=case_events_service.role.workspace_id,
+                name="Viewed duration",
+                start_event_type=CaseEventType.CASE_VIEWED,
+                start_timestamp_path="created_at",
+                start_field_filters={},
+                start_selection=CaseDurationAnchorSelection.FIRST,
+                end_event_type=CaseEventType.CASE_CLOSED,
+                end_timestamp_path="created_at",
+                end_field_filters={},
+                end_selection=CaseDurationAnchorSelection.FIRST,
+            )
+        )
+        await case_events_service.session.flush()
+        monkeypatch.setattr(
+            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
+            fake_enqueue,
+        )
+
+        event = await case_events_service.create_case_viewed_event(test_case)
+
+        assert event is not None
+        assert len(enqueue_calls) == 1
+        assert enqueue_calls[0] | {"inline_fallback": None} == {
+            "workspace_id": test_case.workspace_id,
+            "case_id": test_case.id,
+            "event_type": CaseEventType.CASE_VIEWED.value,
+            "reason": "case_event",
+            "inline_fallback": None,
+        }
+        assert callable(enqueue_calls[0]["inline_fallback"])
 
     async def test_case_viewed_event_created_after_window_elapsed(
         self,
