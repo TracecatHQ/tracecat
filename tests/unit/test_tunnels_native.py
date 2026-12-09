@@ -260,6 +260,13 @@ async def test_create_native_tunnel_returns_code_and_commands_once(
         ca_sha256=ca.sha256,
         code=enrollment.enroll_code,
     )
+    assert enrollment.kubernetes_install_command == native.kubernetes_install_command(
+        tunnel_id=created.tunnel.id,
+        image=AGENT_IMAGE,
+        server=f"{PUBLIC_HOST}:443",
+        ca_sha256=ca.sha256,
+        code=enrollment.enroll_code,
+    )
     # No status report yet, so no install script hash: no Linux command.
     assert enrollment.linux_install_command is None
 
@@ -269,12 +276,13 @@ async def test_create_native_tunnel_returns_code_and_commands_once(
     assert tunnel.enroll_code_expires_at == enrollment.enroll_code_expires_at
 
 
-async def test_create_without_agent_image_has_no_docker_command(
+async def test_create_without_agent_image_has_no_image_commands(
     service: TunnelsService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(config, "TRACECAT__TUNNEL_AGENT_IMAGE", "")
     created = await _create(service)
     assert created.enrollment.docker_install_command is None
+    assert created.enrollment.kubernetes_install_command is None
 
 
 async def test_failed_enrollment_saves_no_tunnel(

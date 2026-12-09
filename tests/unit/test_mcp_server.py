@@ -14810,6 +14810,7 @@ def _native_enrollment(tunnel_id: uuid.UUID) -> NativeTunnelEnrollment:
         server="tunnels.example.com:443",
         ca_sha256="0" * 64,
         docker_install_command=None,
+        kubernetes_install_command=None,
         linux_install_command=None,
     )
 

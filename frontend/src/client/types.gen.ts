@@ -10690,6 +10690,10 @@ export type NativeTunnelEnrollment = {
    */
   docker_install_command: string | null
   /**
+   * kubectl apply with the agent's manifest, for the current namespace. None when no agent image is configured.
+   */
+  kubernetes_install_command: string | null
+  /**
    * None until the tunnel server has reported its install script hash.
    */
   linux_install_command: string | null

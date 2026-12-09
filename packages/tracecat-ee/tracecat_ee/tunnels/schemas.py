@@ -346,6 +346,12 @@ class NativeTunnelEnrollment(BaseModel):
     docker_install_command: str | None = Field(
         description="None when no agent image is configured."
     )
+    kubernetes_install_command: str | None = Field(
+        description=(
+            "kubectl apply with the agent's manifest, for the current namespace. "
+            "None when no agent image is configured."
+        )
+    )
     linux_install_command: str | None = Field(
         description="None until the tunnel server has reported its install script hash."
     )

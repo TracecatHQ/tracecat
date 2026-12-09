@@ -15722,10 +15722,11 @@ async def create_native_tunnel(
 
     Needs the tunnels entitlement and the tunnel server enabled on this
     deployment. Returns the tunnel and a one-time enrollment: a code and the
-    Docker and Linux commands that install the site agent with it. The Docker
-    command is null without a configured agent image, and the Linux command
-    is null until the tunnel server reports its install script. The code is
-    shown only here; call issue_tunnel_enroll_code for a new one.
+    Docker, Kubernetes and Linux commands that install the site agent with it.
+    The Docker and Kubernetes commands are null without a configured agent
+    image, and the Linux command is null until the tunnel server reports its
+    install script. The code is shown only here; call issue_tunnel_enroll_code
+    for a new one.
 
     Args:
         workspace_id: The workspace ID.

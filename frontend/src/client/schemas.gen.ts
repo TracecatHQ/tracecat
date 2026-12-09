@@ -33641,6 +33641,19 @@ export const $NativeTunnelEnrollment = {
       title: "Docker Install Command",
       description: "None when no agent image is configured.",
     },
+    kubernetes_install_command: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kubernetes Install Command",
+      description:
+        "kubectl apply with the agent's manifest, for the current namespace. None when no agent image is configured.",
+    },
     linux_install_command: {
       anyOf: [
         {
@@ -33663,6 +33676,7 @@ export const $NativeTunnelEnrollment = {
     "server",
     "ca_sha256",
     "docker_install_command",
+    "kubernetes_install_command",
     "linux_install_command",
   ],
   title: "NativeTunnelEnrollment",

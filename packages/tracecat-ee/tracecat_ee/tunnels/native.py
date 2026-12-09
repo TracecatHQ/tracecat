@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import json
 import secrets
 import shlex
+import string
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -115,6 +117,98 @@ def docker_install_command(
     )
 
 
+_KUBERNETES_MANIFEST = string.Template("""\
+apiVersion: v1
+kind: Secret
+metadata:
+  name: $name
+  labels: {app.kubernetes.io/name: tracecat-tunnel, app.kubernetes.io/instance: $name}
+type: Opaque
+stringData:
+  enroll-code: $code
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: $name
+  labels: {app.kubernetes.io/name: tracecat-tunnel, app.kubernetes.io/instance: $name}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: $name
+  labels: {app.kubernetes.io/name: tracecat-tunnel, app.kubernetes.io/instance: $name}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/instance: $name}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: tracecat-tunnel, app.kubernetes.io/instance: $name}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agent
+          image: $image
+          args: ["agent", "--server", $server, "--ca-sha256", $ca_sha256]
+          env:
+            - name: TRACECAT_TUNNEL_ENROLL_CODE
+              valueFrom: {secretKeyRef: {name: $name, key: enroll-code}}
+          volumeMounts:
+            - {name: state, mountPath: /var/lib/tracecat-tunnel}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 256Mi}
+      volumes:
+        - name: state
+          persistentVolumeClaim: {claimName: $name}
+""")
+"""The site agent as a Kubernetes Deployment. One replica with the Recreate
+strategy, so two agents never share an identity; a PersistentVolumeClaim keeps
+the agent's key and certificate across restarts, after which the spent code in
+the Secret is ignored."""
+
+
+def _yaml_str(value: str) -> str:
+    """A YAML double-quoted scalar. JSON strings are valid YAML, escapes included."""
+    return json.dumps(value)
+
+
+def kubernetes_install_command(
+    *, tunnel_id: uuid.UUID, image: str, server: str, ca_sha256: str, code: str
+) -> str:
+    """``kubectl apply`` with the agent's manifest in a quoted heredoc.
+
+    The heredoc delimiter is quoted, so the shell expands nothing inside it;
+    every inserted value is a YAML double-quoted scalar, and none can contain
+    a line break that would end the heredoc early. The tunnel server's
+    certificate comes from the private tunnel CA, which kubectl would refuse,
+    so the manifest is rendered here rather than served by the tunnel server.
+    """
+    manifest = _KUBERNETES_MANIFEST.substitute(
+        name=f"tracecat-tunnel-{tunnel_id.hex[:8]}",
+        code=_yaml_str(code),
+        image=_yaml_str(image),
+        server=_yaml_str(server),
+        ca_sha256=_yaml_str(ca_sha256),
+    )
+    return f"kubectl apply -f - <<'EOF'\n{manifest}EOF"
+
+
 def linux_install_command(
     *, server: str, ca_sha256: str, code: str, install_sh_sha256: str
 ) -> str:
@@ -138,9 +232,10 @@ async def start_enrollment(
     site enrolls. Changes ``tunnel`` without committing, and builds everything
     first, so the caller commits only once the shown-once code can be returned.
 
-    The Docker command needs ``TRACECAT__TUNNEL_AGENT_IMAGE``. The Linux
-    command needs the install script's hash from the tunnel server's status
-    reports. Either is ``None`` rather than broken when its input is missing.
+    The Docker and Kubernetes commands need ``TRACECAT__TUNNEL_AGENT_IMAGE``.
+    The Linux command needs the install script's hash from the tunnel server's
+    status reports. Each is ``None`` rather than broken when its input is
+    missing.
     """
     code = new_enroll_code()
     ca = await get_or_create_ca(session)
@@ -156,6 +251,15 @@ async def start_enrollment(
         ca_sha256=ca.sha256,
         docker_install_command=docker_install_command(
             image=image, server=server, ca_sha256=ca.sha256, code=code.code
+        )
+        if image
+        else None,
+        kubernetes_install_command=kubernetes_install_command(
+            tunnel_id=tunnel.id,
+            image=image,
+            server=server,
+            ca_sha256=ca.sha256,
+            code=code.code,
         )
         if image
         else None,

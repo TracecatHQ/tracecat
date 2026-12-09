@@ -79,6 +79,7 @@ describe("SiteAgentInstallDialog", () => {
     server: "tunnels.example.com:443",
     ca_sha256: "c".repeat(64),
     docker_install_command: "docker run tracecat-tunnel --enroll TT-ABC",
+    kubernetes_install_command: "kubectl apply -f - <<'EOF'\nkind: Secret\nEOF",
     linux_install_command: null,
   }
 
@@ -92,6 +93,7 @@ describe("SiteAgentInstallDialog", () => {
     expect(
       screen.getByText("docker run tracecat-tunnel --enroll TT-ABC")
     ).toBeInTheDocument()
+    expect(screen.getByText(/kubectl apply -f -/)).toBeInTheDocument()
     expect(
       screen.getByText(/Available once the tunnel server has started/)
     ).toBeInTheDocument()

@@ -651,9 +651,9 @@ export function SiteAgentInstallDialog({
         <DialogHeader>
           <DialogTitle>Install the site agent</DialogTitle>
           <DialogDescription>
-            Run one of these commands on a host that can reach your targets. It
-            contains a single-use enrollment code that expires {expires}, and is
-            only shown once.
+            Run one of these commands on a host or cluster that can reach your
+            targets. It contains a single-use enrollment code that expires{" "}
+            {expires}, and is only shown once.
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
@@ -666,6 +666,26 @@ export function SiteAgentInstallDialog({
                     value={enrollment.docker_install_command}
                     toastMessage="Docker command copied"
                   />
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No agent image is configured for this deployment.
+                  </p>
+                )}
+              </div>
+              <div className="space-y-2">
+                <Label className="text-xs">Kubernetes</Label>
+                {enrollment.kubernetes_install_command ? (
+                  <>
+                    <p className="text-xs text-muted-foreground">
+                      Applies to the current namespace. Add -n &lt;namespace&gt;
+                      to choose another.
+                    </p>
+                    <SecretValue
+                      value={enrollment.kubernetes_install_command}
+                      toastMessage="Kubernetes command copied"
+                      scrollable
+                    />
+                  </>
                 ) : (
                   <p className="text-xs text-muted-foreground">
                     No agent image is configured for this deployment.
@@ -698,13 +718,21 @@ export function SiteAgentInstallDialog({
 function SecretValue({
   value,
   toastMessage,
+  scrollable = false,
 }: {
   value: string
   toastMessage: string
+  /** Cap the height of long values, such as a manifest, and scroll them. */
+  scrollable?: boolean
 }) {
   return (
     <div className="flex min-w-0 max-w-full items-start gap-3 rounded-lg bg-muted/60 px-4 py-3.5">
-      <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-xs text-foreground/90 select-all">
+      <code
+        className={cn(
+          "min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-xs text-foreground/90 select-all",
+          scrollable && "max-h-48 overflow-y-auto"
+        )}
+      >
         {value}
       </code>
       <CopyButton

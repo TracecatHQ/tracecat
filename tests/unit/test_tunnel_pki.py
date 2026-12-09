@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
+import yaml
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
@@ -182,6 +183,93 @@ def test_install_commands_match_contract() -> None:
         "  && sudo sh tracecat-tunnel-install.sh --server tunnels.example.com:443"
         f" --ca-sha256 {'c' * 64} --enroll TT-CODE"
     )
+
+
+TUNNEL_ID = uuid.UUID("7f3c9a2e-1b4d-4c8e-9f21-5a6b7c8d9e0f")
+
+
+def _kubernetes_manifest(**overrides: str) -> list[dict]:
+    """Render the Kubernetes command and parse the manifest in its heredoc."""
+    values = {
+        "image": "registry.example.com/tunnel-agent:1.0.0",
+        "server": "tunnels.example.com:443",
+        "ca_sha256": "c" * 64,
+        "code": "TT-CODE",
+    } | overrides
+    command = native.kubernetes_install_command(tunnel_id=TUNNEL_ID, **values)
+    first, body = command.split("\n", 1)
+    assert first == "kubectl apply -f - <<'EOF'"
+    assert body.endswith("\nEOF")
+    # The heredoc ends only at the final line.
+    assert body.splitlines().count("EOF") == 1
+    return list(yaml.safe_load_all(body.removesuffix("EOF")))
+
+
+def test_kubernetes_install_command_renders_the_manifest() -> None:
+    secret, pvc, deployment = _kubernetes_manifest()
+    name = "tracecat-tunnel-7f3c9a2e"
+
+    assert [doc["kind"] for doc in (secret, pvc, deployment)] == [
+        "Secret",
+        "PersistentVolumeClaim",
+        "Deployment",
+    ]
+    for doc in (secret, pvc, deployment):
+        assert doc["metadata"]["name"] == name
+        assert doc["metadata"]["labels"] == {
+            "app.kubernetes.io/name": "tracecat-tunnel",
+            "app.kubernetes.io/instance": name,
+        }
+    assert secret["stringData"] == {"enroll-code": "TT-CODE"}
+    assert pvc["spec"]["resources"] == {"requests": {"storage": "64Mi"}}
+
+    spec = deployment["spec"]
+    assert spec["replicas"] == 1
+    assert spec["strategy"] == {"type": "Recreate"}
+    assert spec["selector"]["matchLabels"] == {"app.kubernetes.io/instance": name}
+    pod = spec["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["securityContext"]["runAsUser"] == 65532
+    assert pod["volumes"] == [
+        {"name": "state", "persistentVolumeClaim": {"claimName": name}}
+    ]
+    (container,) = pod["containers"]
+    assert container["image"] == "registry.example.com/tunnel-agent:1.0.0"
+    assert container["args"] == [
+        "agent",
+        "--server",
+        "tunnels.example.com:443",
+        "--ca-sha256",
+        "c" * 64,
+    ]
+    assert container["env"] == [
+        {
+            "name": "TRACECAT_TUNNEL_ENROLL_CODE",
+            "valueFrom": {"secretKeyRef": {"name": name, "key": "enroll-code"}},
+        }
+    ]
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("image", 'registry.example.com/a:1 # "quoted" $(id) `id`'),
+        ("image", "img:1\nEOF\nrm -rf /"),
+        ("server", "[2001:db8::1]:443"),
+        ("code", "TT-{a: b}, [c]: 'd'"),
+        ("code", "\u00e9t\u00e9\ttab"),
+    ],
+)
+def test_kubernetes_install_command_quotes_odd_values(field: str, value: str) -> None:
+    secret, _, deployment = _kubernetes_manifest(**{field: value})
+    (container,) = deployment["spec"]["template"]["spec"]["containers"]
+    rendered = {
+        "image": container["image"],
+        "server": container["args"][2],
+        "code": secret["stringData"]["enroll-code"],
+    }
+    assert rendered[field] == value
 
 
 def test_server_address_brackets_ipv6() -> None:
