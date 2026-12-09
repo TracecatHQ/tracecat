@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: "List finished intelligence reports"
+  description: "Retrieve a page of Flashpoint finished intelligence reports."
+  display_group: Flashpoint (Ignite)
+  doc_url: https://github.com/splunk-soar-connectors/flashpoint#list-reports
+  namespace: tools.flashpoint
+  name: list_reports
+  secrets:
+    - name: flashpoint
+      keys: [FLASHPOINT_API_TOKEN]
+  expects:
+    limit:
+      type: int | None
+      description: "Maximum number of reports to return in the page."
+      default: null
+    skip:
+      type: int | None
+      description: "Number of reports to skip before returning results."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.flashpoint.io/finished-intelligence/v1/reports
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.flashpoint.FLASHPOINT_API_TOKEN }}
+          Accept: application/json
+        params:
+          limit: ${{ inputs.limit }}
+          skip: ${{ inputs.skip }}
+  returns: ${{ steps.request.result }}

@@ -1282,6 +1282,8 @@ import type {
   TriggersUpdateWebhookResponse,
   TunnelsCreateManagedTunnelData,
   TunnelsCreateManagedTunnelResponse,
+  TunnelsCreateNativeTunnelData,
+  TunnelsCreateNativeTunnelResponse,
   TunnelsCreateTunnelData,
   TunnelsCreateTunnelResponse,
   TunnelsDeleteTunnelData,
@@ -1292,6 +1294,8 @@ import type {
   TunnelsGetTunnelResponse,
   TunnelsGetTunnelStatusData,
   TunnelsGetTunnelStatusResponse,
+  TunnelsIssueTunnelEnrollCodeData,
+  TunnelsIssueTunnelEnrollCodeResponse,
   TunnelsIssueTunnelGatewayKeyData,
   TunnelsIssueTunnelGatewayKeyResponse,
   TunnelsListTunnelsData,
@@ -19098,7 +19102,7 @@ export const tunnelsCreateTunnel = (
 
 /**
  * Get Tunnel Availability
- * Report whether this deployment can run tunnel gateways.
+ * Report whether this deployment can run tunnels, of which provider, and if not, why.
  * @param data The data for the request.
  * @param data.workspaceId
  * @returns TunnelAvailabilityRead Successful Response
@@ -19141,6 +19145,62 @@ export const tunnelsCreateManagedTunnel = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Native Tunnel
+ * Create a tunnel served by Tracecat's tunnel server.
+ *
+ * The enrollment code and agent install commands are returned only in this response.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns NativeTunnelCreated Successful Response
+ * @throws ApiError
+ */
+export const tunnelsCreateNativeTunnel = (
+  data: TunnelsCreateNativeTunnelData
+): CancelablePromise<TunnelsCreateNativeTunnelResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tunnels/native",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Issue Tunnel Enroll Code
+ * Issue a new enrollment code for a native tunnel, to install or reinstall its site agent.
+ *
+ * Replaces any unused code. Enrolling with it revokes the agent's current
+ * certificate. The code and install commands are returned only in this response.
+ * @param data The data for the request.
+ * @param data.tunnelId
+ * @param data.workspaceId
+ * @returns NativeTunnelEnrollment Successful Response
+ * @throws ApiError
+ */
+export const tunnelsIssueTunnelEnrollCode = (
+  data: TunnelsIssueTunnelEnrollCodeData
+): CancelablePromise<TunnelsIssueTunnelEnrollCodeResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}/enroll-code",
+    path: {
+      tunnel_id: data.tunnelId,
+      workspace_id: data.workspaceId,
+    },
     errors: {
       422: "Validation Error",
     },

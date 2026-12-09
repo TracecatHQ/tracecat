@@ -934,6 +934,7 @@ SAFE_CREDENTIAL_NAMED_COLUMNS = {
     ("service_account_api_key", "hashed"),
     ("webauthn_credential", "credential_id"),
     ("webhook_api_key", "hashed"),
+    ("workspace_tunnel", "enroll_code_hash"),  # hash of a random one-time code
 }
 
 

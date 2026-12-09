@@ -6,7 +6,7 @@ type CatalogIconProps = React.HTMLAttributes<SVGSVGElement> & {
 }
 
 /**
- * Build a catalog icon component from an embedded data URI.
+ * Build a catalog icon component from an embedded data URI or local asset.
  *
  * Pass `darkHref` when the light asset is illegible on a dark tile (a dark
  * monochrome mark, for example). Both images are rendered and CSS picks one:
@@ -51,6 +51,13 @@ export const mcpCatalogProviderIcons: Record<
   string,
   (props: CatalogIconProps) => JSX.Element
 > = {
+  anvilogic_docs_mcp: createEmbeddedCatalogIcon("/integrations/anvilogic.svg"),
+  flashpoint_mcp: createEmbeddedCatalogIcon("/integrations/flashpoint.svg"),
+  gurucul: createEmbeddedCatalogIcon("/integrations/gurucul.svg"),
+  salesforce_mcp: createEmbeddedCatalogIcon("/integrations/salesforce.svg"),
+  spycloud_mcp: createEmbeddedCatalogIcon(
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAAAAABWESUoAAABVklEQVR42mMYSYBVxszWRFGSiwnC5VS3sTWWF+WAyytNv/3hy/tHNw9OEAJxzVY/+fLl3cPLuxyg8twr//3/9fXH3///H8gBudqXXiytymuePnOmLVSBydv/RyPtvePT0uL4GBiYJ74PY0F1QdjvX1EInuTVrZxoTkz998UWwbP42ITuh7i/P/wRvOBfKegK7L/82+hia2trAvZD2s9AdAUSZ/7/+/YF6LOjPoxABV/tMMLJ/fyP/2BwSx2kwBEzJKUD0tLSsjf//ZvNwJD0OxJXgOu++D+NgcH1WxEuBXIP/s9kYNB6Pp8JhwKNZyATuHfdUEKTYPFNi3KytfVa9BvkBobU7zOEURVwHfz/B+jNH//+X1MFckXWfT9QnZZdPxUeWWx1R+8+B4bDy11ujGA/dV//8OXlg8t7nGBGMPHKaNrY2uryQPnMUmY2OnJinIwjJ8sAAF40iqvm2hRiAAAAAElFTkSuQmCC"
+  ),
   ansible_mcp: createEmbeddedCatalogIcon(
     "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjRUUwMDAwIiByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+QW5zaWJsZTwvdGl0bGU+PHBhdGggZD0iTTEwLjYxNyAxMS40NzNsNC42ODYgMy42OTUtMy4xMDItNy42NjJ6TTEyIDBDNS4zNzEgMCAwIDUuMzcxIDAgMTJzNS4zNzEgMTIgMTIgMTIgMTItNS4zNzEgMTItMTJTMTguNjI5IDAgMTIgMHptNS43OTcgMTcuMzA1Yy0uMDExLjQ3MS0uNDAzLjg0Mi0uODc1LjgzLS4yMzYgMC0uNDE2LS4wOS0uNjY0LS4yOTNsLTYuMTktNS0yLjA3OSA1LjIwM0g2LjE5MUwxMS40MzggNS40NGMuMTI0LS4zMTQuNDI3LS41Mi43NjQtLjUwNi4zMjYtLjAxNC42My4xODkuNzQyLjUwNmw0Ljc3NCAxMS40OTRjLjA0NS4xMTEuMDguMjM0LjA4LjM0OC0uMDAxLjAwOS0uMDAxLjAwOS0uMDAxLjAyM3oiLz48L3N2Zz4="
   ),
