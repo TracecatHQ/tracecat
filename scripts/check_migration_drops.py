@@ -26,11 +26,17 @@ from pglast import enums
 
 DOCS = 'alembic/AGENTS.md, section "Dropping tables and columns"'
 _DYN = "__tc_dyn_"
+_DYN_RE = re.compile(rf"{_DYN}\d+__")
 _NON_COLS = frozenset(
     {"relationship", "association_proxy", "synonym", "composite", "column_property"}
 )
 _TABLE_TYPES = frozenset(
-    {enums.ObjectType.OBJECT_TABLE, enums.ObjectType.OBJECT_FOREIGN_TABLE}
+    {
+        enums.ObjectType.OBJECT_TABLE,
+        enums.ObjectType.OBJECT_FOREIGN_TABLE,
+        enums.ObjectType.OBJECT_VIEW,
+        enums.ObjectType.OBJECT_MATVIEW,
+    }
 )
 _SQL_FALLBACK_RE = re.compile(
     r"\b(DROP\s+TABLE|DROP\s+COLUMN|RENAME\s+COLUMN|RENAME\s+TO|DETACH\s+PARTITION)\b",
@@ -268,7 +274,16 @@ def _expr_strings(expr_sql: str) -> list[str]:
     try:
         tree = pglast.parse_sql(f"SELECT {expr_sql}")
     except pglast.parser.ParseError:
-        return []
+        try:
+            toks = pglast.scan(expr_sql)
+        except pglast.Error:
+            return []
+        return [
+            sval
+            for tok in toks
+            if tok.name in ("SCONST", "USCONST")
+            for sval in _expr_strings(expr_sql[tok.start : tok.end + 1])
+        ]
     out: list[str] = []
     stack: list[Any] = [tree]
     while stack:
@@ -282,29 +297,69 @@ def _expr_strings(expr_sql: str) -> list[str]:
     return out
 
 
-def _scan_plpgsql(
-    body: str, lineno: int, file: str, rev: str, stmt_override: str | None
-) -> list[Finding]:
-    tag_i = 0
-    while (tag := f"$tc{tag_i}$") in body:
-        tag_i += 1
+def _split_pg_stmts(text: str) -> list[tuple[int, str]]:
     try:
-        fn_sql = (
-            f"CREATE FUNCTION _() RETURNS void LANGUAGE plpgsql AS {tag}{body}{tag};"
-        )
+        toks = pglast.scan(text)
+    except pglast.Error:
+        return [(0, text)]
+    chunks: list[tuple[int, str]] = []
+    start = 0
+    for tok in toks:
+        if tok.name == "ASCII_59":
+            raw = text[start : tok.start]
+            if part := raw.strip():
+                ws = len(raw) - len(raw.lstrip())
+                chunks.append((text[: start + ws].count("\n"), part))
+            start = tok.end + 1
+    raw = text[start:]
+    if part := raw.strip():
+        ws = len(raw) - len(raw.lstrip())
+        chunks.append((text[: start + ws].count("\n"), part))
+    return chunks
+
+
+def _scan_plpgsql(
+    body: str,
+    lineno: int,
+    file: str,
+    rev: str,
+    stmt_override: str | None,
+    *,
+    raw_fn_sql: str | None = None,
+) -> list[Finding]:
+    line_bias = 1
+    if raw_fn_sql is not None:
+        fn_sql = raw_fn_sql
+    else:
+        tag_i = 0
+        while (tag := f"$tc{tag_i}$") in body:
+            tag_i += 1
+        fn_sql = f"CREATE FUNCTION _() RETURNS void LANGUAGE plpgsql AS {tag}\n{body}\n{tag};"
+        line_bias = 2
+    try:
         parsed = pglast.parse_plpgsql(fn_sql)
     except pglast.parser.ParseError:
-        if found := _scan_sql(
-            body, lineno, file, rev, stmt_override=stmt_override, fallback=False
-        ):
-            return found
         out: list[Finding] = []
-        for tok in pglast.scan(body):
+        masked = list(body)
+        try:
+            toks = pglast.scan(body)
+        except pglast.Error:
+            return _scan_sql(body, lineno, file, rev, stmt_override=stmt_override)
+        for tok in toks:
             if tok.name not in ("SCONST", "USCONST"):
                 continue
             ln = lineno + body[: tok.start].count("\n")
             for sval in _expr_strings(body[tok.start : tok.end + 1]):
                 out.extend(_scan_sql(sval, ln, file, rev, stmt_override=stmt_override))
+            for idx in range(tok.start, tok.end + 1):
+                if masked[idx] != "\n":
+                    masked[idx] = " "
+        non_lit = "".join(masked)
+        for off, chunk in _split_pg_stmts(non_lit):
+            cleaned = re.sub(r"^\s*BEGIN\b", "", chunk, count=1, flags=re.I).strip()
+            out.extend(
+                _scan_sql(cleaned, lineno + off, file, rev, stmt_override=stmt_override)
+            )
         return out
 
     buckets: dict[str, list[tuple[int, str]]] = {"exec": [], "dyn": [], "var": []}
@@ -318,7 +373,9 @@ def _scan_plpgsql(
                 if isinstance(v, dict) and (spec := _PL_KEYS.get(k)):
                     q = v.get(spec[1], {}).get("PLpgSQL_expr", {}).get("query")
                     if isinstance(q, str):
-                        ln = lineno + max(int(v.get("lineno", 1)) - 1, 0)
+                        ln = lineno + max(
+                            int(v.get("lineno", line_bias)) - line_bias, 0
+                        )
                         buckets[spec[0]].append((ln, q))
                 stack.append(v)
 
@@ -403,6 +460,15 @@ def _scan_pg_tree(
                 out.append(Finding(file, line, rev, "SQL RENAME TO", stmt, False, None))
         elif isinstance(s, (pg.DoStmt, pg.CreateFunctionStmt)):
             elems = s.args if isinstance(s, pg.DoStmt) else s.options
+            lang = "plpgsql"
+            for el in elems or ():
+                if (
+                    isinstance(el, pg.DefElem)
+                    and el.defname == "language"
+                    and isinstance(el.arg, pg.String)
+                    and el.arg.sval
+                ):
+                    lang = el.arg.sval.lower()
             for el in elems or ():
                 if not isinstance(el, pg.DefElem) or el.defname != "as":
                     continue
@@ -418,7 +484,21 @@ def _scan_pg_tree(
                     el.arg_location if el.arg_location and el.arg_location > 0 else loc
                 )
                 bln = lineno + raw_bytes[:aloc].count(b"\n")
-                out.extend(_scan_plpgsql(body, bln, file, rev, stmt_override))
+                if lang == "sql":
+                    out.extend(
+                        _scan_sql(body, bln, file, rev, stmt_override=stmt_override)
+                    )
+                else:
+                    raw_fn = (
+                        raw_bytes[loc:end].decode("utf-8", "replace")
+                        if isinstance(s, pg.CreateFunctionStmt)
+                        else None
+                    )
+                    out.extend(
+                        _scan_plpgsql(
+                            body, bln, file, rev, stmt_override, raw_fn_sql=raw_fn
+                        )
+                    )
     return out
 
 
@@ -429,7 +509,7 @@ def _scan_sql(
     rev: str,
     *,
     stmt_override: str | None = None,
-    empty_fallback: str | None = None,
+    has_dyn: bool = False,
     fallback: bool = True,
 ) -> list[Finding]:
     if not text.strip():
@@ -440,12 +520,26 @@ def _scan_sql(
         )
     except pglast.parser.ParseError:
         pass
-    if empty_fallback is not None:
-        try:
-            tree = pglast.parse_sql(empty_fallback)
-            found = _scan_pg_tree(
-                tree, empty_fallback, lineno, file, rev, stmt_override
+    chunks = _split_pg_stmts(text)
+    if len(chunks) > 1:
+        return [
+            f
+            for off, chunk in chunks
+            for f in _scan_sql(
+                chunk,
+                lineno + off,
+                file,
+                rev,
+                stmt_override=stmt_override,
+                has_dyn=has_dyn,
+                fallback=fallback,
             )
+        ]
+    if has_dyn and _DYN in text:
+        stripped = _DYN_RE.sub("", text)
+        try:
+            tree = pglast.parse_sql(stripped)
+            found = _scan_pg_tree(tree, stripped, lineno, file, rev, stmt_override)
             if not found:
                 return []
             f0 = found[0]
@@ -495,8 +589,9 @@ def _read_revision(source: str, file: str) -> str:
             and id(n) not in ok_ids
         ):
             raise ValueError(msg)
-        if isinstance(n, (ast.Import, ast.ImportFrom)) and any(
-            (a.asname or a.name.split(".")[0]) == "revision" for a in n.names
+        if isinstance(n, (ast.Import, ast.ImportFrom)) and (
+            any((a.asname or a.name.split(".")[0]) == "revision" for a in n.names)
+            or (isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names))
         ):
             raise ValueError(msg)
         if (isinstance(n, _BAD_REV_NODES) and n.name == "revision") or (
@@ -523,16 +618,10 @@ def scan_source(source: str, file: str) -> tuple[str, list[Finding]]:
             with_ph = "".join(
                 _str(v) or f"{_DYN}{i}__" for i, v in enumerate(node.values)
             )
-            with_empty = "".join(_str(v) or "" for v in node.values)
             stmt = _clean(ast.unparse(node))[:120]
             findings.extend(
                 _scan_sql(
-                    with_ph,
-                    node.lineno,
-                    file,
-                    rev,
-                    stmt_override=stmt,
-                    empty_fallback=with_empty,
+                    with_ph, node.lineno, file, rev, stmt_override=stmt, has_dyn=True
                 )
             )
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):

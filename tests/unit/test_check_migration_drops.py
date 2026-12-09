@@ -339,6 +339,11 @@ def test_double_space_and_comment_before_column_and_single_quoted_dashes(
         "op.execute(\"DO $$ BEGIN EXECUTE TEXT 'DROP TABLE workflow'; END $$\")\n"
         "op.execute(\"DO $$ BEGIN EXECUTE pg_catalog.text 'DROP TABLE workflow'; END $$\")\n"
         "op.execute(\"DO $$ DECLARE q text := 'DROP TABLE workflow'; BEGIN EXECUTE q; END $$\")\n"
+        "op.execute(\"DO $$ DECLARE q text; BEGIN q := 'DROP TABLE workflow'; EXECUTE q; END $$\")\n"
+        'op.execute("DO $$ BEGIN ALTER TABLE workflow DROP COLUMN title; END; -- one-shot cleanup $$")\n'
+        'op.execute("CREATE FUNCTION drop_title() RETURNS integer LANGUAGE plpgsql AS $$ BEGIN ALTER TABLE workflow DROP COLUMN title; RETURN 1; END $$")\n'
+        'op.execute(f"ALTER SEQUENCE scratch_id_seq RESTART WITH {start}; ALTER TABLE workflow DROP title")\n'
+        'op.execute(f"ALTER SEQUENCE scratch_id_seq RESTART WITH {start}; DROP TABLE workflow")\n'
         "op.execute(\"DO $$ BEGIN FOR r IN EXECUTE 'DROP TABLE workflow' LOOP END LOOP; END $$\")\n"
         'op.execute(f"DROP TABLE {scratch}, workflow")\n'
         'op.alter_column("workflow", "title", **{"new_column_name": "heading"})\n'
@@ -346,8 +351,8 @@ def test_double_space_and_comment_before_column_and_single_quoted_dashes(
     )
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
-    assert err.count("base ORM still maps workflow.title") == 17
-    assert err.count("base ORM still maps workflow ") == 19
+    assert err.count("base ORM still maps workflow.title") == 20
+    assert err.count("base ORM still maps workflow ") == 21
 
 
 def test_sql_string_values_and_index_renames_do_not_false_positive(
@@ -366,7 +371,8 @@ def test_sql_string_values_and_index_renames_do_not_false_positive(
         'op.execute(f"ALTER TABLE {tbl} ALTER COLUMN {col} DROP EXPRESSION")\n'
         'op.execute("ALTER INDEX ix_widget RENAME TO ix_widget_v2")\n'
         'op.execute("ALTER SEQUENCE seq_old RENAME TO seq_new")\n'
-        'op.execute("ALTER COLLATION c_old RENAME TO c_new")',
+        'op.execute("ALTER COLLATION c_old RENAME TO c_new")\n'
+        "op.execute(\"CREATE FUNCTION migration_note() RETURNS text LANGUAGE SQL AS $$ SELECT 'DROP TABLE workflow' $$\")",
     )
     rc, out, err = _run(base, head, capsys)
     assert rc == 0, err
@@ -380,6 +386,7 @@ def test_sql_string_values_and_index_renames_do_not_false_positive(
         'revision = "r_safe"\nrevision, branch_labels = "r_dup", None\ndef upgrade() -> None:\n    pass\n',
         'revision = "r_safe"\nrevision += "_dup"\ndef upgrade() -> None:\n    pass\n',
         'revision = "r_safe"\n_ = (revision := "r_dup")\ndef upgrade() -> None:\n    pass\n',
+        'revision = "r_safe"\nfrom other import *\ndef upgrade() -> None:\n    pass\n',
     ):
         dup = head / "alembic" / "versions" / "dup_rev.py"
         dup.write_text(dup_src, encoding="utf-8")
@@ -388,11 +395,16 @@ def test_sql_string_values_and_index_renames_do_not_false_positive(
         assert "exactly one static revision" in err
         dup.unlink()
 
-    # ALTER SCHEMA ... RENAME TO moves every table in the schema and must still be flagged.
-    _write_rev(head, "r_schema", 'op.execute("ALTER SCHEMA ws RENAME TO ws_v2")')
+    # ALTER SCHEMA / MATERIALIZED VIEW ... RENAME TO must still be flagged.
+    _write_rev(
+        head,
+        "r_schema",
+        'op.execute("ALTER SCHEMA ws RENAME TO ws_v2")\n'
+        'op.execute("ALTER MATERIALIZED VIEW live_mv RENAME TO live_mv_old")',
+    )
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
-    assert "SQL RENAME TO" in err
+    assert err.count("SQL RENAME TO") == 2
 
 
 def test_schema_qualified_sql_and_comments_and_drop_table_suffix_trigger_rule_1(
