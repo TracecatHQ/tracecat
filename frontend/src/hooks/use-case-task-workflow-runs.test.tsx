@@ -52,6 +52,8 @@ function invalidatedKeys(spy: jest.SpyInstance): unknown[] {
 
 describe("response action runs refresh the open case", () => {
   afterEach(() => {
+    // Restores spies such as the hidden-tab stub, even after a failed test.
+    jest.restoreAllMocks()
     jest.useRealTimers()
     jest.mocked(workflowExecutionsSearchWorkflowExecutions).mockReset()
   })
@@ -122,7 +124,7 @@ describe("response action runs refresh the open case", () => {
 
   it("skips the refresh while the tab is hidden", async () => {
     jest.useFakeTimers()
-    const hidden = jest.spyOn(document, "hidden", "get").mockReturnValue(true)
+    jest.spyOn(document, "hidden", "get").mockReturnValue(true)
     jest
       .mocked(workflowExecutionsSearchWorkflowExecutions)
       .mockResolvedValue({ items: [run("RUNNING")], has_more: false } as never)
@@ -139,7 +141,6 @@ describe("response action runs refresh the open case", () => {
     })
 
     expect(invalidatedKeys(invalidate)).not.toContainEqual(["case"])
-    hidden.mockRestore()
   })
 
   it("refreshes case activity after starting a run", async () => {
