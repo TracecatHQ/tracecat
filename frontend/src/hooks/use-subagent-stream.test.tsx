@@ -743,4 +743,222 @@ describe("persistent peer transcript overlay", () => {
     store.dispose()
     queryClient.clear()
   })
+
+  it("keeps the active peer reader alive when an approval continuation disconnects with error", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValue(savedHistory("Before approval"))
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let status: ChatStatus = "ready"
+    let finished = true
+    let keepLiveOverlay = false
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+
+    const view = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished,
+          isPeer: true,
+          keepLiveOverlay,
+        }),
+      { wrapper }
+    )
+
+    await waitFor(() => {
+      expect(fetchHistory).toHaveBeenCalledTimes(1)
+      expect(view.result.current.messages[0]?.parts).toContainEqual(
+        expect.objectContaining({ text: "Before approval" })
+      )
+    })
+
+    // Approval resumes and streams new output.
+    act(() => {
+      status = "streaming"
+      finished = false
+      keepLiveOverlay = true
+      view.rerender()
+      const resumedChunks: UIMessageChunk[] = [
+        { type: "start", messageId: CHILD_ID },
+        { type: "text-start", id: "cont-t1" },
+        { type: "text-delta", id: "cont-t1", delta: "After approval" },
+      ]
+      resumedChunks.forEach((chunk, index) =>
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "cont-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      )
+    })
+    await waitFor(() => {
+      const texts = view.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+      expect(texts).toEqual(["Before approval", "After approval"])
+    })
+
+    // Connection drops (`status = "error"`): live overlay and reader must stay intact.
+    act(() => {
+      status = "error"
+      keepLiveOverlay = false
+      view.rerender()
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(store.getMessage(CHILD_ID)).toBeDefined()
+    expect(
+      view.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Before approval", "After approval"])
+
+    // Reconnect delivers the next delta on the same open reader without error.
+    act(() => {
+      status = "streaming"
+      keepLiveOverlay = true
+      view.rerender()
+      store.ingest({
+        session_id: CHILD_ID,
+        event_id: "cont-e2",
+        index: 0,
+        peer: "analyst",
+        chunk: { type: "text-delta", id: "cont-t1", delta: " resumed" },
+      })
+    })
+    await waitFor(() => {
+      const texts = view.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+      expect(texts).toEqual(["Before approval", "After approval resumed"])
+    })
+
+    view.unmount()
+    store.dispose()
+    queryClient.clear()
+  })
+
+  it("hides a persisted pending approval card when the live terminal tool output arrives", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValue({
+      id: CHILD_ID,
+      messages: [
+        {
+          id: "pending-msg",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-bash",
+              toolCallId: "call-gated",
+              state: "input-available",
+              input: { command: "echo ok" },
+            },
+            {
+              type: "data-approval-request",
+              data: [
+                {
+                  tool_call_id: "call-gated",
+                  tool_name: "bash",
+                  args: { command: "echo ok" },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    } as AgentSessionsGetSessionVercelResponse)
+
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let status: ChatStatus = "ready"
+    let finished = true
+    let keepLiveOverlay = false
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+    const view = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished,
+          isPeer: true,
+          keepLiveOverlay,
+        }),
+      { wrapper }
+    )
+
+    await waitFor(() => {
+      expect(
+        view.result.current.messages.some((m) =>
+          m.parts.some((p) => p.type === "data-approval-request")
+        )
+      ).toBe(true)
+    })
+
+    // Approval executes and streams the terminal tool output live.
+    act(() => {
+      status = "streaming"
+      finished = false
+      keepLiveOverlay = true
+      view.rerender()
+      const outputChunks: UIMessageChunk[] = [
+        { type: "start", messageId: CHILD_ID },
+        {
+          type: "tool-input-available",
+          toolCallId: "call-gated",
+          toolName: "bash",
+          input: { command: "echo ok" },
+        },
+        {
+          type: "tool-output-available",
+          toolCallId: "call-gated",
+          output: "ok",
+        },
+      ]
+      outputChunks.forEach((chunk, index) =>
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "gated-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      )
+    })
+
+    await waitFor(() => {
+      const parts = view.result.current.messages.flatMap((m) => m.parts)
+      expect(parts.some((p) => p.type === "data-approval-request")).toBe(false)
+      expect(parts).toContainEqual(
+        expect.objectContaining({
+          toolCallId: "call-gated",
+          state: "output-available",
+          output: "ok",
+        })
+      )
+    })
+
+    view.unmount()
+    store.dispose()
+    queryClient.clear()
+  })
 })

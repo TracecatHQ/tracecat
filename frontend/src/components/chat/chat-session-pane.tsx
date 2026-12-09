@@ -139,6 +139,7 @@ import {
 } from "@/lib/hooks"
 import { findAgentMention, type MentionRange } from "@/lib/mentions"
 import { useQueryClient } from "@/lib/query"
+import { collectTurnPeers } from "@/lib/subagent-stream"
 import { cn } from "@/lib/utils"
 import { PageContext } from "@/providers/chat-page-context"
 import type { ChatSurface } from "@/types/chat-surface"
@@ -851,10 +852,44 @@ export function ChatSessionPane({
     const fresh = queryClient.getQueryData<
       AgentSessionReadVercel | ChatReadVercel
     >(queryKey)
-    return fresh
-      ? getPendingApprovalIds((fresh.messages ?? []).map(toUIMessage))
-      : null
-  }, [chat?.id, queryClient, workspaceId])
+    if (!fresh) return null
+    const freshMessages = (fresh.messages ?? []).map(toUIMessage)
+    const pending = getPendingApprovalIds(freshMessages)
+    // Peer approvals may appear in a peer's own transcript as well as root;
+    // union fresh pending IDs from any peer session referenced in this chat.
+    const peerIds = new Set(
+      collectTurnPeers(
+        freshMessages,
+        subagentStore?.getPeerSessions() ?? []
+      ).map((peer) => peer.sessionId)
+    )
+    if (peerIds.size > 0) {
+      await Promise.all(
+        [...peerIds].map(async (peerId) => {
+          const peerKey = ["chat", peerId, workspaceId, "vercel"]
+          try {
+            await queryClient.refetchQueries(
+              { queryKey: peerKey, exact: true },
+              { throwOnError: true }
+            )
+            const peerChat = queryClient.getQueryData<
+              AgentSessionReadVercel | ChatReadVercel
+            >(peerKey)
+            if (peerChat) {
+              for (const id of getPendingApprovalIds(
+                (peerChat.messages ?? []).map(toUIMessage)
+              )) {
+                pending.add(id)
+              }
+            }
+          } catch {
+            // Best-effort; root pending set still applies.
+          }
+        })
+      )
+    }
+    return pending
+  }, [chat?.id, queryClient, subagentStore, workspaceId])
 
   const [sentDecisions, setSentDecisions] = useState<ApprovalDecision[]>([])
   const handleSubmitApprovals = useCallback(

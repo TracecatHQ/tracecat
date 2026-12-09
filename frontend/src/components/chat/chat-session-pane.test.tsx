@@ -38,6 +38,7 @@ import { useGetChatVercel } from "@/hooks/use-chat"
 import { useSessionChannelSync } from "@/hooks/use-session-channel-sync"
 import type { RunningComposer, RunningComposerContext } from "@/lib/extensions"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
+import { WorkspaceIdProvider } from "@/providers/workspace-id"
 
 // jsdom lacks structuredClone, which readUIMessageStream uses per update.
 if (typeof globalThis.structuredClone !== "function") {
@@ -1205,6 +1206,96 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
       ).not.toBeInTheDocument()
     )
     expect(mockUseVercelChatResult.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it("submits a pending approval that lives only in a peer session transcript", async () => {
+    const peerSessionId = "0b5c6f7e-1d2a-4c3b-9e8f-7a6b5c4d3e2f"
+    const rootMessages: UIMessage[] = [
+      PROMPT,
+      {
+        id: "root-spawn",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "spawn-1",
+            state: "output-available",
+            input: { name: "analyst", task: "Check alerts" },
+            output: {
+              session_id: peerSessionId,
+              peer: "analyst",
+              status: "running",
+            },
+          } as never,
+        ],
+      },
+    ]
+    const peerMessages: UIMessage[] = [
+      {
+        id: "peer-approval",
+        role: "assistant",
+        parts: [
+          {
+            type: "data-approval-request",
+            data: [
+              {
+                tool_call_id: "peer-call-1",
+                tool_name: TOOL,
+                args: {},
+                status: "pending",
+              },
+            ],
+          } as never,
+        ],
+      },
+    ]
+
+    mockUseVercelChatResult.messages = rootMessages
+    fetchSession.mockImplementation(((args: { sessionId: string }) =>
+      Promise.resolve(
+        args.sessionId === peerSessionId
+          ? { ...serverChat(peerMessages), id: peerSessionId }
+          : serverChat(rootMessages)
+      )) as never)
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function PeerApprovalPane() {
+      const { chat } = useGetChatVercel({
+        chatId: SESSION_ID,
+        workspaceId: "workspace-1",
+      })
+      return chat ? (
+        <ChatSessionPane
+          chat={chat}
+          workspaceId="workspace-1"
+          modelInfo={{ name: "gpt-test", provider: "openai" }}
+          placeholder="Ask Tracecat..."
+          surface="workspace-chat"
+          toolsEnabled={false}
+        />
+      ) : null
+    }
+    render(
+      <WorkspaceIdProvider workspaceId="workspace-1">
+        <QueryClientProvider client={queryClient}>
+          <PeerApprovalPane />
+        </QueryClientProvider>
+      </WorkspaceIdProvider>
+    )
+
+    const peerCard = within(
+      await screen.findByTestId("approval-card-peer-call-1")
+    )
+    fireEvent.click(peerCard.getByRole("button", { name: "Approve" }))
+
+    await waitFor(() =>
+      expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
+    )
+    const [sent] = mockUseVercelChatResult.sendMessage.mock.calls[0]
+    expect(sent.parts[0].data.decisions).toEqual([
+      { tool_call_id: "peer-call-1", action: "approve" },
+    ])
   })
 
   it("refreshes a batch in which another surface decided one approval", async () => {

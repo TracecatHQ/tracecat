@@ -548,4 +548,95 @@ describe("peer stream helpers and grouping", () => {
       text: "Cleanup complete",
     })
   })
+
+  it("removes transformed-persisted approval cards when live terminal tool output arrives", () => {
+    // After `transformMessages`, only `data-approval-request` remains (the pending
+    // `tool-*` part was already hidden by the transformer).
+    const transformedPersisted: UIMessage[] = [
+      {
+        id: "p-approval-only",
+        role: "assistant",
+        parts: [
+          {
+            type: "data-approval-request",
+            data: [
+              {
+                tool_call_id: "call-approval",
+                tool_name: "bash",
+                args: { command: "rm -rf /tmp/test" },
+              },
+            ],
+          } as never,
+        ],
+      },
+    ]
+    const liveCompleted: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-bash",
+            toolCallId: "call-approval",
+            state: "output-available",
+            output: "deleted",
+          } as never,
+        ],
+      },
+    ]
+
+    const merged = mergePersistedAndLiveMessages(
+      transformedPersisted,
+      liveCompleted
+    )
+    const allParts = merged.flatMap((m) => m.parts)
+    expect(allParts.some((p) => p.type === "data-approval-request")).toBe(false)
+    expect(allParts).toEqual([
+      expect.objectContaining({
+        toolCallId: "call-approval",
+        state: "output-available",
+        input: { command: "rm -rf /tmp/test" },
+        output: "deleted",
+      }),
+    ])
+  })
+
+  it("deduplicates multiple checkpointed submissions separated by peer-message rows", () => {
+    const persisted: UIMessage[] = [
+      {
+        id: "sub-1",
+        role: "assistant",
+        parts: [{ type: "text", text: "First answer" }],
+      },
+      {
+        id: "pm-2",
+        role: "system",
+        parts: [
+          {
+            type: PEER_MESSAGE_DATA_PART_TYPE,
+            data: { from_peer: "root", text: "Follow up" },
+          } as never,
+        ],
+      },
+      {
+        id: "sub-2",
+        role: "assistant",
+        parts: [{ type: "text", text: "Second answer" }],
+      },
+    ]
+    const liveBoth: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [
+          { type: "text", text: "First answer" },
+          { type: "text", text: "Second answer" },
+        ],
+      },
+    ]
+
+    expect(mergePersistedAndLiveMessages(persisted, liveBoth)).toEqual(
+      persisted
+    )
+  })
 })

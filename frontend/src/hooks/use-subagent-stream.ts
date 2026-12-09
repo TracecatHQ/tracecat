@@ -17,6 +17,7 @@ import {
   transformMessages,
 } from "@/lib/chat"
 import {
+  hasUncheckpointedLiveParts,
   mergePersistedAndLiveMessages,
   type PeerSessionSnapshot,
   type SubagentStreamStore,
@@ -127,6 +128,11 @@ export function useSubagentTranscript({
   const [recoveryPaused, setRecoveryPaused] = useState(false)
   const [recoveryAttempt, setRecoveryAttempt] = useState(0)
   const peer = isPeer || keepLiveOverlay
+  const parentStreaming =
+    context?.status === "streaming" || context?.status === "submitted"
+  // Only `ready` (or no live context) represents a settled parent turn;
+  // `error` is a connection drop while the run may still be active.
+  const parentSettled = !context || context.status === "ready"
   // Remember whether this mounted card actually owned a live peer turn, so an
   // older historical peer card never releases another turn's active stream.
   const ownedLiveSessionRef = useRef<string | null>(null)
@@ -135,11 +141,12 @@ export function useSubagentTranscript({
   } else if (ownedLiveSessionRef.current !== sessionId) {
     ownedLiveSessionRef.current = null
   }
+  const ownsLiveSession =
+    sessionId !== null && ownedLiveSessionRef.current === sessionId
+  const isDirty = sessionId !== null && dirtySessionId === sessionId
   const canUseLiveStore =
-    !peer || keepLiveOverlay || dirtySessionId === sessionId
+    !peer || keepLiveOverlay || isDirty || (ownsLiveSession && !parentSettled)
   const liveMessage = useSubagentLiveMessage(canUseLiveStore ? sessionId : null)
-  const parentStreaming =
-    context?.status === "streaming" || context?.status === "submitted"
   // When a persistent peer receives new live chunks after its earlier history
   // was adopted, mark it dirty so we refetch fresh persisted history once the
   // follow-up turn settles — even if `keepLiveOverlay` flips false at settlement.
@@ -161,7 +168,8 @@ export function useSubagentTranscript({
     sessionId,
   ])
   const recovering =
-    adoptedSessionId !== sessionId && (finished || !parentStreaming)
+    (adoptedSessionId !== sessionId && (finished || !parentStreaming)) ||
+    (isDirty && parentSettled)
   useEffect(() => {
     setRecoveryPaused(false)
     if (!recovering || !sessionId) return
@@ -186,20 +194,50 @@ export function useSubagentTranscript({
         ? { refetchInterval: 3_000, enabled: !recoveryPaused, retry: false }
         : {}),
     })
+  const liveMessageRef = useRef(liveMessage)
+  liveMessageRef.current = liveMessage
+  const [settledRefreshAttempted, setSettledRefreshAttempted] = useState(false)
   useEffect(() => {
-    if (!parentStreaming && sessionId && dirtySessionId === sessionId) {
-      let cancelled = false
-      const refresh = refetchChat ? refetchChat() : Promise.resolve()
-      void refresh.finally(() => {
-        if (!cancelled) {
-          setDirtySessionId(null)
-        }
-      })
-      return () => {
-        cancelled = true
-      }
+    if (!isDirty || !parentSettled) {
+      setSettledRefreshAttempted(false)
     }
-  }, [dirtySessionId, parentStreaming, refetchChat, sessionId])
+  }, [isDirty, parentSettled])
+  // Immediately refetch once the parent settles (`ready`), never on a transient
+  // disconnect (`error`). Clear dirty only once the refreshed server history
+  // actually reflects the live parts (otherwise keep polling via `recovering`).
+  useEffect(() => {
+    if (!parentSettled || !sessionId || dirtySessionId !== sessionId) return
+    let cancelled = false
+    const refresh = refetchChat ? refetchChat() : Promise.resolve(undefined)
+    void refresh.then((result) => {
+      if (cancelled) return
+      setSettledRefreshAttempted(true)
+      const freshChat =
+        result && typeof result === "object" && "data" in result
+          ? (result.data as AgentSessionsGetSessionVercelResponse | undefined)
+          : undefined
+      const currentLive = liveMessageRef.current
+      if (!currentLive) {
+        setDirtySessionId(null)
+        return
+      }
+      if (!freshChat) return
+      const freshPersisted = transformMessages(
+        (freshChat.messages ?? []).map(toUIMessage)
+      ).filter((message) => message.role !== "user")
+      if (
+        !hasUncheckpointedLiveParts(
+          freshPersisted,
+          transformMessages([currentLive])
+        )
+      ) {
+        setDirtySessionId(null)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [dirtySessionId, parentSettled, refetchChat, sessionId])
   useEffect(() => {
     if (
       recovering &&
@@ -215,14 +253,42 @@ export function useSubagentTranscript({
     !chatFetching &&
     !chatError &&
     hasSavedChildTranscript(chat)
-  const isDirty = sessionId !== null && dirtySessionId === sessionId
+  // If a delayed server checkpoint lands on a subsequent poll after settlement,
+  // clear dirty once the persisted history catches up to the live message.
+  useEffect(() => {
+    if (
+      !parentSettled ||
+      !isDirty ||
+      !settledRefreshAttempted ||
+      !hasPersistedHistory ||
+      !chat
+    ) {
+      return
+    }
+    if (!liveMessage) {
+      setDirtySessionId(null)
+      return
+    }
+    const persisted = transformMessages(
+      (chat.messages ?? []).map(toUIMessage)
+    ).filter((message) => message.role !== "user")
+    if (
+      !hasUncheckpointedLiveParts(persisted, transformMessages([liveMessage]))
+    ) {
+      setDirtySessionId(null)
+    }
+  }, [
+    chat,
+    hasPersistedHistory,
+    isDirty,
+    liveMessage,
+    parentSettled,
+    settledRefreshAttempted,
+  ])
   useEffect(() => {
     if (hasPersistedHistory && persistedSessionId && !isDirty) {
       setAdoptedSessionId(persistedSessionId)
-      if (
-        !peer ||
-        (!parentStreaming && ownedLiveSessionRef.current === persistedSessionId)
-      ) {
+      if (!peer || (parentSettled && ownsLiveSession)) {
         context?.store.release(persistedSessionId)
       }
     }
@@ -230,14 +296,17 @@ export function useSubagentTranscript({
     context?.store,
     hasPersistedHistory,
     isDirty,
+    ownsLiveSession,
+    parentSettled,
     peer,
-    parentStreaming,
     persistedSessionId,
   ])
 
   const shouldOverlayLive =
     liveMessage !== undefined &&
-    ((keepLiveOverlay && parentStreaming) || isDirty)
+    ((keepLiveOverlay && parentStreaming) ||
+      isDirty ||
+      (peer && ownsLiveSession && !parentSettled))
   const messages = useMemo(() => {
     if (!hasPersistedHistory && liveMessage) {
       return transformMessages([liveMessage])

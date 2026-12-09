@@ -396,21 +396,31 @@ function isTerminalToolState(state: string): boolean {
   return state === "output-available" || state === "output-error"
 }
 
-/**
- * Append live peer chunks onto persisted history without duplicating parts
- * that were already checkpointed (for example after a reconnect replay),
- * while allowing live terminal tool outputs to supersede earlier pending calls.
- */
-export function mergePersistedAndLiveMessages(
+type MergeLiveResult = {
+  messages: UIMessage[]
+  hasUncheckpointedLive: boolean
+}
+
+function mergePersistedAndLive(
   persisted: readonly UIMessage[],
   liveMessages: readonly UIMessage[]
-): UIMessage[] {
-  if (persisted.length === 0) return [...liveMessages]
-  if (liveMessages.length === 0) return [...persisted]
+): MergeLiveResult {
+  if (persisted.length === 0) {
+    const hasContent = liveMessages.some((m) =>
+      m.parts.some((p) => p.type !== "step-start")
+    )
+    return { messages: [...liveMessages], hasUncheckpointedLive: hasContent }
+  }
+  if (liveMessages.length === 0) {
+    return { messages: [...persisted], hasUncheckpointedLive: false }
+  }
 
   const persistedToolState = new Map<string, "terminal" | "pending">()
   const persistedToolInput = new Map<string, unknown>()
   const persistedApprovalIds = new Set<string>()
+  const persistedTexts = new Set<string>()
+  const persistedReasonings = new Set<string>()
+
   for (const message of persisted) {
     for (const part of message.parts) {
       if (isToolUIPart(part)) {
@@ -438,35 +448,25 @@ export function mergePersistedAndLiveMessages(
             typeof (item as { tool_call_id?: unknown }).tool_call_id ===
               "string"
           ) {
-            persistedApprovalIds.add(
-              (item as { tool_call_id: string }).tool_call_id
-            )
+            const callId = (item as { tool_call_id: string }).tool_call_id
+            persistedApprovalIds.add(callId)
+            // `transformMessages` hides a pending tool part once its approval
+            // card represents it, so record the card's `args` as fallback input.
+            if (
+              !persistedToolInput.has(callId) &&
+              "args" in item &&
+              item.args !== undefined
+            ) {
+              persistedToolInput.set(callId, item.args)
+            }
           }
         }
-      }
-    }
-  }
-
-  // Only match text/reasoning against the latest persisted assistant segment
-  // (after the last system/peer-message divider) so an identical short reply
-  // in an earlier turn never hides a fresh follow-up turn.
-  let tailStart = 0
-  for (let i = persisted.length - 1; i >= 0; i--) {
-    if (persisted[i]?.role !== "assistant") {
-      tailStart = i + 1
-      break
-    }
-  }
-  const tailTexts = new Set<string>()
-  const tailReasonings = new Set<string>()
-  for (let i = tailStart; i < persisted.length; i++) {
-    const message = persisted[i]
-    if (!message) continue
-    for (const part of message.parts) {
-      if (part.type === "text" && part.text.trim()) {
-        tailTexts.add(part.text.trim())
-      } else if (part.type === "reasoning" && part.text.trim()) {
-        tailReasonings.add(part.text.trim())
+      } else if (message.role === "assistant") {
+        if (part.type === "text" && part.text.trim()) {
+          persistedTexts.add(part.text.trim())
+        } else if (part.type === "reasoning" && part.text.trim()) {
+          persistedReasonings.add(part.text.trim())
+        }
       }
     }
   }
@@ -478,8 +478,9 @@ export function mergePersistedAndLiveMessages(
     for (const part of message.parts) {
       if (isToolUIPart(part)) {
         const existingState = persistedToolState.get(part.toolCallId)
+        const hasPendingApproval = persistedApprovalIds.has(part.toolCallId)
         if (existingState === "terminal") continue
-        if (existingState === "pending") {
+        if (existingState === "pending" || hasPendingApproval) {
           if (!isTerminalToolState(part.state)) continue
           supersededToolCallIds.add(part.toolCallId)
           const savedInput = persistedToolInput.get(part.toolCallId)
@@ -516,13 +517,13 @@ export function mergePersistedAndLiveMessages(
       }
       if (part.type === "text") {
         const trimmed = part.text.trim()
-        if (trimmed && tailTexts.has(trimmed)) continue
+        if (trimmed && persistedTexts.has(trimmed)) continue
         remainingParts.push(part)
         continue
       }
       if (part.type === "reasoning") {
         const trimmed = part.text.trim()
-        if (trimmed && tailReasonings.has(trimmed)) continue
+        if (trimmed && persistedReasonings.has(trimmed)) continue
         remainingParts.push(part)
         continue
       }
@@ -534,10 +535,13 @@ export function mergePersistedAndLiveMessages(
   }
 
   if (dedupedLive.length === 0) {
-    return [...persisted]
+    return { messages: [...persisted], hasUncheckpointedLive: false }
   }
   if (supersededToolCallIds.size === 0) {
-    return [...persisted, ...dedupedLive]
+    return {
+      messages: [...persisted, ...dedupedLive],
+      hasUncheckpointedLive: true,
+    }
   }
 
   // Drop persisted pending tool calls and approval cards that now have a
@@ -576,7 +580,34 @@ export function mergePersistedAndLiveMessages(
       filteredPersisted.push({ ...message, parts: keptParts })
     }
   }
-  return [...filteredPersisted, ...dedupedLive]
+  return {
+    messages: [...filteredPersisted, ...dedupedLive],
+    hasUncheckpointedLive: true,
+  }
+}
+
+/**
+ * Append live peer chunks onto persisted history without duplicating parts
+ * that were already checkpointed (for example after a reconnect replay),
+ * while allowing live terminal tool outputs to supersede earlier pending calls
+ * and approval cards.
+ */
+export function mergePersistedAndLiveMessages(
+  persisted: readonly UIMessage[],
+  liveMessages: readonly UIMessage[]
+): UIMessage[] {
+  return mergePersistedAndLive(persisted, liveMessages).messages
+}
+
+/**
+ * Whether `liveMessages` still contains parts (or newer terminal tool results)
+ * not yet reflected in `persisted`.
+ */
+export function hasUncheckpointedLiveParts(
+  persisted: readonly UIMessage[],
+  liveMessages: readonly UIMessage[]
+): boolean {
+  return mergePersistedAndLive(persisted, liveMessages).hasUncheckpointedLive
 }
 
 const EMPTY_PEER_SESSIONS: readonly PeerSessionSnapshot[] = []
