@@ -1,0 +1,25 @@
+[package]
+name = "tracecat-event-queue-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "tracecat_event_queue_core"
+
+[lints]
+workspace = true
+
+[dependencies]
+crc32c = "=0.6.9"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+thiserror = "=2.0.21"
+zstd = "=0.14.5"
+
+[dev-dependencies]
+hex = "=0.4.3"
+proptest = "=1.12.0"

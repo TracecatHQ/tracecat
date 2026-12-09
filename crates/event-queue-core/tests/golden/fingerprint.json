@@ -1,0 +1,222 @@
+{
+  "version": "v1",
+  "vectors": [
+    {
+      "name": "empty_keys",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [],
+      "expected_sha256": "fc53299e86188874071946168017885ac33e7bd574250a528f976777bf294a5c"
+    },
+    {
+      "name": "type_int_1",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["x", 1]],
+      "expected_sha256": "9c156ec6e6f017213a3304f528e6bb8f7aa636802e5dc1f581b697aad6c44fc6"
+    },
+    {
+      "name": "type_float_1_0",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["x", 1.0]],
+      "expected_sha256": "ba16e4a8a233a30a66bcf9504f50a148e8bb334a889359b2b508c6588e865eae"
+    },
+    {
+      "name": "type_str_1",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["x", "1"]],
+      "expected_sha256": "aa15b5fe1699685ed36e2408368c9978f31df687af855a4c8ef0e44414e3a6b9"
+    },
+    {
+      "name": "type_bool_true",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["x", true]],
+      "expected_sha256": "908b721aecd3515ba47d3490a3eb6787197d0bb80bf3f21a24dbc472d9cbc46b"
+    },
+    {
+      "name": "type_bool_false",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["x", false]],
+      "expected_sha256": "0d67da0c7537912bd31d0ad221da55b1f85bb7907bcd406abdb04c5798d7d52b"
+    },
+    {
+      "name": "type_int_0",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["x", 0]],
+      "expected_sha256": "ea65ecaa9c66bf1f7fa497b7faf07518548008fa68a28c4df42a9e7c020f9291"
+    },
+    {
+      "name": "float_pos_zero",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["x", 0.0]],
+      "expected_sha256": "53d7ccb6c861e4734ac0deb603146f5ee3e84402c58d6c72f214f9c3c3e41e93"
+    },
+    {
+      "name": "float_neg_zero",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["x", -0.0]],
+      "expected_sha256": "53d7ccb6c861e4734ac0deb603146f5ee3e84402c58d6c72f214f9c3c3e41e93"
+    },
+    {
+      "name": "null_value",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["a", "ok"], ["b", null]],
+      "expected_sha256": "b5fb9ac4c0138e5c2f486e77a1d064412422fb9ca967824e650897ec4f5168d1"
+    },
+    {
+      "name": "missing_key",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["a", "ok"]],
+      "expected_sha256": "7057fd634937cc6d86f13d6d87c9c6be4afc50d3e6663203340e8b2f51f2c3b9"
+    },
+    {
+      "name": "key_order_ab",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["alpha", 10], ["beta", "two"]],
+      "expected_sha256": "0fa467df9ad94b1c6a64c7975572af56344667c3f3f5c85e4310963fc477d5bb"
+    },
+    {
+      "name": "key_order_ba",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["beta", "two"], ["alpha", 10]],
+      "expected_sha256": "0fa467df9ad94b1c6a64c7975572af56344667c3f3f5c85e4310963fc477d5bb"
+    },
+    {
+      "name": "nested_object_order_1",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [
+        [
+          "ctx",
+          {
+            "b": [1, 2.5, true, null],
+            "a": { "z": -42, "y": "hi" }
+          }
+        ]
+      ],
+      "expected_sha256": "61fbb49ab5123689852d7530d5ecaffd6ced5959221808a79ec3159802ca89e7"
+    },
+    {
+      "name": "nested_object_order_2",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [
+        [
+          "ctx",
+          {
+            "a": { "y": "hi", "z": -42 },
+            "b": [1, 2.5, true, null]
+          }
+        ]
+      ],
+      "expected_sha256": "61fbb49ab5123689852d7530d5ecaffd6ced5959221808a79ec3159802ca89e7"
+    },
+    {
+      "name": "nested_null_key",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["ctx", { "a": 1, "b": null }]],
+      "expected_sha256": "5700b697de759a289a532ef74ede3b929f8711403f5a4a426de053ac835eabcb"
+    },
+    {
+      "name": "nested_missing_key",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["ctx", { "a": 1 }]],
+      "expected_sha256": "2bf68525414217a7508fdb4ebdbdb16c4727d854993009d740523d834d2a761b"
+    },
+    {
+      "name": "delimiter_ws_ab_q_c",
+      "workspace_id": "ab",
+      "queue_id": "c",
+      "keys": [["k", "v"]],
+      "expected_sha256": "57cf5ddc78c5cb51b801baf1c101a9a5cba1a10c85a9487351c5c755aa66e764"
+    },
+    {
+      "name": "delimiter_ws_a_q_bc",
+      "workspace_id": "a",
+      "queue_id": "bc",
+      "keys": [["k", "v"]],
+      "expected_sha256": "f453e28950bc733a43594653250f0ee3134312ca482dcf80250ecbe1314ebed9"
+    },
+    {
+      "name": "delimiter_key_a_bc",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["a", "bc"]],
+      "expected_sha256": "8eb62ad3045c99a765fbbcaa01395dd3981232a288cb1f0b51ad22887096cfa0"
+    },
+    {
+      "name": "delimiter_key_ab_c",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["ab", "c"]],
+      "expected_sha256": "6ca10d860cca26152f5af6926dd2422c3464c1b3d35d077b55a17e05c1fee9dc"
+    },
+    {
+      "name": "array_two_strings",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["arr", ["x", "y"]]],
+      "expected_sha256": "3f0f0e2882545917668e4d7cf1ec31164de575079a6b16cc76147039abed1c7a"
+    },
+    {
+      "name": "array_concat_string",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["arr", ["xy"]]],
+      "expected_sha256": "10c7c4ea02cf29a02da602f9ed900d52c021e4142916c49b014d85473e78d79e"
+    },
+    {
+      "name": "unicode_nfc_cafe",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["s", "caf\u00e9"]],
+      "expected_sha256": "357a381ea469277ee2013367f0acd3c4b821fc5f328c88a6e07f2e2722775494"
+    },
+    {
+      "name": "unicode_nfd_cafe",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["s", "cafe\u0301"]],
+      "expected_sha256": "2f615124ff1663cde1d7ffdb1684b1f4993930b8ce7fede58fe96151c2fbfaf1"
+    },
+    {
+      "name": "large_u64_and_neg_i64",
+      "workspace_id": "ws-001",
+      "queue_id": "q-001",
+      "keys": [["max_u64", 18446744073709551615], ["min_i64", -9223372036854775808]],
+      "expected_sha256": "e945d0417d4af6ba6c54b76592ac953125ea781f9c4ebb8a3090ff358d88b94a"
+    }
+  ],
+  "equal_pairs": [
+    ["key_order_ab", "key_order_ba"],
+    ["nested_object_order_1", "nested_object_order_2"],
+    ["float_pos_zero", "float_neg_zero"]
+  ],
+  "distinct_pairs": [
+    ["type_int_1", "type_float_1_0"],
+    ["type_int_1", "type_str_1"],
+    ["type_float_1_0", "type_str_1"],
+    ["type_bool_true", "type_int_1"],
+    ["type_bool_false", "type_int_0"],
+    ["type_int_0", "float_pos_zero"],
+    ["null_value", "missing_key"],
+    ["nested_null_key", "nested_missing_key"],
+    ["delimiter_ws_ab_q_c", "delimiter_ws_a_q_bc"],
+    ["delimiter_key_a_bc", "delimiter_key_ab_c"],
+    ["array_two_strings", "array_concat_string"],
+    ["unicode_nfc_cafe", "unicode_nfd_cafe"]
+  ]
+}
