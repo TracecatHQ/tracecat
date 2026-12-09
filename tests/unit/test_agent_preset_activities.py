@@ -53,6 +53,11 @@ from tracecat.agent.types import AgentConfig
 from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.auth.types import Role
 from tracecat.dsl._converter import get_data_converter
+from tracecat.dsl.error_policy import (
+    adapt_error_handler_details,
+    build_terminal_application_error,
+)
+from tracecat.dsl.types import ActionErrorInfo, TaskExceptionInfo
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     PresetDefaultModelUnavailableError,
@@ -69,8 +74,10 @@ from tracecat.runtime.errors import (
 )
 from tracecat.secrets.schemas import SecretKeyValue
 from tracecat.temporal.errors import (
+    ErrorTransportDetail,
     extract_error_capture,
     extract_error_classification,
+    parse_classified_error_payload,
     raise_wrapped_application_error,
 )
 
@@ -1726,7 +1733,40 @@ async def test_resolve_agent_preset_version_ref_activity_classifies_non_retryabl
     assert classification.cause_type == type(error).__name__
     if isinstance(error, TracecatNotFoundError):
         assert exc_info.value.message == "Agent preset 'triage-agent' not found"
-        assert exc_info.value.details[0] == {"preset_slug": "triage-agent"}
+        transport = parse_classified_error_payload(exc_info.value.details[0])
+        assert isinstance(transport, ErrorTransportDetail)
+        assert transport.schema_ == "tracecat.temporal_error.v1"
+        assert (
+            transport.classification.message == "Agent preset 'triage-agent' not found"
+        )
+        # Verify the raw activity detail decodes cleanly through the DSL error-handler path.
+        adapted_raw = adapt_error_handler_details(
+            [{"run_preset": exc_info.value.details[0]}]
+        )
+        assert adapted_raw is not None
+        assert len(adapted_raw) == 1
+        assert adapted_raw[0].ref == "run_preset"
+        assert adapted_raw[0].message == "Agent preset 'triage-agent' not found"
+        assert adapted_raw[0].type == RuntimeErrorKind.AGENT_CONFIGURATION_INVALID.value
+
+        terminal = build_terminal_application_error(
+            {
+                "run_preset": TaskExceptionInfo(
+                    exception=exc_info.value,
+                    details=ActionErrorInfo(
+                        ref="run_preset",
+                        message=exc_info.value.message,
+                        type=exc_info.value.type or "ApplicationError",
+                    ),
+                )
+            }
+        )
+        adapted = adapt_error_handler_details(terminal.details)
+        assert adapted is not None
+        assert len(adapted) == 1
+        assert adapted[0].ref == "run_preset"
+        assert adapted[0].message == "Agent preset 'triage-agent' not found"
+        assert adapted[0].type == RuntimeErrorKind.AGENT_CONFIGURATION_INVALID.value
 
 
 @pytest.mark.anyio

@@ -405,8 +405,7 @@ async def resolve_agent_preset_version_ref_activity(
                     message=f"Agent preset '{slug}' not found",
                     retry_disposition=RetryDisposition.NON_RETRYABLE,
                     cause=exc,
-                ),
-                {"preset_slug": slug},
+                )
             )
         except (TracecatAuthorizationError, TracecatValidationError) as exc:
             raise_application_error_from_classification(

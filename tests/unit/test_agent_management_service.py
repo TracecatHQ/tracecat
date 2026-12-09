@@ -1058,12 +1058,13 @@ async def test_get_runtime_provider_credentials_rejects_incomplete_azure_client_
         await service.get_runtime_provider_credentials("azure_ai")
 
 
-def test_refresh_vertex_token_rejects_malformed_credentials_json() -> None:
+@pytest.mark.parametrize("blob", ["not-json", "[]", "null", "123", "{}"])
+def test_refresh_vertex_token_rejects_malformed_credentials_json(blob: str) -> None:
     with pytest.raises(
         TracecatValidationError,
         match="Invalid Vertex AI service account credentials JSON",
     ):
-        agent_service._refresh_vertex_token("not-json")
+        agent_service._refresh_vertex_token(blob)
 
 
 @pytest.mark.anyio

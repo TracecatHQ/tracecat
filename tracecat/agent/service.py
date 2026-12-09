@@ -239,6 +239,10 @@ def _refresh_vertex_token(credentials_blob: str) -> str:
     """
     try:
         info = orjson.loads(credentials_blob)
+        if not isinstance(info, dict):
+            raise TracecatValidationError(
+                "Invalid Vertex AI service account credentials JSON."
+            )
         creds = service_account.Credentials.from_service_account_info(
             info,
             scopes=[_GOOGLE_CLOUD_SCOPE],
