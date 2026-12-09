@@ -20,7 +20,9 @@ from temporalio.api.workflowservice.v1 import (
 )
 
 import tracecat.config as tracecat_config
+import tracecat.observability.temporal_queue_poller as poller_module
 from tracecat.observability.temporal_queue_poller import (
+    MIN_TEMPORAL_SERVER_VERSION,
     QueueTarget,
     QueueType,
     TemporalQueuePoller,
@@ -457,14 +459,31 @@ async def test_rpc_error_increments_counter_and_other_queues_keep_exporting() ->
 
 
 @pytest.mark.anyio
-async def test_missing_stats_in_response_counts_as_poll_error() -> None:
+async def test_missing_stats_in_response_counts_as_poll_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     target = QueueTarget("legacy-queue", QueueType.WORKFLOW)
     poller = TemporalQueuePoller(namespace="default", targets=[target])
+    error_logs: list[tuple[str, dict[str, object]]] = []
+
+    def record_error(message: str, **kwargs: object) -> None:
+        error_logs.append((message, kwargs))
+
+    monkeypatch.setattr(poller_module.logger, "error", record_error)
 
     async def handler(_req: DescribeTaskQueueRequest) -> DescribeTaskQueueResponse:
         return DescribeTaskQueueResponse()
 
-    await poller.poll_once(FakeWorkflowService(handler))
+    service = FakeWorkflowService(handler)
+    await poller.poll_once(service)
+    await poller.poll_once(service)
+
+    assert len(error_logs) == 1
+    assert MIN_TEMPORAL_SERVER_VERSION in error_logs[0][0]
+    assert (
+        error_logs[0][1]["min_temporal_server_version"] == MIN_TEMPORAL_SERVER_VERSION
+    )
+
     parsed = _parse_prometheus_exposition(poller.render_metrics())
     assert (
         parsed.samples[
@@ -475,7 +494,7 @@ async def test_missing_stats_in_response_counts_as_poll_error() -> None:
                 queue_type="workflow",
             )
         ]
-        == 1.0
+        == 2.0
     )
     assert (
         _sample_key(

@@ -22,6 +22,13 @@ Exported Prometheus metrics (all labelled ``namespace``, ``task_queue``,
     - ``tracecat_temporal_queue_backlog_count`` (gauge)
     - ``tracecat_temporal_queue_poller_count`` (gauge)
     - ``tracecat_temporal_queue_poll_errors_total`` (counter)
+
+Requirements:
+    - Temporal Cloud or Temporal Server >= 1.28.0, which is the first server
+      release that populates top-level ``DescribeTaskQueueResponse.stats`` for
+      ``report_stats=True`` in default mode. Older servers (such as 1.27.x)
+      only populate stats under deprecated ``ENHANCED`` mode ``versions_info``
+      and are unsupported by this poller.
 """
 
 from __future__ import annotations
@@ -48,6 +55,7 @@ from tracecat.logger import logger
 from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
 
 DEFAULT_RPC_TIMEOUT_SECONDS: Final[float] = 10.0
+MIN_TEMPORAL_SERVER_VERSION: Final[str] = "1.28.0"
 _PROMETHEUS_CONTENT_TYPE: Final[str] = "text/plain; version=0.0.4; charset=utf-8"
 _TEXT_CONTENT_TYPE: Final[str] = "text/plain; charset=utf-8"
 _HTTP_MAX_HEADER_BYTES: Final[int] = 8192
@@ -151,9 +159,16 @@ def _format_labels(namespace: str, target: QueueTarget) -> str:
     )
 
 
+class _MissingTaskQueueStatsError(ValueError):
+    """Raised when DescribeTaskQueueResponse omits top-level stats."""
+
+
 def _extract_sample(response: DescribeTaskQueueResponse) -> QueueSample:
     if not response.HasField("stats"):
-        raise ValueError("DescribeTaskQueueResponse omitted stats")
+        raise _MissingTaskQueueStatsError(
+            "DescribeTaskQueueResponse omitted top-level stats "
+            f"(requires Temporal Server >= {MIN_TEMPORAL_SERVER_VERSION} or Temporal Cloud)"
+        )
     stats = response.stats
     backlog_age = stats.approximate_backlog_age
     age_seconds = float(backlog_age.seconds) + float(backlog_age.nanos) / 1_000_000_000
@@ -184,6 +199,7 @@ class TemporalQueuePoller:
         self.rpc_timeout_seconds = rpc_timeout_seconds
         self._samples: dict[QueueTarget, QueueSample] = {}
         self._errors: dict[QueueTarget, int] = dict.fromkeys(self.targets, 0)
+        self._missing_stats_logged: set[QueueTarget] = set()
 
     async def _poll_target(
         self,
@@ -202,6 +218,21 @@ class TemporalQueuePoller:
                 timeout=self.rpc_timeout_seconds,
             )
             self._samples[target] = _extract_sample(response)
+            self._missing_stats_logged.discard(target)
+        except _MissingTaskQueueStatsError:
+            self._samples.pop(target, None)
+            self._errors[target] += 1
+            if target not in self._missing_stats_logged:
+                self._missing_stats_logged.add(target)
+                logger.error(
+                    "DescribeTaskQueueResponse omitted top-level stats; "
+                    f"poller requires Temporal Server >= {MIN_TEMPORAL_SERVER_VERSION} "
+                    "or Temporal Cloud",
+                    namespace=self.namespace,
+                    task_queue=target.task_queue,
+                    queue_type=target.queue_type.value,
+                    min_temporal_server_version=MIN_TEMPORAL_SERVER_VERSION,
+                )
         except Exception as exc:
             self._samples.pop(target, None)
             self._errors[target] += 1
