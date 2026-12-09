@@ -14,6 +14,10 @@ definition:
       type: int | None
       description: "Number of indicators per page."
       default: null
+    from:
+      type: int | None
+      description: "Zero-based index of the first indicator to return."
+      default: null
     sort:
       type: str | None
       description: "Sort order, for example modified_at:asc."
@@ -33,6 +37,7 @@ definition:
           Accept: application/json
         params:
           size: ${{ inputs.size }}
+          from: ${{ inputs.from }}
           sort: ${{ inputs.sort }}
           modified_after: ${{ inputs.modified_after }}
   returns: ${{ steps.request.result }}

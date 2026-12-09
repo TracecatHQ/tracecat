@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from tracecat.expressions.eval import eval_templated_object
 from tracecat.expressions.policy import ExpressionPolicy, expression_policy
 from tracecat.registry.actions.schemas import (
     RegistryActionValidationErrorInfo,
@@ -194,6 +195,23 @@ def test_gurucul_list_incident_anomalies_accepts_incident_id(
     assert (
         action.validate_args({"incidentId": incident_id})["incidentId"] == incident_id
     )
+
+
+@pytest.mark.parametrize("offset", [None, 0, 100])
+def test_flashpoint_list_indicators_passes_pagination_offset(
+    offset: int | None,
+) -> None:
+    template = TemplateAction.from_yaml(
+        TEMPLATES_DIR / "flashpoint/indicators/list_indicators.yml"
+    )
+    repo = Repository()
+    repo.register_template_action(template)
+    action = repo[template.definition.action]
+    raw_args = {} if offset is None else {"from": offset}
+    inputs = action.validate_args(raw_args)
+    params = template.definition.steps[0].args["params"]
+
+    assert eval_templated_object(params, operand={"inputs": inputs})["from"] == offset
 
 
 def test_graph_security_templates_call_the_generic_graph_sdk():
