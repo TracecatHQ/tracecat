@@ -32,7 +32,9 @@ from tracecat.agent.backends.default import DefaultBackend
 from tracecat.agent.backends.types import SessionTurnContext
 from tracecat.agent.session.activities import (
     CreateSessionInput,
+    FinalizeTurnInput,
     create_session_activity,
+    finalize_turn_activity,
     load_session_metadata,
 )
 from tracecat.agent.session.service import AgentSessionService
@@ -224,6 +226,7 @@ async def test_create_session_fresh_zero_claims_and_bumps_generation(
     )
 
     assert result.success is True
+    assert result.claim_run_id == wf_run_id
     row = await _fetch_session(seeded, new_session_id)
     assert row.curr_run_id == run_id
     assert row.turn_generation == 1
@@ -1008,3 +1011,40 @@ async def test_stale_claim_does_not_commit_agents_binding_backfill(
     assert after_live.agents_binding == live_binding.model_dump(mode="json")
     assert after_live.turn_generation == 3
     assert after_live.turn_claim_run_id == "wf-live-binding"
+
+
+async def test_reset_workflow_finalizer_releases_session_using_recorded_claim_run_id(
+    seeded: SeededFence,
+) -> None:
+    """After a Temporal reset past create_session_activity, the reset execution (run B)
+    passes the recorded claim_run_id (run A) to finalize_turn_activity and cleanly
+    releases the session."""
+    run_id = uuid.uuid4()
+    original_wf_run = f"wf-orig-{uuid.uuid4()}"
+    reset_wf_run = f"wf-reset-{uuid.uuid4()}"
+
+    created = await _activity_env(original_wf_run).run(
+        create_session_activity,
+        _create_input(seeded, curr_run_id=run_id, expected_turn_generation=0),
+    )
+    assert created.success is True
+    assert created.claim_run_id == original_wf_run
+
+    # Simulate reset execution B running finalize_turn_activity with B's activity
+    # workflow_run_id while supplying the replayed claim_run_id from execution A.
+    finalized = await _activity_env(reset_wf_run).run(
+        finalize_turn_activity,
+        FinalizeTurnInput(
+            role=seeded.role,
+            session_id=seeded.session_id,
+            run_id=run_id,
+            emit_terminal_done=False,
+            claim_run_id=created.claim_run_id,
+        ),
+    )
+    assert finalized is None
+
+    released = await _fetch_session(seeded, seeded.session_id)
+    assert released.curr_run_id is None
+    assert released.turn_claim_run_id is None
+    assert released.turn_generation == 2

@@ -105,6 +105,10 @@ class CreateSessionResult(BaseModel):
     success: bool
     error: str | None = None
     channel_linked: bool = False
+    # Temporal workflow_run_id recorded on agent_session.turn_claim_run_id by
+    # the atomic claim. Preserved in workflow history so a Temporal reset after
+    # create_session_activity still passes the original claim token on finalize.
+    claim_run_id: str | None = None
 
 
 class PendingToolResult(BaseModel):
@@ -192,6 +196,7 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
     ctx_role.set(input.role)
     # (workspace_id, stream_id) of a run to announce once its buffer is reset.
     started: tuple[uuid.UUID, uuid.UUID | None] | None = None
+    claimed_run_id: str | None = None
     auto_title_plan: AutoTitlePlan | None = None
     created = False
 
@@ -358,6 +363,7 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                         ).one_or_none()
                         await service.session.commit()
                         if claimed_row is not None:
+                            claimed_run_id = claim_run_id
                             started = (
                                 claimed_row.workspace_id,
                                 claimed_row.active_stream_id,
@@ -380,6 +386,7 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                                 current_row is not None
                                 and current_row.turn_claim_run_id == claim_run_id
                             ):
+                                claimed_run_id = claim_run_id
                                 started = (
                                     current_row.workspace_id,
                                     current_row.active_stream_id,
@@ -518,7 +525,10 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                 error=str(e),
             )
     return CreateSessionResult(
-        session_id=input.session_id, success=True, channel_linked=linked
+        session_id=input.session_id,
+        success=True,
+        channel_linked=linked,
+        claim_run_id=claimed_run_id,
     )
 
 
@@ -740,6 +750,9 @@ class FinalizeTurnInput(BaseModel):
     emit_terminal_done: bool = False
     # Pushed before the release, so the reply posts before the next turn starts.
     channel_updates: list[RunUpdate] = Field(default_factory=list)
+    # Claim token recorded by create_session_activity. Preserved across Temporal
+    # resets after creation so the reset execution still matches turn_claim_run_id.
+    claim_run_id: str | None = None
 
 
 class FinalizeTurnResult(BaseModel):
@@ -761,7 +774,11 @@ async def finalize_turn_activity(
     result and use their temporary stream-emission fallback.
     """
     ctx_role.set(input.role)
-    claim_run_id = activity.info().workflow_run_id if activity.in_activity() else None
+    claim_run_id = (
+        input.claim_run_id
+        if input.claim_run_id is not None
+        else (activity.info().workflow_run_id if activity.in_activity() else None)
+    )
     await push_updates(input.role, input.channel_updates)
     try:
         async with AgentSessionService.with_session(role=input.role) as service:

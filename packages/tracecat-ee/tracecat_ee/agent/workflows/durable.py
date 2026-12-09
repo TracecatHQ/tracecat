@@ -622,6 +622,8 @@ class DurableAgentWorkflow:
         self.approvals = ApprovalManager(role=self.role)
         # Set when the session is linked to a channel: the run pushes updates to it.
         self.channel_run_id: uuid.UUID | None = None
+        # Claim token recorded by create_session_activity; survives Temporal resets.
+        self._turn_claim_run_id: str | None = None
         self.max_requests = args.agent_args.max_requests
         self.max_tool_calls = args.agent_args.max_tool_calls
         self._cancel_requested: bool = False
@@ -1224,6 +1226,7 @@ class DurableAgentWorkflow:
                     active_stream_id=active_stream_id,
                     emit_terminal_done=emit_terminal_done,
                     channel_updates=updates,
+                    claim_run_id=self._turn_claim_run_id,
                 ),
                 # Preserve the two former 10-second operation budgets when DB
                 # cleanup and Redis completion run inside one activity.
@@ -1593,6 +1596,7 @@ class DurableAgentWorkflow:
             raise_application_error_from_classification(
                 agent_session_initialization_failed(retryable=True)
             )
+        self._turn_claim_run_id = create_result.claim_run_id
         if create_result.channel_linked:
             self.channel_run_id = curr_run_id
 

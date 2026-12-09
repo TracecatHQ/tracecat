@@ -100,12 +100,13 @@ async def _run_durable(
     monkeypatch: pytest.MonkeyPatch,
     disabled_patches: set[DurableAgentWorkflowPatch],
     prep_turn_generation: int | None,
-) -> tuple[WorkflowHistory, list[CreateSessionInput]]:
+) -> tuple[WorkflowHistory, list[CreateSessionInput], list[FinalizeTurnInput]]:
     client = env.client
     task_queue = f"agent-session-fence-replay-{uuid.uuid4()}"
     monkeypatch.setattr(config, "TRACECAT__AGENT_EXECUTOR_QUEUE", task_queue)
     monkeypatch.setattr(config, "TRACECAT__EXECUTOR_QUEUE", task_queue)
     captured_create_inputs: list[CreateSessionInput] = []
+    captured_finalize_inputs: list[FinalizeTurnInput] = []
 
     @activity.defn(name="prepare_agent_run_activity")
     async def stub_prepare(
@@ -127,7 +128,15 @@ async def _run_durable(
     @activity.defn(name="create_session_activity")
     async def stub_create_session(input: CreateSessionInput) -> CreateSessionResult:
         captured_create_inputs.append(input)
-        return CreateSessionResult(session_id=input.session_id, success=True)
+        return CreateSessionResult(
+            session_id=input.session_id,
+            success=True,
+            claim_run_id=(
+                activity.info().workflow_run_id
+                if input.expected_turn_generation is not None
+                else None
+            ),
+        )
 
     @activity.defn(name="build_agent_tool_definitions")
     async def stub_build_tools(
@@ -158,7 +167,8 @@ async def _run_durable(
         return LoadSessionMessagesResult(messages=[])
 
     @activity.defn(name="finalize_turn_activity")
-    async def stub_finalize(_input: FinalizeTurnInput) -> FinalizeTurnResult:
+    async def stub_finalize(input: FinalizeTurnInput) -> FinalizeTurnResult:
+        captured_finalize_inputs.append(input)
         return FinalizeTurnResult(terminal_done_emitted=True)
 
     @activity.defn(name="emit_session_done")
@@ -204,7 +214,7 @@ async def _run_durable(
                 await handle.result()
                 history = await handle.fetch_history()
 
-    return history, captured_create_inputs
+    return history, captured_create_inputs, captured_finalize_inputs
 
 
 async def _replay_durable(
@@ -227,7 +237,7 @@ async def test_session_turn_fence_replays_pre_patch_history_and_forwards_generat
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Pre-patch histories replay cleanly; post-patch runs freeze turn_generation into CreateSessionInput."""
-    pre_patch_history, pre_inputs = await _run_durable(
+    pre_patch_history, pre_inputs, pre_finalize = await _run_durable(
         local_temporal_env,
         monkeypatch=monkeypatch,
         disabled_patches={DurableAgentWorkflowPatch.SESSION_TURN_FENCE},
@@ -240,12 +250,15 @@ async def test_session_turn_fence_replays_pre_patch_history_and_forwards_generat
     assert DurableAgentWorkflowPatch.SESSION_TURN_FENCE not in pre_patch_ids
     assert len(pre_inputs) == 1
     assert pre_inputs[0].expected_turn_generation is None
+    assert len(pre_finalize) == 1
+    assert pre_finalize[0].claim_run_id is None
 
     # Pre-patch history must replay cleanly on unmodified DurableAgentWorkflow.
     await _replay_durable(local_temporal_env, pre_patch_history)
 
-    # Post-patch run records the patch and forwards frozen turn_generation=3.
-    post_patch_history, post_inputs = await _run_durable(
+    # Post-patch run records the patch and forwards frozen turn_generation=3
+    # and the recorded claim_run_id into finalize_turn_activity.
+    post_patch_history, post_inputs, post_finalize = await _run_durable(
         local_temporal_env,
         monkeypatch=monkeypatch,
         disabled_patches=set(),
@@ -257,6 +270,8 @@ async def test_session_turn_fence_replays_pre_patch_history_and_forwards_generat
     assert DurableAgentWorkflowPatch.SESSION_TURN_FENCE in post_patch_ids
     assert len(post_inputs) == 1
     assert post_inputs[0].expected_turn_generation == 3
+    assert len(post_finalize) == 1
+    assert post_finalize[0].claim_run_id is not None
 
     # Post-patch history also replays cleanly.
     await _replay_durable(local_temporal_env, post_patch_history)
