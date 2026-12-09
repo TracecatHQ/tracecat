@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from tracecat.cases.change_fields import DropdownField, TagField, parse_change_field
 from tracecat.cases.durations.conversion import (
@@ -32,7 +31,12 @@ from tracecat.cases.durations.sync_queue import (
     enqueue_workspace_case_duration_backfill_after_commit,
 )
 from tracecat.cases.durations.types import MoveState
-from tracecat.db.models import CaseDropdownDefinition, CaseDurationDefinition, CaseTag
+from tracecat.db.models import (
+    CaseDropdownDefinition,
+    CaseDropdownOption,
+    CaseDurationDefinition,
+    CaseTag,
+)
 from tracecat.exceptions import TracecatValidationError
 from tracecat.tiers.enums import Entitlement
 from tracecat.workspace_sync.adapters.base import (
@@ -81,25 +85,48 @@ async def _load_refs(session: AsyncSession, workspace_id: uuid.UUID) -> _Workspa
         )
     ).tuples()
     tag_refs = dict(tags.all())
-    dropdowns = (
-        await session.scalars(
-            select(CaseDropdownDefinition)
-            .where(CaseDropdownDefinition.workspace_id == workspace_id)
-            .options(selectinload(CaseDropdownDefinition.options))
+    # Column queries read the database, not loaded objects: a pull that
+    # adds or deletes dropdown options in this session leaves already loaded
+    # ``options`` collections stale, which a selectinload would not refresh.
+    dropdown_refs = dict(
+        (
+            await session.execute(
+                select(CaseDropdownDefinition.id, CaseDropdownDefinition.ref).where(
+                    CaseDropdownDefinition.workspace_id == workspace_id
+                )
+            )
         )
-    ).all()
+        .tuples()
+        .all()
+    )
+    option_refs: dict[uuid.UUID, dict[str, str]] = {
+        dropdown_id: {} for dropdown_id in dropdown_refs
+    }
+    options = (
+        await session.execute(
+            select(
+                CaseDropdownOption.definition_id,
+                CaseDropdownOption.id,
+                CaseDropdownOption.ref,
+            )
+            .join(
+                CaseDropdownDefinition,
+                CaseDropdownOption.definition_id == CaseDropdownDefinition.id,
+            )
+            .where(CaseDropdownDefinition.workspace_id == workspace_id)
+        )
+    ).tuples()
+    for definition_id, option_id, option_ref in options:
+        option_refs.setdefault(definition_id, {})[str(option_id)] = option_ref
     return _WorkspaceRefs(
         tag_refs=tag_refs,
         tag_ids={ref: tag_id for tag_id, ref in tag_refs.items()},
-        dropdown_refs={dropdown.id: dropdown.ref for dropdown in dropdowns},
-        dropdown_ids={dropdown.ref: dropdown.id for dropdown in dropdowns},
-        option_refs={
-            dropdown.id: {str(option.id): option.ref for option in dropdown.options}
-            for dropdown in dropdowns
-        },
+        dropdown_refs=dropdown_refs,
+        dropdown_ids={ref: dropdown_id for dropdown_id, ref in dropdown_refs.items()},
+        option_refs=option_refs,
         option_ids={
-            dropdown.id: {option.ref: str(option.id) for option in dropdown.options}
-            for dropdown in dropdowns
+            dropdown_id: {ref: option_id for option_id, ref in refs.items()}
+            for dropdown_id, refs in option_refs.items()
         },
     )
 

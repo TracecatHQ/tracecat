@@ -24,6 +24,7 @@ from cryptography.fernet import Fernet
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from tracecat_ee.secrets.references.service import SecretReferencesService
 
 from tests.support.fake_vcs import FakeVcsServer
@@ -111,6 +112,7 @@ from tracecat.workspace_sync.adapters import (
     WORKSPACE_RESOURCE_ADAPTERS,
 )
 from tracecat.workspace_sync.adapters.base import VersionedSlug
+from tracecat.workspace_sync.adapters.case_duration import _load_refs
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.importer import WorkspaceResourceImportService
 from tracecat.workspace_sync.operations.domain import DurableSyncService
@@ -8341,6 +8343,128 @@ async def test_case_duration_change_anchors_sync_between_workspaces(
         )
         == exported
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_one_pull_adds_a_dropdown_option_and_a_duration_on_it(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A pull that adds an option to a synced dropdown and a duration on that
+    option resolves the new option: the dropdown import loaded the old option
+    list into the session, and refs must come from the database instead."""
+    assert svc_role.workspace_id is not None
+    dropdown = CaseDropdownDefinition(
+        workspace_id=svc_role.workspace_id, name="Tier", ref="tier"
+    )
+    session.add(dropdown)
+    await session.flush()
+    session.add(CaseDropdownOption(definition_id=dropdown.id, label="Gold", ref="gold"))
+    await session.flush()
+    source = WorkspaceSyncService(session=session, role=svc_role)
+    files = dict((await source.project_workspace(create_missing_mappings=False)).files)
+
+    target_role = await _create_workspace_role(
+        session,
+        source_role=svc_role,
+        workspace_name="Dropdown option target",
+        repo_url="git+ssh://git@github.com/TracecatHQ/duration-options.git",
+    )
+    target = WorkspaceSyncService(session=session, role=target_role)
+    importer = WorkspaceResourceImportService(session=session, role=target_role)
+    snapshot, diagnostics = await target.parse_files(files, commit_sha="f" * 40)
+    assert diagnostics == []
+    await importer.import_non_workflow_resources(snapshot.spec)
+
+    # One commit adds option "platinum" and a duration that ends on it.
+    dropdown_path = next(
+        path
+        for path, text in files.items()
+        if path.endswith(".yml")
+        and (yaml.safe_load(text) or {}).get("type") == "case_dropdown"
+    )
+    dropdown_spec = yaml.safe_load(files[dropdown_path])
+    gold_spec = next(
+        option for option in dropdown_spec["options"] if option["ref"] == "gold"
+    )
+    dropdown_spec["options"].append(
+        {**gold_spec, "ref": "platinum", "label": "Platinum"}
+    )
+    files[dropdown_path] = _yaml(dropdown_spec)
+    files[f"{CASE_DURATION_ROOT}/qa_time_to_platinum.yml"] = _yaml(
+        {
+            "version": 2,
+            "type": "case_duration",
+            "id": "qa_time_to_platinum",
+            "name": "qa_time_to_platinum",
+            "start": {"event": "case_created"},
+            "end": {
+                "kind": "change",
+                "field": "dropdown:tier",
+                "to_values": ["platinum"],
+            },
+        }
+    )
+    snapshot, diagnostics = await target.parse_files(files, commit_sha="a" * 40)
+    assert diagnostics == []
+    await importer.import_non_workflow_resources(snapshot.spec)
+
+    target_dropdown = await session.scalar(
+        select(CaseDropdownDefinition).where(
+            CaseDropdownDefinition.workspace_id == target_role.workspace_id,
+            CaseDropdownDefinition.ref == "tier",
+        )
+    )
+    assert target_dropdown is not None
+    platinum = await session.scalar(
+        select(CaseDropdownOption).where(
+            CaseDropdownOption.definition_id == target_dropdown.id,
+            CaseDropdownOption.ref == "platinum",
+        )
+    )
+    assert platinum is not None
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == target_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_to_platinum",
+        )
+    )
+    assert duration is not None and duration.end_anchor is not None
+    assert duration.end_anchor["to_values"] == [str(platinum.id)]
+
+
+@pytest.mark.anyio
+async def test_duration_refs_see_options_added_after_the_dropdown_loaded(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """The dropdown import loads a dropdown's options, then adds and deletes
+    option rows in the same session; duration refs must read the database,
+    not that loaded, stale collection."""
+    assert svc_role.workspace_id is not None
+    dropdown = CaseDropdownDefinition(
+        workspace_id=svc_role.workspace_id, name="Tier", ref="tier"
+    )
+    session.add(dropdown)
+    await session.flush()
+    old = CaseDropdownOption(definition_id=dropdown.id, label="Old", ref="old")
+    session.add(old)
+    await session.flush()
+    loaded = await session.scalar(
+        select(CaseDropdownDefinition)
+        .where(CaseDropdownDefinition.id == dropdown.id)
+        .options(selectinload(CaseDropdownDefinition.options))
+    )
+    assert loaded is not None and [option.ref for option in loaded.options] == ["old"]
+    new = CaseDropdownOption(definition_id=dropdown.id, label="New", ref="new")
+    session.add(new)
+    await session.delete(old)
+    await session.flush()
+
+    refs = await _load_refs(session, svc_role.workspace_id)
+
+    assert refs.option_ids[dropdown.id] == {"new": str(new.id)}
 
 
 @pytest.mark.anyio
