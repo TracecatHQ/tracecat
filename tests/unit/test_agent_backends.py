@@ -532,10 +532,9 @@ async def test_builtin_dispatch_preserves_workflow_contract(feed_events: FeedEve
     # Recovery waits out this deadline before tombstoning a missing turn.
     assert rpc.await_args.kwargs["timeout"] == timedelta(seconds=30)
     ctx.db.rollback.assert_not_awaited()
-    assert feed_events == [
-        (SessionFeedEventType.RUN_STARTED, ctx.run_id, ctx.stream_id)
-    ]
-    assert feed_events.destinations == [(ctx.session.workspace_id, ctx.session.id)]
+    # RUN_STARTED is published by each backend's workflow startup, not duplicated
+    # here on the synchronous dispatch path.
+    assert feed_events == []
 
 
 @pytest.mark.anyio
@@ -753,7 +752,6 @@ async def test_default_backend_releases_terminal_turn_and_dispatches(
     rpc.assert_awaited_once()
     assert feed_events == [
         (SessionFeedEventType.RUN_FINISHED, old_run_id, None),
-        (SessionFeedEventType.RUN_STARTED, ctx.run_id, ctx.stream_id),
     ]
 
 
