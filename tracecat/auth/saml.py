@@ -45,15 +45,11 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
 from fastapi_users.exceptions import UserAlreadyExists
 from pydantic import BaseModel
-from saml2 import BINDING_HTTP_POST
-from saml2.client import Saml2Client
-from saml2.config import Config as Saml2Config
-from saml2.saml import Assertion
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -101,6 +97,10 @@ from tracecat.logger import logger
 from tracecat.organization.domains import normalize_domain
 from tracecat.settings.service import get_setting
 
+if TYPE_CHECKING:
+    from saml2.client import Saml2Client
+    from saml2.saml import Assertion
+
 router = APIRouter(prefix="/auth/saml", tags=["auth"])
 
 # Request timeout in seconds
@@ -122,7 +122,7 @@ class SAMLAttribute:
 class SAMLParser:
     """Read attributes only from the assertion validated by pysaml2."""
 
-    def __init__(self, assertion: Assertion | None):
+    def __init__(self, assertion: "Assertion | None"):
         self.assertion = assertion
         self.attributes = None
 
@@ -474,7 +474,12 @@ def should_allow_saml_org_access(
 
 async def create_saml_client(
     saml_idp_metadata_url: str,
-) -> Saml2Client:
+) -> "Saml2Client":
+    # Lazy: keeps pysaml2 and xmlschema out of API pods that do not serve SAML logins.
+    from saml2 import BINDING_HTTP_POST
+    from saml2.client import Saml2Client
+    from saml2.config import Config as Saml2Config
+
     # Handle SSL certificate configuration for self-signed certificates
     saml_settings = {
         "strict": True,
@@ -729,6 +734,9 @@ async def sso_acs(
     # Clean up expired requests now (but don't commit yet)
     for expired_request in expired_requests:
         await db_session.delete(expired_request)
+
+    # Lazy: keeps pysaml2 out of API pods that do not serve SAML callbacks.
+    from saml2 import BINDING_HTTP_POST
 
     try:
         authn_response = client.parse_authn_request_response(

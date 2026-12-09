@@ -1754,7 +1754,7 @@ async def test_github_branch_lookup_preserves_api_failures(
         session=workspace_sync_service.session, role=workspace_sync_service.role
     )
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService.get_github_client_for_repo",
+        "tracecat.vcs.github.app.GitHubAppService.get_github_client_for_repo",
         AsyncMock(return_value=client),
     ):
         if status in (403, 500):
@@ -2313,7 +2313,7 @@ async def test_github_read_files_uses_commit_tree_sha(
         role=workspace_sync_service.role,
     )
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=gh_service,
     ):
         snapshot = await transport.read_files(
@@ -2358,7 +2358,7 @@ async def test_github_list_branches_includes_default_beyond_limit(
         role=workspace_sync_service.role,
     )
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=gh_service,
     ):
         branches = await transport.list_branches(
@@ -2449,7 +2449,7 @@ async def test_github_list_tags_pages_one_graphql_query_per_page(
     )
 
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=_github_graphql_service(gh),
     ):
         first, cursor = await transport.list_tags(url=_TAG_URL, limit=2)
@@ -2495,7 +2495,7 @@ async def test_github_list_tags_follows_a_two_level_tag_chain(
     )
 
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=_github_graphql_service(gh),
     ):
         tags, _cursor = await transport.list_tags(url=_TAG_URL)
@@ -2537,7 +2537,7 @@ async def test_github_list_tags_reports_upstream_status(
     )
     with (
         patch(
-            "tracecat.workspace_sync.transport.GitHubAppService",
+            "tracecat.vcs.github.app.GitHubAppService",
             return_value=_github_graphql_service(gh),
         ),
         pytest.raises(GitHubAppError) as exc,
@@ -2630,7 +2630,7 @@ async def _read_with_archive_repo(
     gh_service.get_github_client_for_repo.return_value = gh
     transport = GitHubWorkspaceSyncTransport(session=service.session, role=service.role)
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=gh_service,
     ):
         return await transport.read_files(url=_ARCHIVE_GIT_URL, ref="main")
@@ -2884,7 +2884,7 @@ async def _write_files_with_fake_repo(
     if logger is not None:
         transport.logger = logger
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=gh_service,
     ):
         return await transport.write_files(
