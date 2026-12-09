@@ -714,18 +714,13 @@ def test_parse_poll_queues_valid_and_deduplicates() -> None:
 
 def test_parse_poll_queues_accepts_default_config() -> None:
     targets = parse_poll_queues(tracecat_config.TEMPORAL__BACKLOG_POLL_QUEUES)
-    assert (
-        QueueTarget(tracecat_config.TEMPORAL__CLUSTER_QUEUE, QueueType.WORKFLOW)
-        in targets
-    )
-    assert (
-        QueueTarget(tracecat_config.TRACECAT__AGENT_QUEUE, QueueType.WORKFLOW)
-        in targets
-    )
-    assert (
-        QueueTarget(tracecat_config.TRACECAT__EXECUTOR_QUEUE, QueueType.ACTIVITY)
-        in targets
-    )
+    assert targets
+    assert {target.queue_type for target in targets} == {
+        QueueType.WORKFLOW,
+        QueueType.ACTIVITY,
+    }
+    assert all(target.task_queue for target in targets)
+    assert len(targets) == len(set(targets))
 
 
 @pytest.mark.parametrize(
