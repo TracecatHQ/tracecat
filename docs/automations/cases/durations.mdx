@@ -83,7 +83,9 @@ The move keeps each duration's original event type next to its field change.
 The duration builder, the API, MCP and Git export still show a moved duration with its original event type, and saving it unchanged keeps it moved.
 Durations synced from Git with version 1 specs move the same way and still export as version 1.
 Only a duration you build on a field change exports as version 2, which older Tracecat versions pulling the same repository can't read.
-A version 2 spec names tags and dropdowns by ref, and dropdown options by option ref, so it imports into any workspace that has them.
+A version 2 spec names each tag and dropdown by the ID its own sync file uses, and dropdown options by option ref, so it imports into any workspace that has them.
+That ID is the tag's or dropdown's ref, unless it was renamed locally since it was last synced or its ref isn't a valid file name.
+Import also accepts a tag's or dropdown's ref.
 
 <Note>
 Rolling back to a version before durations on field changes is safe, before or after the move: older versions keep reading the event type each moved duration keeps.

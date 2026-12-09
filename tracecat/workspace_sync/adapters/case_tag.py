@@ -49,18 +49,22 @@ class CaseTagAdapter(BundledManifestAdapter):
         self, workspace_service: SyncMappingService
     ) -> ResourceProjection:
         """Project case tags into specs."""
-        # Deterministic order (ref, then id) keeps the serialized output stable.
-        stmt = (
-            select(CaseTag)
-            .where(CaseTag.workspace_id == workspace_service.workspace_id)
-            .order_by(CaseTag.ref.asc(), CaseTag.id.asc())
-        )
-        tags = list((await workspace_service.session.execute(stmt)).scalars().all())
-        assigner = await self.source_id_assigner(workspace_service)
+        source_ids = await self.source_ids(workspace_service)
+        tags = (
+            await workspace_service.session.scalars(
+                select(CaseTag).where(
+                    CaseTag.workspace_id == workspace_service.workspace_id
+                )
+            )
+        ).all()
+        tags_by_id = {tag.id: tag for tag in tags}
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
-        for tag in tags:
-            source_id = assigner.assign(tag.id, tag.ref)
+        # In ``source_ids`` order (ref, then id), so the output is stable.
+        for tag_id, source_id in source_ids.items():
+            # A tag deleted between the two reads has no row to project.
+            if (tag := tags_by_id.get(tag_id)) is None:
+                continue
             specs[source_id] = CaseTagResourceSpec(
                 id=source_id,
                 name=tag.name,
@@ -68,6 +72,37 @@ class CaseTagAdapter(BundledManifestAdapter):
             )
             resources.append(self.projected_resource(source_id, tag.id))
         return ResourceProjection(specs=specs, resources=resources)
+
+    async def source_ids(
+        self, workspace_service: SyncMappingService
+    ) -> dict[uuid.UUID, str]:
+        """Each tag's source ID, the ID its spec has in Git, by tag ID.
+
+        A mapped tag keeps its sync mapping's source ID. Others get one
+        minted from their ref, in (ref, then id) order, so a minted ID's
+        ``-2`` suffix always lands on the same tag. ``project`` names specs
+        with these, and other adapters use them to name tags in their own
+        files.
+
+        Args:
+            workspace_service: Workspace-scoped sync service.
+
+        Returns:
+            Every tag in the workspace, in (ref, then id) order.
+        """
+        rows = (
+            (
+                await workspace_service.session.execute(
+                    select(CaseTag.id, CaseTag.ref)
+                    .where(CaseTag.workspace_id == workspace_service.workspace_id)
+                    .order_by(CaseTag.ref.asc(), CaseTag.id.asc())
+                )
+            )
+            .tuples()
+            .all()
+        )
+        assigner = await self.source_id_assigner(workspace_service)
+        return {tag_id: assigner.assign(tag_id, ref) for tag_id, ref in rows}
 
     async def import_specs(
         self,

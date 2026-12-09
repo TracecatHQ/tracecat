@@ -670,20 +670,22 @@ class CaseDurationAnchorSpec(BaseModel):
 class CaseDurationChangeAnchorSpec(CaseDurationChangeAnchor):
     """A field change boundary describing one end of a case duration.
 
-    Tags and dropdowns are named by ref, as the case tag and dropdown files
-    name them, so the file means the same in every workspace:
-    ``tag:<tag ref>``, ``dropdown:<dropdown ref>``, and option refs in a
-    dropdown anchor's ``from_values`` and ``to_values``. Other fields are
-    written as change anchors write them.
+    Tags and dropdowns are named by the ID their own sync file uses, so the
+    file means the same in every workspace: ``tag:<tag ID>`` and
+    ``dropdown:<dropdown ID>``. That ID is the tag's or dropdown's ref,
+    unless it was renamed locally since it was last synced or its ref isn't
+    path-safe. Import also accepts a ref. Options in a dropdown anchor's
+    ``from_values`` and ``to_values`` are named by option ref. Other fields
+    are written as change anchors write them.
     """
 
     @field_validator("field")
     @classmethod
     def validate_field(cls, value: str) -> str:
-        kind, _, ref = value.partition(":")
+        kind, _, name = value.partition(":")
         if kind in ("tag", "dropdown"):
-            if not ref:
-                raise ValueError(f"{kind}: needs a ref")
+            if not name:
+                raise ValueError(f"{kind}: needs a {kind} ID or ref")
             return value
         return canonical_change_field(value)
 

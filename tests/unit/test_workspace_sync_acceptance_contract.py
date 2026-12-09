@@ -112,7 +112,7 @@ from tracecat.workspace_sync.adapters import (
     WORKSPACE_RESOURCE_ADAPTERS,
 )
 from tracecat.workspace_sync.adapters.base import VersionedSlug
-from tracecat.workspace_sync.adapters.case_duration import _load_refs
+from tracecat.workspace_sync.adapters.case_duration import _load_names
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.importer import WorkspaceResourceImportService
 from tracecat.workspace_sync.operations.domain import DurableSyncService
@@ -8630,12 +8630,12 @@ async def test_one_pull_adds_a_dropdown_option_and_a_duration_on_it(
 
 
 @pytest.mark.anyio
-async def test_duration_refs_see_options_added_after_the_dropdown_loaded(
+async def test_duration_names_see_options_added_after_the_dropdown_loaded(
     session: AsyncSession,
     svc_role: Role,
 ) -> None:
     """The dropdown import loads a dropdown's options, then adds and deletes
-    option rows in the same session; duration refs must read the database,
+    option rows in the same session; duration names must read the database,
     not that loaded, stale collection."""
     assert svc_role.workspace_id is not None
     dropdown = CaseDropdownDefinition(
@@ -8657,9 +8657,9 @@ async def test_duration_refs_see_options_added_after_the_dropdown_loaded(
     await session.delete(old)
     await session.flush()
 
-    refs = await _load_refs(WorkspaceSyncService(session=session, role=svc_role))
+    names = await _load_names(WorkspaceSyncService(session=session, role=svc_role))
 
-    assert refs.option_ids[dropdown.id] == {"new": str(new.id)}
+    assert names.option_ids[dropdown.id] == {"new": str(new.id)}
 
 
 @pytest.mark.anyio

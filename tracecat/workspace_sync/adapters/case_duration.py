@@ -43,7 +43,6 @@ from tracecat.workspace_sync.adapters.base import (
     ImportedResource,
     NameSwapPlan,
     ProjectedResource,
-    ResourceAdapter,
     ResourceProjection,
     SyncMappingService,
 )
@@ -61,17 +60,17 @@ from tracecat.workspace_sync.schemas import (
 
 
 @dataclass(frozen=True, slots=True)
-class _WorkspaceRefs:
+class _WorkspaceNames:
     """A workspace's tags, dropdowns and dropdown options, by ID and by the
     name Git files give them.
 
     Change anchors name tags and dropdowns by ID, which differs between
     workspaces. Git specs name each tag and dropdown by the source ID its
-    own file has: the sync mapping's, else one minted from its ref. A local
-    rename changes the ref but not the mapping, and a dropdown's ref need not
-    be a valid source ID, so the two can differ. Options keep their refs, as
-    the dropdown's file lists them. Option IDs are strings, as change lines
-    store them.
+    own file uses, which its adapter assigns: the sync mapping's, else one
+    minted from its ref. A local rename changes the ref but not the mapping,
+    and a dropdown's ref need not be a valid source ID, so the two can
+    differ. Options are named by their refs, as the dropdown's file lists
+    them. Option IDs are strings, as change lines store them.
     """
 
     tag_source_ids: Mapping[uuid.UUID, str]
@@ -92,41 +91,41 @@ _CASE_TAG_ADAPTER = CaseTagAdapter()
 _CASE_DROPDOWN_ADAPTER = CaseDropdownAdapter()
 
 
-async def _names(
-    adapter: ResourceAdapter,
+async def _tag_dropdown_names(
+    adapter: CaseTagAdapter | CaseDropdownAdapter,
     workspace_service: SyncMappingService,
     rows: Sequence[tuple[uuid.UUID, str]],
 ) -> tuple[dict[uuid.UUID, str], dict[str, uuid.UUID]]:
     """Tags' or dropdowns' source IDs by ID, and IDs by name in a Git file.
 
     Args:
-        adapter: The tag or dropdown adapter, whose source ID assignment
-            names each row's own file.
+        adapter: The tag or dropdown adapter, which names each row's own
+            file.
         workspace_service: Workspace-scoped sync service.
-        rows: Each row's ID and ref, in the order the adapter's ``project``
-            assigns source IDs (ref, then ID), so a minted ID's ``-2``
-            suffix lands on the same row.
+        rows: Each row's ID and ref.
 
     Returns:
         Each row's source ID by row ID, for export, and each row's ID by
         mapped source ID, else by ref, as the adapter's import resolves a
         spec, for import.
     """
-    assigner = await adapter.source_id_assigner(workspace_service)
-    source_ids = {row_id: assigner.assign(row_id, ref) for row_id, ref in rows}
+    source_ids = await adapter.source_ids(workspace_service)
     row_ids = {ref: row_id for row_id, ref in rows}
+    existing_ids = set(row_ids.values())
     # A mapping names its row even after a rename, so it wins over a ref.
     row_ids.update(
         {
             source_id: local_id
-            for local_id, source_id in assigner.mapped.items()
-            if local_id in source_ids
+            for local_id, source_id in (
+                await adapter.source_ids_by_local_id(workspace_service)
+            ).items()
+            if local_id in existing_ids
         }
     )
     return source_ids, row_ids
 
 
-async def _load_refs(workspace_service: SyncMappingService) -> _WorkspaceRefs:
+async def _load_names(workspace_service: SyncMappingService) -> _WorkspaceNames:
     session = workspace_service.session
     workspace_id = workspace_service.workspace_id
     # Column queries read the database, not loaded objects: a pull that
@@ -135,31 +134,32 @@ async def _load_refs(workspace_service: SyncMappingService) -> _WorkspaceRefs:
     tags = (
         (
             await session.execute(
-                select(CaseTag.id, CaseTag.ref)
-                .where(CaseTag.workspace_id == workspace_id)
-                .order_by(CaseTag.ref.asc(), CaseTag.id.asc())
-            )
-        )
-        .tuples()
-        .all()
-    )
-    tag_source_ids, tag_ids = await _names(_CASE_TAG_ADAPTER, workspace_service, tags)
-    dropdowns = (
-        (
-            await session.execute(
-                select(CaseDropdownDefinition.id, CaseDropdownDefinition.ref)
-                .where(CaseDropdownDefinition.workspace_id == workspace_id)
-                .order_by(
-                    CaseDropdownDefinition.ref.asc(), CaseDropdownDefinition.id.asc()
+                select(CaseTag.id, CaseTag.ref).where(
+                    CaseTag.workspace_id == workspace_id
                 )
             )
         )
         .tuples()
         .all()
     )
-    dropdown_source_ids, dropdown_ids = await _names(
+    tag_source_ids, tag_ids = await _tag_dropdown_names(
+        _CASE_TAG_ADAPTER, workspace_service, tags
+    )
+    dropdowns = (
+        (
+            await session.execute(
+                select(CaseDropdownDefinition.id, CaseDropdownDefinition.ref).where(
+                    CaseDropdownDefinition.workspace_id == workspace_id
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    dropdown_source_ids, dropdown_ids = await _tag_dropdown_names(
         _CASE_DROPDOWN_ADAPTER, workspace_service, dropdowns
     )
+    # Options are named by ref, as the dropdown's own file lists them.
     options = (
         await session.execute(
             select(
@@ -177,7 +177,7 @@ async def _load_refs(workspace_service: SyncMappingService) -> _WorkspaceRefs:
     option_refs: dict[uuid.UUID, dict[str, str]] = {}
     for definition_id, option_id, option_ref in options:
         option_refs.setdefault(definition_id, {})[str(option_id)] = option_ref
-    return _WorkspaceRefs(
+    return _WorkspaceNames(
         tag_source_ids=tag_source_ids,
         tag_ids=tag_ids,
         dropdown_source_ids=dropdown_source_ids,
@@ -191,7 +191,7 @@ async def _load_refs(workspace_service: SyncMappingService) -> _WorkspaceRefs:
 
 
 def _portable_change_anchor(
-    anchor: CaseDurationChangeAnchor, refs: _WorkspaceRefs
+    anchor: CaseDurationChangeAnchor, names: _WorkspaceNames
 ) -> CaseDurationChangeAnchorSpec:
     """A change anchor as a spec, naming tags and dropdowns by the source ID
     their own files have, and options by ref.
@@ -205,14 +205,14 @@ def _portable_change_anchor(
     to_values = anchor.to_values
     match parse_change_field(anchor.field):
         case TagField(tag_id) if (
-            source_id := refs.tag_source_ids.get(tag_id)
+            source_id := names.tag_source_ids.get(tag_id)
         ) is not None:
             field = f"tag:{source_id}"
         case DropdownField(definition_id) if (
-            source_id := refs.dropdown_source_ids.get(definition_id)
+            source_id := names.dropdown_source_ids.get(definition_id)
         ) is not None:
             field = f"dropdown:{source_id}"
-            option_refs = refs.option_refs.get(definition_id, {})
+            option_refs = names.option_refs.get(definition_id, {})
             from_values = _option_refs(from_values, option_refs)
             to_values = _option_refs(to_values, option_refs)
         case _:
@@ -228,7 +228,7 @@ def _portable_change_anchor(
 
 
 def _local_change_anchor(
-    spec: CaseDurationChangeAnchorSpec, refs: _WorkspaceRefs, *, duration_name: str
+    spec: CaseDurationChangeAnchorSpec, names: _WorkspaceNames, *, duration_name: str
 ) -> CaseDurationChangeAnchor:
     """A spec's change anchor with this workspace's tag, dropdown and option
     IDs. A tag or dropdown is resolved as its own import resolves it: by
@@ -243,20 +243,20 @@ def _local_change_anchor(
     from_values = spec.from_values
     to_values = spec.to_values
     if kind == "tag":
-        if (tag_id := refs.tag_ids.get(name)) is None:
+        if (tag_id := names.tag_ids.get(name)) is None:
             raise TracecatValidationError(
                 f"Case duration {duration_name!r} names tag {name!r}, which "
                 "doesn't exist in this workspace"
             )
         field = f"tag:{tag_id}"
     elif kind == "dropdown":
-        if (definition_id := refs.dropdown_ids.get(name)) is None:
+        if (definition_id := names.dropdown_ids.get(name)) is None:
             raise TracecatValidationError(
                 f"Case duration {duration_name!r} names dropdown {name!r}, which "
                 "doesn't exist in this workspace"
             )
         field = f"dropdown:{definition_id}"
-        option_ids = refs.option_ids.get(definition_id, {})
+        option_ids = names.option_ids.get(definition_id, {})
         from_values = _option_ids(
             from_values, option_ids, duration_name=duration_name, dropdown_name=name
         )
@@ -318,12 +318,12 @@ def _option_ids(
 
 
 def _anchor_spec(
-    anchor: CaseDurationAnchor, refs: _WorkspaceRefs
+    anchor: CaseDurationAnchor, names: _WorkspaceNames
 ) -> CaseDurationAnchorSpecVariant:
     """An anchor as a spec. Event anchors keep their stored filters and
     timestamp path, so legacy ones export unchanged."""
     if isinstance(anchor, CaseDurationChangeAnchor):
-        return _portable_change_anchor(anchor, refs)
+        return _portable_change_anchor(anchor, names)
     return CaseDurationAnchorSpec(
         event=anchor.event_type,
         selection=anchor.selection,
@@ -333,7 +333,7 @@ def _anchor_spec(
 
 
 def _spec_anchor(
-    spec: CaseDurationAnchorSpecVariant, refs: _WorkspaceRefs, *, duration_name: str
+    spec: CaseDurationAnchorSpecVariant, names: _WorkspaceNames, *, duration_name: str
 ) -> CaseDurationAnchor:
     """A spec's anchor in this workspace.
 
@@ -342,7 +342,7 @@ def _spec_anchor(
             option this workspace doesn't have.
     """
     if isinstance(spec, CaseDurationChangeAnchorSpec):
-        return _local_change_anchor(spec, refs, duration_name=duration_name)
+        return _local_change_anchor(spec, names, duration_name=duration_name)
     return CaseDurationEventAnchor.from_stored(
         spec.event,
         timestamp_path=spec.timestamp_path,
@@ -356,7 +356,7 @@ def _duration_spec(
     name: str,
     description: str | None,
     anchors: StoredAnchorPair,
-    refs: _WorkspaceRefs,
+    names: _WorkspaceNames,
 ) -> CaseDurationResourceSpec:
     """A duration as a spec, with its anchors as definitions show them.
 
@@ -374,13 +374,13 @@ def _duration_spec(
         id=source_id,
         name=name,
         description=description,
-        start=_anchor_spec(start, refs),
-        end=_anchor_spec(end, refs),
+        start=_anchor_spec(start, names),
+        end=_anchor_spec(end, names),
     )
 
 
 def _spec_anchors(
-    spec: CaseDurationResourceSpec, refs: _WorkspaceRefs
+    spec: CaseDurationResourceSpec, names: _WorkspaceNames
 ) -> tuple[CaseDurationAnchor, CaseDurationAnchor]:
     """A spec's start and end anchors in this workspace.
 
@@ -389,8 +389,8 @@ def _spec_anchors(
             option this workspace doesn't have.
     """
     return (
-        _spec_anchor(spec.start, refs, duration_name=spec.name),
-        _spec_anchor(spec.end, refs, duration_name=spec.name),
+        _spec_anchor(spec.start, names, duration_name=spec.name),
+        _spec_anchor(spec.end, names, duration_name=spec.name),
     )
 
 
@@ -428,7 +428,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
         durations = list(
             (await workspace_service.session.execute(stmt)).scalars().all()
         )
-        refs = await _load_refs(workspace_service)
+        names = await _load_names(workspace_service)
         assigner = await self.source_id_assigner(workspace_service)
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
@@ -439,7 +439,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 duration.name,
                 duration.description,
                 read_stored_anchors(duration),
-                refs,
+                names,
             )
             resources.append(self.projected_resource(source_id, duration.id))
         return ResourceProjection(specs=specs, resources=resources)
@@ -467,9 +467,10 @@ class CaseDurationAdapter(FlatManifestAdapter):
         }
         if not duration_specs:
             return dict(specs)
-        # The workspace's refs, as ``project`` reads them: a stored change
-        # anchor can name a tag or dropdown no spec does.
-        refs = await _load_refs(workspace_service)
+        # Every tag, dropdown and option in the workspace, not only those the
+        # specs name: a stored change anchor can name a tag or dropdown no
+        # spec does.
+        names = await _load_names(workspace_service)
         # A preview writes nothing, so it reads the setting without the
         # move's lock.
         move = await move_state(session)
@@ -502,14 +503,14 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 existing = (
                     read_stored_anchors(duration) if duration is not None else None
                 )
-                start, end = _spec_anchors(spec, refs)
+                start, end = _spec_anchors(spec, names)
                 stored = anchors_to_store(start, end, move=move, existing=existing)
             except TracecatValidationError:
                 # Includes ``UnreadableDurationDefinitionError``: the import
                 # would reject this spec, so it is left as it is.
                 continue
             normalized[source_id] = _duration_spec(
-                spec.id, spec.name, spec.description, stored, refs
+                spec.id, spec.name, spec.description, stored, names
             )
         return normalized
 
@@ -545,7 +546,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
             owner_label="duration",
         )
         # Tags and dropdowns this pull created are already flushed.
-        refs = await _load_refs(workspace_service)
+        names = await _load_names(workspace_service)
         imported: list[ImportedResource] = []
         requires_backfill = False
         # Sort for deterministic ordering so import results are reproducible.
@@ -561,9 +562,9 @@ class CaseDurationAdapter(FlatManifestAdapter):
                 # No existing match: construct a new definition in this workspace.
                 requires_backfill = True
                 duration = self._new_duration(
-                    workspace_service.workspace_id, spec, refs, move=move
+                    workspace_service.workspace_id, spec, names, move=move
                 )
-            elif self._update_duration(duration, spec, refs, move=move):
+            elif self._update_duration(duration, spec, names, move=move):
                 requires_backfill = True
             session.add(duration)
             # Flush per duration so duration.id is populated before we record it.
@@ -584,12 +585,12 @@ class CaseDurationAdapter(FlatManifestAdapter):
     def _new_duration(
         workspace_id: uuid.UUID,
         spec: CaseDurationResourceSpec,
-        refs: _WorkspaceRefs,
+        names: _WorkspaceNames,
         *,
         move: MoveState,
     ) -> CaseDurationDefinition:
         """A new definition from a spec."""
-        stored = anchors_to_store(*_spec_anchors(spec, refs), move=move)
+        stored = anchors_to_store(*_spec_anchors(spec, names), move=move)
         return CaseDurationDefinition(
             workspace_id=workspace_id,
             name=spec.name,
@@ -601,7 +602,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
     def _update_duration(
         duration: CaseDurationDefinition,
         spec: CaseDurationResourceSpec,
-        refs: _WorkspaceRefs,
+        names: _WorkspaceNames,
         *,
         move: MoveState,
     ) -> bool:
@@ -616,7 +617,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
             the same durations.
         """
         existing = read_stored_anchors(duration)
-        start, end = _spec_anchors(spec, refs)
+        start, end = _spec_anchors(spec, names)
         duration.name = spec.name
         duration.description = spec.description
         return apply_anchor_write(duration, existing, start, end, move=move)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -40,24 +42,24 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         self, workspace_service: SyncMappingService
     ) -> ResourceProjection:
         """Project case dropdown definitions, with their options, into specs."""
-        # Eager-load options so each definition serializes in one pass; order by
-        # ref/id for stable output.
+        source_ids = await self.source_ids(workspace_service)
+        # Eager-load options so each definition serializes in one pass.
         stmt = (
             select(CaseDropdownDefinition)
             .where(
                 CaseDropdownDefinition.workspace_id == workspace_service.workspace_id
             )
             .options(selectinload(CaseDropdownDefinition.options))
-            .order_by(CaseDropdownDefinition.ref.asc(), CaseDropdownDefinition.id.asc())
         )
-        dropdowns = list(
-            (await workspace_service.session.execute(stmt)).scalars().all()
-        )
-        assigner = await self.source_id_assigner(workspace_service)
+        dropdowns = (await workspace_service.session.scalars(stmt)).all()
+        dropdowns_by_id = {dropdown.id: dropdown for dropdown in dropdowns}
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
-        for dropdown in dropdowns:
-            source_id = assigner.assign(dropdown.id, dropdown.ref)
+        # In ``source_ids`` order (ref, then id), so the output is stable.
+        for dropdown_id, source_id in source_ids.items():
+            # A dropdown deleted between the two reads has no row to project.
+            if (dropdown := dropdowns_by_id.get(dropdown_id)) is None:
+                continue
             specs[source_id] = CaseDropdownResourceSpec(
                 id=source_id,
                 name=dropdown.name,
@@ -87,6 +89,46 @@ class CaseDropdownAdapter(FlatManifestAdapter):
             )
             resources.append(self.projected_resource(source_id, dropdown.id))
         return ResourceProjection(specs=specs, resources=resources)
+
+    async def source_ids(
+        self, workspace_service: SyncMappingService
+    ) -> dict[uuid.UUID, str]:
+        """Each dropdown's source ID, the ID its spec has in Git, by
+        dropdown ID.
+
+        A mapped dropdown keeps its sync mapping's source ID. Others get one
+        minted from their ref, in (ref, then id) order, so a minted ID's
+        ``-2`` suffix always lands on the same dropdown. ``project`` names
+        specs with these, and other adapters use them to name dropdowns in
+        their own files.
+
+        Args:
+            workspace_service: Workspace-scoped sync service.
+
+        Returns:
+            Every dropdown in the workspace, in (ref, then id) order.
+        """
+        rows = (
+            (
+                await workspace_service.session.execute(
+                    select(CaseDropdownDefinition.id, CaseDropdownDefinition.ref)
+                    .where(
+                        CaseDropdownDefinition.workspace_id
+                        == workspace_service.workspace_id
+                    )
+                    .order_by(
+                        CaseDropdownDefinition.ref.asc(),
+                        CaseDropdownDefinition.id.asc(),
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        assigner = await self.source_id_assigner(workspace_service)
+        return {
+            dropdown_id: assigner.assign(dropdown_id, ref) for dropdown_id, ref in rows
+        }
 
     async def import_specs(
         self,
