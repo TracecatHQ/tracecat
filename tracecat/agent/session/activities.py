@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -23,7 +23,10 @@ from tracecat.agent.channel_notifier import (
     turn_started_updates,
 )
 from tracecat.agent.common.stream_types import HarnessType, UnifiedStreamEvent
-from tracecat.agent.error_policy import invalid_agent_configuration
+from tracecat.agent.error_policy import (
+    agent_preparation_failed,
+    invalid_agent_configuration,
+)
 from tracecat.agent.executor.schemas import ToolExecutionResult
 from tracecat.agent.session.schemas import AgentSessionCreate
 from tracecat.agent.session.service import (
@@ -42,10 +45,19 @@ from tracecat.artifacts.resolution import resolve_artifact_side_effects
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
 from tracecat.contexts import ctx_role
-from tracecat.exceptions import TracecatValidationError
+from tracecat.exceptions import (
+    TracecatAuthorizationError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.logger import logger
+from tracecat.runtime.errors import RuntimeErrorClassification
 from tracecat.storage.object import StoredObject, retrieve_stored_object
-from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat.temporal.errors import (
+    activity_error_boundary,
+    raise_application_error_from_classification,
+    raise_wrapped_application_error,
+)
 from tracecat.triggers.chain import TriggerChain
 
 
@@ -413,6 +425,11 @@ async def load_session_metadata(
     )
 
 
+def _load_session_platform_error(error: Exception) -> RuntimeErrorClassification:
+    """Classify unexpected platform I/O failures loading session metadata as retryable."""
+    return agent_preparation_failed(error, retryable=True)
+
+
 @activity.defn
 async def load_session_activity(input: LoadSessionInput) -> LoadSessionResult:
     """Load lightweight agent session resume metadata.
@@ -423,13 +440,24 @@ async def load_session_activity(input: LoadSessionInput) -> LoadSessionResult:
     """
     ctx_role.set(input.role)
 
-    try:
-        async with AgentSessionService.with_session(role=input.role) as service:
-            return await load_session_metadata(service, input.session_id)
-
-    except Exception as e:
-        logger.error("Failed to load agent session", error=str(e))
-        return LoadSessionResult(found=False, error=str(e))
+    with activity_error_boundary(_load_session_platform_error):
+        try:
+            async with AgentSessionService.with_session(role=input.role) as service:
+                return await load_session_metadata(service, input.session_id)
+        except ValidationError as exc:
+            raise_wrapped_application_error(
+                exc,
+                fallback_classification=agent_preparation_failed(exc, retryable=False),
+                include_implicit_context=False,
+            )
+        except (
+            TracecatAuthorizationError,
+            TracecatNotFoundError,
+            TracecatValidationError,
+        ) as exc:
+            raise_application_error_from_classification(
+                invalid_agent_configuration(exc)
+            )
 
 
 @activity.defn

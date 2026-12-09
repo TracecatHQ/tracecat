@@ -86,7 +86,10 @@ from tracecat.runtime.errors import (
     RuntimeErrorClassification,
     RuntimeErrorKind,
 )
-from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat.temporal.errors import (
+    raise_application_error_from_classification,
+    raise_wrapped_application_error,
+)
 from tracecat_ee.agent.http_mcp_compile import (
     HTTPMCPCompileCoordinator,
     build_http_mcp_compile_coordinator,
@@ -962,11 +965,12 @@ class AgentActivities:
                     registry_action_names
                 )
         except BuiltinRegistryHasNoSelectionError as e:
-            raise ApplicationError(
-                str(e),
-                e.detail,
-                type=e.__class__.__name__,
-            ) from e
+            raise_wrapped_application_error(
+                e,
+                fallback_classification=agent_preparation_failed(e, retryable=True),
+                details=(e.detail,),
+                include_implicit_context=False,
+            )
         except EntitlementRequired as e:
             raise_application_error_from_classification(
                 tenant_entitlement_denied(e),
@@ -978,9 +982,11 @@ class AgentActivities:
                 e.detail,
             )
         except RegistryLockInvalidDataError as e:
-            raise_application_error_from_classification(
-                registry_lock_invalid_data(e),
-                e.detail,
+            raise_wrapped_application_error(
+                e,
+                fallback_classification=registry_lock_invalid_data(e),
+                details=(e.detail,),
+                include_implicit_context=False,
             )
 
         if unknown_tunnel_tools := sorted(set(tool_tunnels) - registry_tool_names):
