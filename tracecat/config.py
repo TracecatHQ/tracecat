@@ -767,6 +767,21 @@ TEMPORAL__TASK_TIMEOUT = os.environ.get("TEMPORAL__TASK_TIMEOUT") or "900"
 TEMPORAL__METRICS_PORT = os.environ.get("TEMPORAL__METRICS_PORT")
 """Port for the Temporal metrics server."""
 
+TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS = bound_env(
+    "TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS",
+    30,
+    lower=1,
+)
+"""Interval in seconds between Temporal task queue backlog polls."""
+
+TEMPORAL__BACKLOG_POLL_METRICS_PORT = bound_env(
+    "TEMPORAL__BACKLOG_POLL_METRICS_PORT",
+    9000,
+    lower=1,
+    upper=65535,
+)
+"""HTTP port for the Temporal task queue backlog poller Prometheus metrics server."""
+
 
 TEMPORAL__DISABLE_EAGER_ACTIVITY_EXECUTION = env_bool(
     "TEMPORAL__DISABLE_EAGER_ACTIVITY_EXECUTION", default=True
@@ -1377,6 +1392,26 @@ TRACECAT__AGENT_EXECUTOR_QUEUE = os.environ.get(
 
 This queue is reserved for `run_agent_activity` so agent runtime capacity can be
 provisioned independently from agent workflow/control-plane work."""
+
+# Sibling poller settings (TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS,
+# TEMPORAL__BACKLOG_POLL_METRICS_PORT) live in the Temporal config section above.
+_DEFAULT_TEMPORAL_BACKLOG_POLL_QUEUES = ",".join(
+    (
+        f"{TEMPORAL__CLUSTER_QUEUE}:workflow",
+        f"{TEMPORAL__CLUSTER_QUEUE}:activity",
+        f"{TRACECAT__AGENT_QUEUE}:workflow",
+        f"{TRACECAT__AGENT_QUEUE}:activity",
+        f"{TRACECAT__EXECUTOR_QUEUE}:workflow",
+        f"{TRACECAT__EXECUTOR_QUEUE}:activity",
+        f"{TRACECAT__AGENT_EXECUTOR_QUEUE}:activity",
+        f"{TRACECAT__BACKGROUND_QUEUE}:workflow",
+        f"{TRACECAT__BACKGROUND_QUEUE}:activity",
+    )
+)
+TEMPORAL__BACKLOG_POLL_QUEUES = (
+    os.environ.get("TEMPORAL__BACKLOG_POLL_QUEUES") or ""
+).strip() or _DEFAULT_TEMPORAL_BACKLOG_POLL_QUEUES
+"""Comma-separated ``<task_queue>:<workflow|activity>`` targets polled for backlog metrics."""
 
 TRACECAT__AGENT_SESSION_BACKEND = (
     os.environ.get("TRACECAT__AGENT_SESSION_BACKEND") or "oss"
