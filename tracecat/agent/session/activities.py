@@ -56,6 +56,7 @@ from tracecat.storage.object import StoredObject, retrieve_stored_object
 from tracecat.temporal.errors import (
     activity_error_boundary,
     raise_application_error_from_classification,
+    raise_wrapped_application_error,
 )
 from tracecat.triggers.chain import TriggerChain
 
@@ -444,8 +445,10 @@ async def load_session_activity(input: LoadSessionInput) -> LoadSessionResult:
             async with AgentSessionService.with_session(role=input.role) as service:
                 return await load_session_metadata(service, input.session_id)
         except ValidationError as exc:
-            raise_application_error_from_classification(
-                agent_preparation_failed(exc, retryable=False)
+            raise_wrapped_application_error(
+                exc,
+                fallback_classification=agent_preparation_failed(exc, retryable=False),
+                include_implicit_context=False,
             )
         except (
             TracecatAuthorizationError,

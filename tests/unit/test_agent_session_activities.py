@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy.exc import OperationalError, ProgrammingError
@@ -25,13 +25,17 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.observability.types import PlatformErrorCapture
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorKind,
     RuntimeErrorOwner,
 )
 from tracecat.storage.object import ExternalObject, ObjectRef
-from tracecat.temporal.errors import extract_error_classification
+from tracecat.temporal.errors import (
+    extract_error_capture,
+    extract_error_classification,
+)
 
 
 @pytest.mark.anyio
@@ -413,7 +417,20 @@ async def test_load_session_activity_classifies_corrupt_binding_non_retryable(
         service_id="tracecat-service",
     )
 
-    with pytest.raises(ApplicationError) as exc_info:
+    event_id = "c" * 32
+    captured: list[tuple[BaseException, object]] = []
+
+    def _fake_capture(err: BaseException, classification, **_kwargs):
+        captured.append((err, classification))
+        return PlatformErrorCapture.for_error(event_id, classification)
+
+    with (
+        patch(
+            "tracecat.temporal.errors.capture_activity_failure",
+            side_effect=_fake_capture,
+        ),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
         await load_session_activity(
             LoadSessionInput(role=role, session_id=uuid.uuid4())
         )
@@ -425,6 +442,10 @@ async def test_load_session_activity_classifies_corrupt_binding_non_retryable(
     assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert classification.cause_type == "ValidationError"
+    assert len(captured) == 1
+    capture_detail = extract_error_capture(exc_info.value, classification)
+    assert capture_detail is not None
+    assert capture_detail.event_id == event_id
 
 
 def test_load_session_result_keeps_legacy_error_field_for_replay() -> None:

@@ -61,6 +61,7 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.observability.types import PlatformErrorCapture
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorKind,
@@ -68,6 +69,7 @@ from tracecat.runtime.errors import (
 )
 from tracecat.secrets.schemas import SecretKeyValue
 from tracecat.temporal.errors import (
+    extract_error_capture,
     extract_error_classification,
     raise_wrapped_application_error,
 )
@@ -1722,6 +1724,9 @@ async def test_resolve_agent_preset_version_ref_activity_classifies_non_retryabl
     assert classification.kind is expected_kind
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert classification.cause_type == type(error).__name__
+    if isinstance(error, TracecatNotFoundError):
+        assert exc_info.value.message == "Agent preset 'triage-agent' not found"
+        assert exc_info.value.details[0] == {"preset_slug": "triage-agent"}
 
 
 @pytest.mark.anyio
@@ -2077,3 +2082,170 @@ async def test_missing_subagent_runtime_config_is_non_retryable(
     assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert classification.cause_type == "ValueError"
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_config_activity_partial_azure_entra_config_is_non_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _role()
+    preset_config = AgentConfig(
+        model_name="claude-sonnet-4-5",
+        model_provider="azure_ai",
+    )
+    service = AgentManagementService(AsyncMock(), role=role)
+    assert service.presets is not None
+    service.presets.resolve_agent_preset_config = AsyncMock(return_value=preset_config)
+    service.get_workspace_provider_credentials = AsyncMock(return_value=None)
+    service.get_provider_credentials = AsyncMock(
+        return_value={
+            "AZURE_API_BASE": "https://example.services.ai.azure.com/anthropic",
+            "AZURE_AI_MODEL_NAME": "claude-sonnet-4-5",
+            "AZURE_TENANT_ID": "tenant-id",
+            "AZURE_CLIENT_ID": "client-id",
+        }
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_config_activity(
+            ResolveAgentConfigActivityInput(
+                role=role,
+                source=AgentPresetRef(preset_slug="azure-agent"),
+            )
+        )
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == "TracecatValidationError"
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_config_activity_raw_io_value_error_stays_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(
+            side_effect=ValueError(
+                "Failed to acquire Azure Entra token from client credentials."
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_config_activity(
+            ResolveAgentConfigActivityInput(
+                role=_role(),
+                source=AgentPresetRef(preset_slug="azure-agent"),
+            )
+        )
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert classification.cause_type == "ValueError"
+
+
+@pytest.mark.anyio
+async def test_nested_prep_error_boundaries_capture_attempt_exactly_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _role()
+    event_id = "b" * 32
+    captured: list[tuple[BaseException, object]] = []
+
+    def _fake_capture(err: BaseException, classification, **_kwargs):
+        captured.append((err, classification))
+        return PlatformErrorCapture.for_error(event_id, classification)
+
+    incomplete_result = ResolvedAgentsConfigResult(
+        subagents=[
+            ResolvedSubagentResolution(
+                binding=ResolvedAttachedSubagentRef(
+                    preset="child-analyst",
+                    preset_id=uuid.uuid4(),
+                    preset_version_id=uuid.uuid4(),
+                    preset_version=1,
+                ),
+                description=None,
+                prompt=None,
+                config=None,
+            )
+        ]
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentPresetService.with_session",
+        lambda **_: _AsyncContext(SimpleNamespace(session=object())),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.resolve_agents_config",
+        AsyncMock(return_value=incomplete_result),
+    )
+
+    with (
+        patch(
+            "tracecat.temporal.errors.capture_activity_failure",
+            side_effect=_fake_capture,
+        ),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await resolve_agents_config_activity(
+            ResolveAgentsConfigActivityInput(role=role)
+        )
+
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert len(captured) == 1
+    assert isinstance(captured[0][0], ValueError)
+    capture_detail = extract_error_capture(exc_info.value, classification)
+    assert capture_detail is not None
+    assert capture_detail.event_id == event_id
+
+    # Explicit ValidationError handler inside outer activity_error_boundary also captures once.
+    captured.clear()
+    validation_error = _make_validation_error()
+    mgmt_service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(side_effect=validation_error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(mgmt_service),
+    )
+
+    with (
+        patch(
+            "tracecat.temporal.errors.capture_activity_failure",
+            side_effect=_fake_capture,
+        ),
+        pytest.raises(ApplicationError) as val_exc_info,
+    ):
+        await resolve_agent_config_activity(
+            ResolveAgentConfigActivityInput(
+                role=role,
+                source=AgentPresetRef(preset_slug="broken-agent"),
+            )
+        )
+
+    val_classification = extract_error_classification(val_exc_info.value)
+    assert val_classification is not None
+    assert len(captured) == 1
+    assert captured[0] == (validation_error, val_classification)
+    val_capture = extract_error_capture(val_exc_info.value, val_classification)
+    assert val_capture is not None
+    assert val_capture.event_id == event_id

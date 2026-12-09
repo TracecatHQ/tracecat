@@ -46,11 +46,16 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
-from tracecat.runtime.errors import RuntimeErrorClassification
+from tracecat.runtime.errors import (
+    RetryDisposition,
+    RuntimeErrorClassification,
+    RuntimeErrorKind,
+)
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.temporal.errors import (
     activity_error_boundary,
     raise_application_error_from_classification,
+    raise_wrapped_application_error,
 )
 
 
@@ -343,8 +348,10 @@ async def resolve_agent_config_activity(
                 agent_default_model_unavailable(exc)
             )
         except ValidationError as exc:
-            raise_application_error_from_classification(
-                agent_preparation_failed(exc, retryable=False)
+            raise_wrapped_application_error(
+                exc,
+                fallback_classification=agent_preparation_failed(exc, retryable=False),
+                include_implicit_context=False,
             )
         except (
             TracecatAuthorizationError,
@@ -381,14 +388,27 @@ async def resolve_agent_preset_version_ref_activity(
                     preset_version_id=version.id,
                 )
         except ValidationError as exc:
-            raise_application_error_from_classification(
-                agent_preparation_failed(exc, retryable=False)
+            raise_wrapped_application_error(
+                exc,
+                fallback_classification=agent_preparation_failed(exc, retryable=False),
+                include_implicit_context=False,
             )
-        except (
-            TracecatAuthorizationError,
-            TracecatNotFoundError,
-            TracecatValidationError,
-        ) as exc:
+        except TracecatNotFoundError as exc:
+            slug = (
+                args.preset_slug
+                if len(args.preset_slug) <= 100
+                else f"{args.preset_slug[:97]}..."
+            )
+            raise_application_error_from_classification(
+                RuntimeErrorClassification.user(
+                    kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+                    message=f"Agent preset '{slug}' not found",
+                    retry_disposition=RetryDisposition.NON_RETRYABLE,
+                    cause=exc,
+                ),
+                {"preset_slug": slug},
+            )
+        except (TracecatAuthorizationError, TracecatValidationError) as exc:
             raise_application_error_from_classification(
                 invalid_agent_configuration(exc)
             )
@@ -428,8 +448,10 @@ async def resolve_agents_config_activity(
                     )
                 return runtime_config
         except ValidationError as exc:
-            raise_application_error_from_classification(
-                agent_preparation_failed(exc, retryable=False)
+            raise_wrapped_application_error(
+                exc,
+                fallback_classification=agent_preparation_failed(exc, retryable=False),
+                include_implicit_context=False,
             )
         except PresetDefaultModelUnavailableError as exc:
             raise_application_error_from_classification(
@@ -518,8 +540,10 @@ async def prepare_agent_run_activity(
                 agent_default_model_unavailable(exc)
             )
         except ValidationError as exc:
-            raise_application_error_from_classification(
-                agent_preparation_failed(exc, retryable=False)
+            raise_wrapped_application_error(
+                exc,
+                fallback_classification=agent_preparation_failed(exc, retryable=False),
+                include_implicit_context=False,
             )
         except (
             TracecatAuthorizationError,

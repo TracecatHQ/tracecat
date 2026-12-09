@@ -1871,7 +1871,7 @@ class DurableAgentWorkflow:
                     load_session_activity,
                     LoadSessionInput(role=self.role, session_id=self.session_id),
                     start_to_close_timeout=timedelta(seconds=30),
-                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                    retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                 )
 
                 # Refresh after reconciliation so the next turn

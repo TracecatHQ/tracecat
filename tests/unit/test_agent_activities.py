@@ -151,7 +151,10 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
     RuntimeErrorOwner,
 )
-from tracecat.temporal.errors import extract_error_classification
+from tracecat.temporal.errors import (
+    extract_error_capture,
+    extract_error_classification,
+)
 
 
 @pytest.fixture
@@ -692,7 +695,20 @@ class TestBuildToolDefinitionsActivity:
             ),
         )
 
-        with pytest.raises(ApplicationError) as exc_info:
+        event_id = "d" * 32
+        captured: list[tuple[BaseException, object]] = []
+
+        def _fake_capture(err: BaseException, classification, **_kwargs):
+            captured.append((err, classification))
+            return PlatformErrorCapture.for_error(event_id, classification)
+
+        with (
+            patch(
+                "tracecat.temporal.errors.capture_activity_failure",
+                side_effect=_fake_capture,
+            ),
+            pytest.raises(ApplicationError) as exc_info,
+        ):
             await AgentActivities().build_tool_definitions(
                 BuildToolDefsArgs(
                     role=Role(type="service", service_id="tracecat-api"),
@@ -709,6 +725,10 @@ class TestBuildToolDefinitionsActivity:
         assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
         assert classification.retry_disposition is RetryDisposition.RETRYABLE
         assert classification.cause_type == "BuiltinRegistryHasNoSelectionError"
+        assert len(captured) == 1
+        capture_detail = extract_error_capture(app_error, classification)
+        assert capture_detail is not None
+        assert capture_detail.event_id == event_id
 
     @pytest.mark.anyio
     @pytest.mark.parametrize(
