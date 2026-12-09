@@ -8,11 +8,9 @@ Expand only. Adds ``start_anchor`` and ``end_anchor`` (JSONB) to
 ``case_duration_definition`` for anchors on a field change, and lets
 ``start_event_type`` and ``end_event_type`` be null, which they are when that
 side's anchor is a change anchor. Existing rows keep their event columns and
-read the same in both app versions. A change anchor converted from an event
-anchor is stored next to it, so the previous app version keeps reading that
-side's event columns. Only a change anchor built as one leaves the event type
-null, which the previous app version cannot read; only the new version writes
-one.
+read the same in both app versions. A side whose event type is null holds
+only a change anchor, which the previous app version cannot read; only the
+new version writes one.
 """
 
 from collections.abc import Sequence
@@ -48,25 +46,26 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # A change anchor built as one (not converted from an event anchor) has
-    # no event type, so NOT NULL can't be restored over it.
+    # Dropping the anchor columns would delete every change anchor, including
+    # ones converted from event anchors, so refuse while any exists.
     count = (
         op.get_bind()
         .execute(
             sa.text(
                 f"SELECT count(*) FROM {TABLE} "
-                "WHERE start_event_type IS NULL OR end_event_type IS NULL"
+                "WHERE start_event_type IS NULL OR end_event_type IS NULL "
+                "OR start_anchor IS NOT NULL OR end_anchor IS NOT NULL"
             )
         )
         .scalar_one()
     )
     if count:
-        raise RuntimeError(
-            f"{count} case duration definitions have a change anchor with no "
-            "event anchor, which the previous schema can't store. Redefine "
-            "those anchors as event anchors, or delete those definitions, then "
-            "run the downgrade again; or restore the database from a backup "
-            "taken before this upgrade."
+        raise NotImplementedError(
+            f"{count} case duration definitions have a change anchor, which "
+            "this downgrade would delete. The previous app version still reads "
+            "their event anchors, so roll back the app without downgrading the "
+            "database; or restore the database from a backup taken before this "
+            "upgrade."
         )
     for side in ("start", "end"):
         op.alter_column(TABLE, f"{side}_event_type", nullable=False)
