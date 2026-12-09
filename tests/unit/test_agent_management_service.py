@@ -8,7 +8,9 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 import sqlalchemy as sa
+from azure.core.exceptions import ClientAuthenticationError
 from cryptography.fernet import Fernet
+from google.auth.exceptions import RefreshError
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.secrets import resolver
@@ -1065,6 +1067,103 @@ def test_refresh_vertex_token_rejects_malformed_credentials_json(blob: str) -> N
         match="Invalid Vertex AI service account credentials JSON",
     ):
         agent_service._refresh_vertex_token(blob)
+
+
+def test_refresh_vertex_token_rejects_permanent_refresh_error_and_retries_transient(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeCreds:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+            self.token = ""
+
+        def refresh(self, _request: object) -> None:
+            raise self._exc
+
+    monkeypatch.setattr(
+        agent_service.service_account.Credentials,
+        "from_service_account_info",
+        lambda _info, scopes: _FakeCreds(
+            RefreshError("invalid_grant", retryable=False)
+        ),
+    )
+    with pytest.raises(
+        TracecatValidationError,
+        match="Vertex AI service account credentials were rejected",
+    ):
+        agent_service._refresh_vertex_token('{"type": "service_account"}')
+
+    monkeypatch.setattr(
+        agent_service.service_account.Credentials,
+        "from_service_account_info",
+        lambda _info, scopes: _FakeCreds(RefreshError("upstream 503", retryable=True)),
+    )
+    with pytest.raises(RefreshError):
+        agent_service._refresh_vertex_token('{"type": "service_account"}')
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status_code", [400, 401, 403])
+async def test_resolve_azure_ad_token_rejects_permanent_auth_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+    status_code: int,
+) -> None:
+    class _FakeCredential:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def get_token(self, _scope: str) -> object:
+            exc = ClientAuthenticationError("invalid_client")
+            exc.status_code = status_code
+            raise exc
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(agent_service, "ClientSecretCredential", _FakeCredential)
+    with pytest.raises(
+        TracecatValidationError,
+        match="Azure Entra rejected the configured client credentials",
+    ):
+        await agent_service._resolve_azure_ad_token(
+            {
+                "AZURE_TENANT_ID": "tenant-id",
+                "AZURE_CLIENT_ID": "client-id",
+                "AZURE_CLIENT_SECRET": "bad-secret",
+            }
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status_code", [429, 500, 503, None])
+async def test_resolve_azure_ad_token_keeps_transient_failures_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+    status_code: int | None,
+) -> None:
+    class _FakeCredential:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def get_token(self, _scope: str) -> object:
+            exc = ClientAuthenticationError("transient outage")
+            exc.status_code = status_code
+            raise exc
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(agent_service, "ClientSecretCredential", _FakeCredential)
+    with pytest.raises(
+        ValueError,
+        match="Failed to acquire Azure Entra token from client credentials",
+    ):
+        await agent_service._resolve_azure_ad_token(
+            {
+                "AZURE_TENANT_ID": "tenant-id",
+                "AZURE_CLIENT_ID": "client-id",
+                "AZURE_CLIENT_SECRET": "client-secret",
+            }
+        )
 
 
 @pytest.mark.anyio

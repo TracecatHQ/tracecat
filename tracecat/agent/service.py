@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, TypeGuard
 
 import orjson
 import sqlalchemy as sa
+from azure.core.exceptions import ClientAuthenticationError
 from azure.identity.aio import ClientSecretCredential
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 from pydantic import SecretStr
@@ -232,6 +234,9 @@ def _decrypt_custom_provider_config(
     return credentials
 
 
+_AZURE_PERMANENT_AUTH_STATUS_CODES = frozenset({400, 401, 403})
+
+
 def _refresh_vertex_token(credentials_blob: str) -> str:
     """Synchronous helper that refreshes a Vertex AI SA token.
 
@@ -251,7 +256,14 @@ def _refresh_vertex_token(credentials_blob: str) -> str:
         raise TracecatValidationError(
             "Invalid Vertex AI service account credentials JSON."
         ) from exc
-    creds.refresh(GoogleAuthRequest())
+    try:
+        creds.refresh(GoogleAuthRequest())
+    except RefreshError as exc:
+        if not exc.retryable:
+            raise TracecatValidationError(
+                "Vertex AI service account credentials were rejected."
+            ) from exc
+        raise
     return creds.token
 
 
@@ -302,6 +314,14 @@ async def _resolve_azure_ad_token(
     )
     try:
         token = await credential.get_token(_AZURE_COGNITIVE_SCOPE)
+    except ClientAuthenticationError as exc:
+        if exc.status_code in _AZURE_PERMANENT_AUTH_STATUS_CODES:
+            raise TracecatValidationError(
+                "Azure Entra rejected the configured client credentials."
+            ) from exc
+        raise ValueError(
+            "Failed to acquire Azure Entra token from client credentials."
+        ) from exc
     except Exception as exc:
         raise ValueError(
             "Failed to acquire Azure Entra token from client credentials."

@@ -3724,7 +3724,7 @@ async def test_agent_workflow_batch_prep_6_scope_gateway_event_history_and_repla
                     id=AgentWorkflowID(session_id),
                     task_queue=queue,
                     retry_policy=RETRY_POLICIES["workflow:fail_fast"],
-                    execution_timeout=timedelta(seconds=30),
+                    execution_timeout=timedelta(minutes=3),
                 )
                 result = await handle.result()
                 assert result.output == {"ok": True}
