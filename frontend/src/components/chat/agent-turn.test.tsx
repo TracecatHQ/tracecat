@@ -375,4 +375,111 @@ describe("AgentTurn", () => {
 
     expect(screen.getByRole("img", { name: "Alice" })).toBeInTheDocument()
   })
+
+  it("folds repeated calls to one tool into a single line", () => {
+    function call(id: string, toolName: string): UIMessage {
+      return {
+        id,
+        role: "assistant",
+        metadata: at(5),
+        parts: [
+          {
+            type: "dynamic-tool",
+            toolName,
+            toolCallId: id,
+            state: "output-available",
+            input: {},
+            output: [],
+          },
+        ],
+      }
+    }
+    renderTurn(
+      [
+        PROMPT,
+        call("call-a", "tools__acme__call_api"),
+        call("call-b", "tools__acme__call_api"),
+        call("call-c", "tools__acme__call_api"),
+        call("call-d", "core__table__list_tables"),
+      ],
+      { isLive: true }
+    )
+
+    expect(screen.getAllByTestId("tool-run")).toHaveLength(1)
+    expect(screen.getByText("Ran tools.acme.call_api")).toBeInTheDocument()
+    expect(screen.getByText("×3")).toBeInTheDocument()
+    expect(screen.getByText("Ran core.table.list_tables")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText("Ran tools.acme.call_api"))
+
+    expect(screen.getAllByText("Ran tools.acme.call_api")).toHaveLength(4)
+  })
+
+  it("folds repeated calls across reasoning between them", () => {
+    function call(id: string): UIMessage {
+      return {
+        id,
+        role: "assistant",
+        metadata: at(5),
+        parts: [
+          { type: "reasoning", text: `Thinking before ${id}` },
+          {
+            type: "dynamic-tool",
+            toolName: "tools__acme__call_api",
+            toolCallId: id,
+            state: "output-available",
+            input: {},
+            output: [],
+          },
+        ],
+      }
+    }
+    renderTurn([PROMPT, call("call-a"), call("call-b")], { isLive: true })
+
+    expect(screen.getAllByTestId("tool-run")).toHaveLength(1)
+    expect(screen.getByText("×2")).toBeInTheDocument()
+  })
+
+  it("keeps calls waiting on approval out of a run", () => {
+    function call(
+      id: string,
+      state: "output-available" | "approval-requested"
+    ): UIMessage {
+      return {
+        id,
+        role: "assistant",
+        metadata: at(5),
+        parts: [
+          state === "approval-requested"
+            ? {
+                type: "dynamic-tool",
+                toolName: "tools__acme__call_api",
+                toolCallId: id,
+                state,
+                input: {},
+                approval: { id: `approval-${id}` },
+              }
+            : {
+                type: "dynamic-tool",
+                toolName: "tools__acme__call_api",
+                toolCallId: id,
+                state,
+                input: {},
+                output: [],
+              },
+        ],
+      }
+    }
+    renderTurn(
+      [
+        PROMPT,
+        call("call-a", "output-available"),
+        call("call-b", "approval-requested"),
+        call("call-c", "approval-requested"),
+      ],
+      { isLive: true }
+    )
+
+    expect(screen.queryByTestId("tool-run")).not.toBeInTheDocument()
+  })
 })

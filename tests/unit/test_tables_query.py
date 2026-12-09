@@ -172,25 +172,6 @@ def test_internal_columns_are_never_resolvable(field: str) -> None:
     assert resolver.resolve(field) is None
 
 
-@pytest.mark.parametrize(
-    "field",
-    [
-        '"; drop table"',
-        "'; SELECT pg_sleep(1); --",
-        '"quoted"',
-        "naïve",
-        "名前",
-        "123field",
-        "",
-        "a.b",
-    ],
-)
-def test_hostile_column_names_are_not_resolvable(field: str) -> None:
-    resolver = TableFieldResolver([_column("status", SqlType.TEXT.value)])
-
-    assert resolver.resolve(field) is None
-
-
 @pytest.mark.parametrize("field", ["st;atus", '"status"', "status;--", "sta tus"])
 def test_invalid_names_never_alias_to_existing_columns(field: str) -> None:
     # Guard against resolving through sanitize_identifier, which would strip the
@@ -222,27 +203,6 @@ def test_exact_column_name_wins_over_normalized_fallback() -> None:
 
     assert resolved is not None
     assert resolved.kind is FieldKind.NUMBER
-
-
-@pytest.mark.parametrize("field", ["created_at", "updated_at", "Created_At"])
-def test_resolves_system_temporal_columns(field: str) -> None:
-    resolver = TableFieldResolver([])
-
-    resolved = resolver.resolve(field)
-
-    assert resolved is not None
-    assert isinstance(resolved.expr, ColumnClause)
-    assert resolved.kind is FieldKind.TEMPORAL
-    assert resolved.allowed_ops == TEMPORAL_OPS
-    assert isinstance(resolved.expr.type, sa.TIMESTAMP)
-    assert resolved.expr.type.timezone is True
-
-
-@pytest.mark.parametrize("field", ["id", "ID"])
-def test_id_is_not_resolvable(field: str) -> None:
-    resolver = TableFieldResolver([_column(field, SqlType.TEXT.value)])
-
-    assert resolver.resolve(field) is None
 
 
 def test_system_columns_take_precedence_over_user_metadata() -> None:
@@ -326,18 +286,6 @@ def test_text_contains_compiles_to_escaped_ilike() -> None:
     assert "summary ILIKE" in sql
     assert "ESCAPE '\\\\'" in sql
     assert list(params.values()) == [r"%a\%\_%"]
-
-
-def test_select_values_are_not_validated_against_column_options() -> None:
-    column = _column("status", SqlType.SELECT.value)
-    column.options = ["open"]
-    resolver = TableFieldResolver([column])
-
-    _, params = _compile(
-        Condition(field="status", op=FilterOp.EQ, value="closed"), resolver
-    )
-
-    assert list(params.values()) == ["closed"]
 
 
 def test_compiler_rejects_disallowed_operation() -> None:

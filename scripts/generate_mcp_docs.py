@@ -3,11 +3,11 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from tracecat.cases.enums import CaseEventType
+from tracecat.workflow.case_triggers.schemas import CASE_TRIGGER_EVENT_TYPES
 
 _DESCRIPTION_PLACEHOLDERS = {
     "{_CASE_EVENT_TYPE_VALUES_CSV}": ", ".join(
-        event_type.value for event_type in CaseEventType
+        event_type.value for event_type in CASE_TRIGGER_EVENT_TYPES
     )
 }
 

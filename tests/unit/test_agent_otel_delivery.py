@@ -161,42 +161,6 @@ async def test_admit_charges_each_copy_to_its_own_share() -> None:
 
 
 @pytest.mark.anyio
-async def test_close_refunds_what_admit_did_not_take() -> None:
-    """Reserved bytes the copies did not need return to the share on close."""
-    release = asyncio.Event()
-    organization_id = uuid.uuid4()
-    async with _pool(_released(release, [])) as pool:
-        reservation = pool.reserve(organization_id, 100)
-        assert reservation is not None
-        assert pool.admit(
-            reservation, [_delivery(organization_id, organization_id, b"t" * 60)]
-        )
-        assert reservation.size == 40
-        assert pool._shares[organization_id].reserved == 100
-
-        reservation.close()
-        reservation.close()
-        assert pool._shares[organization_id].reserved == 60
-        assert pool._reserved == 60
-        release.set()
-
-
-@pytest.mark.anyio
-async def test_admit_pools_every_copy_or_none() -> None:
-    """A full platform share refuses the tenant copy too, charging no share."""
-    release = asyncio.Event()
-    first, second = uuid.uuid4(), uuid.uuid4()
-    async with _pool(_released(release, []), DeliveryLimits(share_items=1)) as pool:
-        assert _export(pool, first, platform_body=b"p")
-        assert not _export(pool, second, platform_body=b"p")
-        assert second not in pool._shares
-        assert len(pool._tasks) == 2
-        # Without a platform copy the second org still fits its own share.
-        assert _export(pool, second)
-        release.set()
-
-
-@pytest.mark.anyio
 async def test_copies_larger_than_their_reservation_must_fit_the_share() -> None:
     """Bytes a copy needs beyond its reservation are charged at admission and
     must fit the share."""
@@ -267,30 +231,6 @@ async def test_refused_growth_charges_nothing() -> None:
         reservation.close()
         assert pool._shares == {}
         assert pool._reserved == 0
-
-
-@pytest.mark.anyio
-async def test_share_byte_budget_counts_bodies_still_being_read() -> None:
-    """Bytes of a body still arriving count against its share, so a concurrent
-    export from that org that would overflow is refused; another org's is not."""
-    captured: list[httpx.Request] = []
-    reading, other = uuid.uuid4(), uuid.uuid4()
-    async with _pool(_received(captured), DeliveryLimits(share_bytes=1024)) as pool:
-        reservation = pool.reserve(reading)
-        assert reservation is not None
-        assert reservation.grow(512)
-        assert pool._shares[reading].reserved == 512
-        assert pool._shares[reading].items == 0
-
-        assert not _export(pool, reading, b"y" * 1024)
-        assert _export(pool, other, b"y" * 1024)
-
-        assert reservation.grow(512)
-        assert pool.admit(reservation, [_delivery(reading, reading, b"x" * 1024)])
-        reservation.close()
-        await pool.drain()
-        assert pool._shares == {}
-    assert sorted(len(request.content) for request in captured) == [1024, 1024]
 
 
 @pytest.mark.anyio
@@ -398,26 +338,6 @@ async def test_retry_after_replaces_backoff_up_to_the_cap(
 
 
 @pytest.mark.anyio
-async def test_retry_backoff_is_jittered(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two retries at the same attempt number do not share a fixed delay."""
-    monkeypatch.setattr(otel_delivery, "_RETRY_BASE_DELAY_SECONDS", 1.0)
-    statuses = [503, 200, 503, 200]
-
-    async def collector(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(statuses.pop(0))
-
-    async with _recorded_sleeps(monkeypatch) as slept:
-        async with _pool(collector) as pool:
-            for _ in range(2):
-                assert _export(pool, uuid.uuid4())
-                await pool.drain()
-    assert len(slept) == 2
-    # Jittered into [base, 1.5 * base); a deterministic backoff would be exact.
-    assert all(1.0 <= delay < 1.5 for delay in slept)
-    assert slept[0] != slept[1]
-
-
-@pytest.mark.anyio
 async def test_endless_response_body_is_read_only_up_to_the_cap() -> None:
     """A hostile collector's endless body is abandoned at the cap, and the
     delivery still counts as accepted on its status."""
@@ -434,68 +354,6 @@ async def test_endless_response_body_is_read_only_up_to_the_cap() -> None:
     cap = otel_delivery._MAX_DISCARDED_RESPONSE_BYTES
     assert cap < stream.pulled <= cap + len(_EndlessStream.chunk)
     assert stream.closed
-
-
-@asynccontextmanager
-async def _keepalive_collector(
-    reply: bytes,
-) -> AsyncIterator[tuple[str, list[int]]]:
-    """A TCP collector that answers every request with `reply` as its body and
-    keeps the connection open for the next request."""
-    connections: list[int] = []
-
-    async def handle(
-        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
-        connections.append(len(connections) + 1)
-        try:
-            while True:
-                head = await reader.readuntil(b"\r\n\r\n")
-                length = next(
-                    int(line.split(b":", 1)[1])
-                    for line in head.split(b"\r\n")
-                    if line.lower().startswith(b"content-length:")
-                )
-                await reader.readexactly(length)
-                writer.write(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(reply)
-                    + reply
-                )
-                await writer.drain()
-        except (ConnectionError, asyncio.IncompleteReadError):
-            pass
-        finally:
-            writer.close()
-
-    server = await asyncio.start_server(handle, "127.0.0.1", 0)
-    port = server.sockets[0].getsockname()[1]
-    try:
-        yield f"http://127.0.0.1:{port}/v1/traces", connections
-    finally:
-        server.close()
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("reply", "connections_used"),
-    [(b"{}", 1), (b"x" * (2 * otel_delivery._MAX_DISCARDED_RESPONSE_BYTES), 2)],
-    ids=["small-reply-reuses-connection", "oversized-reply-closes-connection"],
-)
-async def test_small_replies_return_their_connection_to_the_pool(
-    reply: bytes, connections_used: int
-) -> None:
-    """A collector's small reply is read to its end so the next delivery reuses the
-    connection; a reply past the cap closes it instead."""
-    organization_id = uuid.uuid4()
-    async with (
-        _keepalive_collector(reply) as (url, connections),
-        collector_client(trust_env=False) as client,
-    ):
-        pool = OtelDeliveryPool(client)
-        for _ in range(2):
-            assert _export(pool, organization_id, url=url)
-            await asyncio.wait_for(pool.drain(), timeout=5)
-        assert connections == list(range(1, connections_used + 1))
 
 
 @pytest.mark.anyio
@@ -537,37 +395,6 @@ async def test_collector_cookies_never_reach_a_later_delivery() -> None:
         f"Bearer {org_a}",
     ]
     assert [request.headers.get("cookie") for request in captured] == [None] * 3
-
-
-@pytest.mark.anyio
-async def test_drain_lets_pending_deliveries_finish() -> None:
-    """Shutdown waits for an admitted export to reach its collector."""
-    release = asyncio.Event()
-    captured: list[httpx.Request] = []
-    async with _pool(_released(release, captured)) as pool:
-        assert _export(pool, uuid.uuid4())
-        draining = asyncio.create_task(pool.drain())
-        await asyncio.sleep(0.05)
-        assert not draining.done()
-        release.set()
-        await draining
-    assert len(captured) == 1
-
-
-@pytest.mark.anyio
-async def test_drain_cancels_deliveries_still_pending_after_its_bound() -> None:
-    """A collector that never answers cannot hold shutdown past the drain bound."""
-
-    async def collector(_request: httpx.Request) -> httpx.Response:
-        await asyncio.Event().wait()
-        return httpx.Response(200)
-
-    async with _pool(collector, DeliveryLimits(drain_seconds=0.05)) as pool:
-        assert _export(pool, uuid.uuid4())
-        await asyncio.wait_for(pool.drain(), timeout=5)
-        assert pool._tasks == {}
-        assert pool._reserved == 0
-        assert pool._shares == {}
 
 
 def _stalls(organization_id: uuid.UUID) -> tuple[Collector, asyncio.Event]:

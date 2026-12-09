@@ -5517,6 +5517,8 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
 
     started: dict[str, Any] = {}
     execution_id = f"{mcp_server.WorkflowUUID.new(response_action_id).short()}:exec-1"
+    prepare = AsyncMock(return_value=execution_id)
+    monkeypatch.setattr(mcp_server, "prepare_case_response_run", prepare)
 
     class _ExecService:
         async def create_workflow_execution_wait_for_start(self, **kwargs):
@@ -5563,6 +5565,9 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     assert built["case_id"] == case_id
     assert built["guarded"] == agent_session_id
     assert built["recorded"] == execution_id
+    assert started["wf_exec_id"] == execution_id
+    assert prepare.await_args is not None
+    assert prepare.await_args.args[3:] == (case_id, response_action_id)
     assert payload["agent_session_id"] == str(agent_session_id)
     assert started["payload"] == {
         "value": "override",
@@ -6014,6 +6019,7 @@ async def test_list_case_events(monkeypatch):
     case_id = uuid.uuid4()
     user_id = uuid.uuid4()
     now = datetime.now(UTC)
+    response_action_id = uuid.uuid4()
 
     events = [
         CaseEventRead.model_validate(
@@ -6022,6 +6028,21 @@ async def test_list_case_events(monkeypatch):
                 "user_id": user_id,
                 "created_at": now,
                 "actor": {"actor_type": "user", "actor_id": user_id},
+            }
+        ),
+        CaseEventRead.model_validate(
+            {
+                "type": "response_action_revert",
+                "created_at": now,
+                "actor": {"actor_type": "user", "actor_id": user_id},
+                "response_action_id": response_action_id,
+                "execution_id": "wf_revert/exec_revert",
+                "source_execution_id": "wf_response/exec_response",
+                "source_run_id": "source",
+                "attempt": 2,
+                "outcome": "terminated",
+                "started_at": now,
+                "finished_at": now,
             }
         ),
     ]
@@ -6066,7 +6087,10 @@ async def test_list_case_events(monkeypatch):
         case_id=str(case_id),
     )
     payload = _payload(result)
-    assert len(payload["events"]) == 1
+    assert len(payload["events"]) == 2
+    assert payload["events"][1]["response_action_id"] == str(response_action_id)
+    assert payload["events"][1]["source_run_id"] == "source"
+    assert payload["events"][1]["outcome"] == "terminated"
     assert len(payload["users"]) == 1
     assert payload["users"][0]["email"] == "analyst@example.com"
 

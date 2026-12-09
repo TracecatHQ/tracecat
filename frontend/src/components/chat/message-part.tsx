@@ -471,6 +471,104 @@ function visibleActivity(
   return parts.filter(({ part }) => !isInternalTool(part))
 }
 
+/** A step the verbosity level draws nothing for, such as tool search. */
+export function isHiddenInternalTool(
+  part: UIMessage["parts"][number],
+  policy: ChatVerbosityPolicy
+): boolean {
+  return !policy.showInternalTools && isInternalTool(part)
+}
+
+/** The tool a step calls, when repeated calls to it can fold into one line. */
+export function getToolRunKey(part: UIMessage["parts"][number]): string | null {
+  if (!isToolUIPart(part) || isInternalTool(part)) {
+    return null
+  }
+  const toolName = reconstructActionType(getToolName(part))
+  return toolName === SUBAGENT_TOOL_NAME ? null : toolName
+}
+
+/**
+ * Whether a call can fold into a run. Calls waiting on or answered by a
+ * decision, and calls a stop interrupted, stay on their own line.
+ */
+export function isToolRunFoldable(
+  part: UIMessage["parts"][number],
+  turnCancelled: boolean,
+  interruptedToolCallIds: ReadonlySet<string>
+): boolean {
+  if (!isToolUIPart(part)) {
+    return false
+  }
+  const { state } = deriveToolState(part, turnCancelled, interruptedToolCallIds)
+  return (
+    state !== "approval-requested" &&
+    state !== "approval-responded" &&
+    state !== "output-denied" &&
+    state !== "output-interrupted"
+  )
+}
+
+/** One tool call in a run, with whether its turn was cancelled. */
+export type ToolRunCall = { part: ToolPart; turnCancelled: boolean }
+
+/** The run's state: any call in flight, else any failure, else the last call's. */
+function getToolRunState(
+  calls: ToolRunCall[],
+  interruptedToolCallIds: ReadonlySet<string>
+): ToolState {
+  const states = calls.map(
+    ({ part, turnCancelled }) =>
+      deriveToolState(part, turnCancelled, interruptedToolCallIds).state
+  )
+  return (
+    states.find(
+      (state) => state === "input-streaming" || state === "input-available"
+    ) ??
+    states.find((state) => state === "output-error") ??
+    states[states.length - 1]
+  )
+}
+
+/**
+ * Consecutive calls to the same tool, folded into one line that expands into
+ * each call. Folded by default; the verbose level opens it.
+ */
+export function ToolRun({
+  calls,
+  interruptedToolCallIds = EMPTY_INTERRUPTED_TOOL_CALL_IDS,
+  children,
+}: {
+  calls: ToolRunCall[]
+  interruptedToolCallIds?: ReadonlySet<string>
+  children: ReactNode
+}) {
+  const { expandSteps } = useChatVerbosityPolicy()
+  const resourceToolNames = useResourceToolNames()
+  const toolName = reconstructActionType(getToolName(calls[0].part))
+  const display = getToolDisplay(toolName, undefined, resourceToolNames)
+  return (
+    <Trace className="py-1">
+      <Tool
+        key={expandSteps ? "open" : "folded"}
+        defaultOpen={expandSteps}
+        data-testid="tool-run"
+      >
+        <ToolHeader
+          title={display.title || toolName}
+          verbs={display.verbs}
+          state={getToolRunState(calls, interruptedToolCallIds)}
+          icon={display.icon}
+          count={calls.length}
+        />
+        <ToolContent className="ml-0 space-y-0 border-l-0 pl-6">
+          {children}
+        </ToolContent>
+      </Tool>
+    </Trace>
+  )
+}
+
 /**
  * One message's parts. Text, approvals, and markers render in place; the
  * agent's steps between them fold into a Trace whose detail follows the
