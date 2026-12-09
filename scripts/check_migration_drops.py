@@ -26,24 +26,30 @@ from typing import Any
 DROPS_FILE = Path("alembic/drops.toml")
 DOCS = 'alembic/AGENTS.md, section "Dropping tables and columns"'
 
-# (schema, table, column)
-type Column = tuple[str, str, str]
+# (schema, table, column); column None records that the table exists.
+type Column = tuple[str, str, str | None]
 # (schema, table)
 type Table = tuple[str, str]
 type Snapshot = frozenset[Column]
 
-# Ordinary and partitioned tables in application schemas. Partitions mirror
-# their parent's columns, so a parent's drop is reported once.
+# Every ordinary and partitioned table in application schemas, plus the
+# columns of each table that is not a partition. Partitions inherit their
+# parent's columns, so a parent's column drop is reported once.
 SNAPSHOT_SQL = """
-SELECT n.nspname, c.relname, a.attname
-FROM pg_catalog.pg_class c
-JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
-WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition
-  AND a.attnum > 0 AND NOT a.attisdropped
-  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-  AND n.nspname NOT LIKE 'pg\\_%'
-  AND NOT (n.nspname = 'public' AND c.relname = 'alembic_version')
+WITH t AS (
+  SELECT c.oid, n.nspname, c.relname, c.relispartition
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'p')
+    AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND n.nspname NOT LIKE 'pg\\_%'
+    AND NOT (n.nspname = 'public' AND c.relname = 'alembic_version')
+)
+SELECT nspname, relname, NULL FROM t
+UNION ALL
+SELECT t.nspname, t.relname, a.attname
+FROM t JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid
+WHERE NOT t.relispartition AND a.attnum > 0 AND NOT a.attisdropped
 """
 
 # Runs in a subprocess from the base checkout, so `tracecat` resolves to the
@@ -113,7 +119,8 @@ def find_drops(steps: Sequence[tuple[str, Snapshot]]) -> list[Drop]:
     for schema, table in sorted(tables[0] - tables[-1]):
         revision = _last_removal(steps, tables, (schema, table))
         drops.append(Drop(revision, schema, table, None))
-    for schema, table, column in sorted(columns[0] - columns[-1]):
+    dropped = sorted((s, t, c) for s, t, c in columns[0] - columns[-1] if c is not None)
+    for schema, table, column in dropped:
         if (schema, table) not in tables[-1]:
             continue  # reported as a table drop
         revision = _last_removal(steps, columns, (schema, table, column))
@@ -249,7 +256,9 @@ def migrate_and_snapshot(
     def snapshot() -> Snapshot:
         with engine.connect() as connection:
             rows = connection.execute(sa.text(SNAPSHOT_SQL))
-            return frozenset((str(s), str(t), str(c)) for s, t, c in rows)
+            return frozenset(
+                (str(s), str(t), None if c is None else str(c)) for s, t, c in rows
+            )
 
     if snapshot():
         raise RuntimeError("The check needs an empty database.")
@@ -260,6 +269,13 @@ def migrate_and_snapshot(
         subprocess.run(
             [sys.executable, "-m", "alembic", "upgrade", revision], check=True
         )
+        # A symbolic id such as "base" or "--help" would make the step a no-op.
+        with engine.connect() as connection:
+            versions = connection.execute(
+                sa.text("SELECT version_num FROM public.alembic_version")
+            ).scalars()
+            if list(versions) != [revision]:
+                raise RuntimeError(f"alembic upgrade {revision} did not reach it.")
         steps.append((revision, snapshot()))
     engine.dispose()
     return steps

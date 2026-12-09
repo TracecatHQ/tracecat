@@ -47,6 +47,14 @@ def test_a_dropped_table_is_reported_once_not_per_column() -> None:
     ]
 
 
+def test_a_dropped_partition_is_a_table_drop() -> None:
+    # Snapshots list partitions without their inherited columns.
+    base = BASE | {("public", "changes_default", None)}
+    assert find_drops([("base", base), ("r1", BASE)]) == [
+        Drop("r1", "public", "changes_default", None)
+    ]
+
+
 def test_a_rename_is_a_drop_of_the_old_name() -> None:
     head = without(BASE, ("public", "unmapped", "legacy")) | {
         ("public", "unmapped", "renamed")

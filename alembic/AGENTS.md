@@ -38,7 +38,9 @@ traffic. A table or column that version reads must still exist afterwards.
 CI enforces this with `scripts/check_migration_drops.py`. It migrates an empty
 database to the base commit's head, then through the PR's new revisions, and
 compares the tables and columns. It sees drops made with `op.drop_column`,
-`op.drop_table`, raw SQL, and renames (a rename drops the old name).
+`op.drop_table`, raw SQL, and renames (a rename drops the old name). It
+compares only the base and the final schema, so a table or column that the PR
+drops and recreates does not count; review that data loss by hand.
 
 - Rule 1: a drop fails if the base commit's ORM (`Base.metadata`) still maps
   it. No entry overrides this.
