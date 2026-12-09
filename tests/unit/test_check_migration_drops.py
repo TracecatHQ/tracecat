@@ -4,21 +4,25 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from check_migration_drops import main, parse_entries
+from check_migration_drops import main, parse_entries, parse_orm_sources
 
 
-def _setup_dirs(tmp_path: Path) -> tuple[Path, Path, Path]:
-    base = tmp_path / "base" / "alembic"
-    head = tmp_path / "head" / "alembic"
-    (base / "versions").mkdir(parents=True)
-    (head / "versions").mkdir(parents=True)
-    drops = head / "drops.toml"
+def _setup_roots(tmp_path: Path, *, base_models: str = "") -> tuple[Path, Path, Path]:
+    base_root = tmp_path / "base"
+    head_root = tmp_path / "head"
+    (base_root / "alembic" / "versions").mkdir(parents=True)
+    (head_root / "alembic" / "versions").mkdir(parents=True)
+    if base_models:
+        models_path = base_root / "tracecat" / "db" / "models.py"
+        models_path.parent.mkdir(parents=True)
+        models_path.write_text(base_models, encoding="utf-8")
+    drops = head_root / "alembic" / "drops.toml"
     drops.write_text("", encoding="utf-8")
-    return base, head, drops
+    return base_root, head_root, drops
 
 
 def _write_rev(
-    alembic_dir: Path,
+    repo_root: Path,
     rev: str,
     upgrade_body: str,
     *,
@@ -36,18 +40,18 @@ def _write_rev(
         f"def upgrade() -> None:\n{indented_up}\n\n"
         f"def downgrade() -> None:\n{indented_down}\n"
     )
-    path = alembic_dir / "versions" / (filename or f"{rev}_synthetic.py")
+    path = repo_root / "alembic" / "versions" / (filename or f"{rev}_synthetic.py")
     path.write_text(src, encoding="utf-8")
     return path
 
 
 def _run(
-    base: Path,
-    head: Path,
+    base_root: Path,
+    head_root: Path,
     capsys: pytest.CaptureFixture[str],
     drops: Path | None = None,
 ) -> tuple[int, str, str]:
-    argv = ["--base-dir", str(base), "--head-dir", str(head)]
+    argv = ["--base-root", str(base_root), "--head-root", str(head_root)]
     if drops is not None:
         argv.extend(["--drops-file", str(drops)])
     rc = main(argv)
@@ -58,13 +62,14 @@ def _run(
 def test_op_drop_column_fails_without_entry_and_passes_with_one(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head, drops = _setup_dirs(tmp_path)
+    base, head, drops = _setup_roots(tmp_path)
     rev_file = _write_rev(head, "r1", 'op.drop_column("widget", "legacy")')
 
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
     assert str(rev_file) in err
     assert "op.drop_column" in err
+    assert "rule 2" in err
     assert "widget.legacy" in err
     assert 'alembic/AGENTS.md, section "Dropping tables and columns"' in err
 
@@ -78,10 +83,46 @@ def test_op_drop_column_fails_without_entry_and_passes_with_one(
     assert "Migration drop check OK" in out
 
 
-def test_incident_4456_raw_sql_fails_without_entry_and_passes_with_one(
+def test_rule_1_rejects_incident_4456_drops_even_with_entries(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head, drops = _setup_dirs(tmp_path)
+    base_models = """
+class AgentPreset(Base):
+    __tablename__ = "agent_preset"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    library_skills: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+
+class SkillLibraryInstall(Base):
+    __tablename__ = "skill_library_install"
+    id: Mapped[int] = mapped_column(primary_key=True)
+"""
+    base, head, drops = _setup_roots(tmp_path, base_models=base_models)
+    _write_rev(
+        head,
+        "7b1e4c9a2d58",
+        "op.execute('DROP TABLE IF EXISTS \"skill_library_install\"')\n"
+        'op.execute(\'ALTER TABLE "agent_preset" DROP COLUMN IF EXISTS "library_skills"\')',
+    )
+    # Even with matching drops.toml entries, rule 1 has no override.
+    drops.write_text(
+        '[[drop]]\nrevision = "7b1e4c9a2d58"\ntable = "skill_library_install"\nreason = "x"\n\n'
+        '[[drop]]\nrevision = "7b1e4c9a2d58"\ntable = "agent_preset"\n'
+        'columns = ["library_skills"]\nreason = "x"\n',
+        encoding="utf-8",
+    )
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert err.count("rule 1") == 2
+    assert "skill_library_install" in err
+    assert "agent_preset.library_skills" in err
+    assert "stale entry" not in err
+
+
+def test_incident_4456_raw_sql_uses_rule_2_once_unmapped_at_base(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, drops = _setup_roots(tmp_path)
     _write_rev(
         head,
         "7b1e4c9a2d58",
@@ -91,6 +132,7 @@ def test_incident_4456_raw_sql_fails_without_entry_and_passes_with_one(
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
     assert "7b1e4c9a2d58" in err
+    assert "rule 2" in err
     assert "SQL DROP COLUMN" in err
     assert "agent_preset.library_skills" in err
 
@@ -106,7 +148,7 @@ def test_incident_4456_raw_sql_fails_without_entry_and_passes_with_one(
 def test_drop_table_in_op_execute_and_op_drop_table(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head, drops = _setup_dirs(tmp_path)
+    base, head, drops = _setup_roots(tmp_path)
     _write_rev(
         head,
         "r2",
@@ -133,7 +175,7 @@ def test_drop_table_in_op_execute_and_op_drop_table(
 def test_renames_and_detach_partition_are_flagged(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head, drops = _setup_dirs(tmp_path)
+    base, head, drops = _setup_roots(tmp_path)
     _write_rev(
         head,
         "r3",
@@ -175,7 +217,7 @@ def test_renames_and_detach_partition_are_flagged(
 def test_stale_entry_fails_while_historical_entries_pass(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head, drops = _setup_dirs(tmp_path)
+    base, head, drops = _setup_roots(tmp_path)
     _write_rev(head, "r4", 'op.drop_column("widget", "gone")')
     drops.write_text(
         '[[drop]]\nrevision = "older_rev"\ntable = "ancient"\nreason = "History."\n\n'
@@ -191,10 +233,15 @@ def test_stale_entry_fails_while_historical_entries_pass(
     assert "older_rev" not in err
 
 
-def test_fstring_and_variable_targets_fail_and_ask_for_entry(
+def test_fstring_and_variable_targets_fail_and_respect_rule_1(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head, drops = _setup_dirs(tmp_path)
+    base_models = """
+class LiveTable(Base):
+    __tablename__ = "live_table"
+    id: Mapped[int] = mapped_column(primary_key=True)
+"""
+    base, head, drops = _setup_roots(tmp_path, base_models=base_models)
     _write_rev(
         head,
         "r5",
@@ -206,9 +253,19 @@ def test_fstring_and_variable_targets_fail_and_ask_for_entry(
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
     assert err.count("add an entry naming what this drops") == 2
-    assert "SQL DROP TABLE" in err
-    assert "op.drop_column" in err
 
+    # Entry naming a still-mapped table still fails rule 1.
+    drops.write_text(
+        '[[drop]]\nrevision = "r5"\ntable = "live_table"\nreason = "Still live."\n\n'
+        '[[drop]]\nrevision = "r5"\ntable = "scratch"\n'
+        'columns = ["old_col"]\nreason = "Old column."\n',
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "rule 1" in err and "live_table" in err
+
+    # Entry naming an unmapped table passes.
     drops.write_text(
         '[[drop]]\nrevision = "r5"\ntable = "scratch"\nreason = "Temp table."\n\n'
         '[[drop]]\nrevision = "r5"\ntable = "scratch"\n'
@@ -222,8 +279,7 @@ def test_fstring_and_variable_targets_fail_and_ask_for_entry(
 def test_additive_migration_with_downgrade_passes(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head, _ = _setup_dirs(tmp_path)
-    # Existing revision in base with a drop is ignored.
+    base, head, _ = _setup_roots(tmp_path)
     for d in (base, head):
         _write_rev(d, "old1", 'op.drop_table("historical_table")', filename="old1.py")
 
@@ -251,7 +307,7 @@ def test_additive_migration_with_downgrade_passes(
 def test_multi_column_and_multi_table_raw_sql(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head, drops = _setup_dirs(tmp_path)
+    base, head, drops = _setup_roots(tmp_path)
     _write_rev(
         head,
         "r7",
@@ -277,7 +333,7 @@ def test_multi_column_and_multi_table_raw_sql(
 def test_parsed_drop_entry_does_not_mask_unparsed_drop(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head, drops = _setup_dirs(tmp_path)
+    base, head, drops = _setup_roots(tmp_path)
     _write_rev(head, "r8", 'op.drop_table("known")\nop.drop_table(dynamic_tbl)')
     drops.write_text(
         '[[drop]]\nrevision = "r8"\ntable = "known"\nreason = "Only covers known."\n',
@@ -287,6 +343,28 @@ def test_parsed_drop_entry_does_not_mask_unparsed_drop(
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
     assert "add an entry naming what this drops" in err
+
+
+def test_parse_orm_sources_handles_mixins_explicit_names_schemas_and_relationships() -> (
+    None
+):
+    src = """
+class SoftDeleteMixin:
+    deleted_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+class Widget(SoftDeleteMixin, Base):
+    __tablename__ = "widget"
+    __table_args__ = (UniqueConstraint("id"), {"schema": "ws"})
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bare_col: Mapped[str]
+    renamed = Column("db_col_name", String)
+    kw_named: Mapped[str] = mapped_column(String, name="explicit_kw")
+    children: Mapped[list["Child"]] = relationship("Child")
+"""
+    mapped = parse_orm_sources([src])
+    assert mapped == {
+        "ws.widget": {"deleted_at", "id", "bare_col", "db_col_name", "explicit_kw"}
+    }
 
 
 @pytest.mark.parametrize(

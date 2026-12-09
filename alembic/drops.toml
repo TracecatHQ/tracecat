@@ -1,9 +1,12 @@
 # Tables and columns that migrations drop or rename on purpose.
 #
-# CI (scripts/check_migration_drops.py) scans new revision files statically and
-# fails a pull request whose new revisions drop, rename, or detach a table,
-# column, or partition without a matching entry here, or with an entry here
-# that matches no flagged drop. Entries for older revisions are history.
+# CI (scripts/check_migration_drops.py) scans new revision files and base ORM
+# sources statically (using ast, without a database or imports):
+# - Rule 1 (no override): fails if the PR base commit's ORM still maps the
+#   dropped or renamed table or column, even with an entry here.
+# - Rule 2: every other drop, rename, or partition detach needs a matching
+#   entry here, and an entry for a new revision that matches no drop fails as
+#   stale. Entries for older revisions are history.
 # See alembic/AGENTS.md, "Dropping tables and columns".
 #
 # One entry per revision and table. Leave out `columns` when a whole table or

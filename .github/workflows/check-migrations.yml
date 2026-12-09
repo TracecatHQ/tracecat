@@ -51,10 +51,11 @@ jobs:
       - name: Check Alembic migration history
         run: uv run --no-sync python scripts/check_migrations.py --base-dir .migration-base/alembic
 
-      # Scans new revision files statically for dropped or renamed tables and
-      # columns. See alembic/AGENTS.md, "Dropping tables and columns".
+      # Scans new revision files and base ORM sources statically (no database
+      # or imports) and fails on dropped or renamed tables or columns. See
+      # alembic/AGENTS.md, "Dropping tables and columns".
       - name: Check dropped tables and columns
-        run: uv run --no-sync python scripts/check_migration_drops.py --base-dir .migration-base/alembic
+        run: uv run --no-sync python scripts/check_migration_drops.py --base-root .migration-base
 
       # After the checks, so test code cannot touch their files first.
       - name: Test the migration checker

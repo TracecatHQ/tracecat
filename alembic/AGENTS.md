@@ -36,8 +36,8 @@ The pre-upgrade job migrates while the previous app version still serves
 traffic. A table or column that version reads must still exist afterwards.
 
 CI enforces this statically with `scripts/check_migration_drops.py`, without
-connecting to a database or loading ORM models. It parses each new revision
-file under `alembic/versions/` with `ast` (skipping `downgrade()` and
+connecting to a database or importing application code. It parses each new
+revision file under `alembic/versions/` with `ast` (skipping `downgrade()` and
 docstrings) and flags:
 
 - `op.drop_table(...)`, `op.drop_column(...)`, `op.rename_table(...)`, and
@@ -46,17 +46,24 @@ docstrings) and flags:
   `DROP COLUMN`, `RENAME COLUMN`, `RENAME TO`, or `DETACH PARTITION`
   (case-insensitive).
 
-Every flagged drop or rename needs an entry in `alembic/drops.toml` with the
-revision, the table, the columns (leave them out for a whole table or
-partition), and a one-line reason. When a target cannot be read statically (a
-variable or an f-string), the check fails until an entry naming what it drops
-is added. An entry for a new revision that matches no flagged drop fails as
-stale. Entries for older revisions are history; leave them in place.
+The checker applies two rules to every flagged drop or rename:
 
-Because the check is static and does not load the ORM, reviewers must confirm
-that the previous deployed release no longer reads the dropped or renamed table
-or column before approving a `alembic/drops.toml` entry. Reviewers also still
-need to catch what the static scan misses:
+- **Rule 1 (no override):** it parses the base branch's ORM model sources
+  (`tracecat/db/models.py` and any other module defining `__tablename__`) with
+  `ast` and fails if the base still maps the dropped or renamed table or
+  column. No `alembic/drops.toml` entry can override this; you must split the
+  change across two releases.
+- **Rule 2:** every other drop or rename needs an entry in `alembic/drops.toml`
+  with the revision, the table, the columns (leave them out for a whole table
+  or partition), and a one-line reason. When a target cannot be read statically
+  (a variable or an f-string), the check fails until an entry naming what it
+  drops is added (and still applies Rule 1 to that named target). An entry for
+  a new revision that matches no flagged drop fails as stale. Entries for older
+  revisions are history; leave them in place.
+
+Reviewers still need to confirm no live reads remain outside the ORM models
+(for example raw SQL queries or third-party base mixins) and catch what the
+static scan misses:
 
 - Runtime-built SQL (for example string concatenation, `str.join`, or SQL
   assembled in helper modules outside the revision file).
@@ -72,8 +79,9 @@ A contract change takes two PRs, released in order:
 2. After that release is deployed, add the revision that drops it and its
    `alembic/drops.toml` entry.
 
-To run the check locally against a base checkout, run
-`uv run python scripts/check_migration_drops.py --base-dir <base-checkout>/alembic`.
+To run the check locally, run
+`uv run python scripts/check_migration_drops.py --base-ref origin/main` (or
+`--base-root <base-checkout>`).
 
 ## What is safe in an upgrade migration
 
