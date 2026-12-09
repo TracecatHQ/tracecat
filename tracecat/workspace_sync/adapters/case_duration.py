@@ -34,7 +34,6 @@ from tracecat.db.models import (
     CaseDropdownDefinition,
     CaseDropdownOption,
     CaseDurationDefinition,
-    CaseTag,
 )
 from tracecat.exceptions import TracecatValidationError
 from tracecat.tiers.enums import Entitlement
@@ -91,75 +90,15 @@ _CASE_TAG_ADAPTER = CaseTagAdapter()
 _CASE_DROPDOWN_ADAPTER = CaseDropdownAdapter()
 
 
-async def _tag_dropdown_names(
-    adapter: CaseTagAdapter | CaseDropdownAdapter,
-    workspace_service: SyncMappingService,
-    rows: Sequence[tuple[uuid.UUID, str]],
-) -> tuple[dict[uuid.UUID, str], dict[str, uuid.UUID]]:
-    """Tags' or dropdowns' source IDs by ID, and IDs by name in a Git file.
-
-    Args:
-        adapter: The tag or dropdown adapter, which names each row's own
-            file.
-        workspace_service: Workspace-scoped sync service.
-        rows: Each row's ID and ref.
-
-    Returns:
-        Each row's source ID by row ID, for export, and each row's ID by
-        mapped source ID, else by ref, as the adapter's import resolves a
-        spec, for import.
-    """
-    source_ids = await adapter.source_ids(workspace_service)
-    row_ids = {ref: row_id for row_id, ref in rows}
-    existing_ids = set(row_ids.values())
-    # A mapping names its row even after a rename, so it wins over a ref.
-    row_ids.update(
-        {
-            source_id: local_id
-            for local_id, source_id in (
-                await adapter.source_ids_by_local_id(workspace_service)
-            ).items()
-            if local_id in existing_ids
-        }
-    )
-    return source_ids, row_ids
-
-
 async def _load_names(workspace_service: SyncMappingService) -> _WorkspaceNames:
     session = workspace_service.session
     workspace_id = workspace_service.workspace_id
+    tag_names = await _CASE_TAG_ADAPTER.sync_names(workspace_service)
+    dropdown_names = await _CASE_DROPDOWN_ADAPTER.sync_names(workspace_service)
+    # Options are named by ref, as the dropdown's own file lists them.
     # Column queries read the database, not loaded objects: a pull that
     # adds or deletes dropdown options in this session leaves already loaded
     # ``options`` collections stale, which a selectinload would not refresh.
-    tags = (
-        (
-            await session.execute(
-                select(CaseTag.id, CaseTag.ref).where(
-                    CaseTag.workspace_id == workspace_id
-                )
-            )
-        )
-        .tuples()
-        .all()
-    )
-    tag_source_ids, tag_ids = await _tag_dropdown_names(
-        _CASE_TAG_ADAPTER, workspace_service, tags
-    )
-    dropdowns = (
-        (
-            await session.execute(
-                select(CaseDropdownDefinition.id, CaseDropdownDefinition.ref).where(
-                    CaseDropdownDefinition.workspace_id == workspace_id
-                )
-            )
-        )
-        .tuples()
-        .all()
-    )
-    dropdown_source_ids, dropdown_ids = await _tag_dropdown_names(
-        _CASE_DROPDOWN_ADAPTER, workspace_service, dropdowns
-    )
-    # Options are named by ref, as the dropdown's own file lists them.
     options = (
         await session.execute(
             select(
@@ -178,10 +117,10 @@ async def _load_names(workspace_service: SyncMappingService) -> _WorkspaceNames:
     for definition_id, option_id, option_ref in options:
         option_refs.setdefault(definition_id, {})[str(option_id)] = option_ref
     return _WorkspaceNames(
-        tag_source_ids=tag_source_ids,
-        tag_ids=tag_ids,
-        dropdown_source_ids=dropdown_source_ids,
-        dropdown_ids=dropdown_ids,
+        tag_source_ids=tag_names.source_ids,
+        tag_ids=tag_names.local_ids,
+        dropdown_source_ids=dropdown_names.source_ids,
+        dropdown_ids=dropdown_names.local_ids,
         option_refs=option_refs,
         option_ids={
             dropdown_id: {ref: option_id for option_id, ref in refs.items()}

@@ -17,6 +17,8 @@ from tracecat.workspace_sync.adapters.base import (
     ProjectedResource,
     ResourceProjection,
     SyncMappingService,
+    SyncNames,
+    ref_order,
 )
 from tracecat.workspace_sync.adapters.bundled import BundledManifestAdapter
 from tracecat.workspace_sync.enums import SyncResourceType
@@ -49,22 +51,19 @@ class CaseTagAdapter(BundledManifestAdapter):
         self, workspace_service: SyncMappingService
     ) -> ResourceProjection:
         """Project case tags into specs."""
-        source_ids = await self.source_ids(workspace_service)
         tags = (
             await workspace_service.session.scalars(
-                select(CaseTag).where(
-                    CaseTag.workspace_id == workspace_service.workspace_id
-                )
+                select(CaseTag)
+                .where(CaseTag.workspace_id == workspace_service.workspace_id)
+                .order_by(*ref_order(CaseTag))  # ty: ignore[invalid-argument-type]
             )
         ).all()
-        tags_by_id = {tag.id: tag for tag in tags}
+        assigner = await self.source_id_assigner(workspace_service)
+        source_ids = assigner.assign_all((tag.id, tag.ref) for tag in tags)
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
-        # In ``source_ids`` order (ref, then id), so the output is stable.
-        for tag_id, source_id in source_ids.items():
-            # A tag deleted between the two reads has no row to project.
-            if (tag := tags_by_id.get(tag_id)) is None:
-                continue
+        for tag in tags:
+            source_id = source_ids[tag.id]
             specs[source_id] = CaseTagResourceSpec(
                 id=source_id,
                 name=tag.name,
@@ -73,36 +72,24 @@ class CaseTagAdapter(BundledManifestAdapter):
             resources.append(self.projected_resource(source_id, tag.id))
         return ResourceProjection(specs=specs, resources=resources)
 
-    async def source_ids(
-        self, workspace_service: SyncMappingService
-    ) -> dict[uuid.UUID, str]:
-        """Each tag's source ID, the ID its spec has in Git, by tag ID.
+    async def sync_names(self, workspace_service: SyncMappingService) -> SyncNames:
+        """Name every tag both ways, as its own file and its import do.
 
-        A mapped tag keeps its sync mapping's source ID. Others get one
-        minted from their ref, in (ref, then id) order, so a minted ID's
-        ``-2`` suffix always lands on the same tag. ``project`` names specs
-        with these, and other adapters use them to name tags in their own
-        files.
+        ``source_ids`` is what ``project`` names each tag's spec, so other
+        adapters use it to name tags in their own files. ``local_ids``
+        resolves a tag's Git name, its mapped source ID else its ref, back
+        to the tag.
 
         Args:
             workspace_service: Workspace-scoped sync service.
 
         Returns:
-            Every tag in the workspace, in (ref, then id) order.
+            Every tag in the workspace, named both ways.
         """
-        rows = (
-            (
-                await workspace_service.session.execute(
-                    select(CaseTag.id, CaseTag.ref)
-                    .where(CaseTag.workspace_id == workspace_service.workspace_id)
-                    .order_by(CaseTag.ref.asc(), CaseTag.id.asc())
-                )
-            )
-            .tuples()
-            .all()
+        return await self._sync_names(
+            workspace_service,
+            CaseTag,  # ty: ignore[invalid-argument-type]
         )
-        assigner = await self.source_id_assigner(workspace_service)
-        return {tag_id: assigner.assign(tag_id, ref) for tag_id, ref in rows}
 
     async def import_specs(
         self,
