@@ -22,12 +22,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { ScrollBar } from "@/components/ui/scroll-area"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
 const HEADER_HEIGHT = 32
@@ -276,18 +270,9 @@ function ResponseActionTableRow({
             </span>
           }
         />
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="truncate text-xs font-medium">
-                {responseAction.title}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" align="start" className="font-mono">
-              {responseAction.ref}
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+        <span className="truncate text-xs font-medium">
+          {responseAction.title}
+        </span>
       </div>
       <div
         role="gridcell"

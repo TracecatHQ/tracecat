@@ -359,7 +359,6 @@ function RowShell({
   icon,
   on,
   name,
-  slug,
   description,
   type,
   vendors,
@@ -371,7 +370,6 @@ function RowShell({
   icon: React.ReactNode
   on: boolean
   name: string
-  slug: string
   description: string
   type: string
   vendors: React.ReactNode
@@ -397,17 +395,8 @@ function RowShell({
         </span>
         <span className="truncate text-xs text-muted-foreground">{type}</span>
       </div>
-      <div role="cell" className="flex min-w-0">
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="truncate text-[12.5px] font-medium">{name}</span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" align="start" className="font-mono">
-              {slug}
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+      <div role="cell" className="truncate text-[12.5px] font-medium">
+        {name}
       </div>
       <div
         role="cell"
@@ -493,7 +482,6 @@ export function SkillRow({
       icon={<PyramidIcon className="size-4" />}
       on={skill.active}
       name={skill.title ?? skill.slug}
-      slug={skill.slug}
       description={skill.description}
       type="Skill"
       vendors={
@@ -552,7 +540,6 @@ export function AgentRow({
       icon={<MousePointerClickIcon className="size-4" />}
       on={agent.ready}
       name={agent.name}
-      slug={agent.slug}
       description={agent.description}
       type="Agent"
       vendors={activeConnections.map((connection) => (
@@ -666,7 +653,6 @@ export function WorkflowRow({
         icon={<WorkflowIcon className="size-4" />}
         on={isReady}
         name={workflow.title}
-        slug={workflow.alias}
         description={descriptionParts.join(" · ")}
         type="Workflow"
         vendors={requiredConnections.map((connection) => (
