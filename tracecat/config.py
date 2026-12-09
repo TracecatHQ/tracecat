@@ -767,6 +767,41 @@ TEMPORAL__TASK_TIMEOUT = os.environ.get("TEMPORAL__TASK_TIMEOUT") or "900"
 TEMPORAL__METRICS_PORT = os.environ.get("TEMPORAL__METRICS_PORT")
 """Port for the Temporal metrics server."""
 
+_DEFAULT_TEMPORAL_BACKLOG_POLL_QUEUES = ",".join(
+    (
+        "tracecat-task-queue:workflow",
+        "tracecat-task-queue:activity",
+        "shared-agent-queue:workflow",
+        "shared-agent-queue:activity",
+        "shared-action-queue:workflow",
+        "shared-action-queue:activity",
+        "shared-agent-executor-queue:activity",
+        "shared-background-queue:workflow",
+        "shared-background-queue:activity",
+    )
+)
+TEMPORAL__BACKLOG_POLL_QUEUES = (
+    os.environ.get("TEMPORAL__BACKLOG_POLL_QUEUES") or ""
+).strip() or _DEFAULT_TEMPORAL_BACKLOG_POLL_QUEUES
+"""Comma-separated ``<task_queue>:<workflow|activity>`` targets polled for backlog metrics."""
+
+TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS = int(
+    (os.environ.get("TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS") or "").strip() or 30
+)
+"""Interval in seconds between Temporal task queue backlog polls."""
+if TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS < 1:
+    raise ValueError("TEMPORAL__BACKLOG_POLL_INTERVAL_SECONDS must be at least 1")
+
+TEMPORAL__BACKLOG_POLL_METRICS_PORT = int(
+    (os.environ.get("TEMPORAL__BACKLOG_POLL_METRICS_PORT") or "").strip() or 9000
+)
+"""HTTP port for the Temporal task queue backlog poller Prometheus metrics server."""
+if not 1 <= TEMPORAL__BACKLOG_POLL_METRICS_PORT <= 65535:
+    raise ValueError(
+        "TEMPORAL__BACKLOG_POLL_METRICS_PORT is an invalid port: "
+        f"{TEMPORAL__BACKLOG_POLL_METRICS_PORT}"
+    )
+
 
 TEMPORAL__DISABLE_EAGER_ACTIVITY_EXECUTION = env_bool(
     "TEMPORAL__DISABLE_EAGER_ACTIVITY_EXECUTION", default=True
