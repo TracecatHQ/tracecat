@@ -311,7 +311,8 @@ export function ReadinessParts({
   )
 }
 
-const RESOURCE_GRID_COLUMNS = "96px minmax(260px, 1fr) 200px 72px 72px 64px"
+const RESOURCE_GRID_COLUMNS =
+  "96px minmax(180px, 1fr) minmax(160px, 240px) minmax(200px, 1.5fr) 200px 72px 72px 64px"
 
 /** Column headers for the built-in resources table. */
 export function ResourceTableHeader() {
@@ -323,6 +324,8 @@ export function ResourceTableHeader() {
     >
       <div role="columnheader">Type</div>
       <div role="columnheader">Name</div>
+      <div role="columnheader">Slug</div>
+      <div role="columnheader">Description</div>
       <div role="columnheader">Integrations</div>
       <div role="columnheader">Status</div>
       <div role="columnheader">Triggers</div>
@@ -357,7 +360,7 @@ function RowShell({
   icon,
   on,
   name,
-  mono,
+  slug,
   description,
   type,
   vendors,
@@ -368,8 +371,8 @@ function RowShell({
 }: {
   icon: React.ReactNode
   on: boolean
-  name: React.ReactNode
-  mono: boolean
+  name: string
+  slug: string
   description: string
   type: string
   vendors: React.ReactNode
@@ -381,7 +384,7 @@ function RowShell({
   return (
     <div
       role="row"
-      className="group/row grid min-h-10 items-center gap-x-3 border-b py-1.5 pl-4 pr-3"
+      className="group/row grid min-h-11 items-center gap-x-3 border-b py-2 pl-4 pr-3"
       style={{ gridTemplateColumns: RESOURCE_GRID_COLUMNS }}
     >
       <div role="cell" className="flex min-w-0 items-center gap-2">
@@ -395,18 +398,22 @@ function RowShell({
         </span>
         <span className="truncate text-xs text-muted-foreground">{type}</span>
       </div>
-      <div role="cell" className="min-w-0">
-        <span
-          className={cn(
-            "font-medium",
-            mono ? "font-mono text-xs" : "text-[12.5px]"
-          )}
-        >
-          {name}
-        </span>
-        <p className="truncate text-[11px] text-muted-foreground">
-          {description}
-        </p>
+      <div role="cell" className="truncate text-[12.5px] font-medium">
+        {name}
+      </div>
+      <div
+        role="cell"
+        className="truncate font-mono text-xs text-muted-foreground"
+        title={slug}
+      >
+        {slug}
+      </div>
+      <div
+        role="cell"
+        className="truncate text-xs text-muted-foreground"
+        title={description}
+      >
+        {description}
       </div>
       <div role="cell" className="flex min-w-0 flex-wrap items-center gap-1.5">
         {vendors}
@@ -485,7 +492,7 @@ export function SkillRow({
       icon={<PyramidIcon className="size-4" />}
       on={skill.active}
       name={skill.title ?? skill.slug}
-      mono={!skill.title}
+      slug={skill.slug}
       description={skill.description}
       type="Skill"
       vendors={
@@ -544,7 +551,7 @@ export function AgentRow({
       icon={<MousePointerClickIcon className="size-4" />}
       on={agent.ready}
       name={agent.name}
-      mono={false}
+      slug={agent.slug}
       description={agent.description}
       type="Agent"
       vendors={activeConnections.map((connection) => (
@@ -658,7 +665,7 @@ export function WorkflowRow({
         icon={<WorkflowIcon className="size-4" />}
         on={isReady}
         name={workflow.title}
-        mono={false}
+        slug={workflow.alias}
         description={descriptionParts.join(" · ")}
         type="Workflow"
         vendors={requiredConnections.map((connection) => (
