@@ -1,12 +1,11 @@
 """Replay and regular-activity scheduling tests for PR 3 (ENG-2878).
 
 Verifies that:
-1. Pre-patch histories recording ``resolve_run_limits_activity`` and
-   ``resolve_agent_config_activity`` as local-activity markers replay cleanly
-   on current workflow code.
-2. Post-patch executions schedule both activities as regular
-   ``ActivityTaskScheduled`` events on the workflow's own task queue, preserving
-   existing timeout and retry-policy shapes, while leaving untouched local
+1. Pre-patch histories recording ``resolve_run_limits_activity`` as a
+   local-activity marker replay cleanly on current ``DSLWorkflow`` code.
+2. Post-patch executions schedule ``resolve_run_limits_activity`` as a regular
+   ``ActivityTaskScheduled`` event on the workflow's own task queue with the
+   ``activity:retry_rollout`` retry policy, while leaving untouched local
    activities (``resolve_time_anchor_activity``,
    ``resolve_workflow_concurrency_limits_enabled_activity``) as local markers.
 """
@@ -14,49 +13,20 @@ Verifies that:
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import orjson
 import pytest
-import tracecat_ee.agent.workflows.durable as durable_workflow_module
 from temporalio import activity
-from temporalio import workflow as temporal_workflow
 from temporalio.api.history.v1 import ActivityTaskScheduledEventAttributes
 from temporalio.client import WorkflowHistory
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
-from tracecat_ee.agent.activities import (
-    BuildAgentToolDefsArgs,
-    BuildAgentToolDefsResult,
-    BuildToolDefsResult,
-    EmitSessionDoneInputs,
-    EmitSessionErrorInputs,
-)
-from tracecat_ee.agent.types import AgentWorkflowID
-from tracecat_ee.agent.workflows.durable import AgentWorkflowArgs, DurableAgentWorkflow
 
 from tests.shared import recorded_patch_ids
-from tests.temporal.durable_agent_failure_harness import (
-    mock_prepare_agent_run_activity,
-    mock_resolve_agent_config_activity,
-)
 from tracecat import config
-from tracecat.agent.executor.activity import AgentExecutorInput, AgentExecutorResult
-from tracecat.agent.schemas import RunAgentArgs
-from tracecat.agent.session.activities import (
-    CreateSessionInput,
-    CreateSessionResult,
-    FinalizeTurnInput,
-    FinalizeTurnResult,
-    LoadSessionInput,
-    LoadSessionResult,
-)
-from tracecat.agent.session.types import AgentSessionEntity
-from tracecat.agent.types import AgentConfig
-from tracecat.agent.worker import new_sandbox_runner as new_agent_sandbox_runner
 from tracecat.auth.types import Role
 from tracecat.dsl import workflow as dsl_workflow_module
 from tracecat.dsl._converter import get_data_converter
@@ -78,7 +48,7 @@ from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.storage import object as object_module
 from tracecat.storage.object import InlineObject
-from tracecat.temporal.patches import DurableAgentWorkflowPatch, WorkflowPatch
+from tracecat.temporal.patches import WorkflowPatch
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 
 pytestmark = [pytest.mark.temporal, pytest.mark.integration]
@@ -186,83 +156,6 @@ def _dsl_run_args(*, time_anchor: datetime | None = None) -> DSLRunArgs:
         ),
         time_anchor=time_anchor,
     )
-
-
-def _agent_workflow_args() -> AgentWorkflowArgs:
-    role = Role(
-        type="user",
-        user_id=uuid.uuid4(),
-        service_id="tracecat-api",
-        workspace_id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
-    )
-    return AgentWorkflowArgs(
-        role=role,
-        agent_args=RunAgentArgs(
-            session_id=uuid.uuid4(),
-            user_prompt="Check regular activity scheduling",
-            config=AgentConfig(
-                model_name="gpt-4o-mini",
-                model_provider="openai",
-                actions=[],
-            ),
-        ),
-        entity_type=AgentSessionEntity.WORKFLOW,
-        entity_id=uuid.uuid4(),
-    )
-
-
-def _agent_stub_activities() -> list[Callable[..., Any]]:
-    @activity.defn(name="load_session_activity")
-    async def load_session(_input: LoadSessionInput) -> LoadSessionResult:
-        return LoadSessionResult(found=False)
-
-    @activity.defn(name="create_session_activity")
-    async def create_session(input: CreateSessionInput) -> CreateSessionResult:
-        return CreateSessionResult(session_id=input.session_id, success=True)
-
-    @activity.defn(name="build_agent_tool_definitions")
-    async def build_tool_defs(
-        args: BuildAgentToolDefsArgs,
-    ) -> BuildAgentToolDefsResult:
-        lock = RegistryLock(origins={}, actions={})
-        return BuildAgentToolDefsResult(
-            scopes={
-                scope.scope: BuildToolDefsResult(
-                    tool_definitions={},
-                    registry_lock=lock,
-                )
-                for scope in args.scopes
-            }
-        )
-
-    @activity.defn(name="run_agent_activity")
-    async def run_agent(_input: AgentExecutorInput) -> AgentExecutorResult:
-        return AgentExecutorResult(success=True, output={"ok": True})
-
-    @activity.defn(name="emit_session_error")
-    async def emit_error(_input: EmitSessionErrorInputs) -> None:
-        return None
-
-    @activity.defn(name="finalize_turn_activity")
-    async def finalize_turn(_input: FinalizeTurnInput) -> FinalizeTurnResult:
-        return FinalizeTurnResult(terminal_done_emitted=True)
-
-    @activity.defn(name="emit_session_done")
-    async def emit_done(_input: EmitSessionDoneInputs) -> None:
-        return None
-
-    return [
-        mock_resolve_agent_config_activity(),
-        mock_prepare_agent_run_activity(load_session=load_session),
-        load_session,
-        create_session,
-        build_tool_defs,
-        run_agent,
-        emit_error,
-        finalize_turn,
-        emit_done,
-    ]
 
 
 async def _run_dsl(
@@ -382,11 +275,19 @@ async def test_dsl_workflow_run_limits_replays_pre_patch_local_history_and_sched
     attrs = run_limits_scheduled[0]
     assert attrs.task_queue.name == post_queue
     assert attrs.start_to_close_timeout.ToTimedelta() == timedelta(seconds=30)
-    expected_policy = RETRY_POLICIES["activity:fail_fast"]
+    expected_policy = RETRY_POLICIES["activity:retry_rollout"]
     assert attrs.retry_policy.maximum_attempts == expected_policy.maximum_attempts
     assert (
         attrs.retry_policy.initial_interval.ToTimedelta()
         == expected_policy.initial_interval
+    )
+    assert (
+        attrs.retry_policy.maximum_interval.ToTimedelta()
+        == expected_policy.maximum_interval
+    )
+    assert attrs.retry_policy.backoff_coefficient == expected_policy.backoff_coefficient
+    assert list(attrs.retry_policy.non_retryable_error_types) == list(
+        expected_policy.non_retryable_error_types or ()
     )
 
     # Replay post-patch regular-activity history on unmodified DSLWorkflow.
@@ -415,139 +316,3 @@ async def test_dsl_workflow_pre_admission_run_limits_history_replays_cleanly(
     )
 
     await _replay_dsl(local_temporal_env, legacy_history)
-
-
-async def _run_durable_agent(
-    env: WorkflowEnvironment,
-    *,
-    monkeypatch: pytest.MonkeyPatch,
-    disabled_patches: set[DurableAgentWorkflowPatch],
-) -> tuple[WorkflowHistory, str]:
-    client = env.client
-    task_queue = f"agent-prep-regular-{uuid.uuid4()}"
-    monkeypatch.setattr(config, "TRACECAT__AGENT_EXECUTOR_QUEUE", task_queue)
-    monkeypatch.setattr(config, "TRACECAT__EXECUTOR_QUEUE", task_queue)
-    monkeypatch.setattr(durable_workflow_module, "mint_mcp_token", lambda **_: "mcp")
-    monkeypatch.setattr(
-        durable_workflow_module, "mint_agent_otel_token", lambda **_: "otel"
-    )
-
-    orig_patched = temporal_workflow.patched
-    with monkeypatch.context() as patch_ctx:
-        if disabled_patches:
-            patch_ctx.setattr(
-                temporal_workflow,
-                "patched",
-                lambda patch_id: (
-                    False if patch_id in disabled_patches else orig_patched(patch_id)
-                ),
-            )
-        args = _agent_workflow_args()
-        with ThreadPoolExecutor(max_workers=4) as executor:
-            async with Worker(
-                client=client,
-                task_queue=task_queue,
-                activities=_agent_stub_activities(),
-                workflows=[DurableAgentWorkflow],
-                workflow_runner=new_agent_sandbox_runner(),
-                interceptors=[RuntimeErrorAttributionInterceptor()],
-                activity_executor=executor,
-            ):
-                handle = await client.start_workflow(
-                    DurableAgentWorkflow.run,
-                    args,
-                    id=AgentWorkflowID(args.agent_args.session_id),
-                    task_queue=task_queue,
-                    retry_policy=RETRY_POLICIES["workflow:fail_fast"],
-                    execution_timeout=timedelta(seconds=30),
-                )
-                result = await handle.result()
-                assert result.output == {"ok": True}
-                history = await handle.fetch_history()
-    return history, task_queue
-
-
-async def _replay_durable_agent(
-    env: WorkflowEnvironment, history: WorkflowHistory
-) -> None:
-    result = await Replayer(
-        workflows=[DurableAgentWorkflow],
-        workflow_runner=new_agent_sandbox_runner(),
-        data_converter=env.client.data_converter,
-        interceptors=[RuntimeErrorAttributionInterceptor()],
-    ).replay_workflow(history, raise_on_replay_failure=False)
-    assert result.replay_failure is None
-
-
-@pytest.mark.anyio
-async def test_durable_agent_workflow_resolve_config_replays_pre_patch_local_history_and_schedules_regular_activity(
-    local_temporal_env: WorkflowEnvironment,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Pre-patch local resolve_agent_config_activity histories replay cleanly; post-patch schedules a regular activity."""
-    # Era 1: pre-PREP_REGULAR_ACTIVITIES (and pre-BATCH_PREP_ACTIVITIES) local activity.
-    pre_patch_history, _ = await _run_durable_agent(
-        local_temporal_env,
-        monkeypatch=monkeypatch,
-        disabled_patches={
-            DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES,
-            DurableAgentWorkflowPatch.PREP_REGULAR_ACTIVITIES,
-        },
-    )
-    pre_patch_ids = await recorded_patch_ids(
-        local_temporal_env.client, pre_patch_history
-    )
-    assert DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG in pre_patch_ids
-    assert DurableAgentWorkflowPatch.PREP_REGULAR_ACTIVITIES not in pre_patch_ids
-    assert "resolve_agent_config_activity" in _local_activity_types(pre_patch_history)
-    assert "resolve_agent_config_activity" not in _scheduled_activity_attrs(
-        pre_patch_history
-    )
-
-    # Replay pre-patch local-activity history on unmodified DurableAgentWorkflow.
-    await _replay_durable_agent(local_temporal_env, pre_patch_history)
-
-    # Era 2: _resolve_config path with PREP_REGULAR_ACTIVITIES enabled schedules regular activity.
-    regular_history, regular_queue = await _run_durable_agent(
-        local_temporal_env,
-        monkeypatch=monkeypatch,
-        disabled_patches={DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES},
-    )
-    regular_patch_ids = await recorded_patch_ids(
-        local_temporal_env.client, regular_history
-    )
-    assert DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG in regular_patch_ids
-    assert DurableAgentWorkflowPatch.PREP_REGULAR_ACTIVITIES in regular_patch_ids
-    assert _local_activity_types(regular_history) == []
-
-    scheduled = _scheduled_activity_attrs(regular_history)
-    resolve_scheduled = scheduled["resolve_agent_config_activity"]
-    assert len(resolve_scheduled) == 1
-    attrs = resolve_scheduled[0]
-    assert attrs.task_queue.name == regular_queue
-    assert attrs.start_to_close_timeout.ToTimedelta() == timedelta(seconds=30)
-    expected_policy = RETRY_POLICIES["activity:fail_slow"]
-    assert attrs.retry_policy.maximum_attempts == expected_policy.maximum_attempts
-    assert (
-        attrs.retry_policy.initial_interval.ToTimedelta()
-        == expected_policy.initial_interval
-    )
-    assert attrs.retry_policy.backoff_coefficient == expected_policy.backoff_coefficient
-
-    # Replay post-patch regular-activity history on unmodified DurableAgentWorkflow.
-    await _replay_durable_agent(local_temporal_env, regular_history)
-
-    # Era 3: default unmodified DurableAgentWorkflow continues using batched regular prep.
-    batched_history, _ = await _run_durable_agent(
-        local_temporal_env,
-        monkeypatch=monkeypatch,
-        disabled_patches=set(),
-    )
-    batched_patch_ids = await recorded_patch_ids(
-        local_temporal_env.client, batched_history
-    )
-    assert DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES in batched_patch_ids
-    assert DurableAgentWorkflowPatch.PREP_REGULAR_ACTIVITIES not in batched_patch_ids
-    assert _local_activity_types(batched_history) == []
-    assert "prepare_agent_run_activity" in _scheduled_activity_attrs(batched_history)
-    await _replay_durable_agent(local_temporal_env, batched_history)

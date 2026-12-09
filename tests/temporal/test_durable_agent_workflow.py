@@ -1681,11 +1681,7 @@ async def test_agent_workflow_resolves_turn_bindings_and_replays(
             "patched",
             lambda patch_id: (
                 False
-                if patch_id
-                in {
-                    DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES,
-                    DurableAgentWorkflowPatch.PREP_REGULAR_ACTIVITIES,
-                }
+                if patch_id == DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES
                 else orig_patched(patch_id)
             ),
         )
@@ -3705,10 +3701,7 @@ async def test_agent_workflow_batch_prep_6_scope_gateway_event_history_and_repla
                 DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG,
             }
         elif mode == "local_resolve_config":
-            disabled_patches = {
-                DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES,
-                DurableAgentWorkflowPatch.PREP_REGULAR_ACTIVITIES,
-            }
+            disabled_patches = {DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES}
 
         orig_patched = temporal_workflow.patched
         with monkeypatch.context() as patch_ctx:
@@ -3817,7 +3810,6 @@ async def test_agent_workflow_batch_prep_6_scope_gateway_event_history_and_repla
     assert DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES not in pre_resolve_patch_ids
     assert DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG in local_patch_ids
     assert DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES not in local_patch_ids
-    assert DurableAgentWorkflowPatch.PREP_REGULAR_ACTIVITIES not in local_patch_ids
     assert DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES in post_patch_ids
     assert DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG not in post_patch_ids
 
@@ -3997,10 +3989,7 @@ async def test_agent_workflow_batch_prep_resumed_session_replay(
                 DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG,
             }
         elif mode == "local_resolve_config":
-            disabled_patches = {
-                DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES,
-                DurableAgentWorkflowPatch.PREP_REGULAR_ACTIVITIES,
-            }
+            disabled_patches = {DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES}
 
         orig_patched = temporal_workflow.patched
         with monkeypatch.context() as patch_ctx:
@@ -4244,11 +4233,7 @@ async def test_agent_workflow_replays_activated_per_turn_history_after_remote_ga
             "patched",
             lambda patch_id: (
                 False
-                if patch_id
-                in {
-                    DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES,
-                    DurableAgentWorkflowPatch.PREP_REGULAR_ACTIVITIES,
-                }
+                if patch_id == DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES
                 else orig_patched(patch_id)
             ),
         )

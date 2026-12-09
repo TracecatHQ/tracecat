@@ -478,7 +478,7 @@ class DSLWorkflow:
                     resolve_run_limits_activity,
                     arg=self.organization_id,
                     start_to_close_timeout=timedelta(seconds=30),
-                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                    retry_policy=RETRY_POLICIES["activity:retry_rollout"],
                 )
             else:
                 snapshot = await workflow.execute_local_activity(

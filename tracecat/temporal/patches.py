@@ -77,4 +77,3 @@ class DurableAgentWorkflowPatch(StrEnum):
     # Reused once; safe only because no environment ever ran #4507 (2be33abcf).
     # The mist pin must move past this PR before any mist release or staging deploy.
     BATCH_PREP_ACTIVITIES = "durable-agent-batch-prep-activities-v1"
-    PREP_REGULAR_ACTIVITIES = "durable-agent-prep-regular-activities-v1"

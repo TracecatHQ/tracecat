@@ -596,6 +596,10 @@ async def test_run_resolves_limits_in_one_regular_activity() -> None:
         execute_activity_mock.await_args_list[0].args[0]
         is dsl_workflow_module.resolve_run_limits_activity
     )
+    assert (
+        execute_activity_mock.await_args_list[0].kwargs["retry_policy"]
+        == dsl_workflow_module.RETRY_POLICIES["activity:retry_rollout"]
+    )
     local_activity_mock.assert_not_awaited()
     assert workflow._max_actions_per_run == 7
     assert isinstance(result, InlineObject)
@@ -641,6 +645,10 @@ async def test_run_pre_regular_activity_patch_keeps_local_run_limits() -> None:
     assert (
         local_activity_mock.await_args_list[0].args[0]
         is dsl_workflow_module.resolve_run_limits_activity
+    )
+    assert (
+        local_activity_mock.await_args_list[0].kwargs["retry_policy"]
+        == dsl_workflow_module.RETRY_POLICIES["activity:fail_fast"]
     )
     execute_activity_mock.assert_not_awaited()
     assert workflow._max_actions_per_run == 7

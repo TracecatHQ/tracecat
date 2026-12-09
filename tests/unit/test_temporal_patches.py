@@ -85,7 +85,6 @@ def test_durable_agent_workflow_patch_ids_are_history_stable() -> None:
             "durable-agent-deny-unlisted-approved-actions-v1"
         ),
         "BATCH_PREP_ACTIVITIES": "durable-agent-batch-prep-activities-v1",
-        "PREP_REGULAR_ACTIVITIES": "durable-agent-prep-regular-activities-v1",
     }
 
 
