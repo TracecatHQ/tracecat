@@ -3779,6 +3779,41 @@
     },
     {
       "model_provider": "openai",
+      "model_name": "gpt-5.6-cyber",
+      "metadata": {
+        "cache_creation_input_token_cost": 1.5625e-05,
+        "cache_read_input_token_cost": 1.25e-06,
+        "input_cost_per_token": 1.25e-05,
+        "max_input_tokens": 272000,
+        "max_output_tokens": 128000,
+        "max_tokens": 128000,
+        "output_cost_per_token": 7.5e-05,
+        "supported_endpoints": [
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
+        "supports_pdf_input": true,
+        "supports_prompt_caching": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_system_messages": true,
+        "supports_tool_choice": true,
+        "supports_vision": true,
+        "supports_web_search": true,
+        "provider": "openai"
+      }
+    },
+    {
+      "model_provider": "openai",
       "model_name": "gpt-6-astra",
       "metadata": {
         "cache_creation_input_token_cost": 1.25e-05,
@@ -3915,6 +3950,43 @@
         "supports_xhigh_reasoning_effort": true,
         "supports_max_reasoning_effort": true,
         "supports_minimal_reasoning_effort": false,
+        "provider": "openai"
+      }
+    },
+    {
+      "model_provider": "openai",
+      "model_name": "gpt-6-cyber",
+      "metadata": {
+        "cache_creation_input_token_cost": 2.5e-05,
+        "cache_creation_input_token_cost_above_272k_tokens": 5e-05,
+        "cache_read_input_token_cost": 2e-06,
+        "cache_read_input_token_cost_above_272k_tokens": 4e-06,
+        "input_cost_per_token": 2e-05,
+        "input_cost_per_token_above_272k_tokens": 4e-05,
+        "max_input_tokens": 922000,
+        "max_output_tokens": 128000,
+        "max_tokens": 128000,
+        "output_cost_per_token": 0.0001,
+        "output_cost_per_token_above_272k_tokens": 0.00015,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_pdf_input": true,
+        "supports_prompt_caching": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_vision": true,
+        "supports_web_search": true,
         "provider": "openai"
       }
     },

@@ -105,6 +105,27 @@ def test_parse_retired_models_keeps_valid_entries_only() -> None:
     assert bundled.parse_retired_models({"retired": {"bad": "shape"}}) == {}
 
 
+def test_platform_catalog_includes_openai_cyber_models() -> None:
+    entries = {
+        entry.model_name: entry
+        for entry in loader.get_platform_catalog_models()
+        if entry.model_provider == "openai"
+    }
+
+    assert {"gpt-6-cyber", "gpt-5.6-cyber"}.issubset(entries)
+    gpt_6_cyber = entries["gpt-6-cyber"].metadata
+    gpt_5_6_cyber = entries["gpt-5.6-cyber"].metadata
+    assert gpt_6_cyber["input_cost_per_token"] == 2e-05
+    assert gpt_6_cyber["output_cost_per_token"] == 0.0001
+    assert gpt_6_cyber["cache_read_input_token_cost"] == 2e-06
+    assert gpt_6_cyber["max_input_tokens"] == 922000
+    assert gpt_5_6_cyber["input_cost_per_token"] == 1.25e-05
+    assert gpt_5_6_cyber["output_cost_per_token"] == 7.5e-05
+    assert gpt_5_6_cyber["cache_read_input_token_cost"] == 1.25e-06
+    assert gpt_5_6_cyber["max_input_tokens"] == 272000
+    assert gpt_5_6_cyber["supported_endpoints"] == ["/v1/responses"]
+
+
 def test_platform_catalog_includes_gpt_6_2_astra_and_sol() -> None:
     entries = {
         entry.model_name: entry
