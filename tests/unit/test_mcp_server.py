@@ -10712,6 +10712,8 @@ async def test_request_audit_middleware_sets_context_during_tool_call(
     from tracecat.mcp import middleware as mcp_middleware
 
     fake_request = SimpleNamespace(
+        method="POST",
+        url=SimpleNamespace(path="/mcp"),
         headers={"X-Forwarded-For": "203.0.113.7, 10.0.0.1", "User-Agent": "curl/8.5"},
         client=SimpleNamespace(host="10.0.0.2"),
     )
