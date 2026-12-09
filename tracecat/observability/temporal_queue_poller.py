@@ -39,10 +39,15 @@ import contextlib
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from enum import StrEnum
 from typing import Final, Protocol
-from urllib.parse import urlsplit
 
+import uvicorn
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse, Response
+from starlette.routing import Route
 from temporalio.api.enums.v1 import TaskQueueType
 from temporalio.api.taskqueue.v1 import TaskQueue
 from temporalio.api.workflowservice.v1 import (
@@ -53,15 +58,14 @@ from temporalio.api.workflowservice.v1 import (
 from tracecat import config
 from tracecat.dsl.client import get_temporal_client
 from tracecat.logger import logger
-from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
+from tracecat.temporal.worker_lifecycle import (
+    WorkerOwnedUvicornServer,
+    run_worker_entrypoint,
+)
 
 DEFAULT_RPC_TIMEOUT_SECONDS: Final[float] = 10.0
 MIN_TEMPORAL_SERVER_VERSION: Final[str] = "1.28.0"
 _PROMETHEUS_CONTENT_TYPE: Final[str] = "text/plain; version=0.0.4; charset=utf-8"
-_TEXT_CONTENT_TYPE: Final[str] = "text/plain; charset=utf-8"
-_HTTP_MAX_HEADER_BYTES: Final[int] = 8192
-_HTTP_IO_TIMEOUT_SECONDS: Final[float] = 5.0
-_HTTP_MAX_CONCURRENT_REQUESTS: Final[int] = 64
 
 
 class QueueType(StrEnum):
@@ -94,20 +98,14 @@ class QueueSample:
     poller_count: int
 
 
-@dataclass(frozen=True, slots=True)
-class _HttpResponse:
-    status: str
-    body: bytes
-    content_type: str = _TEXT_CONTENT_TYPE
-    head_only: bool = False
-    extra_headers: tuple[str, ...] = ()
-
-
 class TaskQueueDescriber(Protocol):
     """Minimal Temporal workflow-service protocol used by the backlog poller."""
 
     async def describe_task_queue(
-        self, req: DescribeTaskQueueRequest
+        self,
+        req: DescribeTaskQueueRequest,
+        *,
+        timeout: timedelta | None = None,
     ) -> DescribeTaskQueueResponse: ...
 
 
@@ -214,9 +212,9 @@ class TemporalQueuePoller:
             report_stats=True,
         )
         try:
-            response = await asyncio.wait_for(
-                workflow_service.describe_task_queue(request),
-                timeout=self.rpc_timeout_seconds,
+            response = await workflow_service.describe_task_queue(
+                request,
+                timeout=timedelta(seconds=self.rpc_timeout_seconds),
             )
             self._samples[target] = _extract_sample(response)
             self._missing_stats_logged.discard(target)
@@ -307,116 +305,40 @@ class TemporalQueuePoller:
         return "\n".join(lines) + "\n"
 
 
-def _route_http_request(
-    poller: TemporalQueuePoller, raw_request: bytes
-) -> _HttpResponse:
-    parts = raw_request.split(b"\r\n", 1)[0].decode("latin-1").split(" ")
-    if len(parts) != 3 or not parts[2].startswith("HTTP/"):
-        return _HttpResponse("400 Bad Request", b"bad request\n")
-    method, raw_target, _ = parts
-    if method not in ("GET", "HEAD"):
-        return _HttpResponse(
-            "405 Method Not Allowed",
-            b"method not allowed\n",
-            extra_headers=("Allow: GET, HEAD",),
+def create_metrics_app(poller: TemporalQueuePoller) -> Starlette:
+    """Build the Starlette app serving ``/metrics`` and ``/healthz``."""
+
+    async def metrics(_request: Request) -> Response:
+        return Response(
+            content=poller.render_metrics(),
+            media_type=_PROMETHEUS_CONTENT_TYPE,
         )
-    try:
-        path = urlsplit(raw_target).path
-    except ValueError:
-        return _HttpResponse("400 Bad Request", b"bad request\n")
-    head_only = method == "HEAD"
-    if path == "/metrics":
-        return _HttpResponse(
-            "200 OK",
-            poller.render_metrics().encode("utf-8"),
-            content_type=_PROMETHEUS_CONTENT_TYPE,
-            head_only=head_only,
-        )
-    if path == "/healthz":
-        return _HttpResponse("200 OK", b"ok\n", head_only=head_only)
-    return _HttpResponse("404 Not Found", b"not found\n", head_only=head_only)
 
+    async def healthz(_request: Request) -> PlainTextResponse:
+        return PlainTextResponse("ok\n")
 
-async def _write_http_response(
-    writer: asyncio.StreamWriter, response: _HttpResponse
-) -> None:
-    headers = [
-        f"HTTP/1.1 {response.status}",
-        f"Content-Type: {response.content_type}",
-        f"Content-Length: {len(response.body)}",
-        "Connection: close",
-        *response.extra_headers,
-    ]
-    payload = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii")
-    if not response.head_only:
-        payload += response.body
-    writer.write(payload)
-    await asyncio.wait_for(writer.drain(), timeout=_HTTP_IO_TIMEOUT_SECONDS)
-
-
-async def _handle_http_client(
-    poller: TemporalQueuePoller,
-    reader: asyncio.StreamReader,
-    writer: asyncio.StreamWriter,
-    semaphore: asyncio.Semaphore,
-) -> None:
-    acquired = False
-    try:
-        try:
-            await asyncio.wait_for(semaphore.acquire(), timeout=1.0)
-            acquired = True
-        except TimeoutError:
-            await _write_http_response(
-                writer, _HttpResponse("503 Service Unavailable", b"server busy\n")
-            )
-            return
-
-        try:
-            raw_request = await asyncio.wait_for(
-                reader.readuntil(b"\r\n\r\n"),
-                timeout=_HTTP_IO_TIMEOUT_SECONDS,
-            )
-        except asyncio.IncompleteReadError:
-            return
-        except asyncio.LimitOverrunError:
-            response = _HttpResponse(
-                "431 Request Header Fields Too Large", b"request headers too large\n"
-            )
-        except TimeoutError:
-            response = _HttpResponse("408 Request Timeout", b"request timeout\n")
-        else:
-            response = _route_http_request(poller, raw_request)
-        await _write_http_response(writer, response)
-    except (ConnectionError, OSError, TimeoutError):
-        pass
-    finally:
-        if acquired:
-            semaphore.release()
-        writer.close()
-        with contextlib.suppress(ConnectionError, OSError):
-            await writer.wait_closed()
-
-
-async def start_metrics_server(
-    poller: TemporalQueuePoller,
-    *,
-    host: str = "0.0.0.0",
-    port: int = config.TEMPORAL__BACKLOG_POLL_METRICS_PORT,
-) -> asyncio.Server:
-    """Start the stdlib asyncio HTTP server serving ``/metrics`` and ``/healthz``."""
-    semaphore = asyncio.Semaphore(_HTTP_MAX_CONCURRENT_REQUESTS)
-
-    async def client_connected(
-        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
-        await _handle_http_client(poller, reader, writer, semaphore)
-
-    return await asyncio.start_server(
-        client_connected,
-        host=host,
-        port=port,
-        limit=_HTTP_MAX_HEADER_BYTES,
+    return Starlette(
+        routes=[
+            Route("/metrics", metrics, methods=["GET", "HEAD"]),
+            Route("/healthz", healthz, methods=["GET", "HEAD"]),
+        ]
     )
+
+
+async def _wait_for_server_started(
+    server: WorkerOwnedUvicornServer,
+    server_task: asyncio.Task[None],
+    *,
+    port: int,
+) -> None:
+    for _ in range(50):
+        if server.started:
+            return
+        if server_task.done():
+            await server_task
+            raise RuntimeError(f"Metrics server exited before binding port {port}")
+        await asyncio.sleep(0.1)
+    raise RuntimeError(f"Metrics server did not start within 5s on port {port}")
 
 
 async def main(shutdown_event: asyncio.Event | None = None) -> None:
@@ -432,8 +354,17 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         targets=targets,
     )
 
-    server = await start_metrics_server(poller, port=port)
+    uvicorn_config = uvicorn.Config(
+        create_metrics_app(poller),
+        host="0.0.0.0",
+        port=port,
+        log_level="warning",
+        access_log=False,
+    )
+    server = WorkerOwnedUvicornServer(uvicorn_config)
+    server_task = asyncio.create_task(server.serve())
     try:
+        await _wait_for_server_started(server, server_task, port=port)
         logger.info(
             "Temporal queue backlog poller HTTP server listening",
             port=port,
@@ -441,27 +372,21 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             target_count=len(targets),
             interval_seconds=interval_seconds,
         )
-        connect_task = asyncio.create_task(get_temporal_client())
-        shutdown_task = asyncio.create_task(shutdown_event.wait())
-        done, pending = await asyncio.wait(
-            (connect_task, shutdown_task),
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        for task in pending:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-        if shutdown_event.is_set() and connect_task not in done:
-            return
-        client = connect_task.result()
+        client = await get_temporal_client()
         await poller.run(
             client.workflow_service,
             shutdown_event,
             interval_seconds=interval_seconds,
         )
     finally:
-        server.close()
-        await server.wait_closed()
+        if not server_task.done():
+            server.should_exit = True
+            try:
+                await asyncio.wait_for(server_task, timeout=5.0)
+            except TimeoutError:
+                server_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await server_task
 
 
 if __name__ == "__main__":
