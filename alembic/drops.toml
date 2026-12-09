@@ -1,15 +1,14 @@
-# Tables and columns that migrations drop on purpose.
+# Tables and columns that migrations drop or rename on purpose.
 #
-# CI (scripts/check_migration_drops.py) fails a pull request whose new
-# revisions drop a table or column without a matching entry here, or with an
-# entry here that matches no drop. Entries for older revisions are history.
-# A drop of something the PR base commit's ORM still maps fails even with an
-# entry. See alembic/AGENTS.md, "Dropping tables and columns".
+# CI (scripts/check_migration_drops.py) scans new revision files statically and
+# fails a pull request whose new revisions drop, rename, or detach a table,
+# column, or partition without a matching entry here, or with an entry here
+# that matches no flagged drop. Entries for older revisions are history.
+# See alembic/AGENTS.md, "Dropping tables and columns".
 #
-# One entry per revision and table. Leave out `columns` when the whole table
-# is dropped. Prefix the table with its schema when it is not public.
-# An entry for a partitioned table also covers the same drop on its
-# partitions. A partition dropped or changed on its own needs its own entry.
+# One entry per revision and table. Leave out `columns` when a whole table or
+# partition is dropped, renamed, or detached. Prefix the table with its schema
+# when it is not public.
 #
 # [[drop]]
 # revision = "0123456789ab"

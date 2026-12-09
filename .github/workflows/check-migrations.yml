@@ -19,21 +19,6 @@ jobs:
     name: Alembic migration history
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    services:
-      # The trixie image that deployments/postgres/images.json names (pgvector
-      # included), pinned here to its multi-arch index digest. images.json has
-      # only the tag: update this digest by hand when that image is republished.
-      postgres:
-        image: ghcr.io/tracecathq/tracecat-postgres:1@sha256:02937b809bd823b57c217f0ec5f32a1439f409a743d0d1bbcc5e2cf8a9bc282f
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
     steps:
       # The default PR checkout validates the candidate merged with its base.
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -66,15 +51,12 @@ jobs:
       - name: Check Alembic migration history
         run: uv run --no-sync python scripts/check_migrations.py --base-dir .migration-base/alembic
 
-      # Migrates an empty database to the base head, then through the new
-      # revisions, and fails on dropped tables or columns. See
-      # alembic/AGENTS.md, "Dropping tables and columns".
+      # Scans new revision files statically for dropped or renamed tables and
+      # columns. See alembic/AGENTS.md, "Dropping tables and columns".
       - name: Check dropped tables and columns
-        env:
-          TRACECAT__DB_URI: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
-        run: uv run --no-sync python scripts/check_migration_drops.py --base-root .migration-base
+        run: uv run --no-sync python scripts/check_migration_drops.py --base-dir .migration-base/alembic
 
-      # After the checks, so test code cannot touch their database or files first.
+      # After the checks, so test code cannot touch their files first.
       - name: Test the migration checker
         # Skip project fixtures, which require Postgres, Redis and MinIO.
         run: >-

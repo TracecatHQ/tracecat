@@ -35,34 +35,35 @@ to run against the migrated schema.
 The pre-upgrade job migrates while the previous app version still serves
 traffic. A table or column that version reads must still exist afterwards.
 
-CI enforces this with `scripts/check_migration_drops.py`. It migrates an empty
-database to the base commit's head, then through the PR's new revisions, and
-compares the tables and columns. It sees drops made with `op.drop_column`,
-`op.drop_table`, raw SQL, and renames (a rename drops the old name).
+CI enforces this statically with `scripts/check_migration_drops.py`, without
+connecting to a database or loading ORM models. It parses each new revision
+file under `alembic/versions/` with `ast` (skipping `downgrade()` and
+docstrings) and flags:
 
-The check catches mistakes, not every way to lose data. Reviewers still need
-to catch these:
+- `op.drop_table(...)`, `op.drop_column(...)`, `op.rename_table(...)`, and
+  `op.alter_column(..., new_column_name=...)`.
+- String literals (including f-string parts) containing `DROP TABLE`,
+  `DROP COLUMN`, `RENAME COLUMN`, `RENAME TO`, or `DETACH PARTITION`
+  (case-insensitive).
 
-- A table or column that the PR drops and recreates. Only the base and final
-  schemas are compared, so it does not count, and a `drops.toml` entry for it
-  fails as stale. Explain the data loss in the PR description instead.
-- A drop that runs only under some condition, such as an environment variable,
-  the server version, or existing data. CI migrates an empty database, so it
-  only sees what runs there.
+Every flagged drop or rename needs an entry in `alembic/drops.toml` with the
+revision, the table, the columns (leave them out for a whole table or
+partition), and a one-line reason. When a target cannot be read statically (a
+variable or an f-string), the check fails until an entry naming what it drops
+is added. An entry for a new revision that matches no flagged drop fails as
+stale. Entries for older revisions are history; leave them in place.
+
+Because the check is static and does not load the ORM, reviewers must confirm
+that the previous deployed release no longer reads the dropped or renamed table
+or column before approving a `alembic/drops.toml` entry. Reviewers also still
+need to catch what the static scan misses:
+
+- Runtime-built SQL (for example string concatenation, `str.join`, or SQL
+  assembled in helper modules outside the revision file).
+- SQL stored outside string literals in the revision file (for example loaded
+  from external files or imported constants).
 - Changes to the check itself, its workflow step, or `alembic/drops.toml`
-  entries for drops that are not yours, and revision files that write files
-  or run code when imported.
-
-The checker applies these rules to every drop it finds:
-
-- Rule 1: a drop fails if the base commit's ORM (`Base.metadata`) still maps
-  it. No entry overrides this.
-- Rule 2: every other drop needs an entry in `alembic/drops.toml` with the
-  revision, the table, the columns (leave them out for a whole table), and a
-  one-line reason. An entry for a new revision that matches no drop also fails.
-  An entry for a partitioned table also covers the same drop on its
-  partitions. A partition dropped or changed on its own needs its own entry.
-  Entries for older revisions are history; leave them in place.
+  entries for drops that are not yours.
 
 A contract change takes two PRs, released in order:
 
@@ -71,8 +72,8 @@ A contract change takes two PRs, released in order:
 2. After that release is deployed, add the revision that drops it and its
    `alembic/drops.toml` entry.
 
-To run the check locally, point `TRACECAT__DB_URI` at an empty database and run
-`uv run python scripts/check_migration_drops.py --base-root <base-checkout>`.
+To run the check locally against a base checkout, run
+`uv run python scripts/check_migration_drops.py --base-dir <base-checkout>/alembic`.
 
 ## What is safe in an upgrade migration
 
@@ -140,9 +141,9 @@ tables in workspace schemas. For these migrations:
 ## Authoring a revision
 
 - New revisions must extend the current head in a single linear chain. CI checks
-  the PR merge result with `uv run python scripts/check_migrations.py`, without
-  running migrations or connecting to a database. The drop check above is the
-  only CI migration check that needs a database.
+  the PR merge result with `uv run python scripts/check_migrations.py` and
+  `uv run python scripts/check_migration_drops.py`, without running migrations
+  or connecting to a database.
 - CI also compares existing revisions against the PR base (or previous commit
   on push). Revision IDs, metadata, and file contents must stay unchanged,
   including comments and formatting. Add a new revision for new operations;

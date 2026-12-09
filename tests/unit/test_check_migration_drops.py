@@ -1,269 +1,304 @@
-"""Exercise the drop comparison and drops.toml matching without a database."""
+"""Unit tests for the static Alembic migration drop scanner."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
-from check_migration_drops import (
-    Drop,
-    Entry,
-    Snapshot,
-    check_drops,
-    find_drops,
-    parse_entries,
-)
-
-BASE: Snapshot = frozenset(
-    {
-        ("public", "agent_preset", "id"),
-        ("public", "agent_preset", "library_skills"),
-        ("public", "skill_library_install", "id"),
-        ("public", "skill_library_install", "slug"),
-        ("public", "unmapped", "id"),
-        ("public", "unmapped", "legacy"),
-    }
-)
+from check_migration_drops import main, parse_entries
 
 
-def without(snapshot: Snapshot, *tables_or_columns: tuple[str, ...]) -> Snapshot:
-    return frozenset(
-        column
-        for column in snapshot
-        if not any(column[: len(item)] == item for item in tables_or_columns)
+def _setup_dirs(tmp_path: Path) -> tuple[Path, Path, Path]:
+    base = tmp_path / "base" / "alembic"
+    head = tmp_path / "head" / "alembic"
+    (base / "versions").mkdir(parents=True)
+    (head / "versions").mkdir(parents=True)
+    drops = head / "drops.toml"
+    drops.write_text("", encoding="utf-8")
+    return base, head, drops
+
+
+def _write_rev(
+    alembic_dir: Path,
+    rev: str,
+    upgrade_body: str,
+    *,
+    downgrade_body: str = "pass",
+    docstring: str | None = None,
+    filename: str | None = None,
+) -> Path:
+    indented_up = "\n".join(f"    {line}" for line in upgrade_body.splitlines())
+    indented_down = "\n".join(f"    {line}" for line in downgrade_body.splitlines())
+    doc = docstring or f"synthetic migration {rev}"
+    src = (
+        f'"""{doc}"""\n\n'
+        f'revision: str = "{rev}"\n'
+        f'down_revision: str | None = "base0000"\n\n'
+        f"def upgrade() -> None:\n{indented_up}\n\n"
+        f"def downgrade() -> None:\n{indented_down}\n"
+    )
+    path = alembic_dir / "versions" / (filename or f"{rev}_synthetic.py")
+    path.write_text(src, encoding="utf-8")
+    return path
+
+
+def _run(
+    base: Path,
+    head: Path,
+    capsys: pytest.CaptureFixture[str],
+    drops: Path | None = None,
+) -> tuple[int, str, str]:
+    argv = ["--base-dir", str(base), "--head-dir", str(head)]
+    if drops is not None:
+        argv.extend(["--drops-file", str(drops)])
+    rc = main(argv)
+    captured = capsys.readouterr()
+    return rc, captured.out, captured.err
+
+
+def test_op_drop_column_fails_without_entry_and_passes_with_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, drops = _setup_dirs(tmp_path)
+    rev_file = _write_rev(head, "r1", 'op.drop_column("widget", "legacy")')
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert str(rev_file) in err
+    assert "op.drop_column" in err
+    assert "widget.legacy" in err
+    assert 'alembic/AGENTS.md, section "Dropping tables and columns"' in err
+
+    drops.write_text(
+        '[[drop]]\nrevision = "r1"\ntable = "widget"\n'
+        'columns = ["legacy"]\nreason = "Removed in prior release."\n',
+        encoding="utf-8",
+    )
+    rc, out, err = _run(base, head, capsys)
+    assert rc == 0, err
+    assert "Migration drop check OK" in out
+
+
+def test_incident_4456_raw_sql_fails_without_entry_and_passes_with_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, drops = _setup_dirs(tmp_path)
+    _write_rev(
+        head,
+        "7b1e4c9a2d58",
+        'op.execute(\'ALTER TABLE "agent_preset" DROP COLUMN IF EXISTS "library_skills"\')',
     )
 
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "7b1e4c9a2d58" in err
+    assert "SQL DROP COLUMN" in err
+    assert "agent_preset.library_skills" in err
 
-def entry(revision: str, table: str, *columns: str) -> Entry:
-    return Entry(revision, "public", table, columns, "synthetic")
-
-
-def test_no_new_revisions_means_no_drops() -> None:
-    assert find_drops([("base", BASE)]) == []
-
-
-def test_a_dropped_table_is_reported_once_not_per_column() -> None:
-    head = without(BASE, ("public", "skill_library_install"))
-    assert find_drops([("base", BASE), ("r1", head)]) == [
-        Drop("r1", "public", "skill_library_install", None)
-    ]
-
-
-def test_a_table_with_no_columns_left_still_counts_as_present() -> None:
-    base = BASE | {("public", "empty", None)}
-    assert find_drops([("base", base), ("r1", base)]) == []
-    assert find_drops([("base", base), ("r1", BASE)]) == [
-        Drop("r1", "public", "empty", None)
-    ]
+    drops.write_text(
+        '[[drop]]\nrevision = "7b1e4c9a2d58"\ntable = "agent_preset"\n'
+        'columns = ["library_skills"]\nreason = "Reads removed in prior release."\n',
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 0, err
 
 
-def test_a_detached_partition_column_drop_is_a_drop() -> None:
-    partition = {
-        ("public", "changes_default", None),
-        ("public", "changes_default", "old"),
-    }
-    base = BASE | partition
-    head = BASE | {("public", "changes_default", None)}
-    assert find_drops([("base", base), ("r1", head)]) == [
-        Drop("r1", "public", "changes_default", "old")
-    ]
+def test_drop_table_in_op_execute_and_op_drop_table(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, drops = _setup_dirs(tmp_path)
+    _write_rev(
+        head,
+        "r2",
+        "op.execute('DROP TABLE IF EXISTS \"skill_library_install\"')\n"
+        'op.drop_table("old_cache", schema="ws")',
+    )
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "SQL DROP TABLE" in err
+    assert "skill_library_install" in err
+    assert "op.drop_table" in err
+    assert "ws.old_cache" in err
+
+    drops.write_text(
+        '[[drop]]\nrevision = "r2"\ntable = "skill_library_install"\nreason = "Dead."\n\n'
+        '[[drop]]\nrevision = "r2"\ntable = "ws.old_cache"\nreason = "Dead."\n',
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 0, err
 
 
-PARTITIONED = frozenset(
-    {
-        ("public", "changes", None),
-        ("public", "changes", "old"),
-        ("public", "changes_p202612", None),
-        ("public", "changes_p202612", "old"),
-        ("public", "changes_p202701", None),
-        ("public", "changes_p202701", "old"),
-    }
-)
-PARENTS = {
-    ("public", "changes_p202612"): ("public", "changes"),
-    ("public", "changes_p202701"): ("public", "changes"),
-}
+def test_renames_and_detach_partition_are_flagged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, drops = _setup_dirs(tmp_path)
+    _write_rev(
+        head,
+        "r3",
+        'op.rename_table("old_t", "new_t")\n'
+        'op.alter_column("item", "old_col", new_column_name="new_col")\n'
+        'op.execute("ALTER TABLE other RENAME COLUMN a TO b")\n'
+        'op.execute("ALTER TABLE legacy RENAME TO legacy_v2")\n'
+        'op.execute("ALTER TABLE events DETACH PARTITION events_p202612 CONCURRENTLY")',
+    )
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    for expected in (
+        "op.rename_table",
+        "old_t",
+        "op.alter_column(new_column_name)",
+        "item.old_col",
+        "SQL RENAME COLUMN",
+        "other.a",
+        "SQL RENAME TO",
+        "legacy",
+        "SQL DETACH PARTITION",
+        "events_p202612",
+    ):
+        assert expected in err
+
+    drops.write_text(
+        '[[drop]]\nrevision = "r3"\ntable = "old_t"\nreason = "Renamed."\n\n'
+        '[[drop]]\nrevision = "r3"\ntable = "item"\ncolumns = ["old_col"]\nreason = "Renamed."\n\n'
+        '[[drop]]\nrevision = "r3"\ntable = "other"\ncolumns = ["a"]\nreason = "Renamed."\n\n'
+        '[[drop]]\nrevision = "r3"\ntable = "legacy"\nreason = "Renamed."\n\n'
+        '[[drop]]\nrevision = "r3"\ntable = "events_p202612"\nreason = "Detached."\n',
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 0, err
 
 
-def test_a_parent_drop_covers_its_date_named_partitions() -> None:
-    head = without(PARTITIONED, *((t[0], t[1], "old") for t in PARTITIONED))
-    assert find_drops([("base", PARTITIONED), ("r1", head)], [PARENTS, PARENTS]) == [
-        Drop("r1", "public", "changes", "old"),
-        Drop("r1", "public", "changes_p202612", "old", via_parent=True),
-        Drop("r1", "public", "changes_p202701", "old", via_parent=True),
-    ]
-    tables_dropped = frozenset[tuple[str, str, str | None]]()
-    assert find_drops(
-        [("base", PARTITIONED), ("r1", tables_dropped)], [PARENTS, {}]
-    ) == [
-        Drop("r1", "public", "changes", None),
-        Drop("r1", "public", "changes_p202612", None, via_parent=True),
-        Drop("r1", "public", "changes_p202701", None, via_parent=True),
-    ]
+def test_stale_entry_fails_while_historical_entries_pass(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, drops = _setup_dirs(tmp_path)
+    _write_rev(head, "r4", 'op.drop_column("widget", "gone")')
+    drops.write_text(
+        '[[drop]]\nrevision = "older_rev"\ntable = "ancient"\nreason = "History."\n\n'
+        '[[drop]]\nrevision = "r4"\ntable = "widget"\n'
+        'columns = ["gone", "never_dropped"]\nreason = "Stale extra column."\n',
+        encoding="utf-8",
+    )
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "stale entry" in err
+    assert "widget.never_dropped" in err
+    assert "older_rev" not in err
 
 
-def test_a_partition_drop_without_its_parent_is_reported() -> None:
-    head = without(PARTITIONED, ("public", "changes_p202612", "old"))
-    assert find_drops([("base", PARTITIONED), ("r1", head)], [PARENTS, PARENTS]) == [
-        Drop("r1", "public", "changes_p202612", "old")
-    ]
+def test_fstring_and_variable_targets_fail_and_ask_for_entry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, drops = _setup_dirs(tmp_path)
+    _write_rev(
+        head,
+        "r5",
+        'table = "scratch"\n'
+        'op.execute(f"DROP TABLE IF EXISTS {table}")\n'
+        'op.drop_column(table, "old_col")',
+    )
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert err.count("add an entry naming what this drops") == 2
+    assert "SQL DROP TABLE" in err
+    assert "op.drop_column" in err
+
+    drops.write_text(
+        '[[drop]]\nrevision = "r5"\ntable = "scratch"\nreason = "Temp table."\n\n'
+        '[[drop]]\nrevision = "r5"\ntable = "scratch"\n'
+        'columns = ["old_col"]\nreason = "Old column."\n',
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 0, err
 
 
-def test_a_partition_detached_in_the_dropping_revision_keeps_its_own_drop() -> None:
-    detached = {("public", "changes_p202701"): ("public", "changes")}
-    head = without(PARTITIONED, *((t[0], t[1], "old") for t in PARTITIONED))
-    # r1 detaches changes_p202612 and drops "old" from every table.
-    assert find_drops([("base", PARTITIONED), ("r1", head)], [PARENTS, detached]) == [
-        Drop("r1", "public", "changes", "old"),
-        Drop("r1", "public", "changes_p202612", "old"),
-        Drop("r1", "public", "changes_p202701", "old", via_parent=True),
-    ]
+def test_additive_migration_with_downgrade_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, _ = _setup_dirs(tmp_path)
+    # Existing revision in base with a drop is ignored.
+    for d in (base, head):
+        _write_rev(d, "old1", 'op.drop_table("historical_table")', filename="old1.py")
+
+    _write_rev(
+        head,
+        "r6",
+        'op.create_table("new_table")\n'
+        'op.add_column("existing", "new_col")\n'
+        'op.alter_column("existing", "new_col", nullable=True)\n'
+        'op.execute(\'CREATE INDEX CONCURRENTLY IF NOT EXISTS "ix_new" ON "existing" ("new_col")\')\n'
+        "op.execute('DROP INDEX CONCURRENTLY IF EXISTS \"ix_old\"')",
+        downgrade_body=(
+            'op.drop_column("existing", "new_col")\n'
+            'op.drop_table("new_table")\n'
+            "op.execute('DROP TABLE IF EXISTS \"new_table\"')"
+        ),
+        docstring="Docstring mentioning DROP TABLE should not trigger.",
+    )
+
+    rc, out, err = _run(base, head, capsys)
+    assert rc == 0, err
+    assert "1 new revision(s), 0 drop(s)" in out
 
 
-def test_a_partition_detached_earlier_keeps_its_own_drop() -> None:
-    detached = {("public", "changes_p202701"): ("public", "changes")}
-    head = without(PARTITIONED, *((t[0], t[1], "old") for t in PARTITIONED))
-    # r1 detaches changes_p202612; r2 drops "old" from every table.
-    steps = [("base", PARTITIONED), ("r1", PARTITIONED), ("r2", head)]
-    assert find_drops(steps, [PARENTS, detached, detached]) == [
-        Drop("r2", "public", "changes", "old"),
-        Drop("r2", "public", "changes_p202612", "old"),
-        Drop("r2", "public", "changes_p202701", "old", via_parent=True),
-    ]
+def test_multi_column_and_multi_table_raw_sql(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, drops = _setup_dirs(tmp_path)
+    _write_rev(
+        head,
+        "r7",
+        'op.execute("ALTER TABLE t DROP COLUMN IF EXISTS a, DROP COLUMN IF EXISTS b")\n'
+        'op.execute("DROP TABLE IF EXISTS t1, t2 CASCADE")',
+    )
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    for target in ("t.a", "t.b", "t1", "t2"):
+        assert target in err
+
+    drops.write_text(
+        '[[drop]]\nrevision = "r7"\ntable = "t"\ncolumns = ["a", "b"]\nreason = "Gone."\n\n'
+        '[[drop]]\nrevision = "r7"\ntable = "t1"\nreason = "Gone."\n\n'
+        '[[drop]]\nrevision = "r7"\ntable = "t2"\nreason = "Gone."\n',
+        encoding="utf-8",
+    )
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 0, err
 
 
-def test_drops_covered_by_a_parent_need_no_entry_but_obey_rule_1() -> None:
-    drops = [
-        Drop("r1", "public", "changes", "old"),
-        Drop("r1", "public", "changes_p202612", "old", via_parent=True),
-        Drop("r1", "public", "agent_preset", "library_skills", via_parent=True),
-    ]
-    errors = check_drops(drops, MAPPED, [entry("r1", "changes", "old")], ["r1"])
-    assert len(errors) == 1
-    assert "agent_preset.library_skills" in errors[0] and "rule 1" in errors[0]
+def test_parsed_drop_entry_does_not_mask_unparsed_drop(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base, head, drops = _setup_dirs(tmp_path)
+    _write_rev(head, "r8", 'op.drop_table("known")\nop.drop_table(dynamic_tbl)')
+    drops.write_text(
+        '[[drop]]\nrevision = "r8"\ntable = "known"\nreason = "Only covers known."\n',
+        encoding="utf-8",
+    )
 
-
-def test_a_rename_is_a_drop_of_the_old_name() -> None:
-    head = without(BASE, ("public", "unmapped", "legacy")) | {
-        ("public", "unmapped", "renamed")
-    }
-    assert find_drops([("base", BASE), ("r1", head)]) == [
-        Drop("r1", "public", "unmapped", "legacy")
-    ]
-
-
-def test_each_drop_names_the_revision_that_removed_it() -> None:
-    after_r1 = BASE | {("public", "added", "id")}
-    after_r2 = without(after_r1, ("public", "unmapped", "legacy"))
-    after_r3 = without(after_r2, ("public", "agent_preset", "library_skills"))
-    assert find_drops(
-        [("base", BASE), ("r1", after_r1), ("r2", after_r2), ("r3", after_r3)]
-    ) == [
-        Drop("r3", "public", "agent_preset", "library_skills"),
-        Drop("r2", "public", "unmapped", "legacy"),
-    ]
-
-
-def test_dropping_and_recreating_within_the_range_is_not_a_drop() -> None:
-    dropped = without(BASE, ("public", "unmapped", "legacy"))
-    assert find_drops([("base", BASE), ("r1", dropped), ("r2", BASE)]) == []
-
-
-def test_drops_of_tables_added_in_the_range_are_ignored() -> None:
-    added = BASE | {("public", "scratch", "id")}
-    assert find_drops([("base", BASE), ("r1", added), ("r2", BASE)]) == []
-
-
-MAPPED = {
-    ("public", "agent_preset"): frozenset({"id", "library_skills"}),
-    ("public", "skill_library_install"): frozenset({"id", "slug"}),
-}
-
-
-@pytest.mark.parametrize(
-    "drop",
-    [
-        Drop("r1", "public", "agent_preset", "library_skills"),
-        Drop("r1", "public", "skill_library_install", None),
-    ],
-)
-def test_rule_1_rejects_mapped_drops_even_with_an_entry(drop: Drop) -> None:
-    matching = Entry(drop.revision, drop.schema, drop.table, (), "synthetic")
-    if drop.column is not None:
-        matching = entry(drop.revision, drop.table, drop.column)
-    errors = check_drops([drop], MAPPED, [matching], ["r1"])
-    assert len(errors) == 1
-    assert "rule 1" in errors[0] and drop.name in errors[0] and "r1" in errors[0]
-
-
-def test_rule_2_accepts_unmapped_drops_with_matching_entries() -> None:
-    drops = [
-        Drop("r1", "public", "unmapped", "legacy"),
-        Drop("r1", "public", "old_table", None),
-    ]
-    entries = [entry("r1", "unmapped", "legacy"), entry("r1", "old_table")]
-    assert check_drops(drops, MAPPED, entries, ["r1"]) == []
-
-
-@pytest.mark.parametrize(
-    "entries",
-    [
-        [],
-        [entry("r2", "unmapped", "legacy")],  # wrong revision
-        [entry("r1", "unmapped", "other")],  # wrong column
-        [entry("r1", "unmapped")],  # table entry for a column drop
-    ],
-)
-def test_rule_2_rejects_drops_without_a_matching_entry(entries: list[Entry]) -> None:
-    drop = Drop("r1", "public", "unmapped", "legacy")
-    errors = check_drops([drop], MAPPED, entries, ["r1", "r2"])
-    assert any("unmapped.legacy" in e and "no matching entry" in e for e in errors)
-
-
-def test_rule_2_rejects_entries_for_new_revisions_that_match_no_drop() -> None:
-    drops = [Drop("r1", "public", "unmapped", "legacy")]
-    entries = [entry("r1", "unmapped", "legacy", "not_dropped")]
-    assert check_drops(drops, MAPPED, entries, ["r1"]) == [
-        "alembic/drops.toml entry for r1: rule 2, unmapped.not_dropped is not "
-        "dropped by that revision."
-    ]
-
-
-def test_rule_2_rejects_a_table_entry_when_only_columns_are_dropped() -> None:
-    drops = [Drop("r1", "public", "unmapped", "legacy")]
-    entries = [entry("r1", "unmapped", "legacy"), entry("r1", "unmapped")]
-    errors = check_drops(drops, MAPPED, entries, ["r1"])
-    assert errors == [
-        "alembic/drops.toml entry for r1: rule 2, unmapped is not dropped by "
-        "that revision."
-    ]
-
-
-def test_entries_for_older_revisions_are_history() -> None:
-    entries = [entry("old", "agent_preset", "library_skills"), entry("old", "gone")]
-    assert check_drops([], MAPPED, entries, ["r1"]) == []
-
-
-def test_parse_entries_reads_tables_columns_and_schemas() -> None:
-    data: dict[str, Any] = {
-        "drop": [
-            {"revision": "r1", "table": "t", "columns": ["a", "b"], "reason": "x"},
-            {"revision": "r1", "table": "ws.t", "reason": "y"},
-        ]
-    }
-    assert parse_entries(data) == [
-        Entry("r1", "public", "t", ("a", "b"), "x"),
-        Entry("r1", "ws", "t", (), "y"),
-    ]
-    assert parse_entries({}) == []
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "add an entry naming what this drops" in err
 
 
 @pytest.mark.parametrize(
     "raw",
     [
-        {"revision": "r1", "table": "t", "columns": ["a"]},  # no reason
+        {"revision": "r1", "table": "t", "columns": ["a"]},
         {"revision": "r1", "table": "t", "columns": ["a"], "reason": " "},
         {"revision": "r1", "table": "t", "columns": [], "reason": "x"},
+        {"revision": "r1", "table": "t", "columns": [" "], "reason": "x"},
         {"revision": "r1", "table": "t", "columns": "a", "reason": "x"},
-        {"revision": "r1", "table": "t", "reason": "x", "column": "a"},  # typo
+        {"revision": "r1", "table": "t", "reason": "x", "column": "a"},
+        {"revision": "r1", "table": "ws.", "reason": "x"},
         {"table": "t", "reason": "x"},
     ],
 )
