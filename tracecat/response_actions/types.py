@@ -96,6 +96,7 @@ class CommentRunTarget:
     alias: str | None
     action_response_action_id: uuid.UUID | None
     action_name: str | None
+    response_action_id: uuid.UUID
 
 
 @dataclass(frozen=True, slots=True)

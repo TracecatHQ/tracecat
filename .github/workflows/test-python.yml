@@ -8,6 +8,7 @@ on:
       - alembic/**
       - registry/**
       - tests/**
+      - content/**
       - packages/tracecat-ee/**
       - packages/tracecat-registry/**
       - pyproject.toml

@@ -69,6 +69,7 @@ from tracecat.db.models import (
     SkillUpload as SkillUploadModel,
 )
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.feature_flags import FeatureFlag
 from tracecat.integrations.enums import MCPAuthType
 from tracecat.integrations.service import IntegrationService
 from tracecat.pagination import CursorPaginationParams
@@ -612,6 +613,58 @@ class TestSkillService:
         assert draft.is_publishable is True
         assert {file.path for file in draft.files} == {"SKILL.md", "payload.bin"}
         assert old_file is None
+
+    async def test_reserved_builtin_name_guard_covers_draft_rename_and_publish(
+        self,
+        skill_service: SkillService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+        monkeypatch.setattr(
+            config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+        )
+
+        async def _has_entitlement(_entitlement):
+            return True
+
+        monkeypatch.setattr(skill_service, "has_entitlement", _has_entitlement)
+
+        def _upload(name: str) -> SkillUpload:
+            content = f"---\nname: {name}\n---\n\n# Skill\n".encode()
+            return SkillUpload(
+                name=name,
+                files=[
+                    SkillUploadFile(
+                        path="SKILL.md",
+                        content_base64=base64.b64encode(content).decode(),
+                        content_type="text/markdown; charset=utf-8",
+                    )
+                ],
+            )
+
+        draft = await skill_service.upload_skill(_upload("safe-draft"))
+        with pytest.raises(TracecatValidationError) as draft_error:
+            await skill_service.replace_skill_draft(
+                skill_id=draft.id,
+                params=_upload("tc-reserved-draft"),
+            )
+        assert draft_error.value.detail == {
+            "code": "reserved_builtin_prefix",
+            "prefix": "tc-",
+        }
+
+        published = await skill_service.upload_skill(_upload("safe-published"))
+        await skill_service.publish_skill(published.id)
+        await skill_service.replace_skill_draft(
+            skill_id=published.id,
+            params=_upload("tc-reserved-publish"),
+        )
+        with pytest.raises(TracecatValidationError) as publish_error:
+            await skill_service.publish_skill(published.id)
+        assert publish_error.value.detail == {
+            "code": "reserved_builtin_prefix",
+            "prefix": "tc-",
+        }
 
     async def test_replace_skill_draft_rejects_invalid_manifest_before_blob_upload(
         self,

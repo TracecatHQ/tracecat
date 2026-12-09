@@ -13,6 +13,7 @@ from temporalio.client import WorkflowExecutionStatus
 from tracecat.api.app import app as api_app
 from tracecat.auth.types import Role
 from tracecat.db.engine import get_async_session
+from tracecat.db.models import CaseTask
 from tracecat.dsl.common import DSLInput
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.validation.schemas import ValidationResult, ValidationResultType
@@ -812,9 +813,11 @@ async def _mock_db_session() -> AsyncMock:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("matching_response", [True, False])
 async def test_create_workflow_execution_tags_case_task_runs(
     client: TestClient,
     test_admin_role: Role,
+    matching_response: bool,
 ) -> None:
     workflow_id = "wf_4itKqkgCZrLhgYiq5L211X"
     task_id = uuid.uuid4()
@@ -823,17 +826,28 @@ async def test_create_workflow_execution_tags_case_task_runs(
     mock_defn.content = _workflow_definition_content()
     mock_defn.registry_lock = None
     mock_session = await _mock_db_session()
-    mock_session.scalar = AsyncMock(return_value=Mock(id=task_id, position=None))
+    task = CaseTask(
+        id=task_id,
+        case_id=uuid.uuid4(),
+        workflow_id=WorkflowUUID.new(workflow_id)
+        if matching_response
+        else uuid.uuid4(),
+        response_action_id=uuid.uuid4(),
+    )
+    mock_session.scalar = AsyncMock(return_value=task)
+    execution_id = f"{workflow_id}/exec_abc"
+    prepare = AsyncMock(return_value=execution_id)
     mock_exec_service = AsyncMock()
     mock_exec_service.create_workflow_execution_nowait = Mock(
         return_value={
             "wf_id": workflow_id,
-            "wf_exec_id": f"{workflow_id}/exec_abc",
+            "wf_exec_id": execution_id,
             "message": "Workflow execution started",
         }
     )
 
     with (
+        patch.object(executions_router, "prepare_case_response_run", prepare),
         patch.object(
             executions_router.WorkflowDefinitionsService,
             "__init__",
@@ -858,6 +872,18 @@ async def test_create_workflow_execution_tags_case_task_runs(
     assert response.status_code == status.HTTP_200_OK
     call = mock_exec_service.create_workflow_execution_nowait.call_args
     assert call.kwargs["correlation_id"] == build_case_task_correlation_id(task_id)
+    if matching_response:
+        prepare.assert_awaited_once_with(
+            mock_session,
+            test_admin_role,
+            WorkflowUUID.new(workflow_id),
+            task.case_id,
+            task.response_action_id,
+        )
+        assert call.kwargs["wf_exec_id"] == execution_id
+    else:
+        prepare.assert_not_awaited()
+        assert call.kwargs["wf_exec_id"] is None
 
 
 @pytest.mark.anyio

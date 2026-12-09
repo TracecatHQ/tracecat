@@ -514,7 +514,7 @@ class WorkspaceSyncService(SyncMappingService):
         managed one still export with the reference as written. The
         customer's repository just never holds the managed definition.
         """
-        if self.is_managed_rollout:
+        if self.is_managed_writer:
             return projection
         managed = await self._managed_ids_by_type()
         if not managed:
@@ -583,7 +583,9 @@ class WorkspaceSyncService(SyncMappingService):
         Returns:
             The filtered snapshot and the repository paths that were skipped.
         """
-        if self.is_managed_rollout:
+        # A managed writer owns every managed row in its workspace: rollouts
+        # and the content pack never share one (spec 13a).
+        if self.is_managed_writer:
             return snapshot, []
         # Held until the caller's transaction ends, so no rollout can claim a
         # resource between this check and the import that follows it.
@@ -2274,9 +2276,9 @@ class WorkspaceSyncService(SyncMappingService):
             resource_ids=_resource_type_selection_from_spec(target_spec),
             include_schedules=sync_schedules,
             create_missing_mappings=False,
-            # A rollout target's own unpublished workflows are not part of
+            # A managed target's own unpublished workflows are not part of
             # the package and must not block its preview.
-            skip_unpublished=self.is_managed_rollout,
+            skip_unpublished=self.is_managed_writer,
         )
         current_spec = _rekey_adopted_resources(current_projection.spec, target_spec)
         target_presets = dict(target_spec.agent_presets)

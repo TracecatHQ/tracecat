@@ -32,6 +32,7 @@ from tracecat.agent.channel_notifier import (
     open_channel_reply_thread,
 )
 from tracecat.agent.error_policy import (
+    agent_default_model_unavailable,
     agent_provider_credentials_missing,
     invalid_agent_configuration,
 )
@@ -68,6 +69,7 @@ from tracecat.dsl.client import get_temporal_client
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     TracecatAuthorizationError,
     TracecatConflictError,
     TracecatNotFoundError,
@@ -149,6 +151,7 @@ async def _turn_config(
         preset_version=None if pinned else agent_args.preset_version,
         # Overrides may change the actions; tunnels are pruned after them.
         prune_tool_tunnels=False,
+        environment=args.environment,
     ) as preset_config:
         return apply_preset_overrides(preset_config, agent_args.config)
 
@@ -400,6 +403,10 @@ async def prepare_workflow_agent_turn_activity(
             # The organization must add credentials; retrying cannot help.
             raise_application_error_from_classification(
                 agent_provider_credentials_missing(e)
+            )
+        except PresetDefaultModelUnavailableError as e:
+            raise_application_error_from_classification(
+                agent_default_model_unavailable(e)
             )
         except (
             TracecatAuthorizationError,

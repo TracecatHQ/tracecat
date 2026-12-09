@@ -12,6 +12,18 @@ from tracecat.identifiers import WorkflowID
 
 CaseTriggerStatus = Literal["online", "offline"]
 
+CASE_TRIGGER_EVENT_TYPES = tuple(
+    event_type
+    for event_type in CaseEventType
+    if event_type
+    not in {
+        CaseEventType.RESPONSE_ACTION_RUN,
+        CaseEventType.RESPONSE_ACTION_PRE_CHECK,
+        CaseEventType.RESPONSE_ACTION_POST_CHECK,
+        CaseEventType.RESPONSE_ACTION_REVERT,
+    }
+)
+
 
 def _dedupe_items[T](items: list[T]) -> list[T]:
     seen: set[T] = set()
@@ -25,7 +37,9 @@ def _dedupe_items[T](items: list[T]) -> list[T]:
 
 
 def normalize_event_types(value: list[CaseEventType]) -> list[CaseEventType]:
-    """Event types without repeats, in their first order."""
+    """Validate subscribable event types and remove repeats in their first order."""
+    if any(event_type not in CASE_TRIGGER_EVENT_TYPES for event_type in value):
+        raise ValueError("Response activity events cannot start case triggers")
     return _dedupe_items(value)
 
 

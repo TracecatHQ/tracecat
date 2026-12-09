@@ -4522,6 +4522,27 @@ class CaseEvent(WorkspaceModel):
     )
 
 
+class CaseResponseExecution(WorkspaceModel):
+    """A response execution's case association and reconciliation cursor."""
+
+    __tablename__ = "case_response_execution"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "execution_id"),
+        Index(
+            "ix_case_response_execution_due",
+            "next_check_at",
+            "surrogate_id",
+            postgresql_where=text("next_check_at IS NOT NULL"),
+        ),
+    )
+
+    execution_id: Mapped[str] = mapped_column(String, nullable=False)
+    case_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    next_check_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+
+
 class CaseEventChange(Base):
     """One field a case event changed, with its value before and after.
 
@@ -6532,10 +6553,22 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         doc="System instructions for the agent",
     )
     model_name: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="Model name used for execution"
+        String(120),
+        nullable=False,
+        doc=(
+            "Model name used for execution. '__workspace_default__' in both "
+            "model_name and model_provider means the preset inherits the "
+            "organization default model at run time"
+        ),
     )
     model_provider: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="LLM provider identifier"
+        String(120),
+        nullable=False,
+        doc=(
+            "LLM provider identifier. '__workspace_default__' in both "
+            "model_name and model_provider means the preset inherits the "
+            "organization default model at run time"
+        ),
     )
     catalog_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
@@ -6683,10 +6716,22 @@ class AgentPresetVersion(WorkspaceModel):
         doc="System instructions for the agent",
     )
     model_name: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="Model name used for execution"
+        String(120),
+        nullable=False,
+        doc=(
+            "Model name used for execution. '__workspace_default__' in both "
+            "model_name and model_provider means the preset inherits the "
+            "organization default model at run time"
+        ),
     )
     model_provider: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="LLM provider identifier"
+        String(120),
+        nullable=False,
+        doc=(
+            "LLM provider identifier. '__workspace_default__' in both "
+            "model_name and model_provider means the preset inherits the "
+            "organization default model at run time"
+        ),
     )
     catalog_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,

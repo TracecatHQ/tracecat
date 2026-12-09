@@ -107,6 +107,7 @@ class CaseCommentWorkflowTrigger(BaseModel):
         ),
     )
     wf_exec_id: WorkflowExecutionID
+    case_activity_response_action_id: uuid.UUID | None = None
     comment_id: uuid.UUID
     parent_id: uuid.UUID | None = Field(default=None)
     comment: str

@@ -74,7 +74,10 @@ export function SessionDetail({
     modelInfo,
   } = useChatReadiness(
     workspaceId,
-    presetModel
+    presetModel &&
+      !presetModel.inherit_default_model &&
+      presetModel.model_name &&
+      presetModel.model_provider
       ? {
           modelOverride: {
             name: presetModel.model_name,
@@ -97,7 +100,9 @@ export function SessionDetail({
   const modelUnavailable = !chatReady || !modelInfo
   const approvalsBlockInput = !isForkedSession && hasPendingApprovals
   const inputDisabled = modelUnavailable || approvalsBlockInput
-  const resume = isLiveAgentStatus(session.derivedStatus)
+  const resume =
+    isLiveAgentStatus(session.derivedStatus) ||
+    session.derivedStatus === "UNKNOWN"
 
   /**
    * Fork the session and notify parent with the message to send.

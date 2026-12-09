@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.types import Role
+from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.db.common import DBConstraints
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import Action, Workflow
@@ -65,7 +66,10 @@ from tracecat.workflow.case_triggers.schemas import (
     is_case_trigger_configured,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
-from tracecat.workflow.management.management import WorkflowsManagementService
+from tracecat.workflow.management.management import (
+    WorkflowsManagementService,
+    is_reserved_workflow_alias,
+)
 from tracecat.workflow.management.schemas import WorkflowUpdate
 from tracecat.workflow.schedules.schemas import ScheduleCreate, ScheduleRead
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
@@ -792,12 +796,35 @@ async def _raise_if_alias_taken(
     workflow_id: WorkflowUUID,
     alias: str,
 ) -> None:
-    """Raise ``WorkflowEditError`` if another workflow already owns ``alias``.
+    """Raise ``WorkflowEditError`` if ``alias`` is reserved or owned by another workflow.
 
     Mirrors the unique constraint ``uq_workflow_alias_workspace_id`` as an
     application-level pre-check so the conflict is recoverable (and visible to
     ``validate_only``) instead of bubbling out of the commit as a 500.
     """
+    if is_reserved_workflow_alias(alias):
+        current_alias = await session.scalar(
+            select(Workflow.alias).where(
+                Workflow.workspace_id == workspace_id,
+                Workflow.id == workflow_id,
+            )
+        )
+        if is_reserved_workflow_alias(alias, current_alias=current_alias):
+            message = (
+                f"Workflow alias '{alias}' uses the reserved "
+                f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources"
+            )
+            raise WorkflowEditError(
+                message,
+                code="validation_error",
+                details={
+                    "type": "validation_error",
+                    "status": "error",
+                    "message": message,
+                    "code": "reserved_builtin_prefix",
+                    "prefix": BUILTIN_NAME_PREFIX,
+                },
+            )
     existing_id = await session.scalar(
         select(Workflow.id).where(
             Workflow.workspace_id == workspace_id,

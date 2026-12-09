@@ -549,6 +549,8 @@
 
 <ResponseField name="list_case_events" type="tool">
   List activity events for a case. Events are system-generated audit entries that track every change to a case — status changes, priority changes, assignee changes, comments, tasks, tags, field changes, etc.
+
+  Case response runs, pre- and post-response checks, and revert attempts record both a dispatch and its outcome. These events name the response action and execution; post-checks and reverts also name the source run.
 </ResponseField>
 
 <ResponseField name="get_case_state_at" type="tool">
@@ -834,6 +836,24 @@
 
 <ResponseField name="list_variables" type="tool">
   List workspace variables.
+</ResponseField>
+
+<ResponseField name="get_content_pack_status" type="tool">
+  Get the built-in SOC content pack's status for a workspace.
+
+  Returns every connection (with separate configured status and advisory `last_test` result), skill, agent, workflow (with schedule state and readiness), and table in the content pack, whether the default model is usable, and install status including deployed version and managed-rollout ownership. Refused unless the built-in content pack is enabled (single-tenant with the `builtin-content-pack` feature flag).
+</ResponseField>
+
+<ResponseField name="install_content_pack" type="tool">
+  Install or upgrade the built-in SOC content pack as Tracecat-managed resources.
+
+  Single-tenant (OSS) deployments with the `builtin-content-pack` feature flag only; refuses workspaces owned by managed rollouts. Installs built-in skills, agents, workflows (with paused default schedules), and tables atomically as managed resources, upgrades pack-owned rows when a newer pack version ships (while preserving customer-added skill bindings and user-enabled schedules), and blocks with zero writes on name collisions with non-pack resources. Those deployments also apply the pack on API startup. Built-in agents inherit the workspace/organization default model at run time. Needs ``agent:create``, ``agent:update``, ``table:create``, ``table:update``, ``workflow:create``, ``workflow:update``, ``schedule:create``, and ``schedule:update``.
+</ResponseField>
+
+<ResponseField name="test_content_pack_connection" type="tool">
+  Run one advisory read-only connection test for a built-in vendor.
+
+  Executes one cheap read-only (or OAuth2 token-exchange) probe against the vendor using the workspace's saved default-environment credentials and settings. Tests are strictly advisory and never change whether a connection is configured or whether built-in skills, agents, or workflows are ready. When `persist` is true (default), records the result as `last_test` on the workspace; set `persist=False` for a non-persisted check. Credential values are never returned. Refused unless the built-in content pack is enabled (single-tenant with the `builtin-content-pack` feature flag).
 </ResponseField>
 
 <ResponseField name="get_variable" type="tool">

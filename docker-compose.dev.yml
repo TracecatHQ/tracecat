@@ -121,6 +121,7 @@ services:
       - ./tracecat:/app/tracecat
       - ./packages:/app/packages
       - ./alembic:/app/alembic
+      - ./content/builtin:/var/lib/tracecat/content-pack:ro
       - ${TRACECAT__LOCAL_REPOSITORY_PATH}:/app/local_registry
     depends_on:
       migrations:
@@ -209,6 +210,7 @@ services:
     volumes:
       - ./tracecat:/app/tracecat
       - ./packages:/app/packages
+      - ./content/builtin:/var/lib/tracecat/content-pack:ro
     command: ["python", "-m", "tracecat.dsl.worker"]
     depends_on:
       migrations:
@@ -745,6 +747,7 @@ services:
     volumes:
       - ./tracecat:/app/tracecat
       - ./packages:/app/packages
+      - ./content/builtin:/var/lib/tracecat/content-pack:ro
     command: ["python", "-m", "tracecat.mcp"]
     depends_on:
       api:

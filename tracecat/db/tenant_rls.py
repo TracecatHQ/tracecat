@@ -134,6 +134,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "case_event_change",
     "table_row_change",
     "response_action_check",
+    "case_response_execution",
     "response_action_revert",
 )
 

@@ -16,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 
+from tracecat.agent.preset.schemas import INHERITED_MODEL_SENTINEL
 from tracecat.case_types.schemas import (
     CaseTypeDefinition,
     CaseTypeTask,
@@ -390,6 +391,12 @@ class AgentPresetResourceSpec(BaseModel):
         default_factory=list,
         description="Preset heads invoked as subagents.",
     )
+    inherit_default_model: bool = Field(
+        default=False,
+        # Pinned presets omit the key, so existing sync repos see no diff.
+        exclude_if=lambda value: not value,
+        description="Whether this preset inherits the workspace/organization default model.",
+    )
     catalog_id: uuid.UUID | None = Field(
         default=None,
         description="Source model catalog entry id, if model is catalog-backed.",
@@ -444,6 +451,31 @@ class AgentPresetResourceSpec(BaseModel):
         if isinstance(data, dict) and "library_skills" in data:
             return {k: v for k, v in data.items() if k != "library_skills"}
         return data
+
+    @model_validator(mode="after")
+    def validate_model_inheritance(self) -> AgentPresetResourceSpec:
+        """Reject explicit model fields when inheriting, or the reserved sentinel when pinned."""
+        if self.inherit_default_model and any(
+            value is not None
+            for value in (
+                self.catalog_id,
+                self.model_name,
+                self.model_provider,
+                self.base_url,
+            )
+        ):
+            raise ValueError(
+                "Agent preset spec with inherit_default_model=true cannot set "
+                "catalog_id, model_name, model_provider, or base_url."
+            )
+        if (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            raise ValueError(
+                f"{INHERITED_MODEL_SENTINEL!r} is reserved for inherited default models."
+            )
+        return self
 
     @model_validator(mode="after")
     def validate_mcp_integration_hints(self) -> AgentPresetResourceSpec:
