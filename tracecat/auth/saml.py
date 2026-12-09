@@ -99,6 +99,7 @@ from tracecat.settings.service import get_setting
 
 if TYPE_CHECKING:
     from saml2.client import Saml2Client
+    from saml2.config import Config as Saml2Config
     from saml2.saml import Assertion
 
 router = APIRouter(prefix="/auth/saml", tags=["auth"])
@@ -472,13 +473,19 @@ def should_allow_saml_org_access(
     )
 
 
-async def create_saml_client(
-    saml_idp_metadata_url: str,
-) -> "Saml2Client":
+def _load_saml2() -> "tuple[str, type[Saml2Client], type[Saml2Config]]":
     # Lazy: keeps pysaml2 and xmlschema out of API pods that do not serve SAML logins.
     from saml2 import BINDING_HTTP_POST
     from saml2.client import Saml2Client
     from saml2.config import Config as Saml2Config
+
+    return BINDING_HTTP_POST, Saml2Client, Saml2Config
+
+
+async def create_saml_client(
+    saml_idp_metadata_url: str,
+) -> "Saml2Client":
+    binding_http_post, Saml2Client, Saml2Config = _load_saml2()
 
     # Handle SSL certificate configuration for self-signed certificates
     saml_settings = {
@@ -495,7 +502,7 @@ async def create_saml_client(
                     "assertion_consumer_service": [
                         (
                             SAML_PUBLIC_ACS_URL,
-                            BINDING_HTTP_POST,
+                            binding_http_post,
                         ),
                     ],
                 },
@@ -735,13 +742,12 @@ async def sso_acs(
     for expired_request in expired_requests:
         await db_session.delete(expired_request)
 
-    # Lazy: keeps pysaml2 out of API pods that do not serve SAML callbacks.
-    from saml2 import BINDING_HTTP_POST
+    binding_http_post, _, _ = _load_saml2()
 
     try:
         authn_response = client.parse_authn_request_response(
             saml_response,
-            BINDING_HTTP_POST,
+            binding_http_post,
             outstanding=outstanding_queries,
         )
     except Exception as e:

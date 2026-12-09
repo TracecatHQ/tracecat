@@ -7,8 +7,6 @@ import sys
 
 import pytest
 
-from tracecat.workflow.actions.schemas import ActionControlFlow
-
 
 def _assert_not_loaded(statement: str, forbidden_prefixes: tuple[str, ...]) -> None:
     check = (
@@ -71,9 +69,30 @@ def test_importing_module_does_not_load_leaf_sdk(
 
 
 def test_action_control_flow_wait_until_loads_dateparser_on_demand() -> None:
-    """Setting wait_until validates through lazily imported dateparser."""
-    cf = ActionControlFlow(wait_until="2026-01-01T00:00:00Z")
-    assert cf.wait_until == "2026-01-01T00:00:00Z"
-
-    with pytest.raises(ValueError, match="wait_until"):
-        ActionControlFlow(wait_until="not-a-valid-date-xyz")
+    """Setting wait_until validates through lazily imported dateparser in a clean process."""
+    check = (
+        "import sys\n"
+        "from tracecat.workflow.actions.schemas import ActionControlFlow\n"
+        "assert 'dateparser' not in sys.modules\n"
+        "ActionControlFlow(wait_until=None)\n"
+        "assert 'dateparser' not in sys.modules\n"
+        "cf = ActionControlFlow(wait_until='2026-01-01T00:00:00Z')\n"
+        "assert cf.wait_until == '2026-01-01T00:00:00Z'\n"
+        "assert 'dateparser' in sys.modules\n"
+        "try:\n"
+        "    ActionControlFlow(wait_until='not-a-valid-date-xyz')\n"
+        "except ValueError as exc:\n"
+        "    assert 'wait_until' in str(exc)\n"
+        "else:\n"
+        "    raise AssertionError('Expected ValueError for invalid wait_until')\n"
+        "print('OK')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", check],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "OK"
