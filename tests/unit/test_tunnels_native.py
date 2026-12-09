@@ -255,6 +255,7 @@ async def test_create_native_tunnel_returns_code_and_commands_once(
     assert enrollment.server == f"{PUBLIC_HOST}:443"
     assert enrollment.ca_sha256 == ca.sha256
     assert enrollment.docker_install_command == native.docker_install_command(
+        tunnel_id=created.tunnel.id,
         image=AGENT_IMAGE,
         server=f"{PUBLIC_HOST}:443",
         ca_sha256=ca.sha256,

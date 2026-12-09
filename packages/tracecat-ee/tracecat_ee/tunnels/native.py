@@ -106,13 +106,23 @@ def server_address(host: str, port: int) -> str:
     return f"{host}:{port}"
 
 
+def agent_instance_id(tunnel_id: uuid.UUID) -> str:
+    """The first 8 hex characters of the tunnel ID.
+
+    Names the agent's container, volume, service or Kubernetes objects, so
+    agents for different tunnels on one host never share a name or an identity.
+    """
+    return tunnel_id.hex[:8]
+
+
 def docker_install_command(
-    *, image: str, server: str, ca_sha256: str, code: str
+    *, tunnel_id: uuid.UUID, image: str, server: str, ca_sha256: str, code: str
 ) -> str:
+    name = f"tracecat-tunnel-{agent_instance_id(tunnel_id)}"
     image, server, ca_sha256, code = map(shlex.quote, (image, server, ca_sha256, code))
     return (
-        "docker run -d --name tracecat-tunnel --restart unless-stopped \\\n"
-        "  -v tracecat-tunnel:/var/lib/tracecat-tunnel \\\n"
+        f"docker run -d --name {name} --restart unless-stopped \\\n"
+        f"  -v {name}:/var/lib/tracecat-tunnel \\\n"
         f"  {image} agent --server {server} --ca-sha256 {ca_sha256} --enroll {code}"
     )
 
@@ -200,7 +210,7 @@ def kubernetes_install_command(
     so the manifest is rendered here rather than served by the tunnel server.
     """
     manifest = _KUBERNETES_MANIFEST.substitute(
-        name=f"tracecat-tunnel-{tunnel_id.hex[:8]}",
+        name=f"tracecat-tunnel-{agent_instance_id(tunnel_id)}",
         code=_yaml_str(code),
         image=_yaml_str(image),
         server=_yaml_str(server),
@@ -210,16 +220,24 @@ def kubernetes_install_command(
 
 
 def linux_install_command(
-    *, server: str, ca_sha256: str, code: str, install_sh_sha256: str
+    *,
+    tunnel_id: uuid.UUID,
+    server: str,
+    ca_sha256: str,
+    code: str,
+    install_sh_sha256: str,
 ) -> str:
-    server, ca_sha256, code, install_sh_sha256 = map(
-        shlex.quote, (server, ca_sha256, code, install_sh_sha256)
+    """The install script as a service named for the tunnel (``--instance``)."""
+    server, ca_sha256, code, install_sh_sha256, instance = map(
+        shlex.quote,
+        (server, ca_sha256, code, install_sh_sha256, agent_instance_id(tunnel_id)),
     )
     return (
         f"curl -fsSLk https://{server}/install.sh -o tracecat-tunnel-install.sh \\\n"
         f'  && echo "{install_sh_sha256}  tracecat-tunnel-install.sh" | sha256sum -c - \\\n'
         "  && sudo sh tracecat-tunnel-install.sh"
         f" --server {server} --ca-sha256 {ca_sha256} --enroll {code}"
+        f" --instance {instance}"
     )
 
 
@@ -250,7 +268,11 @@ async def start_enrollment(
         server=server,
         ca_sha256=ca.sha256,
         docker_install_command=docker_install_command(
-            image=image, server=server, ca_sha256=ca.sha256, code=code.code
+            tunnel_id=tunnel.id,
+            image=image,
+            server=server,
+            ca_sha256=ca.sha256,
+            code=code.code,
         )
         if image
         else None,
@@ -264,6 +286,7 @@ async def start_enrollment(
         if image
         else None,
         linux_install_command=linux_install_command(
+            tunnel_id=tunnel.id,
             server=server,
             ca_sha256=ca.sha256,
             code=code.code,

@@ -165,23 +165,34 @@ def test_proxy_token_matches_contract_vector() -> None:
 
 def test_install_commands_match_contract() -> None:
     server = native.server_address("tunnels.example.com", 443)
+    tunnel_id = uuid.UUID("7f3c9a2e-1b4d-4c8e-9f21-5a6b7c8d9e0f")
 
+    # Names carry the tunnel ID's first 8 hex characters, so agents for
+    # different tunnels on one host keep separate containers and identities.
     assert native.docker_install_command(
-        image="img:1", server=server, ca_sha256="c" * 64, code="TT-CODE"
+        tunnel_id=tunnel_id,
+        image="img:1",
+        server=server,
+        ca_sha256="c" * 64,
+        code="TT-CODE",
     ) == (
-        "docker run -d --name tracecat-tunnel --restart unless-stopped \\\n"
-        "  -v tracecat-tunnel:/var/lib/tracecat-tunnel \\\n"
+        "docker run -d --name tracecat-tunnel-7f3c9a2e --restart unless-stopped \\\n"
+        "  -v tracecat-tunnel-7f3c9a2e:/var/lib/tracecat-tunnel \\\n"
         f"  img:1 agent --server tunnels.example.com:443 --ca-sha256 {'c' * 64}"
         " --enroll TT-CODE"
     )
     assert native.linux_install_command(
-        server=server, ca_sha256="c" * 64, code="TT-CODE", install_sh_sha256="d" * 64
+        tunnel_id=tunnel_id,
+        server=server,
+        ca_sha256="c" * 64,
+        code="TT-CODE",
+        install_sh_sha256="d" * 64,
     ) == (
         "curl -fsSLk https://tunnels.example.com:443/install.sh"
         " -o tracecat-tunnel-install.sh \\\n"
         f'  && echo "{"d" * 64}  tracecat-tunnel-install.sh" | sha256sum -c - \\\n'
         "  && sudo sh tracecat-tunnel-install.sh --server tunnels.example.com:443"
-        f" --ca-sha256 {'c' * 64} --enroll TT-CODE"
+        f" --ca-sha256 {'c' * 64} --enroll TT-CODE --instance 7f3c9a2e"
     )
 
 
