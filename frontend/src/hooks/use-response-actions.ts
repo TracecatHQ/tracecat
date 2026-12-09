@@ -20,6 +20,7 @@ import {
   responseActionsUpdateResponseAction,
   type WorkflowExecutionCreateResponse,
 } from "@/client"
+import { invalidateOpenCaseActivity } from "@/lib/cases/invalidation"
 import {
   useInfiniteQuery,
   useMutation,
@@ -279,8 +280,15 @@ export function useRunResponseAction(workspaceId: string) {
         responseActionId,
         requestBody: { case_task_id: caseTaskId },
       }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),
+    onSuccess: async () => {
+      // The run is recorded on its case; refresh the open case's activity.
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["case-task-workflow-runs"],
+        }),
+        invalidateOpenCaseActivity(queryClient),
+      ])
+    },
   })
 }
 
@@ -313,8 +321,15 @@ export function useCheckResponseActionRun(workspaceId: string) {
             ? { wf_exec_id: of.wfExecId }
             : { case_task_id: of.caseTaskId },
       }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),
+    onSuccess: async () => {
+      // The run is recorded on its case; refresh the open case's activity.
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["case-task-workflow-runs"],
+        }),
+        invalidateOpenCaseActivity(queryClient),
+      ])
+    },
   })
 }
 
@@ -327,7 +342,14 @@ export function useRevertResponseActionRun(workspaceId: string) {
         workspaceId,
         requestBody: { wf_exec_id: wfExecId },
       }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),
+    onSuccess: async () => {
+      // The run is recorded on its case; refresh the open case's activity.
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["case-task-workflow-runs"],
+        }),
+        invalidateOpenCaseActivity(queryClient),
+      ])
+    },
   })
 }

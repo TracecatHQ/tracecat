@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect } from "react"
 import {
   type ApiError,
   type TriggerType,
@@ -22,6 +23,7 @@ import {
   type CursorPaginationParams,
   useCursorPagination,
 } from "@/hooks/pagination/use-cursor-pagination"
+import { invalidateOpenCaseActivity } from "@/lib/cases/invalidation"
 import {
   useInfiniteQuery,
   useMutation,
@@ -482,6 +484,23 @@ export function useWorkflowRunMutations() {
 
 const CASE_TASK_RUNS_PAGE_SIZE = 20
 const CASE_TASK_RUNS_POLL_MS = 5000
+/** How often an open case's activity refreshes while a task's run is live. */
+const CASE_ACTIVITY_REFRESH_MS = 15_000
+/**
+ * How long after a run ends its case activity keeps refreshing: the outcome of
+ * a response action run is recorded on the case up to about 30 seconds later
+ * (see tracecat/response_actions/case_events.py).
+ */
+const RECENT_RUN_MS = 60_000
+
+function isLiveRun(run: WorkflowRunReadMinimal, now: number): boolean {
+  if (run.status === "RUNNING") {
+    return true
+  }
+  return Boolean(
+    run.close_time && now - Date.parse(run.close_time) < RECENT_RUN_MS
+  )
+}
 
 /** Workflow runs started from a case task, newest first. */
 export function useCaseTaskWorkflowRuns({
@@ -509,6 +528,24 @@ export function useCaseTaskWorkflowRuns({
   })
   const runs: WorkflowRunReadMinimal[] =
     query.data?.pages.flatMap((page) => page.items) ?? []
+  // A run, and later its outcome, is recorded on the task's case. While a run
+  // is live, keep the open case's activity (and durations) current.
+  const queryClient = useQueryClient()
+  const hasLiveRun = runs.some((run) => isLiveRun(run, Date.now()))
+  useEffect(() => {
+    if (!hasLiveRun) {
+      return
+    }
+    const timer = setInterval(() => {
+      // A hidden tab catches up when it is shown: the case query refetches on
+      // window focus.
+      if (document.hidden) {
+        return
+      }
+      void invalidateOpenCaseActivity(queryClient)
+    }, CASE_ACTIVITY_REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [hasLiveRun, queryClient])
   return {
     runs,
     isLoading: query.isLoading,
