@@ -25,6 +25,7 @@ from tracecat.cases.durations.move import start_move_unless_done
 from tracecat.cases.durations.move_activities import move_definitions
 from tracecat.cases.durations.schemas import (
     CaseDurationChangeAnchor,
+    CaseDurationDefinitionUpdate,
     CaseDurationEventAnchor,
     CaseDurationEventFilters,
 )
@@ -36,6 +37,7 @@ from tracecat.cases.durations.storage import StoredAnchor, anchor_columns
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.locks import pg_advisory_xact_lock
 from tracecat.db.models import CaseDurationDefinition, PlatformSetting
+from tracecat.db.session_events import AfterCommitQueue
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -229,6 +231,53 @@ async def test_move_keeps_a_legacy_paired_definition_whole(
     assert isinstance(stored.start_anchor, CaseDurationEventAnchor)
     assert isinstance(stored.end_anchor, CaseDurationEventAnchor)
     assert stored.end_anchor.event_type is CaseEventType.CASE_CLOSED
+
+
+@pytest.mark.anyio
+async def test_move_and_resends_do_not_backfill_stored_durations(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A converted anchor computes the durations its event anchor did, so the
+    stored durations an older API version reads stay current without a
+    backfill, through the move and through writes that keep the conversion.
+    """
+    after_commit = Mock()
+    monkeypatch.setattr(AfterCommitQueue, "add", after_commit)
+    backfills: list[str] = []
+    monkeypatch.setattr(
+        "tracecat.cases.durations.service.enqueue_case_duration_sync_after_commit",
+        lambda *args, **kwargs: backfills.append(kwargs["reason"]),
+    )
+    created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+    closed = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
+    definition = await _store_event_definition(
+        session, svc_role, "Time to close", created, closed
+    )
+
+    report = await move_definitions(session)
+
+    assert report.definitions_moved >= 1
+    after_commit.assert_not_called()
+    await session.refresh(definition)
+    assert isinstance(
+        to_computed_definition(definition).end_anchor, CaseDurationChangeAnchor
+    )
+
+    service = CaseDurationDefinitionService(session=session, role=svc_role)
+    # Sent back as it reads, with a new name: the conversion is kept.
+    await service.update_definition(
+        definition.id,
+        CaseDurationDefinitionUpdate(
+            name="Time to close (renamed)", start_anchor=created, end_anchor=closed
+        ),
+    )
+    assert backfills == []
+
+    reopened = CaseDurationEventAnchor(event_type=CaseEventType.CASE_REOPENED)
+    await service.update_definition(
+        definition.id, CaseDurationDefinitionUpdate(end_anchor=reopened)
+    )
+    assert backfills == ["duration_definition_updated"]
 
 
 @pytest.mark.anyio

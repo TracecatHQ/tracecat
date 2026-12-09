@@ -41,7 +41,6 @@ import {
   type CaseViewFilters,
   type ViewSearch,
 } from "@/lib/case-views"
-import { MAX_DURATION_DEFINITION_IDS } from "@/lib/cases/duration-columns"
 import { retryHandler, type TracecatApiError } from "@/lib/errors"
 import { useInfiniteQuery, useQuery } from "@/lib/query"
 import { withAbortSignal } from "@/lib/query-cancellation"
@@ -66,8 +65,8 @@ export interface UseCasesOptions {
   autoRefresh?: boolean
   fieldIds?: string[]
   /**
-   * Duration definitions to compute for each case; none skips durations.
-   * Past the API's limit, every definition is computed instead.
+   * Duration definitions shown for each case; none skips durations. For now
+   * the request asks for every duration (see `includeDurations`).
    */
   durationDefinitionIds?: string[]
   /**
@@ -533,18 +532,11 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     () => [...new Set(fieldIds)].sort(),
     [fieldIds]
   )
-  const normalizedDurationDefinitionIds = useMemo(
-    () => [...new Set(durationDefinitionIds)].sort(),
-    [durationDefinitionIds]
-  )
-  const includeDurations = normalizedDurationDefinitionIds.length > 0
-  // The API rejects more IDs than its limit; omitting them computes every
-  // definition, a superset of the ones asked for.
-  const requestedDurationIds =
-    includeDurations &&
-    normalizedDurationDefinitionIds.length <= MAX_DURATION_DEFINITION_IDS
-      ? normalizedDurationDefinitionIds
-      : undefined
+  // Ask for every duration, not only `durationDefinitionIds`: during a
+  // rolling deploy an API pod from the previous release still serves search,
+  // and its request schema rejects `duration_definition_ids` with a 422. A
+  // later release can send the IDs, so the API computes fewer durations.
+  const includeDurations = durationDefinitionIds.length > 0
   const initialFilterStateRef = useRef<CasesFilterStateSnapshot | null>(null)
   if (initialFilterStateRef.current === null) {
     initialFilterStateRef.current = initialFilters
@@ -963,14 +955,14 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
         orderBy: serverSortParams.orderBy,
         sort: serverSortParams.sort,
         fieldIds: normalizedFieldIds,
-        durationDefinitionIds: normalizedDurationDefinitionIds,
+        includeDurations,
       }),
     [
       filtersKey,
       serverSortParams.orderBy,
       serverSortParams.sort,
       normalizedFieldIds,
-      normalizedDurationDefinitionIds,
+      includeDurations,
     ]
   )
 
@@ -1022,7 +1014,6 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
             field_ids:
               normalizedFieldIds.length > 0 ? normalizedFieldIds : undefined,
             include_durations: includeDurations || undefined,
-            duration_definition_ids: requestedDurationIds,
             include_count: false,
           } satisfies CaseSearchRequest,
         })

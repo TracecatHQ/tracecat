@@ -53,6 +53,10 @@ def isolate_case_side_effects() -> Iterator[None]:
             "has_entitlement",
             new=AsyncMock(return_value=True),
         ),
+        patch(
+            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
+            return_value=None,
+        ),
     ):
         yield
 

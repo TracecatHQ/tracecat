@@ -28,6 +28,10 @@ from tracecat.cases.durations.storage import (
     anchor_columns,
     read_anchors,
     read_stored_anchors,
+    shown_columns,
+)
+from tracecat.cases.durations.sync_queue import (
+    enqueue_workspace_case_duration_backfill_after_commit,
 )
 from tracecat.db.models import CaseDropdownDefinition, CaseDurationDefinition, CaseTag
 from tracecat.exceptions import TracecatValidationError
@@ -452,6 +456,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
             session, workspace_service.workspace_id, durations.values()
         )
         imported: list[ImportedResource] = []
+        requires_backfill = False
         # Sort for deterministic ordering so import results are reproducible.
         for source_id, spec in sorted(durations.items()):
             # Find the row this spec maps to, or None if it should be created.
@@ -473,11 +478,19 @@ class CaseDurationAdapter(FlatManifestAdapter):
             }
             if duration is None:
                 # No existing match: construct a new definition in this workspace.
+                requires_backfill = True
                 duration = CaseDurationDefinition(
                     workspace_id=workspace_service.workspace_id,
                     **attrs,
                 )
             else:
+                # Converting a side, or keeping its conversion, computes the
+                # same durations, so only a change to the anchors as shown
+                # backfills. ``_spec_anchors_to_store`` read them already.
+                if shown_columns(start, end) != shown_columns(
+                    *read_stored_anchors(duration)
+                ):
+                    requires_backfill = True
                 # Existing match: overwrite each field in place to reconcile it.
                 for key, value in attrs.items():
                     setattr(duration, key, value)
@@ -486,6 +499,14 @@ class CaseDurationAdapter(FlatManifestAdapter):
             await session.flush()
             imported.append(self.imported_resource(source_id, duration.id))
 
+        if requires_backfill:
+            # Kept for rollback compatibility; removed in the contract
+            # release: a rolled-back API reads the stored durations.
+            enqueue_workspace_case_duration_backfill_after_commit(
+                session,
+                workspace_id=workspace_service.workspace_id,
+                reason="duration_definition_updated",
+            )
         return imported
 
     async def _duration_for_import(

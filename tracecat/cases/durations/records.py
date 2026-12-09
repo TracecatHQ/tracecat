@@ -33,10 +33,14 @@ from tracecat.tiers.enums import Entitlement
 class CaseDurationRecordsService(CaseDurationService):
     """Deprecated: edits a case's stored duration records by hand.
 
-    Durations are computed from case events when read, so these records no
-    longer change any duration the API, UI or MCP returns, except through the
-    ``duration_changed`` case event each edit records. The endpoints are
-    deprecated and will be removed with the ``case_duration`` table.
+    Each edit is recorded as a ``duration_changed`` case event. Reads compute
+    durations from case events, but show a record edited here, under its own
+    ID, until a later event of a type its definition's anchors use. The
+    endpoints are deprecated and will be removed with the ``case_duration``
+    table.
+
+    Kept apart from ``CaseDurationService`` because case events sync
+    durations through that service, so it cannot import the events service.
     """
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
@@ -191,6 +195,8 @@ class CaseDurationRecordsService(CaseDurationService):
                 old=old,
                 new=new,
             ),
+            # A recompute would overwrite the record edited by hand.
+            sync_durations=False,
         )
 
     async def _validate_event_references(

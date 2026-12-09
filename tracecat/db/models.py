@@ -3876,11 +3876,12 @@ class CaseDurationDefinition(WorkspaceModel):
 
 
 class CaseDuration(WorkspaceModel):
-    """Deprecated: a duration record stored by hand for a case.
+    """Stored duration values for a case tied to a duration definition.
 
-    Durations are computed from case events when read; no read endpoint
-    returns these rows. The table is dropped with the deprecated record
-    endpoints.
+    Reads compute durations from case events and use these rows only for
+    record IDs and hand edits. The rows are still written so an API rolled
+    back to the stored-record reads keeps working; the writers and the table
+    are removed in the contract release.
     """
 
     __tablename__ = "case_duration"

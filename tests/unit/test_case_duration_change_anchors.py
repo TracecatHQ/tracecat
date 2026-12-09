@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
+from tracecat.cases.durations.materialization import _event_types_require_sync
 from tracecat.cases.durations.probe_plan import plan_probes
 from tracecat.cases.durations.schemas import (
     CaseDurationActorFilter,
@@ -27,6 +28,7 @@ from tracecat.cases.durations.schemas import (
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
     CaseDurationService,
+    _definition_event_types,
 )
 from tracecat.cases.durations.storage import (
     StoredAnchor,
@@ -562,6 +564,103 @@ async def test_change_anchor_cannot_pair_with_a_legacy_anchor(
         )
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("end_anchor", "expected_reasons"),
+    [
+        pytest.param(
+            _status(to_values=["resolved"]),
+            [],
+            id="same-change-anchor",
+        ),
+        pytest.param(
+            _status(to_values=["closed"]),
+            ["duration_definition_updated"],
+            id="changed-change-anchor",
+        ),
+        pytest.param(
+            CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED),
+            ["duration_definition_updated"],
+            id="change-to-event-anchor",
+        ),
+    ],
+)
+async def test_update_backfills_when_a_change_anchor_changes(
+    session: AsyncSession,
+    svc_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    end_anchor: CaseDurationChangeAnchor | CaseDurationEventAnchor,
+    expected_reasons: list[str],
+) -> None:
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    created = await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Resolved",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=_status(to_values=["resolved"]),
+        )
+    )
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "tracecat.cases.durations.service.enqueue_case_duration_sync_after_commit",
+        lambda *args, **kwargs: calls.append(kwargs),
+    )
+
+    await definitions.update_definition(
+        created.id, CaseDurationDefinitionUpdate(end_anchor=end_anchor)
+    )
+
+    assert [call["reason"] for call in calls] == expected_reasons
+
+
+@pytest.mark.anyio
+async def test_any_case_event_syncs_stored_change_anchor_durations(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    assert svc_role.workspace_id is not None
+    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
+    # Event anchors only. The end is stored converted to a change anchor,
+    # which computes what the event anchor did, so it syncs on the event
+    # anchor's types, as before the move, not on every event.
+    await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Closed",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED),
+        )
+    )
+    assert not await _event_types_require_sync(
+        session,
+        workspace_id=svc_role.workspace_id,
+        event_types={CaseEventType.PRIORITY_CHANGED.value},
+    )
+    assert await _event_types_require_sync(
+        session,
+        workspace_id=svc_role.workspace_id,
+        event_types={CaseEventType.CASE_CLOSED.value},
+    )
+
+    await definitions.create_definition(
+        CaseDurationDefinitionCreate(
+            name="Resolved",
+            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+            end_anchor=_status(to_values=["resolved"]),
+        )
+    )
+
+    assert await _event_types_require_sync(
+        session,
+        workspace_id=svc_role.workspace_id,
+        event_types={CaseEventType.PRIORITY_CHANGED.value},
+    )
+    # A hand edit of a stored record is not an anchor event.
+    assert not await _event_types_require_sync(
+        session,
+        workspace_id=svc_role.workspace_id,
+        event_types={CaseEventType.DURATION_CHANGED.value},
+    )
+
+
 def test_planner_shares_identical_change_probes() -> None:
     plan = plan_probes(
         [
@@ -577,6 +676,20 @@ def test_planner_shares_identical_change_probes() -> None:
 
     assert len(plan.start_anchors) == 1
     assert len(plan.end_probes) == 1
+
+
+def test_hand_edits_of_change_anchor_durations_end_at_any_event() -> None:
+    definition = CaseDurationDefinitionRead(
+        id=uuid.uuid4(),
+        name="Resolved",
+        start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
+        end_anchor=_status(to_values=["resolved"]),
+    )
+
+    event_types = _definition_event_types(definition)
+
+    assert CaseEventType.PRIORITY_CHANGED in event_types
+    assert CaseEventType.DURATION_CHANGED not in event_types
 
 
 @pytest.mark.parametrize(

@@ -279,6 +279,22 @@ def anchor_columns(stored: StoredAnchor, side: AnchorSide) -> dict[str, Any]:
     }
 
 
+def shown_columns(
+    start: StoredAnchor, end: StoredAnchor
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Both sides' column values for the anchors as definitions show them.
+
+    A converted side computes the same durations as the event anchor it was
+    converted from, so two stored pairs with the same shown columns compute
+    the same durations, converted or not. Writes compare them to tell
+    whether they changed what a definition measures.
+    """
+    return (
+        anchor_columns(StoredAnchor(start.shown), "start"),
+        anchor_columns(StoredAnchor(end.shown), "end"),
+    )
+
+
 def write_anchor(
     entity: CaseDurationDefinitionDB, stored: StoredAnchor, side: AnchorSide
 ) -> None:

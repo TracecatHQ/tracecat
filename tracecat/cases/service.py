@@ -1871,8 +1871,9 @@ class CasesService(BaseWorkspaceService):
         await self.events.create_event(
             case=case,
             event=CaseDeletedEvent(snapshot=snapshot),
-            # Nothing is left for a triggered workflow to read.
+            # Nothing is left for a triggered workflow or a duration to read.
             publish_case_trigger=False,
+            sync_durations=False,
         )
         return orphaned
 
