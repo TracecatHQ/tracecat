@@ -43,23 +43,30 @@ docstrings) and flags:
 - `op.drop_table(...)`, `op.drop_column(...)`, `op.rename_table(...)`, and
   `op.alter_column(..., new_column_name=...)`.
 - String literals (including f-string parts) containing `DROP TABLE`,
-  `DROP COLUMN`, `RENAME COLUMN`, `RENAME TO`, or `DETACH PARTITION`
-  (case-insensitive).
+  `DROP COLUMN`, `RENAME COLUMN`, `RENAME TO`, `DETACH PARTITION`, or
+  `ALTER TABLE ... DROP <col>` / `ALTER TABLE ... RENAME <col> TO ...`
+  without the optional `COLUMN` keyword (case-insensitive).
 
-The checker applies two rules to every flagged drop or rename:
+The checker applies two rules to every flagged drop, rename, or partition
+detach:
 
-- **Rule 1 (no override):** it parses the base branch's ORM model sources
-  (`tracecat/db/models.py` and any other module defining `__tablename__`) with
-  `ast` and fails if the base still maps the dropped or renamed table or
-  column. No `alembic/drops.toml` entry can override this; you must split the
-  change across two releases.
-- **Rule 2:** every other drop or rename needs an entry in `alembic/drops.toml`
-  with the revision, the table, the columns (leave them out for a whole table
-  or partition), and a one-line reason. When a target cannot be read statically
-  (a variable or an f-string), the check fails until an entry naming what it
-  drops is added (and still applies Rule 1 to that named target). An entry for
-  a new revision that matches no flagged drop fails as stale. Entries for older
-  revisions are history; leave them in place.
+- **Rule 1 (no override for statically readable targets):** it parses the base
+  branch's ORM model sources (`tracecat/db/models.py` and any other module
+  defining `__tablename__`) with `ast` and fails if the base still maps the
+  dropped or renamed table or column. For `DETACH PARTITION`, Rule 1 checks the
+  detached partition name (not the partitioned parent table), so detaching an
+  expired partition of a live parent is governed by Rule 2. When a target is
+  statically readable and mapped by the base ORM, no `alembic/drops.toml` entry
+  can override Rule 1; you must split the change across two releases.
+- **Rule 2:** every other drop, rename, or partition detach needs an entry in
+  `alembic/drops.toml` with the revision, the table (or partition), the columns
+  (leave them out for a whole table or partition), and a one-line reason. When
+  a target cannot be read statically (a variable or an f-string interpolation in
+  the table/column name), the check fails until an entry naming what it drops
+  is added; Rule 1 is also checked against the declared entry name, and
+  reviewers must verify the entry matches what the migration actually drops at
+  runtime. An entry for a new revision that matches no flagged drop fails as
+  stale. Entries for older revisions are history; leave them in place.
 
 Reviewers still need to confirm no live reads remain outside the ORM models
 (for example raw SQL queries or third-party base mixins) and catch what the

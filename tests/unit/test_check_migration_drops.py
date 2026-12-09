@@ -83,7 +83,7 @@ def test_op_drop_column_fails_without_entry_and_passes_with_one(
     assert "Migration drop check OK" in out
 
 
-def test_rule_1_rejects_incident_4456_drops_even_with_entries(
+def test_rule_1_rejects_live_drops_even_with_entries(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     base_models = """
@@ -119,7 +119,7 @@ class SkillLibraryInstall(Base):
     assert "stale entry" not in err
 
 
-def test_incident_4456_raw_sql_uses_rule_2_once_unmapped_at_base(
+def test_raw_sql_drop_uses_rule_2_once_unmapped_at_base(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     base, head, drops = _setup_roots(tmp_path)
@@ -212,6 +212,97 @@ def test_renames_and_detach_partition_are_flagged(
     )
     rc, _, err = _run(base, head, capsys)
     assert rc == 0, err
+
+
+def test_alter_table_drop_and_rename_without_column_keyword(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base_models = """
+class Workflow(Base):
+    __tablename__ = "workflow"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column()
+"""
+    base, head, drops = _setup_roots(tmp_path, base_models=base_models)
+    _write_rev(
+        head,
+        "r_opt",
+        'op.execute("ALTER TABLE workflow DROP title")\n'
+        'op.execute("ALTER TABLE workflow RENAME title TO heading")\n'
+        'op.execute("ALTER TABLE widget DROP IF EXISTS legacy")\n'
+        'op.execute("ALTER TABLE widget RENAME old_name TO new_name")\n'
+        # Non-column ALTER TABLE DROP/RENAME forms must not false-positive.
+        'op.execute("ALTER TABLE widget DROP CONSTRAINT IF EXISTS uq_widget")\n'
+        'op.execute("ALTER TABLE widget ALTER COLUMN keep DROP DEFAULT")\n'
+        'op.execute("ALTER TABLE widget ALTER COLUMN keep DROP NOT NULL")\n'
+        'op.execute("ALTER TABLE widget RENAME CONSTRAINT old_ck TO new_ck")',
+    )
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert err.count("rule 1") == 2
+    assert "workflow.title" in err
+    assert "widget.legacy" in err
+    assert "widget.old_name" in err
+    assert "uq_widget" not in err
+    assert "keep" not in err
+    assert "old_ck" not in err
+
+
+def test_fstring_preserves_static_target_for_rule_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base_models = """
+class Workflow(Base):
+    __tablename__ = "workflow"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column()
+"""
+    base, head, drops = _setup_roots(tmp_path, base_models=base_models)
+    _write_rev(
+        head,
+        "r_fstr",
+        'note = "cleanup"\n'
+        'op.execute(f"ALTER TABLE workflow DROP COLUMN title -- {note}")',
+    )
+    # An unrelated entry must NOT satisfy a statically readable target in an f-string.
+    drops.write_text(
+        '[[drop]]\nrevision = "r_fstr"\ntable = "scratch"\n'
+        'columns = ["other"]\nreason = "Unrelated."\n',
+        encoding="utf-8",
+    )
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "rule 1" in err
+    assert "workflow.title" in err
+
+
+def test_reused_filename_still_scans_new_revision(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base_models = """
+class Workflow(Base):
+    __tablename__ = "workflow"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column()
+"""
+    base, head, _ = _setup_roots(tmp_path, base_models=base_models)
+    _write_rev(base, "old1", 'op.create_table("ok")', filename="original.py")
+    # Head moves old1 to renamed.py and puts a new destructive revision in original.py.
+    _write_rev(head, "old1", 'op.create_table("ok")', filename="renamed.py")
+    _write_rev(
+        head,
+        "new1",
+        'op.drop_column("workflow", "title")',
+        filename="original.py",
+    )
+
+    rc, _, err = _run(base, head, capsys)
+    assert rc == 1
+    assert "rule 1" in err
+    assert "new1" in err
+    assert "workflow.title" in err
 
 
 def test_stale_entry_fails_while_historical_entries_pass(
@@ -365,6 +456,18 @@ class Widget(SoftDeleteMixin, Base):
     assert mapped == {
         "ws.widget": {"deleted_at", "id", "bare_col", "db_col_name", "explicit_kw"}
     }
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "class M(Base):\n    __tablename__ = TABLE_VAR\n",
+        'class M(Base):\n    __tablename__ = "t"\n    __table_args__ = {"schema": SCHEMA_VAR}\n',
+    ],
+)
+def test_parse_orm_sources_rejects_non_literal_tablename_or_schema(src: str) -> None:
+    with pytest.raises(ValueError, match="string literal"):
+        parse_orm_sources([src])
 
 
 @pytest.mark.parametrize(

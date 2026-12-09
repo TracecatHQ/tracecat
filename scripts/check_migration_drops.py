@@ -3,12 +3,13 @@
 
 Rule 1 (no override): fail if the base branch's ORM source (parsed via ast,
 with no imports or database) still maps the dropped or renamed table/column.
-Rule 2: every other drop/rename needs a matching entry in alembic/drops.toml,
-and entries for new revisions must match a flagged drop.
+Rule 2: every other drop/rename/detach needs a matching entry in
+alembic/drops.toml, and entries for new revisions must match a flagged drop.
 """
 
 import argparse
 import ast
+import hashlib
 import re
 import subprocess
 import sys
@@ -19,8 +20,15 @@ from pathlib import Path
 from typing import Any
 
 DOCS = 'alembic/AGENTS.md, section "Dropping tables and columns"'
-_ID = r'(?:"((?:[^"]|"")+)"|([a-z_][a-z0-9_$]*))'
-_TBL = rf'(?:{_ID}\s*\.\s*)?{_ID}(?![.\w%$"])'
+_ID = r'(?:"((?:[^"\x00]|"")+)"|(?<!\x00)([a-z_][a-z0-9_$]*))(?![.\w%$"\x00])'
+_TBL = rf"(?:{_ID}\s*\.\s*)?{_ID}"
+_NON_DROP_COL = (
+    r"(?:CONSTRAINT|DEFAULT|NOT\s+NULL|EXPRESSION|IDENTITY|TABLE|INDEX|TRIGGER|"
+    r"FUNCTION|POLICY|RULE|EXTENSION|SCHEMA|VIEW|TYPE|SEQUENCE|DOMAIN|OPERATOR|"
+    r"CAST|COLLATION|CONVERSION|LANGUAGE|PUBLICATION|SUBSCRIPTION|STATISTICS|"
+    r"ACCESS|AGGREGATE|EVENT|FOREIGN|GROUP|OWNED|PROCEDURAL|PROCEDURE|ROLE|"
+    r"ROUTINE|SERVER|TABLESPACE|TEXT|TRANSFORM|USER)\b"
+)
 _SQL_RE = re.compile(
     r"\b(DROP\s+TABLE|DROP\s+COLUMN|RENAME\s+COLUMN|RENAME\s+TO|DETACH\s+PARTITION)\b",
     re.I,
@@ -28,10 +36,16 @@ _SQL_RE = re.compile(
 _ALTER_RE = re.compile(
     rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?{_TBL}", re.I
 )
+_ALT_DROP_COL_RE = re.compile(
+    rf"\bDROP\s+(?!COLUMN\b)(?!{_NON_DROP_COL})(?:IF\s+EXISTS\s+)?", re.I
+)
+_ALT_REN_COL_RE = re.compile(
+    rf"\bRENAME\s+(?!(?:COLUMN|TO|CONSTRAINT)\b)(?=(?:{_ID}|[^\s;]+)\s+TO\b)", re.I
+)
 _AFTER_TBL = re.compile(rf"^\s*(?:IF\s+EXISTS\s+)?{_TBL}", re.I)
-_AFTER_COL = re.compile(rf'^\s*(?:IF\s+EXISTS\s+)?{_ID}(?![.\w%$"])', re.I)
+_AFTER_COL = re.compile(rf"^\s*(?:IF\s+EXISTS\s+)?{_ID}", re.I)
 _COMMA_TBL = re.compile(rf"^\s*,\s*{_TBL}", re.I)
-_TAIL_OK = re.compile(r"^(?:CASCADE|RESTRICT)\b", re.I)
+_TAIL_OK = re.compile(r"^(?:CASCADE\b|RESTRICT\b|--)", re.I)
 _NON_COLS = frozenset(
     {"relationship", "association_proxy", "synonym", "composite", "column_property"}
 )
@@ -51,6 +65,10 @@ class Finding:
     @property
     def parsed(self) -> bool:
         return self.table is not None and (not self.is_col or self.column is not None)
+
+
+def _clean(text: str) -> str:
+    return " ".join(text.split())
 
 
 def _norm(table: str, schema: str | None = None) -> str:
@@ -140,14 +158,29 @@ def parse_orm_sources(sources: Iterable[str]) -> dict[str, set[str]]:
                 else:
                     continue
                 if name == "__tablename__":
-                    tablename = _str(val) or tablename
+                    if val is None or (
+                        isinstance(val, ast.Constant) and val.value is None
+                    ):
+                        continue
+                    if (tn := _str(val)) is None:
+                        raise ValueError(
+                            f"{node.name}: __tablename__ must be a string literal."
+                        )
+                    tablename = tn
                     continue
                 if name == "__table_args__" and val is not None:
                     items = val.elts if isinstance(val, ast.Tuple) else [val]
                     for item in items:
                         if isinstance(item, ast.Dict):
                             for k, v in zip(item.keys, item.values, strict=True):
-                                if _str(k) == "schema" and (sv := _str(v)):
+                                if _str(k) == "schema":
+                                    if isinstance(v, ast.Constant) and v.value is None:
+                                        continue
+                                    if (sv := _str(v)) is None:
+                                        raise ValueError(
+                                            f"{node.name}: __table_args__ schema "
+                                            "must be a string literal."
+                                        )
                                     schema = sv
                     continue
                 if name.startswith("_"):
@@ -215,21 +248,28 @@ def _op_finding(file: str, rev: str, node: ast.Call) -> Finding | None:
     t_raw = _str(_arg(node, 0, t_key))
     is_col = a in ("drop_column", "alter_column")
     rule = "op.alter_column(new_column_name)" if a == "alter_column" else f"op.{a}"
-    stmt = " ".join(ast.unparse(node).split())[:120]
+    stmt = _clean(ast.unparse(node))[:120]
     tbl = _norm(t_raw, _str(se)) if s_ok and t_raw else None
     col = _str(_arg(node, 1, "column_name")) if is_col else None
     return Finding(file, node.lineno, rev, rule, stmt, is_col, tbl, col)
 
 
-def _scan_sql(text: str, lineno: int, file: str, rev: str) -> list[Finding]:
+def _scan_sql(
+    text: str,
+    lineno: int,
+    file: str,
+    rev: str,
+    *,
+    stmt_override: str | None = None,
+) -> list[Finding]:
     out: list[Finding] = []
     off = 0
     for chunk in text.split(";"):
         alter = _ALTER_RE.search(chunk)
+        stmt = stmt_override or _clean(chunk)[:120]
         for m in _SQL_RE.finditer(chunk):
             kw = " ".join(m.group(1).upper().split())
             line = lineno + text[: off + m.start()].count("\n")
-            stmt = " ".join(chunk.split())[:120]
             tail = chunk[m.end() :]
             if kw == "DROP TABLE":
                 tm, tbls = _AFTER_TBL.match(tail), []
@@ -254,15 +294,27 @@ def _scan_sql(text: str, lineno: int, file: str, rev: str) -> list[Finding]:
             else:
                 tbl = _tbl(_AFTER_TBL.match(tail))
                 out.append(Finding(file, line, rev, f"SQL {kw}", stmt, False, tbl))
+        if alter is not None:
+            tbl = _tbl(alter)
+            rest_alter = chunk[alter.end() :]
+            for regex, rule in (
+                (_ALT_DROP_COL_RE, "SQL DROP COLUMN"),
+                (_ALT_REN_COL_RE, "SQL RENAME COLUMN"),
+            ):
+                for m in regex.finditer(rest_alter):
+                    pos = alter.end() + m.start()
+                    line = lineno + text[: off + pos].count("\n")
+                    cm = _AFTER_COL.match(rest_alter[m.end() :])
+                    col = _unq(cm.group(1), cm.group(2)) if cm else None
+                    out.append(Finding(file, line, rev, rule, stmt, True, tbl, col))
         off += len(chunk) + 1
     return out
 
 
-def scan_source(source: str, file: str) -> tuple[str, list[Finding]]:
-    """Parse one Alembic revision source statically and return (revision, findings)."""
+def _read_revision(source: str, file: str) -> str:
     tree = ast.parse(source, filename=file)
-    rev = None
     for s in tree.body:
+        rev: str | None = None
         if isinstance(s, ast.Assign):
             if any(isinstance(t, ast.Name) and t.id == "revision" for t in s.targets):
                 rev = _str(s.value)
@@ -270,9 +322,14 @@ def scan_source(source: str, file: str) -> tuple[str, list[Finding]]:
             if isinstance(s.target, ast.Name) and s.target.id == "revision":
                 rev = _str(s.value)
         if rev is not None:
-            break
-    if rev is None:
-        raise ValueError(f"{file}: missing static revision = '...' assignment.")
+            return rev
+    raise ValueError(f"{file}: missing static revision = '...' assignment.")
+
+
+def scan_source(source: str, file: str) -> tuple[str, list[Finding]]:
+    """Parse one Alembic revision source statically and return (revision, findings)."""
+    tree = ast.parse(source, filename=file)
+    rev = _read_revision(source, file)
     findings: list[Finding] = []
     for node in _walk(tree):
         if isinstance(node, ast.Call):
@@ -280,13 +337,8 @@ def scan_source(source: str, file: str) -> tuple[str, list[Finding]]:
                 findings.append(f)
         elif isinstance(node, ast.JoinedStr):
             text = "".join(_str(v) or "\x00" for v in node.values)
-            stmt = " ".join(ast.unparse(node).split())[:120]
-            for m in _SQL_RE.finditer(text):
-                kw = " ".join(m.group(1).upper().split())
-                line = node.lineno + text[: m.start()].count("\n")
-                findings.append(
-                    Finding(file, line, rev, f"SQL {kw}", stmt, "COLUMN" in kw)
-                )
+            stmt = _clean(ast.unparse(node))[:120]
+            findings.extend(_scan_sql(text, node.lineno, file, rev, stmt_override=stmt))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             findings.extend(_scan_sql(node.value, node.lineno, file, rev))
     return rev, findings
@@ -346,23 +398,25 @@ def check_findings(
         tbl = f.table or ""
         key = (f.revision, tbl, f.column)
         target = f"{tbl}.{f.column}" if f.column else tbl
+        loc = f"{_clean(f.file)}:{f.line} [{_clean(f.revision)}] ({f.rule})"
         if key in allowed:
             used_parsed.add(key)
             used.add(key)
         if _is_mapped(tbl, f.column, mapped):
             errors.append(
-                f"{f.file}:{f.line} [{f.revision}] ({f.rule}): rule 1, base ORM "
-                f"still maps {target} (no override); stop reading it in one "
-                f"release, then drop it in a later one -- {f.stmt}"
+                f"{loc}: rule 1, base ORM still maps {target} (no override); "
+                f"stop reading it in one release, then drop it in a later one "
+                f"-- {f.stmt}"
             )
         elif key not in allowed:
             errors.append(
-                f"{f.file}:{f.line} [{f.revision}] ({f.rule}): rule 2, no matching "
-                f"entry in {drops_file} for {target} -- {f.stmt}"
+                f"{loc}: rule 2, no matching entry in {drops_file} for {target} "
+                f"-- {f.stmt}"
             )
     for f in findings:
         if f.parsed:
             continue
+        loc = f"{_clean(f.file)}:{f.line} [{_clean(f.revision)}] ({f.rule})"
         cands = {
             k
             for k in (allowed - used_parsed)
@@ -373,9 +427,8 @@ def check_findings(
         }
         if not cands:
             errors.append(
-                f"{f.file}:{f.line} [{f.revision}] ({f.rule}): rule 2, target "
-                f"cannot be read statically; add an entry naming what this drops "
-                f"-- {f.stmt}"
+                f"{loc}: rule 2, target cannot be read statically; add an entry "
+                f"naming what this drops -- {f.stmt}"
             )
             continue
         used.update(cands)
@@ -383,17 +436,17 @@ def check_findings(
             if _is_mapped(tbl, col, mapped):
                 target = f"{tbl}.{col}" if col else tbl
                 errors.append(
-                    f"{f.file}:{f.line} [{f.revision}] ({f.rule}): rule 1, base ORM "
-                    f"still maps {target} (no override); stop reading it in one "
-                    f"release, then drop it in a later one -- {f.stmt}"
+                    f"{loc}: rule 1, base ORM still maps {target} (no override); "
+                    f"stop reading it in one release, then drop it in a later "
+                    f"one -- {f.stmt}"
                 )
     revs = set(new_revisions)
     for rev, tbl, col in sorted(allowed - used, key=lambda k: (k[0], k[1], k[2] or "")):
         if rev in revs:
             target = f"{tbl}.{col}" if col else tbl
             errors.append(
-                f"{drops_file} [{rev}] (rule 2, stale entry): {target} is not "
-                f"dropped by {rev}."
+                f"{drops_file} [{_clean(rev)}] (rule 2, stale entry): {target} "
+                f"is not dropped by {_clean(rev)}."
             )
     return errors
 
@@ -402,23 +455,53 @@ def _git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=check)
 
 
+def _git_blob_sha(raw: bytes) -> str:
+    return hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+
+
+def _ls_tree_versions(ref: str) -> list[tuple[str, str]]:
+    out = _git("ls-tree", ref, "alembic/versions/").stdout
+    items: list[tuple[str, str]] = []
+    for line in out.splitlines():
+        meta, _, path = line.partition("\t")
+        parts = meta.split()
+        if (
+            len(parts) == 3
+            and path.endswith(".py")
+            and Path(path).name != "__init__.py"
+        ):
+            items.append((parts[2], path))
+    return sorted(items, key=lambda item: item[1])
+
+
 def _load_from_roots(
     base_root: Path, head_root: Path
-) -> tuple[list[tuple[str, str]], list[str]]:
+) -> tuple[list[tuple[str, str]], list[str], bool]:
     base_v = base_root / "alembic" / "versions"
     head_v = head_root / "alembic" / "versions"
     for label, d in (("Base", base_v), ("Head", head_v)):
         if not d.is_dir():
             raise ValueError(f"{label} versions directory not found: {d}")
-    base_names = {p.name for p in base_v.glob("*.py") if p.name != "__init__.py"}
-    new_files = [
-        (str(p), p.read_text(encoding="utf-8"))
-        for p in sorted(head_v.glob("*.py"))
-        if p.name != "__init__.py" and p.name not in base_names
-    ]
-    orm_root = (
-        base_root / "tracecat" if (base_root / "tracecat").is_dir() else base_root
-    )
+    base_blobs: set[bytes] = set()
+    base_revs: set[str] = set()
+    for p in sorted(base_v.glob("*.py")):
+        if p.name == "__init__.py":
+            continue
+        raw = p.read_bytes()
+        base_blobs.add(raw)
+        base_revs.add(_read_revision(raw.decode("utf-8"), str(p)))
+    new_files: list[tuple[str, str]] = []
+    for p in sorted(head_v.glob("*.py")):
+        if p.name == "__init__.py":
+            continue
+        raw = p.read_bytes()
+        if raw in base_blobs:
+            continue
+        src = raw.decode("utf-8")
+        if _read_revision(src, str(p)) not in base_revs:
+            new_files.append((str(p), src))
+    has_tracecat = (base_root / "tracecat").is_dir()
+    orm_root = base_root / "tracecat" if has_tracecat else base_root
     orm_sources: list[str] = []
     for p in sorted(orm_root.rglob("*.py")):
         rel = p.relative_to(base_root).parts
@@ -427,33 +510,45 @@ def _load_from_roots(
         text = p.read_text(encoding="utf-8")
         if "__tablename__" in text:
             orm_sources.append(text)
-    return new_files, orm_sources
+    return new_files, orm_sources, has_tracecat
 
 
 def _load_from_git(
     base_ref: str, head_ref: str | None
-) -> tuple[list[tuple[str, str]], list[str]]:
-    base_ls = _git("ls-tree", "--name-only", base_ref, "alembic/versions/").stdout
-    base_names = {
-        Path(line).name for line in base_ls.splitlines() if line.endswith(".py")
-    }
+) -> tuple[list[tuple[str, str]], list[str], bool]:
+    base_items = _ls_tree_versions(base_ref)
+    base_shas = {sha for sha, _ in base_items}
     if head_ref is None:
         head_v = Path("alembic/versions")
-        new_files = [
-            (str(p), p.read_text(encoding="utf-8"))
+        head_raw = [
+            (str(p), p.read_bytes())
             for p in sorted(head_v.glob("*.py"))
-            if p.name != "__init__.py" and p.name not in base_names
+            if p.name != "__init__.py"
+        ]
+        head_shas = {_git_blob_sha(raw) for _, raw in head_raw}
+        candidates = [
+            (path, raw.decode("utf-8"))
+            for path, raw in head_raw
+            if _git_blob_sha(raw) not in base_shas
         ]
     else:
-        head_ls = _git("ls-tree", "--name-only", head_ref, "alembic/versions/").stdout
-        new_paths = sorted(
-            line
-            for line in head_ls.splitlines()
-            if line.endswith(".py")
-            and Path(line).name != "__init__.py"
-            and Path(line).name not in base_names
-        )
-        new_files = [(p, _git("show", f"{head_ref}:{p}").stdout) for p in new_paths]
+        head_items = _ls_tree_versions(head_ref)
+        head_shas = {sha for sha, _ in head_items}
+        candidates = [
+            (path, _git("show", f"{head_ref}:{path}").stdout)
+            for sha, path in head_items
+            if sha not in base_shas
+        ]
+    base_revs = {
+        _read_revision(_git("show", f"{base_ref}:{path}").stdout, path)
+        for sha, path in base_items
+        if sha not in head_shas
+    }
+    new_files = [
+        (path, src)
+        for path, src in candidates
+        if _read_revision(src, path) not in base_revs
+    ]
     grep = _git("grep", "-l", "__tablename__", base_ref, "--", "tracecat/", check=False)
     if grep.returncode not in (0, 1):
         raise RuntimeError(grep.stderr.strip() or "git grep failed")
@@ -472,7 +567,7 @@ def _load_from_git(
         res = _git("show", f"{base_ref}:{p}", check=False)
         if res.returncode == 0:
             orm_sources.append(res.stdout)
-    return new_files, orm_sources
+    return new_files, orm_sources, True
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -498,10 +593,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             drops_text = drops_file.read_text(encoding="utf-8")
         allowed = parse_entries(tomllib.loads(drops_text), drops_file)
         if args.base_root is not None:
-            new_files, orm_sources = _load_from_roots(args.base_root, args.head_root)
+            new_files, orm_sources, require_orm = _load_from_roots(
+                args.base_root, args.head_root
+            )
         else:
-            new_files, orm_sources = _load_from_git(args.base_ref, args.head_ref)
+            new_files, orm_sources, require_orm = _load_from_git(
+                args.base_ref, args.head_ref
+            )
         mapped = parse_orm_sources(orm_sources) if new_files else {}
+        if new_files and require_orm and not mapped:
+            raise RuntimeError(
+                "Base ORM scan found 0 mapped tables; check --base-root/--base-ref."
+            )
         scanned = [scan_source(src, file) for file, src in new_files]
         all_findings = [f for _, fs in scanned for f in fs]
         errors = check_findings(
