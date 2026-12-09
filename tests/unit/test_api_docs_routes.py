@@ -311,3 +311,60 @@ def test_generate_openapi_script_succeeds_with_docs_routes_disabled(
     spec = json.loads(output_path.read_text())
     assert spec["openapi"].startswith("3.")
     assert "/health" in spec["paths"]
+
+
+def test_prebuilt_openapi_rewrites_servers_for_custom_root_path(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Serving a baked /api spec under a custom TRACECAT__API_ROOT_PATH updates servers without rebuilding."""
+    spec_path = tmp_path / "openapi.json"
+    baked_spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Tracecat API", "version": "1"},
+        "servers": [{"url": "/api"}],
+        "paths": {"/health": {"get": {"summary": "Check Health"}}},
+    }
+    spec_path.write_text(json.dumps(baked_spec))
+
+    monkeypatch.setattr(config, "TRACECAT__API_DOCS_ENABLED", False)
+    monkeypatch.setattr(config, "TRACECAT__API_OPENAPI_SPEC_PATH", str(spec_path))
+    monkeypatch.setattr(config, "TRACECAT__API_ROOT_PATH", "/custom-api")
+
+    app = create_app()
+    client = TestClient(app)
+    response = client.get("/openapi.json")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    assert response.headers["cache-control"] == "public, max-age=300"
+    payload = response.json()
+    assert payload["servers"] == [{"url": "/custom-api"}]
+    assert payload["paths"] == baked_spec["paths"]
+    assert app.openapi_schema is None
+
+
+@pytest.mark.parametrize(
+    ("compose_name", "expected_line"),
+    [
+        (
+            "docker-compose.yml",
+            "TRACECAT__API_DOCS_ENABLED: ${TRACECAT__API_DOCS_ENABLED:-false}",
+        ),
+        (
+            "docker-compose.local.yml",
+            "TRACECAT__API_DOCS_ENABLED: ${TRACECAT__API_DOCS_ENABLED:-false}",
+        ),
+        (
+            "docker-compose.dev.yml",
+            "TRACECAT__API_DOCS_ENABLED: ${TRACECAT__API_DOCS_ENABLED:-true}",
+        ),
+    ],
+)
+def test_compose_forwards_api_docs_enabled_to_api_service(
+    compose_name: str,
+    expected_line: str,
+) -> None:
+    """Docker Compose forwards TRACECAT__API_DOCS_ENABLED so the documented override reaches the api service."""
+    compose_text = (REPO_ROOT / compose_name).read_text()
+    assert expected_line in compose_text

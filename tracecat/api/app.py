@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import orjson
 from fastapi import (
     APIRouter,
     Depends,
@@ -823,6 +824,21 @@ def _has_prebuilt_openapi_spec(path: Path) -> bool:
         return False
 
 
+_PREBUILT_OPENAPI_DEFAULT_ROOT_PATH = "/api"
+
+
+def _load_prebuilt_openapi_with_root_path(path: Path, root_path: str) -> bytes | None:
+    """Read ``path`` and rewrite ``servers`` to ``root_path``; return None on error."""
+    try:
+        spec = orjson.loads(path.read_bytes())
+    except (OSError, orjson.JSONDecodeError):
+        return None
+    if not isinstance(spec, dict):
+        return None
+    spec["servers"] = [{"url": root_path}]
+    return orjson.dumps(spec)
+
+
 def _register_prebuilt_openapi_route(app: FastAPI) -> None:
     """Serve ``/openapi.json`` from the prebuilt image artifact when docs UIs are off.
 
@@ -831,19 +847,48 @@ def _register_prebuilt_openapi_route(app: FastAPI) -> None:
     never receive a 404 for ``/openapi.json``.
     """
     spec_path = Path(config.TRACECAT__API_OPENAPI_SPEC_PATH)
+    runtime_root_path = config.TRACECAT__API_ROOT_PATH
     if not _has_prebuilt_openapi_spec(spec_path):
         logger.warning(
             "Prebuilt OpenAPI spec not found; falling back to in-process generation",
             path=str(spec_path),
         )
 
+    rewritten_cache: tuple[int, int, bytes] | None = None
+
     async def serve_prebuilt_openapi(_request: Request) -> Response:
+        nonlocal rewritten_cache
+        headers = {"Cache-Control": "public, max-age=300"}
         if _has_prebuilt_openapi_spec(spec_path):
-            return FileResponse(
-                spec_path,
-                media_type="application/json",
-                headers={"Cache-Control": "public, max-age=300"},
-            )
+            if runtime_root_path == _PREBUILT_OPENAPI_DEFAULT_ROOT_PATH:
+                return FileResponse(
+                    spec_path,
+                    media_type="application/json",
+                    headers=headers,
+                )
+            try:
+                stat = spec_path.stat()
+            except OSError:
+                stat = None
+            if stat is not None:
+                if (
+                    rewritten_cache is not None
+                    and rewritten_cache[0] == stat.st_mtime_ns
+                    and rewritten_cache[1] == stat.st_size
+                ):
+                    payload: bytes | None = rewritten_cache[2]
+                else:
+                    payload = _load_prebuilt_openapi_with_root_path(
+                        spec_path, runtime_root_path
+                    )
+                    if payload is not None:
+                        rewritten_cache = (stat.st_mtime_ns, stat.st_size, payload)
+                if payload is not None:
+                    return Response(
+                        content=payload,
+                        media_type="application/json",
+                        headers=headers,
+                    )
         return JSONResponse(app.openapi())
 
     app.add_route(

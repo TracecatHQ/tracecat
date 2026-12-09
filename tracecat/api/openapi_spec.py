@@ -56,11 +56,8 @@ class OpenAPIOpenIDStub(BaseOAuth2[dict[str, str]]):
 
 def build_openapi_spec() -> dict[str, Any]:
     """Build and return the raw FastAPI OpenAPI schema dict (with path sorting)."""
-    for key, value in _DEFAULT_GENERATION_ENV.items():
-        os.environ.setdefault(key, value)
-
     # Deferred import: `tracecat.api.app` constructs the app at import time, so
-    # env defaults and the offline OIDC stub must be active first.
+    # the offline OIDC stub must be active first.
     with patch("tracecat.auth.oidc.OpenID", OpenAPIOpenIDStub):
         from tracecat.api.app import app
 
@@ -147,24 +144,32 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
-    if args.check is not None:
-        if args.output_path is not None:
-            parser.error("Cannot combine --check with an output_path argument.")
-        if not check_openapi_spec(args.check):
-            raise SystemExit(1)
-        print(f"OpenAPI spec OK: {args.check}", file=sys.stderr)
-        return
+    # Only populate placeholder auth env inside the offline CLI entrypoint
+    # (never mutate os.environ from importable helpers).
+    missing_defaults = {
+        key: value
+        for key, value in _DEFAULT_GENERATION_ENV.items()
+        if not os.environ.get(key)
+    }
+    with patch.dict(os.environ, missing_defaults):
+        if args.check is not None:
+            if args.output_path is not None:
+                parser.error("Cannot combine --check with an output_path argument.")
+            if not check_openapi_spec(args.check):
+                raise SystemExit(1)
+            print(f"OpenAPI spec OK: {args.check}", file=sys.stderr)
+            return
 
-    if args.output_path is not None:
-        payload = write_openapi_spec(args.output_path)
-        print(
-            f"OpenAPI spec written to {args.output_path} ({len(payload)} bytes)",
-            file=sys.stderr,
-        )
-    else:
-        payload = orjson.dumps(build_openapi_spec())
-        sys.stdout.buffer.write(payload)
-        sys.stdout.buffer.write(b"\n")
+        if args.output_path is not None:
+            payload = write_openapi_spec(args.output_path)
+            print(
+                f"OpenAPI spec written to {args.output_path} ({len(payload)} bytes)",
+                file=sys.stderr,
+            )
+        else:
+            payload = orjson.dumps(build_openapi_spec())
+            sys.stdout.buffer.write(payload)
+            sys.stdout.buffer.write(b"\n")
 
 
 if __name__ == "__main__":
