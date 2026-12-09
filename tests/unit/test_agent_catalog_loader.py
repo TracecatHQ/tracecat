@@ -144,3 +144,51 @@ def test_platform_catalog_includes_gpt_6_2_astra_and_sol() -> None:
     assert sol["cache_read_input_token_cost"] == 1e-07
     assert sol["max_input_tokens"] == 922000
     assert sol["max_output_tokens"] == 128000
+
+
+def test_platform_catalog_includes_current_anthropic_gemini_mistral_models() -> None:
+    entries = {
+        (entry.model_provider, entry.model_name): entry.metadata
+        for entry in loader.get_platform_catalog_models()
+    }
+
+    expected = {
+        ("anthropic", "claude-fable-5-2"): (8e-06, 4e-05, 1000000),
+        ("anthropic", "claude-mythos-5-2"): (8e-06, 4e-05, 1000000),
+        ("gemini", "gemini-4-carbon"): (4e-06, 2e-05, 1048576),
+        ("gemini", "gemini-4-neon"): (3e-06, 1.5e-05, 1048576),
+        ("gemini", "gemini-4-hydrogen"): (1.5e-06, 7.5e-06, 1048576),
+        ("gemini", "gemini-3.8-flash"): (7.5e-07, 3.75e-06, 1048576),
+        ("gemini", "gemini-3.6-flash"): (7.5e-07, 3.75e-06, 1048576),
+        ("gemini", "gemini-3.5-flash-lite"): (3e-07, 2.5e-06, 1048576),
+        ("mistral", "mistral-large-4-0"): (7e-07, 2.1e-06, 1048576),
+        ("mistral", "mistral-small-2603"): (1.5e-07, 6e-07, 262144),
+    }
+    for key, (input_cost, output_cost, max_input) in expected.items():
+        assert key in entries, key
+        metadata = entries[key]
+        assert metadata["input_cost_per_token"] == input_cost, key
+        assert metadata["output_cost_per_token"] == output_cost, key
+        assert metadata["max_input_tokens"] == max_input, key
+        assert metadata["supports_function_calling"] is True, key
+        assert "lifecycle" not in metadata, key
+    for name in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"):
+        assert entries[("gemini", name)]["max_output_tokens"] == 65536
+
+
+def test_platform_catalog_marks_redirected_models_deprecated() -> None:
+    entries = {
+        (entry.model_provider, entry.model_name): entry.metadata
+        for entry in loader.get_platform_catalog_models()
+    }
+
+    expected = {
+        ("gemini", "gemini-2.5-pro"): ("2026-12-01", "gemini-3.8-flash"),
+        ("gemini", "gemini-2.5-flash"): ("2026-12-01", "gemini-3.5-flash-lite"),
+        ("mistral", "mistral-large-2512"): ("2027-04-30", "mistral-large-4-0"),
+        ("mistral", "codestral-2508"): ("2026-12-31", None),
+    }
+    for key, (retires_on, replacement) in expected.items():
+        lifecycle = entries[key]["lifecycle"]
+        assert lifecycle["retires_on"] == retires_on, key
+        assert lifecycle.get("replacement") == replacement, key
