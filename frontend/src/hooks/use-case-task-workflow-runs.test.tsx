@@ -23,12 +23,15 @@ jest.mock("@/lib/api", () => ({
   getBaseUrl: jest.fn(() => "http://localhost"),
 }))
 
-function run(status: WorkflowRunReadMinimal["status"]): WorkflowRunReadMinimal {
+function run(
+  status: WorkflowRunReadMinimal["status"],
+  closeTime = "2020-01-01T00:00:00Z"
+): WorkflowRunReadMinimal {
   return {
     id: "wf_1/exec_1",
     run_id: "run-1",
     start_time: new Date().toISOString(),
-    close_time: status === "RUNNING" ? null : "2020-01-01T00:00:00Z",
+    close_time: status === "RUNNING" ? null : closeTime,
     status,
     workflow_type: "DSLWorkflow",
     task_queue: "q",
@@ -92,6 +95,51 @@ describe("response action runs refresh the open case", () => {
     })
 
     expect(invalidatedKeys(invalidate)).not.toContainEqual(["case"])
+  })
+
+  it("keeps refreshing case activity just after a run ends", async () => {
+    jest.useFakeTimers()
+    // The outcome is recorded on the case up to ~30 s after the run ends.
+    const justEnded = new Date(Date.now() - 5_000).toISOString()
+    jest.mocked(workflowExecutionsSearchWorkflowExecutions).mockResolvedValue({
+      items: [run("COMPLETED", justEnded)],
+      has_more: false,
+    } as never)
+    const queryClient = new QueryClient()
+    const invalidate = jest.spyOn(queryClient, "invalidateQueries")
+    const { result } = renderHook(
+      () => useCaseTaskWorkflowRuns({ workspaceId: "ws", taskId: "task" }),
+      { wrapper: wrapper(queryClient) }
+    )
+    await waitFor(() => expect(result.current.runs).toHaveLength(1))
+
+    await act(async () => {
+      jest.advanceTimersByTime(15_000)
+    })
+
+    expect(invalidatedKeys(invalidate)).toContainEqual(["case"])
+  })
+
+  it("skips the refresh while the tab is hidden", async () => {
+    jest.useFakeTimers()
+    const hidden = jest.spyOn(document, "hidden", "get").mockReturnValue(true)
+    jest
+      .mocked(workflowExecutionsSearchWorkflowExecutions)
+      .mockResolvedValue({ items: [run("RUNNING")], has_more: false } as never)
+    const queryClient = new QueryClient()
+    const invalidate = jest.spyOn(queryClient, "invalidateQueries")
+    const { result } = renderHook(
+      () => useCaseTaskWorkflowRuns({ workspaceId: "ws", taskId: "task" }),
+      { wrapper: wrapper(queryClient) }
+    )
+    await waitFor(() => expect(result.current.runs).toHaveLength(1))
+
+    await act(async () => {
+      jest.advanceTimersByTime(15_000)
+    })
+
+    expect(invalidatedKeys(invalidate)).not.toContainEqual(["case"])
+    hidden.mockRestore()
   })
 
   it("refreshes case activity after starting a run", async () => {

@@ -537,6 +537,11 @@ export function useCaseTaskWorkflowRuns({
       return
     }
     const timer = setInterval(() => {
+      // A hidden tab catches up when it is shown: the case query refetches on
+      // window focus.
+      if (document.hidden) {
+        return
+      }
       void invalidateOpenCaseActivity(queryClient)
     }, CASE_ACTIVITY_REFRESH_MS)
     return () => clearInterval(timer)
