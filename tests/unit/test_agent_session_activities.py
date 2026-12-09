@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from temporalio.exceptions import ApplicationError
+from temporalio.testing import ActivityEnvironment
 
 from tracecat.agent import channel_notifier
 from tracecat.agent.channel_notifier import TurnFinished
@@ -83,12 +84,69 @@ async def test_finalize_turn_activity_bridges_workflow_versions(
             session_id,
             run_id,
             active_stream_id=active_stream_id,
+            claim_run_id=None,
         )
         service.clear_turn_pointers.assert_not_awaited()
     else:
         assert result is None
-        service.clear_turn_pointers.assert_awaited_once_with(session_id, run_id)
+        service.clear_turn_pointers.assert_awaited_once_with(
+            session_id,
+            run_id,
+            claim_run_id=None,
+        )
         service.finalize_turn.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("emit_terminal_done", [False, True])
+async def test_finalize_turn_activity_passes_workflow_run_id_fence(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    emit_terminal_done: bool,
+) -> None:
+    service = AsyncMock()
+    ctx = AsyncMock()
+    ctx.__aenter__.return_value = service
+    monkeypatch.setattr(
+        "tracecat.agent.session.activities.AgentSessionService.with_session",
+        MagicMock(return_value=ctx),
+    )
+    role = Role(
+        type="service",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        service_id="tracecat-service",
+    )
+    session_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    active_stream_id = uuid.uuid4()
+    env = ActivityEnvironment()
+    expected_claim_run_id = env.info.workflow_run_id
+
+    await env.run(
+        finalize_turn_activity,
+        FinalizeTurnInput(
+            role=role,
+            session_id=session_id,
+            run_id=run_id,
+            active_stream_id=active_stream_id,
+            emit_terminal_done=emit_terminal_done,
+        ),
+    )
+
+    if emit_terminal_done:
+        service.finalize_turn.assert_awaited_once_with(
+            session_id,
+            run_id,
+            active_stream_id=active_stream_id,
+            claim_run_id=expected_claim_run_id,
+        )
+    else:
+        service.clear_turn_pointers.assert_awaited_once_with(
+            session_id,
+            run_id,
+            claim_run_id=expected_claim_run_id,
+        )
 
 
 @pytest.mark.anyio

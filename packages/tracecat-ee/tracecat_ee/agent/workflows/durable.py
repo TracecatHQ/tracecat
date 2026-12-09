@@ -1553,6 +1553,12 @@ class DurableAgentWorkflow:
 
         # Create or get the AgentSession - idempotent, safe to call on resume
         # Persist the active workflow token as curr_run_id for approval lookups.
+        expected_turn_generation = (
+            load_result.turn_generation
+            if load_result is not None
+            and workflow.patched(DurableAgentWorkflowPatch.SESSION_TURN_FENCE)
+            else None
+        )
         create_result = await workflow.execute_activity(
             create_session_activity,
             CreateSessionInput(
@@ -1573,6 +1579,7 @@ class DurableAgentWorkflow:
                 prompt_run_id=args.prompt_run_id,
                 trigger_chain=args.trigger_chain,
                 source_wf_exec_id=args.source_wf_exec_id,
+                expected_turn_generation=expected_turn_generation,
                 initial_user_prompt=(
                     args.agent_args.user_prompt
                     if isinstance(args.agent_args.user_prompt, str)

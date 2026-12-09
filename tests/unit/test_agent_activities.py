@@ -2111,6 +2111,7 @@ def _agent_session(**attrs: object) -> MagicMock:
     agent_session.agents_binding = None
     agent_session.sdk_session_id = None
     agent_session.forked_from_session_id = None
+    agent_session.turn_generation = 0
     for name, value in attrs.items():
         setattr(agent_session, name, value)
     return agent_session

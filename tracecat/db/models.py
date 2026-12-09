@@ -5762,6 +5762,22 @@ class AgentSession(WorkspaceModel):
         nullable=True,
         doc="When reserved_run_id was reserved - recovery waits out its start deadline",
     )
+    # Monotonic turn-claim generation counter and claiming workflow run ID.
+    # Every turn claimer bumps turn_generation; create_session_activity fences
+    # its claim on expected_turn_generation and records workflow_run_id so
+    # ambiguous commits are idempotent while stale/post-clear retries fail fast.
+    turn_generation: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        default=0,
+        server_default="0",
+        doc="Monotonic generation counter bumped on every turn claim",
+    )
+    turn_claim_run_id: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="Temporal workflow_run_id that atomically claimed the active turn",
+    )
     # Terminal error summary for the most recent run
     last_error: Mapped[str | None] = mapped_column(
         Text,
