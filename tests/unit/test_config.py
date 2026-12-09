@@ -588,6 +588,22 @@ def test_smtp_password_preserves_whitespace(
         importlib.reload(tracecat_config)
 
 
+def test_content_pack_dir_defaults_to_the_source_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__CONTENT_PACK_DIR", "")
+
+            reloaded_config = importlib.reload(tracecat_config)
+
+            content_pack_dir = Path(reloaded_config.TRACECAT__CONTENT_PACK_DIR)
+            assert content_pack_dir.resolve() == repo_root / "content" / "builtin"
+    finally:
+        importlib.reload(tracecat_config)
+
+
 def test_copilot_skills_dir_uses_default_for_empty_string(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

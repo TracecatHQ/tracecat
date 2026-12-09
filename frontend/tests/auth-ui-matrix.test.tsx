@@ -139,6 +139,10 @@ jest.mock("@/components/settings/settings-modal", () => ({
   SettingsModal: () => null,
 }))
 
+jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
+  SetupTracecatDialog: () => null,
+}))
+
 jest.mock("@/components/sidebar/app-sidebar", () => ({
   AppSidebar: () => null,
 }))

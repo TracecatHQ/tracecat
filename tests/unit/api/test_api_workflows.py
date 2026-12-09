@@ -426,6 +426,35 @@ async def test_workflow_errors_map_to_http_status(
 
 
 @pytest.mark.anyio
+async def test_update_workflow_preserves_validation_details(
+    client: TestClient,
+    test_admin_role: Role,
+) -> None:
+    with patch.object(
+        workflow_management_router, "WorkflowsManagementService"
+    ) as MockService:
+        mock_svc = AsyncMock()
+        mock_svc.update_workflow.side_effect = TracecatValidationError(
+            "Reserved alias",
+            detail={"code": "reserved_builtin_prefix", "prefix": "tc_"},
+        )
+        MockService.return_value = mock_svc
+
+        response = client.patch(
+            f"/workflows/{uuid.uuid4()}",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+            json={"alias": "tc_reserved_workflow"},
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["detail"] == {
+        "message": "Reserved alias",
+        "code": "reserved_builtin_prefix",
+        "prefix": "tc_",
+    }
+
+
+@pytest.mark.anyio
 async def test_export_workflow_includes_layout(
     client: TestClient,
     test_admin_role: Role,

@@ -12,9 +12,11 @@ const mockHasEntitlement = jest.fn<boolean, [string]>()
 let mockScopes: Record<string, boolean | undefined> = {}
 let mockEntitlements: Record<string, boolean> = {}
 let mockEntitlementsLoading = false
+let mockSearchParams = new URLSearchParams()
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mockRouterReplace }),
+  useSearchParams: () => mockSearchParams,
 }))
 
 jest.mock("next/image", () => ({
@@ -53,6 +55,7 @@ describe("WorkspacePage", () => {
     mockScopes = {}
     mockEntitlements = {}
     mockEntitlementsLoading = false
+    mockSearchParams = new URLSearchParams()
     mockUseScopeCheck.mockImplementation((scope) => mockScopes[scope] ?? false)
     mockHasEntitlement.mockImplementation(
       (entitlement) => mockEntitlements[entitlement] ?? false
@@ -160,5 +163,25 @@ describe("WorkspacePage", () => {
 
     expect(mockRouterReplace).not.toHaveBeenCalled()
     expect(screen.getByText("Loading")).toBeInTheDocument()
+  })
+
+  it("preserves query parameters such as ?setup=model across the landing redirect", async () => {
+    mockSearchParams = new URLSearchParams("setup=model")
+    mockScopes = {
+      "agent:execute": true,
+      "agent:read": true,
+      "workspace:read": true,
+    }
+    mockEntitlements = {
+      workspace_chat: true,
+    }
+
+    render(<WorkspacePage />)
+
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith(
+        "/workspaces/workspace-1/chat?setup=model"
+      )
+    })
   })
 })

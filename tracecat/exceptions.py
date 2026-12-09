@@ -136,6 +136,10 @@ class AgentProviderCredentialsNotFoundError(TracecatNotFoundError):
     """Raised when an agent's model provider has no configured credentials."""
 
 
+class PresetDefaultModelUnavailableError(TracecatValidationError):
+    """Raised when a preset inherits the default model but none is usable."""
+
+
 class WorkflowAliasResolutionError(TracecatNotFoundError):
     """Raised when a configured workflow alias does not resolve."""
 

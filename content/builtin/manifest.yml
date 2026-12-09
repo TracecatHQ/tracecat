@@ -1,0 +1,65 @@
+# Built-in content pack manifest (v0).
+#
+# The content pack is a dependency graph rooted at connections. A connection is one
+# vendor: its auth alternatives (any one is enough) plus its required settings,
+# which are stored as the vendor's workspace variable (``VARS.<variable>.<key>``).
+# Skills depend on one connection; agents fill required and optional slots
+# (skill categories) with active skills; workflows require every connection in
+# ``requires``; tables have no dependencies. Status is computed on read, never
+# stored.
+#
+# Released identities (skill and agent slugs, workflow aliases, table names)
+# are append-only: never remove, rename or reuse one.
+# PLACEHOLDER CONTENT — DO NOT USE. Replaced by the real pack before release.
+version: "0.0.1"
+
+categories:
+  - id: edr
+    name: EDR
+
+connections:
+  - id: crowdstrike
+    name: CrowdStrike Falcon
+    category: edr
+    namespace: tools.crowdstrike
+    auth:
+      - id: api_client
+        name: API client
+        kind: secret
+        secret: crowdstrike
+        keys: [CROWDSTRIKE_CLIENT_ID, CROWDSTRIKE_CLIENT_SECRET]
+    settings:
+      variable: crowdstrike
+      keys:
+        - key: base_url
+          name: API base URL
+          required: false
+          placeholder: https://api.crowdstrike.com
+
+skills:
+  - slug: tc-placeholder-crowdstrike
+    title: DO NOT USE – placeholder skill
+    category: edr
+    connection: crowdstrike
+
+agents:
+  - slug: tc-placeholder-agent
+    name: DO NOT USE – placeholder agent
+    description: Placeholder for testing onboarding. Will be removed.
+    starter_prompt: List CrowdStrike Falcon alerts from the last 24 hours and summarize them.
+    instructions: |
+      Placeholder agent for testing onboarding. Do not use.
+      Use your EDR skill to read CrowdStrike Falcon alerts and hosts. Never contain a host.
+      Never pass base_url in tool calls; workspace connections supply the URL automatically.
+    slots:
+      - category: edr
+        required: true
+
+workflows:
+  - alias: tc_placeholder_crowdstrike
+    title: DO NOT USE – placeholder workflow
+    description: Placeholder for testing onboarding. Will be removed.
+    requires:
+      - crowdstrike
+
+tables: []

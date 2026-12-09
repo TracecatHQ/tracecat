@@ -20,7 +20,7 @@ export interface ManagedBadgeProps {
 }
 
 /**
- * "Managed by Tracecat" badge. The tooltip shows the package tag the resource
+ * "Managed" badge. The tooltip shows the package tag the resource
  * was deployed from and when the last rollout wrote it.
  */
 export function ManagedBadge({
@@ -37,7 +37,7 @@ export function ManagedBadge({
   // name for keyboard and screen reader users. The name leaves out "detach",
   // since many places that show the badge have no detach control.
   const ariaLabel = [
-    "Managed by Tracecat",
+    "Managed",
     `deployed from tag ${managed.deployed_tag}`,
     relative ? `last rollout ${relative}` : null,
   ]
@@ -58,11 +58,11 @@ export function ManagedBadge({
             )}
           >
             <LockKeyholeIcon className="size-3" />
-            {!compact && <span>Managed by Tracecat</span>}
+            {!compact && <span>Managed</span>}
           </span>
         </TooltipTrigger>
         <TooltipContent className="max-w-xs space-y-1">
-          <p className="font-medium">Managed by Tracecat</p>
+          <p className="font-medium">Managed</p>
           <p>Deployed from tag {managed.deployed_tag}</p>
           {relative && (
             <p title={absolute ?? undefined}>Last rollout {relative}</p>
