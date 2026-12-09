@@ -893,6 +893,8 @@ async def _role_dependency(
         await enforce_org_ip_allowlist(
             role.organization_id,
             bypass=user is not None and user.is_superuser,
+            role=role,
+            operation="api_request",
         )
     # Validate structural requirements and compute scopes
     role = await _validate_role(
@@ -1475,12 +1477,16 @@ async def _require_superuser(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden",
         )
-    await enforce_platform_admin_ip_allowlist()
-    return PlatformRole(
+    platform_role = PlatformRole(
         type="user",
         user_id=user.id,
         service_id="tracecat-api",
     )
+    await enforce_platform_admin_ip_allowlist(
+        role=platform_role,
+        operation="platform_admin_request",
+    )
+    return platform_role
 
 
 require_superuser = _require_superuser

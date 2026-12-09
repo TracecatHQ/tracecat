@@ -6834,8 +6834,8 @@ async def update_webhook(
         status: Enum string: `"online"` or `"offline"`.
         methods: List of uppercase HTTP methods, e.g. `["GET","POST"]`.
         entrypoint_ref: Entrypoint action ref.
-        allowlisted_cidrs: List of CIDR strings, e.g.
-            `["10.0.0.0/8","192.168.1.0/24"]`.
+        allowlisted_cidrs: List of IPv4 or IPv6 IP/CIDR strings, e.g.
+            `["10.0.0.0/8","2001:db8::/32"]`.
 
     Returns a confirmation message.
     """

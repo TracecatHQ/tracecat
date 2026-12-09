@@ -49,6 +49,7 @@ from tracecat.auth.enums import AuthErrorCode, AuthType, CredentialChangeErrorCo
 from tracecat.auth.ip_allowlist import IP_ALLOWLIST_DENIED_DETAIL
 from tracecat.auth.ip_allowlist_enforcement import (
     current_client_ip,
+    emit_ip_allowlist_denial_audit,
     is_ip_allowed_for_org,
 )
 from tracecat.auth.mfa.policy import get_session_mfa_state
@@ -407,11 +408,15 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
                 email=user.email,
             )
             return None
-        await self._enforce_login_ip_allowlist(user)
+        await self._enforce_login_ip_allowlist(user, auth_method="basic")
         return user
 
     async def _enforce_login_ip_allowlist(
-        self, user: User, *, organization_id: OrganizationID | None = None
+        self,
+        user: User,
+        *,
+        organization_id: OrganizationID | None = None,
+        auth_method: str | None = None,
     ) -> None:
         """Reject a login whose client IP no member organization admits.
 
@@ -441,6 +446,20 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             user_id=str(user.id),
             client_ip=str(client_ip) if client_ip else None,
         )
+        for org_id in org_ids:
+            audit_role = Role(
+                type="user",
+                user_id=user.id,
+                organization_id=org_id,
+                service_id="tracecat-api",
+            )
+            await emit_ip_allowlist_denial_audit(
+                role=audit_role,
+                organization_id=org_id,
+                operation="sign_in",
+                auth_method=auth_method,
+                audit_sink="organization",
+            )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=IP_ALLOWLIST_DENIED_DETAIL,
@@ -653,7 +672,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             associate_by_email=associate_by_email,
             is_verified_by_default=is_verified_by_default,
         )  # ty: ignore[invalid-argument-type]
-        await self._enforce_login_ip_allowlist(user)
+        await self._enforce_login_ip_allowlist(user, auth_method="oidc")
         return user
 
     async def create(
@@ -960,7 +979,9 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             is_verified_by_default=is_verified_by_default,
             allow_auto_provisioning=allow_auto_provisioning,
         )
-        await self._enforce_login_ip_allowlist(user, organization_id=organization_id)
+        await self._enforce_login_ip_allowlist(
+            user, organization_id=organization_id, auth_method="saml"
+        )
         self.logger.info(f"User {user.id} authenticated via SAML.")
         return user
 
