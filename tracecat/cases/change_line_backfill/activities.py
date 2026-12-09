@@ -1,7 +1,8 @@
 """The change line backfill as a Temporal activity.
 
-``tracecat.cases.durations.move_workflow`` runs it once per deployment, before
-and after moving duration definitions onto change lines.
+``tracecat.cases.durations.move_workflow`` runs it twice per deployment,
+before and after the rollback window, then moves duration definitions onto
+change lines.
 """
 
 from __future__ import annotations
