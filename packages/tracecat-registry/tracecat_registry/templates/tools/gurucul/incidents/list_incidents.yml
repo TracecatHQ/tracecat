@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: "List incidents"
+  description: "Retrieve GRA incidents for the specified status."
+  display_group: Gurucul (Risk Analytics)
+  doc_url: https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-incidents
+  namespace: tools.gurucul
+  name: list_incidents
+  secrets:
+    - name: gurucul
+      keys: [GURUCUL_API_KEY]
+  expects:
+    base_url:
+      type: str | None
+      description: "Gurucul Risk Analytics server URL, without /api."
+      default: null
+    status:
+      type: str
+      description: "The status. Use OPEN, CLOSED, RISK ACCEPTED, REOPENED or ALL."
+    page:
+      type: int
+      description: "The page number."
+    max:
+      type: int
+      description: "The per page record count."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.gurucul.base_url }}/api/incidents/v1/${{ FN.url_encode(inputs.status) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.gurucul.GURUCUL_API_KEY }}
+        params:
+          page: ${{ inputs.page }}
+          max: ${{ inputs.max }}
+  returns: ${{ steps.request.result }}

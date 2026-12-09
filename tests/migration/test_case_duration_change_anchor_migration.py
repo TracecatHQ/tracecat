@@ -16,7 +16,7 @@ from sqlalchemy.pool import NullPool
 from tests.database import TEST_DB_CONFIG
 
 MIGRATION_REVISION = "c4d8e2a17f30"
-PREVIOUS_REVISION = "e209ba9dfa6e"
+PREVIOUS_REVISION = "18536cf3b5dd"
 
 
 @pytest.fixture(scope="session", autouse=True)

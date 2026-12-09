@@ -1089,3 +1089,27 @@
 
   Creates an ephemeral session, triggers the agent workflow, and waits for the response. The agent has access to all tools configured on the preset and its skills.
 </ResponseField>
+
+<ResponseField name="list_tunnels" type="tool">
+  List the workspace's network tunnels, oldest first.
+
+  A tunnel lets actions and agents reach hosts in a private network. Each has a ``provider`` (``native`` or ``pangolin``), its ``allowed_targets``, and whether it is ``enabled``. Requires the tunnels entitlement, like every tunnel tool.
+</ResponseField>
+
+<ResponseField name="get_tunnel_status" type="tool">
+  Get whether a tunnel's site is connected.
+
+  ``site_online`` is true while the site agent or connector is connected, and null for a Pangolin tunnel whose site Tracecat does not manage. Requires the tunnels entitlement.
+</ResponseField>
+
+<ResponseField name="create_native_tunnel" type="tool">
+  Create a native tunnel, served by Tracecat's tunnel server.
+
+  Needs the tunnels entitlement and the tunnel server enabled on this deployment. Returns the tunnel and a one-time enrollment: a code and the Docker, Kubernetes and Linux commands that install the site agent with it. The Docker and Kubernetes commands are null without a configured agent image, and the Linux command is null until the tunnel server reports its install script. The code is shown only here; call issue_tunnel_enroll_code for a new one.
+</ResponseField>
+
+<ResponseField name="issue_tunnel_enroll_code" type="tool">
+  Issue a new enrollment code for a native tunnel's site agent.
+
+  Use it to install the agent again or move it to another host. Replaces any unused code. The running agent keeps working until a site enrolls with the new code, which revokes the earlier agent's certificate. The code and install commands are shown only here. Requires the tunnels entitlement.
+</ResponseField>

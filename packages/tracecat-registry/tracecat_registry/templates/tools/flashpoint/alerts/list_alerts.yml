@@ -1,0 +1,83 @@
+type: action
+definition:
+  title: "List alerts"
+  description: "Retrieve a cursor-paginated page of Flashpoint alert notifications."
+  display_group: Flashpoint (Ignite)
+  doc_url: https://github.com/splunk-soar-connectors/flashpoint#list-alerts
+  namespace: tools.flashpoint
+  name: list_alerts
+  secrets:
+    - name: flashpoint
+      keys: [FLASHPOINT_API_TOKEN]
+  expects:
+    size:
+      type: int | None
+      description: "Number of alerts per page (1 to 5000)."
+      default: null
+    cursor:
+      type: str | None
+      description: "Cursor supplied in the next page link."
+      default: null
+    created_after:
+      type: str | None
+      description: "Return alerts created after this UTC time or now-relative time."
+      default: null
+    created_before:
+      type: str | None
+      description: "Return alerts created before this UTC time or now-relative time."
+      default: null
+    status:
+      type: str | None
+      description: "Filter by archived, flagged, sent, deleted, or none."
+      default: null
+    origin:
+      type: str | None
+      description: "Filter by searches, assets, analyst-team, or vuln-alerting."
+      default: null
+    sources:
+      type: str | None
+      description: "Comma-separated sources: communities, credentials, data_exposure__bitbucket, data_exposure__github, data_exposure__gitlab, iocs, marketplaces, media, reports, or vulnerabilities."
+      default: null
+    tags:
+      type: str | None
+      description: "Comma-separated tags."
+      default: null
+    asset_ids:
+      type: str | None
+      description: "Comma-separated asset IDs."
+      default: null
+    asset_ip:
+      type: str | None
+      description: "Filter by asset IP."
+      default: null
+    asset_type:
+      type: str | None
+      description: "Filter by asset type."
+      default: null
+    query_ids:
+      type: str | None
+      description: "Comma-separated query IDs."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.flashpoint.io/alert-management/v1/notifications
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.flashpoint.FLASHPOINT_API_TOKEN }}
+          Accept: application/json
+        params:
+          size: ${{ inputs.size }}
+          cursor: ${{ inputs.cursor }}
+          created_after: ${{ inputs.created_after }}
+          created_before: ${{ inputs.created_before }}
+          status: ${{ inputs.status }}
+          origin: ${{ inputs.origin }}
+          sources: ${{ inputs.sources }}
+          tags: ${{ inputs.tags }}
+          asset_ids: ${{ inputs.asset_ids }}
+          asset_ip: ${{ inputs.asset_ip }}
+          asset_type: ${{ inputs.asset_type }}
+          query_ids: ${{ inputs.query_ids }}
+  returns: ${{ steps.request.result }}

@@ -52,6 +52,7 @@ with workflow.unsafe.imports_passed_through():
         SecretReferenceCheckWorkflow,
         check_secret_reference_activity,
     )
+    from tracecat_ee.tunnels.gateways import validate_gateway_config
 
     from tracecat import config
     from tracecat.admission.leases import shutdown_lease_store
@@ -129,6 +130,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
     with executor_lifecycle() as readiness:
         if shutdown_event is None:
             shutdown_event = asyncio.Event()
+        validate_gateway_config()
         await verify_rls_enforceable_login()
 
         if config.TRACECAT__EXECUTOR_BACKEND.uses_nsjail:

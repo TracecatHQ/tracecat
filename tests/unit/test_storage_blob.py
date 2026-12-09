@@ -1698,9 +1698,38 @@ class TestEdgeCases:
 class TestBucketLifecycle:
     """Test bucket lifecycle configuration operations."""
 
+    @staticmethod
+    def _client_error(code: str, operation_name: str) -> ClientError:
+        return ClientError(
+            error_response={"Error": {"Code": code}},
+            operation_name=operation_name,
+        )
+
+    @staticmethod
+    def _matching_lifecycle(
+        *,
+        rule_id: str = "test-expiration",
+        expiration_days: int = 30,
+        rule_filter: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "Rules": [
+                {
+                    "ID": rule_id,
+                    "Status": "Enabled",
+                    "Filter": {"Prefix": ""} if rule_filter is None else rule_filter,
+                    "Expiration": {"Days": expiration_days},
+                }
+            ]
+        }
+
     @pytest.mark.anyio
     async def test_configure_bucket_lifecycle_sets_expiration(self, mock_s3: AsyncMock):
-        """Test configure_bucket_lifecycle sets lifecycle rules correctly."""
+        """Test configure_bucket_lifecycle sets lifecycle rules when none exist."""
+        mock_s3.get_bucket_lifecycle_configuration.side_effect = self._client_error(
+            "NoSuchLifecycleConfiguration",
+            "GetBucketLifecycleConfiguration",
+        )
 
         await configure_bucket_lifecycle(
             bucket="test-bucket",
@@ -1717,6 +1746,280 @@ class TestBucketLifecycle:
         assert rule["ID"] == "test-expiration"
         assert rule["Status"] == "Enabled"
         assert rule["Expiration"]["Days"] == 30
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        "rule_filter",
+        [{"Prefix": ""}, {}],
+        ids=["empty_prefix_filter", "empty_filter"],
+    )
+    async def test_configure_bucket_lifecycle_skips_put_when_rule_matches(
+        self,
+        mock_s3: AsyncMock,
+        rule_filter: dict[str, Any],
+    ):
+        """Test configure_bucket_lifecycle makes no write when the rule already matches."""
+        mock_s3.get_bucket_lifecycle_configuration.return_value = (
+            self._matching_lifecycle(rule_filter=rule_filter)
+        )
+
+        await configure_bucket_lifecycle(
+            bucket="test-bucket",
+            expiration_days=30,
+            rule_id="test-expiration",
+        )
+
+        mock_s3.get_bucket_lifecycle_configuration.assert_called_once_with(
+            Bucket="test-bucket"
+        )
+        mock_s3.put_bucket_lifecycle_configuration.assert_not_called()
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        "existing_rule",
+        [
+            {
+                "ID": "test-expiration",
+                "Status": "Enabled",
+                "Filter": {"Prefix": ""},
+                "Expiration": {"Days": 14},
+            },
+            {
+                "ID": "test-expiration",
+                "Status": "Disabled",
+                "Filter": {"Prefix": ""},
+                "Expiration": {"Days": 30},
+            },
+            {
+                "ID": "test-expiration",
+                "Status": "Enabled",
+                "Filter": {"Prefix": "logs/"},
+                "Expiration": {"Days": 30},
+            },
+            {
+                "ID": "test-expiration",
+                "Status": "Enabled",
+                "Filter": {"Tag": {"Key": "env", "Value": "prod"}},
+                "Expiration": {"Days": 30},
+            },
+            {
+                "ID": "other-rule",
+                "Status": "Enabled",
+                "Filter": {"Prefix": ""},
+                "Expiration": {"Days": 30},
+            },
+        ],
+        ids=[
+            "different_days",
+            "disabled_status",
+            "scoped_prefix_filter",
+            "tag_filter",
+            "different_rule_id",
+        ],
+    )
+    async def test_configure_bucket_lifecycle_updates_when_rule_differs(
+        self,
+        mock_s3: AsyncMock,
+        existing_rule: dict[str, Any],
+    ):
+        """Test configure_bucket_lifecycle writes when the existing rule differs."""
+        mock_s3.get_bucket_lifecycle_configuration.return_value = {
+            "Rules": [existing_rule]
+        }
+
+        await configure_bucket_lifecycle(
+            bucket="test-bucket",
+            expiration_days=30,
+            rule_id="test-expiration",
+        )
+
+        mock_s3.put_bucket_lifecycle_configuration.assert_called_once()
+
+    @pytest.mark.anyio
+    async def test_configure_bucket_lifecycle_recovers_after_operation_aborted_matching_reread(
+        self, mock_s3: AsyncMock
+    ):
+        """Test OperationAborted followed by a matching re-read returns without raising."""
+        mock_s3.get_bucket_lifecycle_configuration.side_effect = [
+            self._client_error(
+                "NoSuchLifecycleConfiguration",
+                "GetBucketLifecycleConfiguration",
+            ),
+            self._matching_lifecycle(),
+        ]
+        mock_s3.put_bucket_lifecycle_configuration.side_effect = self._client_error(
+            "OperationAborted",
+            "PutBucketLifecycleConfiguration",
+        )
+
+        with patch(
+            "tracecat.storage.blob.asyncio.sleep", new_callable=AsyncMock
+        ) as mock_sleep:
+            await configure_bucket_lifecycle(
+                bucket="test-bucket",
+                expiration_days=30,
+                rule_id="test-expiration",
+            )
+
+        assert mock_s3.put_bucket_lifecycle_configuration.call_count == 1
+        assert mock_s3.get_bucket_lifecycle_configuration.call_count == 2
+        mock_sleep.assert_awaited_once()
+        assert mock_sleep.await_args is not None
+        delay = mock_sleep.await_args.args[0]
+        assert 0 < delay < 1.0
+
+    @pytest.mark.anyio
+    async def test_configure_bucket_lifecycle_retries_operation_aborted_until_put_succeeds(
+        self, mock_s3: AsyncMock
+    ):
+        """Test OperationAborted retries and succeeds when a later put wins."""
+        mock_s3.get_bucket_lifecycle_configuration.side_effect = self._client_error(
+            "NoSuchLifecycleConfiguration",
+            "GetBucketLifecycleConfiguration",
+        )
+        mock_s3.put_bucket_lifecycle_configuration.side_effect = [
+            self._client_error(
+                "OperationAborted",
+                "PutBucketLifecycleConfiguration",
+            ),
+            None,
+        ]
+
+        with patch(
+            "tracecat.storage.blob.asyncio.sleep", new_callable=AsyncMock
+        ) as mock_sleep:
+            await configure_bucket_lifecycle(
+                bucket="test-bucket",
+                expiration_days=30,
+                rule_id="test-expiration",
+            )
+
+        assert mock_s3.put_bucket_lifecycle_configuration.call_count == 2
+        mock_sleep.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_configure_bucket_lifecycle_raises_on_persistent_operation_aborted(
+        self, mock_s3: AsyncMock
+    ):
+        """Test persistent OperationAborted across all retries raises."""
+        mock_s3.get_bucket_lifecycle_configuration.side_effect = self._client_error(
+            "NoSuchLifecycleConfiguration",
+            "GetBucketLifecycleConfiguration",
+        )
+        mock_s3.put_bucket_lifecycle_configuration.side_effect = self._client_error(
+            "OperationAborted",
+            "PutBucketLifecycleConfiguration",
+        )
+
+        with (
+            patch(
+                "tracecat.storage.blob.asyncio.sleep", new_callable=AsyncMock
+            ) as mock_sleep,
+            pytest.raises(ClientError) as exc_info,
+        ):
+            await configure_bucket_lifecycle(
+                bucket="test-bucket",
+                expiration_days=30,
+                rule_id="test-expiration",
+            )
+
+        assert exc_info.value.response["Error"]["Code"] == "OperationAborted"
+        assert (
+            mock_s3.put_bucket_lifecycle_configuration.call_count
+            == blob_module._LIFECYCLE_PUT_MAX_ATTEMPTS
+        )
+        assert mock_sleep.await_count == blob_module._LIFECYCLE_PUT_MAX_ATTEMPTS - 1
+        total_delay = sum(call_args.args[0] for call_args in mock_sleep.await_args_list)
+        assert 0 < total_delay < 10.0
+
+    @pytest.mark.anyio
+    async def test_configure_bucket_lifecycle_recovers_when_final_reread_matches(
+        self, mock_s3: AsyncMock
+    ):
+        """Test final re-read after the last OperationAborted returns if rule matches."""
+        no_lifecycle = self._client_error(
+            "NoSuchLifecycleConfiguration",
+            "GetBucketLifecycleConfiguration",
+        )
+        mock_s3.get_bucket_lifecycle_configuration.side_effect = [
+            *[no_lifecycle] * blob_module._LIFECYCLE_PUT_MAX_ATTEMPTS,
+            self._matching_lifecycle(),
+        ]
+        mock_s3.put_bucket_lifecycle_configuration.side_effect = self._client_error(
+            "OperationAborted",
+            "PutBucketLifecycleConfiguration",
+        )
+
+        with patch(
+            "tracecat.storage.blob.asyncio.sleep", new_callable=AsyncMock
+        ) as mock_sleep:
+            await configure_bucket_lifecycle(
+                bucket="test-bucket",
+                expiration_days=30,
+                rule_id="test-expiration",
+            )
+
+        assert (
+            mock_s3.put_bucket_lifecycle_configuration.call_count
+            == blob_module._LIFECYCLE_PUT_MAX_ATTEMPTS
+        )
+        assert mock_sleep.await_count == blob_module._LIFECYCLE_PUT_MAX_ATTEMPTS - 1
+
+    @pytest.mark.anyio
+    async def test_configure_bucket_lifecycle_raises_other_put_client_error_immediately(
+        self, mock_s3: AsyncMock
+    ):
+        """Test non-OperationAborted ClientError on put raises without retrying."""
+        mock_s3.get_bucket_lifecycle_configuration.side_effect = self._client_error(
+            "NoSuchLifecycleConfiguration",
+            "GetBucketLifecycleConfiguration",
+        )
+        mock_s3.put_bucket_lifecycle_configuration.side_effect = self._client_error(
+            "AccessDenied",
+            "PutBucketLifecycleConfiguration",
+        )
+
+        with (
+            patch(
+                "tracecat.storage.blob.asyncio.sleep", new_callable=AsyncMock
+            ) as mock_sleep,
+            pytest.raises(ClientError) as exc_info,
+        ):
+            await configure_bucket_lifecycle(
+                bucket="test-bucket",
+                expiration_days=30,
+                rule_id="test-expiration",
+            )
+
+        assert exc_info.value.response["Error"]["Code"] == "AccessDenied"
+        assert mock_s3.put_bucket_lifecycle_configuration.call_count == 1
+        mock_sleep.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_configure_bucket_lifecycle_raises_other_get_client_error_immediately(
+        self, mock_s3: AsyncMock
+    ):
+        """Test non-NoSuchLifecycleConfiguration ClientError on get raises immediately."""
+        mock_s3.get_bucket_lifecycle_configuration.side_effect = self._client_error(
+            "AccessDenied",
+            "GetBucketLifecycleConfiguration",
+        )
+
+        with (
+            patch(
+                "tracecat.storage.blob.asyncio.sleep", new_callable=AsyncMock
+            ) as mock_sleep,
+            pytest.raises(ClientError) as exc_info,
+        ):
+            await configure_bucket_lifecycle(
+                bucket="test-bucket",
+                expiration_days=30,
+                rule_id="test-expiration",
+            )
+
+        assert exc_info.value.response["Error"]["Code"] == "AccessDenied"
+        mock_s3.put_bucket_lifecycle_configuration.assert_not_called()
+        mock_sleep.assert_not_awaited()
 
     @pytest.mark.anyio
     async def test_configure_bucket_lifecycle_removes_rule_when_zero_days(

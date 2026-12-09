@@ -1972,8 +1972,9 @@ TRACECAT__PANGOLIN_API_KEY__ARN = os.environ.get("TRACECAT__PANGOLIN_API_KEY__AR
 TRACECAT__TUNNEL_GATEWAY_BACKEND = (
     os.environ.get("TRACECAT__TUNNEL_GATEWAY_BACKEND", "none").strip().lower()
 )
-"""Who runs tunnel gateways: ``kubernetes`` (the API creates one per tunnel) or
-``none`` (gateways are run by hand, e.g. Docker Compose and most self-hosted installs)."""
+"""Who runs tunnel gateways: ``kubernetes`` (the API creates one Pangolin gateway
+per tunnel), ``server`` (one tunnel server serves every native tunnel), or
+``none`` (no gateway, so tunnels cannot be used)."""
 
 TRACECAT__TUNNEL_GATEWAY_NAMESPACE = os.environ.get(
     "TRACECAT__TUNNEL_GATEWAY_NAMESPACE", "tracecat-tunnels"
@@ -2013,12 +2014,50 @@ TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE = (
     os.environ.get("TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE")
     or f"tunnel-{{tunnel_id}}.{TRACECAT__TUNNEL_GATEWAY_NAMESPACE}.svc.cluster.local"
 )
-"""Host executors use to reach a tunnel's gateway. ``{tunnel_id}`` is replaced."""
+"""Host executors use to reach a tunnel's gateway. ``{tunnel_id}`` is replaced.
+
+With the ``server`` backend this is the tunnel server's internal host, with no
+``{tunnel_id}``, e.g. ``tunnel-server`` on Docker Compose."""
 
 TRACECAT__TUNNEL_GATEWAY_PORT = int(
     os.environ.get("TRACECAT__TUNNEL_GATEWAY_PORT") or 8080
 )
 """Port tunnel gateways listen on."""
+
+# === Tunnel server (native tunnels) === #
+TRACECAT__TUNNEL_SERVER_KEY = os.environ.get("TRACECAT__TUNNEL_SERVER_KEY") or ""
+"""Secret shared with the tunnel server, at least 32 characters. The tunnel
+server sends it to the internal tunnel server API, and native tunnel proxy
+tokens are signed with a key derived from it. Required with
+``TRACECAT__TUNNEL_GATEWAY_BACKEND=server``."""
+
+TRACECAT__TUNNEL_PUBLIC_HOST = (
+    os.environ.get("TRACECAT__TUNNEL_PUBLIC_HOST") or ""
+).strip()
+"""Hostname or IP address that site agents dial to reach the tunnel server.
+Required to create native tunnels."""
+
+TRACECAT__TUNNEL_PUBLIC_PORT = int(
+    os.environ.get("TRACECAT__TUNNEL_PUBLIC_PORT") or 443
+)
+"""Port that site agents dial to reach the tunnel server."""
+if not 1 <= TRACECAT__TUNNEL_PUBLIC_PORT <= 65535:
+    raise ValueError(
+        f"TRACECAT__TUNNEL_PUBLIC_PORT is an invalid port: {TRACECAT__TUNNEL_PUBLIC_PORT}"
+    )
+
+TRACECAT__TUNNEL_AGENT_IMAGE = (
+    os.environ.get("TRACECAT__TUNNEL_AGENT_IMAGE") or ""
+).strip()
+"""Container image shown in the Docker install command for site agents. When
+unset, native tunnels are created without a Docker install command."""
+
+TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS = int(
+    os.environ.get("TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS") or 86400
+)
+"""Seconds an enrollment code for a native tunnel stays valid."""
+if TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS <= 0:
+    raise ValueError("TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS must be positive")
 
 # === Feature Flags === #
 TRACECAT__FEATURE_FLAGS: set[FeatureFlag] = set()

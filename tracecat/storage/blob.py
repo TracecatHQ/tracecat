@@ -6,6 +6,7 @@ import asyncio
 import functools
 import hashlib
 import os
+import random
 import threading
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     from types_aiobotocore_s3.type_defs import (
         BucketLifecycleConfigurationTypeDef,
         GetBucketLifecycleConfigurationOutputTypeDef,
+        LifecycleRuleOutputTypeDef,
     )
 
 
@@ -38,6 +40,8 @@ DEFAULT_UPLOAD_CHUNK_SIZE_BYTES = 8 * 1024 * 1024  # 8MB
 DEFAULT_UPLOAD_MAX_CONCURRENCY = 4
 DEFAULT_UPLOAD_MAX_IO_QUEUE_SIZE = 2
 _REDACTED_STORAGE_IDENTIFIER = "<redacted>"
+_LIFECYCLE_PUT_MAX_ATTEMPTS = 5
+_LIFECYCLE_PUT_BASE_DELAY_SECONDS = 0.25
 
 
 class StorageDownloadError(RuntimeError):
@@ -422,6 +426,33 @@ async def get_bucket_lifecycle(
             raise
 
 
+def _is_whole_bucket_filter(rule: LifecycleRuleOutputTypeDef) -> bool:
+    """Return True when a lifecycle rule applies to all objects in the bucket."""
+    if "Filter" in rule:
+        return rule["Filter"] in ({}, {"Prefix": ""}) and not rule.get("Prefix")
+    return rule.get("Prefix") == ""
+
+
+def _lifecycle_rule_matches(
+    lifecycle: GetBucketLifecycleConfigurationOutputTypeDef | None,
+    *,
+    rule_id: str,
+    expiration_days: int,
+) -> bool:
+    """Return True when a lifecycle config already has the desired whole-bucket rule."""
+    if lifecycle is None:
+        return False
+    for rule in lifecycle.get("Rules", []):
+        if (
+            rule.get("ID") == rule_id
+            and rule.get("Status") == "Enabled"
+            and rule.get("Expiration") == {"Days": expiration_days}
+            and _is_whole_bucket_filter(rule)
+        ):
+            return True
+    return False
+
+
 async def configure_bucket_lifecycle(
     bucket: str,
     expiration_days: int,
@@ -460,35 +491,99 @@ async def configure_bucket_lifecycle(
                     raise
         return
 
-    async with get_storage_client() as s3_client:
-        try:
-            lifecycle_config: BucketLifecycleConfigurationTypeDef = {
-                "Rules": [
-                    {
-                        "ID": rule_id,
-                        "Status": "Enabled",
-                        "Filter": {"Prefix": ""},
-                        "Expiration": {"Days": expiration_days},
-                    }
-                ]
+    lifecycle_config: BucketLifecycleConfigurationTypeDef = {
+        "Rules": [
+            {
+                "ID": rule_id,
+                "Status": "Enabled",
+                "Filter": {"Prefix": ""},
+                "Expiration": {"Days": expiration_days},
             }
-            await s3_client.put_bucket_lifecycle_configuration(
-                Bucket=bucket,
-                LifecycleConfiguration=lifecycle_config,
-            )
+        ]
+    }
+
+    for attempt in range(1, _LIFECYCLE_PUT_MAX_ATTEMPTS + 1):
+        if _lifecycle_rule_matches(
+            await get_bucket_lifecycle(bucket),
+            rule_id=rule_id,
+            expiration_days=expiration_days,
+        ):
+            if attempt == 1:
+                logger.debug(
+                    "Bucket lifecycle rule already configured",
+                    bucket=bucket,
+                    rule_id=rule_id,
+                    expiration_days=expiration_days,
+                )
+            else:
+                logger.info(
+                    "Bucket lifecycle already configured by concurrent replica",
+                    bucket=bucket,
+                    rule_id=rule_id,
+                    expiration_days=expiration_days,
+                    attempt=attempt,
+                )
+            return
+
+        conflict: ClientError | None = None
+        try:
+            async with get_storage_client() as s3_client:
+                await s3_client.put_bucket_lifecycle_configuration(
+                    Bucket=bucket,
+                    LifecycleConfiguration=lifecycle_config,
+                )
+        except ClientError as e:
+            error_code = e.response.get("Error", {}).get("Code")
+            if error_code != "OperationAborted":
+                logger.error(
+                    "Failed to configure bucket lifecycle",
+                    bucket=bucket,
+                    error=str(e),
+                )
+                raise
+            conflict = e
+        else:
             logger.info(
                 "Configured bucket lifecycle",
                 bucket=bucket,
                 rule_id=rule_id,
                 expiration_days=expiration_days,
             )
-        except ClientError as e:
+            return
+
+        if attempt >= _LIFECYCLE_PUT_MAX_ATTEMPTS:
+            if _lifecycle_rule_matches(
+                await get_bucket_lifecycle(bucket),
+                rule_id=rule_id,
+                expiration_days=expiration_days,
+            ):
+                logger.info(
+                    "Bucket lifecycle already configured by concurrent replica",
+                    bucket=bucket,
+                    rule_id=rule_id,
+                    expiration_days=expiration_days,
+                    attempt=attempt,
+                )
+                return
             logger.error(
-                "Failed to configure bucket lifecycle",
+                "Failed to configure bucket lifecycle after retries",
                 bucket=bucket,
-                error=str(e),
+                attempts=attempt,
+                error=str(conflict),
             )
-            raise
+            raise conflict
+
+        base_delay = _LIFECYCLE_PUT_BASE_DELAY_SECONDS * (2 ** (attempt - 1))
+        delay = random.uniform(base_delay * 0.5, base_delay * 1.5)
+        logger.warning(
+            "Retrying bucket lifecycle configuration after conflict",
+            bucket=bucket,
+            rule_id=rule_id,
+            attempt=attempt,
+            max_attempts=_LIFECYCLE_PUT_MAX_ATTEMPTS,
+            delay_seconds=round(delay, 3),
+        )
+        await asyncio.sleep(delay)
 
 
 def _rewrite_presigned_endpoint(url: str) -> str:
