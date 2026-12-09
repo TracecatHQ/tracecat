@@ -121,29 +121,6 @@ class StoredAnchorPair:
     start: StoredAnchor
     end: StoredAnchor
 
-    def unconverted(self) -> StoredAnchorPair:
-        """The pair with a converted side as the event anchor it was
-        converted from. A change anchor built as one stays."""
-        start, end = (
-            StoredAnchor(side.converted_from)
-            if side.converted_from is not None
-            else side
-            for side in (self.start, self.end)
-        )
-        return StoredAnchorPair(start, end)
-
-    def without_conversions_if_legacy(self) -> StoredAnchorPair:
-        """The pair without conversions (see ``unconverted``) if either side
-        is a legacy event anchor.
-
-        Legacy anchors are matched by a Python scan of case events, which
-        can't evaluate a change anchor, so a pair with one stays a pair of
-        event anchors where it can.
-        """
-        if not has_legacy_anchor(self.start.anchor, self.end.anchor):
-            return self
-        return self.unconverted()
-
     def columns(self) -> dict[str, Any]:
         """Both sides' column values, by column name (see
         ``anchor_columns``), as keyword arguments for the definition model."""

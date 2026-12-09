@@ -300,6 +300,8 @@ def anchors_to_store(
             written as it shows, such as a definition read and written back,
             stays as it is stored, converted or not. A change anchor written
             that converts from a stored side's event anchor keeps it too.
+            A kept converted side next to a legacy anchor written on the
+            other side goes back to the event anchor it was converted from.
 
     Raises:
         TracecatValidationError: If a change anchor is written before the
@@ -315,12 +317,12 @@ def anchors_to_store(
         pair = StoredAnchorPair(StoredAnchor(start), StoredAnchor(end))
     if existing is not None:
         skip = move.skip_event_types
-        # A kept converted side can't pair with a legacy anchor written
-        # next to it: it goes back to the event anchor it came from.
-        pair = StoredAnchorPair(
-            _kept_side(pair.start, start, existing.start, skip),
-            _kept_side(pair.end, end, existing.end, skip),
-        ).without_conversions_if_legacy()
+        pair = _drop_conversions_if_legacy(
+            StoredAnchorPair(
+                _kept_side(pair.start, start, existing.start, skip),
+                _kept_side(pair.end, end, existing.end, skip),
+            )
+        )
     _ensure_anchors_compatible(pair.start.anchor, pair.end.anchor)
     return pair
 
@@ -376,16 +378,18 @@ def convert_definition_anchors(
     """Convert a definition's value-change event anchors, as a pair.
 
     If either anchor is legacy, neither converts, so the pair stays one the
-    legacy scan can compute. An anchor that isn't converted is returned as
-    the same object.
+    legacy scan of case events can compute. An anchor that isn't converted
+    is returned as the same object.
 
     Args:
         skip_event_types: See ``to_change_anchor``.
     """
+    if has_legacy_anchor(start, end):
+        return StoredAnchorPair(StoredAnchor(start), StoredAnchor(end))
     return StoredAnchorPair(
         _converted_side(start, skip_event_types),
         _converted_side(end, skip_event_types),
-    ).without_conversions_if_legacy()
+    )
 
 
 def convert_stored_definition(
@@ -455,6 +459,25 @@ def _converted_side(
         if change is not None:
             return StoredAnchor(change, converted_from=anchor)
     return StoredAnchor(anchor)
+
+
+def _drop_conversions_if_legacy(pair: StoredAnchorPair) -> StoredAnchorPair:
+    """The pair with each converted side as the event anchor it was
+    converted from, if either side is a legacy event anchor.
+
+    Legacy anchors are matched by a Python scan of case events, which can't
+    evaluate a change anchor, so a converted side kept from the stored
+    definition can't stay next to a legacy anchor written on the other side.
+    A change anchor built as one stays, and ``_ensure_anchors_compatible``
+    rejects it.
+    """
+    if not has_legacy_anchor(pair.start.anchor, pair.end.anchor):
+        return pair
+    start, end = (
+        StoredAnchor(side.converted_from) if side.converted_from is not None else side
+        for side in (pair.start, pair.end)
+    )
+    return StoredAnchorPair(start, end)
 
 
 def _kept_side(

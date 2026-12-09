@@ -633,9 +633,10 @@ class CaseDurationService(BaseWorkspaceService):
         """Compute every definition for every case, in definition order.
 
         Definitions with legacy anchors that SQL can't match are computed by
-        scanning each case's events in Python; the rest use SQL probes. Writes
-        keep a legacy anchor from pairing with a change anchor, so a scanned
-        definition has only event anchors.
+        scanning each case's events in Python; the rest use SQL probes. A
+        scanned definition has only event anchors: when either stored side
+        is legacy, ``storage.read_stored_anchors`` reads both sides as their
+        event columns, whatever an older app version or a Git pull wrote.
         """
         scanned: list[ComputedDefinition] = []
         probed: list[ComputedDefinition] = []
