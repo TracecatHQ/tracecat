@@ -306,12 +306,39 @@ class Workflow(Base):
     _write_rev(
         head,
         "r_q",
-        "op.execute(\"ALTER TABLE workflow ADD COLUMN note text DEFAULT '--', DROP COLUMN title\")",
+        "op.execute(\"ALTER TABLE workflow ADD COLUMN note text DEFAULT '--', DROP COLUMN title\")\n"
+        'op.execute("ALTER TABLE workflow ADD COLUMN note2 text DEFAULT $$--$$, DROP COLUMN title")\n'
+        "op.execute(\"ALTER TABLE workflow ADD COLUMN note3 text DEFAULT ';', DROP COLUMN title\")\n"
+        "op.execute(\"ALTER TABLE workflow ADD COLUMN note4 text DEFAULT E'\\\\'--\\\\'', DROP COLUMN title\")\n"
+        'op.execute("ALTER TABLE workflow /* outer /* inner */ still comment */ DROP COLUMN title")\n'
+        "op.execute(\"DO $$ BEGIN EXECUTE $q$--$q$; EXECUTE 'DROP TABLE workflow'; END $$\")",
     )
     rc, _, err = _run(base, head, capsys)
     assert rc == 1
-    assert "rule 1" in err
-    assert "workflow.title" in err
+    assert err.count("base ORM still maps workflow.title") == 5
+    assert "base ORM still maps workflow " in err
+
+
+def test_sql_string_values_and_index_renames_do_not_false_positive(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base_models = """
+class Workflow(Base):
+    __tablename__ = "workflow"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column()
+"""
+    base, head, _ = _setup_roots(tmp_path, base_models=base_models)
+    _write_rev(
+        head,
+        "r_safe",
+        "op.execute(\"ALTER TABLE workflow ADD COLUMN note TEXT DEFAULT 'DROP TABLE workflow'\")\n"
+        'op.execute("ALTER INDEX ix_widget RENAME TO ix_widget_v2")\n'
+        'op.execute("ALTER SEQUENCE seq_old RENAME TO seq_new")',
+    )
+    rc, out, err = _run(base, head, capsys)
+    assert rc == 0, err
+    assert "0 drop(s)" in out
 
 
 def test_schema_qualified_sql_and_comments_and_drop_table_suffix_trigger_rule_1(

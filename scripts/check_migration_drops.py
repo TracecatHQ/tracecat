@@ -24,8 +24,15 @@ DOCS = 'alembic/AGENTS.md, section "Dropping tables and columns"'
 _ID_RAW = r'(?:"((?:[^"\x00]|"")+)"|(?<!\x00)([a-z_][a-z0-9_$]*))'
 _ID = rf'{_ID_RAW}(?![.\w%$"\x00])'
 _TBL = rf"(?:{_ID_RAW}\s*\.\s*)?{_ID}"
-_SQL_COMMENT_RE = re.compile(
-    r"'(?:[^'\x00]|'')*'|\"(?:[^\"\x00]|\"\")*\"|--[^\n]*|/\*[\s\S]*?\*/"
+_DOLLAR_TAG_RE = re.compile(r"\$(?:[a-z_][a-z0-9_]*)?\$", re.I)
+_EXEC_BODY_RE = re.compile(
+    r"(?:\bDO(?:\s+LANGUAGE\s+\S+)?|\bAS|\bEXECUTE(?:\s+FORMAT\s*\()?)\s*$", re.I
+)
+_NON_TABLE_ALTER_RE = re.compile(
+    r"\bALTER\s+(?:INDEX|VIEW|MATERIALIZED\s+VIEW|SEQUENCE|TYPE|DOMAIN|TRIGGER|"
+    r"POLICY|RULE|FUNCTION|PROCEDURE|ROUTINE|SCHEMA|ROLE|USER|EXTENSION|"
+    r"CONSTRAINT|DATABASE|TABLESPACE)\b",
+    re.I,
 )
 _SQL_RE = re.compile(
     r"\b(DROP\s+TABLE|DROP\s+COLUMN|RENAME\s+COLUMN|RENAME\s+TO|DETACH\s+PARTITION)\b",
@@ -257,12 +264,96 @@ def _op_finding(file: str, rev: str, node: ast.Call) -> Finding | None:
     return Finding(file, node.lineno, rev, rule, stmt, is_col, tbl, col)
 
 
-def _strip_sql_comments(text: str) -> str:
-    def _repl(m: re.Match[str]) -> str:
-        s = m.group(0)
-        return s if s.startswith(("'", '"')) else re.sub(r"[^\n]", " ", s)
-
-    return _SQL_COMMENT_RE.sub(_repl, text)
+def _lex_sql(text: str, base_off: int = 0) -> list[tuple[int, str]]:
+    """Lex PostgreSQL SQL into (offset, statement) chunks respecting quotes/comments."""
+    chunks: list[tuple[int, str]] = []
+    extra: list[tuple[int, str]] = []
+    buf: list[str] = []
+    chunk_start = base_off
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "-" and i + 1 < n and text[i + 1] == "-":
+            i += 2
+            buf.append("  ")
+            while i < n and text[i] != "\n":
+                buf.append(" ")
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            depth, i = 1, i + 2
+            buf.append("  ")
+            while i < n and depth > 0:
+                if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+                    depth += 1
+                    buf.append("  ")
+                    i += 2
+                elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    depth -= 1
+                    buf.append("  ")
+                    i += 2
+                else:
+                    buf.append("\n" if text[i] == "\n" else " ")
+                    i += 1
+        elif ch == '"':
+            buf.append(ch)
+            i += 1
+            while i < n:
+                buf.append(text[i])
+                if text[i] == '"':
+                    i += 1
+                    if i < n and text[i] == '"':
+                        buf.append('"')
+                        i += 1
+                        continue
+                    break
+                i += 1
+        elif ch == "'" or (
+            ch in ("e", "E")
+            and i + 1 < n
+            and text[i + 1] == "'"
+            and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in ("_", "$")))
+        ):
+            is_esc = ch in ("e", "E")
+            start_inner = i + (2 if is_esc else 1)
+            j = start_inner
+            while j < n:
+                if is_esc and text[j] == "\\" and j + 1 < n:
+                    j += 2
+                elif text[j] == "'":
+                    if j + 1 < n and text[j + 1] == "'":
+                        j += 2
+                    else:
+                        break
+                else:
+                    j += 1
+            raw_inner = text[start_inner:j]
+            if _EXEC_BODY_RE.search("".join(buf)):
+                extra.extend(
+                    _lex_sql(raw_inner.replace("''", "'"), base_off + start_inner)
+                )
+            buf.append("''" + "\n" * raw_inner.count("\n"))
+            i = j + 1 if j < n else n
+        elif ch == "$" and (dm := _DOLLAR_TAG_RE.match(text, i)):
+            tag = dm.group(0)
+            start_inner = dm.end()
+            end = text.find(tag, start_inner)
+            raw_inner = text[start_inner : (n if end == -1 else end)]
+            if _EXEC_BODY_RE.search("".join(buf)):
+                extra.extend(_lex_sql(raw_inner, base_off + start_inner))
+            buf.append("''" + "\n" * raw_inner.count("\n"))
+            i = n if end == -1 else end + len(tag)
+        elif ch == ";":
+            if stmt := "".join(buf):
+                chunks.append((chunk_start, stmt))
+            buf = []
+            i += 1
+            chunk_start = base_off + i
+        else:
+            buf.append(ch)
+            i += 1
+    if stmt := "".join(buf):
+        chunks.append((chunk_start, stmt))
+    return chunks + extra
 
 
 def _scan_sql(
@@ -273,15 +364,13 @@ def _scan_sql(
     *,
     stmt_override: str | None = None,
 ) -> list[Finding]:
-    norm_text = _strip_sql_comments(text)
     out: list[Finding] = []
-    off = 0
-    for chunk in norm_text.split(";"):
+    for off, chunk in _lex_sql(text):
         alter = _ALTER_RE.search(chunk)
-        stmt = stmt_override or _clean(text[off : off + len(chunk)])[:120]
+        stmt = stmt_override or _clean(chunk)[:120]
         for m in _SQL_RE.finditer(chunk):
             kw = " ".join(m.group(1).upper().split())
-            line = lineno + norm_text[: off + m.start()].count("\n")
+            line = lineno + text[:off].count("\n") + chunk[: m.start()].count("\n")
             tail = chunk[m.end() :]
             if kw == "DROP TABLE":
                 tm, tbls = _AFTER_TBL.match(tail), []
@@ -302,6 +391,8 @@ def _scan_sql(
                 col = _unq(cm.group(1), cm.group(2)) if cm else None
                 out.append(Finding(file, line, rev, f"SQL {kw}", stmt, True, tbl, col))
             elif kw == "RENAME TO":
+                if alter is None and _NON_TABLE_ALTER_RE.search(chunk):
+                    continue
                 gap = chunk[alter.end() : m.start()].strip() if alter else "x"
                 tbl = _tbl(alter) if not gap else None
                 out.append(Finding(file, line, rev, f"SQL {kw}", stmt, False, tbl))
@@ -325,11 +416,10 @@ def _scan_sql(
                     ):
                         continue
                     pos = alter_hdr.end() + m.start()
-                    line = lineno + norm_text[: off + pos].count("\n")
+                    line = lineno + text[:off].count("\n") + chunk[:pos].count("\n")
                     cm = _AFTER_COL.match(tail_m)
                     col = _unq(cm.group(1), cm.group(2)) if cm else None
                     out.append(Finding(file, line, rev, rule, stmt, True, tbl, col))
-        off += len(chunk) + 1
     return out
 
 
