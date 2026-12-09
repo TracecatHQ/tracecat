@@ -113,6 +113,11 @@ async def _store_retry_sleep(delay: float) -> None:
     await asyncio.sleep(delay)
 
 
+def _store_retry_timeout(delay: float) -> asyncio.Timeout:
+    """Bound one retried store attempt (indirection for deterministic tests)."""
+    return asyncio.timeout(delay)
+
+
 def _as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
@@ -146,7 +151,9 @@ async def _store_result_with_retry(
     Retries stay inside the current activity attempt so an already-executed
     action is never re-dispatched for an object-storage blip. Non-transport
     errors, cancellations, and failures without enough time before the
-    activity deadline margin raise immediately.
+    activity deadline margin raise immediately. Retried writes are bounded by
+    the remaining time before the deadline margin so a hung retry cannot push
+    past Temporal's activity timeout and replay the completed action.
     """
     cutoff = (
         deadline - timedelta(seconds=RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS)
@@ -155,35 +162,81 @@ async def _store_result_with_retry(
     )
     attempt = 1
     base_delay = RESULT_STORE_RETRY_INITIAL_DELAY_SECONDS
+    last_error: Exception | None = None
     while True:
-        try:
-            return await storage.store(key, result)
-        except Exception as e:
-            if is_cancelled_exception(e) or not is_retryable_storage_transport_error(e):
-                raise
-            if cutoff is None:
-                raise
-            remaining = (cutoff - _utc_now()).total_seconds()
-            delay = _jittered_store_retry_delay(base_delay)
-            if remaining <= 0 or delay > remaining:
+        retry_timeout: float | None = None
+        if attempt > 1:
+            if cutoff is None or last_error is None:
+                raise RuntimeError("Result store retry entered without prior error")
+            retry_timeout = (cutoff - _utc_now()).total_seconds()
+            if retry_timeout <= 0:
                 log.warning(
-                    "Result storage retry budget exhausted before activity deadline",
-                    store_attempt=attempt,
-                    remaining_before_cutoff_seconds=round(max(remaining, 0.0), 3),
-                    next_delay_seconds=round(delay, 3),
-                    error_type=type(e).__name__,
+                    "Result storage retry budget exhausted after backoff sleep",
+                    store_attempt=attempt - 1,
+                    remaining_before_cutoff_seconds=0.0,
+                    error_type=type(last_error).__name__,
                 )
-                raise
+                raise last_error
+
+        timeout_cm: asyncio.Timeout | None = None
+        timed_out = False
+        error: Exception
+        try:
+            if retry_timeout is None:
+                return await storage.store(key, result)
+            async with _store_retry_timeout(retry_timeout) as timeout_cm:
+                return await storage.store(key, result)
+        except TimeoutError as e:
+            if (
+                retry_timeout is not None
+                and timeout_cm is not None
+                and timeout_cm.expired()
+                and last_error is not None
+            ):
+                log.warning(
+                    "Result storage retry attempt exceeded activity deadline margin",
+                    store_attempt=attempt,
+                    timeout_seconds=round(retry_timeout, 3),
+                    error_type=type(last_error).__name__,
+                )
+                error = last_error
+                timed_out = True
+            else:
+                error = e
+        except Exception as e:
+            error = e
+
+        if timed_out:
+            raise error
+
+        if is_cancelled_exception(error) or not is_retryable_storage_transport_error(
+            error
+        ):
+            raise error
+        if cutoff is None:
+            raise error
+        remaining = (cutoff - _utc_now()).total_seconds()
+        delay = _jittered_store_retry_delay(base_delay)
+        if remaining <= 0 or delay > remaining:
             log.warning(
-                "Retrying action result storage after transient transport error",
+                "Result storage retry budget exhausted before activity deadline",
                 store_attempt=attempt,
-                delay_seconds=round(delay, 3),
-                remaining_before_cutoff_seconds=round(remaining, 3),
-                error_type=type(e).__name__,
+                remaining_before_cutoff_seconds=round(max(remaining, 0.0), 3),
+                next_delay_seconds=round(delay, 3),
+                error_type=type(error).__name__,
             )
-            await _store_retry_sleep(delay)
-            attempt += 1
-            base_delay = min(base_delay * 2, RESULT_STORE_RETRY_MAX_DELAY_SECONDS)
+            raise error
+        log.warning(
+            "Retrying action result storage after transient transport error",
+            store_attempt=attempt,
+            delay_seconds=round(delay, 3),
+            remaining_before_cutoff_seconds=round(remaining, 3),
+            error_type=type(error).__name__,
+        )
+        last_error = error
+        await _store_retry_sleep(delay)
+        attempt += 1
+        base_delay = min(base_delay * 2, RESULT_STORE_RETRY_MAX_DELAY_SECONDS)
 
 
 async def _heartbeat_loop(

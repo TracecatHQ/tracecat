@@ -845,6 +845,138 @@ class TestExecuteActionActivity:
         storage.store.assert_awaited_once()
 
     @pytest.mark.anyio
+    async def test_result_store_bounds_retried_write_by_remaining_cutoff(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A hanging retry is aborted at the cutoff and preserves transport attribution."""
+        started = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+        # Hard deadline at +120s, cutoff at +105s. First attempt fails at +90s;
+        # after 1s sleep (+91s), the retried write gets a 14s timeout budget.
+        clock = [started + timedelta(seconds=90)]
+        recorded_timeouts: list[float] = []
+
+        async def fake_sleep(delay: float) -> None:
+            clock[0] += timedelta(seconds=delay)
+
+        def fast_timeout(delay: float) -> asyncio.Timeout:
+            recorded_timeouts.append(delay)
+            return asyncio.timeout(0.01)
+
+        monkeypatch.setattr(executor_activities, "_utc_now", lambda: clock[0])
+        monkeypatch.setattr(executor_activities, "_store_retry_sleep", fake_sleep)
+        monkeypatch.setattr(executor_activities, "_store_retry_timeout", fast_timeout)
+        monkeypatch.setattr(
+            executor_activities.random,
+            "uniform",
+            lambda _low, high: high,
+        )
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            started_time=started,
+            scheduled_time=started,
+            start_to_close_timeout=timedelta(seconds=120),
+            schedule_to_close_timeout=None,
+        )
+
+        wrapped_transport = StorageUploadError(error_code=None)
+        wrapped_transport.__cause__ = HTTPClientError(
+            error=RuntimeError("transport diagnostic")
+        )
+        attempts = 0
+
+        async def fail_then_hang(_key: str, _value: object) -> object:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise wrapped_transport
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        storage = MagicMock()
+        storage.store = AsyncMock(side_effect=fail_then_hang)
+        activity_mocks.dispatch.return_value = {"ok": True}
+
+        with patch(
+            "tracecat.executor.activities.get_object_storage",
+            return_value=storage,
+        ):
+            with pytest.raises(ApplicationError) as exc_info:
+                await ExecutorActivities.execute_action_activity(
+                    mock_run_action_input, mock_role
+                )
+
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert (
+            classification.kind
+            is RuntimeErrorKind.STORAGE_PERSISTENCE_TRANSPORT_UNAVAILABLE
+        )
+        assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+        assert "transport diagnostic" not in exc_info.value.message
+        assert recorded_timeouts == [14.0]
+        assert storage.store.await_count == 2
+        activity_mocks.dispatch.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_result_store_rechecks_cutoff_after_sleep(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """If sleep overshoots the cutoff, no extra store write is started."""
+        started = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+        clock = [started + timedelta(seconds=100)]
+
+        async def overshooting_sleep(_delay: float) -> None:
+            # Advance past the 105s cutoff (simulating event-loop lag).
+            clock[0] = started + timedelta(seconds=106)
+
+        monkeypatch.setattr(executor_activities, "_utc_now", lambda: clock[0])
+        monkeypatch.setattr(
+            executor_activities, "_store_retry_sleep", overshooting_sleep
+        )
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            started_time=started,
+            scheduled_time=started,
+            start_to_close_timeout=timedelta(seconds=120),
+            schedule_to_close_timeout=None,
+        )
+
+        storage = MagicMock()
+        storage.store = AsyncMock(
+            side_effect=HTTPClientError(error=RuntimeError("sleep overshoot"))
+        )
+        activity_mocks.dispatch.return_value = {"ok": True}
+
+        with patch(
+            "tracecat.executor.activities.get_object_storage",
+            return_value=storage,
+        ):
+            with pytest.raises(ApplicationError) as exc_info:
+                await ExecutorActivities.execute_action_activity(
+                    mock_run_action_input, mock_role
+                )
+
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert (
+            classification.kind
+            is RuntimeErrorKind.STORAGE_PERSISTENCE_TRANSPORT_UNAVAILABLE
+        )
+        assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+        storage.store.assert_awaited_once()
+        activity_mocks.dispatch.assert_awaited_once()
+
+    @pytest.mark.anyio
     async def test_loop_platform_failure_preserves_origin_kind(
         self,
         mock_run_action_input: RunActionInput,
