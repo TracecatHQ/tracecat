@@ -12,6 +12,7 @@ import orjson
 from async_lru import alru_cache
 from fastapi import HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.audit.enums import AuditEventStatus
@@ -131,6 +132,7 @@ async def emit_ip_allowlist_denial_audit(
     operation: str,
     auth_method: str | None = None,
     audit_sink: AuditSink | None = None,
+    session: AsyncSession | None = None,
 ) -> None:
     """Emit a best-effort audit event when an IP allowlist denies a request."""
     if role is None or role.actor_id is None:
@@ -141,6 +143,7 @@ async def emit_ip_allowlist_denial_audit(
     try:
         async with AuditService.with_session(
             role=role,
+            session=session,
             audit_sink=audit_sink,
         ) as audit_svc:
             await audit_svc.create_event(
@@ -165,6 +168,7 @@ async def enforce_org_ip_allowlist(
     bypass: bool = False,
     role: Role | None = None,
     operation: str = "api_request",
+    session: AsyncSession | None = None,
 ) -> None:
     """Reject the current request if the org allowlist excludes its client IP.
 
@@ -173,6 +177,7 @@ async def enforce_org_ip_allowlist(
         bypass: Skip enforcement (platform superusers, break-glass access).
         role: Authenticated actor role for audit logging on denial.
         operation: Enforcement surface label for audit metadata.
+        session: Optional existing DB session to reuse for audit emission.
 
     Raises:
         HTTPException(403): If the client IP is not in the allowlist.
@@ -192,6 +197,7 @@ async def enforce_org_ip_allowlist(
         organization_id=organization_id,
         operation=operation,
         audit_sink="organization",
+        session=session,
     )
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

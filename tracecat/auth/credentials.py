@@ -895,6 +895,7 @@ async def _role_dependency(
             bypass=user is not None and user.is_superuser,
             role=role,
             operation="api_request",
+            session=session,
         )
     # Validate structural requirements and compute scopes
     role = await _validate_role(

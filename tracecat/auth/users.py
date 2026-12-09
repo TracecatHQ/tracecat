@@ -446,19 +446,36 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
             user_id=str(user.id),
             client_ip=str(client_ip) if client_ip else None,
         )
-        for org_id in org_ids:
+        # Match on_after_login: only emit to an organization sink when the login
+        # carries explicit org context (SAML). Unscoped logins (basic/OIDC) emit
+        # to the platform sink only so client IP/User-Agent are never fanned out
+        # to unrelated member organizations.
+        if organization_id is not None:
             audit_role = Role(
                 type="user",
                 user_id=user.id,
-                organization_id=org_id,
+                organization_id=organization_id,
                 service_id="tracecat-api",
             )
             await emit_ip_allowlist_denial_audit(
                 role=audit_role,
-                organization_id=org_id,
+                organization_id=organization_id,
                 operation="sign_in",
                 auth_method=auth_method,
                 audit_sink="organization",
+            )
+        else:
+            platform_audit_role = PlatformRole(
+                type="user",
+                user_id=user.id,
+                service_id="tracecat-api",
+            )
+            await emit_ip_allowlist_denial_audit(
+                role=platform_audit_role,
+                organization_id=None,
+                operation="sign_in",
+                auth_method=auth_method,
+                audit_sink="platform",
             )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

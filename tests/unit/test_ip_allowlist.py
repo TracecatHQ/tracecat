@@ -467,10 +467,12 @@ async def test_org_allowlist_denial_emits_audit_event(
 
     create_event = AsyncMock()
     captured_sink: list[str | None] = []
+    captured_sessions: list[object | None] = []
 
     @asynccontextmanager
     async def _fake_audit_with_session(role=None, *, session=None, audit_sink=None):
         captured_sink.append(audit_sink)
+        captured_sessions.append(session)
         svc = MagicMock()
         svc.create_event = create_event
         yield svc
@@ -487,12 +489,14 @@ async def test_org_allowlist_denial_emits_audit_event(
         organization_id=org_id,
         service_id="tracecat-api",
     )
+    existing_session = MagicMock()
     with pytest.raises(HTTPException) as exc_info:
         await ip_allowlist_enforcement.enforce_org_ip_allowlist(
-            org_id, role=role, operation="api_request"
+            org_id, role=role, operation="api_request", session=existing_session
         )
     assert exc_info.value.status_code == 403
     assert captured_sink == ["organization"]
+    assert captured_sessions == [existing_session]
     create_event.assert_awaited_once_with(
         resource_type="ip_allowlist",
         action="deny",
@@ -631,8 +635,12 @@ async def test_login_allowlist_denial_emits_audit_event_with_auth_method(
     from tracecat.auth import users as auth_users
 
     org_id = uuid.uuid4()
+    other_org_id = uuid.uuid4()
     user_id = uuid.uuid4()
     allowlist_stub[str(org_id)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+    allowlist_stub[str(other_org_id)] = compile_allowlist(
         enabled=True, cidrs=["203.0.113.0/24"]
     )
     _set_client_ip("198.51.100.9")
@@ -654,7 +662,7 @@ async def test_login_allowlist_denial_emits_audit_event_with_auth_method(
     )
 
     scalars_mock = MagicMock()
-    scalars_mock.all.return_value = [org_id]
+    scalars_mock.all.return_value = [org_id, other_org_id]
     result_mock = MagicMock()
     result_mock.scalars.return_value = scalars_mock
     fake_session = MagicMock()
@@ -675,8 +683,28 @@ async def test_login_allowlist_denial_emits_audit_event_with_auth_method(
     user.is_superuser = False
     manager = object.__new__(auth_users.UserManager)
     manager.logger = MagicMock()
+
+    # Unscoped sign-in (basic/OIDC) must emit to the platform sink only,
+    # never fanning out client metadata to member organizations.
     with pytest.raises(HTTPException) as exc_info:
         await manager._enforce_login_ip_allowlist(user, auth_method="basic")
+    assert exc_info.value.status_code == 403
+    assert captured_sink == ["platform"]
+    create_event.assert_awaited_once_with(
+        resource_type="ip_allowlist",
+        action="deny",
+        resource_id=None,
+        status=AuditEventStatus.FAILURE,
+        data={"operation": "sign_in", "auth_method": "basic"},
+    )
+
+    # Explicit org-scoped sign-in (SAML) emits to that organization's sink.
+    create_event.reset_mock()
+    captured_sink.clear()
+    with pytest.raises(HTTPException) as exc_info:
+        await manager._enforce_login_ip_allowlist(
+            user, organization_id=org_id, auth_method="saml"
+        )
     assert exc_info.value.status_code == 403
     assert captured_sink == ["organization"]
     create_event.assert_awaited_once_with(
@@ -684,5 +712,5 @@ async def test_login_allowlist_denial_emits_audit_event_with_auth_method(
         action="deny",
         resource_id=org_id,
         status=AuditEventStatus.FAILURE,
-        data={"operation": "sign_in", "auth_method": "basic"},
+        data={"operation": "sign_in", "auth_method": "saml"},
     )

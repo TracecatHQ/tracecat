@@ -6,7 +6,7 @@ keywords: ["IP allowlist", "CIDR", "VPN", "network access", "sessions", "X-Forwa
 
 ## Overview
 
-An IP allowlist limits an organization to requests from approved IP addresses and CIDR ranges, such as your corporate VPN egress. While enforcement is on, Tracecat rejects every sign-in and every organization-scoped REST API request from an address outside the allowlist with `403` and `Access from your IP address is not permitted by your organization's IP allowlist.` Each denial emits an `ip_allowlist` `deny` event to the organization's audit log (and platform admin denials emit to the platform audit log).
+An IP allowlist limits an organization to requests from approved IP addresses and CIDR ranges, such as your corporate VPN egress. While enforcement is on, Tracecat rejects every sign-in and every organization-scoped REST API request from an address outside the allowlist with `403` and `Access from your IP address is not permitted by your organization's IP allowlist.` Organization-scoped denials (REST API, SCIM, SAML sign-in, and channel links) emit an `ip_allowlist` `deny` event to the organization's audit log, while platform admin denials and unscoped sign-in denials emit to the platform audit log.
 
 The allowlist lives under IP allowlist in the organization sidebar at `/organization/settings/security`. Reading it needs `org:settings:read` and changing it needs `org:settings:update`, which `organization-admin` and `organization-owner` hold.
 
