@@ -266,7 +266,7 @@ async def test_idle_queue_exports_zero_age_and_count() -> None:
     async def handler(req: DescribeTaskQueueRequest) -> DescribeTaskQueueResponse:
         if req.task_queue_type == TaskQueueType.TASK_QUEUE_TYPE_WORKFLOW:
             return _make_response(backlog_count=0, age_seconds=0, poller_count=2)
-        return DescribeTaskQueueResponse()
+        return DescribeTaskQueueResponse(stats=TaskQueueStats())
 
     service = FakeWorkflowService(handler)
     await poller.poll_once(service)
@@ -417,6 +417,83 @@ async def test_rpc_error_increments_counter_and_other_queues_keep_exporting() ->
             )
         ]
         == 2.0
+    )
+
+    # A later failure clears the previously cached sample instead of exporting stale gauges.
+    fail_mode = "error"
+    await poller.poll_once(service)
+    parsed = _parse_prometheus_exposition(poller.render_metrics())
+    assert (
+        _sample_key(
+            "tracecat_temporal_queue_backlog_age_seconds",
+            namespace="staging",
+            task_queue="broken-queue",
+            queue_type="activity",
+        )
+        not in parsed.samples
+    )
+    assert (
+        parsed.samples[
+            _sample_key(
+                "tracecat_temporal_queue_poll_errors_total",
+                namespace="staging",
+                task_queue="broken-queue",
+                queue_type="activity",
+            )
+        ]
+        == 3.0
+    )
+    assert (
+        parsed.samples[
+            _sample_key(
+                "tracecat_temporal_queue_backlog_age_seconds",
+                namespace="staging",
+                task_queue="healthy-queue",
+                queue_type="workflow",
+            )
+        ]
+        == 120.0
+    )
+
+
+@pytest.mark.anyio
+async def test_missing_stats_in_response_counts_as_poll_error() -> None:
+    target = QueueTarget("legacy-queue", QueueType.WORKFLOW)
+    poller = TemporalQueuePoller(namespace="default", targets=[target])
+
+    async def handler(_req: DescribeTaskQueueRequest) -> DescribeTaskQueueResponse:
+        return DescribeTaskQueueResponse()
+
+    await poller.poll_once(FakeWorkflowService(handler))
+    parsed = _parse_prometheus_exposition(poller.render_metrics())
+    assert (
+        parsed.samples[
+            _sample_key(
+                "tracecat_temporal_queue_poll_errors_total",
+                namespace="default",
+                task_queue="legacy-queue",
+                queue_type="workflow",
+            )
+        ]
+        == 1.0
+    )
+    assert (
+        _sample_key(
+            "tracecat_temporal_queue_backlog_age_seconds",
+            namespace="default",
+            task_queue="legacy-queue",
+            queue_type="workflow",
+        )
+        not in parsed.samples
+    )
+    assert (
+        _sample_key(
+            "tracecat_temporal_queue_backlog_count",
+            namespace="default",
+            task_queue="legacy-queue",
+            queue_type="workflow",
+        )
+        not in parsed.samples
     )
 
 
@@ -633,6 +710,34 @@ def test_backlog_poll_config_rejects_invalid_values(
             env.setenv(var, value)
             with pytest.raises(ValueError):
                 importlib.reload(tracecat_config)
+    finally:
+        importlib.reload(tracecat_config)
+
+
+def test_default_backlog_poll_queues_derive_from_configured_worker_queues(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.delenv("TEMPORAL__BACKLOG_POLL_QUEUES", raising=False)
+            env.setenv("TEMPORAL__CLUSTER_QUEUE", "custom-dsl")
+            env.setenv("TRACECAT__AGENT_QUEUE", "custom-agent")
+            env.setenv("TRACECAT__EXECUTOR_QUEUE", "custom-action")
+            env.setenv("TRACECAT__AGENT_EXECUTOR_QUEUE", "custom-agent-exec")
+            env.setenv("TRACECAT__BACKGROUND_QUEUE", "custom-bg")
+            reloaded = importlib.reload(tracecat_config)
+            targets = parse_poll_queues(reloaded.TEMPORAL__BACKLOG_POLL_QUEUES)
+            assert targets == (
+                QueueTarget("custom-dsl", QueueType.WORKFLOW),
+                QueueTarget("custom-dsl", QueueType.ACTIVITY),
+                QueueTarget("custom-agent", QueueType.WORKFLOW),
+                QueueTarget("custom-agent", QueueType.ACTIVITY),
+                QueueTarget("custom-action", QueueType.WORKFLOW),
+                QueueTarget("custom-action", QueueType.ACTIVITY),
+                QueueTarget("custom-agent-exec", QueueType.ACTIVITY),
+                QueueTarget("custom-bg", QueueType.WORKFLOW),
+                QueueTarget("custom-bg", QueueType.ACTIVITY),
+            )
     finally:
         importlib.reload(tracecat_config)
 

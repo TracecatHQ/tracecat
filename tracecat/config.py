@@ -769,15 +769,15 @@ TEMPORAL__METRICS_PORT = os.environ.get("TEMPORAL__METRICS_PORT")
 
 _DEFAULT_TEMPORAL_BACKLOG_POLL_QUEUES = ",".join(
     (
-        "tracecat-task-queue:workflow",
-        "tracecat-task-queue:activity",
-        "shared-agent-queue:workflow",
-        "shared-agent-queue:activity",
-        "shared-action-queue:workflow",
-        "shared-action-queue:activity",
-        "shared-agent-executor-queue:activity",
-        "shared-background-queue:workflow",
-        "shared-background-queue:activity",
+        f"{TEMPORAL__CLUSTER_QUEUE or 'tracecat-task-queue'}:workflow",
+        f"{TEMPORAL__CLUSTER_QUEUE or 'tracecat-task-queue'}:activity",
+        f"{os.environ.get('TRACECAT__AGENT_QUEUE') or 'shared-agent-queue'}:workflow",
+        f"{os.environ.get('TRACECAT__AGENT_QUEUE') or 'shared-agent-queue'}:activity",
+        f"{TRACECAT__EXECUTOR_QUEUE or 'shared-action-queue'}:workflow",
+        f"{TRACECAT__EXECUTOR_QUEUE or 'shared-action-queue'}:activity",
+        f"{os.environ.get('TRACECAT__AGENT_EXECUTOR_QUEUE') or 'shared-agent-executor-queue'}:activity",
+        f"{TRACECAT__BACKGROUND_QUEUE}:workflow",
+        f"{TRACECAT__BACKGROUND_QUEUE}:activity",
     )
 )
 TEMPORAL__BACKLOG_POLL_QUEUES = (

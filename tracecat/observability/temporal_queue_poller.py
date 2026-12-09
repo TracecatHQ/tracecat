@@ -152,6 +152,8 @@ def _format_labels(namespace: str, target: QueueTarget) -> str:
 
 
 def _extract_sample(response: DescribeTaskQueueResponse) -> QueueSample:
+    if not response.HasField("stats"):
+        raise ValueError("DescribeTaskQueueResponse omitted stats")
     stats = response.stats
     backlog_age = stats.approximate_backlog_age
     age_seconds = float(backlog_age.seconds) + float(backlog_age.nanos) / 1_000_000_000
@@ -198,6 +200,7 @@ class TemporalQueuePoller:
             )
             self._samples[target] = _extract_sample(response)
         except Exception as exc:
+            self._samples.pop(target, None)
             self._errors[target] += 1
             logger.warning(
                 "Failed to describe Temporal task queue",
