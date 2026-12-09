@@ -1,7 +1,7 @@
 "use client"
 
 import Image from "next/image"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import TracecatIcon from "public/icon.png"
 import { useEffect, useMemo } from "react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
@@ -32,6 +32,7 @@ function NoAccessibleSections() {
 
 export default function WorkspacePage() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const workspaceId = useWorkspaceId()
   const canViewWorkflows = useScopeCheck("workflow:read")
   const canViewCases = useScopeCheck("case:read")
@@ -139,8 +140,9 @@ export default function WorkspacePage() {
     if (!landingPath) {
       return
     }
-    router.replace(landingPath)
-  }, [landingPath, router])
+    const query = searchParams?.toString()
+    router.replace(query ? `${landingPath}?${query}` : landingPath)
+  }, [landingPath, router, searchParams])
 
   if (landingPath === undefined || landingPath !== null) {
     return <CenteredSpinner />

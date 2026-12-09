@@ -1,0 +1,53 @@
+type: workflow
+version: 1
+alias: tc_inventory_sentinelone
+schedules:
+  - status: offline
+    every: 3600
+definition:
+  title: SentinelOne device inventory
+  description: Syncs endpoints from SentinelOne into the tc_devices table.
+  entrypoint:
+    ref: list_inventory
+  actions:
+    - ref: list_inventory
+      action: tools.sentinel_one.list_inventory
+      description: List SentinelOne inventory assets.
+      args:
+        limit: 500
+        skip: 0
+    - ref: normalize_devices
+      action: core.transform.apply
+      description: Normalize SentinelOne assets into tc_devices rows.
+      depends_on:
+        - list_inventory
+      run_if: ${{ FN.not_empty(ACTIONS.list_inventory.result.data || '') }}
+      args:
+        value: ${{ ACTIONS.list_inventory.result.data }}
+        python_lambda: >-
+          lambda assets: [
+            {
+              "hostname": a.get("name") or a.get("computerName") or a.get("id") or "",
+              "ip": a.get("internalIp") or a.get("lastIpToMgmt") or a.get("externalIp") or "",
+              "os": a.get("osName") or a.get("osType") or "",
+              "owner": a.get("lastLoggedInUserName") or a.get("owner") or "",
+              "source": "sentinel_one",
+              "source_id": f"sentinel_one:{a.get('id', '')}",
+              "last_seen_at": a.get("lastActiveDate") or a.get("updatedAt"),
+            }
+            for a in (assets or [])
+            if a and a.get("id")
+          ]
+    - ref: write_devices
+      action: core.table.insert_rows
+      description: Upsert normalized SentinelOne devices into tc_devices.
+      depends_on:
+        - normalize_devices
+      run_if: ${{ FN.not_empty(ACTIONS.normalize_devices.result || '') }}
+      args:
+        table: tc_devices
+        rows_data: ${{ ACTIONS.normalize_devices.result }}
+        upsert: true
+  returns:
+    source: sentinel_one
+    devices_synced: ${{ ACTIONS.write_devices.result || 0 }}

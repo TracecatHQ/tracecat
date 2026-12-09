@@ -28,7 +28,11 @@ class ValidationDetail:
     @classmethod
     def list_from_pydantic(cls, err: PydanticValidationError) -> list[ValidationDetail]:
         return [
-            cls(type=f"pydantic.{err['type']}", msg=err["msg"], loc=err["loc"])
+            cls(
+                type=f"pydantic.{err['type']}",
+                msg=err["msg"],
+                loc=err["loc"] or None,
+            )
             for err in err.errors(include_input=False, include_url=False)
         ]
 
@@ -169,8 +173,23 @@ class ValidationResult(RootModel):
 
     @classmethod
     def from_dsl_error(cls, err: TracecatValidationError) -> ValidationResult:
+        raw_detail = err.detail
+        detail: list[ValidationDetail] | None
+        if raw_detail is None or isinstance(raw_detail, list):
+            detail = raw_detail
+        elif isinstance(raw_detail, dict):
+            code = raw_detail.get("code")
+            detail = [
+                ValidationDetail(
+                    type=str(code) if isinstance(code, str) and code else "dsl.error",
+                    msg=str(err),
+                    loc=None,
+                )
+            ]
+        else:
+            detail = [ValidationDetail(type="dsl.error", msg=str(raw_detail), loc=None)]
         return cls(
             root=DSLValidationResult(
-                status="error", msg=str(err), detail=err.detail, ref=err.ref
+                status="error", msg=str(err), detail=detail, ref=err.ref
             )
         )

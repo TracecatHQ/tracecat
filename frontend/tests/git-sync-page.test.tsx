@@ -27,6 +27,8 @@ import {
 import { useGitHubAppRepositories, useWorkspaceSettings } from "@/lib/hooks"
 
 jest.mock("@/components/workspace-sync/sync-operation-status", () => ({
+  useSyncOperationHistory: () => undefined,
+  SyncOperationIndicator: () => null,
   SyncOperationStatus: () => <div data-testid="sync-operation-status" />,
 }))
 const mockExportWorkspace = jest.fn()
@@ -276,9 +278,12 @@ describe("GitSyncView connected", () => {
     const header = screen.getByRole("banner")
     expect(within(header).getByRole("tablist")).toBeInTheDocument()
     expect(within(header).getByText("Connected")).toBeInTheDocument()
+    expect(
+      screen.queryByTestId("sync-operation-status")
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
 
     const bar = screen.getByRole("group", { name: "Push actions" })
-    expect(bar).toHaveTextContent(/^Into/)
     expect(
       within(bar).getByRole("button", { name: /^Branch/ })
     ).toHaveTextContent(/^sync\/workspace-[0-9a-z]+new$/)
@@ -363,7 +368,14 @@ describe("GitSyncView connected", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument()
 
     const bar = screen.getByRole("group", { name: "Push actions" })
-    expect(bar).toHaveClass("sticky", "bottom-0", "border-t", "bg-background")
+    expect(bar).toHaveClass(
+      "sticky",
+      "bottom-0",
+      "bg-background",
+      "px-3",
+      "pt-2",
+      "pb-4"
+    )
     expect(
       within(bar).getByRole("button", { name: "Push and open PR" })
     ).toBeEnabled()
@@ -439,6 +451,105 @@ describe("GitSyncView connected", () => {
       "aria-label": "Open pull request",
       href: prUrl,
     })
+  })
+
+  it("includes schedules in a push only when chosen", async () => {
+    const user = userEvent.setup()
+    renderWithTooltips(
+      <GitSyncView workspace={setup()} canPush canPull canManageConnection />
+    )
+    const bar = screen.getByRole("group", { name: "Push actions" })
+    const schedules = within(bar).getByRole("button", {
+      name: /Schedules excluded/,
+    })
+    expect(useWorkspaceSyncExportPreview).toHaveBeenLastCalledWith(
+      "workspace-1",
+      expect.objectContaining({
+        push: expect.objectContaining({ include_schedules: false }),
+      })
+    )
+    // The toggle sits before the push actions.
+    expect(
+      schedules.compareDocumentPosition(
+        within(bar).getByRole("button", { name: "Push and open PR" })
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
+    await user.click(schedules)
+    expect(
+      screen.getByRole("menuitemradio", { name: /Include/ })
+    ).toBeInTheDocument()
+    const excludeOption = screen.getByRole("menuitemradio", {
+      name: /Exclude/,
+    })
+    expect(excludeOption).toHaveAttribute("aria-checked", "true")
+    expect(
+      screen.getByText("Workflow files are pushed without their schedules.")
+    ).toBeInTheDocument()
+    await user.keyboard("{Escape}")
+
+    await user.click(screen.getByRole("button", { name: "Preview" }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Push and open PR" })
+      ).toBeEnabled()
+    )
+    await user.click(schedules)
+    await user.click(
+      screen.getByRole("menuitemradio", {
+        name: /Include/,
+      })
+    )
+    expect(
+      within(bar).getByRole("button", { name: /Schedules included/ })
+    ).toBeInTheDocument()
+    expect(useWorkspaceSyncExportPreview).toHaveBeenLastCalledWith(
+      "workspace-1",
+      expect.objectContaining({
+        push: expect.objectContaining({ include_schedules: true }),
+      })
+    )
+    // The old preview excluded schedules, so it must be re-run.
+    expect(
+      screen.getByRole("button", { name: "Push and open PR" })
+    ).toBeDisabled()
+    await user.click(screen.getByRole("button", { name: "Preview" }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Push and open PR" })
+      ).toBeEnabled()
+    )
+    await user.click(screen.getByRole("button", { name: "Push and open PR" }))
+    expect(
+      await screen.findByText(/Workflow schedules are included\.$/)
+    ).toBeInTheDocument()
+  })
+
+  it("opens push confirmation with Ctrl+Enter only when push is enabled", async () => {
+    const user = userEvent.setup()
+    renderWithTooltips(
+      <GitSyncView workspace={setup()} canPush canPull canManageConnection />
+    )
+    const bar = screen.getByRole("group", { name: "Push actions" })
+    const commitMessage = within(bar).getByRole("textbox", {
+      name: "Commit message",
+    })
+    const pushButton = within(bar).getByRole("button", {
+      name: "Push and open PR",
+    })
+
+    expect(pushButton).toBeDisabled()
+    await user.click(commitMessage)
+    await user.keyboard("{Control>}{Enter}{/Control}")
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Preview" }))
+    await waitFor(() => expect(pushButton).toBeEnabled())
+    await user.click(commitMessage)
+    await user.keyboard("{Control>}{Enter}{/Control}")
+    expect(
+      await screen.findByRole("alertdialog", { name: "Are you sure?" })
+    ).toBeInTheDocument()
   })
 
   it("compares later previews against a branch it just created", async () => {
@@ -572,7 +683,7 @@ describe("GitSyncView connected", () => {
     ).toBeInTheDocument()
     await user.click(screen.getByRole("tab", { name: "Pull" }))
     expect(
-      screen.getByRole("combobox", {
+      screen.getByRole("button", {
         name: "Commit 1c52757: Update detections",
       })
     ).toBeInTheDocument()
@@ -624,10 +735,10 @@ describe("GitSyncView connected", () => {
       <GitSyncView workspace={workspace} canPush canPull canManageConnection />
     )
     await user.click(screen.getByRole("tab", { name: "Pull" }))
-    await user.click(screen.getByRole("combobox", { name: /^Commit/ }))
+    await user.click(screen.getByRole("button", { name: /^Commit/ }))
     await user.click(screen.getByRole("option", { name: /Older change/ }))
     expect(
-      screen.getByRole("combobox", { name: "Commit 2222222: Older change" })
+      screen.getByRole("button", { name: "Commit 2222222: Older change" })
     ).toBeInTheDocument()
 
     // The repository default moves from main to trunk while the page is open.
@@ -658,7 +769,7 @@ describe("GitSyncView connected", () => {
     )
 
     expect(
-      await screen.findByRole("combobox", {
+      await screen.findByRole("button", {
         name: "Commit 3333333: Trunk head",
       })
     ).toBeInTheDocument()
@@ -896,34 +1007,50 @@ describe("GitSyncView connected", () => {
     expect(bar).toHaveTextContent(/^From/)
     const pullPanel = screen.getByRole("tabpanel", { name: "Pull" })
     expect(within(pullPanel).getByText("No preview yet")).toBeInTheDocument()
-    await user.hover(
-      within(bar).getByRole("button", { name: "About overwriting schedules" })
-    )
+    const schedules = within(bar).getByRole("button", {
+      name: /Schedules excluded/,
+    })
+    // The toggle sits before the pull actions.
     expect(
-      (
-        await screen.findAllByText(
-          "Existing resources with matching IDs are overwritten. Schedules are preserved."
-        )
-      ).length
-    ).toBeGreaterThan(0)
-    await user.unhover(
-      within(bar).getByRole("button", { name: "About overwriting schedules" })
-    )
-    const commitField = within(bar).getByRole("combobox", { name: /^Commit/ })
+      schedules.compareDocumentPosition(
+        within(bar).getByRole("button", { name: "Pull into Workspace 1" })
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    await user.click(schedules)
+    expect(
+      screen.getByRole("menuitemradio", { name: /Include/ })
+    ).toBeInTheDocument()
+    const excludeSchedules = screen.getByRole("menuitemradio", {
+      name: /Exclude/,
+    })
+    expect(excludeSchedules).toHaveAttribute("aria-checked", "true")
+    expect(
+      screen.getByText("This workspace's workflow schedules stay as they are.")
+    ).toBeInTheDocument()
+    await user.keyboard("{Escape}")
+    const commitField = within(bar).getByRole("button", { name: /^Commit/ })
     expect(commitField).toHaveTextContent(
       "1c52757Update detections· about 2 hours agolatest"
     )
     await user.click(commitField)
+    const commitDialog = await screen.findByRole("dialog", {
+      name: "Pick a commit",
+    })
     await user.type(
-      screen.getByPlaceholderText("Search by message, author, or SHA"),
+      within(commitDialog).getByRole("combobox", { name: "Search commits" }),
       "Example"
     )
     expect(
-      screen.getByRole("option", { name: /Update detections/ })
+      within(commitDialog).getByRole("option", { name: /Update detections/ })
     ).toHaveTextContent(
       "EAUpdate detectionslatest1c52757·Example Author·about 2 hours ago"
     )
     await user.keyboard("{Escape}")
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Pick a commit" })
+      ).not.toBeInTheDocument()
+    )
     expect(bar).toHaveClass("sticky", "bottom-0")
     const applyButton = within(bar).getByRole("button", {
       name: "Pull into Workspace 1",

@@ -47,6 +47,13 @@ It is not a VCS provider value, so a rollout's source-to-local identities can
 never be read or adopted by the workspace's own Git sync.
 """
 
+CONTENT_PACK_MAPPING_NAMESPACE = "content-pack"
+"""Sync mapping namespace of the single-tenant built-in content pack.
+
+Kept distinct from both customer VCS providers and :data:`MANAGED_MAPPING_NAMESPACE`
+so content-pack upgrades update only their own rows.
+"""
+
 # Attribute on ``WorkspaceSpec`` and ``WorkspaceManifestResources`` that holds a
 # given resource type's specs/root. Each adapter binds to exactly one of these
 # via its ``spec_attr`` class variable.
@@ -223,6 +230,14 @@ class SyncMappingService(BaseWorkspaceService):
     def _mapping_provider_value(self) -> str:
         """Namespace value used for workspace sync resource mappings."""
         return self._mapping_namespace or self._mapping_provider.value
+
+    @property
+    def is_managed_writer(self) -> bool:
+        """Whether this service writes a Tracecat-managed package rather than Git sync."""
+        return self._mapping_namespace in (
+            MANAGED_MAPPING_NAMESPACE,
+            CONTENT_PACK_MAPPING_NAMESPACE,
+        )
 
     @property
     def is_managed_rollout(self) -> bool:

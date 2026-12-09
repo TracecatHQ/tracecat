@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -22,10 +24,22 @@ from tracecat.cases.durations.conversion import (
     MOVE_DONE_SETTING_KEY,
     record_move_done,
 )
+from tracecat.content_pack.manifest import load_manifest
 from tracecat.db.models import PlatformSetting, ServiceAccount, User, Workspace
 from tracecat.dsl._converter import get_data_converter
 from tracecat.storage import blob
 from tracecat.workflow.executions.service import WorkflowExecutionsService
+
+
+@pytest.fixture
+def fixture_content_pack_dir(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    content_pack_dir = (
+        Path(__file__).resolve().parents[1] / "data" / "content_pack_fixture"
+    )
+    monkeypatch.setattr(config, "TRACECAT__CONTENT_PACK_DIR", str(content_pack_dir))
+    load_manifest.cache_clear()
+    yield
+    load_manifest.cache_clear()
 
 
 @pytest.fixture

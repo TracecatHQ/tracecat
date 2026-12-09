@@ -45,6 +45,10 @@ const mockUseListMcpIntegrations = jest.fn()
 
 // Presets are unmanaged unless a test marks one as managed by Tracecat.
 const mockManagedPresetIds = { current: new Set<string>() }
+// Built-in readiness is covered in the skills dashboard test.
+jest.mock("@/components/onboarding/builtin-readiness-badge", () => ({
+  BuiltinReadinessBadge: () => null,
+}))
 jest.mock("@/hooks/use-managed-resources", () => ({
   useManagedResources: () => ({
     managedResources: [],
