@@ -57,13 +57,17 @@ from tracecat.runtime.errors import (
     RuntimeErrorClassification,
     RuntimeErrorOwner,
 )
+from tracecat.storage.backends.s3 import S3ObjectStorage
 from tracecat.storage.object import (
     ObjectStorage,
     StoredObject,
     action_key,
     get_object_storage,
 )
-from tracecat.storage.utils import is_retryable_storage_transport_error
+from tracecat.storage.utils import (
+    is_retryable_storage_transport_error,
+    serialize_object,
+)
 from tracecat.temporal.errors import (
     activity_error_boundary,
     build_error_transport_detail,
@@ -100,7 +104,10 @@ RESULT_STORE_RETRY_MAX_DELAY_SECONDS: Final = 30.0
 """Maximum backoff between transient result-storage transport retries."""
 
 RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS: Final = 15.0
-"""Headroom reserved before the activity deadline so retries fail cleanly."""
+"""Base headroom reserved before the activity deadline so retries fail cleanly."""
+
+RESULT_STORE_RETRY_CLEANUP_SLACK_SECONDS: Final = 5.0
+"""Extra headroom added above worst-case lease release + waiter wake cleanup."""
 
 
 def _utc_now() -> datetime:
@@ -132,6 +139,29 @@ def _activity_deadline(info: activity.Info) -> datetime | None:
     return min(deadlines) if deadlines else None
 
 
+def _store_retry_deadline_margin(lease: Lease | None) -> timedelta:
+    """Return headroom before the activity deadline covering terminal cleanup.
+
+    When a concurrency lease is held, ``_stop_heartbeat_and_release`` runs
+    ``lease.release(pop_waiters=True)`` plus sequential ``_wake_waiters`` RPCs
+    for each freed unit and up to ``ADMISSION_WAKE_MAX_SKIPS`` closed-run
+    replacements (pop + signal). Reserve that worst-case cleanup budget plus
+    slack so a terminal failure still returns before Temporal's deadline.
+    """
+    margin_seconds = RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS
+    if lease is not None:
+        cleanup_worst_case = (
+            gate.RELEASE_TIMEOUT_SECONDS
+            + (lease.units + ADMISSION_WAKE_MAX_SKIPS) * ADMISSION_WAKE_TIMEOUT_SECONDS
+            + ADMISSION_WAKE_MAX_SKIPS * ADMISSION_WAKE_TIMEOUT_SECONDS
+        )
+        margin_seconds = max(
+            margin_seconds,
+            cleanup_worst_case + RESULT_STORE_RETRY_CLEANUP_SLACK_SECONDS,
+        )
+    return timedelta(seconds=margin_seconds)
+
+
 def _jittered_store_retry_delay(base_delay: float) -> float:
     """Return an equal-jitter backoff delay in ``[0.5 * base, base]`` seconds."""
     capped = min(base_delay, RESULT_STORE_RETRY_MAX_DELAY_SECONDS)
@@ -144,6 +174,7 @@ async def _store_result_with_retry(
     key: str,
     result: Any,
     deadline: datetime | None,
+    lease: Lease | None,
     log: Any,
 ) -> StoredObject:
     """Persist an action result, retrying transient storage transport failures.
@@ -156,13 +187,12 @@ async def _store_result_with_retry(
     past Temporal's activity timeout and replay the completed action.
     """
     cutoff = (
-        deadline - timedelta(seconds=RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS)
-        if deadline is not None
-        else None
+        deadline - _store_retry_deadline_margin(lease) if deadline is not None else None
     )
     attempt = 1
     base_delay = RESULT_STORE_RETRY_INITIAL_DELAY_SECONDS
     last_error: Exception | None = None
+    serialized_for_retry: bytes | None = None
     while True:
         retry_timeout: float | None = None
         if attempt > 1:
@@ -185,6 +215,18 @@ async def _store_result_with_retry(
             if retry_timeout is None:
                 return await storage.store(key, result)
             async with _store_retry_timeout(retry_timeout) as timeout_cm:
+                # For S3ObjectStorage retries, serialize once on the default
+                # cancellable thread pool and call store_serialized() directly
+                # so retries never block behind run_blocking_rejoin_on_cancel.
+                # Exact-type check keeps MagicMock/custom test doubles on store().
+                if type(storage) is S3ObjectStorage:
+                    if serialized_for_retry is None:
+                        serialized_for_retry = await asyncio.to_thread(
+                            serialize_object, result
+                        )
+                    return await storage.store_serialized(
+                        key, result, serialized_for_retry
+                    )
                 return await storage.store(key, result)
         except TimeoutError as e:
             if (
@@ -620,6 +662,7 @@ class ExecutorActivities:
                         key=key,
                         result=result,
                         deadline=_activity_deadline(act_info),
+                        lease=lease,
                         log=log,
                     )
             _ACTIONS.add(1, {"outcome": "succeeded"})

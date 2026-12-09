@@ -6,8 +6,10 @@ These tests cover the Temporal activity that handles action execution.
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -82,8 +84,9 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
     RuntimeErrorOwner,
 )
+from tracecat.storage.backends.s3 import S3ObjectStorage
 from tracecat.storage.blob import StorageUploadError
-from tracecat.storage.object import InlineObject
+from tracecat.storage.object import ExternalObject, InlineObject
 from tracecat.temporal.errors import (
     build_error_transport_detail,
     extract_error_classification,
@@ -975,6 +978,162 @@ class TestExecuteActionActivity:
         assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
         storage.store.assert_awaited_once()
         activity_mocks.dispatch.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_result_store_s3_retry_skips_blocking_rejoin_serialization(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """S3 retries bypass run_blocking_rejoin_on_cancel even if blocking pool is saturated."""
+        started = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+        clock = [started]
+
+        async def fake_sleep(delay: float) -> None:
+            clock[0] += timedelta(seconds=delay)
+
+        monkeypatch.setattr(executor_activities, "_utc_now", lambda: clock[0])
+        monkeypatch.setattr(executor_activities, "_store_retry_sleep", fake_sleep)
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            started_time=started,
+            scheduled_time=started,
+            start_to_close_timeout=timedelta(seconds=120),
+            schedule_to_close_timeout=None,
+        )
+
+        # Large (>64 KiB) payload forces S3ObjectStorage.store() off the inline JSON path.
+        large_result = {"payload": "x" * (80 * 1024)}
+        activity_mocks.dispatch.return_value = large_result
+        s3_storage = S3ObjectStorage(bucket="test-bucket", threshold_bytes=16)
+
+        pool_workers = 2
+        release_pool = threading.Event()
+        pool_started = threading.Barrier(pool_workers + 1)
+        blockers = []
+
+        def _hold_worker() -> None:
+            pool_started.wait(timeout=5.0)
+            release_pool.wait(timeout=5.0)
+
+        upload_calls = 0
+
+        with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+
+            async def flaky_upload(**_kwargs: object) -> None:
+                nonlocal upload_calls
+                upload_calls += 1
+                if upload_calls == 1:
+                    # Saturate the blocking-I/O pool before attempt 2 runs.
+                    for _ in range(pool_workers):
+                        blockers.append(pool.submit(_hold_worker))
+                    await asyncio.to_thread(pool_started.wait, 5.0)
+                    raise HTTPClientError(error=RuntimeError("blip 1"))
+                if upload_calls == 2:
+                    raise HTTPClientError(error=RuntimeError("blip 2"))
+
+            try:
+                with (
+                    patch(
+                        "tracecat.storage.backends.s3.get_blocking_io_executor",
+                        return_value=pool,
+                    ),
+                    patch(
+                        "tracecat.executor.activities.get_object_storage",
+                        return_value=s3_storage,
+                    ),
+                    patch(
+                        "tracecat.storage.backends.s3.blob.ensure_bucket_exists_once",
+                        new=AsyncMock(),
+                    ),
+                    patch(
+                        "tracecat.storage.backends.s3.blob.upload_file",
+                        new=AsyncMock(side_effect=flaky_upload),
+                    ),
+                ):
+                    stored = await asyncio.wait_for(
+                        ExecutorActivities.execute_action_activity(
+                            mock_run_action_input, mock_role
+                        ),
+                        timeout=5.0,
+                    )
+            finally:
+                release_pool.set()
+                for fut in blockers:
+                    fut.result(timeout=5.0)
+
+        assert isinstance(stored, ExternalObject)
+        assert upload_calls == 3
+        activity_mocks.dispatch.assert_awaited_once()
+
+    @pytest.mark.anyio
+    async def test_result_store_margin_covers_lease_release_and_waiter_wakes(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A held multi-unit lease expands the retry deadline margin for cleanup."""
+        started = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+        # 30 s left before the 120 s deadline: above the 15 s base margin, but
+        # inside the 35 s worst-case cleanup reserve for an 8-unit lease
+        # (2 s release + (8 + 3) * 2 s signals + 3 * 2 s pops + 5 s slack).
+        now = started + timedelta(seconds=90)
+        fake_sleep = AsyncMock()
+        monkeypatch.setattr(executor_activities, "_utc_now", lambda: now)
+        monkeypatch.setattr(executor_activities, "_store_retry_sleep", fake_sleep)
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=1,
+            activity_id="7",
+            workflow_id="wf_x/exec_y",
+            workflow_run_id="run-1",
+            task_queue="shared-action-queue",
+            started_time=started,
+            scheduled_time=started,
+            start_to_close_timeout=timedelta(seconds=120),
+            schedule_to_close_timeout=None,
+        )
+
+        lease = MagicMock()
+        lease.units = 8
+        lease.renew = AsyncMock(return_value=None)
+        lease.release = AsyncMock(return_value=[])
+
+        storage = MagicMock()
+        storage.store = AsyncMock(
+            side_effect=HTTPClientError(error=RuntimeError("outage"))
+        )
+        activity_mocks.dispatch.return_value = {"ok": True}
+
+        with (
+            patch(
+                "tracecat.executor.activities.gate.acquire",
+                new=AsyncMock(return_value=lease),
+            ),
+            patch(
+                "tracecat.executor.activities.get_object_storage",
+                return_value=storage,
+            ),
+        ):
+            with pytest.raises(ApplicationError) as exc_info:
+                await ExecutorActivities.execute_action_activity(
+                    mock_run_action_input, mock_role
+                )
+
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert (
+            classification.kind
+            is RuntimeErrorKind.STORAGE_PERSISTENCE_TRANSPORT_UNAVAILABLE
+        )
+        assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+        storage.store.assert_awaited_once()
+        fake_sleep.assert_not_awaited()
+        lease.release.assert_awaited_once_with(pop_waiters=True)
 
     @pytest.mark.anyio
     async def test_loop_platform_failure_preserves_origin_kind(
