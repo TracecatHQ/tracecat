@@ -44,6 +44,7 @@ from tracecat.workspace_sync.adapters.base import (
     ProjectedResource,
     ResourceProjection,
     SyncMappingService,
+    SyncNames,
 )
 from tracecat.workspace_sync.adapters.case_dropdown import CaseDropdownAdapter
 from tracecat.workspace_sync.adapters.case_tag import CaseTagAdapter
@@ -63,23 +64,13 @@ class _WorkspaceNames:
     """A workspace's tags, dropdowns and dropdown options, by ID and by the
     name Git files give them.
 
-    Change anchors name tags and dropdowns by ID, which differs between
-    workspaces. Git specs name each tag and dropdown by the source ID its
-    own file uses, which its adapter assigns: the sync mapping's, else one
-    minted from its ref. A local rename changes the ref but not the mapping,
-    and a dropdown's ref need not be a valid source ID, so the two can
-    differ. Options are named by their refs, as the dropdown's file lists
-    them. Option IDs are strings, as change lines store them.
+    Tags and dropdowns are named as their own files name them (see
+    ``SyncNames``). Options are named by their refs, as the dropdown's file
+    lists them. Option IDs are strings, as change lines store them.
     """
 
-    tag_source_ids: Mapping[uuid.UUID, str]
-    """Each tag's source ID, as the tag's own file has it, by tag ID."""
-    tag_ids: Mapping[str, uuid.UUID]
-    """Each tag's ID by mapped source ID, else by ref."""
-    dropdown_source_ids: Mapping[uuid.UUID, str]
-    """Each dropdown's source ID, as the dropdown's own file has it, by ID."""
-    dropdown_ids: Mapping[str, uuid.UUID]
-    """Each dropdown's ID by mapped source ID, else by ref."""
+    tags: SyncNames
+    dropdowns: SyncNames
     option_refs: Mapping[uuid.UUID, Mapping[str, str]]
     """Per dropdown ID, each option's ref by option ID."""
     option_ids: Mapping[uuid.UUID, Mapping[str, str]]
@@ -93,8 +84,6 @@ _CASE_DROPDOWN_ADAPTER = CaseDropdownAdapter()
 async def _load_names(workspace_service: SyncMappingService) -> _WorkspaceNames:
     session = workspace_service.session
     workspace_id = workspace_service.workspace_id
-    tag_names = await _CASE_TAG_ADAPTER.sync_names(workspace_service)
-    dropdown_names = await _CASE_DROPDOWN_ADAPTER.sync_names(workspace_service)
     # Options are named by ref, as the dropdown's own file lists them.
     # Column queries read the database, not loaded objects: a pull that
     # adds or deletes dropdown options in this session leaves already loaded
@@ -117,10 +106,8 @@ async def _load_names(workspace_service: SyncMappingService) -> _WorkspaceNames:
     for definition_id, option_id, option_ref in options:
         option_refs.setdefault(definition_id, {})[str(option_id)] = option_ref
     return _WorkspaceNames(
-        tag_source_ids=tag_names.source_ids,
-        tag_ids=tag_names.local_ids,
-        dropdown_source_ids=dropdown_names.source_ids,
-        dropdown_ids=dropdown_names.local_ids,
+        tags=await _CASE_TAG_ADAPTER.sync_names(workspace_service),
+        dropdowns=await _CASE_DROPDOWN_ADAPTER.sync_names(workspace_service),
         option_refs=option_refs,
         option_ids={
             dropdown_id: {ref: option_id for option_id, ref in refs.items()}
@@ -144,11 +131,11 @@ def _portable_change_anchor(
     to_values = anchor.to_values
     match parse_change_field(anchor.field):
         case TagField(tag_id) if (
-            source_id := names.tag_source_ids.get(tag_id)
+            source_id := names.tags.source_ids.get(tag_id)
         ) is not None:
             field = f"tag:{source_id}"
         case DropdownField(definition_id) if (
-            source_id := names.dropdown_source_ids.get(definition_id)
+            source_id := names.dropdowns.source_ids.get(definition_id)
         ) is not None:
             field = f"dropdown:{source_id}"
             option_refs = names.option_refs.get(definition_id, {})
@@ -182,14 +169,14 @@ def _local_change_anchor(
     from_values = spec.from_values
     to_values = spec.to_values
     if kind == "tag":
-        if (tag_id := names.tag_ids.get(name)) is None:
+        if (tag_id := names.tags.local_ids.get(name)) is None:
             raise TracecatValidationError(
                 f"Case duration {duration_name!r} names tag {name!r}, which "
                 "doesn't exist in this workspace"
             )
         field = f"tag:{tag_id}"
     elif kind == "dropdown":
-        if (definition_id := names.dropdown_ids.get(name)) is None:
+        if (definition_id := names.dropdowns.local_ids.get(name)) is None:
             raise TracecatValidationError(
                 f"Case duration {duration_name!r} names dropdown {name!r}, which "
                 "doesn't exist in this workspace"
