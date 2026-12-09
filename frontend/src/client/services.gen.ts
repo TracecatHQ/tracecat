@@ -635,6 +635,12 @@ import type {
   CaseViewsUnpinCaseViewResponse,
   CaseViewsUpdateCaseViewData,
   CaseViewsUpdateCaseViewResponse,
+  ContentPackGetContentPackData,
+  ContentPackGetContentPackResponse,
+  ContentPackInstallContentPackData,
+  ContentPackInstallContentPackResponse,
+  ContentPackTestContentPackConnectionData,
+  ContentPackTestContentPackConnectionResponse,
   CreateCatalogEntryData,
   CreateCatalogEntryResponse,
   CreateCustomProviderData,
@@ -10488,6 +10494,80 @@ export const casesSetCaseDropdownValue = (
     path: {
       case_id: data.caseId,
       definition_id: data.definitionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Content Pack
+ * Return the content pack with every status computed for this workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns ContentPackRead Successful Response
+ * @throws ApiError
+ */
+export const contentPackGetContentPack = (
+  data: ContentPackGetContentPackData
+): CancelablePromise<ContentPackGetContentPackResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/content-pack",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Install Content Pack
+ * Install the builtin resources that don't exist yet. Idempotent.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns ContentPackRead Successful Response
+ * @throws ApiError
+ */
+export const contentPackInstallContentPack = (
+  data: ContentPackInstallContentPackData
+): CancelablePromise<ContentPackInstallContentPackResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/content-pack/installation",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Test Content Pack Connection
+ * Run one advisory read probe for a built-in vendor connection.
+ * @param data The data for the request.
+ * @param data.connectionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ConnectionTestRead Successful Response
+ * @throws ApiError
+ */
+export const contentPackTestContentPackConnection = (
+  data: ContentPackTestContentPackConnectionData
+): CancelablePromise<ContentPackTestContentPackConnectionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/content-pack/connections/{connection_id}/test",
+    path: {
+      connection_id: data.connectionId,
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,

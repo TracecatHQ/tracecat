@@ -4,8 +4,10 @@ import {
   buildDuplicateAgentPresetPayload,
   buildDuplicateAgentSlug,
   buildSkillCommandItemValue,
+  canOfferWorkspaceDefaultModel,
   canSubmitAgentPresetForm,
   getAgentPresetErrorMessage,
+  isInheritedDefaultModelReady,
 } from "@/lib/agent-presets"
 
 describe("getAgentPresetErrorMessage", () => {
@@ -90,7 +92,9 @@ const BACKEND_EXECUTION_FIELDS = [
 describe("AGENT_PRESET_PUBLISHING_FIELDS", () => {
   it("matches the backend execution fields that cut a new preset version", () => {
     expect([...AGENT_PRESET_PUBLISHING_FIELDS].sort()).toEqual(
-      [...BACKEND_EXECUTION_FIELDS].sort()
+      // inherit_default_model has no backend column: it is stored as the
+      // sentinel model_name/model_provider pair, so changing it publishes.
+      [...BACKEND_EXECUTION_FIELDS, "inherit_default_model"].sort()
     )
   })
 })
@@ -249,5 +253,70 @@ describe("canSubmitAgentPresetForm", () => {
     expect(() => {
       document.querySelector(`[cmdk-item=""][data-value="${value}"]`)
     }).not.toThrow()
+  })
+})
+
+describe("canOfferWorkspaceDefaultModel", () => {
+  it("offers Workspace default when the builtin-content-pack flag is on", () => {
+    expect(
+      canOfferWorkspaceDefaultModel({
+        builtinContentPackEnabled: true,
+        savedInheritsDefaultModel: false,
+      })
+    ).toBe(true)
+  })
+
+  it("hides it for pinned presets when the flag is off", () => {
+    expect(
+      canOfferWorkspaceDefaultModel({
+        builtinContentPackEnabled: false,
+        savedInheritsDefaultModel: false,
+      })
+    ).toBe(false)
+  })
+
+  it("keeps it for a preset that already inherits when the flag is off", () => {
+    expect(
+      canOfferWorkspaceDefaultModel({
+        builtinContentPackEnabled: false,
+        savedInheritsDefaultModel: true,
+      })
+    ).toBe(true)
+  })
+})
+
+describe("isInheritedDefaultModelReady", () => {
+  it("waits for model options to load", () => {
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: false,
+        defaultModelOption: { catalogId: "default" },
+      })
+    ).toBe(false)
+  })
+
+  it("rejects model-list errors and missing defaults", () => {
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: true,
+        enabledModelsError: new Error("failed"),
+        defaultModelOption: { catalogId: "default" },
+      })
+    ).toBe(false)
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: true,
+        defaultModelOption: null,
+      })
+    ).toBe(false)
+  })
+
+  it("accepts a resolved default after a successful model-list load", () => {
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: true,
+        defaultModelOption: { catalogId: "default" },
+      })
+    ).toBe(true)
   })
 })

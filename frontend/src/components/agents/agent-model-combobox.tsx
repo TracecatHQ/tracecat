@@ -67,6 +67,16 @@ export interface AgentModelComboboxProps
   options: EnabledModelOption[]
   value: AgentModelSelection
   onChange: (option: EnabledModelOption) => void
+  /** Offer a "Workspace default" option that resolves the default model at run time. */
+  allowWorkspaceDefault?: boolean
+  /** Whether the preset is currently inheriting the workspace default model. */
+  inheritDefaultModel?: boolean
+  /** Resolved workspace default model option, when set and enabled here. */
+  defaultModelOption?: EnabledModelOption | null
+  /** Whether an organization default exists but is unavailable in this workspace. */
+  hasOrgDefault?: boolean
+  /** Called when the user selects "Workspace default". */
+  onSelectWorkspaceDefault?: () => void
   /** False while options load, so a saved value is not shown as unavailable. */
   loaded?: boolean
   /**
@@ -276,6 +286,17 @@ function ModelLabel({
   )
 }
 
+const WORKSPACE_DEFAULT_OPTION_VALUE = "__workspace_default__"
+
+/** Format the trigger text for a preset that inherits the workspace default model. */
+export function formatWorkspaceDefaultModelLabel(
+  defaultModelOption: EnabledModelOption | null | undefined
+): string {
+  return defaultModelOption
+    ? `Workspace default (${defaultModelOption.displayName})`
+    : "Workspace default (not set)"
+}
+
 /** Searchable controlled selector shared by preset and workflow agent forms. */
 export const AgentModelCombobox = forwardRef<
   HTMLButtonElement,
@@ -285,6 +306,11 @@ export const AgentModelCombobox = forwardRef<
     options,
     value,
     onChange,
+    allowWorkspaceDefault = false,
+    inheritDefaultModel = false,
+    defaultModelOption = null,
+    hasOrgDefault = false,
+    onSelectWorkspaceDefault,
     loaded = true,
     unverifiedLabel,
     matchAnySource = false,
@@ -299,9 +325,35 @@ export const AgentModelCombobox = forwardRef<
   ref
 ) {
   const [open, setOpen] = useState(false)
-  const selected = findEnabledModelOption(options, value, { matchAnySource })
+  const selected = inheritDefaultModel
+    ? null
+    : findEnabledModelOption(options, value, { matchAnySource })
   let label: ReactNode = placeholder
-  if (selected) {
+  if (inheritDefaultModel) {
+    let defaultLabel = formatWorkspaceDefaultModelLabel(defaultModelOption)
+    if (!loaded && !defaultModelOption) {
+      defaultLabel = "Workspace default"
+    } else if (hasOrgDefault && !defaultModelOption) {
+      defaultLabel = "Workspace default (unavailable)"
+    }
+    if (defaultModelOption) {
+      label = (
+        <ModelLabel
+          iconId={defaultModelOption.iconId}
+          name={defaultLabel}
+          detail={defaultModelOption.sourceName}
+          inline={inline}
+          lifecycle={defaultModelOption.lifecycle}
+        />
+      )
+    } else {
+      label = (
+        <span className="truncate text-muted-foreground" title={defaultLabel}>
+          {defaultLabel}
+        </span>
+      )
+    }
+  } else if (selected) {
     label = (
       <ModelLabel
         iconId={selected.iconId}
@@ -342,7 +394,7 @@ export const AgentModelCombobox = forwardRef<
           aria-expanded={open}
           className={cn(
             "flex h-8 min-w-0 flex-1 items-center justify-between whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-xs shadow-none focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
-            !selected && "text-muted-foreground",
+            !selected && !inheritDefaultModel && "text-muted-foreground",
             triggerClassName
           )}
           disabled={disabled}
@@ -363,8 +415,22 @@ export const AgentModelCombobox = forwardRef<
       >
         <Command
           // Start on the selected model so reopening scrolls to it.
-          defaultValue={selected ? modelOptionKey(selected) : undefined}
+          defaultValue={
+            inheritDefaultModel
+              ? WORKSPACE_DEFAULT_OPTION_VALUE
+              : selected
+                ? modelOptionKey(selected)
+                : undefined
+          }
           filter={(key, search) => {
+            if (key === WORKSPACE_DEFAULT_OPTION_VALUE) {
+              const haystack = defaultModelOption
+                ? `workspace default ${defaultModelOption.displayName} ${defaultModelOption.modelName} ${defaultModelOption.sourceName} ${defaultModelOption.modelProvider}`
+                : "workspace default not set"
+              return haystack.toLowerCase().includes(search.toLowerCase())
+                ? 1
+                : 0
+            }
             const option = options.find(
               (candidate) => modelOptionKey(candidate) === key
             )
@@ -380,9 +446,44 @@ export const AgentModelCombobox = forwardRef<
           <CommandList>
             <CommandEmpty>No models match the search.</CommandEmpty>
             <CommandGroup>
+              {allowWorkspaceDefault && onSelectWorkspaceDefault ? (
+                <CommandItem
+                  value={WORKSPACE_DEFAULT_OPTION_VALUE}
+                  onSelect={() => {
+                    onSelectWorkspaceDefault()
+                    setOpen(false)
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  {defaultModelOption ? (
+                    <ProviderIcon
+                      providerId={defaultModelOption.iconId}
+                      className="size-4 shrink-0 rounded-none bg-transparent p-0"
+                    />
+                  ) : (
+                    <span className="size-4 shrink-0" />
+                  )}
+                  <span className="flex min-w-0 flex-col">
+                    <span className="min-w-0 truncate">Workspace default</span>
+                    <span className="truncate text-[11px] text-muted-foreground">
+                      {defaultModelOption
+                        ? `${defaultModelOption.displayName} · ${defaultModelOption.sourceName}`
+                        : "Not set"}
+                    </span>
+                  </span>
+                  <Check
+                    className={cn(
+                      "ml-auto size-4 shrink-0",
+                      inheritDefaultModel ? "opacity-100" : "opacity-0"
+                    )}
+                  />
+                </CommandItem>
+              ) : null}
               {options.map((option) => {
                 const lifecycleNote = getModelLifecycleNote(option.lifecycle)
-                const isSelected = selected?.catalogId === option.catalogId
+                const isSelected =
+                  !inheritDefaultModel &&
+                  selected?.catalogId === option.catalogId
                 return (
                   <CommandItem
                     key={modelOptionKey(option)}

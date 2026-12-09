@@ -50,6 +50,7 @@ from tracecat.auth.types import Role
 from tracecat.dsl._converter import get_data_converter
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
+    PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
@@ -189,6 +190,45 @@ async def test_resolve_agent_preset_config_classifies_missing_provider_credentia
     assert classification is not None
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.kind is RuntimeErrorKind.AGENT_PROVIDER_CREDENTIALS_MISSING
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.message == message
+    assert exc_info.value.non_retryable is True
+    assert exc_info.value.message == message
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_preset_config_activity_preserves_default_model_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    message = (
+        "This agent uses the workspace default model, but your organization "
+        "has no default model set. Choose a default model in organization "
+        "agent settings."
+    )
+    service = SimpleNamespace(
+        with_preset_config=lambda **_: _FailingAsyncContext(
+            PresetDefaultModelUnavailableError(
+                message, detail={"code": "default_model_not_set"}
+            )
+        )
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_preset_config_activity(
+            ResolveAgentPresetConfigActivityInput(
+                role=_role(),
+                preset_slug="tc-identity-agent",
+            )
+        )
+
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert classification.message == message
     assert exc_info.value.non_retryable is True
@@ -548,6 +588,7 @@ async def test_resolve_agents_config_follows_current_preset_head(
         preset_version_id=current_version_id,
         resolve_dependencies_from_heads=True,
         include_deleted=True,
+        environment="default",
     )
     assert result.subagents[0].binding.preset_version_id == current_version_id
     assert result.subagents[0].binding.preset_version == 4
@@ -1291,6 +1332,7 @@ async def test_prepare_agent_run_activity_fresh_resumed_and_gateway_dedup(
             role=role,
             source=AgentPresetRef(preset_slug="root-agent"),
             session_id=session_id,
+            environment="test-environment",
         )
     )
     assert resumed.config.base_url == "https://gateway.example.com/v1"
@@ -1306,6 +1348,10 @@ async def test_prepare_agent_run_activity_fresh_resumed_and_gateway_dedup(
     assert resumed.agents.subagents[0].config.passthrough is True
     session_ctor.assert_called_once_with(fake_db_session, role=role)
     preset_ctor.assert_called_once_with(session=fake_db_session, role=role)
+    assert (
+        mgmt_service.with_preset_config.call_args.kwargs["environment"]
+        == "test-environment"
+    )
     # Root + subagent share (custom-model-provider, shared_catalog_id): 1 lookup total.
     load_creds.assert_awaited_once()
     preset_service.resolve_preset_tool_policy.assert_not_awaited()

@@ -6496,10 +6496,22 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         doc="System instructions for the agent",
     )
     model_name: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="Model name used for execution"
+        String(120),
+        nullable=False,
+        doc=(
+            "Model name used for execution. '__workspace_default__' in both "
+            "model_name and model_provider means the preset inherits the "
+            "organization default model at run time"
+        ),
     )
     model_provider: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="LLM provider identifier"
+        String(120),
+        nullable=False,
+        doc=(
+            "LLM provider identifier. '__workspace_default__' in both "
+            "model_name and model_provider means the preset inherits the "
+            "organization default model at run time"
+        ),
     )
     catalog_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
@@ -6647,10 +6659,22 @@ class AgentPresetVersion(WorkspaceModel):
         doc="System instructions for the agent",
     )
     model_name: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="Model name used for execution"
+        String(120),
+        nullable=False,
+        doc=(
+            "Model name used for execution. '__workspace_default__' in both "
+            "model_name and model_provider means the preset inherits the "
+            "organization default model at run time"
+        ),
     )
     model_provider: Mapped[str] = mapped_column(
-        String(120), nullable=False, doc="LLM provider identifier"
+        String(120),
+        nullable=False,
+        doc=(
+            "LLM provider identifier. '__workspace_default__' in both "
+            "model_name and model_provider means the preset inherits the "
+            "organization default model at run time"
+        ),
     )
     catalog_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
