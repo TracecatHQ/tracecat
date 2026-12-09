@@ -904,13 +904,15 @@ describe("peer stream helpers and grouping", () => {
     })
   })
 
-  it("records idle persisted baselines monotonically and advances baseline across overlapping generations", async () => {
+  it("records idle persisted baselines monotonically and preserves uncheckpointed messages across overlapping generations", async () => {
     const store = new SubagentStreamStore()
+    expect(store.hasBaseline(CHILD_A)).toBe(false)
     store.recordPersistedBaseline(CHILD_A, {
       texts: 1,
       compactions: 0,
       cancellations: 0,
     })
+    expect(store.hasBaseline(CHILD_A)).toBe(true)
     expect(store.getBaseline(CHILD_A)).toEqual({
       texts: 1,
       compactions: 0,
@@ -943,6 +945,8 @@ describe("peer stream helpers and grouping", () => {
         chunk,
       })
     }
+    const gen1 = store.getGeneration(CHILD_A)
+    expect(gen1).toBeDefined()
     await store.complete()
 
     // While live session exists, idle recordPersistedBaseline is ignored.
@@ -953,9 +957,9 @@ describe("peer stream helpers and grouping", () => {
     })
     expect(store.getBaseline(CHILD_A).texts).toBe(1)
 
-    // Turn 2 arrives before Turn 1 releases: generation 2 must advance the
-    // baseline past Turn 1's live reply ("Done") so Turn 1's delayed checkpoint
-    // cannot substitute for Turn 2's uncheckpointed "Done".
+    // Turn 2 arrives before Turn 1 releases: generation 1's snapshot stays
+    // archived for older cards, and generation 2 carries Turn 1's uncheckpointed
+    // message forward so Turn 1's delayed checkpoint cannot satisfy Turn 2.
     for (const [index, chunk] of [
       { type: "start" as const, messageId: CHILD_A },
       { type: "text-start" as const, id: "t2" },
@@ -969,29 +973,32 @@ describe("peer stream helpers and grouping", () => {
         chunk,
       })
     }
+    await store.complete()
+
     expect(store.getBaseline(CHILD_A)).toEqual({
-      texts: 2,
+      texts: 1,
       compactions: 0,
       cancellations: 0,
     })
+    expect(store.getGenerationMessages(CHILD_A, gen1 as number)).toHaveLength(1)
+    expect(store.getMessages(CHILD_A)).toHaveLength(2)
+
     const persistedThroughTurn1: UIMessage[] = [
       { id: "m0", role: "assistant", parts: [{ type: "text", text: "Done" }] },
       { id: "m1", role: "assistant", parts: [{ type: "text", text: "Done" }] },
     ]
-    const liveTurn2: UIMessage[] = [
-      {
-        id: CHILD_A,
-        role: "assistant",
-        parts: [{ type: "text", text: "Done" }],
-      },
-    ]
     expect(
       hasUncheckpointedLiveParts(
         persistedThroughTurn1,
-        liveTurn2,
+        store.getMessages(CHILD_A),
         store.getBaseline(CHILD_A)
       )
     ).toBe(true)
+
+    // Releasing generation 1 clears only its archive without touching gen 2.
+    store.release(CHILD_A, { expectedGeneration: gen1 })
+    expect(store.getGenerationMessages(CHILD_A, gen1 as number)).toEqual([])
+    expect(store.getMessages(CHILD_A)).toHaveLength(2)
 
     unsub()
     store.dispose()

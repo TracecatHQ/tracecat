@@ -1744,4 +1744,171 @@ describe("persistent peer transcript overlay", () => {
       jest.useRealTimers()
     }
   })
+
+  it("keeps turn 1's uncheckpointed response visible on both cards when turn 2 rolls over before persistence", async () => {
+    jest.useFakeTimers()
+    try {
+      const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+      fetchHistory.mockResolvedValue(savedHistory())
+      const store = new SubagentStreamStore()
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      let status: ChatStatus = "streaming"
+      let turn1Live = true
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <SubagentStreamContext.Provider
+            value={{ store, workspaceId: "workspace-1", status }}
+          >
+            {children}
+          </SubagentStreamContext.Provider>
+        </QueryClientProvider>
+      )
+
+      const turn1Card = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: !turn1Live,
+            isPeer: true,
+            keepLiveOverlay: turn1Live,
+          }),
+        { wrapper }
+      )
+      act(() => {
+        const t1Chunks: UIMessageChunk[] = [
+          { type: "start", messageId: CHILD_ID },
+          { type: "text-start", id: "ro-t1" },
+          {
+            type: "text-delta",
+            id: "ro-t1",
+            delta: "Important first response",
+          },
+        ]
+        t1Chunks.forEach((chunk, index) =>
+          store.ingest({
+            session_id: CHILD_ID,
+            event_id: "ro-t1-e1",
+            index,
+            peer: "analyst",
+            chunk,
+          })
+        )
+      })
+      await waitFor(() =>
+        expect(
+          turn1Card.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Important first response"])
+      )
+
+      // Turn 1 settles before server persistence has saved anything.
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turn1Live = false
+        turn1Card.rerender()
+      })
+      expect(
+        turn1Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Important first response"])
+
+      // Turn 2 starts on the same peer while server STILL returns empty history.
+      let turn2Live = true
+      status = "streaming"
+      turn1Card.rerender()
+      const turn2Card = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: !turn2Live,
+            isPeer: true,
+            keepLiveOverlay: turn2Live,
+          }),
+        { wrapper }
+      )
+      act(() => {
+        const t2Chunks: UIMessageChunk[] = [
+          { type: "start", messageId: CHILD_ID },
+          { type: "text-start", id: "ro-t2" },
+          { type: "text-delta", id: "ro-t2", delta: "Second response" },
+        ]
+        t2Chunks.forEach((chunk, index) =>
+          store.ingest({
+            session_id: CHILD_ID,
+            event_id: "ro-t2-e1",
+            index,
+            peer: "analyst",
+            chunk,
+          })
+        )
+      })
+
+      // Neither card loses Turn 1's uncheckpointed response.
+      await waitFor(() =>
+        expect(
+          turn2Card.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Important first response", "Second response"])
+      )
+      expect(
+        turn1Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Important first response"])
+
+      // Turn 2 settles; server catches up through Turn 1 first, then Turn 2.
+      fetchHistory.mockResolvedValue(savedHistory("Important first response"))
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turn2Live = false
+        turn1Card.rerender()
+        turn2Card.rerender()
+      })
+      await waitFor(() =>
+        expect(fetchHistory.mock.calls.length).toBeGreaterThanOrEqual(2)
+      )
+      // Turn 2 must stay alive until "Second response" is persisted too.
+      expect(store.getMessage(CHILD_ID)).toBeDefined()
+      expect(
+        turn2Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Important first response", "Second response"])
+
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m1",
+            role: "assistant",
+            parts: [{ type: "text", text: "Important first response" }],
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            parts: [{ type: "text", text: "Second response" }],
+          },
+        ],
+      } as AgentSessionsGetSessionVercelResponse)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() => expect(store.getMessage(CHILD_ID)).toBeUndefined())
+
+      turn2Card.unmount()
+      turn1Card.unmount()
+      store.dispose()
+      queryClient.clear()
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
+  })
 })

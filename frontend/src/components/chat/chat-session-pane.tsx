@@ -21,11 +21,12 @@ import {
   useRef,
   useState,
 } from "react"
-import type {
-  AgentSessionEntity,
-  AgentSessionReadVercel,
-  ApprovalDecision,
-  ChatReadVercel,
+import {
+  type AgentSessionEntity,
+  type AgentSessionReadVercel,
+  type ApprovalDecision,
+  agentSessionsGetSessionVercel,
+  type ChatReadVercel,
 } from "@/client"
 import {
   Conversation,
@@ -139,7 +140,7 @@ import {
 } from "@/lib/hooks"
 import { findAgentMention, type MentionRange } from "@/lib/mentions"
 import { useQueryClient } from "@/lib/query"
-import { collectTurnPeers } from "@/lib/subagent-stream"
+import { collectTurnPeers, countHistoryBaseline } from "@/lib/subagent-stream"
 import { cn } from "@/lib/utils"
 import { PageContext } from "@/providers/chat-page-context"
 import type { ChatSurface } from "@/types/chat-surface"
@@ -147,6 +148,12 @@ import { ARTIFACT_DATA_PART_TYPE } from "@/types/workspace-chat-artifacts"
 
 /** How often an idle pane checks whether a waiting approval was decided. */
 const APPROVAL_REFRESH_MS = 5_000
+/** Maximum collapsed historical peers to snapshot before a follow-up turn. */
+const MAX_PRE_TURN_PEER_BASELINES = 10
+/** Bound pre-turn peer baseline snapshots so a slow peer never stalls Send. */
+const PEER_BASELINE_PREFETCH_TIMEOUT_MS = 1_500
+/** Bound pre-submit peer approval refetches so a hung peer falls through to server validation. */
+const PEER_APPROVAL_REFETCH_TIMEOUT_MS = 3_000
 
 /** Whether a message draws anything in the thread. */
 function messageHasVisibleParts(message: Pick<UIMessage, "parts">): boolean {
@@ -865,51 +872,122 @@ export function ChatSessionPane({
     )
     if (peerIds.size > 0) {
       let peerRefreshFailed = false
-      await Promise.all(
-        [...peerIds].map(async (peerId) => {
-          const peerKey = ["chat", peerId, workspaceId, "vercel"]
-          const peerQuery = queryClient
-            .getQueryCache()
-            .find({ queryKey: peerKey, exact: true })
-          if (!peerQuery) {
-            return
-          }
-          if (peerQuery.isDisabled()) {
-            // Paused recovery disables the peer query so `refetchQueries`
-            // silently skips it; fall through to server validation instead of
-            // falsely reporting the approval as already decided.
-            peerRefreshFailed = true
-            return
-          }
-          try {
-            await queryClient.refetchQueries(
-              { queryKey: peerKey, exact: true },
-              { throwOnError: true }
-            )
-            const peerChat = queryClient.getQueryData<
-              AgentSessionReadVercel | ChatReadVercel
-            >(peerKey)
-            if (!peerChat || peerQuery.state.status === "error") {
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined
+      try {
+        const refreshAll = Promise.all(
+          [...peerIds].map(async (peerId) => {
+            const peerKey = ["chat", peerId, workspaceId, "vercel"]
+            const peerQuery = queryClient
+              .getQueryCache()
+              .find({ queryKey: peerKey, exact: true })
+            if (!peerQuery) {
+              return
+            }
+            if (peerQuery.isDisabled()) {
+              // Paused recovery disables the peer query so `refetchQueries`
+              // silently skips it; fall through to server validation instead of
+              // falsely reporting the approval as already decided.
               peerRefreshFailed = true
               return
             }
-            for (const id of getPendingApprovalIds(
-              (peerChat.messages ?? []).map(toUIMessage)
-            )) {
-              pending.add(id)
+            try {
+              await queryClient.refetchQueries(
+                { queryKey: peerKey, exact: true },
+                { throwOnError: true }
+              )
+              const peerChat = queryClient.getQueryData<
+                AgentSessionReadVercel | ChatReadVercel
+              >(peerKey)
+              if (!peerChat || peerQuery.state.status === "error") {
+                peerRefreshFailed = true
+                return
+              }
+              for (const id of getPendingApprovalIds(
+                (peerChat.messages ?? []).map(toUIMessage)
+              )) {
+                pending.add(id)
+              }
+            } catch {
+              // If we cannot verify fresh peer approval state, return null so
+              // `handleSubmitApprovals` falls through to server validation rather
+              // than falsely claiming the approval was decided elsewhere.
+              peerRefreshFailed = true
             }
-          } catch {
-            // If we cannot verify fresh peer approval state, return null so
-            // `handleSubmitApprovals` falls through to server validation rather
-            // than falsely claiming the approval was decided elsewhere.
-            peerRefreshFailed = true
-          }
-        })
-      )
+          })
+        )
+        const timedOut = await Promise.race([
+          refreshAll.then(() => false),
+          new Promise<boolean>((resolve) => {
+            timeoutHandle = setTimeout(
+              () => resolve(true),
+              PEER_APPROVAL_REFETCH_TIMEOUT_MS
+            )
+          }),
+        ])
+        if (timedOut) {
+          peerRefreshFailed = true
+        }
+      } finally {
+        if (timeoutHandle !== undefined) {
+          clearTimeout(timeoutHandle)
+        }
+      }
       if (peerRefreshFailed) return null
     }
     return pending
   }, [chat?.id, queryClient, subagentStore, workspaceId])
+
+  /**
+   * Snapshot persisted history baselines for any historical peer whose card
+   * stayed collapsed on Chat reopen, before starting a new turn on the server.
+   * Ensures a repeated reply in the follow-up turn is never confused with an
+   * earlier saved reply when settlement precedes checkpointing.
+   */
+  const snapshotPriorPeerBaselines = useCallback(async () => {
+    if (!subagentStore || !workspaceId) return
+    const unbaselinedPeerIds = collectTurnPeers(messages, [])
+      .map((peer) => peer.sessionId)
+      .filter((sessionId) => !subagentStore.hasBaseline(sessionId))
+      .slice(0, MAX_PRE_TURN_PEER_BASELINES)
+    if (unbaselinedPeerIds.length === 0) return
+
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined
+    try {
+      const fetchAll = Promise.all(
+        unbaselinedPeerIds.map(async (sessionId) => {
+          try {
+            const peerChat = await queryClient.fetchQuery({
+              queryKey: ["chat", sessionId, workspaceId, "vercel"],
+              queryFn: () =>
+                agentSessionsGetSessionVercel({
+                  sessionId,
+                  workspaceId,
+                }),
+            })
+            const persisted = transformMessages(
+              (peerChat.messages ?? []).map(toUIMessage)
+            ).filter((message) => message.role !== "user")
+            subagentStore.recordPersistedBaseline(
+              sessionId,
+              countHistoryBaseline(persisted)
+            )
+          } catch {
+            // Best-effort baseline capture; never block submitting a turn.
+          }
+        })
+      )
+      await Promise.race([
+        fetchAll,
+        new Promise<void>((resolve) => {
+          timeoutHandle = setTimeout(resolve, PEER_BASELINE_PREFETCH_TIMEOUT_MS)
+        }),
+      ])
+    } finally {
+      if (timeoutHandle !== undefined) {
+        clearTimeout(timeoutHandle)
+      }
+    }
+  }, [messages, queryClient, subagentStore, workspaceId])
 
   const [sentDecisions, setSentDecisions] = useState<ApprovalDecision[]>([])
   const handleSubmitApprovals = useCallback(
@@ -932,6 +1010,14 @@ export function ChatSessionPane({
         throw new ApprovalsAlreadyDecidedError()
       }
       try {
+        if (
+          subagentStore &&
+          collectTurnPeers(messages, []).some(
+            (peer) => !subagentStore.hasBaseline(peer.sessionId)
+          )
+        ) {
+          await snapshotPriorPeerBaselines()
+        }
         clearError()
         await sendMessage(makeContinueMessage(decisions))
         setSentDecisions((prev) => [...prev, ...decisions])
@@ -947,7 +1033,15 @@ export function ChatSessionPane({
         throw error
       }
     },
-    [cannotDecideApprovals, clearError, fetchPendingApprovalIds, sendMessage]
+    [
+      cannotDecideApprovals,
+      clearError,
+      fetchPendingApprovalIds,
+      messages,
+      sendMessage,
+      snapshotPriorPeerBaselines,
+      subagentStore,
+    ]
   )
 
   const [sentApprovalIds, setSentApprovalIds] = useState<ReadonlySet<string>>(
@@ -1361,6 +1455,14 @@ export function ChatSessionPane({
     if (retryingRef.current) return
     retryingRef.current = true
     try {
+      if (
+        subagentStore &&
+        collectTurnPeers(messages, []).some(
+          (peer) => !subagentStore.hasBaseline(peer.sessionId)
+        )
+      ) {
+        await snapshotPriorPeerBaselines()
+      }
       await retryTurn(retryMessageId)
     } catch {
       toast({
@@ -1370,7 +1472,13 @@ export function ChatSessionPane({
     } finally {
       retryingRef.current = false
     }
-  }, [retryTurn, retryMessageId])
+  }, [
+    messages,
+    retryMessageId,
+    retryTurn,
+    snapshotPriorPeerBaselines,
+    subagentStore,
+  ])
 
   const { cancelledTurnMessageIds, interruptedToolCallIds } = useMemo(
     () => collectCancelledTurns(transformedMessages),
@@ -1610,6 +1718,14 @@ export function ChatSessionPane({
     try {
       await persistToolsChainRef.current.catch(() => undefined)
       await persistMcpChainRef.current.catch(() => undefined)
+      if (
+        subagentStore &&
+        collectTurnPeers(messages, []).some(
+          (peer) => !subagentStore.hasBaseline(peer.sessionId)
+        )
+      ) {
+        await snapshotPriorPeerBaselines()
+      }
       clearError()
       sendMessage({
         text: messageText,

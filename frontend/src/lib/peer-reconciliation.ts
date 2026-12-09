@@ -1,0 +1,436 @@
+import { isToolUIPart, type UIMessage } from "ai"
+
+/** Persisted data part for an agent-to-agent peer message (never `role: user`). */
+export const PEER_MESSAGE_DATA_PART_TYPE = "data-peer-message"
+
+function isTerminalToolState(state: string): boolean {
+  return state === "output-available" || state === "output-error"
+}
+
+type TextEntry = {
+  kind: "text" | "reasoning"
+  text: string
+}
+
+/** Monotonic persisted counts captured before a peer's live turn begins. */
+export type HistoryBaseline = {
+  texts: number
+  compactions: number
+  cancellations: number
+}
+
+export const EMPTY_HISTORY_BASELINE: HistoryBaseline = {
+  texts: 0,
+  compactions: 0,
+  cancellations: 0,
+}
+
+function normalizeBaseline(
+  baseline: number | HistoryBaseline
+): HistoryBaseline {
+  if (typeof baseline === "number") {
+    return { texts: baseline, compactions: 0, cancellations: 0 }
+  }
+  return baseline
+}
+
+/** Return the component-wise maximum of two monotonic history baselines. */
+export function maxHistoryBaseline(
+  a: HistoryBaseline,
+  b: HistoryBaseline
+): HistoryBaseline {
+  return {
+    texts: Math.max(a.texts, b.texts),
+    compactions: Math.max(a.compactions, b.compactions),
+    cancellations: Math.max(a.cancellations, b.cancellations),
+  }
+}
+
+/** Count monotonic persisted assistant texts and markers across messages. */
+export function countHistoryBaseline(
+  messages: readonly UIMessage[]
+): HistoryBaseline {
+  let texts = 0
+  let compactions = 0
+  let cancellations = 0
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (
+        message.role === "assistant" &&
+        (part.type === "text" || part.type === "reasoning") &&
+        part.text.trim()
+      ) {
+        texts += 1
+      } else if (getCompactionPhase(part) !== null) {
+        compactions += 1
+      } else if (getCancelledSignature(part) !== null) {
+        cancellations += 1
+      }
+    }
+  }
+  return { texts, compactions, cancellations }
+}
+
+/** Count non-empty assistant text and reasoning entries across messages. */
+export function countAssistantTextEntries(
+  messages: readonly UIMessage[]
+): number {
+  return countHistoryBaseline(messages).texts
+}
+
+function isPeerSubmissionDivider(message: UIMessage | undefined): boolean {
+  return Boolean(
+    message?.parts.some((part) => part.type === PEER_MESSAGE_DATA_PART_TYPE)
+  )
+}
+
+function getCompactionPhase(part: UIMessage["parts"][number]): string | null {
+  if (part.type !== "data-compaction" || !("data" in part)) return null
+  const data = part.data
+  if (data && typeof data === "object" && "phase" in data) {
+    const phase = (data as { phase?: unknown }).phase
+    if (typeof phase === "string") return phase
+  }
+  return "completed"
+}
+
+function getCancelledSignature(
+  part: UIMessage["parts"][number]
+): string | null {
+  if (part.type !== "data-cancelled" || !("data" in part)) return null
+  const data = part.data
+  if (!data || typeof data !== "object") return "cancelled:"
+  const record = data as { reason?: unknown; tool_call_ids?: unknown }
+  const reason = typeof record.reason === "string" ? record.reason : ""
+  const ids = Array.isArray(record.tool_call_ids)
+    ? record.tool_call_ids
+        .filter((id): id is string => typeof id === "string")
+        .slice()
+        .sort()
+        .join(",")
+    : ""
+  return `cancelled:${reason}:${ids}`
+}
+
+type MergeLiveResult = {
+  messages: UIMessage[]
+  hasUncheckpointedLive: boolean
+}
+
+function mergePersistedAndLive(
+  persisted: readonly UIMessage[],
+  liveMessages: readonly UIMessage[],
+  rawBaseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE
+): MergeLiveResult {
+  if (persisted.length === 0) {
+    const hasContent = liveMessages.some((m) =>
+      m.parts.some((p) => p.type !== "step-start")
+    )
+    return { messages: [...liveMessages], hasUncheckpointedLive: hasContent }
+  }
+  if (liveMessages.length === 0) {
+    return { messages: [...persisted], hasUncheckpointedLive: false }
+  }
+
+  const baseline = normalizeBaseline(rawBaseline)
+  const persistedToolState = new Map<string, "terminal" | "pending">()
+  const persistedToolInput = new Map<string, unknown>()
+  const persistedApprovalIds = new Set<string>()
+  const allPersistedTexts: TextEntry[] = []
+  const allPersistedCompactions: string[] = []
+  const allPersistedCancellations: string[] = []
+
+  for (const message of persisted) {
+    for (const part of message.parts) {
+      if (isToolUIPart(part)) {
+        const nextState = isTerminalToolState(part.state)
+          ? "terminal"
+          : "pending"
+        if (
+          nextState === "terminal" ||
+          !persistedToolState.has(part.toolCallId)
+        ) {
+          persistedToolState.set(part.toolCallId, nextState)
+        }
+        if (part.input !== undefined) {
+          persistedToolInput.set(part.toolCallId, part.input)
+        }
+      } else if (
+        part.type === "data-approval-request" &&
+        "data" in part &&
+        Array.isArray(part.data)
+      ) {
+        for (const item of part.data) {
+          if (
+            item &&
+            typeof item === "object" &&
+            typeof (item as { tool_call_id?: unknown }).tool_call_id ===
+              "string"
+          ) {
+            const callId = (item as { tool_call_id: string }).tool_call_id
+            persistedApprovalIds.add(callId)
+            // `transformMessages` hides a pending tool part once its approval
+            // card represents it, so record the card's `args` as fallback input.
+            if (
+              !persistedToolInput.has(callId) &&
+              "args" in item &&
+              item.args !== undefined
+            ) {
+              persistedToolInput.set(callId, item.args)
+            }
+          }
+        }
+      } else {
+        const compactionPhase = getCompactionPhase(part)
+        if (compactionPhase !== null) {
+          allPersistedCompactions.push(compactionPhase)
+          continue
+        }
+        const cancelledSig = getCancelledSignature(part)
+        if (cancelledSig !== null) {
+          allPersistedCancellations.push(cancelledSig)
+          continue
+        }
+        if (message.role === "assistant") {
+          if (part.type === "text" && part.text.trim()) {
+            allPersistedTexts.push({
+              kind: "text",
+              text: part.text.trim(),
+            })
+          } else if (part.type === "reasoning" && part.text.trim()) {
+            allPersistedTexts.push({
+              kind: "reasoning",
+              text: part.text.trim(),
+            })
+          }
+        }
+      }
+    }
+  }
+
+  // Slice persisted assistant text/reasoning entries and markers by their
+  // monotonic pre-turn counts (immune to approval-card removal and preventing
+  // historical markers from suppressing unrelated new turns).
+  const textStart = Math.max(
+    0,
+    Math.min(baseline.texts, allPersistedTexts.length)
+  )
+  const persistedTextSequence = allPersistedTexts.slice(textStart)
+  const remainingCompactions = allPersistedCompactions.slice(
+    Math.max(0, Math.min(baseline.compactions, allPersistedCompactions.length))
+  )
+  const remainingCancellations = allPersistedCancellations.slice(
+    Math.max(
+      0,
+      Math.min(baseline.cancellations, allPersistedCancellations.length)
+    )
+  )
+
+  // Match the longest prefix of live text/reasoning parts against the suffix
+  // of persisted assistant text/reasoning parts within the current window.
+  // When persisted ends with a `data-peer-message` divider (not compaction or
+  // cancellation markers), reserve at least the final live entry so an
+  // identical short reply like "Done" in a new submission is never swallowed.
+  const liveTextSequence: TextEntry[] = []
+  for (const message of liveMessages) {
+    for (const part of message.parts) {
+      if (part.type === "text" && part.text.trim()) {
+        liveTextSequence.push({ kind: "text", text: part.text.trim() })
+      } else if (part.type === "reasoning" && part.text.trim()) {
+        liveTextSequence.push({ kind: "reasoning", text: part.text.trim() })
+      }
+    }
+  }
+  const endsWithDivider = isPeerSubmissionDivider(persisted.at(-1))
+  const maxOverlap = Math.min(
+    persistedTextSequence.length,
+    endsWithDivider
+      ? Math.max(0, liveTextSequence.length - 1)
+      : liveTextSequence.length
+  )
+  let matchedLiveTextCount = 0
+  for (let k = maxOverlap; k >= 1; k--) {
+    let matches = true
+    const persistedOffset = persistedTextSequence.length - k
+    for (let j = 0; j < k; j++) {
+      const pEntry = persistedTextSequence[persistedOffset + j]
+      const lEntry = liveTextSequence[j]
+      const matchesEntry =
+        j === k - 1
+          ? pEntry.text === lEntry.text || pEntry.text.startsWith(lEntry.text)
+          : pEntry.text === lEntry.text
+      if (!pEntry || !lEntry || pEntry.kind !== lEntry.kind || !matchesEntry) {
+        matches = false
+        break
+      }
+    }
+    if (matches) {
+      matchedLiveTextCount = k
+      break
+    }
+  }
+
+  let liveTextCursor = 0
+  const supersededToolCallIds = new Set<string>()
+  const dedupedLive: UIMessage[] = []
+  for (const message of liveMessages) {
+    const remainingParts: UIMessage["parts"] = []
+    for (const part of message.parts) {
+      if (isToolUIPart(part)) {
+        const existingState = persistedToolState.get(part.toolCallId)
+        const hasPendingApproval = persistedApprovalIds.has(part.toolCallId)
+        if (existingState === "terminal") continue
+        if (existingState === "pending" || hasPendingApproval) {
+          if (!isTerminalToolState(part.state)) continue
+          supersededToolCallIds.add(part.toolCallId)
+          const savedInput = persistedToolInput.get(part.toolCallId)
+          if (part.input === undefined && savedInput !== undefined) {
+            remainingParts.push({ ...part, input: savedInput })
+          } else {
+            remainingParts.push(part)
+          }
+          continue
+        }
+        remainingParts.push(part)
+        continue
+      }
+      if (
+        part.type === "data-approval-request" &&
+        "data" in part &&
+        Array.isArray(part.data)
+      ) {
+        const remainingCards = part.data.filter(
+          (item) =>
+            !(
+              item &&
+              typeof item === "object" &&
+              typeof (item as { tool_call_id?: unknown }).tool_call_id ===
+                "string" &&
+              persistedApprovalIds.has(
+                (item as { tool_call_id: string }).tool_call_id
+              )
+            )
+        )
+        if (remainingCards.length === 0) continue
+        remainingParts.push({ ...part, data: remainingCards })
+        continue
+      }
+      const compactionPhase = getCompactionPhase(part)
+      if (compactionPhase !== null) {
+        const matchIdx = remainingCompactions.findIndex(
+          (phase) =>
+            phase === compactionPhase ||
+            (baseline.compactions > 0 && phase === "completed")
+        )
+        if (matchIdx !== -1) {
+          remainingCompactions.splice(matchIdx, 1)
+          continue
+        }
+        remainingParts.push(part)
+        continue
+      }
+      const cancelledSig = getCancelledSignature(part)
+      if (cancelledSig !== null) {
+        const matchIdx = remainingCancellations.indexOf(cancelledSig)
+        if (matchIdx !== -1) {
+          remainingCancellations.splice(matchIdx, 1)
+          continue
+        }
+        remainingParts.push(part)
+        continue
+      }
+      if (part.type === "text" || part.type === "reasoning") {
+        const trimmed = part.text.trim()
+        if (trimmed) {
+          const skip = liveTextCursor < matchedLiveTextCount
+          liveTextCursor += 1
+          if (skip) continue
+        }
+        remainingParts.push(part)
+        continue
+      }
+      remainingParts.push(part)
+    }
+    if (remainingParts.some((part) => part.type !== "step-start")) {
+      dedupedLive.push({ ...message, parts: remainingParts })
+    }
+  }
+
+  if (dedupedLive.length === 0) {
+    return { messages: [...persisted], hasUncheckpointedLive: false }
+  }
+  if (supersededToolCallIds.size === 0) {
+    return {
+      messages: [...persisted, ...dedupedLive],
+      hasUncheckpointedLive: true,
+    }
+  }
+
+  // Drop persisted pending tool calls and approval cards that now have a
+  // live terminal result in `dedupedLive`.
+  const filteredPersisted: UIMessage[] = []
+  for (const message of persisted) {
+    const keptParts: UIMessage["parts"] = []
+    for (const part of message.parts) {
+      if (isToolUIPart(part) && supersededToolCallIds.has(part.toolCallId)) {
+        continue
+      }
+      if (
+        part.type === "data-approval-request" &&
+        "data" in part &&
+        Array.isArray(part.data)
+      ) {
+        const remainingCards = part.data.filter(
+          (item) =>
+            !(
+              item &&
+              typeof item === "object" &&
+              typeof (item as { tool_call_id?: unknown }).tool_call_id ===
+                "string" &&
+              supersededToolCallIds.has(
+                (item as { tool_call_id: string }).tool_call_id
+              )
+            )
+        )
+        if (remainingCards.length === 0) continue
+        keptParts.push({ ...part, data: remainingCards })
+        continue
+      }
+      keptParts.push(part)
+    }
+    if (keptParts.length > 0) {
+      filteredPersisted.push({ ...message, parts: keptParts })
+    }
+  }
+  return {
+    messages: [...filteredPersisted, ...dedupedLive],
+    hasUncheckpointedLive: true,
+  }
+}
+
+/**
+ * Append live peer chunks onto persisted history without duplicating parts
+ * that were already checkpointed (for example after a reconnect replay),
+ * while allowing live terminal tool outputs to supersede earlier pending calls
+ * and approval cards.
+ */
+export function mergePersistedAndLiveMessages(
+  persisted: readonly UIMessage[],
+  liveMessages: readonly UIMessage[],
+  baseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE
+): UIMessage[] {
+  return mergePersistedAndLive(persisted, liveMessages, baseline).messages
+}
+
+/**
+ * Whether `liveMessages` still contains parts (or newer terminal tool results)
+ * not yet reflected in `persisted`.
+ */
+export function hasUncheckpointedLiveParts(
+  persisted: readonly UIMessage[],
+  liveMessages: readonly UIMessage[],
+  baseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE
+): boolean {
+  return mergePersistedAndLive(persisted, liveMessages, baseline)
+    .hasUncheckpointedLive
+}

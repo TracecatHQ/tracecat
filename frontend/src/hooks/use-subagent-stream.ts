@@ -47,6 +47,7 @@ export const SubagentStreamContext =
 function noop() {}
 
 const EMPTY_PEER_SESSIONS: readonly PeerSessionSnapshot[] = []
+const EMPTY_LIVE_MESSAGES: readonly UIMessage[] = []
 
 /** Subscribe to all peer-tagged live sessions streaming under the active chat. */
 export function useLivePeerSessions(): readonly PeerSessionSnapshot[] {
@@ -93,6 +94,25 @@ export function useSubagentLiveMessage(
     () => (store && sessionId ? store.getMessage(sessionId) : undefined),
     [store, sessionId]
   )
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+}
+
+function useSubagentLiveMessages(
+  sessionId: string | null,
+  pinnedGeneration: number | null
+): readonly UIMessage[] {
+  const store = useContext(SubagentStreamContext)?.store
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      store && sessionId ? store.subscribe(sessionId, listener) : noop,
+    [store, sessionId]
+  )
+  const getSnapshot = useCallback(() => {
+    if (!store || !sessionId) return EMPTY_LIVE_MESSAGES
+    return pinnedGeneration !== null
+      ? store.getGenerationMessages(sessionId, pinnedGeneration)
+      : store.getMessages(sessionId)
+  }, [pinnedGeneration, sessionId, store])
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
@@ -156,7 +176,6 @@ export function useSubagentTranscript({
     keepLiveOverlay ||
     isDirty ||
     (ownedLiveRef.current?.sessionId === sessionId && !parentSettled)
-  const liveMessage = useSubagentLiveMessage(canUseLiveStore ? sessionId : null)
   const currentGeneration =
     canUseLiveStore && context?.store && sessionId
       ? context.store.getGeneration(sessionId)
@@ -164,13 +183,6 @@ export function useSubagentTranscript({
   if (sessionId && currentGeneration !== undefined) {
     if (!peer || keepLiveOverlay) {
       ownedLiveRef.current = { sessionId, generation: currentGeneration }
-    } else if (
-      ownedLiveRef.current?.sessionId === sessionId &&
-      ownedLiveRef.current.generation !== currentGeneration
-    ) {
-      // A newer turn started a new generation for this peer; relinquish the
-      // superseded generation immediately so this older card detaches.
-      ownedLiveRef.current = null
     }
   } else if (ownedLiveRef.current?.sessionId !== sessionId) {
     ownedLiveRef.current = null
@@ -179,23 +191,36 @@ export function useSubagentTranscript({
     ownedLiveRef.current?.sessionId === sessionId
       ? ownedLiveRef.current.generation
       : null
-  const ownsActiveGeneration =
+  const pinnedGeneration = !peer || keepLiveOverlay ? null : ownedGeneration
+  const liveMessages = useSubagentLiveMessages(
+    canUseLiveStore ? sessionId : null,
+    pinnedGeneration
+  )
+  const hasLiveSnapshot = liveMessages.length > 0
+  const ownsLiveGeneration =
     ownedGeneration !== null &&
-    (currentGeneration === undefined || currentGeneration === ownedGeneration)
+    (currentGeneration === undefined ||
+      currentGeneration === ownedGeneration ||
+      hasLiveSnapshot)
   const isActiveDirty =
     isDirty &&
     ownedGeneration !== null &&
     dirtyGeneration?.generation === ownedGeneration &&
-    ownsActiveGeneration
-  // Clear stale dirty state if a newer generation superseded this older card.
+    ownsLiveGeneration
+  // Clear stale dirty state if an archived generation was cleared without
+  // this card needing to recover further.
   useEffect(() => {
     if (isDirty && !isActiveDirty) {
+      ownedLiveRef.current = null
       setDirtyGeneration(null)
       setLiveBaseline(EMPTY_HISTORY_BASELINE)
     }
   }, [isActiveDirty, isDirty])
-  const effectiveLiveMessage =
-    !peer || keepLiveOverlay || ownsActiveGeneration ? liveMessage : undefined
+  const effectiveLiveMessages =
+    !peer || keepLiveOverlay || ownsLiveGeneration
+      ? liveMessages
+      : EMPTY_LIVE_MESSAGES
+  const hasEffectiveLive = effectiveLiveMessages.length > 0
   const recovering =
     (adoptedSessionId !== sessionId && (finished || !parentStreaming)) ||
     (isActiveDirty && parentSettled)
@@ -297,7 +322,7 @@ export function useSubagentTranscript({
   useEffect(() => {
     if (
       keepLiveOverlay &&
-      effectiveLiveMessage !== undefined &&
+      hasEffectiveLive &&
       sessionId &&
       currentGeneration !== undefined &&
       (dirtyGeneration?.sessionId !== sessionId ||
@@ -316,12 +341,12 @@ export function useSubagentTranscript({
     context?.store,
     currentGeneration,
     dirtyGeneration,
-    effectiveLiveMessage,
+    hasEffectiveLive,
     keepLiveOverlay,
     sessionId,
   ])
-  const liveMessageRef = useRef(effectiveLiveMessage)
-  liveMessageRef.current = effectiveLiveMessage
+  const liveMessagesRef = useRef(effectiveLiveMessages)
+  liveMessagesRef.current = effectiveLiveMessages
   const liveBaselineRef = useRef(liveBaseline)
   liveBaselineRef.current = liveBaseline
   const hadPersistedBeforeSettleRef = useRef(false)
@@ -353,8 +378,8 @@ export function useSubagentTranscript({
         result && typeof result === "object" && "data" in result
           ? (result.data as AgentSessionsGetSessionVercelResponse | undefined)
           : undefined
-      const currentLive = liveMessageRef.current
-      if (!currentLive) {
+      const currentLive = liveMessagesRef.current
+      if (currentLive.length === 0) {
         setDirtyGeneration(null)
         setLiveBaseline(EMPTY_HISTORY_BASELINE)
         return
@@ -366,7 +391,7 @@ export function useSubagentTranscript({
       if (
         !hasUncheckpointedLiveParts(
           freshPersisted,
-          transformMessages([currentLive]),
+          transformMessages([...currentLive]),
           liveBaselineRef.current
         )
       ) {
@@ -388,7 +413,7 @@ export function useSubagentTranscript({
     }
   }, [recovering, chatFetching, chatError])
   // If a newly mounted card's initial fetch or a delayed server checkpoint
-  // poll catches up to the live message after settlement, clear dirty.
+  // poll catches up to the live messages after settlement, clear dirty.
   useEffect(() => {
     if (
       !parentSettled ||
@@ -399,7 +424,7 @@ export function useSubagentTranscript({
     ) {
       return
     }
-    if (!effectiveLiveMessage) {
+    if (!hasEffectiveLive) {
       setDirtyGeneration(null)
       setLiveBaseline(EMPTY_HISTORY_BASELINE)
       return
@@ -407,7 +432,7 @@ export function useSubagentTranscript({
     if (
       !hasUncheckpointedLiveParts(
         persistedMessages,
-        transformMessages([effectiveLiveMessage]),
+        transformMessages([...effectiveLiveMessages]),
         liveBaseline
       )
     ) {
@@ -416,7 +441,8 @@ export function useSubagentTranscript({
     }
   }, [
     chat,
-    effectiveLiveMessage,
+    effectiveLiveMessages,
+    hasEffectiveLive,
     hasPersistedHistory,
     isActiveDirty,
     liveBaseline,
@@ -459,31 +485,32 @@ export function useSubagentTranscript({
   ])
 
   const shouldOverlayLive =
-    effectiveLiveMessage !== undefined &&
+    hasEffectiveLive &&
     ((keepLiveOverlay && parentStreaming) ||
       isActiveDirty ||
-      (peer && ownsActiveGeneration && !parentSettled))
+      (peer && ownsLiveGeneration && !parentSettled))
   const messages = useMemo(() => {
-    if (!hasPersistedHistory && effectiveLiveMessage) {
-      return transformMessages([effectiveLiveMessage])
+    if (!hasPersistedHistory && hasEffectiveLive) {
+      return transformMessages([...effectiveLiveMessages])
     }
     if (!persistedSessionId || !chat) {
       return []
     }
     // The task prompt is shown on the card itself; peer messages have `role: "system"`
     // and stay in view for persistent peer threads.
-    if (shouldOverlayLive && effectiveLiveMessage) {
-      const liveMessages = transformMessages([effectiveLiveMessage])
+    if (shouldOverlayLive && hasEffectiveLive) {
+      const transformedLive = transformMessages([...effectiveLiveMessages])
       return mergePersistedAndLiveMessages(
         persistedMessages,
-        liveMessages,
+        transformedLive,
         liveBaseline
       )
     }
     return persistedMessages
   }, [
     chat,
-    effectiveLiveMessage,
+    effectiveLiveMessages,
+    hasEffectiveLive,
     liveBaseline,
     hasPersistedHistory,
     persistedMessages,
@@ -495,7 +522,7 @@ export function useSubagentTranscript({
     messages,
     isLive:
       parentStreaming &&
-      effectiveLiveMessage !== undefined &&
+      hasEffectiveLive &&
       (!hasPersistedHistory || keepLiveOverlay),
     // A finished child's card keeps loading until its history is saved.
     isLoading:
