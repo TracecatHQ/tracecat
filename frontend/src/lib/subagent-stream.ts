@@ -407,23 +407,58 @@ type TextEntry = {
   text: string
 }
 
+/** Monotonic persisted counts captured before a peer's live turn begins. */
+export type HistoryBaseline = {
+  texts: number
+  compactions: number
+  cancellations: number
+}
+
+export const EMPTY_HISTORY_BASELINE: HistoryBaseline = {
+  texts: 0,
+  compactions: 0,
+  cancellations: 0,
+}
+
+function normalizeBaseline(
+  baseline: number | HistoryBaseline
+): HistoryBaseline {
+  if (typeof baseline === "number") {
+    return { texts: baseline, compactions: 0, cancellations: 0 }
+  }
+  return baseline
+}
+
+/** Count monotonic persisted assistant texts and markers across messages. */
+export function countHistoryBaseline(
+  messages: readonly UIMessage[]
+): HistoryBaseline {
+  let texts = 0
+  let compactions = 0
+  let cancellations = 0
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (
+        message.role === "assistant" &&
+        (part.type === "text" || part.type === "reasoning") &&
+        part.text.trim()
+      ) {
+        texts += 1
+      } else if (getCompactionPhase(part) !== null) {
+        compactions += 1
+      } else if (getCancelledSignature(part) !== null) {
+        cancellations += 1
+      }
+    }
+  }
+  return { texts, compactions, cancellations }
+}
+
 /** Count non-empty assistant text and reasoning entries across messages. */
 export function countAssistantTextEntries(
   messages: readonly UIMessage[]
 ): number {
-  let count = 0
-  for (const message of messages) {
-    if (message.role !== "assistant") continue
-    for (const part of message.parts) {
-      if (
-        (part.type === "text" || part.type === "reasoning") &&
-        part.text.trim()
-      ) {
-        count += 1
-      }
-    }
-  }
-  return count
+  return countHistoryBaseline(messages).texts
 }
 
 function isPeerSubmissionDivider(message: UIMessage | undefined): boolean {
@@ -468,7 +503,7 @@ type MergeLiveResult = {
 function mergePersistedAndLive(
   persisted: readonly UIMessage[],
   liveMessages: readonly UIMessage[],
-  baselineTextCount = 0
+  rawBaseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE
 ): MergeLiveResult {
   if (persisted.length === 0) {
     const hasContent = liveMessages.some((m) =>
@@ -480,12 +515,13 @@ function mergePersistedAndLive(
     return { messages: [...persisted], hasUncheckpointedLive: false }
   }
 
+  const baseline = normalizeBaseline(rawBaseline)
   const persistedToolState = new Map<string, "terminal" | "pending">()
   const persistedToolInput = new Map<string, unknown>()
   const persistedApprovalIds = new Set<string>()
   const allPersistedTexts: TextEntry[] = []
-  const persistedCompactionPhases = new Set<string>()
-  const persistedCancellations = new Set<string>()
+  const allPersistedCompactions: string[] = []
+  const allPersistedCancellations: string[] = []
 
   for (const message of persisted) {
     for (const part of message.parts) {
@@ -530,12 +566,12 @@ function mergePersistedAndLive(
       } else {
         const compactionPhase = getCompactionPhase(part)
         if (compactionPhase !== null) {
-          persistedCompactionPhases.add(compactionPhase)
+          allPersistedCompactions.push(compactionPhase)
           continue
         }
         const cancelledSig = getCancelledSignature(part)
         if (cancelledSig !== null) {
-          persistedCancellations.add(cancelledSig)
+          allPersistedCancellations.push(cancelledSig)
           continue
         }
         if (message.role === "assistant") {
@@ -555,13 +591,23 @@ function mergePersistedAndLive(
     }
   }
 
-  // Slice persisted assistant text/reasoning entries by the monotonic pre-turn
-  // text count (immune to message-count shrinkage when approval cards resolve).
+  // Slice persisted assistant text/reasoning entries and markers by their
+  // monotonic pre-turn counts (immune to approval-card removal and preventing
+  // historical markers from suppressing unrelated new turns).
   const textStart = Math.max(
     0,
-    Math.min(baselineTextCount, allPersistedTexts.length)
+    Math.min(baseline.texts, allPersistedTexts.length)
   )
   const persistedTextSequence = allPersistedTexts.slice(textStart)
+  const remainingCompactions = allPersistedCompactions.slice(
+    Math.max(0, Math.min(baseline.compactions, allPersistedCompactions.length))
+  )
+  const remainingCancellations = allPersistedCancellations.slice(
+    Math.max(
+      0,
+      Math.min(baseline.cancellations, allPersistedCancellations.length)
+    )
+  )
 
   // Match the longest prefix of live text/reasoning parts against the suffix
   // of persisted assistant text/reasoning parts within the current window.
@@ -654,10 +700,13 @@ function mergePersistedAndLive(
       }
       const compactionPhase = getCompactionPhase(part)
       if (compactionPhase !== null) {
-        if (
-          persistedCompactionPhases.has(compactionPhase) ||
-          persistedCompactionPhases.has("completed")
-        ) {
+        const matchIdx = remainingCompactions.findIndex(
+          (phase) =>
+            phase === compactionPhase ||
+            (baseline.compactions > 0 && phase === "completed")
+        )
+        if (matchIdx !== -1) {
+          remainingCompactions.splice(matchIdx, 1)
           continue
         }
         remainingParts.push(part)
@@ -665,10 +714,9 @@ function mergePersistedAndLive(
       }
       const cancelledSig = getCancelledSignature(part)
       if (cancelledSig !== null) {
-        if (
-          persistedCancellations.has(cancelledSig) ||
-          persistedCancellations.size > 0
-        ) {
+        const matchIdx = remainingCancellations.indexOf(cancelledSig)
+        if (matchIdx !== -1) {
+          remainingCancellations.splice(matchIdx, 1)
           continue
         }
         remainingParts.push(part)
@@ -752,10 +800,9 @@ function mergePersistedAndLive(
 export function mergePersistedAndLiveMessages(
   persisted: readonly UIMessage[],
   liveMessages: readonly UIMessage[],
-  baselineTextCount = 0
+  baseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE
 ): UIMessage[] {
-  return mergePersistedAndLive(persisted, liveMessages, baselineTextCount)
-    .messages
+  return mergePersistedAndLive(persisted, liveMessages, baseline).messages
 }
 
 /**
@@ -765,9 +812,9 @@ export function mergePersistedAndLiveMessages(
 export function hasUncheckpointedLiveParts(
   persisted: readonly UIMessage[],
   liveMessages: readonly UIMessage[],
-  baselineTextCount = 0
+  baseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE
 ): boolean {
-  return mergePersistedAndLive(persisted, liveMessages, baselineTextCount)
+  return mergePersistedAndLive(persisted, liveMessages, baseline)
     .hasUncheckpointedLive
 }
 

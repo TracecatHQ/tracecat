@@ -6,6 +6,7 @@ import {
   type AgentChunkData,
   collectTurnPeers,
   countAssistantTextEntries,
+  countHistoryBaseline,
   getPeerSpawnInfo,
   getSubagentSessionId,
   hasUncheckpointedLiveParts,
@@ -829,5 +830,53 @@ describe("peer stream helpers and grouping", () => {
     expect(collectTurnPeers(messages, [])).toEqual([
       expect.objectContaining({ sessionId: CHILD_A, peer: "analyst" }),
     ])
+  })
+
+  it("does not let historical cancellations or compactions suppress unrelated new markers", () => {
+    const persistedOld: UIMessage[] = [
+      {
+        id: "old-cancel",
+        role: "system",
+        parts: [
+          {
+            type: "data-cancelled",
+            data: { reason: "user_cancel", tool_call_ids: ["old-call"] },
+          } as never,
+          {
+            type: "data-compaction",
+            data: { phase: "completed", pre_tokens: 1000 },
+          } as never,
+        ],
+      },
+    ]
+    const liveNew: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [
+          {
+            type: "data-cancelled",
+            data: { reason: "user_cancel", tool_call_ids: ["new-call"] },
+          } as never,
+          {
+            type: "data-compaction",
+            data: { phase: "started" },
+          } as never,
+        ],
+      },
+    ]
+
+    // Even with a cold baseline (0), distinct cancellation tool_call_ids and
+    // a fresh `started` compaction are kept rather than swallowed by old markers.
+    const mergedCold = mergePersistedAndLiveMessages(persistedOld, liveNew)
+    expect(mergedCold).toHaveLength(2)
+    expect(hasUncheckpointedLiveParts(persistedOld, liveNew)).toBe(true)
+
+    // With a pre-turn baseline, even an identical phase/reason from a new turn
+    // stays uncheckpointed until the new marker is saved.
+    const baseline = countHistoryBaseline(persistedOld)
+    expect(hasUncheckpointedLiveParts(persistedOld, liveNew, baseline)).toBe(
+      true
+    )
   })
 })

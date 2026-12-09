@@ -17,7 +17,9 @@ import {
   transformMessages,
 } from "@/lib/chat"
 import {
-  countAssistantTextEntries,
+  countHistoryBaseline,
+  EMPTY_HISTORY_BASELINE,
+  type HistoryBaseline,
   hasUncheckpointedLiveParts,
   mergePersistedAndLiveMessages,
   type PeerSessionSnapshot,
@@ -126,7 +128,9 @@ export function useSubagentTranscript({
   const workspaceId = context?.workspaceId ?? fallbackWorkspaceId
   const [adoptedSessionId, setAdoptedSessionId] = useState<string | null>(null)
   const [dirtySessionId, setDirtySessionId] = useState<string | null>(null)
-  const [liveBaselineCount, setLiveBaselineCount] = useState(0)
+  const [liveBaseline, setLiveBaseline] = useState<HistoryBaseline>(
+    EMPTY_HISTORY_BASELINE
+  )
   const [recoveryPaused, setRecoveryPaused] = useState(false)
   const [recoveryAttempt, setRecoveryAttempt] = useState(0)
   const peer = isPeer || keepLiveOverlay
@@ -135,8 +139,9 @@ export function useSubagentTranscript({
   // Only `ready` (or no live context) represents a settled parent turn;
   // `error` is a connection drop while the run may still be active.
   const parentSettled = !context || context.status === "ready"
-  // Remember whether this mounted card actually owned a live peer turn, so an
-  // older historical peer card never releases another turn's active stream.
+  // Remember whether this mounted card actually owns the active peer turn.
+  // Cleared as soon as this turn's snapshot is released so an older turn's
+  // card left open can never adopt or release a later turn's shared live stream.
   const ownedLiveSessionRef = useRef<string | null>(null)
   if (!peer || keepLiveOverlay) {
     ownedLiveSessionRef.current = sessionId
@@ -189,80 +194,64 @@ export function useSubagentTranscript({
         : [],
     [chat, persistedSessionId]
   )
-  const persistedTextCount = useMemo(
-    () => countAssistantTextEntries(persistedMessages),
+  const persistedBaseline = useMemo(
+    () => countHistoryBaseline(persistedMessages),
     [persistedMessages]
   )
-  const baselineLockedRef = useRef(false)
+  // Capture any history already sitting in React Query cache synchronously on
+  // mount (before the mount refetch resolves), so a card opened for a follow-up
+  // turn knows the prior turn's baseline even if live chunks drain after the
+  // mount fetch, while cold-cache mounts always start at zero.
+  const initialCachedBaselineRef = useRef<{
+    sessionId: string | null
+    baseline: HistoryBaseline
+  } | null>(null)
+  if (
+    initialCachedBaselineRef.current === null ||
+    initialCachedBaselineRef.current.sessionId !== sessionId
+  ) {
+    initialCachedBaselineRef.current = {
+      sessionId,
+      baseline: chat !== undefined ? persistedBaseline : EMPTY_HISTORY_BASELINE,
+    }
+  }
   const hasPersistedHistory =
     persistedSessionId !== undefined &&
     chat !== undefined &&
     !chatFetching &&
     !chatError &&
     hasSavedChildTranscript(chat)
-  // Mark any active peer card dirty as soon as live chunks arrive (whether it
-  // previously adopted history or just mounted in a follow-up turn). Lock the
-  // pre-turn assistant text count once prior history is loaded while the peer
-  // is still running (`!finished`), so identical repeated replies like "Done"
-  // are never mistaken for an earlier turn's checkpoint.
+  // Mark any active peer card dirty as soon as live chunks arrive. Lock the
+  // monotonic pre-turn baseline only from history already adopted by this card
+  // or synchronously present in the query cache on mount, never from a fresh
+  // cold-cache fetch that may already contain the current turn's checkpoint.
   useEffect(() => {
     if (
       keepLiveOverlay &&
-      parentStreaming &&
       liveMessage !== undefined &&
       sessionId &&
       dirtySessionId !== sessionId
     ) {
-      if (
-        adoptedSessionId === sessionId ||
-        (!finished && hasPersistedHistory)
-      ) {
-        setLiveBaselineCount(persistedTextCount)
-        baselineLockedRef.current = true
-      } else {
-        setLiveBaselineCount(0)
-        baselineLockedRef.current = false
-      }
+      setLiveBaseline(
+        adoptedSessionId === sessionId
+          ? persistedBaseline
+          : (initialCachedBaselineRef.current?.baseline ??
+              EMPTY_HISTORY_BASELINE)
+      )
       setDirtySessionId(sessionId)
     }
   }, [
     adoptedSessionId,
     dirtySessionId,
-    finished,
-    hasPersistedHistory,
     keepLiveOverlay,
     liveMessage,
-    parentStreaming,
-    persistedTextCount,
+    persistedBaseline,
     sessionId,
-  ])
-  // If a newly mounted peer card's mount fetch resolves with prior-turn history
-  // while the current peer turn is still running (`!finished`), capture that
-  // monotonic text count as the pre-turn baseline before settlement.
-  useEffect(() => {
-    if (
-      keepLiveOverlay &&
-      parentStreaming &&
-      !finished &&
-      isDirty &&
-      hasPersistedHistory &&
-      !baselineLockedRef.current
-    ) {
-      setLiveBaselineCount(persistedTextCount)
-      baselineLockedRef.current = true
-    }
-  }, [
-    finished,
-    hasPersistedHistory,
-    isDirty,
-    keepLiveOverlay,
-    parentStreaming,
-    persistedTextCount,
   ])
   const liveMessageRef = useRef(liveMessage)
   liveMessageRef.current = liveMessage
-  const liveBaselineRef = useRef(liveBaselineCount)
-  liveBaselineRef.current = liveBaselineCount
+  const liveBaselineRef = useRef(liveBaseline)
+  liveBaselineRef.current = liveBaseline
   const hadPersistedBeforeSettleRef = useRef(false)
   hadPersistedBeforeSettleRef.current =
     adoptedSessionId === sessionId || chat !== undefined
@@ -295,8 +284,7 @@ export function useSubagentTranscript({
       const currentLive = liveMessageRef.current
       if (!currentLive) {
         setDirtySessionId(null)
-        setLiveBaselineCount(0)
-        baselineLockedRef.current = false
+        setLiveBaseline(EMPTY_HISTORY_BASELINE)
         return
       }
       if (!freshChat) return
@@ -311,8 +299,7 @@ export function useSubagentTranscript({
         )
       ) {
         setDirtySessionId(null)
-        setLiveBaselineCount(0)
-        baselineLockedRef.current = false
+        setLiveBaseline(EMPTY_HISTORY_BASELINE)
       }
     })
     return () => {
@@ -342,26 +329,24 @@ export function useSubagentTranscript({
     }
     if (!liveMessage) {
       setDirtySessionId(null)
-      setLiveBaselineCount(0)
-      baselineLockedRef.current = false
+      setLiveBaseline(EMPTY_HISTORY_BASELINE)
       return
     }
     if (
       !hasUncheckpointedLiveParts(
         persistedMessages,
         transformMessages([liveMessage]),
-        liveBaselineCount
+        liveBaseline
       )
     ) {
       setDirtySessionId(null)
-      setLiveBaselineCount(0)
-      baselineLockedRef.current = false
+      setLiveBaseline(EMPTY_HISTORY_BASELINE)
     }
   }, [
     chat,
     hasPersistedHistory,
     isDirty,
-    liveBaselineCount,
+    liveBaseline,
     liveMessage,
     parentSettled,
     persistedMessages,
@@ -372,6 +357,9 @@ export function useSubagentTranscript({
       setAdoptedSessionId(persistedSessionId)
       if (!peer || (parentSettled && ownsLiveSession)) {
         context?.store.release(persistedSessionId)
+        if (peer) {
+          ownedLiveSessionRef.current = null
+        }
       }
     }
   }, [
@@ -403,13 +391,13 @@ export function useSubagentTranscript({
       return mergePersistedAndLiveMessages(
         persistedMessages,
         liveMessages,
-        liveBaselineCount
+        liveBaseline
       )
     }
     return persistedMessages
   }, [
     chat,
-    liveBaselineCount,
+    liveBaseline,
     liveMessage,
     hasPersistedHistory,
     persistedMessages,
