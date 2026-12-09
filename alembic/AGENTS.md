@@ -53,6 +53,8 @@ to catch these:
   entries for drops that are not yours, and revision files that write files
   or run code when imported.
 
+The checker applies these rules to every drop it finds:
+
 - Rule 1: a drop fails if the base commit's ORM (`Base.metadata`) still maps
   it. No entry overrides this.
 - Rule 2: every other drop needs an entry in `alembic/drops.toml` with the

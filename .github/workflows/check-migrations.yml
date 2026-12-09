@@ -20,8 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
-      # deployments/postgres/images.json's trixie image (pgvector included),
-      # pinned to the digest of its multi-arch index.
+      # The trixie image that deployments/postgres/images.json names (pgvector
+      # included), pinned here to its multi-arch index digest. images.json has
+      # only the tag: update this digest by hand when that image is republished.
       postgres:
         image: ghcr.io/tracecathq/tracecat-postgres:1@sha256:02937b809bd823b57c217f0ec5f32a1439f409a743d0d1bbcc5e2cf8a9bc282f
         env:

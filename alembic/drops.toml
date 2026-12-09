@@ -3,7 +3,7 @@
 # CI (scripts/check_migration_drops.py) fails a pull request whose new
 # revisions drop a table or column without a matching entry here, or with an
 # entry here that matches no drop. Entries for older revisions are history.
-# A drop of something the previous release's ORM still maps fails even with an
+# A drop of something the PR base commit's ORM still maps fails even with an
 # entry. See alembic/AGENTS.md, "Dropping tables and columns".
 #
 # One entry per revision and table. Leave out `columns` when the whole table
