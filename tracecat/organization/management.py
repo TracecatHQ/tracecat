@@ -48,6 +48,7 @@ from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 from tracecat.tiers.service import TierService
 from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
+from tracecat.workspaces.delete_hooks import run_workspace_delete_hooks
 from tracecat.workspaces.service import WorkspaceService
 
 
@@ -295,6 +296,9 @@ async def delete_organization_with_cleanup(
             " sources still exist or are tearing down. Delete them and"
             " wait for teardown to finish first."
         )
+
+    for workspace in workspaces:
+        await run_workspace_delete_hooks(session, workspace.id)
 
     for workspace in workspaces:
         bootstrap_role = Role(

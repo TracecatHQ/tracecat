@@ -1,16 +1,20 @@
 "use client"
 
-import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "lucide-react"
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  type LucideIcon,
+  PlusIcon,
+} from "lucide-react"
 import { useRouter } from "next/navigation"
 import { useRef, useState } from "react"
 import type { TriggerRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import type {
-  ShownTriggerKind,
-  TriggerConfig,
-} from "@/components/triggers/trigger-kind-types"
+import { getExtensionTriggerKinds } from "@/components/extensions/extension-slots"
+import type { TriggerConfig } from "@/components/triggers/trigger-kind-types"
 import {
   getTriggerKind,
+  isShownTriggerKind,
   TRIGGER_KIND_LIST,
   TRIGGER_KINDS,
 } from "@/components/triggers/trigger-kinds"
@@ -88,13 +92,36 @@ export function CreateTriggerDialog({
   const kindAccess = useTriggerKindAccess()
   const hasScopes = useHasScopes()
   const { hasEntitlement } = useEntitlements()
-  const [kind, setKind] = useState<ShownTriggerKind | null>(null)
+  const extensionKinds = getExtensionTriggerKinds().filter(
+    (item) => item.CreateForm !== undefined
+  )
+  const [kind, setKind] = useState<string | null>(null)
   const [name, setName] = useState("")
   const [submitting, setSubmitting] = useState(false)
   // State lags a fast double submit by a render; the ref doesn't.
   const submittingRef = useRef(false)
 
-  const definition = kind ? TRIGGER_KINDS[kind] : null
+  const definition =
+    kind && isShownTriggerKind(kind) ? TRIGGER_KINDS[kind] : null
+  const extensionKind =
+    kind && !definition
+      ? (extensionKinds.find((item) => item.kind === kind) ?? null)
+      : null
+  const selectedKind = definition ?? extensionKind
+
+  function handleExtensionPendingChange(pending: boolean) {
+    submittingRef.current = pending
+    setSubmitting(pending)
+  }
+
+  function handleExtensionCreated(redirectHref?: string) {
+    submittingRef.current = false
+    setSubmitting(false)
+    onOpenChange(false)
+    if (redirectHref) {
+      router.push(redirectHref)
+    }
+  }
 
   async function handleCreate(resolveConfig: () => Promise<TriggerConfig>) {
     if (submittingRef.current) return
@@ -135,13 +162,13 @@ export function CreateTriggerDialog({
       <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>
-            {definition
-              ? `New ${definition.label.toLowerCase()} trigger`
+            {selectedKind
+              ? `New ${selectedKind.label.toLowerCase()} trigger`
               : "Create trigger"}
           </DialogTitle>
           <DialogDescription>
-            {definition
-              ? definition.description
+            {selectedKind
+              ? selectedKind.description
               : "Pick what kind of event starts your workflows and agents."}
           </DialogDescription>
         </DialogHeader>
@@ -170,7 +197,16 @@ export function CreateTriggerDialog({
                 onSubmit={handleCreate}
               />
             </div>
-          ) : (
+          ) : null}
+          {extensionKind?.CreateForm ? (
+            <extensionKind.CreateForm
+              workspaceId={workspaceId}
+              formId={CREATE_TRIGGER_FORM_ID}
+              onPendingChange={handleExtensionPendingChange}
+              onCreated={handleExtensionCreated}
+            />
+          ) : null}
+          {!selectedKind ? (
             <div className="space-y-2">
               {TRIGGER_KIND_LIST.map((option) => {
                 const access = kindAccess(option.entitlement)
@@ -187,39 +223,52 @@ export function CreateTriggerDialog({
                   KIND_ACCESS_NOTE[access] ??
                   (permitted ? null : "No permission")
                 return (
-                  <button
+                  <KindPickerRow
                     key={option.kind}
-                    type="button"
+                    icon={option.icon}
+                    label={option.label}
+                    description={option.description}
                     disabled={access !== "enabled" || !permitted}
                     title={
                       permitted
                         ? undefined
                         : `Needs ${option.scopes.create.join(", ")}`
                     }
-                    className="flex w-full items-center gap-3 rounded-md border px-3 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
-                    onClick={() => setKind(option.kind)}
-                  >
-                    <option.icon className="size-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium">{option.label}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {option.description}
-                      </p>
-                    </div>
-                    {note ? (
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {note}
-                      </span>
-                    ) : (
-                      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
-                    )}
-                  </button>
+                    note={note}
+                    onSelect={() => setKind(option.kind)}
+                  />
+                )
+              })}
+              {extensionKinds.map((option) => {
+                const access = kindAccess(option.entitlement ?? null)
+                if (option.hiddenWhenLocked && access !== "enabled") {
+                  return null
+                }
+                const createScopes = option.scopes?.create ?? []
+                const permitted =
+                  createScopes.length === 0 || hasScopes(createScopes) === true
+                const note =
+                  KIND_ACCESS_NOTE[access] ??
+                  (permitted ? null : "No permission")
+                return (
+                  <KindPickerRow
+                    key={option.kind}
+                    icon={option.icon}
+                    label={option.label}
+                    description={option.description}
+                    disabled={access !== "enabled" || !permitted}
+                    title={
+                      permitted ? undefined : `Needs ${createScopes.join(", ")}`
+                    }
+                    note={note}
+                    onSelect={() => setKind(option.kind)}
+                  />
                 )
               })}
             </div>
-          )}
+          ) : null}
         </DialogBody>
-        {definition ? (
+        {selectedKind ? (
           <DialogFooter className="sm:justify-between">
             <Button
               size="sm"
@@ -243,5 +292,44 @@ export function CreateTriggerDialog({
         ) : null}
       </DialogContent>
     </Dialog>
+  )
+}
+
+function KindPickerRow({
+  icon: Icon,
+  label,
+  description,
+  disabled,
+  title,
+  note,
+  onSelect,
+}: {
+  icon: LucideIcon
+  label: string
+  description: string
+  disabled: boolean
+  title: string | undefined
+  note: string | null
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title}
+      className="flex w-full items-center gap-3 rounded-md border px-3 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
+      onClick={onSelect}
+    >
+      <Icon className="size-4 shrink-0 text-muted-foreground" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium">{label}</p>
+        <p className="text-xs text-muted-foreground">{description}</p>
+      </div>
+      {note ? (
+        <span className="shrink-0 text-xs text-muted-foreground">{note}</span>
+      ) : (
+        <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+      )}
+    </button>
   )
 }

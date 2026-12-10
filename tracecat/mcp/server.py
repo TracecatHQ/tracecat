@@ -312,6 +312,7 @@ from tracecat.mcp.config import (
     TRACECAT_MCP__RATE_LIMIT_BURST,
     TRACECAT_MCP__RATE_LIMIT_RPS,
 )
+from tracecat.mcp.extensions import load_mcp_extensions
 from tracecat.mcp.json_patch import apply_json_patch_operations
 from tracecat.mcp.middleware import (
     MCPClientConnectionMiddleware,
@@ -15957,3 +15958,8 @@ async def issue_tunnel_enroll_code(
             return await svc.issue_enroll_code(tunnel)
     except Exception as e:
         raise _tunnel_tool_error(e, "issue tunnel enrollment code") from e
+
+
+# Load optional installed MCP extensions after all built-in tools are registered
+# so extension tools inherit auth/middleware and cannot shadow built-ins.
+load_mcp_extensions(mcp)

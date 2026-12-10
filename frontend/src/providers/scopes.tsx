@@ -70,6 +70,13 @@ export function useScopes(): ScopeContextValue {
 }
 
 /**
+ * Like {@link useScopes}, but returns `undefined` outside a `ScopeProvider`.
+ */
+export function useOptionalScopes(): ScopeContextValue | undefined {
+  return useContext(ScopeContext)
+}
+
+/**
  * Hook to check if the user has a specific scope.
  * Returns undefined while loading.
  */
