@@ -31,6 +31,7 @@ if (typeof globalThis.structuredClone !== "function") {
 }
 
 const mockUseGetChatVercel = jest.fn()
+const mockUseScopeCheck = jest.fn<boolean, [unknown]>(() => true)
 
 jest.mock("@/hooks/use-chat", () => ({
   useGetChatVercel: (args: { chatId?: string; workspaceId: string }) =>
@@ -38,7 +39,7 @@ jest.mock("@/hooks/use-chat", () => ({
 }))
 
 jest.mock("@/components/auth/scope-guard", () => ({
-  useScopeCheck: () => true,
+  useScopeCheck: (scope: unknown) => mockUseScopeCheck(scope),
 }))
 
 jest.mock("@/components/ai-elements/code-block", () => ({
@@ -353,6 +354,84 @@ describe("AgentTurn peer thread grouping", () => {
         { tool_call_id: "peer-call-1", action: "approve" },
       ])
     )
+  })
+
+  it("disables inline peer approvals when agent:execute scope is missing", async () => {
+    const onSubmitApprovals = jest.fn().mockResolvedValue(["peer-call-1"])
+    mockUseScopeCheck.mockImplementation(
+      (scope: unknown) => scope !== "agent:execute"
+    )
+    mockUseGetChatVercel.mockImplementation(
+      ({ chatId }: { chatId?: string }) => ({
+        chat:
+          chatId === PEER_A
+            ? {
+                id: PEER_A,
+                messages: [
+                  {
+                    id: "peer-approval-msg",
+                    role: "assistant",
+                    parts: [
+                      {
+                        type: "data-approval-request",
+                        data: [
+                          {
+                            tool_call_id: "peer-call-1",
+                            tool_name: "core__case__close_case",
+                            args: { case_id: "c-1" },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              }
+            : undefined,
+        chatLoading: false,
+        chatFetching: false,
+        chatError: null,
+      })
+    )
+
+    const messages: UIMessage[] = [
+      {
+        id: "root-notice",
+        role: "system",
+        parts: [
+          {
+            type: PEER_NOTICE_DATA_PART_TYPE,
+            data: { peer: "analyst", session_id: PEER_A, status: "running" },
+          } as never,
+        ],
+      },
+    ]
+
+    try {
+      render(
+        <WorkspaceIdProvider workspaceId="workspace-1">
+          <ChatVerbosityContext.Provider value="default">
+            <AgentTurn
+              messages={messages}
+              startedAt={null}
+              isLive={false}
+              status="ready"
+              lastMessageId="root-notice"
+              onSubmitApprovals={onSubmitApprovals}
+            />
+          </ChatVerbosityContext.Provider>
+        </WorkspaceIdProvider>
+      )
+
+      const approveButton = await screen.findByRole("button", {
+        name: /^approve$/i,
+      })
+      expect(approveButton).toBeDisabled()
+      fireEvent.click(approveButton)
+      expect(onSubmitApprovals).not.toHaveBeenCalled()
+    } finally {
+      mockUseScopeCheck.mockReset()
+      mockUseScopeCheck.mockReturnValue(true)
+    }
   })
 
   it("keeps unanchored live peer threads mounted when the connection drops with error", async () => {

@@ -315,12 +315,12 @@ export function useSubagentTranscript({
     sessionId: string
     baseline: HistoryBaseline
   } | null>(null)
-  const hasPersistedHistory =
+  const hasLoadedPersistedHistory =
     persistedSessionId !== undefined &&
     chat !== undefined &&
-    !chatFetching &&
     !chatError &&
     hasSavedChildTranscript(chat)
+  const hasPersistedHistory = hasLoadedPersistedHistory && !chatFetching
   // Once persisted history catches up to every part of an unobserved collapsed
   // turn (including tool-only results), clear the retained snapshot & floor and
   // record the exact settled baseline.
@@ -551,11 +551,11 @@ export function useSubagentTranscript({
       isActiveDirty ||
       (peer && ownsLiveGeneration && !parentSettled))
   const messages = useMemo(() => {
-    if (!hasPersistedHistory && hasEffectiveLive) {
+    if (!hasLoadedPersistedHistory && hasEffectiveLive) {
       return transformMessages([...effectiveLiveMessages])
     }
     if (
-      !hasPersistedHistory &&
+      !hasLoadedPersistedHistory &&
       hasUnrecoveredUnobserved &&
       transformedUnobservedMessages.length > 0
     ) {
@@ -595,7 +595,7 @@ export function useSubagentTranscript({
     hasUnrecoveredUnobserved,
     liveBaseline,
     liveStartedAtMs,
-    hasPersistedHistory,
+    hasLoadedPersistedHistory,
     persistedMessages,
     persistedSessionId,
     shouldOverlayLive,

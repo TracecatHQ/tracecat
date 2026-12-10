@@ -955,6 +955,7 @@ export function ChatSessionPane({
       .slice(0, MAX_PRE_TURN_PEER_BASELINES)
     if (unbaselinedPeerIds.length === 0) return
 
+    let timedOut = false
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined
     try {
       const fetchAll = Promise.all(
@@ -968,6 +969,9 @@ export function ChatSessionPane({
                   workspaceId,
                 }),
             })
+            // Ignore late-resolving fetches after timeout so a newly started
+            // turn's checkpoint cannot pollute the prior-turn baseline.
+            if (timedOut) return
             const persisted = transformMessages(
               (peerChat.messages ?? []).map(toUIMessage)
             ).filter((message) => message.role !== "user")
@@ -997,10 +1001,14 @@ export function ChatSessionPane({
       await Promise.race([
         fetchAll,
         new Promise<void>((resolve) => {
-          timeoutHandle = setTimeout(resolve, PEER_BASELINE_PREFETCH_TIMEOUT_MS)
+          timeoutHandle = setTimeout(() => {
+            timedOut = true
+            resolve()
+          }, PEER_BASELINE_PREFETCH_TIMEOUT_MS)
         }),
       ])
     } finally {
+      timedOut = true
       if (timeoutHandle !== undefined) {
         clearTimeout(timeoutHandle)
       }

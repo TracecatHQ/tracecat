@@ -552,6 +552,17 @@ def _channel_message_of(message: ClaudeSDKMessage) -> ChannelMessage | None:
     return None
 
 
+def _valid_uuid_str(value: object) -> str | None:
+    """Return ``value`` if it parses as a UUID string, else ``None``."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return None
+    return value
+
+
 def _session_line_time(content: Mapping[str, Any]) -> datetime | None:
     """When the runtime wrote a session line; rows are inserted in batches later."""
     match content.get("timestamp"):
@@ -4793,9 +4804,7 @@ class AgentSessionService(BaseWorkspaceService):
                                 from_peer=from_peer
                                 if isinstance(from_peer, str) and from_peer
                                 else "peer",
-                                session_id=raw_sid
-                                if isinstance(raw_sid, str) and raw_sid
-                                else None,
+                                session_id=_valid_uuid_str(raw_sid),
                                 hop=raw_hop
                                 if isinstance(raw_hop, int)
                                 and not isinstance(raw_hop, bool)
@@ -4826,9 +4835,7 @@ class AgentSessionService(BaseWorkspaceService):
                         kind=kind,
                         peer_notice=PeerNoticePayload(
                             peer=peer if isinstance(peer, str) and peer else "peer",
-                            session_id=raw_sid
-                            if isinstance(raw_sid, str) and raw_sid
-                            else None,
+                            session_id=_valid_uuid_str(raw_sid),
                             status=raw_status
                             if isinstance(raw_status, str) and raw_status
                             else "unknown",

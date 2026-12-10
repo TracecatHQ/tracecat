@@ -815,12 +815,12 @@ describe("persistent peer transcript overlay", () => {
     })
 
     // Connection drops (`status = "error"`): live overlay and reader must stay intact.
-    act(() => {
+    await act(async () => {
       status = "error"
       keepLiveOverlay = false
       view.rerender()
+      await Promise.resolve()
     })
-    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(store.getMessage(CHILD_ID)).toBeDefined()
     expect(
       view.result.current.messages.flatMap((m) =>
@@ -1272,21 +1272,36 @@ describe("persistent peer transcript overlay", () => {
       ).toEqual(["Old reply", "Done", "Turn 2 reply"])
     )
 
-    // Turn 2 settles before Turn 2 checkpoints: Turn 1 card must NOT release Turn 2's snapshot.
-    await act(async () => {
-      await store.complete()
-      status = "ready"
-      turn2Live = false
-      turn1Card.rerender()
-      turn2Card.rerender()
-    })
-    await new Promise((resolve) => setTimeout(resolve, 25))
-    expect(store.getMessage(CHILD_ID)).toBeDefined()
-    expect(
-      turn2Card.result.current.messages.flatMap((m) =>
-        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+    // Turn 2 settles before Turn 2 checkpoints: Turn 1 card must NOT release Turn 2's snapshot,
+    // even across a full 3 s recovery poll cycle.
+    jest.useFakeTimers()
+    try {
+      const callsBeforeSettle = fetchHistory.mock.calls.length
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turn2Live = false
+        turn1Card.rerender()
+        turn2Card.rerender()
+      })
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() =>
+        expect(fetchHistory.mock.calls.length).toBeGreaterThan(
+          callsBeforeSettle
+        )
       )
-    ).toEqual(["Old reply", "Done", "Turn 2 reply"])
+      expect(store.getMessage(CHILD_ID)).toBeDefined()
+      expect(
+        turn2Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Old reply", "Done", "Turn 2 reply"])
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
 
     turn2Card.unmount()
     turn1Card.unmount()
@@ -1445,21 +1460,36 @@ describe("persistent peer transcript overlay", () => {
       ).toEqual(["Old reply", "Current reply"])
     )
 
-    // Turn 2 settles before checkpointing: Turn 1 card must NOT release Turn 2's snapshot.
-    await act(async () => {
-      await store.complete()
-      status = "ready"
-      turn2Live = false
-      turn1Card.rerender()
-      turn2Card.rerender()
-    })
-    await new Promise((resolve) => setTimeout(resolve, 25))
-    expect(store.getMessage(CHILD_ID)).toBeDefined()
-    expect(
-      turn2Card.result.current.messages.flatMap((m) =>
-        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+    // Turn 2 settles before checkpointing: Turn 1 card must NOT release Turn 2's snapshot,
+    // even across a full 3 s recovery poll cycle.
+    jest.useFakeTimers()
+    try {
+      const callsBeforeSettle = fetchHistory.mock.calls.length
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turn2Live = false
+        turn1Card.rerender()
+        turn2Card.rerender()
+      })
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() =>
+        expect(fetchHistory.mock.calls.length).toBeGreaterThan(
+          callsBeforeSettle
+        )
       )
-    ).toEqual(["Old reply", "Current reply"])
+      expect(store.getMessage(CHILD_ID)).toBeDefined()
+      expect(
+        turn2Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Old reply", "Current reply"])
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
 
     turn2Card.unmount()
     turn1Card.unmount()
@@ -2705,5 +2735,111 @@ describe("persistent peer transcript overlay", () => {
       jest.clearAllTimers()
       jest.useRealTimers()
     }
+  })
+
+  it("keeps earlier persisted turns visible while a peer history refetch is in flight", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    let resolveRefetch:
+      | ((value: AgentSessionsGetSessionVercelResponse) => void)
+      | undefined
+    fetchHistory
+      .mockResolvedValueOnce(savedHistory("Turn 1 persisted"))
+      .mockImplementationOnce(
+        () =>
+          new Promise<AgentSessionsGetSessionVercelResponse>((resolve) => {
+            resolveRefetch = resolve
+          }) as never
+      )
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let status: ChatStatus = "streaming"
+    let turnLive = true
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+
+    const view = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: !turnLive,
+          isPeer: true,
+          keepLiveOverlay: turnLive,
+        }),
+      { wrapper }
+    )
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(1))
+    act(() => {
+      for (const [index, chunk] of [
+        { type: "start" as const, messageId: CHILD_ID },
+        { type: "text-start" as const, id: "rf-t2" },
+        { type: "text-delta" as const, id: "rf-t2", delta: "Turn 2 live" },
+      ].entries()) {
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "rf-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      }
+    })
+    await waitFor(() =>
+      expect(
+        view.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Turn 1 persisted", "Turn 2 live"])
+    )
+
+    // Settle triggers an in-flight refetch: earlier persisted Turn 1 must remain visible.
+    await act(async () => {
+      await store.complete()
+      status = "ready"
+      turnLive = false
+      view.rerender()
+    })
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2))
+    expect(
+      view.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Turn 1 persisted", "Turn 2 live"])
+
+    await act(async () => {
+      resolveRefetch?.({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m1",
+            role: "assistant",
+            parts: [{ type: "text", text: "Turn 1 persisted" }],
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            parts: [{ type: "text", text: "Turn 2 live" }],
+          },
+        ],
+      } as AgentSessionsGetSessionVercelResponse)
+    })
+    await waitFor(() => expect(store.getMessage(CHILD_ID)).toBeUndefined())
+    expect(
+      view.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Turn 1 persisted", "Turn 2 live"])
+
+    view.unmount()
+    store.dispose()
+    queryClient.clear()
   })
 })

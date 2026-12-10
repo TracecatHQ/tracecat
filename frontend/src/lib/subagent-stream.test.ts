@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import type { UIMessage, UIMessageChunk } from "ai"
+import { countLiveMessagesBaseline } from "@/lib/peer-reconciliation"
 import {
   type AgentChunkData,
   collectTurnPeers,
@@ -1220,5 +1221,71 @@ describe("peer stream helpers and grouping", () => {
         m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
       )
     ).toEqual(["First text reply"])
+  })
+
+  it("matches longest repeating-prefix overlap in linear time and counts all live compaction phases consistently", () => {
+    const persisted: UIMessage[] = [
+      { id: "p1", role: "assistant", parts: [{ type: "text", text: "A" }] },
+      { id: "p2", role: "assistant", parts: [{ type: "text", text: "A" }] },
+      {
+        id: "p3",
+        role: "assistant",
+        parts: [{ type: "text", text: "A_full" }],
+      },
+    ]
+    const live: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [
+          { type: "text", text: "A" },
+          { type: "text", text: "A" },
+          { type: "text", text: "A_" },
+          { type: "text", text: "Tail" },
+        ],
+      },
+    ]
+    const merged = mergePersistedAndLiveMessages(persisted, live)
+    expect(
+      merged.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["A", "A", "A_full", "Tail"])
+
+    // Fallback path when longest prefix fails tail match: ["A", "A", "X"] vs ["A", "A", "A"] -> overlap 2.
+    const persistedAllA: UIMessage[] = [
+      { id: "p1", role: "assistant", parts: [{ type: "text", text: "A" }] },
+      { id: "p2", role: "assistant", parts: [{ type: "text", text: "A" }] },
+      { id: "p3", role: "assistant", parts: [{ type: "text", text: "A" }] },
+    ]
+    const liveWithMismatch: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [
+          { type: "text", text: "A" },
+          { type: "text", text: "A" },
+          { type: "text", text: "X" },
+        ],
+      },
+    ]
+    expect(
+      mergePersistedAndLiveMessages(persistedAllA, liveWithMismatch).flatMap(
+        (m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["A", "A", "A", "X"])
+
+    // countLiveMessagesBaseline counts any non-null compaction phase consistently with countHistoryBaseline.
+    expect(
+      countLiveMessagesBaseline([
+        {
+          id: CHILD_A,
+          role: "assistant",
+          parts: [
+            { type: "data-compaction", data: { phase: "starting" } } as never,
+          ],
+        },
+      ])
+    ).toEqual({ texts: 0, compactions: 1, cancellations: 0 })
   })
 })

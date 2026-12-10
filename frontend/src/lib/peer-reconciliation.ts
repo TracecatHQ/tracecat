@@ -85,7 +85,7 @@ export function countLiveMessagesBaseline(
         part.text.trim()
       ) {
         texts += 1
-      } else if (getCompactionPhase(part) === "completed") {
+      } else if (getCompactionPhase(part) !== null) {
         compactions += 1
       } else if (getCancelledSignature(part) !== null) {
         cancellations += 1
@@ -352,24 +352,62 @@ function mergePersistedAndLive(
       : liveTextSequence.length
   )
   let matchedLiveTextCount = 0
-  for (let k = maxOverlap; k >= 1; k--) {
-    let matches = true
-    const persistedOffset = persistedTextSequence.length - k
-    for (let j = 0; j < k; j++) {
-      const pEntry = persistedTextSequence[persistedOffset + j]
-      const lEntry = liveTextSequence[j]
-      const matchesEntry =
-        j === k - 1
-          ? pEntry.text === lEntry.text || pEntry.text.startsWith(lEntry.text)
-          : pEntry.text === lEntry.text
-      if (!pEntry || !lEntry || pEntry.kind !== lEntry.kind || !matchesEntry) {
-        matches = false
-        break
+  if (maxOverlap > 0) {
+    const prefixLen = maxOverlap - 1
+    const pi = new Array<number>(prefixLen).fill(0)
+    for (let i = 1, matched = 0; i < prefixLen; i += 1) {
+      while (
+        matched > 0 &&
+        (liveTextSequence[i].kind !== liveTextSequence[matched].kind ||
+          liveTextSequence[i].text !== liveTextSequence[matched].text)
+      ) {
+        matched = pi[matched - 1]
+      }
+      if (
+        liveTextSequence[i].kind === liveTextSequence[matched].kind &&
+        liveTextSequence[i].text === liveTextSequence[matched].text
+      ) {
+        matched += 1
+      }
+      pi[i] = matched
+    }
+
+    const prefixEnd = persistedTextSequence.length - 1
+    const prefixStart = prefixEnd - prefixLen
+    let suffixMatch = 0
+    for (let i = prefixStart; i < prefixEnd; i += 1) {
+      while (
+        suffixMatch > 0 &&
+        (persistedTextSequence[i].kind !== liveTextSequence[suffixMatch].kind ||
+          persistedTextSequence[i].text !== liveTextSequence[suffixMatch].text)
+      ) {
+        suffixMatch = pi[suffixMatch - 1]
+      }
+      if (
+        suffixMatch < prefixLen &&
+        persistedTextSequence[i].kind === liveTextSequence[suffixMatch].kind &&
+        persistedTextSequence[i].text === liveTextSequence[suffixMatch].text
+      ) {
+        suffixMatch += 1
       }
     }
-    if (matches) {
-      matchedLiveTextCount = k
-      break
+
+    const lastPersisted = persistedTextSequence[prefixEnd]
+    let candidate = suffixMatch
+    while (true) {
+      const candidateLive = liveTextSequence[candidate]
+      if (
+        candidateLive &&
+        lastPersisted &&
+        candidateLive.kind === lastPersisted.kind &&
+        (lastPersisted.text === candidateLive.text ||
+          lastPersisted.text.startsWith(candidateLive.text))
+      ) {
+        matchedLiveTextCount = candidate + 1
+        break
+      }
+      if (candidate === 0) break
+      candidate = pi[candidate - 1]
     }
   }
 

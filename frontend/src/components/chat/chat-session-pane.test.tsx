@@ -1718,6 +1718,118 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     }
   })
 
+  it("ignores late-resolving pre-turn peer baseline fetches after timeout", async () => {
+    jest.useFakeTimers()
+    const peerSessionId = "2b3c4d5e-6f7a-4890-9bcd-ef0123456789"
+    const rootMessages: UIMessage[] = [
+      PROMPT,
+      {
+        id: "root-spawn-timeout",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "spawn-timeout",
+            state: "output-available",
+            input: { name: "analyst", task: "Check alerts" },
+            output: {
+              session_id: peerSessionId,
+              peer: "analyst",
+              status: "completed",
+            },
+          } as never,
+        ],
+      },
+    ]
+
+    const store = new SubagentStreamStore()
+    mockUseVercelChatResult.status = "ready"
+    mockUseVercelChatResult.messages = rootMessages
+    mockUseVercelChatResult.subagentStore = store
+
+    let resolveLatePeerFetch: ((value: unknown) => void) | undefined
+    fetchSession.mockImplementation(((args: { sessionId: string }) => {
+      if (args.sessionId === peerSessionId) {
+        return new Promise((resolve) => {
+          resolveLatePeerFetch = resolve
+        })
+      }
+      return Promise.resolve(serverChat(rootMessages))
+    }) as never)
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    function CollapsedPeerTimeoutPane() {
+      const { chat } = useGetChatVercel({
+        chatId: SESSION_ID,
+        workspaceId: "workspace-1",
+      })
+      return chat ? (
+        <ChatSessionPane
+          chat={chat}
+          workspaceId="workspace-1"
+          modelInfo={{ name: "gpt-test", provider: "openai" }}
+          placeholder="Ask Tracecat..."
+          surface="workspace-chat"
+          toolsEnabled={false}
+        />
+      ) : null
+    }
+    try {
+      render(
+        <WorkspaceIdProvider workspaceId="workspace-1">
+          <QueryClientProvider client={queryClient}>
+            <CollapsedPeerTimeoutPane />
+          </QueryClientProvider>
+        </WorkspaceIdProvider>
+      )
+
+      const textarea = await screen.findByPlaceholderText("Ask Tracecat...")
+      store.dispose()
+      expect(store.hasBaseline(peerSessionId)).toBe(false)
+
+      fireEvent.change(textarea, { target: { value: "Follow up slowly" } })
+      fireEvent.click(screen.getByRole("button", { name: "Submit" }))
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1_600)
+      })
+      await waitFor(() =>
+        expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
+      )
+      expect(store.hasBaseline(peerSessionId)).toBe(false)
+
+      // Late response after Turn 2 already started must NOT mutate the baseline.
+      await act(async () => {
+        resolveLatePeerFetch?.(
+          serverChat([
+            {
+              id: "late-1",
+              role: "assistant",
+              parts: [{ type: "text", text: "Turn 1" }],
+            },
+            {
+              id: "late-2",
+              role: "assistant",
+              parts: [{ type: "text", text: "Turn 2 already landed" }],
+            },
+          ])
+        )
+        await Promise.resolve()
+      })
+      expect(store.hasBaseline(peerSessionId)).toBe(false)
+      expect(store.getBaseline(peerSessionId).texts).toBe(0)
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+      mockUseVercelChatResult.subagentStore = undefined
+      mockUseVercelChatResult.sendMessage.mockReset()
+      store.dispose()
+      queryClient.clear()
+    }
+  })
+
   it("refreshes a batch in which another surface decided one approval", async () => {
     /** The paused turn with each call's approval status. */
     function pausedWith(status: (id: string) => string): UIMessage[] {

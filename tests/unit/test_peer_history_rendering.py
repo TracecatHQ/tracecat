@@ -534,3 +534,63 @@ async def test_list_messages_restores_created_at_for_projected_rows_and_markers(
         t_peer_msg.isoformat(),
         t_peer_notice.isoformat(),
     ]
+
+
+@pytest.mark.anyio
+async def test_list_messages_validates_persisted_peer_session_id() -> None:
+    """Malformed persisted peer session_id values are cleared to None; valid UUIDs pass."""
+    service, workspace_id = _build_service()
+    agent_session = _make_session(workspace_id)
+    valid_peer_id = str(uuid.uuid4())
+    entries = [
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            kind=MessageKind.PEER_MESSAGE.value,
+            author_id=None,
+            origin=None,
+            content={
+                "from_peer": "analyst",
+                "session_id": "not-a-uuid",
+                "text": "Bad session id",
+            },
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            kind=MessageKind.PEER_NOTICE.value,
+            author_id=None,
+            origin=None,
+            content={
+                "peer": "analyst",
+                "session_id": "../evil",
+                "status": "completed",
+            },
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            kind=MessageKind.PEER_NOTICE.value,
+            author_id=None,
+            origin=None,
+            content={
+                "peer": "reviewer",
+                "session_id": valid_peer_id,
+                "status": "completed",
+            },
+        ),
+    ]
+    service.get_session = AsyncMock(return_value=agent_session)
+    service.session.execute = AsyncMock(
+        side_effect=[
+            _mock_scalar_result([]),
+            _mock_scalar_result(entries),
+        ]
+    )
+
+    messages = await service.list_messages(agent_session.id)
+
+    assert len(messages) == 3
+    assert messages[0].peer_message is not None
+    assert messages[0].peer_message.session_id is None
+    assert messages[1].peer_notice is not None
+    assert messages[1].peer_notice.session_id is None
+    assert messages[2].peer_notice is not None
+    assert messages[2].peer_notice.session_id == valid_peer_id
