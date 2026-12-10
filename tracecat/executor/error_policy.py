@@ -5,7 +5,15 @@ from __future__ import annotations
 import aiohttp
 import asyncpg
 import httpx
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    ConnectionError as BotoConnectionError,
+)
+from botocore.exceptions import (
+    HTTPClientError as BotoHTTPClientError,
+)
+from botocore.exceptions import (
+    IncompleteReadError as BotoIncompleteReadError,
+)
 from sqlalchemy.exc import SQLAlchemyError
 from temporalio.exceptions import ApplicationError
 from tracecat_ee.secrets.errors import SecretResolutionError
@@ -42,7 +50,7 @@ from tracecat.sandbox.exceptions import (
     sandbox_resource_limit_message,
 )
 from tracecat.sandbox.types import SandboxErrorCode
-from tracecat.secrets.enums import PERMANENT_SECRET_RESOLUTION_ERROR_CODES
+from tracecat.secrets.enums import TRANSIENT_SECRET_RESOLUTION_ERROR_CODES
 from tracecat.storage.utils import is_retryable_storage_transport_error
 from tracecat.temporal.errors import (
     extract_error_classification,
@@ -243,11 +251,13 @@ def classify_execute_action_error(
     )
 
 
-# Explicit platform I/O exception types that may escape prefetch_lock or
-# resolve_shared_action_context during a transient dependency outage (DB,
-# pool, cloud IAM token, network/HTTP/STS transport). Deterministic prepare
-# bugs (e.g. RuntimeError, TypeError, ValueError, ValidationError) fall
-# through to None so they fail as today instead of looping forever.
+# Explicit platform transport/I/O exception types that may escape prefetch_lock
+# or resolve_shared_action_context during a transient dependency outage (DB,
+# pool, cloud IAM token, network/HTTP/STS transport). Non-transport SDK/client
+# errors (e.g. ParamValidationError, InvalidRegionError, ClientError,
+# httpx.UnsupportedProtocol, aiohttp.InvalidURL, aiohttp.ClientResponseError)
+# and deterministic prepare bugs fall through to None so they fail immediately
+# instead of looping forever.
 _PLATFORM_PREPARE_IO_EXCEPTIONS: tuple[type[Exception], ...] = (
     SQLAlchemyError,
     asyncpg.PostgresError,
@@ -256,9 +266,15 @@ _PLATFORM_PREPARE_IO_EXCEPTIONS: tuple[type[Exception], ...] = (
     AuthPoolExhaustedError,
     DatabaseCredentialUnavailableError,
     TenantBusyError,
-    BotoCoreError,
-    aiohttp.ClientError,
-    httpx.TransportError,
+    BotoConnectionError,
+    BotoHTTPClientError,
+    BotoIncompleteReadError,
+    aiohttp.ClientConnectionError,
+    aiohttp.ClientPayloadError,
+    httpx.TimeoutException,
+    httpx.NetworkError,
+    httpx.ProxyError,
+    httpx.ProtocolError,
     OSError,
     TimeoutError,
 )
@@ -269,23 +285,24 @@ def classify_prepare_shared_context_error(
 ) -> RuntimeErrorClassification | None:
     """Classify platform I/O failures during action context preparation.
 
-    Returns a retryable platform classification only for explicit transient I/O
-    types (DB/pool, external secret store transient/ambiguous codes, AWS STS
-    transport, HTTP/network/timeout, or tunnel gateway DNS lookup). All other
-    exceptions (user/config errors, deterministic bugs, already-classified
-    errors) return ``None`` so they fail as today and never loop forever.
+    Returns a retryable platform classification only for explicit transient
+    transport/I/O types (DB/pool, provably transient external secret store
+    codes, AWS STS transport, HTTP/network/timeout, or operator-owned tunnel
+    gateway DNS lookup). All other exceptions (user/config/credential errors,
+    deterministic bugs, already-classified errors) return ``None`` so they fail
+    as today and never loop forever.
     """
     if chained_error_classification(error) is not None:
         return None
     if isinstance(error, SecretResolutionError):
-        if error.code in PERMANENT_SECRET_RESOLUTION_ERROR_CODES:
-            return None
-        return RuntimeErrorClassification.platform(
-            kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
-            message="Tracecat could not prepare the action context",
-            retry_disposition=RetryDisposition.RETRYABLE,
-            cause=error,
-        )
+        if error.code in TRANSIENT_SECRET_RESOLUTION_ERROR_CODES:
+            return RuntimeErrorClassification.platform(
+                kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
+                message="Tracecat could not prepare the action context",
+                retry_disposition=RetryDisposition.RETRYABLE,
+                cause=error,
+            )
+        return None
     if isinstance(error, TunnelRouteError):
         if isinstance(error.__cause__, OSError):
             return RuntimeErrorClassification.platform(
@@ -294,8 +311,6 @@ def classify_prepare_shared_context_error(
                 retry_disposition=RetryDisposition.RETRYABLE,
                 cause=error,
             )
-        return None
-    if isinstance(error, ClientError):
         return None
     if isinstance(error, _PLATFORM_PREPARE_IO_EXCEPTIONS):
         return RuntimeErrorClassification.platform(

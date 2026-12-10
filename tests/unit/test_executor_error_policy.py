@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
+import aiohttp
+import httpx
 import pytest
-from botocore.exceptions import ClientError, EndpointConnectionError
+from botocore.exceptions import (
+    ClientError,
+    EndpointConnectionError,
+    ParamValidationError,
+    ProfileNotFound,
+    UnknownRegionError,
+)
 from cryptography.fernet import InvalidToken
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import OperationalError
@@ -281,9 +289,6 @@ def test_prepare_shared_context_classifies_platform_io_as_retryable(
         SecretResolutionErrorCode.UNAVAILABLE,
         SecretResolutionErrorCode.THROTTLED,
         SecretResolutionErrorCode.TIMEOUT,
-        SecretResolutionErrorCode.UNKNOWN,
-        SecretResolutionErrorCode.ASSUME_ROLE_FAILED,
-        SecretResolutionErrorCode.AUTH_FAILED,
     ],
 )
 def test_prepare_shared_context_retries_transient_external_secret_errors(
@@ -320,6 +325,9 @@ def test_prepare_shared_context_retries_transient_external_secret_errors(
         SecretResolutionErrorCode.REGION_MISMATCH,
         SecretResolutionErrorCode.INVALID_REFERENCE,
         SecretResolutionErrorCode.CREDENTIAL_MISSING,
+        SecretResolutionErrorCode.AUTH_FAILED,
+        SecretResolutionErrorCode.ASSUME_ROLE_FAILED,
+        SecretResolutionErrorCode.UNKNOWN,
     ],
 )
 def test_prepare_shared_context_leaves_permanent_external_secret_errors_unclassified(
@@ -376,6 +384,11 @@ def test_prepare_shared_context_leaves_user_and_deterministic_errors_unclassifie
         AssertionError("unexpected invariant bug"),
         ZeroDivisionError("division by zero"),
         ClientError({"Error": {"Code": "AccessDenied"}}, "AssumeRole"),
+        ParamValidationError(report="Invalid length for parameter RoleSessionName"),
+        UnknownRegionError(region_name="mars-north-1", error_msg="unknown region"),
+        ProfileNotFound(profile="custom"),
+        httpx.UnsupportedProtocol("bad scheme"),
+        aiohttp.InvalidURL("not-a-url"),
     ]
     for error in non_platform_errors:
         assert classify_prepare_shared_context_error(error) is None, type(

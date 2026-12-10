@@ -97,3 +97,18 @@ PERMANENT_SECRET_RESOLUTION_ERROR_CODES: frozenset[SecretResolutionErrorCode] = 
         }
     )
 )
+
+# Codes that unambiguously indicate a transient external-store outage or
+# rate-limit. Uncapped pre-start action re-dispatch (`NotStarted`) only
+# retries these codes so revoked/invalid tenant credentials (`AUTH_FAILED`,
+# `ASSUME_ROLE_FAILED`) and unclassified errors (`UNKNOWN`) fail immediately
+# instead of looping indefinitely or paging on-call as platform incidents.
+TRANSIENT_SECRET_RESOLUTION_ERROR_CODES: frozenset[SecretResolutionErrorCode] = (
+    frozenset(
+        {
+            SecretResolutionErrorCode.THROTTLED,
+            SecretResolutionErrorCode.TIMEOUT,
+            SecretResolutionErrorCode.UNAVAILABLE,
+        }
+    )
+)

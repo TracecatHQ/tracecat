@@ -4,7 +4,7 @@ import asyncio
 import itertools
 import math
 from collections.abc import Iterator, Mapping, MutableMapping
-from contextvars import Token
+from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -197,6 +197,11 @@ class DispatchActionContext:
     invocations_started: int = 0
 
 
+_ctx_dispatch_action: ContextVar[DispatchActionContext | None] = ContextVar(
+    "_ctx_dispatch_action", default=None
+)
+
+
 class _PreparePlatformError(TracecatRuntimeError):
     """Chainless platform I/O failure from the action prepare boundary.
 
@@ -214,6 +219,30 @@ class _PreparePlatformError(TracecatRuntimeError):
         self.sentry_capture = sentry_capture
 
 
+def _capture_dispatch_failure(
+    error: Exception,
+    classification: RuntimeErrorClassification,
+    dispatch_ctx: DispatchActionContext | None = None,
+) -> PlatformErrorCapture | None:
+    """Capture a platform failure, ignoring pre-start attempt override once started.
+
+    Once any invocation in the activity attempt has started (including an
+    earlier or concurrent ``for_each`` item), failures can no longer return
+    ``NotStarted`` and must be tagged with Temporal's ``info.attempt`` rather
+    than any pre-start round override carried in the task's contextvars.
+    """
+    active_ctx = (
+        dispatch_ctx if dispatch_ctx is not None else _ctx_dispatch_action.get()
+    )
+    if active_ctx is not None and active_ctx.invocations_started > 0:
+        token = ctx_activity_capture_attempt.set(None)
+        try:
+            return capture_activity_failure(error, classification)
+        finally:
+            ctx_activity_capture_attempt.reset(token)
+    return capture_activity_failure(error, classification)
+
+
 def _wrap_prepare_io_error(error: Exception) -> _PreparePlatformError | None:
     """Classify a prepare-stage platform I/O failure while its traceback is intact."""
     classification = classify_prepare_shared_context_error(error)
@@ -221,7 +250,7 @@ def _wrap_prepare_io_error(error: Exception) -> _PreparePlatformError | None:
         return None
     return _PreparePlatformError(
         classification,
-        sentry_capture=capture_activity_failure(error, classification),
+        sentry_capture=_capture_dispatch_failure(error, classification),
     )
 
 
@@ -1204,6 +1233,7 @@ async def invoke_once(
 
     masks = SecretMaskCollector()
     masks_token = ctx_secret_masks.set(masks)
+    dispatch_token = _ctx_dispatch_action.set(ctx)
     started_attempt_token: Token[int | None] | None = None
     try:
         # Prefetch registry lock manifests into cache for O(1) resolution.
@@ -1302,7 +1332,7 @@ async def invoke_once(
             e.sentry_capture
             if isinstance(e, _PreparePlatformError)
             else (
-                capture_activity_failure(e, classification)
+                _capture_dispatch_failure(e, classification, ctx)
                 if classification is not None
                 else None
             )
@@ -1329,6 +1359,7 @@ async def invoke_once(
     finally:
         if started_attempt_token is not None:
             ctx_activity_capture_attempt.reset(started_attempt_token)
+        _ctx_dispatch_action.reset(dispatch_token)
         ctx_secret_masks.reset(masks_token)
     # Raise outside the handlers so the plaintext original is not attached.
     raise safe_error

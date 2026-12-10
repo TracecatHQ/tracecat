@@ -2555,3 +2555,114 @@ class TestExecuteActionNotStarted:
         assert isinstance(tags, dict)
         assert tags[SentryTag.ACTIVITY_ATTEMPT.value] == "1"
         assert tags[SentryTag.RETRY_SUSTAINED.value] == "false"
+
+    @pytest.mark.anyio
+    async def test_partial_for_each_prepare_failure_uses_temporal_attempt_not_not_started_round(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Item 1 prepare failure after item 0 started must capture Temporal attempt 5."""
+        transport = _CapturingSentryTransport()
+        initialize_worker_sentry(
+            dsn="https://public@example.com/1",
+            environment="test",
+            release="0.0.0-test",
+            transport=transport,
+        )
+        try:
+            mock_activity = MagicMock()
+            mock_activity.in_activity.return_value = True
+            mock_activity.info.return_value = MagicMock(
+                attempt=5,
+                activity_type="execute_action_activity",
+                workflow_type="DSLWorkflow",
+                task_queue="shared-action-queue",
+                start_to_close_timeout=None,
+                schedule_to_close_timeout=None,
+            )
+            monkeypatch.setattr(executor_activities, "activity", mock_activity)
+            monkeypatch.setattr("tracecat.observability.sentry.activity", mock_activity)
+            monkeypatch.setattr(
+                executor_service.config,
+                "TRACECAT__EXECUTOR_FOR_EACH_MAX_CONCURRENCY",
+                1,
+            )
+
+            prefetch_calls = 0
+
+            async def flaky_prefetch(*_args: object, **_kwargs: object) -> None:
+                nonlocal prefetch_calls
+                prefetch_calls += 1
+                if prefetch_calls == 2:
+                    raise OperationalError("SELECT 1", {}, Exception("db down"))
+
+            monkeypatch.setattr(
+                executor_service.registry_resolver, "prefetch_lock", flaky_prefetch
+            )
+            monkeypatch.setattr(
+                executor_service,
+                "resolve_shared_action_context",
+                AsyncMock(
+                    return_value=executor_service.SharedActionContext(
+                        action_impl=ActionImplementation(
+                            type="udf", action_name="core.http_request"
+                        ),
+                        argument_plan=executor_service.ActionArgumentPlan.build(
+                            "core.http_request", mock_run_action_input.task.args
+                        ),
+                        provenance=None,
+                        secrets={},
+                        variables={},
+                        secret_projection=executor_service.SecretEnvProjection(
+                            env={}, mask_values=set()
+                        ),
+                        mask_values=None,
+                        tunnel_target=None,
+                        refresh_at=datetime(2099, 1, 1, tzinfo=UTC),
+                    )
+                ),
+            )
+            monkeypatch.setattr(
+                executor_service,
+                "_mint_action_executor_token",
+                MagicMock(return_value="tok"),
+            )
+            backend = MagicMock(
+                execute=AsyncMock(return_value=ExecutorResultSuccess(result={"ok": 1}))
+            )
+            monkeypatch.setattr(
+                executor_activities,
+                "get_executor_backend",
+                MagicMock(return_value=backend),
+            )
+
+            loop_input = mock_run_action_input.model_copy(
+                update={
+                    "return_not_started": True,
+                    "not_started_attempts": 0,
+                    "task": mock_run_action_input.task.model_copy(
+                        update={"for_each": "${{ for var.item in TRIGGER.items }}"}
+                    ),
+                    "exec_context": {
+                        "TRIGGER": InlineObject(data={"items": ["a", "b"]})
+                    },
+                }
+            )
+            with pytest.raises(ApplicationError):
+                await ExecutorActivities.execute_action_activity(loop_input, mock_role)
+        finally:
+            sentry_sdk.flush()
+            sentry_sdk.init(
+                dsn=None,
+                default_integrations=False,
+                auto_enabling_integrations=False,
+            )
+
+        assert backend.execute.await_count == 1
+        assert len(transport.events) == 1
+        tags = transport.events[0].get("tags")
+        assert isinstance(tags, dict)
+        assert tags[SentryTag.ACTIVITY_ATTEMPT.value] == "5"
+        assert tags[SentryTag.RETRY_SUSTAINED.value] == "true"
