@@ -11,7 +11,7 @@ Requires: A secret named `ldap` with the following keys:
 from typing import Annotated, Any, Protocol
 
 import ldap3
-import orjson
+import meteorjson as orjson
 from ldap3.core.results import RESULT_SUCCESS
 from pydantic import Field
 
