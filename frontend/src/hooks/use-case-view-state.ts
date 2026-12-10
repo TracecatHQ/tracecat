@@ -259,13 +259,28 @@ export function useCaseViewControls({
         layout: layout ?? view.layout ?? null,
       },
     })
-    replaceFilters(
-      viewToFilters({ ...view, ...updated, empty_rules: {} }).filters
-    )
+    const saved = viewToFilters({
+      ...view,
+      ...updated,
+      empty_rules: {},
+    }).filters
+    replaceFilters({
+      ...saved,
+      searchQuery: cases.filters.searchQuery,
+      searchMode: updated.query.search_term
+        ? saved.searchMode
+        : cases.filters.searchMode,
+      includeSubCases: updated.query.search_term
+        ? cases.filters.includeSubCases
+        : saved.includeSubCases,
+    })
   }, [
     view,
     updateView,
     replaceFilters,
+    cases.filters.searchQuery,
+    cases.filters.searchMode,
+    cases.filters.includeSubCases,
     currentQuery,
     currentSort,
     columns,
