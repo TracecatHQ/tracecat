@@ -91,6 +91,8 @@ async def stop_mcp_server() -> None:
         # On timeout, wait_for cancels the task and waits for it to finish.
         await asyncio.wait_for(task, timeout=5)
     except TimeoutError:
+        if not task.cancelled():
+            raise
         logger.warning("MCP server did not stop within 5s; cancelled it")
 
 

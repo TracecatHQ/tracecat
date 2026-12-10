@@ -1153,8 +1153,16 @@ def test_litellm_default_handlers_use_guarded_transport() -> None:
 def test_outbound_policy_refuses_to_start_without_litellm_hook(
     monkeypatch: pytest.MonkeyPatch, module_path: str, attribute: str
 ) -> None:
+    from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
+
     from tracecat.agent.gateway_outbound import install_outbound_http_policy
 
+    # The install patches factories before it raises; let monkeypatch undo that.
+    for name in ("create_async_transport", "create_httpx_proxy_mounts"):
+        for alias in (name, f"_{name}"):
+            original = AsyncHTTPHandler.__dict__.get(alias)
+            # A missing alias is set to None so monkeypatch deletes it on undo.
+            monkeypatch.setattr(AsyncHTTPHandler, alias, original, raising=False)
     monkeypatch.delattr(f"{module_path}.{attribute}")
     with pytest.raises(RuntimeError, match=attribute):
         install_outbound_http_policy()
