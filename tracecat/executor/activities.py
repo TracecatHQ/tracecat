@@ -159,21 +159,33 @@ async def _build_inline_persist_fallback(
     """Build ``PendingResultPersistence`` if the wire payload fits under the cap."""
     original_typename = type(result).__name__
 
-    def _prepare_pending_and_payload() -> tuple[PendingResultPersistence, bytes | None]:
+    def _prepare_pending_and_size() -> tuple[
+        PendingResultPersistence | None, int | None
+    ]:
+        # Check serialized JSON size before deserializing so multi-megabyte results
+        # never allocate a second in-memory copy on the outage path.
+        serialized = serialize_object(result)
+        if len(serialized) > INLINE_RESULT_FALLBACK_MAX_BYTES:
+            return None, len(serialized)
         # Normalize through storage's serializer so deferred persistence writes
         # the exact same JSON representation as in-activity S3ObjectStorage.store()
         # (e.g. timedelta -> "0:01:00", not Pydantic's ISO-8601 "PT1M").
-        normalized = deserialize_object(serialize_object(result))
+        normalized = deserialize_object(serialized)
         pending = PendingResultPersistence(
             key=key,
             data=normalized,
             typename=original_typename,
         )
         payload = _PAYLOAD_CONVERTER.to_payload(pending)
-        return pending, payload.data if payload is not None else None
+        if payload is None:
+            return None, None
+        payload_size = len(payload.data)
+        if payload_size > INLINE_RESULT_FALLBACK_MAX_BYTES:
+            return None, payload_size
+        return pending, payload_size
 
     try:
-        pending, payload_bytes = await asyncio.to_thread(_prepare_pending_and_payload)
+        pending, payload_size = await asyncio.to_thread(_prepare_pending_and_size)
     except Exception as encode_err:
         _INLINE_PERSIST_FALLBACK_SKIPPED.add(1, {"reason": "unencodable"})
         set_current_span_attributes(
@@ -185,10 +197,9 @@ async def _build_inline_persist_fallback(
             encode_error_type=type(encode_err).__name__,
         )
         return None
-    if payload_bytes is None:
+    if payload_size is None:
         return None
-    payload_size = len(payload_bytes)
-    if payload_size <= INLINE_RESULT_FALLBACK_MAX_BYTES:
+    if pending is not None:
         set_current_span_attributes(
             {
                 "tracecat.result_persistence.inline_fallback": True,

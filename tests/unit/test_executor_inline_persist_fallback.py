@@ -477,6 +477,71 @@ class TestExecuteActionInlineFallbackBoundary:
         decoded = converter.from_payload(payload)
         assert decoded["data"] == {"duration": "0:01:00"}
 
+    @pytest.mark.anyio
+    async def test_oversized_serialized_result_skips_deserialization(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Results whose serialized JSON exceeds the cap are rejected before deserializing."""
+        ws_id = uuid.uuid4()
+        role = _role(workspace_id=ws_id)
+        run_input = _run_input(allow_inline_persist_fallback=True)
+        started = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+        monkeypatch.setattr(config, "TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL", 0)
+        monkeypatch.setattr(
+            executor_activities, "RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS", 10_000.0
+        )
+        monkeypatch.setattr(
+            executor_activities, "INLINE_RESULT_FALLBACK_MAX_BYTES", 100
+        )
+
+        storage = MagicMock()
+        storage.store = AsyncMock(side_effect=HTTPClientError(error="outage"))
+        deserialize_spy = MagicMock(side_effect=AssertionError("must not deserialize"))
+        monkeypatch.setattr(executor_activities, "deserialize_object", deserialize_spy)
+        act_info = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            started_time=started,
+            scheduled_time=started,
+            start_to_close_timeout=timedelta(seconds=60),
+            schedule_to_close_timeout=None,
+            workflow_id="wf-1",
+            workflow_run_id="run-1",
+            activity_id="act-1",
+        )
+        prev_role = ctx_role.get()
+        try:
+            with (
+                patch.object(
+                    executor_activities.activity, "info", return_value=act_info
+                ),
+                patch.object(
+                    executor_activities.gate,
+                    "acquire",
+                    new=AsyncMock(return_value=None),
+                ),
+                patch(
+                    "tracecat.executor.activities.get_executor_backend",
+                    return_value=object(),
+                ),
+                patch(
+                    "tracecat.executor.activities.dispatch_action",
+                    new=AsyncMock(return_value={"payload": "x" * 500}),
+                ),
+                patch(
+                    "tracecat.executor.activities.get_object_storage",
+                    return_value=storage,
+                ),
+            ):
+                with pytest.raises(ApplicationError) as exc_info:
+                    await ExecutorActivities.execute_action_activity(run_input, role)
+        finally:
+            ctx_role.set(prev_role)
+
+        assert exc_info.value.non_retryable is True
+        deserialize_spy.assert_not_called()
+
 
 def _json_payloads(value: Any) -> Payloads:
     return Payloads(
