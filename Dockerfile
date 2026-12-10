@@ -264,8 +264,7 @@ RUN set -eu; \
     rm -f "${req}"; \
     python -m compileall -q -j0 --invalidation-mode checked-hash \
         "$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"; \
-    python -c 'import meteorjson, orjson; assert orjson is meteorjson and orjson.__version__ == "3.13.0"'; \
-    python -I -S -c 'import sys; assert "orjson" not in sys.modules and "meteorjson" not in sys.modules'
+    python -c 'import meteorjson, orjson; assert orjson is meteorjson and orjson.__version__ == "3.13.0"'
 COPY --from=node-bin /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-bin /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \

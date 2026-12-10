@@ -106,16 +106,39 @@ def test_lockfile_and_dockerfile_pin_meteorjson_and_exclude_orjson() -> None:
     assert "orjson" in excluded
 
     lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
-    versions = {pkg["name"]: pkg.get("version") for pkg in lock.get("package", [])}
-    assert "orjson" not in versions
-    assert "meteorjson" in versions
-    assert "meteorjson-orjson" in versions
+    packages = {pkg["name"]: pkg for pkg in lock.get("package", [])}
+    assert "orjson" not in packages
+    assert "meteorjson" in packages
+    assert "meteorjson-orjson" in packages
 
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     _, after_stage = dockerfile.split("AS sandbox-rootfs", 1)
     sandbox_stage = after_stage.split("\nFROM ", 1)[0]
-    assert f"meteorjson=={versions['meteorjson']}" in sandbox_stage
-    assert f"meteorjson-orjson=={versions['meteorjson-orjson']}" in sandbox_stage
+    assert f"meteorjson=={packages['meteorjson']['version']}" in sandbox_stage
+    assert (
+        f"meteorjson-orjson=={packages['meteorjson-orjson']['version']}"
+        in sandbox_stage
+    )
+
+    # Verify the two cp312 manylinux wheel hashes (x86_64 and aarch64) and the
+    # meteorjson-orjson wheel hash from uv.lock match the sandbox-rootfs stage.
+    meteorjson_wheels = packages["meteorjson"].get("wheels", [])
+    cp312_manylinux_hashes = [
+        wheel["hash"]
+        for wheel in meteorjson_wheels
+        if "-cp312-cp312-manylinux" in wheel["url"]
+        and (
+            wheel["url"].endswith("_x86_64.whl")
+            or wheel["url"].endswith("_aarch64.whl")
+        )
+    ]
+    assert len(cp312_manylinux_hashes) == 2
+    for wheel_hash in cp312_manylinux_hashes:
+        assert f"--hash={wheel_hash}" in sandbox_stage
+
+    shim_wheels = packages["meteorjson-orjson"].get("wheels", [])
+    assert len(shim_wheels) == 1
+    assert f"--hash={shim_wheels[0]['hash']}" in sandbox_stage
 
 
 def test_preupgrade_artifact_with_legacy_orjson_still_resolves_to_meteorjson(
