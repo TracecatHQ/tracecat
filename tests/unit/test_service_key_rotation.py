@@ -106,6 +106,19 @@ class TestConfigParsing:
 
         assert importlib.reload(config).TRACECAT__SERVICE_PREVIOUS_KEYS == expected
 
+    def test_rejects_too_many_previous_keys_without_echoing_secrets(
+        self, env: pytest.MonkeyPatch
+    ) -> None:
+        keys = [f"{idx:064x}" for idx in range(1, config.MAX_SERVICE_PREVIOUS_KEYS + 2)]
+        env.setenv("TRACECAT__SERVICE_KEY", PRIMARY_KEY)
+        env.setenv("TRACECAT__SERVICE_PREVIOUS_KEYS", ",".join(keys))
+
+        with pytest.raises(ValueError, match="at most") as exc_info:
+            importlib.reload(config)
+        message = str(exc_info.value)
+        for key in keys:
+            assert key not in message
+
 
 class TestServiceKeyAccessors:
     def test_get_service_keys_orders_primary_first_and_filters_blanks_and_dupes(
@@ -178,18 +191,26 @@ class TestServiceKeyAccessors:
     ) -> None:
         _set_keys(monkeypatch, primary=PRIMARY_KEY, previous=(PREVIOUS_KEY,))
         warnings: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        counter_adds: list[tuple[int, dict[str, str]]] = []
         monkeypatch.setattr(
             auth_secrets.logger,
             "warning",
             lambda *args, **kwargs: warnings.append((args, kwargs)),
         )
+        monkeypatch.setattr(
+            auth_secrets._PREVIOUS_SERVICE_KEY_VERIFICATIONS,
+            "add",
+            lambda amount, attrs: counter_adds.append((amount, attrs)),
+        )
 
         assert verify_service_key(PRIMARY_KEY) is True
         assert verify_service_key(WRONG_KEY) is False
         assert warnings == []
+        assert counter_adds == []
 
         assert verify_service_key(PREVIOUS_KEY) is True
         assert len(warnings) == 1
+        assert counter_adds == [(1, {"surface": "header"})]
         logged = repr(warnings[0])
         assert PREVIOUS_KEY not in logged
         assert PRIMARY_KEY not in logged
@@ -337,10 +358,16 @@ class TestDecodeServiceJwt:
     ) -> None:
         _set_keys(monkeypatch, primary=PRIMARY_KEY, previous=(PREVIOUS_KEY,))
         warnings: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        counter_adds: list[tuple[int, dict[str, str]]] = []
         monkeypatch.setattr(
             auth_secrets.logger,
             "warning",
             lambda *args, **kwargs: warnings.append((args, kwargs)),
+        )
+        monkeypatch.setattr(
+            auth_secrets._PREVIOUS_SERVICE_KEY_VERIFICATIONS,
+            "add",
+            lambda amount, attrs: counter_adds.append((amount, attrs)),
         )
 
         decode_service_jwt(
@@ -357,6 +384,7 @@ class TestDecodeServiceJwt:
                 required_claims=("iss", "aud", "iat", "exp", "sub"),
             )
         assert warnings == []
+        assert counter_adds == []
 
         decode_service_jwt(
             self._encode(PREVIOUS_KEY),
@@ -365,6 +393,9 @@ class TestDecodeServiceJwt:
             required_claims=("iss", "aud", "iat", "exp", "sub"),
         )
         assert len(warnings) == 1
+        assert counter_adds == [
+            (1, {"surface": "jwt", "audience": "test-aud", "issuer": "test-iss"})
+        ]
         logged = repr(warnings[0])
         assert PREVIOUS_KEY not in logged
         assert PRIMARY_KEY not in logged

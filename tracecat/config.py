@@ -850,6 +850,7 @@ observed secret-derived values.
 
 # === M2M config === #
 TRACECAT__SERVICE_KEY = os.environ.get("TRACECAT__SERVICE_KEY")
+MAX_SERVICE_PREVIOUS_KEYS = 5
 
 
 def _parse_service_previous_keys(primary_key: str | None) -> tuple[str, ...]:
@@ -860,6 +861,12 @@ def _parse_service_previous_keys(primary_key: str | None) -> tuple[str, ...]:
         if (key := part.strip()) and key not in seen:
             keys.append(key)
             seen.add(key)
+    if len(keys) > MAX_SERVICE_PREVIOUS_KEYS:
+        # Never echo any key value in the error message.
+        raise ValueError(
+            f"TRACECAT__SERVICE_PREVIOUS_KEYS supports at most "
+            f"{MAX_SERVICE_PREVIOUS_KEYS} keys (got {len(keys)})"
+        )
     return tuple(keys)
 
 
