@@ -2709,6 +2709,73 @@ class TriggerEmissionReceipt(Base):
     )
 
 
+TRIGGER_DISPATCH_OUTCOME_STATUS_CHECK = "status = 'dropped'"
+
+
+class TriggerDispatchOutcome(Base):
+    """Durable drop record for one ``event_outbox`` row (per-binding or row-level).
+
+    Drop-only table written via ``INSERT ... ON CONFLICT DO NOTHING`` in the
+    same transaction that deletes or stops an ``event_outbox`` row after a
+    permanent drop, entitlement miss, missing handler, or attempt-cap /
+    lease-expiry stop. Clean deliveries and in-flight retries write zero rows
+    here (retries rely on idempotent starts with the original
+    ``occurrence_key``). Row-level drops without a specific binding (missing
+    handler, permanent matcher failure, or lease-expired cap stop) persist with
+    ``binding_id IS NULL``.
+
+    Growth & retention: only terminal drops and attempt-cap stops write rows
+    here. Rows are reclaimed on workspace deletion via ``workspace_id``
+    ``ON DELETE CASCADE`` and indexed by ``(workspace_id, created_at)`` for a
+    follow-up scheduled retention/pruning job.
+    """
+
+    __tablename__ = "trigger_dispatch_outcome"
+    __table_args__ = (
+        CheckConstraint(TRIGGER_DISPATCH_OUTCOME_STATUS_CHECK, name="status"),
+        CheckConstraint("attempts >= 1", name="attempts_positive"),
+        Index(
+            "uq_trigger_dispatch_outcome_outbox_id_binding_id",
+            "outbox_id",
+            "binding_id",
+            unique=True,
+            postgresql_where=text("binding_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_trigger_dispatch_outcome_outbox_id_row_level",
+            "outbox_id",
+            unique=True,
+            postgresql_where=text("binding_id IS NULL"),
+        ),
+        Index(
+            "ix_trigger_dispatch_outcome_workspace_id_created_at",
+            "workspace_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    outbox_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    trigger_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    binding_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    occurrence_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), default="dropped", server_default="dropped", nullable=False
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class EventOutbox(Base):
     """One received event (one object) that still has to start its targets.
 
