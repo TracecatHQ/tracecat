@@ -586,8 +586,9 @@ export function TimeOfDayFilterOptions({
     value?.timezone ?? getBrowserTimezone()
   )
   const timezones = useMemo(() => getSupportedTimezones(timezone), [timezone])
-  const isSame = start === end
-  const isOvernight = !isSame && start > end
+  const isIncomplete = !start || !end
+  const isSame = !isIncomplete && start === end
+  const isOvernight = !isIncomplete && start > end
 
   const applyValue = (
     nextStart: string,
@@ -646,13 +647,17 @@ export function TimeOfDayFilterOptions({
             <input
               type="time"
               aria-label="Start time"
+              aria-invalid={!start || isSame}
               value={start}
               onChange={(e) => {
                 const nextStart = e.target.value
                 setStart(nextStart)
                 applyValue(nextStart, end, timezone)
               }}
-              className="flex h-7 w-full rounded-md border border-input bg-background px-2 text-xs tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              className={cn(
+                "flex h-7 w-full rounded-md border border-input bg-background px-2 text-xs tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                (!start || isSame) && "border-destructive"
+              )}
             />
           </label>
           <label className="space-y-1 text-xs">
@@ -660,13 +665,17 @@ export function TimeOfDayFilterOptions({
             <input
               type="time"
               aria-label="End time"
+              aria-invalid={!end || isSame}
               value={end}
               onChange={(e) => {
                 const nextEnd = e.target.value
                 setEnd(nextEnd)
                 applyValue(start, nextEnd, timezone)
               }}
-              className="flex h-7 w-full rounded-md border border-input bg-background px-2 text-xs tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              className={cn(
+                "flex h-7 w-full rounded-md border border-input bg-background px-2 text-xs tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                (!end || isSame) && "border-destructive"
+              )}
             />
           </label>
         </div>
@@ -689,6 +698,11 @@ export function TimeOfDayFilterOptions({
             ))}
           </select>
         </label>
+        {isIncomplete && (
+          <p className="text-[11px] text-destructive">
+            Enter both start and end times.
+          </p>
+        )}
         {isSame && (
           <p className="text-[11px] text-destructive">
             Start and end times must differ.

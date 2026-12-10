@@ -457,19 +457,15 @@ function sanitizeTimeOfDayFilter(value: unknown): CaseTimeOfDayFilter | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null
   }
-  const candidate = value as {
-    start?: unknown
-    end?: unknown
-    timezone?: unknown
-  }
-  const start = normalizeTimeHHMM(candidate.start)
-  const end = normalizeTimeHHMM(candidate.end)
+  const start = "start" in value ? normalizeTimeHHMM(value.start) : null
+  const end = "end" in value ? normalizeTimeHHMM(value.end) : null
   if (!start || !end || start === end) {
     return null
   }
+  const rawTimezone = "timezone" in value ? value.timezone : null
   const timezone =
-    typeof candidate.timezone === "string" && candidate.timezone.trim()
-      ? candidate.timezone.trim()
+    typeof rawTimezone === "string" && rawTimezone.trim()
+      ? rawTimezone.trim()
       : "UTC"
   return { start, end, timezone }
 }

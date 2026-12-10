@@ -609,8 +609,7 @@ function canonical(value: unknown): unknown {
 }
 
 function withoutDefaults(query: CaseViewQuery): CaseViewQuery {
-  const { hierarchy, created_time_of_day, ...rest } =
-    query as CaseCriteria_Output
+  const { hierarchy, created_time_of_day, ...rest } = query
   const normalized: CaseViewQuery =
     hierarchy === "top_level" ? { ...rest, hierarchy } : { ...rest }
   if (created_time_of_day) {
