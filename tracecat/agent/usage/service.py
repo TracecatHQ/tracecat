@@ -5,7 +5,6 @@ from decimal import Decimal
 
 from sqlalchemy import Insert, and_, case, func, insert, literal, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
-from sqlalchemy.exc import IntegrityError
 
 from tracecat.agent.catalog.pricing import price_usage
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
@@ -14,16 +13,12 @@ from tracecat.agent.metrics import record_usage_record_failure
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
-from tracecat.db.errors import is_foreign_key_violation
 from tracecat.db.models import AgentSession, AgentSessionUsage, AgentUsage
 from tracecat.identifiers import InternalServiceID
 from tracecat.logger import logger
 from tracecat.service import BaseWorkspaceService
 
 _STATEMENT_TIMEOUT = text("SET LOCAL statement_timeout = '10s'")
-_SESSION_USAGE_SESSION_FOREIGN_KEY = (
-    "fk_agent_session_usage_session_id_workspace_id_agent_session"
-)
 _TOTAL_COLUMNS = (
     "input_tokens",
     "output_tokens",
@@ -37,7 +32,8 @@ _TOTAL_COLUMNS = (
 def _add_to_session_usage(ledger_insert: Insert) -> Insert:
     """Wrap a ledger insert so the same statement adds it to its session's totals.
 
-    A session that does not exist, or is in another workspace, gets no totals.
+    A session that does not exist, is in another workspace, or is deleted
+    concurrently gets no totals.
     """
     call = ledger_insert.returning(
         AgentUsage.session_id,
@@ -59,13 +55,16 @@ def _add_to_session_usage(ledger_insert: Insert) -> Insert:
             call.c.cache_write_tokens,
             func.coalesce(call.c.cost_usd, 0),
             case((call.c.cost_usd.is_(None), literal(1)), else_=literal(0)),
-        ).join(
+        )
+        .join(
             AgentSession,
             and_(
                 AgentSession.id == call.c.session_id,
                 AgentSession.workspace_id == call.c.workspace_id,
             ),
-        ),
+        )
+        # Blocks a concurrent session delete; one that commits first drops the row.
+        .with_for_update(read=True, key_share=True, of=AgentSession),
     )
     return totals.on_conflict_do_update(
         index_elements=[AgentSessionUsage.session_id],
@@ -88,14 +87,11 @@ class AgentUsageService(BaseWorkspaceService):
         service_id: InternalServiceID,
         target: LLMCallTarget,
         usage: LLMUsage,
-        add_to_session_usage: bool = True,
     ) -> None:
-        """Insert one ledger row for a completed call.
+        """Insert one ledger row for a completed call and add it to its session's totals.
 
         Cost is the reported cost for providers that report their bill, else
-        the catalog row's rates. With neither, ``cost_usd`` is null. With
-        ``add_to_session_usage``, the same statement adds the call to its
-        session's totals.
+        the catalog row's rates. With neither, ``cost_usd`` is null.
         """
         cost = (
             usage.reported_cost_usd
@@ -127,11 +123,7 @@ class AgentUsageService(BaseWorkspaceService):
             cache_write_tokens=usage.cache_write_tokens,
             cost_usd=cost,
         )
-        await self.session.execute(
-            _add_to_session_usage(ledger_insert)
-            if add_to_session_usage
-            else ledger_insert
-        )
+        await self.session.execute(_add_to_session_usage(ledger_insert))
 
     async def _catalog_cost(
         self, catalog_id: uuid.UUID, usage: LLMUsage
@@ -171,25 +163,9 @@ async def record_llm_usage(
     try:
         async with AgentUsageService.with_session(role=role) as service:
             await service.session.execute(_STATEMENT_TIMEOUT)
-            try:
-                await service.add_llm_call(
-                    attribution, service_id=service_id, target=target, usage=usage
-                )
-            except IntegrityError as exc:
-                if not is_foreign_key_violation(
-                    exc, _SESSION_USAGE_SESSION_FOREIGN_KEY
-                ):
-                    raise
-                # The session was deleted mid-write; keep the ledger row alone.
-                await service.session.rollback()
-                await service.session.execute(_STATEMENT_TIMEOUT)
-                await service.add_llm_call(
-                    attribution,
-                    service_id=service_id,
-                    target=target,
-                    usage=usage,
-                    add_to_session_usage=False,
-                )
+            await service.add_llm_call(
+                attribution, service_id=service_id, target=target, usage=usage
+            )
             await service.session.commit()
     except Exception as exc:
         record_usage_record_failure(service_id=service_id)
