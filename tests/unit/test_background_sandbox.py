@@ -19,6 +19,8 @@ def test_background_workflows_load_in_sandbox() -> None:
                 from tracecat.background import worker
                 from tracecat.background.sandbox import new_sandbox_runner
 
+                assert worker.BACKGROUND_WORKFLOWS, "no background workflows registered"
+
                 async def validate():
                     for cls in worker.BACKGROUND_WORKFLOWS:
                         definition = workflow._Definition.must_from_class(cls)
