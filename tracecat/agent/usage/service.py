@@ -10,7 +10,7 @@ from sqlalchemy import Insert, and_, case, func, insert, literal, or_, select, t
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
 from tracecat.agent.metrics import record_usage_record_failure
-from tracecat.agent.usage.parsers import _finite_number
+from tracecat.agent.usage.parsers import finite_number
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -39,7 +39,7 @@ _TOTAL_COLUMNS = (
 
 
 def _rate(metadata: Mapping[str, Any], key: str) -> Decimal | None:
-    number = _finite_number(metadata.get(key))
+    number = finite_number(metadata.get(key))
     return Decimal(str(number)) if number is not None and number >= 0 else None
 
 

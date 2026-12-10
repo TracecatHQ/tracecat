@@ -11,14 +11,14 @@ from typing import Any
 from tracecat.agent.usage.types import LLMUsage
 
 
-def _finite_number(value: object) -> int | float | None:
+def finite_number(value: object) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return value if math.isfinite(value) else None
 
 
 def _count(value: object) -> int:
-    number = _finite_number(value)
+    number = finite_number(value)
     return 0 if number is None else max(int(number), 0)
 
 
