@@ -14,7 +14,6 @@ import asyncpg
 from sqlalchemy.exc import (
     DBAPIError,
     DisconnectionError,
-    OperationalError,
 )
 from sqlalchemy.exc import (
     InterfaceError as SQLAlchemyInterfaceError,
@@ -37,12 +36,13 @@ from tracecat.runtime.errors import (
 )
 
 _TRANSIENT_DB_ERRORS: tuple[type[BaseException], ...] = (
-    OperationalError,
     SQLAlchemyInterfaceError,
     SQLAlchemyTimeoutError,
     DisconnectionError,
     asyncpg.PostgresConnectionError,
-    asyncpg.OperatorInterventionError,
+    asyncpg.AdminShutdownError,
+    asyncpg.CrashShutdownError,
+    asyncpg.CannotConnectNowError,
     asyncpg.TooManyConnectionsError,
     asyncpg.InterfaceError,
     asyncpg.InternalClientError,

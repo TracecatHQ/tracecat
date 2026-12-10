@@ -45,13 +45,7 @@ DB_CONNECTION_LOST_MIN_RETRY_SECONDS = 1.0
 DB_CONNECTION_LOST_MAX_RETRY_SECONDS = 2.0
 ERROR_OWNER_HEADER = "X-Tracecat-Error-Owner"
 PLATFORM_ERROR_OWNER = "platform"
-_GATEWAY_TRANSPORT_ERRORS = (
-    httpx.ConnectError,
-    httpx.ConnectTimeout,
-    httpx.ReadError,
-    httpx.WriteError,
-    httpx.RemoteProtocolError,
-)
+_GATEWAY_TRANSPORT_ERRORS = (httpx.TransportError,)
 
 
 def _error_code_503(response: httpx.Response) -> str | None:

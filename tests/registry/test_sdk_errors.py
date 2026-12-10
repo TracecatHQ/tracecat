@@ -123,8 +123,20 @@ def test_platform_header_on_4xx_never_escalates_to_gateway_unavailable() -> None
 
 
 @pytest.mark.anyio
-async def test_uds_connect_error_raises_gateway_unavailable_error(
+@pytest.mark.parametrize(
+    ("transport_exc", "expected_detail"),
+    [
+        (httpx.ConnectError("uds refused"), "ConnectError"),
+        (httpx.ReadTimeout("gateway stalled"), "ReadTimeout"),
+        (httpx.WriteTimeout("gateway write stalled"), "WriteTimeout"),
+        (httpx.PoolTimeout("gateway pool exhausted"), "PoolTimeout"),
+    ],
+    ids=["connect-error", "read-timeout", "write-timeout", "pool-timeout"],
+)
+async def test_uds_transport_error_raises_gateway_unavailable_error(
     monkeypatch: pytest.MonkeyPatch,
+    transport_exc: httpx.TransportError,
+    expected_detail: str,
 ) -> None:
     client = TracecatClient(
         action_gateway_socket="/tmp/nonexistent-gateway.sock",
@@ -135,7 +147,7 @@ async def test_uds_connect_error_raises_gateway_unavailable_error(
     async def failing_request(
         self: httpx.AsyncClient, *_args: object, **_kwargs: object
     ) -> httpx.Response:
-        raise httpx.ConnectError("uds refused")
+        raise transport_exc
 
     monkeypatch.setattr(httpx.AsyncClient, "request", failing_request)
 
@@ -143,4 +155,4 @@ async def test_uds_connect_error_raises_gateway_unavailable_error(
         await client.get("/cases")
 
     assert exc_info.value.status_code == 503
-    assert exc_info.value.detail == "ConnectError"
+    assert exc_info.value.detail == expected_detail

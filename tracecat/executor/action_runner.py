@@ -22,6 +22,7 @@ import functools
 import math
 import os
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -136,6 +137,12 @@ def _get_site_packages_dir() -> Path | None:
 # Keeps the whole message under the 2048-char cap that
 # EventFailure.sanitize_error_text applies before the UI sees it.
 _WORKLOAD_STDERR_MESSAGE_CHARS = 1900
+
+# Signals indicating host termination/eviction of the outer direct subprocess
+# rather than workload crashes such as SIGABRT or SIGSEGV.
+_DIRECT_HOST_TERMINATION_RETURNCODES = frozenset(
+    {-signal.SIGTERM, -signal.SIGKILL, -signal.SIGINT}
+)
 
 
 def _sandbox_failure_message(
@@ -435,7 +442,7 @@ class ActionRunner:
                 return result.output
 
             if result.error_code is SandboxErrorCode.PLATFORM_GATEWAY_UNAVAILABLE:
-                if confirm_platform_gateway_unavailable(
+                if await confirm_platform_gateway_unavailable(
                     executor_token=resolved_context.executor_token,
                     socket_path=action_gateway_socket,
                 ):
@@ -625,10 +632,13 @@ class ActionRunner:
                 filename="<subprocess>",
                 function="execute_action",
             )
-        # Check for host signal death vs workload exit.
-        if proc.returncode is None or proc.returncode < 0:
+        # Check for host termination signals vs workload crashes/exits.
+        if (
+            proc.returncode is None
+            or proc.returncode in _DIRECT_HOST_TERMINATION_RETURNCODES
+        ):
             logger.error(
-                "Subprocess terminated by signal",
+                "Subprocess terminated by host signal",
                 action=input.task.action,
                 returncode=proc.returncode,
                 stderr_bytes=len(stderr),
@@ -680,7 +690,7 @@ class ActionRunner:
             result_data.get("error_code")
             == SandboxErrorCode.PLATFORM_GATEWAY_UNAVAILABLE
             and resolved_context is not None
-            and confirm_platform_gateway_unavailable(
+            and await confirm_platform_gateway_unavailable(
                 executor_token=resolved_context.executor_token,
                 socket_path=action_gateway_socket_path(),
             )

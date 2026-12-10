@@ -214,6 +214,30 @@ def to_json_safe(value):
         return value.decode("utf-8", errors="replace")
     return repr(value)
 
+def _is_gateway_unavailable_error(error):
+    sdk_exceptions = sys.modules.get("tracecat_registry.sdk.exceptions")
+    if sdk_exceptions is None:
+        return False
+    gateway_error_cls = getattr(
+        sdk_exceptions, "TracecatGatewayUnavailableError", None
+    )
+    if not isinstance(gateway_error_cls, type):
+        return False
+    seen = set()
+    pending = [error]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, gateway_error_cls):
+            return True
+        for following in (current.__cause__, current.__context__):
+            if following is not None:
+                pending.append(following)
+    return False
+
+
 def main():
     """Execute user script and capture results."""
     work_dir = "{work_dir}"
@@ -273,6 +297,8 @@ def main():
     except Exception as e:
         result["error"] = f"{{type(e).__name__}}: {{e}}"
         result["traceback"] = traceback.format_exc()
+        if _is_gateway_unavailable_error(e):
+            result["error_code"] = "platform_gateway_unavailable"
 
     finally:
         result["stdout"] = sys.stdout.getvalue()

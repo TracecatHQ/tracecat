@@ -214,7 +214,7 @@ class ExecutorBackend(ABC):
             )
             return ExecutorResultSuccess(result=result)
         except SandboxActionGatewayError as e:
-            if confirm_platform_gateway_unavailable(
+            if await confirm_platform_gateway_unavailable(
                 executor_token=resolved_context.executor_token,
                 socket_path=action_gateway_socket_path(),
             ):

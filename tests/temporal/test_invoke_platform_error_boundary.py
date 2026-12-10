@@ -13,6 +13,7 @@ import contextlib
 import errno
 import json
 import shutil
+import signal
 import tempfile
 import uuid
 from collections.abc import AsyncGenerator, Callable, Iterator
@@ -138,7 +139,7 @@ def _reset_test_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     clear_recorded_platform_gateway_errors()
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 async def temporal_env() -> AsyncGenerator[WorkflowEnvironment, None]:
     async with await WorkflowEnvironment.start_local(
         data_converter=get_data_converter(compression_enabled=False),
@@ -772,6 +773,45 @@ async def test_direct_backend_host_failures_are_platform(
     )
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
     assert search_owner == RuntimeErrorOwner.PLATFORM.value
+
+
+@pytest.mark.anyio
+async def test_direct_backend_workload_sigabrt_stays_user_owned(
+    temporal_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Workload crash signal (-SIGABRT) on DirectBackend stays USER-owned."""
+    _patch_prepare_context(monkeypatch)
+    monkeypatch.setattr(config, "TRACECAT__LOCAL_REPOSITORY_ENABLED", True)
+    _make_setpriv_passthrough(monkeypatch)
+    runner = ActionRunner(cache_dir=tmp_path / "artifacts")
+    monkeypatch.setattr(
+        "tracecat.executor.backends.direct.get_action_runner", lambda: runner
+    )
+    mock_proc = AsyncMock()
+    mock_proc.returncode = -signal.SIGABRT
+    monkeypatch.setattr(
+        action_runner_module.asyncio,
+        "create_subprocess_exec",
+        AsyncMock(return_value=mock_proc),
+    )
+    monkeypatch.setattr(
+        action_runner_module,
+        "communicate_process_group",
+        AsyncMock(return_value=(b"", b"")),
+    )
+
+    classification, search_owner, _ = await _run_failing_workflow(
+        temporal_env,
+        run_args=_run_args(),
+        backend=DirectBackend(),
+        monkeypatch=monkeypatch,
+    )
+
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.ACTION_EXECUTION_FAILED
+    assert search_owner == RuntimeErrorOwner.USER.value
 
 
 # ---------------------------------------------------------------------------

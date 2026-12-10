@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import os
 import shutil
@@ -750,6 +751,36 @@ async def _download_registry_artifact(
     )
 
 
+_TRANSIENT_HOST_ERRNOS = frozenset(
+    {
+        errno.EAGAIN,
+        errno.EWOULDBLOCK,
+        errno.EBUSY,
+        errno.EINTR,
+        errno.EIO,
+        errno.ESTALE,
+        errno.ETIMEDOUT,
+        errno.ECONNRESET,
+        errno.ECONNABORTED,
+        errno.EPIPE,
+        errno.ENETUNREACH,
+        errno.EHOSTUNREACH,
+    }
+)
+
+
+def _is_transient_host_oserror(error: OSError) -> bool:
+    """Return True for genuinely transient host/network OSErrors.
+
+    Deterministic local filesystem errors (``EACCES``, ``EPERM``, ``EROFS``,
+    ``ENOSPC``, ``ENOTDIR``, ``EINVAL``) return False so retries do not loop
+    on persistent misconfiguration.
+    """
+    if isinstance(error, (ConnectionError, TimeoutError)):
+        return True
+    return error.errno in _TRANSIENT_HOST_ERRNOS
+
+
 async def _download_s3_artifact(
     artifact_uri: str,
     output_path: Path,
@@ -781,6 +812,9 @@ async def _download_s3_artifact(
 
         ensure_capacity = ensure_download_capacity
 
+    # Capture sanitized replacements and raise after exiting the handler so
+    # Python does not attach the original transport exception via __context__.
+    load_error: RegistryArtifactLoadError | None = None
     try:
         await blob.download_file_to_path(
             key=key,
@@ -796,17 +830,17 @@ async def _download_s3_artifact(
     except FileNotFoundError as exc:
         safe_uri = _artifact_uri_for_logging(artifact_uri)
         logger.error("Registry artifact not found in storage", artifact_uri=safe_uri)
-        raise RegistryArtifactLoadError(
+        load_error = RegistryArtifactLoadError(
             "Tracecat could not find the action runtime artifact",
             retryable=False,
             cause=exc,
-        ) from None
+        )
     except StorageDownloadError as exc:
-        raise RegistryArtifactLoadError(
+        load_error = RegistryArtifactLoadError(
             "Tracecat could not download the action runtime artifact",
             retryable=exc.retryable,
             cause=exc,
-        ) from None
+        )
     except (
         BotoConnectionError,
         HTTPClientError,
@@ -814,40 +848,50 @@ async def _download_s3_artifact(
         aiohttp.ClientError,
         ConnectionError,
         TimeoutError,
-        OSError,
     ) as exc:
-        retryable = not isinstance(exc, SSLError)
-        raise RegistryArtifactLoadError(
+        load_error = RegistryArtifactLoadError(
             "Tracecat could not download the action runtime artifact",
-            retryable=retryable,
+            retryable=not isinstance(exc, SSLError),
             cause=exc,
-        ) from None
+        )
+    except OSError as exc:
+        load_error = RegistryArtifactLoadError(
+            "Tracecat could not download the action runtime artifact",
+            retryable=_is_transient_host_oserror(exc),
+            cause=exc,
+        )
     except ClientError as exc:
         status_code = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
         error_code = exc.response.get("Error", {}).get("Code")
-        retryable = (
-            isinstance(status_code, int) and status_code >= 500
-        ) or error_code in {
-            "InternalError",
-            "ServiceUnavailable",
-            "SlowDown",
-            "RequestTimeout",
-            "500",
-            "502",
-            "503",
-            "504",
-        }
-        raise RegistryArtifactLoadError(
+        if status_code == 501:
+            retryable = False
+        else:
+            retryable = (
+                isinstance(status_code, int) and status_code >= 500
+            ) or error_code in {
+                "InternalError",
+                "ServiceUnavailable",
+                "SlowDown",
+                "RequestTimeout",
+                "500",
+                "502",
+                "503",
+                "504",
+            }
+        load_error = RegistryArtifactLoadError(
             "Tracecat could not download the action runtime artifact",
             retryable=retryable,
             cause=exc,
-        ) from None
+        )
     except (BotoCoreError, ValueError) as exc:
-        raise RegistryArtifactLoadError(
+        load_error = RegistryArtifactLoadError(
             "Tracecat could not download the action runtime artifact",
             retryable=False,
             cause=exc,
-        ) from None
+        )
+
+    if load_error is not None:
+        raise load_error
 
 
 def compute_registry_artifact_cache_key(artifact_uri: str) -> str:
@@ -1259,7 +1303,11 @@ class RegistryArtifactCache(RegistryArtifactCacheStorage):
             ) as exc:
                 raise RegistryArtifactLoadError(
                     "Tracecat could not materialize the action runtime artifact",
-                    retryable=isinstance(exc, OSError),
+                    retryable=(
+                        _is_transient_host_oserror(exc)
+                        if isinstance(exc, OSError)
+                        else False
+                    ),
                     cause=exc,
                 ) from exc
             yield registry_paths

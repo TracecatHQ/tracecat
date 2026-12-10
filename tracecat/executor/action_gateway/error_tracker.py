@@ -9,8 +9,9 @@ and the host corroborates claims against that record or a direct UDS probe.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
-import socket
 import threading
 from collections import OrderedDict
 from pathlib import Path
@@ -57,24 +58,26 @@ def clear_recorded_platform_gateway_errors() -> None:
         _recorded_token_digests.clear()
 
 
-def is_gateway_socket_unavailable(socket_path: Path | None) -> bool:
-    """Probe the host-side Action Gateway Unix socket to confirm an outage."""
+async def is_gateway_socket_unavailable(socket_path: Path | None) -> bool:
+    """Asynchronously probe the host-side Action Gateway Unix socket."""
     if socket_path is None:
         return False
     if not socket_path.exists():
         return True
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        sock.settimeout(_UDS_PROBE_TIMEOUT_SECONDS)
-        sock.connect(str(socket_path))
-        return False
-    except OSError:
+        _reader, writer = await asyncio.wait_for(
+            asyncio.open_unix_connection(str(socket_path)),
+            timeout=_UDS_PROBE_TIMEOUT_SECONDS,
+        )
+    except (OSError, TimeoutError):
         return True
-    finally:
-        sock.close()
+    writer.close()
+    with contextlib.suppress(OSError):
+        await writer.wait_closed()
+    return False
 
 
-def confirm_platform_gateway_unavailable(
+async def confirm_platform_gateway_unavailable(
     *,
     executor_token: str | None,
     socket_path: Path | None,
@@ -87,4 +90,4 @@ def confirm_platform_gateway_unavailable(
     """
     if has_recorded_platform_gateway_error(executor_token):
         return True
-    return is_gateway_socket_unavailable(socket_path)
+    return await is_gateway_socket_unavailable(socket_path)

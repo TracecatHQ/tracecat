@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import io
 import os
 import signal
@@ -422,6 +423,91 @@ class TestRegistryArtifactCache:
 
         assert exc_info.value.retryable is False
         assert exc_info.value.classification.cause_type == "FileNotFoundError"
+        assert exc_info.value.__cause__ is None
+        assert exc_info.value.__context__ is None
+
+    @pytest.mark.anyio
+    async def test_download_artifact_sanitizes_context_and_marks_http_501_non_retryable(
+        self, temp_cache_dir: Path
+    ) -> None:
+        """Sanitized download errors drop __context__ and treat HTTP 501 as non-retryable."""
+        from typing import Any, cast
+
+        from botocore.exceptions import ClientError
+
+        from tracecat.storage.blob import _is_retryable_download_client_error
+
+        cache = RegistryArtifactCache(temp_cache_dir)
+        artifact = TarballArtifact(
+            uri="s3://bucket/path/site-packages.tar.gz",
+            cache_key="http-501-test",
+        )
+        ctx = cache._context_for(artifact.cache_key)
+        output_path = temp_cache_dir / "artifact.tar.gz"
+        client_error = ClientError(
+            cast(
+                Any,
+                {
+                    "Error": {
+                        "Code": "InternalError",
+                        "Message": "secret-bucket-detail",
+                    },
+                    "ResponseMetadata": {"HTTPStatusCode": 501},
+                },
+            ),
+            "GetObject",
+        )
+        assert (
+            _is_retryable_download_client_error(
+                client_error, error_code="InternalError"
+            )
+            is False
+        )
+
+        with patch(
+            "tracecat.executor.registry_artifacts.blob.download_file_to_path",
+            new_callable=AsyncMock,
+            side_effect=client_error,
+        ):
+            with pytest.raises(RegistryArtifactLoadError) as exc_info:
+                await artifact.download(ctx, output_path)
+
+        assert exc_info.value.retryable is False
+        assert exc_info.value.__cause__ is None
+        assert exc_info.value.__context__ is None
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("err", "expected_retryable"),
+        [
+            (OSError(errno.EACCES, "permission denied"), False),
+            (OSError(errno.EROFS, "read-only filesystem"), False),
+            (OSError(errno.EAGAIN, "temporarily unavailable"), True),
+        ],
+        ids=["eacces-non-retryable", "erofs-non-retryable", "eagain-retryable"],
+    )
+    async def test_download_artifact_oserror_retryability(
+        self, temp_cache_dir: Path, err: OSError, expected_retryable: bool
+    ) -> None:
+        cache = RegistryArtifactCache(temp_cache_dir)
+        artifact = TarballArtifact(
+            uri="s3://bucket/path/site-packages.tar.gz",
+            cache_key="oserror-test",
+        )
+        ctx = cache._context_for(artifact.cache_key)
+        output_path = temp_cache_dir / "artifact.tar.gz"
+
+        with patch(
+            "tracecat.executor.registry_artifacts.blob.download_file_to_path",
+            new_callable=AsyncMock,
+            side_effect=err,
+        ):
+            with pytest.raises(RegistryArtifactLoadError) as exc_info:
+                await artifact.download(ctx, output_path)
+
+        assert exc_info.value.retryable is expected_retryable
+        assert exc_info.value.__cause__ is None
+        assert exc_info.value.__context__ is None
 
     @pytest.mark.anyio
     async def test_invalid_artifact_uri_suppresses_identifiers(

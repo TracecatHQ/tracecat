@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncpg
 import httpx
 import pytest
 from botocore.exceptions import EndpointConnectionError
+from sqlalchemy.exc import OperationalError
 
 from tracecat.exceptions import (
     EntitlementRequired,
@@ -18,6 +20,7 @@ from tracecat.executor.platform_errors import (
     PlatformConfigurationError,
     PlatformDatabaseUnavailableError,
     RegistryArtifactLoadError,
+    is_transient_db_error,
 )
 from tracecat.executor.registry_artifacts import (
     RegistryArtifactCacheLeaseContentionError,
@@ -301,3 +304,39 @@ def test_third_party_exceptions_in_execution_error_stay_user_owned(
 
     assert result.owner is RuntimeErrorOwner.USER
     assert result.kind is RuntimeErrorKind.ACTION_EXECUTION_FAILED
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(
+            OperationalError(
+                "SELECT 1", {}, asyncpg.ConnectionFailureError("lost conn")
+            ),
+            True,
+            id="operational-wrapping-connection-failure",
+        ),
+        pytest.param(
+            asyncpg.CannotConnectNowError("starting up"),
+            True,
+            id="cannot-connect-now",
+        ),
+        pytest.param(
+            OperationalError(
+                "SELECT 1", {}, asyncpg.InvalidPasswordError("bad password")
+            ),
+            False,
+            id="operational-wrapping-invalid-password",
+        ),
+        pytest.param(
+            asyncpg.QueryCanceledError("statement timeout"),
+            False,
+            id="query-canceled-statement-timeout",
+        ),
+    ],
+)
+def test_is_transient_db_error_excludes_auth_and_statement_timeouts(
+    error: Exception,
+    expected: bool,
+) -> None:
+    assert is_transient_db_error(error) is expected

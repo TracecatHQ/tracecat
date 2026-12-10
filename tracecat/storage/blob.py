@@ -74,6 +74,8 @@ def _is_retryable_download_client_error(
 ) -> bool:
     """Return True when an S3 ClientError reflects a transient service fault."""
     status_code = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    if status_code == 501:
+        return False
     if isinstance(status_code, int) and status_code >= 500:
         return True
     return error_code in _RETRYABLE_STORAGE_ERROR_CODES

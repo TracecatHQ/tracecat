@@ -155,3 +155,14 @@ def test_backoff_bounds(script: str, header: str, low: float, high: float) -> No
     wrapper = _load(script)
     response = httpx.Response(503, headers={"Retry-After": header})
     assert low <= wrapper["_tenant_busy_delay"](response, 0) <= high
+
+
+@pytest.mark.parametrize("script", _SCRIPTS)
+def test_wrappers_detect_gateway_unavailable_error(script: str) -> None:
+    """Both nsjail and unsafe-pid wrappers detect TracecatGatewayUnavailableError."""
+    from tracecat_registry.sdk.exceptions import TracecatGatewayUnavailableError
+
+    wrapper = _load(script)
+    is_gw_error = wrapper["_is_gateway_unavailable_error"]
+    assert is_gw_error(TracecatGatewayUnavailableError("gateway 503")) is True
+    assert is_gw_error(ValueError("ordinary user error")) is False
