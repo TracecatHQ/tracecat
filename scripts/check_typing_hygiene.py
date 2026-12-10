@@ -43,6 +43,18 @@ _HYGIENE_IGNORE_RE = re.compile(
     re.IGNORECASE,
 )
 _HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_GIT_ESCAPE_RE = re.compile(r'\\([0-7]{3}|[abfnrtv"\\])')
+_GIT_SIMPLE_ESCAPES = {
+    "a": "\a",
+    "b": "\b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+    '"': '"',
+    "\\": "\\",
+}
 
 _PYDANTIC_BASES = frozenset(
     {"BaseModel", "BaseSettings", "RootModel", "Schema", "Variant"}
@@ -62,7 +74,8 @@ _NON_PYDANTIC_BASES = frozenset(
     }
 )
 _ERR_STR_VARS = frozenset({"e", "err", "exc", "error"})
-_ERR_MSG_VARS = frozenset({"err", "err_msg", "error_msg", "error_message", "exc_msg"})
+_EXPLICIT_ERR_MSG_VARS = frozenset({"err_msg", "error_msg", "error_message", "exc_msg"})
+_ERR_STR_ANNOTATED_VARS = _EXPLICIT_ERR_MSG_VARS | {"err"}
 _STR_NORMALIZERS = frozenset({"lower", "upper", "casefold", "strip"})
 _STR_MATCH_METHODS = frozenset({"startswith", "endswith", "find"})
 _ERR_FLOW_MSG = (
@@ -83,6 +96,20 @@ class Violation:
     def format(self) -> str:
         """Render as ``path:line: [rule] message``."""
         return f"{self.path}:{self.lineno}: [{self.rule}] {self.message}"
+
+
+@dataclass(frozen=True, slots=True)
+class _ModuleBindings:
+    """Resolved typing and Pydantic import aliases for a single module."""
+
+    cast_names: frozenset[str]
+    typing_modules: frozenset[str]
+    annotated_names: frozenset[str]
+    pydantic_modules: frozenset[str]
+    pydantic_base_names: frozenset[str]
+    field_names: frozenset[str]
+    private_attr_names: frozenset[str]
+    imports_pydantic: bool
 
 
 def _is_test_file(path: Path) -> bool:
@@ -194,9 +221,16 @@ def _iter_imports(stmts: Sequence[ast.stmt]) -> list[ast.Import | ast.ImportFrom
     return imports
 
 
-def _collect_cast_bindings(tree: ast.Module) -> tuple[set[str], set[str]]:
+def _collect_bindings(tree: ast.Module) -> _ModuleBindings:
     cast_names: set[str] = set()
     typing_modules: set[str] = set()
+    annotated_names: set[str] = {"Annotated"}
+    pydantic_modules: set[str] = set()
+    pydantic_base_names: set[str] = set(_PYDANTIC_BASES)
+    field_names: set[str] = {"Field"}
+    private_attr_names: set[str] = {"PrivateAttr"}
+    imports_pydantic = False
+
     for node in _iter_imports(tree.body):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -205,32 +239,120 @@ def _collect_cast_bindings(tree: ast.Module) -> tuple[set[str], set[str]]:
                     typing_modules.add(local)
                 else:
                     cast_names.discard(local)
+                if alias.name.startswith(
+                    ("pydantic", "pydantic_settings", "tracecat.core.schemas")
+                ):
+                    pydantic_modules.add(local)
+                    imports_pydantic = True
         else:
             mod = node.module or ""
+            is_typing = mod in {"typing", "typing_extensions"}
+            is_pydantic_mod = mod.startswith(
+                ("pydantic", "pydantic_settings", "tracecat.core.schemas")
+            )
+            if is_pydantic_mod or mod.endswith(".schemas") or mod == "schemas":
+                imports_pydantic = True
             for alias in node.names:
                 if alias.name == "*":
                     continue
                 local = alias.asname or alias.name
-                if mod in {"typing", "typing_extensions"} and alias.name == "cast":
+                if is_typing and alias.name == "cast":
                     cast_names.add(local)
                 else:
                     cast_names.discard(local)
-    return cast_names, typing_modules
+                if is_typing and alias.name == "Annotated":
+                    annotated_names.add(local)
+                if is_pydantic_mod:
+                    if alias.name in _PYDANTIC_BASES:
+                        pydantic_base_names.add(local)
+                    elif alias.name == "Field":
+                        field_names.add(local)
+                    elif alias.name == "PrivateAttr":
+                        private_attr_names.add(local)
+                else:
+                    if local == "Field":
+                        field_names.discard(local)
+                    if local == "PrivateAttr":
+                        private_attr_names.discard(local)
+
+    return _ModuleBindings(
+        cast_names=frozenset(cast_names),
+        typing_modules=frozenset(typing_modules),
+        annotated_names=frozenset(annotated_names),
+        pydantic_modules=frozenset(pydantic_modules),
+        pydantic_base_names=frozenset(pydantic_base_names),
+        field_names=frozenset(field_names),
+        private_attr_names=frozenset(private_attr_names),
+        imports_pydantic=imports_pydantic,
+    )
 
 
-def _is_typing_cast(node: ast.Call, cast_names: set[str], modules: set[str]) -> bool:
+def _is_typing_cast(node: ast.Call, bindings: _ModuleBindings) -> bool:
     func = node.func
     if isinstance(func, ast.Name):
-        return func.id in cast_names
+        return func.id in bindings.cast_names
     return (
         isinstance(func, ast.Attribute)
         and func.attr == "cast"
         and isinstance(func.value, ast.Name)
-        and func.value.id in modules
+        and func.value.id in bindings.typing_modules
     )
 
 
-def _is_error_string_expr(expr: ast.expr, exc_vars: set[str]) -> bool:
+def _is_pydantic_symbol_call(
+    expr: ast.expr,
+    direct_names: frozenset[str],
+    attr_name: str,
+    pydantic_modules: frozenset[str],
+) -> bool:
+    if not isinstance(expr, ast.Call):
+        return False
+    func = expr.func
+    if isinstance(func, ast.Name):
+        return func.id in direct_names
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == attr_name
+        and isinstance(func.value, ast.Name)
+        and func.value.id in pydantic_modules
+    )
+
+
+def _is_annotated_subscript(expr: ast.expr, bindings: _ModuleBindings) -> bool:
+    if not isinstance(expr, ast.Subscript):
+        return False
+    val = expr.value
+    if isinstance(val, ast.Name):
+        return val.id in bindings.annotated_names
+    return (
+        isinstance(val, ast.Attribute)
+        and val.attr == "Annotated"
+        and isinstance(val.value, ast.Name)
+        and val.value.id in bindings.typing_modules
+    )
+
+
+def _annotation_is_str(annotation: ast.expr | None) -> bool:
+    """Return True if ``annotation`` is ``str`` or ``str | None`` / ``Optional[str]``."""
+    if annotation is None:
+        return False
+    if isinstance(annotation, ast.Name):
+        return annotation.id == "str"
+    if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
+        parts = [annotation.left, annotation.right]
+        return any(_annotation_is_str(p) for p in parts) and all(
+            _annotation_is_str(p) or (isinstance(p, ast.Constant) and p.value is None)
+            for p in parts
+        )
+    if (
+        isinstance(annotation, ast.Subscript)
+        and _base_name(annotation.value) == "Optional"
+    ):
+        return _annotation_is_str(annotation.slice)
+    return False
+
+
+def _unwrap_normalizers(expr: ast.expr) -> ast.expr:
     cur = expr
     while (
         isinstance(cur, ast.Call)
@@ -240,16 +362,53 @@ def _is_error_string_expr(expr: ast.expr, exc_vars: set[str]) -> bool:
         and cur.func.attr in _STR_NORMALIZERS
     ):
         cur = cur.func.value
-    if (
+    return cur
+
+
+def _is_str_of_exc(expr: ast.expr, exc_vars: set[str]) -> bool:
+    cur = _unwrap_normalizers(expr)
+    return (
         isinstance(cur, ast.Call)
         and isinstance(cur.func, ast.Name)
         and cur.func.id == "str"
         and len(cur.args) == 1
         and not cur.keywords
         and isinstance(cur.args[0], ast.Name)
-    ):
-        return cur.args[0].id in (exc_vars | _ERR_STR_VARS)
-    return isinstance(cur, ast.Name) and cur.id in (exc_vars | _ERR_MSG_VARS)
+        and cur.args[0].id in (exc_vars | _ERR_STR_VARS)
+    )
+
+
+def _is_error_string_expr(
+    expr: ast.expr,
+    exc_vars: set[str],
+    str_error_vars: set[str],
+    non_str_vars: set[str],
+    *,
+    allow_untyped_err: bool = False,
+) -> bool:
+    if _is_str_of_exc(expr, exc_vars):
+        return True
+    cur = _unwrap_normalizers(expr)
+    if not isinstance(cur, ast.Name):
+        return False
+    name = cur.id
+    if name in non_str_vars:
+        return False
+    if name in str_error_vars or name in exc_vars or name in _EXPLICIT_ERR_MSG_VARS:
+        return True
+    return allow_untyped_err and name == "err"
+
+
+def _is_nonempty_str_operand(expr: ast.expr) -> bool:
+    if isinstance(expr, ast.Constant):
+        return isinstance(expr.value, str) and expr.value != ""
+    return isinstance(expr, ast.JoinedStr)
+
+
+def _is_non_null_non_empty_operand(expr: ast.expr) -> bool:
+    if isinstance(expr, ast.Constant):
+        return expr.value is not None and expr.value != ""
+    return True
 
 
 def _base_name(expr: ast.expr) -> str | None:
@@ -262,27 +421,35 @@ def _base_name(expr: ast.expr) -> str | None:
     return None
 
 
-def _find_pydantic_classes(tree: ast.Module) -> set[ast.ClassDef]:
-    imports_pydantic = any(
-        (
-            isinstance(n, ast.Import)
-            and any(
-                a.name.startswith(("pydantic", "tracecat.core.schemas"))
-                for a in n.names
-            )
+def _is_pydantic_base_expr(
+    expr: ast.expr, bindings: _ModuleBindings, known: set[str]
+) -> bool:
+    unwrapped = expr.value if isinstance(expr, ast.Subscript) else expr
+    if isinstance(unwrapped, ast.Name):
+        if unwrapped.id in known:
+            return True
+        return bindings.imports_pydantic and unwrapped.id.endswith(
+            ("Schema", "BaseModel", "BaseSettings")
         )
-        or (
-            isinstance(n, ast.ImportFrom)
-            and (
-                (n.module or "").startswith("pydantic")
-                or (n.module or "").endswith(".schemas")
-                or n.module == "schemas"
-            )
+    if isinstance(unwrapped, ast.Attribute):
+        if (
+            isinstance(unwrapped.value, ast.Name)
+            and unwrapped.value.id in bindings.pydantic_modules
+        ):
+            return unwrapped.attr in _PYDANTIC_BASES
+        if unwrapped.attr in known:
+            return True
+        return bindings.imports_pydantic and unwrapped.attr.endswith(
+            ("Schema", "BaseModel", "BaseSettings")
         )
-        for n in tree.body
-    )
+    return False
+
+
+def _find_pydantic_classes(
+    tree: ast.Module, bindings: _ModuleBindings
+) -> set[ast.ClassDef]:
     all_classes = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]
-    pydantic_names = set(_PYDANTIC_BASES)
+    known = set(bindings.pydantic_base_names)
     pydantic_classes: set[ast.ClassDef] = set()
     changed = True
     while changed:
@@ -293,19 +460,14 @@ def _find_pydantic_classes(tree: ast.Module) -> set[ast.ClassDef]:
                 for d in cls.decorator_list
             ):
                 continue
-            bases = [name for b in cls.bases if (name := _base_name(b)) is not None]
-            if any(name in _NON_PYDANTIC_BASES for name in bases):
+            base_names = [
+                name for b in cls.bases if (name := _base_name(b)) is not None
+            ]
+            if any(name in _NON_PYDANTIC_BASES for name in base_names):
                 continue
-            is_pydantic = any(name in pydantic_names for name in bases) or (
-                imports_pydantic
-                and any(
-                    name.endswith(("Schema", "BaseModel", "BaseSettings"))
-                    for name in bases
-                )
-            )
-            if is_pydantic:
+            if any(_is_pydantic_base_expr(b, bindings, known) for b in cls.bases):
                 pydantic_classes.add(cls)
-                pydantic_names.add(cls.name)
+                known.add(cls.name)
                 changed = True
     return pydantic_classes
 
@@ -320,18 +482,18 @@ class _HygieneVisitor(ast.NodeVisitor):
         comments: dict[int, str],
         comment_only: set[int],
         changed: set[int] | None,
-        cast_names: set[str],
-        typing_modules: set[str],
+        bindings: _ModuleBindings,
         pydantic_classes: set[ast.ClassDef],
     ) -> None:
         self._path = path
         self._comments = comments
         self._comment_only = comment_only
         self._changed = changed
-        self._cast_names = cast_names
-        self._typing_modules = typing_modules
+        self._bindings = bindings
         self._pydantic_classes = pydantic_classes
         self._exc_vars: list[str] = []
+        self._str_error_scopes: list[set[str]] = [set()]
+        self._non_str_scopes: list[set[str]] = [set()]
         self._seen_error_nodes: set[int] = set()
         self.violations: list[Violation] = []
 
@@ -345,6 +507,87 @@ class _HygieneVisitor(ast.NodeVisitor):
             Violation(path=self._path, lineno=start, rule=rule, message=message)
         )
 
+    def _active_str_error_vars(self) -> set[str]:
+        out: set[str] = set()
+        for scope in self._str_error_scopes:
+            out.update(scope)
+        return out
+
+    def _active_non_str_vars(self) -> set[str]:
+        out: set[str] = set()
+        for scope in self._non_str_scopes:
+            out.update(scope)
+        return out
+
+    def _record_annotation(self, name: str, annotation: ast.expr | None) -> None:
+        if annotation is None:
+            return
+        if _annotation_is_str(annotation):
+            if name in _ERR_STR_ANNOTATED_VARS:
+                self._str_error_scopes[-1].add(name)
+                self._non_str_scopes[-1].discard(name)
+        elif name in _ERR_STR_ANNOTATED_VARS:
+            self._non_str_scopes[-1].add(name)
+            self._str_error_scopes[-1].discard(name)
+
+    def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        self._str_error_scopes.append(set())
+        self._non_str_scopes.append(set())
+        try:
+            for arg in (
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+            ):
+                self._record_annotation(arg.arg, arg.annotation)
+            if node.args.vararg:
+                self._record_annotation(
+                    node.args.vararg.arg, node.args.vararg.annotation
+                )
+            if node.args.kwarg:
+                self._record_annotation(node.args.kwarg.arg, node.args.kwarg.annotation)
+            self.generic_visit(node)
+        finally:
+            self._str_error_scopes.pop()
+            self._non_str_scopes.pop()
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_function(node)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        exc_vars = set(self._exc_vars)
+        str_vars = self._active_str_error_vars()
+        non_str = self._active_non_str_vars()
+        rhs_is_err_str = _is_error_string_expr(node.value, exc_vars, str_vars, non_str)
+        rhs_is_non_str = isinstance(
+            node.value, (ast.Dict, ast.List, ast.Set, ast.Tuple)
+        )
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                if rhs_is_err_str:
+                    self._str_error_scopes[-1].add(target.id)
+                    self._non_str_scopes[-1].discard(target.id)
+                elif rhs_is_non_str:
+                    self._non_str_scopes[-1].add(target.id)
+                    self._str_error_scopes[-1].discard(target.id)
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if isinstance(node.target, ast.Name):
+            self._record_annotation(node.target.id, node.annotation)
+            if node.value is not None and _is_error_string_expr(
+                node.value,
+                set(self._exc_vars),
+                self._active_str_error_vars(),
+                self._active_non_str_vars(),
+            ):
+                self._str_error_scopes[-1].add(node.target.id)
+                self._non_str_scopes[-1].discard(node.target.id)
+        self.generic_visit(node)
+
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
         if node.type is not None:
             self.visit(node.type)
@@ -357,24 +600,58 @@ class _HygieneVisitor(ast.NodeVisitor):
             if node.name:
                 self._exc_vars.pop()
 
+    def _compare_flags_error_string(
+        self,
+        sub: ast.Compare,
+        exc_vars: set[str],
+        str_vars: set[str],
+        non_str: set[str],
+    ) -> bool:
+        left = sub.left
+        for op, comp in zip(sub.ops, sub.comparators, strict=False):
+            if isinstance(op, (ast.In, ast.NotIn)) and _is_error_string_expr(
+                comp, exc_vars, str_vars, non_str
+            ):
+                return True
+            if isinstance(op, (ast.Eq, ast.NotEq)):
+                left_is_str_exc = _is_str_of_exc(left, exc_vars)
+                comp_is_str_exc = _is_str_of_exc(comp, exc_vars)
+                if (left_is_str_exc and _is_non_null_non_empty_operand(comp)) or (
+                    comp_is_str_exc and _is_non_null_non_empty_operand(left)
+                ):
+                    return True
+                left_is_err = _is_error_string_expr(left, exc_vars, str_vars, non_str)
+                comp_is_err = _is_error_string_expr(comp, exc_vars, str_vars, non_str)
+                if (left_is_err and _is_nonempty_str_operand(comp)) or (
+                    comp_is_err and _is_nonempty_str_operand(left)
+                ):
+                    return True
+            left = comp
+        return False
+
     def _check_cond(self, expr: ast.expr) -> None:
         exc_vars = set(self._exc_vars)
+        str_vars = self._active_str_error_vars()
+        non_str = self._active_non_str_vars()
         for sub in ast.walk(expr):
             if id(sub) in self._seen_error_nodes:
                 continue
-            if isinstance(sub, ast.Compare):
-                if any(
-                    isinstance(op, (ast.In, ast.NotIn))
-                    and _is_error_string_expr(comp, exc_vars)
-                    for op, comp in zip(sub.ops, sub.comparators, strict=False)
-                ):
-                    self._seen_error_nodes.add(id(sub))
-                    self._add(sub, "error-string-control-flow", _ERR_FLOW_MSG)
+            if isinstance(sub, ast.Compare) and self._compare_flags_error_string(
+                sub, exc_vars, str_vars, non_str
+            ):
+                self._seen_error_nodes.add(id(sub))
+                self._add(sub, "error-string-control-flow", _ERR_FLOW_MSG)
             elif (
                 isinstance(sub, ast.Call)
                 and isinstance(sub.func, ast.Attribute)
                 and sub.func.attr in _STR_MATCH_METHODS
-                and _is_error_string_expr(sub.func.value, exc_vars)
+                and _is_error_string_expr(
+                    sub.func.value,
+                    exc_vars,
+                    str_vars,
+                    non_str,
+                    allow_untyped_err=True,
+                )
             ):
                 self._seen_error_nodes.add(id(sub))
                 self._add(sub, "error-string-control-flow", _ERR_FLOW_MSG)
@@ -404,7 +681,7 @@ class _HygieneVisitor(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         start, end = node.lineno, node.end_lineno or node.lineno
         if _in_scope(start, end, self._changed):
-            if _is_typing_cast(node, self._cast_names, self._typing_modules):
+            if _is_typing_cast(node, self._bindings):
                 if not _has_nearby_justification(
                     start, end, self._comments, self._comment_only
                 ):
@@ -440,12 +717,45 @@ class _HygieneVisitor(ast.NodeVisitor):
             self._check_pydantic_fields(node)
         self.generic_visit(node)
 
+    def _has_positional_field_default(self, expr: ast.expr) -> bool:
+        if not _is_pydantic_symbol_call(
+            expr,
+            self._bindings.field_names,
+            "Field",
+            self._bindings.pydantic_modules,
+        ):
+            return False
+        if not isinstance(expr, ast.Call) or not expr.args:
+            return False
+        return not (
+            len(expr.args) == 1
+            and isinstance(expr.args[0], ast.Constant)
+            and expr.args[0].value is Ellipsis
+        )
+
+    def _check_annotated_field_metadata(self, stmt: ast.AnnAssign, name: str) -> bool:
+        ann = stmt.annotation
+        if not (
+            _is_annotated_subscript(ann, self._bindings)
+            and isinstance(ann, ast.Subscript)
+            and isinstance(ann.slice, ast.Tuple)
+        ):
+            return False
+        for meta in ann.slice.elts[1:]:
+            if self._has_positional_field_default(meta):
+                self._add(
+                    stmt,
+                    "pydantic-positional-default",
+                    f"Pydantic field `{name}` uses a positional default in Annotated[..., Field(...)]; "
+                    "use Field(default=...) instead (see tracecat/AGENTS.md).",
+                )
+                return True
+        return False
+
     def _check_pydantic_fields(self, cls: ast.ClassDef) -> None:
         for stmt in cls.body:
-            if (
-                not isinstance(stmt, ast.AnnAssign)
-                or stmt.value is None
-                or not isinstance(stmt.target, ast.Name)
+            if not isinstance(stmt, ast.AnnAssign) or not isinstance(
+                stmt.target, ast.Name
             ):
                 continue
             name = stmt.target.id
@@ -455,24 +765,31 @@ class _HygieneVisitor(ast.NodeVisitor):
                 or _base_name(stmt.annotation) in {"ClassVar", "Final"}
             ):
                 continue
-            if isinstance(stmt.value, ast.Call):
-                callee = _base_name(stmt.value.func)
-                if callee == "PrivateAttr":
-                    continue
-                if callee == "Field":
-                    args = stmt.value.args
-                    if args and not (
-                        len(args) == 1
-                        and isinstance(args[0], ast.Constant)
-                        and args[0].value is Ellipsis
-                    ):
-                        self._add(
-                            stmt,
-                            "pydantic-positional-default",
-                            f"Pydantic field `{name}` uses a positional default in Field(...); "
-                            "use Field(default=...) instead (see tracecat/AGENTS.md).",
-                        )
-                    continue
+            if self._check_annotated_field_metadata(stmt, name):
+                continue
+            if stmt.value is None:
+                continue
+            if _is_pydantic_symbol_call(
+                stmt.value,
+                self._bindings.private_attr_names,
+                "PrivateAttr",
+                self._bindings.pydantic_modules,
+            ):
+                continue
+            if _is_pydantic_symbol_call(
+                stmt.value,
+                self._bindings.field_names,
+                "Field",
+                self._bindings.pydantic_modules,
+            ):
+                if self._has_positional_field_default(stmt.value):
+                    self._add(
+                        stmt,
+                        "pydantic-positional-default",
+                        f"Pydantic field `{name}` uses a positional default in Field(...); "
+                        "use Field(default=...) instead (see tracecat/AGENTS.md).",
+                    )
+                continue
             self._add(
                 stmt,
                 "pydantic-positional-default",
@@ -494,20 +811,38 @@ def check_source(
         tree = ast.parse(source, filename=str(path))
     except SyntaxError:
         return violations
-    cast_names, typing_modules = _collect_cast_bindings(tree)
+    bindings = _collect_bindings(tree)
     visitor = _HygieneVisitor(
         path=path,
         comments=comments,
         comment_only=comment_only,
         changed=changed_lines,
-        cast_names=cast_names,
-        typing_modules=typing_modules,
-        pydantic_classes=_find_pydantic_classes(tree),
+        bindings=bindings,
+        pydantic_classes=_find_pydantic_classes(tree, bindings),
     )
     visitor.visit(tree)
     violations.extend(visitor.violations)
     violations.sort(key=lambda v: (v.lineno, v.rule))
     return violations
+
+
+def _unquote_git_path(raw: str) -> str:
+    """Decode git C-quoted diff paths (e.g. ``"b/foo\\"bar.py"`` -> ``b/foo"bar.py``)."""
+    if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+        inner = raw[1:-1]
+        buf = bytearray()
+        pos = 0
+        for match in _GIT_ESCAPE_RE.finditer(inner):
+            buf.extend(inner[pos : match.start()].encode("utf-8"))
+            esc = match.group(1)
+            if esc in _GIT_SIMPLE_ESCAPES:
+                buf.extend(_GIT_SIMPLE_ESCAPES[esc].encode("utf-8"))
+            else:
+                buf.append(int(esc, 8))
+            pos = match.end()
+        buf.extend(inner[pos:].encode("utf-8"))
+        return buf.decode("utf-8")
+    return raw
 
 
 def parse_unified_diff(diff_text: str) -> dict[Path, set[int]]:
@@ -516,7 +851,7 @@ def parse_unified_diff(diff_text: str) -> dict[Path, set[int]]:
     current: Path | None = None
     for line in diff_text.splitlines():
         if line.startswith("+++ "):
-            target = line[4:].strip()
+            target = _unquote_git_path(line[4:].strip())
             if target == "/dev/null":
                 current = None
                 continue

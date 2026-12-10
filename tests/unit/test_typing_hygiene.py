@@ -136,6 +136,39 @@ class TestErrorStringControlFlow:
             (13, "error-string-control-flow"),
         ]
 
+    def test_flags_error_string_equality_and_ignores_structured_error_dicts(
+        self,
+    ) -> None:
+        source = (
+            "from typing import NotRequired, TypedDict\n"
+            "\n"
+            "class ErrorDict(TypedDict):\n"
+            "    code: NotRequired[str]\n"
+            "\n"
+            "def structured(err: ErrorDict) -> str | None:\n"
+            '    if "code" in err:\n'
+            '        return err["code"]\n'
+            "    return None\n"
+            "\n"
+            "def string_checks() -> int:\n"
+            "    try:\n"
+            "        work()\n"
+            "    except Exception as exc:\n"
+            '        if str(exc) == "timeout":\n'
+            "            return 504\n"
+            '        if str(exc) != "ok":\n'
+            "            return 500\n"
+            "        msg = str(exc)\n"
+            '        if msg == "denied":\n'
+            "            return 403\n"
+            "    return 200\n"
+        )
+        assert _rules(source) == [
+            (15, "error-string-control-flow"),
+            (17, "error-string-control-flow"),
+            (20, "error-string-control-flow"),
+        ]
+
     def test_ignores_logging_and_non_error_conditionals_and_tests(self) -> None:
         source = (
             "def f(name: str) -> None:\n"
@@ -182,6 +215,25 @@ class TestPydanticPositionalDefaults:
             (21, "pydantic-positional-default"),
         ]
 
+    def test_handles_pydantic_aliases_and_annotated_positional_defaults(self) -> None:
+        source = (
+            "from typing import Annotated\n"
+            "from pydantic import BaseModel as BM, Field as F\n"
+            "\n"
+            "class Item(BM):\n"
+            "    good_alias: int = F(default=0)\n"
+            "    good_annotated: Annotated[int, F(default=0)]\n"
+            "    good_constraint: Annotated[int, F(ge=0)]\n"
+            "    bad_bare: int = 0\n"
+            "    bad_alias_pos: int = F(0)\n"
+            "    bad_annotated_pos: Annotated[int, F(0)]\n"
+        )
+        assert _rules(source) == [
+            (8, "pydantic-positional-default"),
+            (9, "pydantic-positional-default"),
+            (10, "pydantic-positional-default"),
+        ]
+
     def test_ignores_non_pydantic_classes_and_tests(self) -> None:
         source = (
             "from dataclasses import dataclass\n"
@@ -225,6 +277,16 @@ class TestDiffScopingAndCli:
         assert hygiene.parse_unified_diff(diff) == {
             Path("tracecat/a.py"): {11, 12, 13, 31}
         }
+
+    def test_parse_unified_diff_unquotes_git_c_quoted_paths(self) -> None:
+        diff = (
+            'diff --git "a/tracecat/od\\"d.py" "b/tracecat/od\\"d.py"\n'
+            '+++ "b/tracecat/od\\"d.py"\n'
+            "@@ -0,0 +1,2 @@\n"
+            "+x = 1\n"
+            "+y = 2\n"
+        )
+        assert hygiene.parse_unified_diff(diff) == {Path('tracecat/od"d.py'): {1, 2}}
 
     def test_changed_lines_scopes_out_untouched_legacy_violations(self) -> None:
         source = (
