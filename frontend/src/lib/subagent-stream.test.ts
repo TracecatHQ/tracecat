@@ -1047,8 +1047,9 @@ describe("peer stream helpers and grouping", () => {
     expect(store.hasBaseline(CHILD_A)).toBe(false)
     expect(store.getBaseline(CHILD_A).texts).toBe(2)
 
-    // Once persisted catches up to the floor (2 texts), baseline adopts and
-    // clears the unobserved floor.
+    // Once persisted catches up to the unobserved snapshot and clears it,
+    // baseline adopts and clears the unobserved floor.
+    store.clearUnobservedSnapshot(CHILD_A)
     store.recordPersistedBaseline(CHILD_A, {
       texts: 2,
       compactions: 0,

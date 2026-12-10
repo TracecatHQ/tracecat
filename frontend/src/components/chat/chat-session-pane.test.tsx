@@ -1653,12 +1653,14 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     ]
 
     const store = new SubagentStreamStore()
-    let unknownAtSend = false
+    let floorAtSend = 0
+    let hasExactBaselineAtSend = true
     mockUseVercelChatResult.status = "ready"
     mockUseVercelChatResult.messages = rootMessages
     mockUseVercelChatResult.subagentStore = store
     mockUseVercelChatResult.sendMessage.mockImplementation(() => {
-      unknownAtSend = store.hasUnknownBaseline(peerSessionId)
+      floorAtSend = store.getBaseline(peerSessionId).texts
+      hasExactBaselineAtSend = store.hasBaseline(peerSessionId)
     })
 
     fetchSession.mockImplementation(((args: { sessionId: string }) => {
@@ -1706,7 +1708,8 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
       await waitFor(() =>
         expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
       )
-      expect(unknownAtSend).toBe(true)
+      expect(floorAtSend).toBe(1)
+      expect(hasExactBaselineAtSend).toBe(false)
     } finally {
       mockUseVercelChatResult.subagentStore = undefined
       mockUseVercelChatResult.sendMessage.mockReset()

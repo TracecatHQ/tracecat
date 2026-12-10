@@ -2226,4 +2226,283 @@ describe("persistent peer transcript overlay", () => {
       jest.useRealTimers()
     }
   })
+
+  it("retains and polls for tool-only output after a peer settles while collapsed", async () => {
+    jest.useFakeTimers()
+    try {
+      const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+      fetchHistory.mockResolvedValue(savedHistory("Earlier reply"))
+      const store = new SubagentStreamStore()
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <SubagentStreamContext.Provider
+            value={{ store, workspaceId: "workspace-1", status: "ready" }}
+          >
+            {children}
+          </SubagentStreamContext.Provider>
+        </QueryClientProvider>
+      )
+
+      store.recordPersistedBaseline(CHILD_ID, {
+        texts: 1,
+        compactions: 0,
+        cancellations: 0,
+      })
+
+      // Peer emits only a terminal tool result (no new text) while collapsed.
+      for (const [index, chunk] of [
+        { type: "start" as const, messageId: CHILD_ID },
+        {
+          type: "tool-input-available" as const,
+          toolCallId: "tool-only-1",
+          toolName: "run_query",
+          input: { q: "select 1" },
+        },
+        {
+          type: "tool-output-available" as const,
+          toolCallId: "tool-only-1",
+          output: { rows: 42 },
+        },
+      ].entries()) {
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "tool-only-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      }
+      await store.complete()
+
+      const reopened = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: true,
+            isPeer: true,
+            keepLiveOverlay: false,
+          }),
+        { wrapper }
+      )
+      await waitFor(() =>
+        expect(
+          reopened.result.current.messages.flatMap((m) =>
+            m.parts.map((p) => p.type)
+          )
+        ).toEqual(["text", "tool-run_query"])
+      )
+      expect(store.getUnobservedSnapshot(CHILD_ID)).toBeDefined()
+
+      // Once persisted history includes the tool result, the 3 s poll adopts and clears.
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m1",
+            role: "assistant",
+            parts: [{ type: "text", text: "Earlier reply" }],
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            parts: [
+              {
+                type: "tool-run_query",
+                toolCallId: "tool-only-1",
+                state: "output-available",
+                input: { q: "select 1" },
+                output: { rows: 42 },
+              },
+            ],
+          },
+        ],
+      } as unknown as AgentSessionsGetSessionVercelResponse)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() =>
+        expect(store.getUnobservedSnapshot(CHILD_ID)).toBeUndefined()
+      )
+
+      reopened.unmount()
+      store.dispose()
+      queryClient.clear()
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
+  })
+
+  it("preserves failed-baseline protection when a repeated reply settles while collapsed", async () => {
+    jest.useFakeTimers()
+    try {
+      const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+      fetchHistory.mockResolvedValue(savedHistory("Done"))
+      const store = new SubagentStreamStore()
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <SubagentStreamContext.Provider
+            value={{ store, workspaceId: "workspace-1", status: "ready" }}
+          >
+            {children}
+          </SubagentStreamContext.Provider>
+        </QueryClientProvider>
+      )
+
+      // Pre-turn capture failed, then peer repeated "Done" while collapsed.
+      store.markBaselineUnknown(CHILD_ID)
+      for (const [index, chunk] of [
+        { type: "start" as const, messageId: CHILD_ID },
+        { type: "text-start" as const, id: "col-unk" },
+        { type: "text-delta" as const, id: "col-unk", delta: "Done" },
+      ].entries()) {
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "col-unk-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      }
+      await store.complete()
+
+      const reopened = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: true,
+            isPeer: true,
+            keepLiveOverlay: false,
+          }),
+        { wrapper }
+      )
+      await waitFor(() =>
+        expect(
+          reopened.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Done", "Done"])
+      )
+      expect(store.getUnobservedSnapshot(CHILD_ID)).toBeDefined()
+
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m1",
+            role: "assistant",
+            parts: [{ type: "text", text: "Done" }],
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            parts: [{ type: "text", text: "Done" }],
+          },
+        ],
+      } as AgentSessionsGetSessionVercelResponse)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() =>
+        expect(store.getUnobservedSnapshot(CHILD_ID)).toBeUndefined()
+      )
+
+      reopened.unmount()
+      store.dispose()
+      queryClient.clear()
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
+  })
+
+  it("does not duplicate an already checkpointed answer when pre-turn capture marked baseline unknown", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValue({
+      id: CHILD_ID,
+      messages: [
+        {
+          id: "m1",
+          role: "assistant",
+          parts: [{ type: "text", text: "Earlier reply" }],
+        },
+        {
+          id: "m2",
+          role: "assistant",
+          parts: [{ type: "text", text: "Current reply" }],
+        },
+      ],
+    } as AgentSessionsGetSessionVercelResponse)
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let status: ChatStatus = "streaming"
+    let turnLive = true
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+
+    store.markBaselineUnknown(CHILD_ID)
+    const view = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: !turnLive,
+          isPeer: true,
+          keepLiveOverlay: turnLive,
+        }),
+      { wrapper }
+    )
+    act(() => {
+      for (const [index, chunk] of [
+        { type: "start" as const, messageId: CHILD_ID },
+        { type: "text-start" as const, id: "chk-cur" },
+        { type: "text-delta" as const, id: "chk-cur", delta: "Current reply" },
+      ].entries()) {
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "chk-cur-e1",
+          index,
+          peer: "analyst",
+          chunk,
+        })
+      }
+    })
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(1))
+    expect(
+      view.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Earlier reply", "Current reply"])
+
+    await act(async () => {
+      await store.complete()
+      status = "ready"
+      turnLive = false
+      view.rerender()
+    })
+    await waitFor(() => expect(store.getMessage(CHILD_ID)).toBeUndefined())
+    expect(
+      view.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Earlier reply", "Current reply"])
+
+    view.unmount()
+    store.dispose()
+    queryClient.clear()
+  })
 })

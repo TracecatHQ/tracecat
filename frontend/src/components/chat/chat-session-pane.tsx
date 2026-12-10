@@ -140,7 +140,11 @@ import {
 } from "@/lib/hooks"
 import { findAgentMention, type MentionRange } from "@/lib/mentions"
 import { useQueryClient } from "@/lib/query"
-import { collectTurnPeers, countHistoryBaseline } from "@/lib/subagent-stream"
+import {
+  collectTurnPeers,
+  countHistoryBaseline,
+  hasUncheckpointedLiveParts,
+} from "@/lib/subagent-stream"
 import { cn } from "@/lib/utils"
 import { PageContext } from "@/providers/chat-page-context"
 import type { ChatSurface } from "@/types/chat-surface"
@@ -967,6 +971,17 @@ export function ChatSessionPane({
             const persisted = transformMessages(
               (peerChat.messages ?? []).map(toUIMessage)
             ).filter((message) => message.role !== "user")
+            const unobserved = subagentStore.getUnobservedSnapshot(sessionId)
+            if (
+              unobserved &&
+              !hasUncheckpointedLiveParts(
+                persisted,
+                transformMessages([...unobserved.messages]),
+                unobserved.baseline
+              )
+            ) {
+              subagentStore.clearUnobservedSnapshot(sessionId)
+            }
             subagentStore.recordPersistedBaseline(
               sessionId,
               countHistoryBaseline(persisted)
