@@ -1,0 +1,294 @@
+"""Unit tests for scripts/check_typing_hygiene.py."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import check_typing_hygiene as hygiene
+import pytest
+
+_PROD_PATH = Path("tracecat/example/service.py")
+_TEST_PATH = Path("tests/unit/test_example.py")
+
+
+def _rules(
+    source: str,
+    *,
+    path: Path = _PROD_PATH,
+    changed_lines: set[int] | None = None,
+) -> list[tuple[int, str]]:
+    return [
+        (v.lineno, v.rule)
+        for v in hygiene.check_source(path, source, changed_lines=changed_lines)
+    ]
+
+
+class TestBareIgnores:
+    def test_rejects_bare_type_ty_and_pyright_ignores(self) -> None:
+        source = (
+            "x = 1  # type: ignore\n"
+            "y = 2  # type: ignore[assignment]\n"
+            "z = 3  # ty: ignore[invalid-assignment]\n"
+            "w = 4  # pyright: ignore[reportAssignmentType]\n"
+            "q = 5  # ty: ignore[invalid-assignment]  # noqa: E501\n"
+            "r = 6  # ty: ignore[invalid-assignment] --   \n"
+        )
+        assert _rules(source) == [
+            (1, "bare-ignore"),
+            (2, "bare-ignore"),
+            (3, "bare-ignore"),
+            (4, "bare-ignore"),
+            (5, "bare-ignore"),
+            (6, "bare-ignore"),
+        ]
+
+    def test_accepts_inline_reason_or_double_dash(self) -> None:
+        source = (
+            "x = 1  # ty: ignore[invalid-assignment]  # reason: SQLAlchemy stub lacks overload\n"
+            "y = 2  # type: ignore[arg-type] -- third-party stub mismatch\n"
+            "z = 3  # type: ignore[valid-type]  # ty: ignore[invalid-type-form] -- dynamic Literal\n"
+        )
+        assert _rules(source) == []
+
+    def test_ignores_string_literals_and_enforces_in_tests(self) -> None:
+        source = (
+            'pattern = "# type: ignore[assignment]"\n'
+            "x = 1  # ty: ignore[invalid-assignment]\n"
+        )
+        assert _rules(source, path=_TEST_PATH) == [(2, "bare-ignore")]
+
+
+class TestCastAndGetattr:
+    def test_flags_unjustified_typing_cast_and_getattr(self) -> None:
+        source = (
+            "from typing import cast\n"
+            "import typing as t\n"
+            "a = cast(int, x)\n"
+            "b = t.cast(str, y)\n"
+            'c = getattr(obj, "attr")\n'
+            "d = cast(int, z)  # noqa: E501\n"
+        )
+        assert _rules(source) == [
+            (3, "unjustified-cast"),
+            (4, "unjustified-cast"),
+            (5, "unjustified-getattr"),
+            (6, "unjustified-cast"),
+        ]
+
+    def test_accepts_inline_or_preceding_justification_comment(self) -> None:
+        source = (
+            "from typing import cast\n"
+            "a = cast(int, x)  # narrowed by schema validation above\n"
+            "# Dynamic SDK method dispatch from allowlist\n"
+            "b = getattr(client, method_name)\n"
+        )
+        assert _rules(source) == []
+
+    def test_ignores_sqlalchemy_cast_and_test_files(self) -> None:
+        sa_source = (
+            "import sqlalchemy as sa\n"
+            "from sqlalchemy import cast\n"
+            "expr1 = sa.cast(col, sa.String)\n"
+            "expr2 = cast(col, sa.String)\n"
+        )
+        assert _rules(sa_source) == []
+
+        test_source = (
+            'from typing import cast\na = cast(int, x)\nb = getattr(obj, "x")\n'
+        )
+        assert _rules(test_source, path=_TEST_PATH) == []
+
+
+class TestSqlalchemyMappings:
+    def test_flags_mappings_and_respects_justified_escape_hatch(self) -> None:
+        source = (
+            "rows = result.mappings().all()\n"
+            "ok = result.tuples().all()\n"
+            "dyn = result.mappings().all()  # typing-hygiene: ignore[sqlalchemy-mappings] -- dynamic SQL\n"
+        )
+        assert _rules(source) == [(1, "sqlalchemy-mappings")]
+        assert _rules(source, path=_TEST_PATH) == []
+
+
+class TestErrorStringControlFlow:
+    def test_flags_error_string_matching_in_conditionals(self) -> None:
+        source = (
+            "def f(err: str) -> int:\n"
+            "    try:\n"
+            "        work()\n"
+            "    except Exception as problem:\n"
+            '        if "not found" in str(problem).lower():\n'
+            "            return 404\n"
+            '        if str(problem).startswith("timeout"):\n'
+            "            return 504\n"
+            '    if "missing" in err:\n'
+            "        return 400\n"
+            '    if err.startswith("E_"):\n'
+            "        return 422\n"
+            '    return 1 if ("x" in err) else 0\n'
+        )
+        assert _rules(source) == [
+            (5, "error-string-control-flow"),
+            (7, "error-string-control-flow"),
+            (9, "error-string-control-flow"),
+            (11, "error-string-control-flow"),
+            (13, "error-string-control-flow"),
+        ]
+
+    def test_ignores_logging_and_non_error_conditionals_and_tests(self) -> None:
+        source = (
+            "def f(name: str) -> None:\n"
+            "    try:\n"
+            "        work()\n"
+            "    except ValueError as e:\n"
+            "        logger.warning(str(e))\n"
+            '    if "admin" in name:\n'
+            "        return\n"
+        )
+        assert _rules(source) == []
+        assert _rules('if "x" in err:\n    pass\n', path=_TEST_PATH) == []
+
+
+class TestPydanticPositionalDefaults:
+    def test_flags_bare_and_positional_defaults_on_pydantic_models(self) -> None:
+        source = (
+            "from typing import ClassVar, Final\n"
+            "from pydantic import BaseModel, ConfigDict, Field, PrivateAttr\n"
+            "from tracecat.core.schemas import Schema\n"
+            "\n"
+            "class Parent(BaseModel):\n"
+            "    model_config = ConfigDict(frozen=True)\n"
+            "    TAG: ClassVar[str] = 'v1'\n"
+            "    VERSION: Final[int] = 1\n"
+            "    _cache: dict[str, int] = PrivateAttr(default_factory=dict)\n"
+            "    required: str\n"
+            "    good_default: str | None = Field(default=None)\n"
+            "    good_factory: list[str] = Field(default_factory=list)\n"
+            "    good_required_meta: str = Field(..., description='id')\n"
+            "    bad_bare: int = 0\n"
+            "    bad_positional: str = Field('abc', description='x')\n"
+            "\n"
+            "class Child(Parent):\n"
+            "    also_bad: bool = False\n"
+            "\n"
+            "class CustomSchema(Schema):\n"
+            "    bad_schema: str | None = None\n"
+        )
+        assert _rules(source) == [
+            (14, "pydantic-positional-default"),
+            (15, "pydantic-positional-default"),
+            (18, "pydantic-positional-default"),
+            (21, "pydantic-positional-default"),
+        ]
+
+    def test_ignores_non_pydantic_classes_and_tests(self) -> None:
+        source = (
+            "from dataclasses import dataclass\n"
+            "from enum import StrEnum\n"
+            "from typing import TypedDict\n"
+            "\n"
+            "@dataclass\n"
+            "class Item:\n"
+            "    count: int = 0\n"
+            "\n"
+            "class Kind(StrEnum):\n"
+            '    A = "a"\n'
+            "\n"
+            "class Payload(TypedDict):\n"
+            "    x: int\n"
+        )
+        assert _rules(source) == []
+        pydantic_in_test = (
+            "from pydantic import BaseModel\nclass Dummy(BaseModel):\n    x: int = 1\n"
+        )
+        assert _rules(pydantic_in_test, path=_TEST_PATH) == []
+
+
+class TestDiffScopingAndCli:
+    def test_parse_unified_diff_extracts_added_lines(self) -> None:
+        diff = (
+            "diff --git a/tracecat/a.py b/tracecat/a.py\n"
+            "--- a/tracecat/a.py\n"
+            "+++ b/tracecat/a.py\n"
+            "@@ -10,0 +11,3 @@\n"
+            "+line11\n"
+            "+line12\n"
+            "+line13\n"
+            "@@ -20,2 +23,0 @@\n"
+            "-deleted1\n"
+            "-deleted2\n"
+            "@@ -30 +31 @@\n"
+            "-old\n"
+            "+new\n"
+        )
+        assert hygiene.parse_unified_diff(diff) == {
+            Path("tracecat/a.py"): {11, 12, 13, 31}
+        }
+
+    def test_changed_lines_scopes_out_untouched_legacy_violations(self) -> None:
+        source = (
+            "from pydantic import BaseModel\n"
+            "class Legacy(BaseModel):\n"
+            "    old_field: int = 0\n"
+            "    new_field: int = 1\n"
+        )
+        assert _rules(source, changed_lines={4}) == [(4, "pydantic-positional-default")]
+        assert _rules(source, changed_lines={1}) == []
+
+    def test_rejects_diff_revspec_starting_with_dash(self) -> None:
+        with pytest.raises(ValueError, match="Invalid git diff revision spec"):
+            hygiene._changed_lines_from_diff("--output=/tmp/evil")
+
+    def test_cli_staged_and_diff_modes_in_git_repo(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def git(*args: str) -> None:
+            subprocess.run(
+                ["git", *args],
+                cwd=tmp_path,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+        git("init", "-b", "main")
+        git("config", "user.email", "test@example.com")
+        git("config", "user.name", "Test")
+        git("config", "commit.gpgsign", "false")
+
+        target = tmp_path / "tracecat" / "mod.py"
+        target.parent.mkdir(parents=True)
+        target.write_text(
+            "from pydantic import BaseModel\nclass M(BaseModel):\n    legacy: int = 0\n",
+            encoding="utf-8",
+        )
+        git("add", ".")
+        git("commit", "-m", "init")
+
+        # Edit only a clean new line; untouched legacy line must not fail --staged.
+        target.write_text(
+            "from pydantic import BaseModel, Field\n"
+            "class M(BaseModel):\n"
+            "    legacy: int = 0\n"
+            "    clean: int = Field(default=1)\n",
+            encoding="utf-8",
+        )
+        git("add", str(target))
+        monkeypatch.chdir(tmp_path)
+        assert hygiene.main(["--files", "tracecat/mod.py", "--staged"]) == 0
+
+        # Now stage a new violation on line 5; --staged must fail.
+        target.write_text(
+            "from pydantic import BaseModel, Field\n"
+            "class M(BaseModel):\n"
+            "    legacy: int = 0\n"
+            "    clean: int = Field(default=1)\n"
+            "    bad: str | None = None\n",
+            encoding="utf-8",
+        )
+        git("add", str(target))
+        assert hygiene.main(["--files", "tracecat/mod.py", "--staged"]) == 1
+
+        git("commit", "-m", "add violation")
+        assert hygiene.main(["--diff", "HEAD~1...HEAD"]) == 1
