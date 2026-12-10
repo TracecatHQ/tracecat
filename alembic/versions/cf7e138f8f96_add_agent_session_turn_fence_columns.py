@@ -1,7 +1,7 @@
 """add agent session turn fence columns
 
 Revision ID: cf7e138f8f96
-Revises: 18536cf3b5dd
+Revises: 3c1877c71824
 Create Date: 2026-12-09 17:54:51.156238
 
 Expand-only migration adding ``turn_claim_run_id`` (TEXT NULL) to
@@ -19,7 +19,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "cf7e138f8f96"
-down_revision: str | None = "18536cf3b5dd"
+down_revision: str | None = "3c1877c71824"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
