@@ -88,13 +88,10 @@ async def stop_mcp_server() -> None:
     if server is not None:
         server.should_exit = True
     try:
+        # On timeout, wait_for cancels the task and waits for it to finish.
         await asyncio.wait_for(task, timeout=5)
     except TimeoutError:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        logger.warning("MCP server did not stop within 5s; cancelled it")
 
 
 async def start_claude_runtime_broker() -> None:

@@ -1136,6 +1136,30 @@ def test_litellm_default_handlers_use_guarded_transport() -> None:
     assert client._mounts == {}
 
 
+@pytest.mark.parametrize(
+    ("module_path", "attribute"),
+    [
+        (
+            "litellm.llms.custom_httpx.http_handler.AsyncHTTPHandler",
+            "create_async_transport",
+        ),
+        (
+            "litellm.llms.custom_httpx.http_handler.AsyncHTTPHandler",
+            "create_httpx_proxy_mounts",
+        ),
+        ("litellm.rust_bridge.host.http_transport", "sends_through_python"),
+    ],
+)
+def test_outbound_policy_refuses_to_start_without_litellm_hook(
+    monkeypatch: pytest.MonkeyPatch, module_path: str, attribute: str
+) -> None:
+    from tracecat.agent.gateway_outbound import install_outbound_http_policy
+
+    monkeypatch.delattr(f"{module_path}.{attribute}")
+    with pytest.raises(RuntimeError, match=attribute):
+        install_outbound_http_policy()
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("model", "extra"),

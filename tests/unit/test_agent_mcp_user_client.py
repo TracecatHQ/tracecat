@@ -232,6 +232,15 @@ def _http_status_error(status_code: int) -> httpx.HTTPStatusError:
     )
 
 
+def _httpx2_status_error(status_code: int) -> httpx2.HTTPStatusError:
+    request = httpx2.Request("POST", "https://broken.example/mcp")
+    return httpx2.HTTPStatusError(
+        "status error",
+        request=request,
+        response=httpx2.Response(status_code, request=request),
+    )
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("error", "expected_type", "retryable"),
@@ -244,6 +253,12 @@ def _http_status_error(status_code: int) -> httpx.HTTPStatusError:
         (TimeoutError(), UserMCPDiscoveryTimeoutError, True),
         (httpx.ReadTimeout("synthetic timeout"), UserMCPDiscoveryTimeoutError, True),
         (httpx.ConnectError("refused"), UserMCPDiscoveryUnavailableError, True),
+        # The MCP SDK raises httpx2 errors.
+        (_httpx2_status_error(401), UserMCPDiscoveryAuthError, None),
+        (_httpx2_status_error(503), UserMCPDiscoveryUnavailableError, True),
+        (_httpx2_status_error(404), UserMCPDiscoveryUnavailableError, False),
+        (httpx2.ReadTimeout("synthetic timeout"), UserMCPDiscoveryTimeoutError, True),
+        (httpx2.ConnectError("refused"), UserMCPDiscoveryUnavailableError, True),
         (_http_status_error(404), UserMCPDiscoveryUnavailableError, False),
         (
             MCPResponseTooLargeError(16 * 1024 * 1024, observed=17_000_000),

@@ -61,7 +61,7 @@ model_list:
 general_settings:
   custom_auth: tracecat.agent.gateway.user_api_key_auth
   database_url: null
-  # custom_auth authenticates every request; no master key is issued.
+  # custom_auth runs on every request (only /health* skips auth); no master key is issued.
   dangerously_permit_weak_or_unset_master_key: true
 
 router_settings:
