@@ -68,6 +68,7 @@ from tracecat.executor.service import (
     get_registry_artifacts_for_lock,
 )
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.registry.artifact_keys import REGISTRY_ARTIFACT_FILENAME
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.repositories.platform_service import PlatformRegistryReposService
@@ -117,13 +118,11 @@ def _parse_s3_uri(uri: str) -> tuple[str, str]:
 
 
 def _artifact_keys_for_tarball_uri(tarball_uri: str) -> list[str]:
+    # Sync uploads a single SquashFS image; there is no tarball beside it.
     _, key = _parse_s3_uri(tarball_uri)
-    if not key.endswith("site-packages.tar.gz"):
+    if not key.endswith(REGISTRY_ARTIFACT_FILENAME):
         raise ValueError(f"Unexpected registry artifact URI: {tarball_uri}")
-    return [
-        key,
-        key.removesuffix(".tar.gz") + ".squashfs",
-    ]
+    return [key]
 
 
 def _run_sync_artifact_sandbox_smoke_in_docker_or_skip(
@@ -656,12 +655,17 @@ async def shared_synced_registry(
     - version: The version string
     - tarball_uri: The S3 URI of the tarball
     """
-    # Sync to org tables first (original behavior)
+    # Sync to org tables first (original behavior). The function-scoped fixture
+    # that turns the Temporal path off does not reach this module-scoped one,
+    # and the builtin registry's action list is over Temporal's 4 MB message
+    # limit, so the activity result would be rejected.
     async with RegistrySyncService.with_session(
         session=module_committing_session, role=module_test_role
     ) as org_sync_service:
         sync_result = await org_sync_service.sync_repository_v2(
-            module_builtin_repo, target_version=module_unique_version
+            module_builtin_repo,
+            target_version=module_unique_version,
+            bypass_temporal=True,
         )
 
     # Also sync to platform tables (executor queries platform tables for tracecat_registry)
@@ -727,17 +731,10 @@ class TestSyncv2MinioIntegration:
         bucket = uri_parts[0]
         key = uri_parts[1]
 
-        # Verify tarball exists in MinIO
-        try:
-            stat = minio_client.stat_object(bucket, key)
-            assert stat.size is not None and stat.size > 0
-            assert stat.content_type in (
-                "application/gzip",
-                "application/x-gzip",
-                "application/octet-stream",
-            )
-        except Exception as e:
-            pytest.fail(f"Tarball not found in MinIO: {e}")
+        # Verify the SquashFS artifact exists in MinIO
+        stat = minio_client.stat_object(bucket, key)
+        assert stat.size is not None and stat.size > 0
+        assert stat.content_type == "application/vnd.squashfs"
 
     @pytest.mark.anyio
     async def test_sync_uploads_all_artifact_formats_and_executor_sandbox_runs_udf(
