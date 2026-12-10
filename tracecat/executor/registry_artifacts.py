@@ -19,8 +19,18 @@ from pathlib import Path, PurePosixPath
 from types import TracebackType
 from urllib.parse import urlsplit, urlunsplit
 
-import httpx
+import aiohttp
 import tracecat_registry
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    HTTPClientError,
+    IncompleteReadError,
+    SSLError,
+)
+from botocore.exceptions import (
+    ConnectionError as BotoConnectionError,
+)
 from opentelemetry import metrics
 from tenacity import (
     AsyncRetrying,
@@ -36,6 +46,7 @@ from tracecat.concurrency import (
     run_blocking_rejoin_on_cancel,
 )
 from tracecat.executor import registry_artifact_mounts
+from tracecat.executor.platform_errors import RegistryArtifactLoadError
 from tracecat.executor.registry_artifact_mounts import (
     SQUASHFS_MOUNT_OPTIONS,
     SquashfsMountCommandError,
@@ -67,6 +78,7 @@ from tracecat.registry.artifact_keys import parse_s3_uri
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.sandbox.utils import communicate_process_group
 from tracecat.storage import blob
+from tracecat.storage.blob import StorageDownloadError
 
 __all__ = (
     "BUNDLED_BUILTIN_REGISTRY_URI_PREFIX",
@@ -78,6 +90,7 @@ __all__ = (
     "RegistryArtifactCacheCapacityError",
     "RegistryArtifactCacheLeaseContentionError",
     "RegistryArtifactExtractionError",
+    "RegistryArtifactLoadError",
     "RegistryArtifactCacheLoopError",
     "RegistryArtifactEviction",
     "RegistryArtifactFormat",
@@ -482,7 +495,10 @@ class SquashfsArtifact(RegistryArtifact):
         """
         unsquashfs = shutil.which("unsquashfs")
         if unsquashfs is None:
-            raise RuntimeError("unsquashfs command is not installed")
+            raise RegistryArtifactLoadError(
+                "Registry artifact extractor is unavailable",
+                retryable=False,
+            )
 
         proc = await asyncio.create_subprocess_exec(
             unsquashfs,
@@ -510,7 +526,10 @@ class SquashfsArtifact(RegistryArtifact):
         """Return an allocated-size bound for an extracted SquashFS image."""
         unsquashfs = shutil.which("unsquashfs")
         if unsquashfs is None:
-            raise RuntimeError("unsquashfs command is not installed")
+            raise RegistryArtifactLoadError(
+                "Registry artifact extractor is unavailable",
+                retryable=False,
+            )
 
         proc = await asyncio.create_subprocess_exec(
             unsquashfs,
@@ -772,15 +791,63 @@ async def _download_s3_artifact(
             defer_cleanup=defer_cleanup,
             redact_log_identifiers=True,
         )
-    except FileNotFoundError as e:
+    except RegistryArtifactCacheCapacityError:
+        raise
+    except FileNotFoundError as exc:
         safe_uri = _artifact_uri_for_logging(artifact_uri)
-        request = httpx.Request("GET", safe_uri)
-        response = httpx.Response(status_code=404, request=request)
-        raise httpx.HTTPStatusError(
-            f"Registry artifact not found: {safe_uri}",
-            request=request,
-            response=response,
-        ) from e
+        logger.error("Registry artifact not found in storage", artifact_uri=safe_uri)
+        raise RegistryArtifactLoadError(
+            "Tracecat could not find the action runtime artifact",
+            retryable=False,
+            cause=exc,
+        ) from None
+    except StorageDownloadError as exc:
+        raise RegistryArtifactLoadError(
+            "Tracecat could not download the action runtime artifact",
+            retryable=exc.retryable,
+            cause=exc,
+        ) from None
+    except (
+        BotoConnectionError,
+        HTTPClientError,
+        IncompleteReadError,
+        aiohttp.ClientError,
+        ConnectionError,
+        TimeoutError,
+        OSError,
+    ) as exc:
+        retryable = not isinstance(exc, SSLError)
+        raise RegistryArtifactLoadError(
+            "Tracecat could not download the action runtime artifact",
+            retryable=retryable,
+            cause=exc,
+        ) from None
+    except ClientError as exc:
+        status_code = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        error_code = exc.response.get("Error", {}).get("Code")
+        retryable = (
+            isinstance(status_code, int) and status_code >= 500
+        ) or error_code in {
+            "InternalError",
+            "ServiceUnavailable",
+            "SlowDown",
+            "RequestTimeout",
+            "500",
+            "502",
+            "503",
+            "504",
+        }
+        raise RegistryArtifactLoadError(
+            "Tracecat could not download the action runtime artifact",
+            retryable=retryable,
+            cause=exc,
+        ) from None
+    except (BotoCoreError, ValueError) as exc:
+        raise RegistryArtifactLoadError(
+            "Tracecat could not download the action runtime artifact",
+            retryable=False,
+            cause=exc,
+        ) from None
 
 
 def compute_registry_artifact_cache_key(artifact_uri: str) -> str:
@@ -814,23 +881,30 @@ def _bundled_builtin_registry_import_paths(version: str) -> list[Path]:
     """
     installed_version = tracecat_registry.__version__
     if version != installed_version:
-        raise RuntimeError(
-            "Bundled builtin registry version does not match installed version: "
-            f"requested={version!r}, installed={installed_version!r}"
+        raise RegistryArtifactLoadError(
+            "Bundled builtin registry version does not match installed version",
+            retryable=False,
         )
 
     package_file = tracecat_registry.__file__
     if package_file is None:
-        raise RuntimeError("Installed tracecat_registry package has no __file__")
+        raise RegistryArtifactLoadError(
+            "Installed tracecat_registry package has no __file__",
+            retryable=False,
+        )
 
     site_packages_path = sysconfig.get_path("purelib")
     if site_packages_path is None:
-        raise RuntimeError("Could not resolve installed Python site-packages path")
+        raise RegistryArtifactLoadError(
+            "Could not resolve installed Python site-packages path",
+            retryable=False,
+        )
 
     site_packages = Path(site_packages_path).resolve()
     if not site_packages.exists():
-        raise RuntimeError(
-            f"Installed Python site-packages path does not exist: {site_packages}"
+        raise RegistryArtifactLoadError(
+            "Installed Python site-packages path does not exist",
+            retryable=False,
         )
 
     package_dir = Path(package_file).resolve().parent
@@ -1147,9 +1221,6 @@ class RegistryArtifactCache(RegistryArtifactCacheStorage):
             yield []
             return
 
-        if any(_is_cache_entry_uri(uri) for uri in artifact_uris):
-            await self.ensure_swept()
-
         async with contextlib.AsyncExitStack() as lease_stack:
 
             async def enter_lease_once() -> list[Path]:
@@ -1157,19 +1228,40 @@ class RegistryArtifactCache(RegistryArtifactCacheStorage):
                     self._lease_once(artifact_uris)
                 )
 
-            registry_paths = await AsyncRetrying(
-                retry=retry_if_exception_type(
-                    RegistryArtifactCacheLeaseContentionError
-                ),
-                stop=stop_after_attempt(REGISTRY_ARTIFACT_CAPACITY_MAX_ATTEMPTS),
-                wait=wait_random_exponential(
-                    multiplier=REGISTRY_ARTIFACT_CAPACITY_RETRY_BASE_SECONDS,
-                    max=REGISTRY_ARTIFACT_CAPACITY_RETRY_MAX_SECONDS,
-                ),
-                before_sleep=_log_registry_artifact_capacity_retry,
-                sleep=_sleep_registry_artifact_capacity_retry,
-                reraise=True,
-            )(enter_lease_once)
+            try:
+                if any(_is_cache_entry_uri(uri) for uri in artifact_uris):
+                    await self.ensure_swept()
+
+                registry_paths = await AsyncRetrying(
+                    retry=retry_if_exception_type(
+                        RegistryArtifactCacheLeaseContentionError
+                    ),
+                    stop=stop_after_attempt(REGISTRY_ARTIFACT_CAPACITY_MAX_ATTEMPTS),
+                    wait=wait_random_exponential(
+                        multiplier=REGISTRY_ARTIFACT_CAPACITY_RETRY_BASE_SECONDS,
+                        max=REGISTRY_ARTIFACT_CAPACITY_RETRY_MAX_SECONDS,
+                    ),
+                    before_sleep=_log_registry_artifact_capacity_retry,
+                    sleep=_sleep_registry_artifact_capacity_retry,
+                    reraise=True,
+                )(enter_lease_once)
+            except (
+                RegistryArtifactCacheCapacityError,
+                RegistryArtifactExtractionError,
+                RegistryArtifactLoadError,
+                RegistryArtifactUriError,
+            ):
+                raise
+            except (
+                OSError,
+                SquashfsMountCommandError,
+                SquashfsMountUnavailableError,
+            ) as exc:
+                raise RegistryArtifactLoadError(
+                    "Tracecat could not materialize the action runtime artifact",
+                    retryable=isinstance(exc, OSError),
+                    cause=exc,
+                ) from exc
             yield registry_paths
 
     @asynccontextmanager

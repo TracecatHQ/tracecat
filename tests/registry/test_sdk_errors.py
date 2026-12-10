@@ -3,6 +3,7 @@ import pytest
 from tracecat_registry.sdk.client import TracecatClient
 from tracecat_registry.sdk.exceptions import (
     TracecatAPIError,
+    TracecatGatewayUnavailableError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
@@ -87,3 +88,59 @@ def test_not_found_response_preserves_message_field() -> None:
     assert exc_info.value.detail == "variable not found"
     assert "variable not found" in str(exc_info.value)
     assert "Resource 'variable not found' not found" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("status_code", [500, 502, 503])
+def test_platform_owned_5xx_raises_gateway_unavailable_error(status_code: int) -> None:
+    client = TracecatClient(
+        action_gateway_socket="/tmp/action-gateway.sock", token="", workspace_id=""
+    )
+    response = httpx.Response(
+        status_code,
+        headers={"X-Tracecat-Error-Owner": "platform"},
+        json={"message": "gateway outage"},
+    )
+
+    with pytest.raises(TracecatGatewayUnavailableError) as exc_info:
+        client._handle_error_response(response)
+
+    assert exc_info.value.status_code == status_code
+    assert exc_info.value.detail == "gateway outage"
+
+
+def test_platform_header_on_4xx_never_escalates_to_gateway_unavailable() -> None:
+    client = TracecatClient(
+        action_gateway_socket="/tmp/action-gateway.sock", token="", workspace_id=""
+    )
+    response = httpx.Response(
+        422,
+        headers={"X-Tracecat-Error-Owner": "platform"},
+        json={"detail": "bad request"},
+    )
+
+    with pytest.raises(TracecatValidationError):
+        client._handle_error_response(response)
+
+
+@pytest.mark.anyio
+async def test_uds_connect_error_raises_gateway_unavailable_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = TracecatClient(
+        action_gateway_socket="/tmp/nonexistent-gateway.sock",
+        token="tok",
+        workspace_id="ws",
+    )
+
+    async def failing_request(
+        self: httpx.AsyncClient, *_args: object, **_kwargs: object
+    ) -> httpx.Response:
+        raise httpx.ConnectError("uds refused")
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", failing_request)
+
+    with pytest.raises(TracecatGatewayUnavailableError) as exc_info:
+        await client.get("/cases")
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.detail == "ConnectError"

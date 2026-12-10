@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from unittest.mock import ANY, AsyncMock, call, patch
 
-import httpx
 import pytest
 import tracecat_registry
 
@@ -41,6 +40,7 @@ from tracecat.executor.registry_artifacts import (
     RegistryArtifactEviction,
     RegistryArtifactExtractionError,
     RegistryArtifactFormat,
+    RegistryArtifactLoadError,
     RegistryArtifactUriError,
     SquashfsArtifact,
     SquashfsMountCommandError,
@@ -391,15 +391,19 @@ class TestRegistryArtifactCache:
         monkeypatch.setattr(tracecat_registry, "__version__", "1.2.3")
 
         cache = RegistryArtifactCache(temp_cache_dir)
-        with pytest.raises(RuntimeError, match="does not match installed version"):
+        with pytest.raises(
+            RegistryArtifactLoadError, match="does not match installed version"
+        ) as exc_info:
             async with cache.lease([bundled_builtin_registry_uri("1.2.4")]):
                 pass
 
+        assert exc_info.value.retryable is False
+
     @pytest.mark.anyio
-    async def test_download_artifact_normalizes_missing_objects_to_http_404(
+    async def test_download_artifact_wraps_missing_objects_as_non_retryable_load_error(
         self, temp_cache_dir
     ):
-        """Preserve the missing-artifact error contract from presigned downloads."""
+        """Missing S3 artifacts raise a non-retryable typed platform load error."""
         cache = RegistryArtifactCache(temp_cache_dir)
         artifact = TarballArtifact(
             uri="s3://bucket/path/site-packages.tar.gz",
@@ -413,11 +417,11 @@ class TestRegistryArtifactCache:
             new_callable=AsyncMock,
             side_effect=FileNotFoundError,
         ):
-            with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            with pytest.raises(RegistryArtifactLoadError) as exc_info:
                 await artifact.download(ctx, output_path)
 
-        assert exc_info.value.response.status_code == 404
-        assert isinstance(exc_info.value.__cause__, FileNotFoundError)
+        assert exc_info.value.retryable is False
+        assert exc_info.value.classification.cause_type == "FileNotFoundError"
 
     @pytest.mark.anyio
     async def test_invalid_artifact_uri_suppresses_identifiers(
@@ -4164,9 +4168,11 @@ class TestRegistryArtifactCacheEviction:
             patch(SQUASHFS_ENABLED_CONFIG, False),
             patch.object(TarballArtifact, "download", mock_download),
         ):
-            with pytest.raises(FileNotFoundError, match="missing artifact"):
+            with pytest.raises(RegistryArtifactLoadError) as exc_info:
                 async with cache.lease([missing_uri]):
                     pytest.fail("failed admission must not yield a lease")
+
+            assert isinstance(exc_info.value.__cause__, FileNotFoundError)
 
         assert warm_dir.is_dir()
         assert not cache._paths_for(missing_key).entry_dir.exists()

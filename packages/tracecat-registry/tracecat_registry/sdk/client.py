@@ -16,6 +16,7 @@ from tracecat_registry.sdk.exceptions import (
     TracecatAPIError,
     TracecatAuthError,
     TracecatConflictError,
+    TracecatGatewayUnavailableError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
@@ -42,6 +43,15 @@ DB_CONNECTION_LOST_ERROR_CODE = "db_connection_lost"
 so only a GET is retried, and only once."""
 DB_CONNECTION_LOST_MIN_RETRY_SECONDS = 1.0
 DB_CONNECTION_LOST_MAX_RETRY_SECONDS = 2.0
+ERROR_OWNER_HEADER = "X-Tracecat-Error-Owner"
+PLATFORM_ERROR_OWNER = "platform"
+_GATEWAY_TRANSPORT_ERRORS = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.ReadError,
+    httpx.WriteError,
+    httpx.RemoteProtocolError,
+)
 
 
 def _error_code_503(response: httpx.Response) -> str | None:
@@ -257,6 +267,14 @@ class TracecatClient:
         status_code = response.status_code
         detail = self._extract_error_detail(response)
 
+        if status_code >= 500 and (
+            response.headers.get(ERROR_OWNER_HEADER, "").lower() == PLATFORM_ERROR_OWNER
+        ):
+            raise TracecatGatewayUnavailableError(
+                message="Action Gateway request failed",
+                status_code=status_code,
+                detail=detail,
+            )
         if status_code == 401:
             raise TracecatAuthError(detail=detail, status_code=401)
         elif status_code == 403:
@@ -320,13 +338,20 @@ class TracecatClient:
             started = time.monotonic()
             next_log_at = TENANT_BUSY_FIRST_LOG_SECONDS
             while True:
-                response = await client.request(
-                    method,
-                    url,
-                    params=params,
-                    json=json,
-                    headers=request_headers,
-                )
+                try:
+                    response = await client.request(
+                        method,
+                        url,
+                        params=params,
+                        json=json,
+                        headers=request_headers,
+                    )
+                except _GATEWAY_TRANSPORT_ERRORS as exc:
+                    raise TracecatGatewayUnavailableError(
+                        message="Failed to reach Action Gateway",
+                        status_code=503,
+                        detail=type(exc).__name__,
+                    ) from exc
                 if can_retry_connection_lost and _is_db_connection_lost(response):
                     can_retry_connection_lost = False
                     await asyncio.sleep(

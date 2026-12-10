@@ -104,6 +104,7 @@ with workflow.unsafe.imports_passed_through():
         build_terminal_application_error,
         is_worker_shutdown_error,
         raise_child_failures_application_error,
+        raise_heartbeat_timeout_error,
         raise_worker_shutdown_error,
     )
     from tracecat.dsl.init_activities import (
@@ -2066,6 +2067,16 @@ class DSLWorkflow:
                 WorkflowPatch.ACTION_WORKER_SHUTDOWN_RETRY
             ):
                 raise_worker_shutdown_error(
+                    exc.cause, ref=task.ref, stream_id=arg.stream_id
+                )
+            if (
+                isinstance(exc.cause, TemporalTimeoutError)
+                and exc.cause.type is TimeoutType.HEARTBEAT
+                and workflow.patched(
+                    WorkflowPatch.ACTION_HEARTBEAT_TIMEOUT_CLASSIFICATION
+                )
+            ):
+                raise_heartbeat_timeout_error(
                     exc.cause, ref=task.ref, stream_id=arg.stream_id
                 )
             raise

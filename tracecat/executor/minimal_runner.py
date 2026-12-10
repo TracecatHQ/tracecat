@@ -678,7 +678,7 @@ def main_minimal(input_data: dict[str, Any]) -> dict[str, Any]:
                 limit, action_name=_action_display_name(action_impl)
             )
 
-        return {
+        envelope: dict[str, Any] = {
             "success": False,
             "result": None,
             "error": {
@@ -690,6 +690,37 @@ def main_minimal(input_data: dict[str, Any]) -> dict[str, Any]:
                 "lineno": last_frame.lineno if last_frame else None,
             },
         }
+        if _is_gateway_unavailable_error(e):
+            envelope["error_code"] = "platform_gateway_unavailable"
+        return envelope
+
+
+def _is_gateway_unavailable_error(error: BaseException) -> bool:
+    """Return whether ``error`` or its chain is a ``TracecatGatewayUnavailableError``.
+
+    Reads ``sys.modules`` instead of importing ``tracecat_registry`` so
+    actions that never use the SDK pay no import cost.
+    """
+    sdk_exceptions = sys.modules.get("tracecat_registry.sdk.exceptions")
+    if sdk_exceptions is None:
+        return False
+    # Dynamic lookup avoids importing the SDK on actions that never load it.
+    gateway_error_cls = getattr(sdk_exceptions, "TracecatGatewayUnavailableError", None)
+    if not isinstance(gateway_error_cls, type):
+        return False
+    seen: set[int] = set()
+    pending: list[BaseException] = [error]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, gateway_error_cls):
+            return True
+        for following in (current.__cause__, current.__context__):
+            if following is not None:
+                pending.append(following)
+    return False
 
 
 def resource_limit_from_error(
