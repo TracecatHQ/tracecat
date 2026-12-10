@@ -5928,12 +5928,9 @@ class AgentUsage(Base):
 
 
 class AgentSessionUsage(Base):
-    """A session's running LLM usage totals.
+    """A session's running LLM usage totals, updated with each ``agent_usage`` insert.
 
-    Updated in the statement that inserts each ``agent_usage`` row, so the
-    totals equal the sum of every row written for the session, including rows
-    retention later drops. Deleted with the session. The migration sets
-    ``fillfactor = 80`` so the per-call updates stay HOT.
+    They include rows that retention later drops. Deleted with the session.
     """
 
     __tablename__ = "agent_session_usage"
