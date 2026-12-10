@@ -448,6 +448,7 @@
         "!**/*.esm.js",
         "!src/client/**",
         "!src/lib/json.ts",
+        "!lint/**",
         "!tests/**",
         "!__tests__/**",
         "!**/*.test.*",

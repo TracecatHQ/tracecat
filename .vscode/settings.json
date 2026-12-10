@@ -7,7 +7,7 @@
 		"./packages/tracecat-admin",
 		"./packages/tracecat-ee"
 	],
-	"biome.configurationPath": "./frontend/biome.json",
+	"biome.configurationPath": "./frontend/biome.jsonc",
 	"biome.enabled": true,
 	"biome.lsp.bin": "./frontend/node_modules/.bin/biome",
 	"cursorpyright.analysis.typeCheckingMode": "standard",

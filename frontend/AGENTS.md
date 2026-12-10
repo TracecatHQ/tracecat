@@ -20,8 +20,11 @@ pre-commit (`biome-check`) and CI (`lint-frontend.yml`).
   with Zod, type guards, `instanceof`, `in`, or explicit invariant checks
   instead. Tests (`tests/**`, `__tests__/**`, `*.test.*`, `*.spec.*`) and
   generated code (`src/client/**`) are exempt; legacy files listed with
-  `// typing-baseline` in `frontend/biome.jsonc` should have their entries
-  removed as they are cleaned up.
+  `// typing-baseline` in `frontend/biome.jsonc` are still checked on newly
+  added or modified lines by `frontend/lint/check-diff.mjs` (in both
+  pre-commit `pnpm -C frontend check` and CI `lint-frontend.yml`). Never add
+  new `// typing-baseline` entries; remove entries as legacy files are cleaned
+  up.
 - Avoid nested ternaries. Use `if`/`else` or `switch`.
 - Write JSDoc for exported functions, hooks, components, and types.
 
