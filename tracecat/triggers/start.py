@@ -192,8 +192,9 @@ def build_agent_message(
     the tag or pass for markup of its own. JSON already escapes quotes and
     newlines, so a value cannot leave its string or start a line either.
     """
+    event_dict = event if isinstance(event, dict) else dict(event)
     event_json = escape(
-        orjson.dumps(event, option=orjson.OPT_SORT_KEYS).decode(), quote=False
+        orjson.dumps(event_dict, option=orjson.OPT_SORT_KEYS).decode(), quote=False
     )
     return (
         f"{instruction}\n\n"
