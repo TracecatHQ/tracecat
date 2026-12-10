@@ -249,7 +249,7 @@ export function useCaseViewControls({
     if (!view || !view.can_edit || saveBlockedReason) {
       return
     }
-    await updateView.mutateAsync({
+    const updated = await updateView.mutateAsync({
       viewId: view.id,
       requestBody: {
         query: currentQuery,
@@ -259,9 +259,13 @@ export function useCaseViewControls({
         layout: layout ?? view.layout ?? null,
       },
     })
+    replaceFilters(
+      viewToFilters({ ...view, ...updated, empty_rules: {} }).filters
+    )
   }, [
     view,
     updateView,
+    replaceFilters,
     currentQuery,
     currentSort,
     columns,
