@@ -157,6 +157,56 @@ def test_action_gateway_sdk_transport_leaves_current_tracecat_client_unpatched(
     assert asyncio.run(CurrentTracecatClient().request()) == "original"
 
 
+def test_action_gateway_sdk_shim_preserves_preceding_sdk_native_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preceding SDK (TENANT_BUSY_ERROR_CODE without ERROR_OWNER_HEADER) keeps native request()."""
+    sdk_client: Any = types.ModuleType("tracecat_registry.sdk.client")
+    calls: list[str] = []
+
+    class PrecedingTracecatClient:
+        def _handle_error_response(self, response: httpx.Response) -> None:
+            raise RuntimeError(f"gateway error {response.status_code}")
+
+        async def request(self, method: str, path: str, **_kwargs: object) -> object:
+            calls.append(f"{method} {path}")
+            if path == "/retry-get":
+                if len(calls) == 1:
+                    return await self.request(method, path)
+                return {"retried": True}
+            if path == "/platform-503":
+                self._handle_error_response(
+                    httpx.Response(
+                        503,
+                        headers={"X-Tracecat-Error-Owner": "platform"},
+                        json={"detail": "db outage"},
+                    )
+                )
+            raise httpx.ConnectError("socket gone")
+
+    sdk_client.TracecatClient = PrecedingTracecatClient
+    sdk_client.TENANT_BUSY_ERROR_CODE = "tenant_db_busy"
+    monkeypatch.setattr(
+        minimal_runner,
+        "_ACTION_GATEWAY_SOCKET",
+        "/var/run/tracecat/action-gateway.sock",
+    )
+
+    minimal_runner._patch_action_gateway_sdk_client(sdk_client)
+    client = PrecedingTracecatClient()
+
+    assert asyncio.run(client.request("GET", "/retry-get")) == {"retried": True}
+    assert len(calls) == 2
+
+    with pytest.raises(RuntimeError, match="gateway error 503") as platform_exc:
+        asyncio.run(client.request("POST", "/platform-503"))
+    assert minimal_runner._is_gateway_unavailable_error(platform_exc.value) is True
+
+    with pytest.raises(httpx.ConnectError) as transport_exc:
+        asyncio.run(client.request("POST", "/transport-fail"))
+    assert minimal_runner._is_gateway_unavailable_error(transport_exc.value) is True
+
+
 def _busy_gateway_response() -> httpx.Response:
     return httpx.Response(
         503,

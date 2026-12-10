@@ -108,14 +108,47 @@ def _install_action_gateway_sdk_transport():
     if tracecat_client_cls is None:
         return
 
-    if (
-        getattr(sdk_client, "TENANT_BUSY_ERROR_CODE", None) is not None
-        and getattr(sdk_client, "ERROR_OWNER_HEADER", None) is not None
-    ):
+    has_tenant_busy = getattr(sdk_client, "TENANT_BUSY_ERROR_CODE", None) is not None
+    has_error_owner = getattr(sdk_client, "ERROR_OWNER_HEADER", None) is not None
+    if has_tenant_busy and has_error_owner:
         # This SDK handles gateway capacity retries and platform errors itself.
         return
 
     if getattr(tracecat_client_cls, "_tracecat_action_gateway_transport", False):
+        return
+
+    if has_tenant_busy:
+        original_request = tracecat_client_cls.request
+        original_handle_error = getattr(
+            tracecat_client_cls, "_handle_error_response", None
+        )
+
+        async def wrapped_request(self, *args, **kwargs):
+            try:
+                return await original_request(self, *args, **kwargs)
+            except httpx.TransportError as exc:
+                setattr(exc, "_tracecat_gateway_unavailable", True)
+                raise
+
+        tracecat_client_cls.request = wrapped_request
+        if original_handle_error is not None:
+
+            def wrapped_handle_error(self, response):
+                try:
+                    return original_handle_error(self, response)
+                except Exception as exc:
+                    if (
+                        response.status_code >= 500
+                        and response.headers.get("x-tracecat-error-owner", "")
+                        .strip()
+                        .lower()
+                        == "platform"
+                    ):
+                        setattr(exc, "_tracecat_gateway_unavailable", True)
+                    raise
+
+            tracecat_client_cls._handle_error_response = wrapped_handle_error
+        tracecat_client_cls._tracecat_action_gateway_transport = True
         return
 
     has_native_transport = hasattr(tracecat_client_cls, "_request_url_and_transport")

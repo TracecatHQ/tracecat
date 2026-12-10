@@ -151,10 +151,9 @@ def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
     if tracecat_client_cls is None:
         return
 
-    if (
-        getattr(sdk_client, "TENANT_BUSY_ERROR_CODE", None) is not None
-        and getattr(sdk_client, "ERROR_OWNER_HEADER", None) is not None
-    ):
+    has_tenant_busy = getattr(sdk_client, "TENANT_BUSY_ERROR_CODE", None) is not None
+    has_error_owner = getattr(sdk_client, "ERROR_OWNER_HEADER", None) is not None
+    if has_tenant_busy and has_error_owner:
         return
 
     if getattr(tracecat_client_cls, "_tracecat_action_gateway_transport", False):
@@ -166,6 +165,43 @@ def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
 
         import httpx
     except ImportError:
+        return
+
+    if has_tenant_busy:
+        # Preceding SDK already handles UDS transport, tenant-busy retries, and
+        # GET db_connection_lost retries; preserve native request() and only
+        # tag gateway transport / platform-5xx exceptions.
+        original_request = tracecat_client_cls.request
+        original_handle_error = getattr(
+            tracecat_client_cls, "_handle_error_response", None
+        )
+
+        async def wrapped_request(self: Any, *args: Any, **kwargs: Any) -> Any:
+            try:
+                return await original_request(self, *args, **kwargs)
+            except httpx.TransportError as exc:
+                setattr(exc, _GATEWAY_UNAVAILABLE_ATTR, True)
+                raise
+
+        tracecat_client_cls.request = wrapped_request
+        if original_handle_error is not None:
+
+            def wrapped_handle_error(self: Any, response: Any) -> Any:
+                try:
+                    return original_handle_error(self, response)
+                except Exception as exc:
+                    if (
+                        response.status_code >= 500
+                        and response.headers.get("x-tracecat-error-owner", "")
+                        .strip()
+                        .lower()
+                        == "platform"
+                    ):
+                        setattr(exc, _GATEWAY_UNAVAILABLE_ATTR, True)
+                    raise
+
+            tracecat_client_cls._handle_error_response = wrapped_handle_error
+        tracecat_client_cls._tracecat_action_gateway_transport = True
         return
 
     has_native_transport = hasattr(tracecat_client_cls, "_request_url_and_transport")

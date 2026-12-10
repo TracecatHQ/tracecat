@@ -218,3 +218,62 @@ def test_locked_legacy_sdk_tags_gateway_transport_and_platform_5xx(
     with pytest.raises(RuntimeError, match="gateway error 403") as user_exc:
         asyncio.run(client_cls_plain().request("POST", "/tables/rows", json={"a": 1}))
     assert is_gw_error(user_exc.value) is False
+
+
+@pytest.mark.parametrize("script", _SCRIPTS)
+def test_preceding_sdk_preserves_native_retries_while_tagging_gateway_faults(
+    monkeypatch: pytest.MonkeyPatch, script: str
+) -> None:
+    """An SDK with TENANT_BUSY_ERROR_CODE but no ERROR_OWNER_HEADER keeps native request()."""
+    wrapper = _load(script)
+    is_gw_error = wrapper["_is_gateway_unavailable_error"]
+    monkeypatch.setitem(
+        sys.modules,
+        "tracecat_registry.sdk.exceptions",
+        types.ModuleType("tracecat_registry.sdk.exceptions"),
+    )
+    monkeypatch.setenv(
+        "TRACECAT__ACTION_GATEWAY_SOCKET", "/var/run/tracecat/action-gateway.sock"
+    )
+
+    calls: list[str] = []
+
+    class PrecedingTracecatClient:
+        def _handle_error_response(self, response: httpx.Response) -> None:
+            raise RuntimeError(f"gateway error {response.status_code}")
+
+        async def request(self, method: str, path: str, **_kwargs: object) -> object:
+            calls.append(f"{method} {path}")
+            if path == "/retry-get":
+                # Native GET retry succeeds on second attempt.
+                if len(calls) == 1:
+                    return await self.request(method, path)
+                return {"retried": True}
+            if path == "/platform-503":
+                self._handle_error_response(
+                    httpx.Response(
+                        503,
+                        headers={"X-Tracecat-Error-Owner": "platform"},
+                        json={"detail": "db outage"},
+                    )
+                )
+            raise httpx.ConnectError("socket gone")
+
+    sdk_client: Any = types.ModuleType("tracecat_registry.sdk.client")
+    sdk_client.TracecatClient = PrecedingTracecatClient
+    sdk_client.TENANT_BUSY_ERROR_CODE = "tenant_db_busy"
+    monkeypatch.setitem(sys.modules, "tracecat_registry.sdk.client", sdk_client)
+
+    wrapper["_install_action_gateway_sdk_transport"]()
+    client = PrecedingTracecatClient()
+
+    assert asyncio.run(client.request("GET", "/retry-get")) == {"retried": True}
+    assert len(calls) == 2
+
+    with pytest.raises(RuntimeError, match="gateway error 503") as platform_exc:
+        asyncio.run(client.request("POST", "/platform-503"))
+    assert is_gw_error(platform_exc.value) is True
+
+    with pytest.raises(httpx.ConnectError) as transport_exc:
+        asyncio.run(client.request("POST", "/transport-fail"))
+    assert is_gw_error(transport_exc.value) is True
