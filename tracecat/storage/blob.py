@@ -19,7 +19,16 @@ from urllib.parse import quote
 import aioboto3
 from aiobotocore.config import AioConfig
 from boto3.s3.transfer import TransferConfig
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    HTTPClientError,
+    IncompleteReadError,
+    SSLError,
+)
+from botocore.exceptions import (
+    ConnectionError as BotoConnectionError,
+)
 
 from tracecat import config
 from tracecat.concurrency import run_blocking_rejoin_on_cancel
@@ -46,12 +55,53 @@ _LIFECYCLE_PUT_MAX_ATTEMPTS = 5
 _LIFECYCLE_PUT_BASE_DELAY_SECONDS = 0.25
 
 
+_RETRYABLE_STORAGE_ERROR_CODES = frozenset(
+    {
+        "InternalError",
+        "ServiceUnavailable",
+        "SlowDown",
+        "RequestTimeout",
+        "500",
+        "502",
+        "503",
+        "504",
+    }
+)
+
+
+def _is_retryable_download_client_error(
+    error: ClientError, *, error_code: str | None
+) -> bool:
+    """Return True when an S3 ClientError reflects a transient service fault."""
+    status_code = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    if status_code == 501:
+        return False
+    if isinstance(status_code, int) and status_code >= 500:
+        return True
+    return error_code in _RETRYABLE_STORAGE_ERROR_CODES
+
+
+def _is_retryable_download_botocore_error(error: BotoCoreError) -> bool:
+    """Return True when a botocore error reflects a transient transport fault."""
+    if isinstance(error, SSLError):
+        return False
+    return isinstance(
+        error, (BotoConnectionError, HTTPClientError, IncompleteReadError)
+    )
+
+
 class StorageDownloadError(RuntimeError):
     """A storage download failed without exposing object identifiers."""
 
-    def __init__(self, *, error_code: str | None) -> None:
+    def __init__(
+        self,
+        *,
+        error_code: str | None,
+        retryable: bool = False,
+    ) -> None:
         super().__init__("Storage download failed")
         self.error_code = error_code
+        self.retryable = retryable
 
 
 class StorageUploadError(RuntimeError):
@@ -1200,7 +1250,10 @@ async def open_download_stream(
                 error_code=error_code,
                 error_type=type(e).__name__,
             )
-            raise StorageDownloadError(error_code=error_code) from None
+            raise StorageDownloadError(
+                error_code=error_code,
+                retryable=_is_retryable_download_client_error(e, error_code=error_code),
+            ) from None
         logger.error(
             "Failed to open download stream",
             key=key,
@@ -1218,7 +1271,10 @@ async def open_download_stream(
             error_code=None,
             error_type=type(e).__name__,
         )
-        raise StorageDownloadError(error_code=None) from None
+        raise StorageDownloadError(
+            error_code=None,
+            retryable=_is_retryable_download_botocore_error(e),
+        ) from None
 
 
 async def download_file_to_path(

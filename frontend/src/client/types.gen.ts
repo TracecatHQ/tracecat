@@ -13563,6 +13563,7 @@ export type RunActionInput = {
   tool_call_id?: string | null
   ack_admission?: boolean
   wake_on_release?: boolean
+  allow_inline_persist_fallback?: boolean
   registry_lock: RegistryLock
 }
 
@@ -13677,10 +13678,13 @@ export type RuntimeErrorKind =
   | "executor.activity.timed_out"
   | "executor.worker.shutdown"
   | "executor.backend.initialization_failed"
+  | "executor.preparation.failed"
   | "executor.registry.lease_contention"
   | "executor.registry.capacity_exhausted"
   | "executor.registry.extraction_failed"
+  | "executor.registry.artifact_unavailable"
   | "executor.sandbox.infrastructure_failed"
+  | "executor.action_gateway.unavailable"
   | "sandbox.resource_limit_exceeded"
   | "workflow.definition.not_found"
   | "workflow.definition.lookup_unavailable"

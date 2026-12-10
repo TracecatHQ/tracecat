@@ -19,15 +19,24 @@ from typing import TYPE_CHECKING, Any
 from tracecat import config
 from tracecat.dsl.enums import PlatformAction
 from tracecat.executor.action_gateway.config import action_gateway_socket_path
+from tracecat.executor.action_gateway.error_tracker import (
+    confirm_platform_gateway_unavailable,
+)
 from tracecat.executor.action_runner import get_action_runner
+from tracecat.executor.platform_errors import (
+    ActionGatewayUnavailableError,
+    RegistryArtifactLoadError,
+)
 from tracecat.executor.schemas import (
     ExecutorActionErrorInfo,
     ExecutorResult,
     ExecutorResultFailure,
     ExecutorResultSuccess,
 )
+from tracecat.logger import logger
 from tracecat.sandbox import (
     PackageInstallError,
+    SandboxActionGatewayError,
     SandboxExecutionError,
     SandboxService,
     SandboxTimeoutError,
@@ -142,8 +151,6 @@ class ExecutorBackend(ABC):
             # Local-repository mode imports straight from the repo checkout, so
             # there is no cache entry to lease.
             local_registry_paths = self._resolve_run_python_local_registry_paths()
-            if isinstance(local_registry_paths, ExecutorActionErrorInfo):
-                return ExecutorResultFailure(error=local_registry_paths)
             return await self._run_python_in_sandbox(
                 script=script,
                 args=args,
@@ -206,6 +213,20 @@ class ExecutorBackend(ABC):
                 action_gateway_socket=action_gateway_socket_path(),
             )
             return ExecutorResultSuccess(result=result)
+        except SandboxActionGatewayError as e:
+            if await confirm_platform_gateway_unavailable(
+                executor_token=resolved_context.executor_token,
+                socket_path=action_gateway_socket_path(),
+            ):
+                raise ActionGatewayUnavailableError(cause=e) from e
+            error_info = ExecutorActionErrorInfo(
+                action_name="core.script.run_python",
+                type=type(e).__name__,
+                message=str(e),
+                filename="base.py",
+                function="_execute_run_python",
+            )
+            return ExecutorResultFailure(error=error_info)
         except (
             SandboxTimeoutError,
             SandboxValidationError,
@@ -221,30 +242,25 @@ class ExecutorBackend(ABC):
             )
             return ExecutorResultFailure(error=error_info)
 
-    def _resolve_run_python_local_registry_paths(
-        self,
-    ) -> list[Path] | ExecutorActionErrorInfo:
+    def _resolve_run_python_local_registry_paths(self) -> list[Path]:
         """Resolve run_python import roots when no registry artifact is available."""
         if config.TRACECAT__LOCAL_REPOSITORY_ENABLED:
             if local_registry_paths := self._get_run_python_local_registry_paths():
                 return local_registry_paths
-            message = (
-                "No local registry paths available for run_python execution. "
-                "Check TRACECAT__BUILTIN_REGISTRY_SOURCE_PATH, "
-                "TRACECAT__LOCAL_REPOSITORY_CONTAINER_PATH, and PYTHONUSERBASE."
+            logger.error(
+                "No local registry paths available for run_python execution",
             )
-        else:
-            message = (
-                "No registry artifacts available for run_python execution. "
-                "Check that the registry is synced and the registry_lock is valid."
+            raise RegistryArtifactLoadError(
+                "No local registry paths available for execution",
+                retryable=False,
             )
 
-        return ExecutorActionErrorInfo(
-            action_name=PlatformAction.RUN_PYTHON,
-            type="RegistryError",
-            message=message,
-            filename="base.py",
-            function="_execute_run_python",
+        logger.error(
+            "No registry artifacts available for run_python execution",
+        )
+        raise RegistryArtifactLoadError(
+            "No registry artifacts available for execution",
+            retryable=False,
         )
 
     def _get_run_python_local_registry_paths(self) -> list[Path]:
