@@ -711,6 +711,24 @@ _LIMIT_200K = "context = 200_000\noutput = 64_000"
             id="tier-mixed",
         ),
         pytest.param(
+            "providers/openai/models/omega-1.toml",
+            _PROVIDER_OMEGA.replace(
+                "context = { gt = 200_000 }",
+                "context = { gt = 200_000, lte = 400_000 }",
+            ),
+            "Unsupported context price condition",
+            id="bounded-context-tier",
+        ),
+        pytest.param(
+            "providers/openai/models/omega-1.toml",
+            _PROVIDER_OMEGA.replace(
+                'when = { region = { equals = "eu" } }',
+                'when = { date = { gte = "2026-01-01" } }',
+            ),
+            "Unsupported price override condition",
+            id="dated-price-override",
+        ),
+        pytest.param(
             "providers/anthropic/models/plain-1.toml",
             _NO_REASONING.replace(
                 "reasoning = { supported = false }",

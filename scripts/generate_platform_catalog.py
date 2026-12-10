@@ -479,11 +479,13 @@ def _cache_write_price(cache: CachePrices | None) -> float | None:
 
 
 def _context_threshold(when: Mapping[str, object]) -> int | None:
-    """The input size a price override applies above; None for other conditions."""
-    if when.keys() != {"context"}:
+    """The input size a price override applies above; None for opt-in request options."""
+    if when.keys() <= _REQUEST_OPTION_CONDITIONS:
         return None
+    if when.keys() != {"context"}:
+        raise ValueError(f"Unsupported price override condition {dict(when)}")
     match when["context"]:
-        case {"gt": int(threshold)}:
+        case {"gt": int(threshold)} as condition if len(condition) == 1:
             return threshold
         case condition:
             raise ValueError(f"Unsupported context price condition {condition}")

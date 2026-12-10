@@ -373,6 +373,7 @@ reason = "Google retired the Gemini 2.5 Computer Use preview"
 [[retired]]
 model_provider = "gemini"
 model_name = "gemini-2.5-flash"
+deprecated_on = 2025-06-17
 retires_on = 2026-12-01
 replacement = "gemini-3.5-flash-lite"
 reason = "Google shut down Gemini 2.5 Flash; requests route to Gemini 3.5 Flash-Lite"
@@ -392,6 +393,7 @@ reason = "Google retired the Gemini 2.5 Flash preview"
 [[retired]]
 model_provider = "gemini"
 model_name = "gemini-2.5-pro"
+deprecated_on = 2025-06-17
 retires_on = 2026-12-01
 replacement = "gemini-3.8-flash"
 reason = "Google shut down Gemini 2.5 Pro; requests route to Gemini 3.8 Flash"
@@ -432,12 +434,14 @@ reason = "Mistral retired Devstral 2"
 [[retired]]
 model_provider = "mistral"
 model_name = "devstral-latest"
+deprecated_on = 2026-05-22
 retires_on = 2026-07-31
 reason = "Alias of the retired Devstral 2; models.dev lists no Devstral on the Mistral API"
 
 [[retired]]
 model_provider = "mistral"
 model_name = "magistral-medium-1-2-2509"
+deprecated_on = 2026-05-22
 retires_on = 2026-07-31
 replacement = "mistral-large-4-0"
 reason = "Mistral retired Magistral Medium 1.2"
@@ -445,6 +449,7 @@ reason = "Mistral retired Magistral Medium 1.2"
 [[retired]]
 model_provider = "mistral"
 model_name = "magistral-medium-latest"
+deprecated_on = 2026-05-22
 retires_on = 2026-07-31
 replacement = "mistral-large-4-0"
 reason = "Mistral retired Magistral Medium; models.dev still lists the alias"
@@ -452,6 +457,7 @@ reason = "Mistral retired Magistral Medium; models.dev still lists the alias"
 [[retired]]
 model_provider = "mistral"
 model_name = "magistral-small-1-2-2509"
+deprecated_on = 2026-04-30
 retires_on = 2026-07-31
 replacement = "mistral-small-latest"
 reason = "Mistral retired Magistral Small 1.2"
@@ -459,6 +465,7 @@ reason = "Mistral retired Magistral Small 1.2"
 [[retired]]
 model_provider = "mistral"
 model_name = "magistral-small-latest"
+deprecated_on = 2026-04-30
 retires_on = 2026-07-31
 replacement = "mistral-small-latest"
 reason = "Mistral retired Magistral Small"
