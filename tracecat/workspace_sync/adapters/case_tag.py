@@ -55,7 +55,7 @@ class CaseTagAdapter(BundledManifestAdapter):
             await workspace_service.session.scalars(
                 select(CaseTag)
                 .where(CaseTag.workspace_id == workspace_service.workspace_id)
-                .order_by(*ref_order(CaseTag))  # ty: ignore[invalid-argument-type]
+                .order_by(*ref_order(CaseTag))
             )
         ).all()
         assigner = await self.source_id_assigner(workspace_service)
@@ -87,7 +87,7 @@ class CaseTagAdapter(BundledManifestAdapter):
         """
         return await self._sync_names(
             workspace_service,
-            CaseTag,  # ty: ignore[invalid-argument-type]
+            CaseTag,
         )
 
     async def import_specs(
@@ -119,7 +119,7 @@ class CaseTagAdapter(BundledManifestAdapter):
         await self.plan_name_swap(
             workspace_service,
             targets={source_id: source_id for source_id in tags},
-            model=CaseTag,  # ty: ignore[invalid-argument-type]
+            model=CaseTag,
             name_column=CaseTag.ref,
             noun="ref",
             kind_label="Case tag",

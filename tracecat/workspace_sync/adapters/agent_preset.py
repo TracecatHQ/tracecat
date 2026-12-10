@@ -1316,7 +1316,7 @@ class AgentPresetAdapter(DirectoryManifestAdapter):
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: spec.slug for source_id, spec in presets.items()},
-            model=AgentPreset,  # ty: ignore[invalid-argument-type]
+            model=AgentPreset,
             name_column=AgentPreset.slug,
             noun="slug",
             kind_label="Agent preset",
@@ -1564,7 +1564,7 @@ class AgentPresetAdapter(DirectoryManifestAdapter):
         *,
         source_id: str,
         spec: AgentPresetResourceSpec,
-        swap: NameSwapPlan[AgentPreset],  # ty: ignore[invalid-type-arguments]
+        swap: NameSwapPlan[AgentPreset],
     ) -> AgentPreset | None:
         """Resolve the existing preset to update for ``source_id``, if any.
 
@@ -1611,7 +1611,7 @@ class AgentPresetAdapter(DirectoryManifestAdapter):
         return await self._row_by_source_id(
             workspace_service,
             source_id=source_id,
-            model=AgentPreset,  # ty: ignore[invalid-argument-type]
+            model=AgentPreset,
             options=(selectinload(AgentPreset.tags),),
             row_predicates=(AgentPreset.deleted_at.is_(None),),
         )

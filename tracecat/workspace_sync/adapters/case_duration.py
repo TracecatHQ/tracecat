@@ -465,7 +465,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: spec.name for source_id, spec in durations.items()},
-            model=CaseDurationDefinition,  # ty: ignore[invalid-argument-type]
+            model=CaseDurationDefinition,
             name_column=CaseDurationDefinition.name,
             noun="name",
             kind_label="Case duration",
@@ -554,7 +554,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
         *,
         source_id: str,
         spec: CaseDurationResourceSpec,
-        swap: NameSwapPlan[CaseDurationDefinition],  # ty: ignore[invalid-type-arguments]
+        swap: NameSwapPlan[CaseDurationDefinition],
     ) -> CaseDurationDefinition | None:
         """Resolve the existing duration a spec maps to, by source id then name.
 
@@ -596,5 +596,5 @@ class CaseDurationAdapter(FlatManifestAdapter):
         return await self._row_by_source_id(
             workspace_service,
             source_id=source_id,
-            model=CaseDurationDefinition,  # ty: ignore[invalid-argument-type]
+            model=CaseDurationDefinition,
         )
