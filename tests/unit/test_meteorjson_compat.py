@@ -112,8 +112,10 @@ def test_lockfile_and_dockerfile_pin_meteorjson_and_exclude_orjson() -> None:
     assert "meteorjson-orjson" in versions
 
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert f"meteorjson=={versions['meteorjson']}" in dockerfile
-    assert f"meteorjson-orjson=={versions['meteorjson-orjson']}" in dockerfile
+    _, after_stage = dockerfile.split("AS sandbox-rootfs", 1)
+    sandbox_stage = after_stage.split("\nFROM ", 1)[0]
+    assert f"meteorjson=={versions['meteorjson']}" in sandbox_stage
+    assert f"meteorjson-orjson=={versions['meteorjson-orjson']}" in sandbox_stage
 
 
 def test_preupgrade_artifact_with_legacy_orjson_still_resolves_to_meteorjson(
