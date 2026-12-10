@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, get_args
 from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlparse
 
-import httpx
+import httpx2
 import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
@@ -677,7 +677,7 @@ def location_query(location: str) -> dict[str, list[str]]:
     return parse_qs(urlparse(location).query)
 
 
-def get_callback(query_string: str, provider: str = "slack") -> httpx.Response:
+def get_callback(query_string: str, provider: str = "slack") -> httpx2.Response:
     return TestClient(app, raise_server_exceptions=False).get(
         f"/agent/channel-bots/{provider}/oauth/callback?{query_string}",
         follow_redirects=False,
@@ -839,7 +839,7 @@ def error_logs() -> Iterator[list[Record]]:
 
 
 def assert_app_url_refusal(
-    response: httpx.Response, error_logs: list[Record], messages: list[str]
+    response: httpx2.Response, error_logs: list[Record], messages: list[str]
 ) -> None:
     assert response.status_code == 500
     assert response.text == APP_URL_MISSING

@@ -8220,6 +8220,31 @@ export const $AssistantMessage = {
       ],
       title: "Uuid",
     },
+    user_message_uuid: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuid",
+    },
+    user_message_uuids: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuids",
+    },
   },
   type: "object",
   required: ["content", "model"],
@@ -41706,6 +41731,31 @@ export const $ResultMessage = {
         },
       ],
     },
+    user_message_uuid: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuid",
+    },
+    user_message_uuids: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuids",
+    },
   },
   type: "object",
   required: [
@@ -48861,6 +48911,31 @@ export const $StreamEvent = {
         },
       ],
       title: "Parent Tool Use Id",
+    },
+    user_message_uuid: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuid",
+    },
+    user_message_uuids: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Message Uuids",
     },
   },
   type: "object",

@@ -2321,6 +2321,8 @@ export type AssistantMessage = {
   stop_reason?: string | null
   session_id?: string | null
   uuid?: string | null
+  user_message_uuid?: string | null
+  user_message_uuids?: Array<string> | null
 }
 
 /**
@@ -13198,6 +13200,8 @@ export type ResultMessage = {
   uuid?: string | null
   terminal_reason?: string | null
   origin?: MessageOrigin | null
+  user_message_uuid?: string | null
+  user_message_uuids?: Array<string> | null
 }
 
 /**
@@ -15421,6 +15425,8 @@ export type StreamEvent = {
     [key: string]: unknown
   }
   parent_tool_use_id?: string | null
+  user_message_uuid?: string | null
+  user_message_uuids?: Array<string> | null
 }
 
 /**

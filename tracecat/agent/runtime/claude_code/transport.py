@@ -397,8 +397,6 @@ class SandboxedCLITransport(Transport):
         helper = SubprocessCLITransport(prompt="", options=self._options)
         if helper._cli_path is None:
             helper._cli_path = await asyncio.to_thread(helper._find_cli)
-        if not os.environ.get("CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK"):
-            await helper._check_claude_version()
         command = helper._build_command()
         return self._prepare_command_for_runtime(
             command,

@@ -22,7 +22,7 @@ from fastmcp.server.context import Context
 from fastmcp.server.middleware.middleware import MiddlewareContext
 from fastmcp.server.middleware.rate_limiting import RateLimitError
 from fastmcp.tools import ToolResult
-from mcp import McpError
+from mcp import MCPError
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.types import CallToolRequestParams
@@ -6634,7 +6634,7 @@ async def test_a_tool_refusal_reads_as_itself_not_an_internal_error() -> None:
     assert refused.value is refusal
     assert str(refused.value) == "A schedule trigger runs its schedule's workflow only"
 
-    with pytest.raises(McpError, match="Internal error: boom"):
+    with pytest.raises(MCPError, match="Internal error: boom"):
         await mw.on_message(ctx, _fail)
 
 
@@ -6656,7 +6656,7 @@ async def test_a_tool_refusal_logs_a_warning_and_a_fault_an_error() -> None:
 
     with pytest.raises(ToolError):
         await mw.on_message(ctx, _refuse)
-    with pytest.raises(McpError):
+    with pytest.raises(MCPError):
         await mw.on_message(ctx, _fail)
 
     method = ctx.method or "unknown"
@@ -6728,7 +6728,9 @@ async def test_a_tool_refusal_logs_no_error_through_the_whole_pipeline() -> None
             await client.call_tool("fail", {}, raise_on_error=False)
             fault = list(records.records)
             records.records.clear()
-            await client.call_tool("deny", {}, raise_on_error=False)
+            # FastMCP 4 answers a non-ToolError FastMCP error as a protocol error.
+            with pytest.raises(MCPError):
+                await client.call_tool("deny", {}, raise_on_error=False)
             other_fastmcp_error = list(records.records)
     finally:
         fastmcp_logger.removeHandler(records)
@@ -11995,7 +11997,7 @@ async def test_event_source_tools_set_show_and_clear_the_bucket_pin(
     assert saved[-1].config.bucket == "uploads-bucket"
 
     # The argument check refuses it before the service runs.
-    with pytest.raises(McpError, match="Not an S3 bucket name"):
+    with pytest.raises(MCPError, match="Not an S3 bucket name"):
         await mcp_server.mcp.call_tool(
             "create_event_source",
             {
@@ -12100,7 +12102,7 @@ async def test_event_source_tools_create_update_and_show_a_managed_sns_source(
     assert len(saved) == 2
 
     # The argument check refuses a bad account ID before the service runs.
-    with pytest.raises(McpError, match="aws_account_id"):
+    with pytest.raises(MCPError, match="aws_account_id"):
         await mcp_server.mcp.call_tool(
             "create_event_source",
             {
