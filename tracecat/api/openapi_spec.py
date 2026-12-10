@@ -1,7 +1,8 @@
-"""Build and verify the raw FastAPI OpenAPI specification without running a server.
+"""Build the raw FastAPI OpenAPI specification without running a server.
 
 Used at Docker image build time to prebuild ``/app/openapi.json`` so production
-API pods serve ``/openapi.json`` directly from disk without running FastAPI's
+API pods can serve ``/openapi.json`` from that base artifact (trimmed/extended
+to the deployment's runtime routes at startup) without running FastAPI's full
 in-process schema builder.
 """
 
@@ -73,68 +74,10 @@ def write_openapi_spec(output_path: Path) -> bytes:
     return payload
 
 
-def check_openapi_spec(spec_path: Path) -> bool:
-    """Verify ``spec_path`` matches the spec generated from the current codebase."""
-    try:
-        raw = spec_path.read_bytes()
-    except OSError as exc:
-        print(
-            f"OpenAPI spec check failed: cannot read {spec_path}: {exc}",
-            file=sys.stderr,
-        )
-        return False
-
-    try:
-        actual = orjson.loads(raw)
-    except orjson.JSONDecodeError as exc:
-        print(
-            f"OpenAPI spec check failed: invalid JSON in {spec_path}: {exc}",
-            file=sys.stderr,
-        )
-        return False
-
-    expected = build_openapi_spec()
-    if not isinstance(actual, dict):
-        print(
-            f"OpenAPI spec check failed: {spec_path} does not contain a JSON object",
-            file=sys.stderr,
-        )
-        return False
-
-    actual_paths = actual.get("paths", {})
-    expected_paths = expected.get("paths", {})
-    same_path_order = (
-        isinstance(actual_paths, dict)
-        and isinstance(expected_paths, dict)
-        and list(actual_paths.keys()) == list(expected_paths.keys())
-    )
-    if actual != expected or not same_path_order:
-        actual_keys = set(actual_paths) if isinstance(actual_paths, dict) else set()
-        expected_keys = (
-            set(expected_paths) if isinstance(expected_paths, dict) else set()
-        )
-        missing = sorted(expected_keys - actual_keys)[:5]
-        extra = sorted(actual_keys - expected_keys)[:5]
-        print(
-            f"OpenAPI spec check failed: {spec_path} does not match current app.openapi() "
-            f"(missing_paths={missing}, extra_paths={extra}, same_path_order={same_path_order})",
-            file=sys.stderr,
-        )
-        return False
-
-    return True
-
-
 def main(argv: list[str] | None = None) -> None:
-    """CLI entrypoint: generate or ``--check`` the Tracecat API OpenAPI spec."""
+    """CLI entrypoint: ``python -m tracecat.api.openapi_spec [output_path]``."""
     parser = argparse.ArgumentParser(
-        description="Generate or verify the raw Tracecat API OpenAPI specification."
-    )
-    parser.add_argument(
-        "--check",
-        type=Path,
-        metavar="PATH",
-        help="Verify that PATH matches the OpenAPI spec built from the current code.",
+        description="Generate the raw Tracecat API OpenAPI specification."
     )
     parser.add_argument(
         "output_path",
@@ -157,14 +100,6 @@ def main(argv: list[str] | None = None) -> None:
         )
     }
     with patch.dict(os.environ, missing_defaults):
-        if args.check is not None:
-            if args.output_path is not None:
-                parser.error("Cannot combine --check with an output_path argument.")
-            if not check_openapi_spec(args.check):
-                raise SystemExit(1)
-            print(f"OpenAPI spec OK: {args.check}", file=sys.stderr)
-            return
-
         if args.output_path is not None:
             payload = write_openapi_spec(args.output_path)
             print(

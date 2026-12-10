@@ -1,4 +1,4 @@
-"""Tests for prebuilt OpenAPI serving, startup validation, build-time check, and docs UI gating."""
+"""Tests for prebuilt OpenAPI serving, startup trim/extend, and docs UI gating."""
 
 from __future__ import annotations
 
@@ -12,14 +12,47 @@ from typing import Any
 
 import pytest
 import yaml
+from fastapi import APIRouter
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
 from tracecat import config
 from tracecat.api import app as app_module
-from tracecat.api.app import _effective_schema_paths, create_app
+from tracecat.api.app import _collect_runtime_schema_routes, create_app
 from tracecat.auth.enums import AuthType
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class _ExtensionPingResponse(BaseModel):
+    status: str
+    region: str
+
+
+class _ConflictingExtPayload(BaseModel):
+    fresh: str
+
+
+def _generate_baked_spec(spec_path: Path, *, auth_types: str = "basic,oidc") -> None:
+    env = os.environ.copy()
+    env["TRACECAT__APP_ENV"] = "production"
+    env.pop("TRACECAT__API_DOCS_ENABLED", None)
+    env["TRACECAT__AUTH_TYPES"] = auth_types
+    env["OIDC_ISSUER"] = "https://issuer.example.com"
+    env["OIDC_CLIENT_ID"] = "openapi-client"
+    env["OIDC_CLIENT_SECRET"] = "openapi-client-secret"
+    env["USER_AUTH_SECRET"] = "openapi-stub-secret"
+
+    result = subprocess.run(
+        [sys.executable, "-m", "tracecat.api.openapi_spec", str(spec_path)],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize(
@@ -89,30 +122,18 @@ def test_api_openapi_spec_path_config(
 def test_prebuilt_openapi_spec_matches_app_openapi_and_skips_in_process_build(
     tmp_path: Path,
 ) -> None:
-    """Generated file equals app.openapi() in production and serves from disk without calling app.openapi()."""
+    """Generated file equals app.openapi() in production and serves from held bytes without calling app.openapi()."""
     spec_path = tmp_path / "openapi.json"
-    env = os.environ.copy()
-    env["TRACECAT__APP_ENV"] = "production"
-    env.pop("TRACECAT__API_DOCS_ENABLED", None)
-    env["TRACECAT__AUTH_TYPES"] = "basic,oidc"
-    env["OIDC_ISSUER"] = "https://issuer.example.com"
-    env["OIDC_CLIENT_ID"] = "openapi-client"
-    env["OIDC_CLIENT_SECRET"] = "openapi-client-secret"
-    env["USER_AUTH_SECRET"] = "openapi-stub-secret"
+    _generate_baked_spec(spec_path, auth_types="basic,oidc")
 
-    gen_result = subprocess.run(
-        [sys.executable, "-m", "tracecat.api.openapi_spec", str(spec_path)],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    assert gen_result.returncode == 0, gen_result.stdout + gen_result.stderr
-
-    # Verify serving and exact equivalence in a clean production-configured process.
-    verify_env = env.copy()
+    verify_env = os.environ.copy()
+    verify_env["TRACECAT__APP_ENV"] = "production"
+    verify_env.pop("TRACECAT__API_DOCS_ENABLED", None)
+    verify_env["TRACECAT__AUTH_TYPES"] = "basic,oidc"
+    verify_env["OIDC_ISSUER"] = "https://issuer.example.com"
+    verify_env["OIDC_CLIENT_ID"] = "openapi-client"
+    verify_env["OIDC_CLIENT_SECRET"] = "openapi-client-secret"
+    verify_env["USER_AUTH_SECRET"] = "openapi-stub-secret"
     verify_env["TRACECAT__API_OPENAPI_SPEC_PATH"] = str(spec_path)
     verify_script = """
 import json
@@ -122,8 +143,7 @@ from fastapi.testclient import TestClient
 from tracecat.api.openapi_spec import OpenAPIOpenIDStub
 
 spec_path = Path(__import__("os").environ["TRACECAT__API_OPENAPI_SPEC_PATH"])
-file_bytes = spec_path.read_bytes()
-file_spec = json.loads(file_bytes)
+file_spec = json.loads(spec_path.read_bytes())
 assert "/openapi.json" not in file_spec["paths"]
 
 with patch("tracecat.auth.oidc.OpenID", OpenAPIOpenIDStub):
@@ -133,10 +153,9 @@ assert app.openapi_url is None
 assert app.docs_url is None
 assert app.redoc_url is None
 
-# Patch app.openapi to raise while serving from disk, proving zero in-process build.
 original_openapi = app.openapi
 def _forbid_openapi():
-    raise AssertionError("app.openapi() must not be called when prebuilt spec matches")
+    raise AssertionError("app.openapi() must not be called when prebuilt spec is loaded")
 app.openapi = _forbid_openapi
 
 client = TestClient(app)
@@ -147,13 +166,14 @@ response = client.get("/openapi.json")
 assert response.status_code == 200
 assert response.headers["content-type"].startswith("application/json")
 assert response.headers["cache-control"] == "public, max-age=300"
-assert response.content == file_bytes
+served_spec = response.json()
+assert served_spec == file_spec
 assert app.openapi_schema is None
 
 app.openapi = original_openapi
 in_process_spec = app.openapi()
-assert file_spec == in_process_spec
-assert list(file_spec["paths"].keys()) == list(in_process_spec["paths"].keys())
+assert served_spec == in_process_spec
+assert list(served_spec["paths"].keys()) == list(in_process_spec["paths"].keys())
 """
     verify_result = subprocess.run(
         [sys.executable, "-c", verify_script],
@@ -167,34 +187,169 @@ assert list(file_spec["paths"].keys()) == list(in_process_spec["paths"].keys())
     assert verify_result.returncode == 0, verify_result.stdout + verify_result.stderr
 
 
-def test_prebuilt_openapi_falls_back_when_auth_routes_mismatch(
+def test_prebuilt_openapi_trims_extra_baked_auth_routes_without_calling_app_openapi(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """When runtime auth routes differ from the baked file, startup warns with counts and falls back."""
+    """Runtime basic-only app trims OIDC paths from a baked basic,oidc file and never calls app.openapi()."""
     spec_path = tmp_path / "openapi.json"
-    env = os.environ.copy()
-    env["TRACECAT__APP_ENV"] = "production"
-    env.pop("TRACECAT__API_DOCS_ENABLED", None)
-    env["TRACECAT__AUTH_TYPES"] = "basic,oidc"
-    env["OIDC_ISSUER"] = "https://issuer.example.com"
-    env["OIDC_CLIENT_ID"] = "openapi-client"
-    env["OIDC_CLIENT_SECRET"] = "openapi-client-secret"
-    env["USER_AUTH_SECRET"] = "openapi-stub-secret"
+    _generate_baked_spec(spec_path, auth_types="basic,oidc")
 
-    gen_result = subprocess.run(
-        [sys.executable, "-m", "tracecat.api.openapi_spec", str(spec_path)],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    assert gen_result.returncode == 0, gen_result.stdout + gen_result.stderr
-
-    # Pin runtime auth types to basic-only so the mismatch does not depend on the test env.
     monkeypatch.setattr(config, "TRACECAT__AUTH_TYPES", {AuthType.BASIC})
+    monkeypatch.setattr(config, "TRACECAT__API_DOCS_ENABLED", False)
+    monkeypatch.setattr(config, "TRACECAT__API_OPENAPI_SPEC_PATH", str(spec_path))
+
+    info_logs: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        app_module.logger,
+        "info",
+        lambda msg, **kwargs: info_logs.append((msg, kwargs)),
+    )
+
+    app = create_app()
+    ready_logs = [
+        entry for entry in info_logs if entry[0] == "Prebuilt OpenAPI spec ready"
+    ]
+    assert len(ready_logs) == 1
+    assert ready_logs[0][1]["dropped_paths"] == 2
+    assert ready_logs[0][1]["added_paths"] == 0
+
+    original_openapi = app.openapi
+
+    def _forbid_openapi() -> dict[str, Any]:
+        raise AssertionError(
+            "app.openapi() must not be called when trimming baked spec"
+        )
+
+    app.openapi = _forbid_openapi
+    client = TestClient(app)
+    response = client.get("/openapi.json")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "public, max-age=300"
+    served_spec = response.json()
+    assert app.openapi_schema is None
+
+    # Compare served spec against full in-process app.openapi() for the same basic-only app.
+    app.openapi = original_openapi
+    runtime_spec = app.openapi()
+    assert served_spec["paths"] == runtime_spec["paths"]
+    assert list(served_spec["paths"].keys()) == list(runtime_spec["paths"].keys())
+    assert not any(path.startswith("/auth/oauth") for path in served_spec["paths"])
+
+    # Runtime components must be a subset of served components with equal definitions
+    # (unused schemas from trimmed routes may remain).
+    for name, schema in runtime_spec["components"]["schemas"].items():
+        assert served_spec["components"]["schemas"][name] == schema
+
+
+def test_prebuilt_openapi_extends_with_runtime_extension_router_without_full_build(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Runtime extension routers absent from the baked file are merged without calling app.openapi()."""
+    spec_path = tmp_path / "openapi.json"
+    baseline_app = create_app()
+    runtime_routes, _ = _collect_runtime_schema_routes(baseline_app)
+    baked_spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Tracecat API", "version": "1"},
+        "servers": [{"url": "/api"}],
+        "paths": {
+            path: {
+                method: {"summary": f"{method} {path}"} for method in sorted(methods)
+            }
+            for path, methods in sorted(runtime_routes.items())
+        },
+        "components": {"schemas": {}},
+    }
+    spec_path.write_text(json.dumps(baked_spec))
+
+    ext_router = APIRouter(prefix="/cloud-ext", tags=["cloud"])
+
+    @ext_router.get("/ping")
+    async def ext_ping() -> _ExtensionPingResponse:
+        return _ExtensionPingResponse(status="ok", region="us")
+
+    monkeypatch.setattr(
+        app_module,
+        "include_api_extension_routers",
+        lambda target_app: target_app.include_router(ext_router),
+    )
+    monkeypatch.setattr(config, "TRACECAT__API_DOCS_ENABLED", False)
+    monkeypatch.setattr(config, "TRACECAT__API_OPENAPI_SPEC_PATH", str(spec_path))
+
+    info_logs: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        app_module.logger,
+        "info",
+        lambda msg, **kwargs: info_logs.append((msg, kwargs)),
+    )
+
+    app = create_app()
+    ready_logs = [
+        entry for entry in info_logs if entry[0] == "Prebuilt OpenAPI spec ready"
+    ]
+    assert len(ready_logs) == 1
+    assert ready_logs[0][1]["dropped_paths"] == 0
+    assert ready_logs[0][1]["added_paths"] == 1
+
+    def _forbid_openapi() -> dict[str, Any]:
+        raise AssertionError(
+            "app.openapi() must not be called when extending baked spec"
+        )
+
+    app.openapi = _forbid_openapi
+    client = TestClient(app)
+    response = client.get("/openapi.json")
+    assert response.status_code == 200
+    payload = response.json()
+    assert "/cloud-ext/ping" in payload["paths"]
+    assert "get" in payload["paths"]["/cloud-ext/ping"]
+    assert "_ExtensionPingResponse" in payload["components"]["schemas"]
+    assert app.openapi_schema is None
+
+
+def test_prebuilt_openapi_falls_back_on_component_name_conflict(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A component schema name collision with a differing definition falls back with one warning."""
+    spec_path = tmp_path / "openapi.json"
+    baseline_app = create_app()
+    runtime_routes, _ = _collect_runtime_schema_routes(baseline_app)
+    baked_spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Tracecat API", "version": "1"},
+        "servers": [{"url": "/api"}],
+        "paths": {
+            path: {
+                method: {"summary": f"{method} {path}"} for method in sorted(methods)
+            }
+            for path, methods in sorted(runtime_routes.items())
+        },
+        "components": {
+            "schemas": {
+                "_ConflictingExtPayload": {
+                    "title": "_ConflictingExtPayload",
+                    "type": "object",
+                    "properties": {"stale": {"type": "integer"}},
+                }
+            }
+        },
+    }
+    spec_path.write_text(json.dumps(baked_spec))
+
+    ext_router = APIRouter(prefix="/cloud-ext")
+
+    @ext_router.get("/conflict")
+    async def ext_conflict() -> _ConflictingExtPayload:
+        return _ConflictingExtPayload(fresh="yes")
+
+    monkeypatch.setattr(
+        app_module,
+        "include_api_extension_routers",
+        lambda target_app: target_app.include_router(ext_router),
+    )
     monkeypatch.setattr(config, "TRACECAT__API_DOCS_ENABLED", False)
     monkeypatch.setattr(config, "TRACECAT__API_OPENAPI_SPEC_PATH", str(spec_path))
 
@@ -207,9 +362,8 @@ def test_prebuilt_openapi_falls_back_when_auth_routes_mismatch(
 
     app = create_app()
     assert len(warnings) == 1
-    assert "do not match running app" in warnings[0][0]
-    extra_paths = warnings[0][1]["extra_paths"]
-    assert isinstance(extra_paths, int) and extra_paths > 0
+    assert "merge conflict" in warnings[0][0]
+    assert warnings[0][1]["conflict"] == "components.schemas._ConflictingExtPayload"
     assert app.openapi_schema is None
 
     client = TestClient(app)
@@ -217,7 +371,11 @@ def test_prebuilt_openapi_falls_back_when_auth_routes_mismatch(
     assert response.status_code == 200
     assert response.headers["cache-control"] == "public, max-age=300"
     payload = response.json()
-    assert set(payload["paths"].keys()) == _effective_schema_paths(app)
+    assert "/cloud-ext/conflict" in payload["paths"]
+    assert (
+        "fresh"
+        in payload["components"]["schemas"]["_ConflictingExtPayload"]["properties"]
+    )
     assert app.openapi_schema is not None
 
 
@@ -252,78 +410,6 @@ def test_truncated_prebuilt_openapi_falls_back_with_startup_warning(
     assert payload["openapi"].startswith("3.")
     assert "/health" in payload["paths"]
     assert app.openapi_schema is not None
-
-
-def test_openapi_spec_cli_check_mode_detects_match_and_drift(
-    tmp_path: Path,
-) -> None:
-    """`python -m tracecat.api.openapi_spec --check` passes on matching spec and fails on drift."""
-    spec_path = tmp_path / "openapi.json"
-    env = os.environ.copy()
-    env["TRACECAT__APP_ENV"] = "production"
-    env["TRACECAT__API_DOCS_ENABLED"] = "false"
-    env["TRACECAT__AUTH_TYPES"] = "basic,oidc"
-    env["OIDC_ISSUER"] = "https://issuer.example.com"
-    env["OIDC_CLIENT_ID"] = "openapi-client"
-    env["OIDC_CLIENT_SECRET"] = "openapi-client-secret"
-    env["USER_AUTH_SECRET"] = "openapi-stub-secret"
-
-    gen_result = subprocess.run(
-        [sys.executable, "-m", "tracecat.api.openapi_spec", str(spec_path)],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    assert gen_result.returncode == 0, gen_result.stdout + gen_result.stderr
-
-    ok_result = subprocess.run(
-        [sys.executable, "-m", "tracecat.api.openapi_spec", "--check", str(spec_path)],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    assert ok_result.returncode == 0, ok_result.stdout + ok_result.stderr
-
-    # Mutate the baked spec and confirm --check exits non-zero.
-    mutated = json.loads(spec_path.read_text())
-    mutated["paths"].pop("/health", None)
-    spec_path.write_text(json.dumps(mutated))
-
-    drift_result = subprocess.run(
-        [sys.executable, "-m", "tracecat.api.openapi_spec", "--check", str(spec_path)],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    assert drift_result.returncode != 0
-    assert "does not match" in drift_result.stderr
-
-    # Missing file must also exit non-zero.
-    missing_result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "tracecat.api.openapi_spec",
-            "--check",
-            str(tmp_path / "missing.json"),
-        ],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    assert missing_result.returncode != 0
 
 
 def test_openapi_spec_cli_preserves_explicitly_empty_auth_types(
@@ -368,7 +454,7 @@ def test_missing_prebuilt_openapi_falls_back_with_startup_warning(
 
     app = create_app()
     assert len(warnings) == 1
-    assert "Prebuilt OpenAPI spec not found" in warnings[0][0]
+    assert "not available" in warnings[0][0]
     assert warnings[0][1]["path"] == str(missing_path)
 
     client = TestClient(app)
@@ -442,11 +528,17 @@ def test_prebuilt_openapi_rewrites_servers_for_custom_root_path(
     """Serving a baked /api spec under a custom TRACECAT__API_ROOT_PATH updates servers at startup."""
     spec_path = tmp_path / "openapi.json"
     baseline_app = create_app()
+    runtime_routes, _ = _collect_runtime_schema_routes(baseline_app)
     baked_spec = {
         "openapi": "3.1.0",
         "info": {"title": "Tracecat API", "version": "1"},
         "servers": [{"url": "/api"}],
-        "paths": {path: {} for path in sorted(_effective_schema_paths(baseline_app))},
+        "paths": {
+            path: {
+                method: {"summary": f"{method} {path}"} for method in sorted(methods)
+            }
+            for path, methods in sorted(runtime_routes.items())
+        },
     }
     spec_path.write_text(json.dumps(baked_spec))
 

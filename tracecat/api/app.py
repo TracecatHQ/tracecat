@@ -1,4 +1,3 @@
-import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,13 +14,18 @@ from fastapi import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, ORJSONResponse
-from fastapi.routing import APIRoute, _iter_routes_with_context
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import JSONResponse, ORJSONResponse
+
+# Private FastAPI 0.137 class (pinned in pyproject.toml; fails loudly on upgrade).
+# Walk metadata directly instead of calling _iter_routes_with_context(), which
+# eagerly materializes Dependant trees and Pydantic TypeAdapters (~77 MiB).
+from fastapi.routing import APIRoute, _IncludedRouter
 from pydantic import BaseModel
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException
-from starlette.routing import compile_path
+from starlette.routing import BaseRoute, compile_path
 from temporalio.service import RPCError
 from tracecat_ee.admin.router import router as admin_router
 from tracecat_ee.agent.approvals.router import router as approvals_router
@@ -820,114 +824,244 @@ async def check_health() -> HealthResponse:
 _OPENAPI_CACHE_HEADERS = {"Cache-Control": "public, max-age=300"}
 
 
-def _has_prebuilt_openapi_spec(path: Path) -> bool:
-    """Return True when ``path`` is a readable, non-empty regular file."""
-    try:
-        return path.is_file() and os.access(path, os.R_OK) and path.stat().st_size > 0
-    except OSError:
-        return False
+def _walk_schema_routes(
+    routes: list[BaseRoute],
+    *,
+    prefix: str = "",
+    include_in_schema: bool = True,
+    out: dict[str, set[str]],
+) -> None:
+    """Collect ``path -> methods`` without materializing lazy ``_IncludedRouter`` state."""
+    for route in routes:
+        if isinstance(route, _IncludedRouter):
+            child_include = (
+                include_in_schema and route.include_context.include_in_schema
+            )
+            if not child_include:
+                continue
+            _walk_schema_routes(
+                route.original_router.routes,
+                prefix=prefix + route.include_context.prefix,
+                include_in_schema=child_include,
+                out=out,
+            )
+        elif (
+            isinstance(route, APIRoute)
+            and include_in_schema
+            and route.include_in_schema
+        ):
+            methods = {m.lower() for m in (route.methods or ())}
+            if not methods:
+                continue
+            path_format = (
+                compile_path(prefix + route.path)[1] if prefix else route.path_format
+            )
+            out.setdefault(path_format, set()).update(methods)
 
 
-def _effective_schema_paths(app: FastAPI) -> set[str]:
-    """Return the normalized OpenAPI path set for all schema-included routes on ``app``."""
-    paths: set[str] = set()
-    for route, context in _iter_routes_with_context(app.routes):
-        if context is not None:
-            if (
-                isinstance(context.original_route, APIRoute)
-                and context.include_in_schema
-            ):
-                _, path_format, _ = compile_path(context.path)
-                paths.add(path_format)
-        elif isinstance(route, APIRoute) and route.include_in_schema:
-            paths.add(route.path_format)
-    return paths
+def _collect_runtime_schema_routes(
+    app: FastAPI,
+) -> tuple[dict[str, set[str]], list[tuple[BaseRoute, dict[str, set[str]]]]]:
+    """Return all runtime schema ``path -> methods`` and each top-level route's slice."""
+    all_routes: dict[str, set[str]] = {}
+    top_level_slices: list[tuple[BaseRoute, dict[str, set[str]]]] = []
+    for top_route in app.routes:
+        route_slice: dict[str, set[str]] = {}
+        _walk_schema_routes([top_route], out=route_slice)
+        if route_slice:
+            top_level_slices.append((top_route, route_slice))
+            for path_format, methods in route_slice.items():
+                all_routes.setdefault(path_format, set()).update(methods)
+    return all_routes, top_level_slices
 
 
-def _validate_prebuilt_openapi_spec(
+def _merge_partial_openapi(
+    spec: dict[str, Any],
+    partial_spec: dict[str, Any],
+    missing_ops: dict[str, set[str]],
+) -> str | None:
+    """Merge missing operations and their components into ``spec``; return conflict key on mismatch."""
+    spec_paths = spec["paths"]
+    partial_paths = partial_spec.get("paths", {})
+    for path_key, methods in missing_ops.items():
+        incoming_ops = partial_paths.get(path_key)
+        if not isinstance(incoming_ops, dict):
+            return f"paths.{path_key}"
+        target_ops = spec_paths.setdefault(path_key, {})
+        for method in methods:
+            if method not in incoming_ops:
+                return f"paths.{path_key}.{method}"
+            target_ops[method] = incoming_ops[method]
+
+    partial_components = partial_spec.get("components")
+    if isinstance(partial_components, dict):
+        spec_components = spec.setdefault("components", {})
+        if not isinstance(spec_components, dict):
+            return "components"
+        for section, incoming_map in partial_components.items():
+            if not isinstance(incoming_map, dict):
+                continue
+            target_map = spec_components.setdefault(section, {})
+            if not isinstance(target_map, dict):
+                return f"components.{section}"
+            for name, definition in incoming_map.items():
+                if name in target_map:
+                    if target_map[name] != definition:
+                        return f"components.{section}.{name}"
+                else:
+                    target_map[name] = definition
+    return None
+
+
+def _build_prebuilt_openapi_bytes(
     app: FastAPI,
     spec_path: Path,
     runtime_root_path: str,
-) -> tuple[bool, bytes | None]:
-    """Validate ``spec_path`` once at startup against ``app``'s mounted schema routes.
+) -> bytes | None:
+    """Load, trim/extend, and serialize ``spec_path`` once at startup for ``app``.
 
-    Returns ``(use_prebuilt, rewritten_bytes)``:
-    - ``(True, None)``: serve ``spec_path`` directly via ``FileResponse`` (0 heap).
-    - ``(True, bytes)``: serve ``rewritten_bytes`` (custom ``TRACECAT__API_ROOT_PATH``
-      with ``servers`` updated once at startup, avoiding per-request disk I/O).
-    - ``(False, None)``: log one startup warning and fall back lazily to ``app.openapi()``.
+    Extra paths baked into the image that are not mounted on ``app`` (e.g. disabled
+    auth flows) are removed. Missing paths mounted at runtime (e.g. API extensions
+    or deployment-specific auth routes) are generated via ``get_openapi()`` for
+    only those routes and merged strictly. Returns ``None`` (logging one warning)
+    on any missing file, parse error, or component conflict so the handler falls
+    back lazily to ``app.openapi()``.
     """
-    if not _has_prebuilt_openapi_spec(spec_path):
+    try:
+        raw = spec_path.read_bytes()
+    except OSError as exc:
         logger.warning(
-            "Prebuilt OpenAPI spec not found; falling back to in-process generation",
+            "Prebuilt OpenAPI spec not available; falling back to in-process generation",
             path=str(spec_path),
+            error=str(exc),
         )
-        return False, None
+        return None
 
     try:
-        spec = orjson.loads(spec_path.read_bytes())
-    except (OSError, orjson.JSONDecodeError) as exc:
+        spec = orjson.loads(raw)
+    except orjson.JSONDecodeError as exc:
         logger.warning(
             "Prebuilt OpenAPI spec could not be parsed; falling back to in-process generation",
             path=str(spec_path),
             error=str(exc),
         )
-        return False, None
+        return None
 
     if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
         logger.warning(
             "Prebuilt OpenAPI spec has invalid structure; falling back to in-process generation",
             path=str(spec_path),
         )
-        return False, None
+        return None
 
-    baked_paths = set(spec["paths"].keys())
-    runtime_paths = _effective_schema_paths(app)
-    if baked_paths != runtime_paths:
+    try:
+        runtime_routes, top_level_slices = _collect_runtime_schema_routes(app)
+        spec_paths: dict[str, Any] = spec["paths"]
+
+        # 1. Trim paths/methods baked into the image that are not mounted at runtime.
+        dropped_paths = 0
+        for baked_path in list(spec_paths.keys()):
+            runtime_methods = runtime_routes.get(baked_path)
+            if runtime_methods is None:
+                del spec_paths[baked_path]
+                dropped_paths += 1
+                continue
+            baked_ops = spec_paths[baked_path]
+            if not isinstance(baked_ops, dict):
+                del spec_paths[baked_path]
+                dropped_paths += 1
+                continue
+            for method in list(baked_ops.keys()):
+                if method not in runtime_methods:
+                    del baked_ops[method]
+            if not baked_ops:
+                del spec_paths[baked_path]
+                dropped_paths += 1
+
+        # 2. Identify paths/methods mounted at runtime that are absent from the baked file.
+        missing_ops: dict[str, set[str]] = {}
+        added_paths = 0
+        for path_key, runtime_methods in runtime_routes.items():
+            baked_ops = spec_paths.get(path_key)
+            if not isinstance(baked_ops, dict):
+                missing_ops[path_key] = set(runtime_methods)
+                added_paths += 1
+                continue
+            absent_methods = runtime_methods - set(baked_ops.keys())
+            if absent_methods:
+                missing_ops[path_key] = absent_methods
+
+        if missing_ops:
+            missing_top_routes = [
+                top_route
+                for top_route, route_slice in top_level_slices
+                if any(
+                    path_key in missing_ops and bool(methods & missing_ops[path_key])
+                    for path_key, methods in route_slice.items()
+                )
+            ]
+            partial_spec = get_openapi(
+                title=app.title,
+                version=app.version,
+                openapi_version=app.openapi_version,
+                routes=missing_top_routes,
+                separate_input_output_schemas=app.separate_input_output_schemas,
+            )
+            if (
+                conflict := _merge_partial_openapi(spec, partial_spec, missing_ops)
+            ) is not None:
+                logger.warning(
+                    "Prebuilt OpenAPI spec merge conflict; falling back to in-process generation",
+                    path=str(spec_path),
+                    conflict=conflict,
+                )
+                return None
+
+        if dropped_paths or missing_ops:
+            spec["paths"] = sort_openapi_paths_by_tag(spec_paths)
+
+        if runtime_root_path:
+            spec["servers"] = [{"url": runtime_root_path}]
+        else:
+            spec.pop("servers", None)
+        payload = orjson.dumps(spec)
+    except Exception as exc:
         logger.warning(
-            "Prebuilt OpenAPI spec routes do not match running app; falling back to in-process generation",
+            "Prebuilt OpenAPI spec preparation failed; falling back to in-process generation",
             path=str(spec_path),
-            missing_paths=len(runtime_paths - baked_paths),
-            extra_paths=len(baked_paths - runtime_paths),
+            error=str(exc),
         )
-        return False, None
+        return None
 
-    expected_servers = [{"url": runtime_root_path}]
-    if spec.get("servers") != expected_servers:
-        spec["servers"] = expected_servers
-        return True, orjson.dumps(spec)
-
-    # Drop the parsed dict; FileResponse streams directly from disk on requests.
-    return True, None
+    logger.info(
+        "Prebuilt OpenAPI spec ready",
+        path=str(spec_path),
+        dropped_paths=dropped_paths,
+        added_paths=added_paths,
+        bytes=len(payload),
+    )
+    return payload
 
 
 def _register_prebuilt_openapi_route(app: FastAPI) -> Callable[[], None]:
-    """Register ``/openapi.json`` and return a startup validator to run after extensions mount."""
+    """Register ``/openapi.json`` and return a startup loader to run after extensions mount."""
     spec_path = Path(config.TRACECAT__API_OPENAPI_SPEC_PATH)
     runtime_root_path = config.TRACECAT__API_ROOT_PATH
-    use_prebuilt = False
-    rewritten_bytes: bytes | None = None
+    prebuilt_bytes: bytes | None = None
 
-    def validate_at_startup() -> None:
-        nonlocal use_prebuilt, rewritten_bytes
-        use_prebuilt, rewritten_bytes = _validate_prebuilt_openapi_spec(
+    def load_at_startup() -> None:
+        nonlocal prebuilt_bytes
+        prebuilt_bytes = _build_prebuilt_openapi_bytes(
             app, spec_path, runtime_root_path
         )
 
     async def serve_prebuilt_openapi(_request: Request) -> Response:
-        if use_prebuilt:
-            if rewritten_bytes is not None:
-                return Response(
-                    content=rewritten_bytes,
-                    media_type="application/json",
-                    headers=_OPENAPI_CACHE_HEADERS,
-                )
-            if _has_prebuilt_openapi_spec(spec_path):
-                return FileResponse(
-                    spec_path,
-                    media_type="application/json",
-                    headers=_OPENAPI_CACHE_HEADERS,
-                )
+        if prebuilt_bytes is not None:
+            return Response(
+                content=prebuilt_bytes,
+                media_type="application/json",
+                headers=_OPENAPI_CACHE_HEADERS,
+            )
         return JSONResponse(app.openapi(), headers=_OPENAPI_CACHE_HEADERS)
 
     app.add_route(
@@ -936,7 +1070,7 @@ def _register_prebuilt_openapi_route(app: FastAPI) -> Callable[[], None]:
         methods=["GET"],
         include_in_schema=False,
     )
-    return validate_at_startup
+    return load_at_startup
 
 
 def create_app(**kwargs) -> FastAPI:
