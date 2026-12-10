@@ -152,7 +152,7 @@ def _validate_workspace_storage_key(key: str, role: Role) -> None:
 async def _build_inline_persist_fallback(
     *,
     key: str,
-    result: Any,
+    result: object,
     log: Logger,
     error: Exception,
 ) -> PendingResultPersistence | None:
