@@ -24,7 +24,7 @@ from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import LLMUsageClaim, mint_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
+from tracecat.agent.usage.types import LLMCallTarget, LLMUsage
 from tracecat.auth.types import Role
 from tracecat.exceptions import (
     TracecatAuthorizationError,
@@ -138,6 +138,7 @@ async def complete_with_target(
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": prompt},
     ]
+    usage_claim = LLMUsageClaim(user_id=role.user_id)
     try:
         async with asyncio.timeout(timeout_seconds):
             if target.passthrough:
@@ -157,7 +158,7 @@ async def complete_with_target(
                     model=target.model_name,
                     provider=target.model_provider,
                     catalog_id=target.catalog_id,
-                    usage=LLMUsageClaim(user_id=role.user_id),
+                    usage=usage_claim,
                 )
                 usage = None
                 resp = await _call_litellm(
@@ -188,11 +189,10 @@ async def complete_with_target(
     if usage is not None:
         # Managed calls are recorded by the gateway from the minted token.
         await record_llm_usage(
-            LLMUsageAttribution(
+            usage_claim.attribution(
                 session_id=agent_session_id,
                 workspace_id=role.workspace_id,
                 organization_id=role.organization_id,
-                user_id=role.user_id,
             ),
             service_id=role.service_id,
             target=LLMCallTarget(

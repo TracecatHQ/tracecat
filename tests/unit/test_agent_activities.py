@@ -5339,7 +5339,7 @@ async def test_llm_socket_proxy_records_against_the_gateway_token(
     if not valid_token:
         assert recorder is None
         return
-    assert recorder._attribution == LLMUsageAttribution(
+    assert recorder.attribution == LLMUsageAttribution(
         session_id=executor_input.session_id,
         workspace_id=executor_input.workspace_id,
         organization_id=role.organization_id,

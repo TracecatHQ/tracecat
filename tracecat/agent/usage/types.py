@@ -70,4 +70,4 @@ class LLMUsageRoute(TypedDict):
     catalog_id: str | None
     model_name: str
     # A subagent route's AgentPresetVersionRef in JSON form.
-    subagent_preset: dict[str, Any] | None
+    agent_preset: dict[str, Any] | None

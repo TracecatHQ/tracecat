@@ -190,6 +190,10 @@ class LLMUsageRecorder:
         self.subagent_presets = subagent_presets
         self._tasks: set[asyncio.Task[None]] = set()
 
+    @property
+    def attribution(self) -> LLMUsageAttribution:
+        return self._attribution
+
     def metered(
         self,
         chunks: AsyncIterable[bytes],

@@ -63,7 +63,7 @@ from tracecat.agent.session.activities import (
 )
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.subagents import AgentSubagentsConfig, ResolvedAgentsConfig
-from tracecat.agent.tokens import mint_llm_token
+from tracecat.agent.tokens import LLMUsageClaim, mint_llm_token
 from tracecat.agent.types import AgentConfig
 from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.auth.types import Role
@@ -335,6 +335,7 @@ async def _gateway_failure(
         session_id=uuid.uuid4(),
         model=request_model or "synthetic-model",
         provider=routing_plan.managed_route.model_provider,
+        usage=LLMUsageClaim(),
     )
     try:
         await proxy._forward_request(

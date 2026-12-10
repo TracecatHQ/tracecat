@@ -183,6 +183,7 @@ async def _gateway_call(
         "model": "upstream-model",
         "provider": provider,
         "catalog_id": str(catalog_id),
+        "usage": LLMUsageClaim().model_dump(mode="json"),
         **(token_metadata or {}),
     }
     handler = TracecatCallbackHandler()

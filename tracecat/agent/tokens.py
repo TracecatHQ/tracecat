@@ -353,7 +353,7 @@ class LLMRouteClaim(BaseModel):
 class LLMUsageClaim(BaseModel):
     """Who and what a token's LLM calls are recorded against in the usage ledger.
 
-    Optional, so tokens minted by a previous release still verify.
+    Every field is optional, so tokens minted by a previous release still verify.
     """
 
     model_config = ConfigDict(extra="ignore")
@@ -442,7 +442,7 @@ class LLMTokenClaims(BaseModel):
     routes: dict[str, LLMRouteClaim] = Field(default_factory=dict)
     """Optional request-model keyed route map for subagent model isolation."""
 
-    usage: LLMUsageClaim | None = None
+    usage: LLMUsageClaim = Field(default_factory=LLMUsageClaim)
 
 
 def mint_llm_token(
@@ -457,7 +457,7 @@ def mint_llm_token(
     model_settings: dict[str, Any] | None = None,
     use_workspace_credentials: bool = False,
     routes: dict[str, LLMRouteClaim] | None = None,
-    usage: LLMUsageClaim | None = None,
+    usage: LLMUsageClaim,
     ttl_seconds: int | None = None,
 ) -> str:
     """Create a signed LLM JWT for jailed agent runtime.
@@ -512,8 +512,7 @@ def mint_llm_token(
         payload["routes"] = {
             key: route.model_dump(mode="json") for key, route in routes.items()
         }
-    if usage is not None:
-        payload["usage"] = usage.model_dump(mode="json")
+    payload["usage"] = usage.model_dump(mode="json")
 
     return jwt.encode(payload, get_service_key(), algorithm="HS256")
 

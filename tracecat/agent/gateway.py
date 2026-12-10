@@ -128,8 +128,8 @@ class LLMTokenAuthMetadata(TypedDict):
     base_url: str | None
     model_settings: dict[str, Any]
     routes: dict[str, LLMRouteMetadata]
-    # LLMUsageClaim in JSON form; None for tokens minted without one.
-    usage: dict[str, Any] | None
+    # LLMUsageClaim in JSON form.
+    usage: dict[str, Any]
 
 
 def _strip_non_anthropic_beta_request_metadata(request: Request) -> None:
@@ -475,7 +475,7 @@ async def user_api_key_auth(request: Request, api_key: str | None) -> UserAPIKey
             key: cast(LLMRouteMetadata, route.model_dump(mode="json"))
             for key, route in getattr(claims, "routes", {}).items()
         },
-        "usage": claims.usage.model_dump(mode="json") if claims.usage else None,
+        "usage": claims.usage.model_dump(mode="json"),
     }
     return UserAPIKeyAuth(
         api_key="llm-token",
@@ -858,7 +858,7 @@ class TracecatCallbackHandler(CustomLogger):
                 catalog_id=str(catalog_id) if catalog_id else None,
                 model_name=model,
                 # A subagent's route: its calls count against its own preset.
-                subagent_preset=selected_route.get("agent_preset")
+                agent_preset=selected_route.get("agent_preset")
                 if selected_route
                 else None,
             ),
@@ -911,8 +911,8 @@ class TracecatCallbackHandler(CustomLogger):
                 pass
             case _:
                 return
-        claim = LLMUsageClaim.model_validate(token_metadata.get("usage") or {})
-        subagent_preset = usage_route.get("subagent_preset")
+        claim = LLMUsageClaim.model_validate(token_metadata["usage"])
+        agent_preset = usage_route.get("agent_preset")
         # The token verifier and the pre-call hook stringified these UUIDs.
         await record_llm_usage(
             claim.attribution(
@@ -925,8 +925,8 @@ class TracecatCallbackHandler(CustomLogger):
                 model_provider=provider,
                 model_name=model_name,
                 catalog_id=uuid.UUID(catalog_id) if catalog_id else None,
-                subagent_preset=AgentPresetVersionRef.model_validate(subagent_preset)
-                if subagent_preset
+                subagent_preset=AgentPresetVersionRef.model_validate(agent_preset)
+                if agent_preset
                 else None,
             ),
             usage=usage_from_chat_completions(usage_object),

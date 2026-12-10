@@ -133,7 +133,7 @@ from tracecat.agent.skill.builtin.staging import (
 )
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.skill.types import ResolvedSkillRef
-from tracecat.agent.tokens import LLMUsageClaim, verify_llm_token
+from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
@@ -642,9 +642,8 @@ class SandboxedAgentExecutor:
                 session_id=self.input.session_id,
             )
             return None
-        usage = claims.usage or LLMUsageClaim()
         return LLMUsageRecorder(
-            usage.attribution(
+            claims.usage.attribution(
                 session_id=claims.session_id,
                 workspace_id=claims.workspace_id,
                 organization_id=claims.organization_id,

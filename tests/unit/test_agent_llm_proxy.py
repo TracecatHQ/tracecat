@@ -55,7 +55,7 @@ from tracecat.agent.sandbox.llm_proxy import (
 )
 from tracecat.agent.sandbox.llm_routing import materialize_routing_plan
 from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
-from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
+from tracecat.agent.tokens import LLMRouteClaim, LLMUsageClaim, mint_llm_token
 from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.observability.otel import (
     get_platform_tracing,
@@ -1939,6 +1939,7 @@ async def test_llm_metadata_follows_selected_route_on_all_failure_phases(
         session_id=uuid.uuid4(),
         model="synthetic-root",
         provider="openai",
+        usage=LLMUsageClaim(),
         routes={
             "synthetic-model": LLMRouteClaim(
                 model="synthetic-model",
@@ -3222,6 +3223,7 @@ async def test_routing_plan_derives_diagnostics_from_root_and_subagent_providers
         session_id=uuid.uuid4(),
         model="synthetic-root",
         provider=root_provider,
+        usage=LLMUsageClaim(),
         routes={
             "synthetic-child-route": LLMRouteClaim(
                 model="synthetic-model", provider=child_provider
