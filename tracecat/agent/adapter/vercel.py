@@ -1347,6 +1347,7 @@ def convert_chat_messages_to_ui(
                 parts=[
                     DataUIPart(type=COMPACTION_DATA_PART_TYPE, data=compaction_data)
                 ],
+                created_at=chat_message.created_at,
             )
             mutable_messages.append(mutable_message)
             continue
@@ -1364,6 +1365,7 @@ def convert_chat_messages_to_ui(
                             data=chat_message.cancelled or {"reason": None},
                         )
                     ],
+                    created_at=chat_message.created_at,
                 )
             )
             continue

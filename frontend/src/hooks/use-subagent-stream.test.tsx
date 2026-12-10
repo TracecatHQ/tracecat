@@ -2542,4 +2542,168 @@ describe("persistent peer transcript overlay", () => {
     store.dispose()
     queryClient.clear()
   })
+
+  it("uses server timestamps to preserve fresh compaction and cancellation markers when prior markers exist", async () => {
+    jest.useFakeTimers()
+    try {
+      const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+      const priorMarkers = {
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "c1",
+            role: "system",
+            metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+            parts: [
+              {
+                type: "data-compaction",
+                data: { phase: "completed" },
+              },
+            ],
+          },
+          {
+            id: "x1",
+            role: "system",
+            metadata: { created_at: "2025-12-10T00:00:02.000Z" },
+            parts: [
+              {
+                type: "data-cancelled",
+                data: { reason: "user" },
+              },
+            ],
+          },
+        ],
+      } as unknown as AgentSessionsGetSessionVercelResponse
+      fetchHistory.mockResolvedValue(priorMarkers)
+      const store = new SubagentStreamStore()
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      let status: ChatStatus = "streaming"
+      let turnLive = true
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <SubagentStreamContext.Provider
+            value={{ store, workspaceId: "workspace-1", status }}
+          >
+            {children}
+          </SubagentStreamContext.Provider>
+        </QueryClientProvider>
+      )
+
+      const turn2StartMs = Date.parse("2025-12-10T00:00:10.000Z")
+      const view = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: !turnLive,
+            isPeer: true,
+            keepLiveOverlay: turnLive,
+          }),
+        { wrapper }
+      )
+      act(() => {
+        for (const [index, chunk] of [
+          { type: "start" as const, messageId: CHILD_ID },
+          {
+            type: "data-compaction" as const,
+            data: { phase: "completed" },
+          },
+          {
+            type: "data-cancelled" as const,
+            data: { reason: "user" },
+          },
+        ].entries()) {
+          store.ingest({
+            session_id: CHILD_ID,
+            event_id: "mk-t2-e1",
+            index,
+            peer: "analyst",
+            stream_time_ms: turn2StartMs,
+            chunk,
+          })
+        }
+      })
+
+      await waitFor(() =>
+        expect(
+          view.result.current.messages.flatMap((m) =>
+            m.parts.map((p) => p.type)
+          )
+        ).toEqual([
+          "data-compaction",
+          "data-cancelled",
+          "data-compaction",
+          "data-cancelled",
+        ])
+      )
+
+      // Settle before Turn 2 checkpoints: prior markers must NOT suppress the fresh ones.
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turnLive = false
+        view.rerender()
+      })
+      await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2))
+      expect(store.getMessage(CHILD_ID)).toBeDefined()
+      expect(
+        view.result.current.messages.flatMap((m) => m.parts.map((p) => p.type))
+      ).toEqual([
+        "data-compaction",
+        "data-cancelled",
+        "data-compaction",
+        "data-cancelled",
+      ])
+
+      // Once Turn 2 markers checkpoint with created_at >= turn2StartMs, poll adopts and releases cleanly.
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          ...(priorMarkers.messages ?? []),
+          {
+            id: "c2",
+            role: "system",
+            metadata: { created_at: "2025-12-10T00:00:11.000Z" },
+            parts: [
+              {
+                type: "data-compaction",
+                data: { phase: "completed" },
+              },
+            ],
+          },
+          {
+            id: "x2",
+            role: "system",
+            metadata: { created_at: "2025-12-10T00:00:12.000Z" },
+            parts: [
+              {
+                type: "data-cancelled",
+                data: { reason: "user" },
+              },
+            ],
+          },
+        ],
+      } as unknown as AgentSessionsGetSessionVercelResponse)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() => expect(store.getMessage(CHILD_ID)).toBeUndefined())
+      expect(
+        view.result.current.messages.flatMap((m) => m.parts.map((p) => p.type))
+      ).toEqual([
+        "data-compaction",
+        "data-cancelled",
+        "data-compaction",
+        "data-cancelled",
+      ])
+
+      view.unmount()
+      store.dispose()
+      queryClient.clear()
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
+  })
 })

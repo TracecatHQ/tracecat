@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 import pytest
 from sqlalchemy.dialects import postgresql
 
+from tracecat.agent.adapter.vercel import convert_chat_messages_to_ui
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.auth.types import Role
@@ -393,3 +394,143 @@ async def test_list_messages_falls_back_to_entry_created_at_when_line_has_no_tim
 
     assert len(messages) == 1
     assert messages[0].created_at == row_time
+
+
+@pytest.mark.anyio
+async def test_list_messages_restores_created_at_for_projected_rows_and_markers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Projected rows without created_at (including markers) recover DB timestamps."""
+    service, workspace_id = _build_service()
+    agent_session = _make_session(workspace_id)
+    t_reply = datetime(2026, 12, 10, 0, 0, 1, tzinfo=UTC)
+    t_compact = datetime(2026, 12, 10, 0, 0, 2, tzinfo=UTC)
+    t_cancel = datetime(2026, 12, 10, 0, 0, 3, tzinfo=UTC)
+    t_peer_msg = datetime(2026, 12, 10, 0, 0, 4, tzinfo=UTC)
+    t_peer_notice = datetime(2026, 12, 10, 0, 0, 5, tzinfo=UTC)
+
+    # Reconstructed display rows (like the agent runtime's display_row helper)
+    # omit created_at and line-level timestamp while keeping surrogate_id.
+    projected_entries = [
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            session_id=agent_session.id,
+            surrogate_id=101,
+            kind=MessageKind.CHAT_MESSAGE.value,
+            author_id=None,
+            origin=None,
+            created_at=None,
+            content={
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "model": "claude-sonnet-4-5",
+                    "content": [{"type": "text", "text": "Done"}],
+                },
+            },
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            session_id=agent_session.id,
+            surrogate_id=102,
+            kind=MessageKind.COMPACTION.value,
+            author_id=None,
+            origin=None,
+            created_at=None,
+            content={"compactMetadata": {}},
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            session_id=agent_session.id,
+            surrogate_id=103,
+            kind=MessageKind.CANCELLED.value,
+            author_id=None,
+            origin=None,
+            created_at=None,
+            content={"reason": "user"},
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            session_id=agent_session.id,
+            surrogate_id=104,
+            kind=MessageKind.PEER_MESSAGE.value,
+            author_id=None,
+            origin=None,
+            created_at=None,
+            content={"from_peer": "analyst", "text": "Check IOC"},
+        ),
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            session_id=agent_session.id,
+            surrogate_id=105,
+            kind=MessageKind.PEER_NOTICE.value,
+            author_id=None,
+            origin=None,
+            created_at=None,
+            content={"peer": "analyst", "status": "completed"},
+        ),
+    ]
+
+    history_adapter = Mock()
+    history_adapter.load = AsyncMock(return_value=projected_entries)
+    history_adapter.project = Mock(side_effect=lambda entry: entry.content)
+    backend = SimpleNamespace(history=history_adapter)
+    monkeypatch.setattr(
+        "tracecat.agent.session.service.find_agent_backend",
+        lambda _backend_id: backend,
+    )
+
+    service.get_session = AsyncMock(return_value=agent_session)
+    executed_stmts: list[Any] = []
+    timestamp_result = Mock()
+    timestamp_result.all.return_value = [
+        (101, t_reply),
+        (102, t_compact),
+        (103, t_cancel),
+        (104, t_peer_msg),
+        (105, t_peer_notice),
+    ]
+
+    async def fake_execute(stmt: Any) -> Mock:
+        executed_stmts.append(stmt)
+        if len(executed_stmts) == 1:
+            return _mock_scalar_result([])
+        return timestamp_result
+
+    service.session.execute = AsyncMock(side_effect=fake_execute)
+
+    messages = await service.list_messages(agent_session.id)
+
+    assert [m.kind for m in messages] == [
+        MessageKind.CHAT_MESSAGE,
+        MessageKind.COMPACTION,
+        MessageKind.CANCELLED,
+        MessageKind.PEER_MESSAGE,
+        MessageKind.PEER_NOTICE,
+    ]
+    assert [m.created_at for m in messages] == [
+        t_reply,
+        t_compact,
+        t_cancel,
+        t_peer_msg,
+        t_peer_notice,
+    ]
+
+    # Verify the lookup query is workspace- and session-scoped.
+    ts_sql = str(
+        executed_stmts[1].compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert str(workspace_id) in ts_sql
+    assert str(agent_session.id) in ts_sql
+
+    # Verify Vercel UI projection preserves metadata.created_at on ordinary rows and markers.
+    ui_messages = convert_chat_messages_to_ui(messages)
+    assert [(m.metadata or {}).get("created_at") for m in ui_messages] == [
+        t_reply.isoformat(),
+        t_compact.isoformat(),
+        t_cancel.isoformat(),
+        t_peer_msg.isoformat(),
+        t_peer_notice.isoformat(),
+    ]

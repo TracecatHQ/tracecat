@@ -564,12 +564,22 @@ def _session_line_time(content: Mapping[str, Any]) -> datetime | None:
             return None
 
 
-def _history_entry_time(content: Mapping[str, Any], entry: Any) -> datetime | None:
+def _history_entry_time(
+    content: Mapping[str, Any],
+    entry: Any,
+    created_at_by_surrogate: Mapping[int, datetime] | None = None,
+) -> datetime | None:
     """Return the runtime line timestamp, falling back to the DB row timestamp."""
     if (line_time := _session_line_time(content)) is not None:
         return line_time
     created = getattr(entry, "created_at", None)
-    return created if isinstance(created, datetime) else None
+    if isinstance(created, datetime):
+        return created
+    if created_at_by_surrogate:
+        surrogate_id = getattr(entry, "surrogate_id", None)
+        if isinstance(surrogate_id, int) and not isinstance(surrogate_id, bool):
+            return created_at_by_surrogate.get(surrogate_id)
+    return None
 
 
 # How long a backend's post-delete cleanup may run; it should only start work.
@@ -4575,11 +4585,17 @@ class AgentSessionService(BaseWorkspaceService):
                 forked_from_history_id=agent_session.forked_from_history_id,
             )
 
+        created_at_by_surrogate = (
+            await self._entry_created_at_by_surrogate(entries)
+            if history is not None
+            else {}
+        )
         messages = self._render_history_entries(
             entries,
             history=history,
             approvals_by_tool_id=approval_by_tool_id,
             authors_by_id=await self._message_authors(entries) if with_authors else {},
+            created_at_by_surrogate=created_at_by_surrogate,
             kinds=kinds,
         )
         if with_authors and name_linked_senders:
@@ -4608,6 +4624,42 @@ class AgentSessionService(BaseWorkspaceService):
             return None
         received = await self._received_channel_message(agent_session, message)
         return received.author.id if received and received.author else None
+
+    async def _entry_created_at_by_surrogate(
+        self, entries: Sequence[AgentSessionHistory]
+    ) -> dict[int, datetime]:
+        """Look up persisted row timestamps for projected entries that omit created_at."""
+        surrogate_ids = {
+            surrogate_id
+            for entry in entries
+            if not isinstance(getattr(entry, "created_at", None), datetime)
+            and isinstance(surrogate_id := getattr(entry, "surrogate_id", None), int)
+            and not isinstance(surrogate_id, bool)
+        }
+        if not surrogate_ids:
+            return {}
+        entry_session_ids = {
+            entry_sid
+            for entry in entries
+            if isinstance(entry_sid := getattr(entry, "session_id", None), uuid.UUID)
+        }
+        stmt = select(
+            AgentSessionHistory.surrogate_id,
+            AgentSessionHistory.created_at,
+        ).where(
+            AgentSessionHistory.workspace_id == self.workspace_id,
+            AgentSessionHistory.surrogate_id.in_(surrogate_ids),
+        )
+        if entry_session_ids:
+            stmt = stmt.where(AgentSessionHistory.session_id.in_(entry_session_ids))
+        result = await self.session.execute(stmt)
+        return {
+            surrogate_id: created_at
+            for surrogate_id, created_at in result.all()
+            if isinstance(surrogate_id, int)
+            and not isinstance(surrogate_id, bool)
+            and isinstance(created_at, datetime)
+        }
 
     async def _message_authors(
         self, entries: Sequence[AgentSessionHistory]
@@ -4651,6 +4703,7 @@ class AgentSessionService(BaseWorkspaceService):
         kinds: Sequence[MessageKind] | None,
         history: SessionHistoryAdapter | None = None,
         authors_by_id: Mapping[uuid.UUID, MessageAuthor],
+        created_at_by_surrogate: Mapping[int, datetime] | None = None,
     ) -> list[ChatMessage]:
         """Render visible history rows into the interleaved chat timeline."""
         messages: list[ChatMessage] = []
@@ -4686,6 +4739,9 @@ class AgentSessionService(BaseWorkspaceService):
                         id=str(entry.id),
                         kind=kind,
                         compaction=compaction_data,
+                        created_at=_history_entry_time(
+                            content, entry, created_at_by_surrogate
+                        ),
                     )
                 )
                 continue
@@ -4714,6 +4770,9 @@ class AgentSessionService(BaseWorkspaceService):
                         id=str(entry.id),
                         kind=kind,
                         cancelled=cancelled_payload,
+                        created_at=_history_entry_time(
+                            content, entry, created_at_by_surrogate
+                        ),
                     )
                 )
                 continue
@@ -4743,7 +4802,9 @@ class AgentSessionService(BaseWorkspaceService):
                                 else None,
                                 text=text,
                             ),
-                            created_at=_history_entry_time(content, entry),
+                            created_at=_history_entry_time(
+                                content, entry, created_at_by_surrogate
+                            ),
                         )
                     )
                 continue
@@ -4784,7 +4845,9 @@ class AgentSessionService(BaseWorkspaceService):
                             else None,
                             reason=raw_reason if isinstance(raw_reason, str) else None,
                         ),
-                        created_at=_history_entry_time(content, entry),
+                        created_at=_history_entry_time(
+                            content, entry, created_at_by_surrogate
+                        ),
                     )
                 )
                 continue
@@ -4802,7 +4865,9 @@ class AgentSessionService(BaseWorkspaceService):
                 ChatMessage(
                     id=str(entry.id),
                     message=message,
-                    created_at=_history_entry_time(content, entry),
+                    created_at=_history_entry_time(
+                        content, entry, created_at_by_surrogate
+                    ),
                     channel_message=_channel_message_of(message)
                     if entry.origin == UserMessageOrigin.CHANNEL
                     else None,
