@@ -230,7 +230,10 @@ def test_request_log_context_attributes_an_unauthenticated_probe() -> None:
 
 
 def test_request_log_context_redacts_credentials_and_bounds_user_agent() -> None:
-    user_agent = "UnknownClient Authorization: Bearer synthetic-token\x01 " + "x" * 600
+    user_agent = (
+        "UnknownClient (+ops@example.com) Authorization: Bearer synthetic-token\x01 "
+        + "x" * 600
+    )
     with TestClient(_log_context_app()) as client:
         response = client.get(
             "/",
@@ -249,7 +252,8 @@ def test_request_log_context_redacts_credentials_and_bounds_user_agent() -> None
     assert "synthetic-session-token" not in response.text
     assert "synthetic-cookie" not in response.text
     assert "synthetic-service-key" not in response.text
-    assert context["user_agent_raw"].startswith("UnknownClient Authorization:")
+    assert "ops@example.com" not in response.text
+    assert context["user_agent_raw"].startswith("UnknownClient (+[redacted email])")
     assert "\x01" not in context["user_agent_raw"]
     assert len(context["user_agent_raw"]) <= 256
     assert context["aws_trace_id"] is None

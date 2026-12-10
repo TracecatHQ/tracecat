@@ -174,7 +174,7 @@ class RequestLogContext(TypedDict):
     user_agent: str | None
     """Normalized client family/version."""
     user_agent_raw: str | None
-    """Bounded User-Agent header with recognized credentials redacted."""
+    """Bounded User-Agent header with credentials and emails redacted."""
     aws_trace_id: str | None
     """ALB trace root, the join key to load balancer and WAF records."""
     cf_ray: str | None
@@ -189,7 +189,9 @@ def _log_safe_user_agent(value: str | None) -> str | None:
     if not value:
         return None
     printable = _UNPRINTABLE_PATTERN.sub("?", value[:RAW_USER_AGENT_MAX_LENGTH])
-    return redact_sensitive_text(printable)[:LOG_USER_AGENT_MAX_LENGTH]
+    return redact_sensitive_text(printable, redact_emails=True)[
+        :LOG_USER_AGENT_MAX_LENGTH
+    ]
 
 
 def _aws_trace_root(value: str | None) -> str | None:
