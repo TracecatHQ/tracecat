@@ -1415,6 +1415,7 @@ async def test_send_message_refuses_a_revoked_backend_with_403_and_no_stream() -
                 "path": "/agent/sessions",
                 "headers": [],
                 "query_string": b"",
+                "client": None,
             }
         ),
         exc_info.value,
