@@ -5932,14 +5932,15 @@ class AgentUsage(Base):
 class AgentUsageRollupCursor(Base):
     """The one row holding how far ``agent_usage`` is added to session totals.
 
-    The rollup locks it for each pass, so one pass runs at a time across
-    replicas. Retention never drops usage past ``last_seq``.
+    The migration seeds it. The rollup locks it for each pass, so one pass
+    runs at a time across replicas. Retention keeps every row with a higher
+    ``seq`` until the rollup reaches it.
     """
 
     __tablename__ = "agent_usage_rollup_cursor"
     __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     last_seq: Mapped[int] = mapped_column(
         BigInteger,
         nullable=False,

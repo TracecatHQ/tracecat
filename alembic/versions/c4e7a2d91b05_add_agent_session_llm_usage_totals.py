@@ -51,7 +51,6 @@ _COUNT_COLUMNS = (
     "unpriced_call_count",
 )
 
-
 # tests/conftest.py installs the SQL below on the test schema, so keep it
 # standalone. The policy matches tenant_rls.enable_org_optional_workspace_table_rls.
 _POLICY_CHECK = (
@@ -194,6 +193,11 @@ DEFAULT_PARTITION_SQL = f"""
 
 CREATE_PARTITIONS_SQL = "SELECT public.maintain_agent_usage_partitions(3, NULL)"
 
+SEED_ROLLUP_CURSOR_SQL = """
+    INSERT INTO public.agent_usage_rollup_cursor (id) VALUES (1)
+    ON CONFLICT (id) DO NOTHING
+"""
+
 
 def _create_agent_usage() -> None:
     op.create_table(
@@ -265,7 +269,7 @@ def _create_agent_usage() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_agent_usage_rollup_cursor")),
     )
-    op.execute("INSERT INTO agent_usage_rollup_cursor (id) VALUES (1)")
+    op.execute(SEED_ROLLUP_CURSOR_SQL)
 
 
 def upgrade() -> None:
