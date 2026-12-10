@@ -50,6 +50,7 @@ from claude_agent_sdk.types import (
     UserMessage,
 )
 
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.common.config import (
     AGENT_RUNTIME_PROTECTED_ENV_VARS,
     TRACECAT__AGENT_MCP_BRIDGE_PORT,
@@ -103,6 +104,10 @@ from tracecat.agent.mcp.utils import (
     sanitize_tool_description,
 )
 from tracecat.agent.runtime.claude_code.adapter import ClaudeSDKAdapter
+from tracecat.agent.runtime.claude_code.reasoning import (
+    claude_code_effort,
+    claude_code_reasoning_options,
+)
 from tracecat.agent.runtime.claude_code.session_lines import (
     APPROVAL_CONTINUATION_PROMPT,
     is_approval_continuation_prompt_line,
@@ -1631,6 +1636,7 @@ class ClaudeAgentRuntime:
                 mcpServers=mcp_server_configs or None,
                 disallowedTools=disallowed_tools,
                 maxTurns=subagent.max_turns,
+                effort=claude_code_effort(subagent.config.reasoning_effort),
             )
 
         return definitions
@@ -1846,15 +1852,27 @@ class ClaudeAgentRuntime:
             system_prompt_length=len(system_prompt),
             system_prompt_fragment_count=len(self._system_prompt_fragments),
         )
+        # Subagents inherit the root's thinking; the host proxy restates each
+        # agent's level, so the root's own requests still run at Off.
+        levels = [
+            payload.config.reasoning_effort,
+            *(subagent.config.reasoning_effort for subagent in payload.subagents),
+        ]
+        thinking_level = next(
+            (level for level in levels if level != ReasoningLevel.OFF),
+            ReasoningLevel.OFF,
+        )
+        reasoning = claude_code_reasoning_options(
+            thinking_level,
+            model_provider=payload.config.model_provider,
+            model_name=payload.config.model_name,
+        )
         return ClaudeAgentOptions(
             include_partial_messages=True,
             resume=resume_session_id,
             fork_session=fork_session,
-            thinking=(
-                {"type": "enabled", "budget_tokens": 1024}
-                if payload.config.enable_thinking
-                else {"type": "disabled"}
-            ),
+            thinking=reasoning.thinking,
+            effort=reasoning.effort,
             setting_sources=["user"],
             env=self._sdk_env(payload),
             model=get_agent_request_model(payload.config),

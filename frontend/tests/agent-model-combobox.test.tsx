@@ -28,6 +28,7 @@ const options: EnabledModelOption[] = [
     sourceName: "OpenAI",
     sourceType: "platform",
     lifecycle: null,
+    reasoningLevels: null,
   },
   {
     catalogId: "catalog-two",
@@ -41,6 +42,7 @@ const options: EnabledModelOption[] = [
     sourceName: "Synthetic source",
     sourceType: "custom",
     lifecycle: null,
+    reasoningLevels: null,
     baseUrl: "https://example.com/v1",
   },
 ]

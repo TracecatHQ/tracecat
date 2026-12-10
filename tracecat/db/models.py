@@ -41,6 +41,7 @@ from sqlalchemy import (
     Select,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
     and_,
     cast,
@@ -68,7 +69,11 @@ from sqlalchemy.orm import (
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
-from tracecat.agent.catalog.enums import PricingSource
+from tracecat.agent.catalog.enums import (
+    PricingSource,
+    ReasoningLevel,
+    read_unset_reasoning_level,
+)
 from tracecat.agent.channels.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
@@ -6557,6 +6562,16 @@ class SkillTagLink(Base):
     )
 
 
+class ReasoningLevelString(TypeDecorator[str]):
+    """A reasoning level column that reads NULL, which a later release writes, as high."""
+
+    impl = String(16)
+    cache_ok = True
+
+    def process_result_value(self, value: str | None, dialect: Any) -> str:
+        return read_unset_reasoning_level(value)
+
+
 class AgentPreset(SoftDeleteMixin, WorkspaceModel):
     """Database model for storing reusable agent preset configurations."""
 
@@ -6675,8 +6690,16 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel] = mapped_column(
+        ReasoningLevelString(),
+        default=ReasoningLevel.HIGH,
+        server_default=text("'high'"),
+        nullable=False,
+        doc="Reasoning effort agent runs request",
+    )
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
@@ -6826,8 +6849,16 @@ class AgentPresetVersion(WorkspaceModel):
         default=True,
         server_default=text("true"),
         nullable=False,
-        doc="Whether to enable high thinking for agent runs",
+        doc="Deprecated: kept in sync with reasoning_effort for older app versions",
     )
+    reasoning_effort: Mapped[ReasoningLevel] = mapped_column(
+        ReasoningLevelString(),
+        default=ReasoningLevel.HIGH,
+        server_default=text("'high'"),
+        nullable=False,
+        doc="Reasoning effort agent runs request",
+    )
+
     enable_internet_access: Mapped[bool] = mapped_column(
         Boolean,
         default=False,

@@ -57,8 +57,10 @@ from tracecat.agent.gateway_providers import (
     resolve_gateway_provider_config,
     strip_openai_version_suffix,
 )
+from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
 from tracecat.agent.litellm_compat import apply_patch
 from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.sandbox.llm_reasoning import keep_only_output_config_effort
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
@@ -149,12 +151,21 @@ def _strip_non_anthropic_beta_request_metadata(request: Request) -> None:
         request.__dict__.pop("_url", None)
 
 
-def _strip_non_anthropic_beta_payload_fields(data: dict) -> None:
-    """Remove Anthropic/Claude SDK-only request fields for non-Anthropic providers."""
+def _strip_non_anthropic_beta_payload_fields(
+    data: dict, call_type: CallTypesLiteral
+) -> None:
+    """Remove Anthropic/Claude SDK-only request fields for non-Anthropic providers.
+
+    A Messages request keeps ``output_config.effort``, which LiteLLM sends to
+    Claude on other clouds.
+    """
     data.pop("anthropic_beta", None)
     data.pop("context_management", None)
-    data.pop("output_config", None)
     data.pop("output_format", None)
+    if call_type == "anthropic_messages":
+        keep_only_output_config_effort(data)
+    else:
+        data.pop("output_config", None)
 
 
 async def _request_model(request: Request) -> str | None:
@@ -741,7 +752,7 @@ class TracecatCallbackHandler(CustomLogger):
         data: dict,
         call_type: CallTypesLiteral,
     ):
-        del cache, call_type
+        del cache
         metadata = cast(LLMTokenAuthMetadata, user_api_key_dict.metadata)
 
         workspace_id = WorkspaceID(metadata["workspace_id"])
@@ -812,13 +823,15 @@ class TracecatCallbackHandler(CustomLogger):
             data["api_base"] = base_url
 
         if provider != "anthropic":
-            _strip_non_anthropic_beta_payload_fields(data)
+            _strip_non_anthropic_beta_payload_fields(data, call_type)
 
         model_settings = _filter_allowed_model_settings(
             model_settings_source,
             provider=provider,
         )
         data.update(model_settings)
+        if call_type == "anthropic_messages":
+            send_reasoning_level_as_provider_parameter(data, provider)
 
         # LiteLLM's native Rust transport bypasses our guarded HTTPX factories.
         # A request override takes precedence over process and environment flags.
@@ -847,8 +860,9 @@ class TracecatCallbackHandler(CustomLogger):
                 self._outbound_http_handler = OutboundLLMHTTPHandler()
             data["client"] = self._outbound_http_handler.azure_cloudflare_client(data)
 
-        # Strip after model_settings merge so they can't be re-added
-        if provider == "bedrock":
+        # Strip after model_settings merge so they can't be re-added. Messages
+        # requests keep the agent's thinking level, which Bedrock Claude reads.
+        if provider == "bedrock" and call_type != "anthropic_messages":
             _strip_bedrock_unsupported_params(data)
 
         _attach_usage_route(

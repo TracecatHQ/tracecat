@@ -9,7 +9,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from tracecat.agent.catalog.enums import PricingSource
+from tracecat.agent.catalog.enums import PricingSource, ReasoningLevel
+from tracecat.agent.catalog.reasoning import read_reasoning_levels
 
 
 class ModelKey(NamedTuple):
@@ -176,8 +177,8 @@ class AgentCatalogTokenRates(BaseModel):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CatalogModelFacts:
-    """What a model's catalog row says of it: its limits, and whether it reasons
-    and reads images.
+    """What a model's catalog row says of it: its limits, whether it reasons and
+    reads images, and the reasoning levels it accepts.
 
     It reads any row: each fact is None when the row does not state it.
     """
@@ -186,6 +187,7 @@ class CatalogModelFacts:
     max_output_tokens: int | None = None
     supports_reasoning: bool | None = None
     supports_vision: bool | None = None
+    reasoning_levels: tuple[ReasoningLevel, ...] | None = None
 
     @classmethod
     def from_metadata(cls, metadata: Mapping[str, Any] | None) -> Self:
@@ -207,6 +209,7 @@ class CatalogModelFacts:
             max_output_tokens=positive_int("max_output_tokens"),
             supports_reasoning=flag("supports_reasoning"),
             supports_vision=flag("supports_vision"),
+            reasoning_levels=read_reasoning_levels(metadata),
         )
 
 

@@ -35,6 +35,7 @@ from tenacity import (
 )
 
 from tracecat import config as app_config
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
     AgentSandboxValidationError,
@@ -76,6 +77,10 @@ from tracecat.agent.llm_routing import (
 )
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
+from tracecat.agent.sandbox.llm_reasoning import (
+    keep_only_output_config_effort,
+    with_reasoning_level,
+)
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageRecorder,
     prepare_metered_request,
@@ -206,14 +211,13 @@ _FIRST_BYTE_EVENT = "tracecat.agent.llm_proxy.first_byte"
 _ANTHROPIC_ONLY_FIELDS = (
     "anthropic_beta",
     "context_management",
-    "output_config",
     "output_format",
 )
 
 
 # Beta headers are opt-ins the model never sees; headerless requests are the
 # vanilla-client default, so the header is dropped for non-Anthropic upstreams.
-# Bodies are forwarded untouched apart from the Anthropic-only top-level fields
+# Bodies keep their other fields apart from the Anthropic-only top-level fields
 # above (tool_search wire artifacts like defer_loading/tool_reference are
 # tolerated by Anthropic-compatible gateways — verified against LiteLLM and
 # Ollama).
@@ -725,6 +729,7 @@ class LLMRoute:
         body: bytes,
         data: dict[str, Any] | None,
         headers: dict[str, str],
+        reasoning_level: ReasoningLevel | None = None,
     ) -> tuple[bytes, dict[str, str]]:
         """Build outbound body and headers for this route.
 
@@ -738,6 +743,8 @@ class LLMRoute:
             body: Raw inbound request body.
             data: Parsed JSON body, if the request body was a JSON object.
             headers: Current outbound headers.
+            reasoning_level: Reasoning effort level of the agent sending this
+                Messages request, if known.
 
         Returns:
             Body bytes and headers to forward upstream.
@@ -745,7 +752,7 @@ class LLMRoute:
         if data is None:
             return body, headers
 
-        forward_data = self._forward_data(data)
+        forward_data = self._forward_data(data, reasoning_level)
         if forward_data is None:
             return body, headers
         return _json_body_and_headers(forward_data, headers)
@@ -755,14 +762,24 @@ class LLMRoute:
         """Whether this route rewrites requests down to the whitelisted surface."""
         return self.local_provider_cleanup and self.model_provider != "anthropic"
 
-    def _forward_data(self, data: dict[str, Any]) -> dict[str, Any] | None:
+    def _forward_data(
+        self, data: dict[str, Any], reasoning_level: ReasoningLevel | None
+    ) -> dict[str, Any] | None:
         """Return rewritten request JSON, or None when the original can pass through."""
-        forward_data = dict(data)
+        # with_reasoning_level already returns a copy.
+        forward_data = (
+            dict(data)
+            if reasoning_level is None
+            else with_reasoning_level(
+                data, reasoning_level, to_gateway=not self.is_direct
+            )
+        )
         if self.upstream_model_name is not None:
             forward_data["model"] = self.upstream_model_name
         if self._applies_provider_cleanup:
             for field_name in _ANTHROPIC_ONLY_FIELDS:
                 forward_data.pop(field_name, None)
+            keep_only_output_config_effort(forward_data)
         return forward_data if forward_data != data else None
 
     def prepare_forward_request(
@@ -772,6 +789,7 @@ class LLMRoute:
         headers: dict[str, str],
         body: bytes,
         data: dict[str, Any] | None,
+        reasoning_level: ReasoningLevel | None = None,
     ) -> LLMForwardRequest:
         """Prepare a sandbox request for this route's upstream.
 
@@ -783,12 +801,17 @@ class LLMRoute:
             headers: Parsed inbound request headers from the sandbox.
             body: Raw inbound request body.
             data: Parsed JSON body, if the request body was a JSON object.
+            reasoning_level: Reasoning effort level of the agent sending this
+                Messages request, if known.
 
         Returns:
             Prepared request for the upstream HTTP client.
         """
         body, headers = self.forward_body_and_headers(
-            body=body, data=data, headers=headers
+            body=body,
+            data=data,
+            headers=headers,
+            reasoning_level=reasoning_level,
         )
         headers = self.forward_headers(headers)
         if self.is_direct and self.authorization:
@@ -823,6 +846,8 @@ class LLMRoutingPlan:
     direct_routes: dict[str, LLMRoute]
     max_input_tokens_by_model: dict[str, int] = field(default_factory=dict)
     """Context window of each agent's model, keyed by exact request model."""
+    reasoning_effort_by_model: dict[str, ReasoningLevel] = field(default_factory=dict)
+    """Reasoning effort level of each agent, keyed by exact request model."""
 
     def __post_init__(self) -> None:
         # Direct routes are stored in catalog-friendly OpenAI-compatible form
@@ -893,6 +918,7 @@ class LLMRoutingPlan:
                 for route_key, route in self.direct_routes.items()
             },
             max_input_tokens_by_model=self.max_input_tokens_by_model,
+            reasoning_effort_by_model=self.reasoning_effort_by_model,
         )
 
     def max_input_tokens_for(self, request_model: object) -> int | None:
@@ -900,6 +926,12 @@ class LLMRoutingPlan:
         if not isinstance(request_model, str):
             return None
         return self.max_input_tokens_by_model.get(request_model)
+
+    def reasoning_effort_for(self, request_model: object) -> ReasoningLevel | None:
+        """Return the reasoning effort of the agent that sends ``request_model``."""
+        if not isinstance(request_model, str):
+            return None
+        return self.reasoning_effort_by_model.get(request_model)
 
     def resolve(self, request_model: object) -> LLMRoute:
         """Return the route for one request model.
@@ -1008,7 +1040,31 @@ def build_llm_routing_plan(
         ),
         direct_routes=_direct_passthrough_routes(config, subagents),
         max_input_tokens_by_model=_max_input_tokens_by_model(config, subagents),
+        reasoning_effort_by_model=_reasoning_effort_by_model(config, subagents),
     )
+
+
+def _reasoning_effort_by_model(
+    config: SandboxAgentConfig,
+    subagents: Sequence[SandboxSubagentConfig],
+) -> dict[str, ReasoningLevel]:
+    """Key each agent's reasoning effort level by the model string its requests send.
+
+    Agents sharing a request model at different levels are told apart only by their
+    runtime, so the proxy leaves that model's thinking fields as the runtime sent them.
+    """
+    agent_levels = [(get_agent_request_model(config), config.reasoning_effort)] + [
+        (get_subagent_request_model(subagent), subagent.config.reasoning_effort)
+        for subagent in subagents
+    ]
+    levels: dict[str, set[ReasoningLevel]] = {}
+    for request_model, level in agent_levels:
+        levels.setdefault(request_model, set()).add(level)
+    return {
+        request_model: next(iter(model_levels))
+        for request_model, model_levels in levels.items()
+        if len(model_levels) == 1
+    }
 
 
 def _max_input_tokens_by_model(
@@ -1810,7 +1866,15 @@ class LLMSocketProxy:
                 data = metered
                 body, headers = _json_body_and_headers(metered, headers)
         upstream_request = route.prepare_forward_request(
-            path=path, headers=headers, body=body, data=data
+            path=path,
+            headers=headers,
+            body=body,
+            data=data,
+            reasoning_level=(
+                self.routing_plan.reasoning_effort_for(request_model)
+                if route_path == MESSAGES_PATH
+                else None
+            ),
         )
         if not route.is_direct:
             # Lets gateway logs be joined to proxy failures for this request.

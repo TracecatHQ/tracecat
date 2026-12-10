@@ -19,6 +19,7 @@ from sqlalchemy.orm import load_only, selectinload
 from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.backends.registry import subagent_approvals_available
+from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.model_lookup import (
     MIN_AGENT_CONTEXT_WINDOW_TOKENS,
     query_selected_model_facts,
@@ -31,6 +32,7 @@ from tracecat.agent.channels.bots.platform_app import is_live_platform_install
 from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.agent.common.config import AGENT_RUNTIME_PROTECTED_ENV_VARS
 from tracecat.agent.common.types import (
+    ENABLE_THINKING_ON_LEVEL,
     MCPHttpServerConfig,
     MCPServerConfig,
     MCPServerToolSummary,
@@ -167,6 +169,23 @@ _MANAGED_DERIVED_FIELDS = ("enable_internet_access", "tool_tunnels")
 """Preset fields derived from its skills that a managed preset must keep."""
 
 
+def resolve_legacy_enable_thinking(
+    params: AgentPresetUpdate, current: ReasoningLevel
+) -> AgentPresetUpdate:
+    """Apply a legacy ``enable_thinking: true``, which turns only an off preset on."""
+    if not params.enable_thinking:
+        return params
+    # getattr: the names come from the validated update's field set, and
+    # model_dump would turn nested models back into dicts.
+    values = {
+        field: getattr(params, field)
+        for field in params.model_fields_set - {"enable_thinking"}
+    }
+    if current == ReasoningLevel.OFF:
+        values["reasoning_effort"] = ENABLE_THINKING_ON_LEVEL
+    return AgentPresetUpdate.model_construct(_fields_set=set(values), **values)
+
+
 def _preset_values(preset: AgentPreset, fields: Iterable[str]) -> dict[str, object]:
     """Return the preset's stored value for each update field it has a column for.
 
@@ -196,7 +215,7 @@ class AgentPresetService(BaseWorkspaceService):
         "mcp_integrations",
         "agents",
         "retries",
-        "enable_thinking",
+        "reasoning_effort",
         "enable_internet_access",
     }
 
@@ -595,7 +614,7 @@ class AgentPresetService(BaseWorkspaceService):
             mcp_integrations=preset.mcp_integrations,
             agents=agents,
             retries=preset.retries,
-            enable_thinking=preset.enable_thinking,
+            reasoning_effort=preset.reasoning_effort,
             enable_internet_access=preset.enable_internet_access
             or policy.requires_internet_access,
             tool_policy=self._tool_policy_read(policy, resources.tool_count),
@@ -637,7 +656,7 @@ class AgentPresetService(BaseWorkspaceService):
             mcp_integrations=version.mcp_integrations,
             agents=agents,
             retries=version.retries,
-            enable_thinking=version.enable_thinking,
+            reasoning_effort=version.reasoning_effort,
             enable_internet_access=version.enable_internet_access
             or policy.requires_internet_access,
             tool_policy=self._tool_policy_read(policy, resources.tool_count),
@@ -727,7 +746,7 @@ class AgentPresetService(BaseWorkspaceService):
             tool_tunnels=params.tool_tunnels,
             mcp_integrations=params.mcp_integrations,
             agents=AgentSubagentsConfig().model_dump(mode="json"),
-            enable_thinking=params.enable_thinking,
+            reasoning_effort=params.reasoning_effort,
             enable_internet_access=params.enable_internet_access,
             retries=params.retries,
         )
@@ -894,13 +913,15 @@ class AgentPresetService(BaseWorkspaceService):
                 local_id=preset.id,
             )
         )
-        fields_set = set(params.model_fields_set)
         if managed:
             # Compare against the preset as it is now, not as the caller
             # loaded it. The shared ownership lock is held, so no rollout is
             # writing it; a plain re-read is enough, and taking no row lock
             # here keeps the service's skill-then-preset lock order.
             await self.session.refresh(preset)
+        params = resolve_legacy_enable_thinking(params, preset.reasoning_effort)
+        fields_set = set(params.model_fields_set)
+        if managed:
             # The agent builder sends the whole form back on save, so only
             # fields whose value changed count against a managed preset.
             fields_set = changed_fields(
@@ -2905,7 +2926,7 @@ class AgentPresetService(BaseWorkspaceService):
             "base_url",
             "output_type",
             "retries",
-            "enable_thinking",
+            "reasoning_effort",
             "enable_internet_access",
             "agents",
         ):
@@ -3105,7 +3126,7 @@ class AgentPresetService(BaseWorkspaceService):
             agents=agents,
             retries=version.retries,
             model_settings=model_settings,
-            enable_thinking=version.enable_thinking,
+            reasoning_effort=version.reasoning_effort,
             enable_internet_access=version.enable_internet_access
             or policy.requires_internet_access,
             resolved_skills=resolved_skills,
@@ -3306,7 +3327,7 @@ class AgentPresetService(BaseWorkspaceService):
             mcp_integrations=preset.mcp_integrations,
             agents=preset.agents,
             retries=preset.retries,
-            enable_thinking=preset.enable_thinking,
+            reasoning_effort=preset.reasoning_effort,
             enable_internet_access=preset.enable_internet_access,
         )
         self.session.add(version)
@@ -3341,5 +3362,5 @@ class AgentPresetService(BaseWorkspaceService):
         preset.mcp_integrations = version.mcp_integrations
         preset.agents = agents
         preset.retries = version.retries
-        preset.enable_thinking = version.enable_thinking
+        preset.reasoning_effort = version.reasoning_effort
         preset.enable_internet_access = version.enable_internet_access

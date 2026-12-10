@@ -24,6 +24,7 @@ from litellm.proxy._types import ProxyException, UserAPIKeyAuth
 from litellm.proxy.common_request_processing import ProxyBaseLLMRequestProcessing
 from litellm.proxy.utils import ProxyLogging
 from litellm.router import Router
+from litellm.types.utils import CallTypesLiteral
 from openai import AsyncOpenAI
 from starlette.requests import Request
 
@@ -37,6 +38,7 @@ from tracecat.agent.gateway import (
     user_api_key_auth,
 )
 from tracecat.agent.gateway_providers import GATEWAY_PROVIDER_SPECS
+from tracecat.agent.gateway_reasoning import send_reasoning_level_as_provider_parameter
 from tracecat.agent.sandbox.llm_proxy import _http_error_classification
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.exceptions import AgentModelNotEnabledError, TracecatAuthorizationError
@@ -1008,6 +1010,150 @@ async def test_pre_call_hook_does_not_inject_reasoning_effort_without_model_sett
     )
 
     assert "reasoning_effort" not in result
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("provider", "model", "call_type", "expected"),
+    [
+        pytest.param(
+            "gemini",
+            "gemini-2.5-flash",
+            "anthropic_messages",
+            {"reasoning_effort": "low"},
+            id="gemini",
+        ),
+        pytest.param(
+            "bedrock",
+            "us.anthropic.claude-sonnet-4-6",
+            "anthropic_messages",
+            {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}},
+            id="bedrock-claude-keeps-thinking",
+        ),
+        pytest.param(
+            "gemini",
+            "gemini-2.5-flash",
+            "completion",
+            {"thinking": {"type": "adaptive"}},
+            id="chat",
+        ),
+    ],
+)
+async def test_pre_call_hook_sends_thinking_level_as_reasoning_effort(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    model: str,
+    call_type: CallTypesLiteral,
+    expected: dict[str, object],
+) -> None:
+    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
+        return {
+            "GEMINI_API_KEY": "test-key",
+            "AWS_ACCESS_KEY_ID": "test-key",
+            "AWS_SECRET_ACCESS_KEY": "test-secret",
+            "AWS_MODEL_ID": model,
+        }
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials",
+        mock_get_provider_credentials,
+    )
+
+    result = await TracecatCallbackHandler().async_pre_call_hook(
+        user_api_key_dict=UserAPIKeyAuth(
+            api_key="llm-token",
+            metadata={
+                "workspace_id": "00000000-0000-0000-0000-000000000001",
+                "organization_id": "00000000-0000-0000-0000-000000000002",
+                "model": model,
+                "provider": provider,
+                "model_settings": {},
+                "use_workspace_credentials": True,
+            },
+        ),
+        cache=cast(DualCache, object()),
+        data={
+            "model": model,
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "low", "format": {"type": "text"}},
+        },
+        call_type=call_type,
+    )
+
+    reasoning = {
+        key: result[key]
+        for key in ("reasoning_effort", "thinking", "output_config")
+        if key in result
+    }
+    assert reasoning == expected
+
+
+def test_reasoning_effort_joins_allowed_params_from_model_settings() -> None:
+    data = {
+        "model": "mistral/magistral-medium-latest",
+        "thinking": {"type": "adaptive"},
+        "output_config": {"effort": "high"},
+        "allowed_openai_params": ["parallel_tool_calls"],
+    }
+
+    send_reasoning_level_as_provider_parameter(data, "mistral")
+
+    assert data == {
+        "model": "mistral/magistral-medium-latest",
+        "reasoning_effort": "high",
+        "allowed_openai_params": ["parallel_tool_calls", "reasoning_effort"],
+    }
+
+
+@pytest.mark.parametrize("provider", ["gemini", "openai", "bedrock"])
+def test_non_claude_models_drop_an_effort_without_thinking(provider: str) -> None:
+    data = {"model": f"{provider}/synthetic-model", "output_config": {"effort": "low"}}
+
+    send_reasoning_level_as_provider_parameter(data, provider)
+
+    assert data == {"model": f"{provider}/synthetic-model"}
+
+
+def test_non_claude_bedrock_drops_thinking_without_a_level() -> None:
+    data = {
+        "model": "bedrock/amazon.nova-2-lite-v1:0",
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+    }
+
+    send_reasoning_level_as_provider_parameter(data, "bedrock")
+
+    assert data == {"model": "bedrock/amazon.nova-2-lite-v1:0"}
+
+
+@pytest.mark.parametrize(
+    ("max_tokens", "expected_thinking"),
+    [
+        pytest.param(
+            2048, {"type": "enabled", "budget_tokens": 2047}, id="lowers-budget"
+        ),
+        pytest.param(1024, {"type": "disabled"}, id="no-budget-fits"),
+        pytest.param(
+            8192, {"type": "enabled", "budget_tokens": 4096}, id="budget-fits"
+        ),
+    ],
+)
+def test_claude_thinking_budget_fits_max_tokens_from_model_settings(
+    max_tokens: int, expected_thinking: dict[str, object]
+) -> None:
+    data = {
+        "model": "claude-haiku-4-5",
+        "thinking": {"type": "enabled", "budget_tokens": 4096},
+        "output_config": {"effort": "high"},
+        "max_tokens": max_tokens,
+    }
+
+    send_reasoning_level_as_provider_parameter(data, "anthropic")
+
+    assert data == {
+        "model": "claude-haiku-4-5",
+        "thinking": expected_thinking,
+        "max_tokens": max_tokens,
+    }
 
 
 @pytest.mark.anyio

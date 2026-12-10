@@ -1,4 +1,7 @@
 from enum import StrEnum
+from typing import Annotated, Any
+
+from pydantic import BeforeValidator
 
 
 class PricingSource(StrEnum):
@@ -18,3 +21,14 @@ class ReasoningLevel(StrEnum):
     HIGH = "high"
     XHIGH = "xhigh"
     MAX = "max"
+
+
+def read_unset_reasoning_level(value: Any) -> Any:
+    """Read a missing level as high; a later release stores null for the model default."""
+    return ReasoningLevel.HIGH if value is None else value
+
+
+StoredReasoningLevel = Annotated[
+    ReasoningLevel, BeforeValidator(read_unset_reasoning_level)
+]
+"""A level a later release may send or store as null, its model default; read as high."""

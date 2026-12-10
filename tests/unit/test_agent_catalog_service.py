@@ -23,7 +23,7 @@ from tracecat.agent.bedrock import (
 )
 from tracecat.agent.catalog import model_lookup
 from tracecat.agent.catalog import router as catalog_router
-from tracecat.agent.catalog.enums import PricingSource
+from tracecat.agent.catalog.enums import PricingSource, ReasoningLevel
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.catalog.schemas import (
     AgentCatalogAdminListResponse,
@@ -465,12 +465,14 @@ async def test_load_selected_model_facts_keeps_selection_order(
                 "max_output_tokens": 64_000,
                 "supports_reasoning": True,
                 "supports_vision": False,
+                "reasoning_levels": ["off", "high"],
             },
             CatalogModelFacts(
                 max_input_tokens=200_000,
                 max_output_tokens=64_000,
                 supports_reasoning=True,
                 supports_vision=False,
+                reasoning_levels=(ReasoningLevel.OFF, ReasoningLevel.HIGH),
             ),
             id="all",
         ),
@@ -484,6 +486,7 @@ async def test_load_selected_model_facts_keeps_selection_order(
                 "max_input_tokens": "128000",
                 "max_output_tokens": True,
                 "supports_reasoning": "yes",
+                "reasoning_levels": ["bogus"],
             },
             CatalogModelFacts(),
             id="wrong-types",

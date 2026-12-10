@@ -5,6 +5,7 @@ import type {
   AgentPresetVersionRead,
   AnyAttachedSubagentRef,
   OutputType,
+  ReasoningLevel,
 } from "@/client"
 
 /**
@@ -124,8 +125,8 @@ export interface AgentPresetDocumentInput {
   skills: AgentPresetSkillEntry[]
   /** Retry budget. */
   retries: number
-  /** Whether extended thinking is enabled. */
-  enableThinking: boolean
+  /** Reasoning effort agent runs request. */
+  reasoningEffort: ReasoningLevel
   /** Whether internet access is enabled. */
   enableInternetAccess: boolean
 }
@@ -302,7 +303,7 @@ function agentPresetExecutionFieldsToDocumentInput(
     // `form.getValues()` returns raw input and `retries` is a `z.coerce.number()`
     // field, so mid-edit it can still be the string "3".
     retries: Number(fields.retries ?? DEFAULT_RETRIES),
-    enableThinking: fields.enable_thinking ?? false,
+    reasoningEffort: fields.reasoning_effort ?? "high",
     enableInternetAccess: fields.enable_internet_access ?? false,
   }
 }
@@ -432,7 +433,7 @@ export function buildAgentPresetVirtualFiles(input: AgentPresetDocumentInput): {
     })),
     runtime: {
       retries: input.retries,
-      enable_thinking: input.enableThinking,
+      reasoning_effort: input.reasoningEffort,
       enable_internet_access: input.enableInternetAccess,
     },
   }

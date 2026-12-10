@@ -6,6 +6,8 @@ import {
   buildSkillCommandItemValue,
   canSubmitAgentPresetForm,
   getAgentPresetErrorMessage,
+  REASONING_LEVELS,
+  selectableReasoningLevels,
 } from "@/lib/agent-presets"
 
 describe("getAgentPresetErrorMessage", () => {
@@ -83,7 +85,7 @@ const BACKEND_EXECUTION_FIELDS = [
   "mcp_integrations",
   "agents",
   "retries",
-  "enable_thinking",
+  "reasoning_effort",
   "enable_internet_access",
 ]
 
@@ -195,6 +197,7 @@ describe("canSubmitAgentPresetForm", () => {
         tool_approvals: { "core.http_request": true },
         mcp_integrations: ["mcp-1"],
         retries: 2,
+        enable_thinking: true,
         enable_internet_access: true,
         created_at: "2026-03-13T12:00:00Z",
         updated_at: "2026-03-13T12:00:00Z",
@@ -249,5 +252,29 @@ describe("canSubmitAgentPresetForm", () => {
     expect(() => {
       document.querySelector(`[cmdk-item=""][data-value="${value}"]`)
     }).not.toThrow()
+  })
+})
+
+describe("selectableReasoningLevels", () => {
+  it("offers every level when the model's levels are unknown", () => {
+    expect(selectableReasoningLevels(null, "low")).toEqual([
+      ...REASONING_LEVELS,
+    ])
+  })
+
+  it("offers the model's levels in order", () => {
+    expect(selectableReasoningLevels(["high", "off", "low"], "low")).toEqual([
+      "off",
+      "low",
+      "high",
+    ])
+  })
+
+  it("keeps a saved level the model does not support", () => {
+    expect(selectableReasoningLevels(["low", "high"], "max")).toEqual([
+      "low",
+      "high",
+      "max",
+    ])
   })
 })

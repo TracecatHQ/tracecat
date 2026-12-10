@@ -6,8 +6,10 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from tracecat.agent.catalog.enums import ReasoningLevel, StoredReasoningLevel
+from tracecat.agent.common.types import read_enable_thinking_as_reasoning_effort
 from tracecat.agent.preset.schemas import (
     AgentPresetCreate,
     AgentPresetRead,
@@ -81,9 +83,15 @@ class PresetCreateRequest(BaseModel):
     mcp_integrations: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig | None = Field(default=None)
     retries: int | None = Field(default=None, ge=0)
-    enable_thinking: bool = Field(default=True)
+    reasoning_effort: StoredReasoningLevel = Field(default=ReasoningLevel.HIGH)
     enable_internet_access: bool = Field(default=False)
     skills: list[AgentPresetSkillBindingBase] | None = Field(default=None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_enable_thinking(cls, data: Any) -> Any:
+        """Accept the deprecated ``enable_thinking`` flag from older registry callers."""
+        return read_enable_thinking_as_reasoning_effort(data)
 
 
 class PresetUpdateRequest(BaseModel):
@@ -119,7 +127,11 @@ class PresetUpdateRequest(BaseModel):
     mcp_integrations: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig | None = Field(default=None)
     retries: int | None = Field(default=None, ge=0)
-    enable_thinking: bool | None = Field(default=None)
+    reasoning_effort: ReasoningLevel | None = Field(default=None)
+    enable_thinking: bool | None = Field(
+        default=None,
+        description="Deprecated: forwarded so AgentPresetUpdate applies its rules.",
+    )
     enable_internet_access: bool | None = Field(default=None)
     skills: list[AgentPresetSkillBindingBase] | None = Field(default=None)
 
