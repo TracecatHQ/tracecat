@@ -74,6 +74,7 @@ from tracecat.storage.object import (
     get_object_storage,
 )
 from tracecat.storage.utils import (
+    deserialize_object,
     is_retryable_storage_transport_error,
     serialize_object,
 )
@@ -156,13 +157,23 @@ async def _build_inline_persist_fallback(
     error: Exception,
 ) -> PendingResultPersistence | None:
     """Build ``PendingResultPersistence`` if the wire payload fits under the cap."""
-    pending = PendingResultPersistence(
-        key=key,
-        data=result,
-        typename=type(result).__name__,
-    )
+    original_typename = type(result).__name__
+
+    def _prepare_pending_and_payload() -> tuple[PendingResultPersistence, bytes | None]:
+        # Normalize through storage's serializer so deferred persistence writes
+        # the exact same JSON representation as in-activity S3ObjectStorage.store()
+        # (e.g. timedelta -> "0:01:00", not Pydantic's ISO-8601 "PT1M").
+        normalized = deserialize_object(serialize_object(result))
+        pending = PendingResultPersistence(
+            key=key,
+            data=normalized,
+            typename=original_typename,
+        )
+        payload = _PAYLOAD_CONVERTER.to_payload(pending)
+        return pending, payload.data if payload is not None else None
+
     try:
-        payload = await asyncio.to_thread(_PAYLOAD_CONVERTER.to_payload, pending)
+        pending, payload_bytes = await asyncio.to_thread(_prepare_pending_and_payload)
     except Exception as encode_err:
         _INLINE_PERSIST_FALLBACK_SKIPPED.add(1, {"reason": "unencodable"})
         set_current_span_attributes(
@@ -174,9 +185,9 @@ async def _build_inline_persist_fallback(
             encode_error_type=type(encode_err).__name__,
         )
         return None
-    if payload is None:
+    if payload_bytes is None:
         return None
-    payload_size = len(payload.data)
+    payload_size = len(payload_bytes)
     if payload_size <= INLINE_RESULT_FALLBACK_MAX_BYTES:
         set_current_span_attributes(
             {

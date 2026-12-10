@@ -411,6 +411,72 @@ class TestExecuteActionInlineFallbackBoundary:
     def test_config_flag_defaults_false(self) -> None:
         assert config.TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED is False
 
+    @pytest.mark.anyio
+    async def test_inline_fallback_preserves_storage_serialization_semantics(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Non-JSON values (e.g. timedelta) match serialize_object(), not Pydantic's ISO-8601."""
+        ws_id = uuid.uuid4()
+        role = _role(workspace_id=ws_id)
+        run_input = _run_input(allow_inline_persist_fallback=True)
+        started = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+        monkeypatch.setattr(config, "TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL", 0)
+        monkeypatch.setattr(
+            executor_activities, "RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS", 10_000.0
+        )
+
+        storage = MagicMock()
+        storage.store = AsyncMock(side_effect=HTTPClientError(error="outage"))
+        act_info = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            started_time=started,
+            scheduled_time=started,
+            start_to_close_timeout=timedelta(seconds=60),
+            schedule_to_close_timeout=None,
+            workflow_id="wf-1",
+            workflow_run_id="run-1",
+            activity_id="act-1",
+        )
+        prev_role = ctx_role.get()
+        try:
+            with (
+                patch.object(
+                    executor_activities.activity, "info", return_value=act_info
+                ),
+                patch.object(
+                    executor_activities.gate,
+                    "acquire",
+                    new=AsyncMock(return_value=None),
+                ),
+                patch(
+                    "tracecat.executor.activities.get_executor_backend",
+                    return_value=object(),
+                ),
+                patch(
+                    "tracecat.executor.activities.dispatch_action",
+                    new=AsyncMock(return_value={"duration": timedelta(minutes=1)}),
+                ),
+                patch(
+                    "tracecat.executor.activities.get_object_storage",
+                    return_value=storage,
+                ),
+            ):
+                outcome = await ExecutorActivities.execute_action_activity(
+                    run_input, role
+                )
+        finally:
+            ctx_role.set(prev_role)
+
+        assert isinstance(outcome, PendingResultPersistence)
+        # Round-trip through Temporal converter to verify wire payload preserves "0:01:00".
+        converter = PydanticORJSONPayloadConverter()
+        payload = converter.to_payload(outcome)
+        assert payload is not None
+        decoded = converter.from_payload(payload)
+        assert decoded["data"] == {"duration": "0:01:00"}
+
 
 def _json_payloads(value: Any) -> Payloads:
     return Payloads(
