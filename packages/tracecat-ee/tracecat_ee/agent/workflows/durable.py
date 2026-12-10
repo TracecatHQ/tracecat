@@ -122,7 +122,6 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.agent.tokens import (
         InternalToolContext,
         LLMRouteClaim,
-        LLMUsageClaim,
         mint_agent_otel_token,
         mint_llm_token,
         mint_mcp_token,
@@ -138,6 +137,7 @@ with workflow.unsafe.imports_passed_through():
         apply_preset_overrides,
         clamp_agent_timeout_seconds,
     )
+    from tracecat.agent.usage.types import LLMUsageClaim
     from tracecat.agent.workflow_config import (
         agent_config_from_payload,
         agent_config_to_payload,

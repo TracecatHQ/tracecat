@@ -63,8 +63,9 @@ from tracecat.agent.session.activities import (
 )
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.subagents import AgentSubagentsConfig, ResolvedAgentsConfig
-from tracecat.agent.tokens import LLMUsageClaim, mint_llm_token
+from tracecat.agent.tokens import mint_llm_token
 from tracecat.agent.types import AgentConfig
+from tracecat.agent.usage.types import LLMUsageClaim
 from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.auth.types import Role
 from tracecat.dsl._converter import get_data_converter

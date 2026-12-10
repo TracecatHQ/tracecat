@@ -129,10 +129,10 @@ from tracecat.agent.subagents import (
     ResolvedAttachedSubagentRef,
     has_manual_tool_approvals,
 )
-from tracecat.agent.tokens import LLMRouteClaim, LLMUsageClaim, mint_llm_token
+from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
 from tracecat.agent.tools import BuildToolsResult, create_tool_from_registry
 from tracecat.agent.types import AgentConfig, Tool
-from tracecat.agent.usage.types import LLMUsageAttribution
+from tracecat.agent.usage.types import LLMUsageAttribution, LLMUsageClaim
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES, backfill_legacy_role_scopes
 from tracecat.db.models import MCPIntegration

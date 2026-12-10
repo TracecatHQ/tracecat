@@ -27,7 +27,7 @@ from tracecat import config
 from tracecat.agent.mcp.utils import canonical_mcp_tool_name
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.resources.types import ResourceToolGrant
-from tracecat.agent.usage.types import LLMUsageAttribution
+from tracecat.agent.usage.types import LLMUsageClaim
 from tracecat.auth.secrets import get_service_key
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
 from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
@@ -348,42 +348,6 @@ class LLMRouteClaim(BaseModel):
     use_workspace_credentials: bool = False
     agent_preset: AgentPresetVersionRef | None = None
     """A subagent route's preset, which its calls' usage is recorded against."""
-
-
-class LLMUsageClaim(BaseModel):
-    """Who and what a token's LLM calls are recorded against in the usage ledger.
-
-    Every field is optional, so tokens minted by a previous release still verify.
-    """
-
-    model_config = ConfigDict(extra="ignore")
-
-    run_id: uuid.UUID | None = None
-    user_id: uuid.UUID | None = None
-    agent_preset_id: uuid.UUID | None = None
-    agent_preset_version_id: uuid.UUID | None = None
-    entity_type: str | None = None
-    entity_id: uuid.UUID | None = None
-
-    def attribution(
-        self,
-        *,
-        session_id: uuid.UUID,
-        workspace_id: WorkspaceID,
-        organization_id: OrganizationID,
-    ) -> LLMUsageAttribution:
-        """The ledger attribution of this token's calls in one session."""
-        return LLMUsageAttribution(
-            session_id=session_id,
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            run_id=self.run_id,
-            user_id=self.user_id,
-            agent_preset_id=self.agent_preset_id,
-            agent_preset_version_id=self.agent_preset_version_id,
-            entity_type=self.entity_type,
-            entity_id=self.entity_id,
-        )
 
 
 class LLMTokenClaims(BaseModel):

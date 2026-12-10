@@ -46,7 +46,7 @@ from tracecat.agent.sandbox.llm_usage_meter import (
     prepare_metered_request,
 )
 from tracecat.agent.session.auto_title import AUTO_TITLE_SERVICE_ID
-from tracecat.agent.tokens import LLMRouteClaim, LLMUsageClaim, verify_llm_token
+from tracecat.agent.tokens import LLMRouteClaim, verify_llm_token
 from tracecat.agent.usage import service as usage_service
 from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
@@ -57,6 +57,7 @@ from tracecat.agent.usage.types import (
     LLMCallTarget,
     LLMUsage,
     LLMUsageAttribution,
+    LLMUsageClaim,
 )
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES

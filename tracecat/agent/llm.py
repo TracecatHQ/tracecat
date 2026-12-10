@@ -21,10 +21,10 @@ from tracecat.agent.common.config import TRACECAT__LITELLM_BASE_URL
 from tracecat.agent.gateway_providers import resolve_gateway_provider_config
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.service import AgentManagementService
-from tracecat.agent.tokens import LLMUsageClaim, mint_llm_token
+from tracecat.agent.tokens import mint_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMCallTarget, LLMUsage
+from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageClaim
 from tracecat.auth.types import Role
 from tracecat.exceptions import (
     TracecatAuthorizationError,
