@@ -29,7 +29,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TypedDict
 
 from opentelemetry import metrics
@@ -194,6 +194,7 @@ class _RowFinalization:
 
 _REMOVED_BINDING_ERROR = "Binding was disabled or removed before retry"
 _FINAL_ATTEMPT_DEADLINE_ERROR = "Batch start deadline passed on final attempt"
+_ENTITLEMENT_MISSING_ERROR = "Organization lacks the required entitlement"
 _MAX_SENSITIVE_PAYLOAD_VALUES = 64
 
 
@@ -678,10 +679,13 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
                     EventOutbox.id,
                     EventOutbox.workspace_id,
                     EventOutbox.kind,
+                    EventOutbox.source_id,
                     EventOutbox.trigger_id,
                     EventOutbox.occurrence_key,
+                    EventOutbox.payload,
                     EventOutbox.attempts,
                     EventOutbox.last_error,
+                    EventOutbox.chain,
                 )
             )
         )
@@ -695,6 +699,70 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
             session, stopped_ids, fallback_error=LEASE_EXPIRED_ERROR
         )
         stopped_outcomes = await _load_prior_outcomes(session, stopped_ids)
+        stopped_stubs = [
+            ClaimedRow(
+                id=outbox_id,
+                workspace_id=workspace_id,
+                kind=kind,
+                source_id=source_id,
+                occurrence_key=occurrence_key,
+                payload=payload,
+                attempts=attempts,
+                lease_until=datetime.min,
+                chain=tuple(chain),
+                trigger_id=trigger_id,
+            )
+            for (
+                outbox_id,
+                workspace_id,
+                kind,
+                source_id,
+                trigger_id,
+                occurrence_key,
+                payload,
+                attempts,
+                _last_error,
+                chain,
+            ) in stopped_rows
+        ]
+        matched_stopped = await _matching_targets(
+            session, stopped_ids, rows=stopped_stubs, match_errors={}
+        )
+        missing_outcomes: list[_OutcomeRowValues] = []
+        for (
+            outbox_id,
+            workspace_id,
+            kind,
+            _source_id,
+            _trigger_id,
+            occurrence_key,
+            _payload,
+            _attempts,
+            last_error,
+            _chain,
+        ) in stopped_rows:
+            existing_for_row = stopped_outcomes.setdefault(outbox_id, {})
+            for target in matched_stopped.get(outbox_id, ()):
+                if target.binding_id in existing_for_row:
+                    continue
+                existing_for_row[target.binding_id] = BindingOutcomeStatus.DROPPED
+                missing_outcomes.append(
+                    _OutcomeRowValues(
+                        workspace_id=workspace_id,
+                        outbox_id=outbox_id,
+                        trigger_id=target.trigger_id,
+                        binding_id=target.binding_id,
+                        occurrence_key=occurrence_key,
+                        kind=kind,
+                        target_type=_target_type(target),
+                        status=BindingOutcomeStatus.DROPPED.value,
+                        attempts=1,
+                        last_error=(last_error or LEASE_EXPIRED_ERROR)[
+                            :LAST_ERROR_MAX_LENGTH
+                        ],
+                    )
+                )
+        await _upsert_binding_outcomes(session, missing_outcomes)
     result = await session.execute(
         update(EventOutbox)
         .where(still_ready, EventOutbox.attempts < MAX_ATTEMPTS)
@@ -737,16 +805,29 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
         outbox_id,
         workspace_id,
         kind,
+        _source_id,
         trigger_id,
         occurrence_key,
+        payload,
         attempts,
         last_error,
+        _chain,
     ) in stopped_rows:
         per_binding = stopped_outcomes.get(outbox_id, {})
+        started_ids = [
+            bid
+            for bid, status in per_binding.items()
+            if status is BindingOutcomeStatus.STARTED
+        ]
+        dropped_ids = [
+            bid
+            for bid, status in per_binding.items()
+            if status is BindingOutcomeStatus.DROPPED
+        ]
+        # A row stopped by final-attempt lease expiry never finished delivering
+        # all bindings, so it is partial if any binding started, else undelivered.
         delivery_status = (
-            classify_row_delivery_status(list(per_binding.values()))
-            if per_binding
-            else RowDeliveryStatus.UNDELIVERED
+            RowDeliveryStatus.PARTIAL if started_ids else RowDeliveryStatus.UNDELIVERED
         )
         _DELIVERY_OUTCOMES.add(1, {"status": delivery_status.value})
         _emit_terminal_drop_alert(
@@ -758,17 +839,10 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
             delivery_status=delivery_status,
             reason="lease_expired_at_cap",
             attempts=attempts,
-            dropped_binding_ids=[
-                bid
-                for bid, status in per_binding.items()
-                if status is BindingOutcomeStatus.DROPPED
-            ],
-            started_binding_ids=[
-                bid
-                for bid, status in per_binding.items()
-                if status is BindingOutcomeStatus.STARTED
-            ],
+            dropped_binding_ids=dropped_ids,
+            started_binding_ids=started_ids,
             error=last_error,
+            sensitive_values=_payload_sensitive_values(payload),
         )
     # Keep the pick's order, so starts queue in workspace turns.
     return [claimed[row_id] for row_id in ids if row_id in claimed]
@@ -1175,7 +1249,18 @@ class TriggerOutboxDispatcher:
                 workspace_id=str(row.workspace_id),
                 kind=row.kind,
             )
-            return RowOutcome()
+            return RowOutcome(
+                binding_outcomes=tuple(
+                    BindingOutcome(
+                        binding_id=target.binding_id,
+                        trigger_id=target.trigger_id,
+                        target_type=_target_type(target),
+                        status=BindingOutcomeStatus.DROPPED,
+                        error=_ENTITLEMENT_MISSING_ERROR,
+                    )
+                    for target in pending_targets
+                )
+            )
         results = await asyncio.gather(
             *(self._start(row, target, context, slots) for target in pending_targets),
             return_exceptions=True,

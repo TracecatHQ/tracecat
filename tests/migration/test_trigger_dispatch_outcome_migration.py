@@ -288,3 +288,12 @@ def test_downgrade_and_reupgrade_roundtrip(db_url: str, engine: Engine) -> None:
     _alembic_ok(db_url, "upgrade", MIGRATION_REVISION)
     assert _model_drift(engine) == []
     assert _has_rls(engine)
+
+    # Pre-existing table without RLS still receives the policy on upgrade.
+    with engine.begin() as conn:
+        conn.execute(text(f'DROP POLICY IF EXISTS rls_policy_{TABLE} ON "{TABLE}"'))
+        conn.execute(text(f'ALTER TABLE "{TABLE}" DISABLE ROW LEVEL SECURITY'))
+    assert not _has_rls(engine)
+    _alembic_ok(db_url, "stamp", PREVIOUS_REVISION)
+    _alembic_ok(db_url, "upgrade", MIGRATION_REVISION)
+    assert _has_rls(engine)
