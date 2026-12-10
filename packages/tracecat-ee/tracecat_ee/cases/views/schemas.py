@@ -31,6 +31,8 @@ def _validate_stored_query(query: CaseCriteria) -> CaseCriteria:
     # A malformed entry would later look like a deleted option, so reject it.
     for entry in query.dropdown or []:
         parse_dropdown_entry(entry)
+    for entry in query.exclude_dropdown or []:
+        parse_dropdown_entry(entry)
     return query
 
 

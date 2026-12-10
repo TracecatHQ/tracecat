@@ -28,7 +28,7 @@ from tracecat.agent.mcp.utils import canonical_mcp_tool_name
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.resources.types import ResourceToolGrant
 from tracecat.agent.usage.types import LLMUsageClaim
-from tracecat.auth.secrets import get_service_key
+from tracecat.auth.secrets import decode_service_jwt, get_service_key
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
 from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.registry.lock.types import RegistryLock
@@ -296,13 +296,11 @@ def verify_mcp_token(token: str) -> MCPTokenClaims:
         ValueError: If token is invalid or missing required claims
     """
     try:
-        payload = jwt.decode(
+        payload = decode_service_jwt(
             token,
-            get_service_key(),
-            algorithms=["HS256"],
             audience=MCP_TOKEN_AUDIENCE,
             issuer=MCP_TOKEN_ISSUER,
-            options={"require": list(MCP_REQUIRED_CLAIMS)},
+            required_claims=MCP_REQUIRED_CLAIMS,
         )
     except PyJWTError as exc:
         raise ValueError("Invalid MCP token") from exc
@@ -497,13 +495,11 @@ def verify_llm_token(token: str) -> LLMTokenClaims:
         raise ValueError("Invalid LLM token")
 
     try:
-        payload = jwt.decode(
+        payload = decode_service_jwt(
             token,
-            get_service_key(),
-            algorithms=["HS256"],
             audience=LLM_TOKEN_AUDIENCE,
             issuer=LLM_TOKEN_ISSUER,
-            options={"require": list(LLM_REQUIRED_CLAIMS)},
+            required_claims=LLM_REQUIRED_CLAIMS,
         )
     except PyJWTError as exc:
         raise ValueError("Invalid LLM token") from exc
@@ -599,13 +595,11 @@ def verify_agent_otel_token(token: str) -> AgentOtelTokenClaims:
         raise ValueError("Invalid Agent OTel token")
 
     try:
-        payload = jwt.decode(
+        payload = decode_service_jwt(
             token,
-            get_service_key(),
-            algorithms=["HS256"],
             audience=AGENT_OTEL_TOKEN_AUDIENCE,
             issuer=AGENT_OTEL_TOKEN_ISSUER,
-            options={"require": list(AGENT_OTEL_REQUIRED_CLAIMS)},
+            required_claims=AGENT_OTEL_REQUIRED_CLAIMS,
         )
     except PyJWTError as exc:
         raise ValueError("Invalid Agent OTel token") from exc

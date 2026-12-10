@@ -31,9 +31,11 @@ import {
   ALL_CASE_STATUSES,
   type CaseDateFilterValue,
   type CaseDatePreset,
+  type CaseTimeOfDayFilter,
   DEFAULT_CASES_FILTERS,
   type DropdownFilterState,
   getCaseSearchTerm,
+  normalizeTimeHHMM,
   type UseCasesFilters,
 } from "@/lib/case-query"
 import {
@@ -114,6 +116,7 @@ export interface UseCasesResult {
   setDropdownSortDirection: (ref: string, direction: SortDirection) => void
   setUpdatedAfter: (value: CaseDateFilterValue) => void
   setCreatedAfter: (value: CaseDateFilterValue) => void
+  setCreatedTimeOfDay: (value: CaseTimeOfDayFilter | null) => void
   setIncludeSubCases: (value: boolean) => void
   /** Replace every filter at once, for example when opening a saved view. */
   replaceFilters: (
@@ -259,6 +262,7 @@ function loadPersistedCasesFilterState(
         parsed.createdAfter,
         defaults.createdAfter
       ),
+      createdTimeOfDay: sanitizeTimeOfDayFilter(parsed.createdTimeOfDay),
       includeSubCases:
         typeof parsed.includeSubCases === "boolean"
           ? parsed.includeSubCases
@@ -447,6 +451,23 @@ function sanitizeDropdownFilters(
   }
 
   return sanitized
+}
+
+function sanitizeTimeOfDayFilter(value: unknown): CaseTimeOfDayFilter | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null
+  }
+  const start = "start" in value ? normalizeTimeHHMM(value.start) : null
+  const end = "end" in value ? normalizeTimeHHMM(value.end) : null
+  if (!start || !end || start === end) {
+    return null
+  }
+  const rawTimezone = "timezone" in value ? value.timezone : null
+  const timezone =
+    typeof rawTimezone === "string" && rawTimezone.trim()
+      ? rawTimezone.trim()
+      : "UTC"
+  return { start, end, timezone }
 }
 
 function parsePersistedDateFilter(
@@ -689,6 +710,8 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
   const [createdAfter, setCreatedAfter] = useState<CaseDateFilterValue>(
     initialFilterState.createdAfter
   )
+  const [createdTimeOfDay, setCreatedTimeOfDay] =
+    useState<CaseTimeOfDayFilter | null>(initialFilterState.createdTimeOfDay)
   const [includeSubCases, setIncludeSubCases] = useState<boolean>(
     initialFilterState.includeSubCases
   )
@@ -721,6 +744,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       setDropdownFilters(next.dropdownFilters)
       setUpdatedAfter(next.updatedAfter)
       setCreatedAfter(next.createdAfter)
+      setCreatedTimeOfDay(next.createdTimeOfDay)
       setIncludeSubCases(next.includeSubCases)
     },
     [applySearch]
@@ -783,6 +807,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
         dropdownFilters,
         updatedAfter,
         createdAfter,
+        createdTimeOfDay,
         includeSubCases,
       })
     )
@@ -806,16 +831,17 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     dropdownFilters,
     updatedAfter,
     createdAfter,
+    createdTimeOfDay,
     includeSubCases,
     hasHydratedFilters,
   ])
 
-  const setAssigneeMode = useCallback((_mode: FilterMode) => {
-    setAssigneeModeState("include")
+  const setAssigneeMode = useCallback((mode: FilterMode) => {
+    setAssigneeModeState(mode)
   }, [])
 
-  const setTagMode = useCallback((_mode: FilterMode) => {
-    setTagModeState("include")
+  const setTagMode = useCallback((mode: FilterMode) => {
+    setTagModeState(mode)
   }, [])
 
   const setDropdownFilter = useCallback(
@@ -825,7 +851,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
         [ref]: {
           ...prev[ref],
           values,
-          mode: "include",
+          mode: prev[ref]?.mode ?? "include",
           sortDirection: prev[ref]?.sortDirection ?? null,
         },
       })),
@@ -833,13 +859,13 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
   )
 
   const setDropdownMode = useCallback(
-    (ref: string, _mode: FilterMode) =>
+    (ref: string, mode: FilterMode) =>
       setDropdownFilters((prev) => ({
         ...prev,
         [ref]: {
           ...prev[ref],
           values: prev[ref]?.values ?? [],
-          mode: "include",
+          mode,
           sortDirection: prev[ref]?.sortDirection ?? null,
         },
       })),
@@ -853,7 +879,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
         [ref]: {
           ...prev[ref],
           values: prev[ref]?.values ?? [],
-          mode: "include",
+          mode: prev[ref]?.mode ?? "include",
           sortDirection: direction,
         },
       })),
@@ -878,6 +904,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       dropdownFilters,
       updatedAfter,
       createdAfter,
+      createdTimeOfDay,
       includeSubCases,
     }
     const search = buildViewSearch(requestFilters, view)
@@ -913,6 +940,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     dropdownFilters,
     updatedAfter,
     createdAfter,
+    createdTimeOfDay,
     includeSubCases,
     view,
   ])
@@ -1140,6 +1168,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       dropdownFilters,
       updatedAfter,
       createdAfter,
+      createdTimeOfDay,
       includeSubCases,
     },
     setSearchMode,
@@ -1164,6 +1193,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
     setDropdownSortDirection,
     setUpdatedAfter,
     setCreatedAfter,
+    setCreatedTimeOfDay,
     setIncludeSubCases,
     replaceFilters,
     totalFilteredCaseEstimate,

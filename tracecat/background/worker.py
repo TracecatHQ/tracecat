@@ -82,6 +82,19 @@ from tracecat.workspace_sync.operations.lifecycle_activities import (
 )
 from tracecat.workspace_sync.operations.workflows import WorkspaceSyncWorkflow
 
+# Worker() validates each of these in the sandbox at startup.
+BACKGROUND_WORKFLOWS: tuple[type, ...] = (
+    WorkspaceSyncWorkflow,
+    WorkspaceSyncLifecycleWorkflow,
+    ManagedRolloutWorkflow,
+    SearchIndexDispatcher,
+    CaseTriggerDispatcher,
+    TriggerEventDispatcher,
+    ManagedSnsReconciler,
+    ScheduleTriggerWorkflow,
+    CaseDurationMoveWorkflow,
+)
+
 
 async def main(shutdown_event: asyncio.Event | None = None) -> None:
     """Poll the shared background queue with bounded activity concurrency."""
@@ -100,17 +113,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             Worker(
                 client,
                 task_queue=config.TRACECAT__BACKGROUND_QUEUE,
-                workflows=[
-                    WorkspaceSyncWorkflow,
-                    WorkspaceSyncLifecycleWorkflow,
-                    ManagedRolloutWorkflow,
-                    SearchIndexDispatcher,
-                    CaseTriggerDispatcher,
-                    TriggerEventDispatcher,
-                    ManagedSnsReconciler,
-                    ScheduleTriggerWorkflow,
-                    CaseDurationMoveWorkflow,
-                ],
+                workflows=list(BACKGROUND_WORKFLOWS),
                 workflow_runner=new_sandbox_runner(),
                 activities=[
                     workspace_sync_prepare,

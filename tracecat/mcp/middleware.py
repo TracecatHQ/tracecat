@@ -222,7 +222,7 @@ class MCPClientConnectionMiddleware(Middleware):
         identity = get_token_identity()
         if not identity.client_id:
             return
-        client_info = context.message.params.clientInfo
+        client_info = context.message.params.client_info
         audit_context = build_request_audit_context(get_http_request())
         await record_mcp_client_connection(
             client_id=identity.client_id,

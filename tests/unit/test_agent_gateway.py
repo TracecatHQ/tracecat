@@ -1,6 +1,6 @@
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +12,7 @@ import litellm
 import pytest
 import yaml
 from botocore.exceptions import ClientError
+from fastapi import HTTPException
 from litellm.caching.dual_cache import DualCache
 from litellm.exceptions import (
     AuthenticationError,
@@ -1086,6 +1087,28 @@ async def test_pre_call_hook_strips_anthropic_beta_payload_fields_for_non_anthro
     assert "output_format" not in result
 
 
+def _as_proxy_failure_hook(
+    callback: TracecatCallbackHandler,
+) -> Callable[..., Awaitable[HTTPException | None]]:
+    """Mirror ProxyLogging, which passes callbacks only their four hook args."""
+
+    async def hook(
+        request_data: dict[str, Any],
+        original_exception: Exception,
+        user_api_key_dict: UserAPIKeyAuth,
+        traceback_str: str | None = None,
+        **_: object,
+    ) -> HTTPException | None:
+        return await callback.async_post_call_failure_hook(
+            request_data=request_data,
+            original_exception=original_exception,
+            user_api_key_dict=user_api_key_dict,
+            traceback_str=traceback_str,
+        )
+
+    return hook
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("status_code", [401, 403])
 async def test_provider_auth_signal_survives_litellm_serialization(
@@ -1104,9 +1127,7 @@ async def test_provider_auth_signal_survives_litellm_serialization(
     )
     callback = TracecatCallbackHandler()
     proxy_logging = AsyncMock(spec=ProxyLogging)
-    proxy_logging.post_call_failure_hook.side_effect = (
-        callback.async_post_call_failure_hook
-    )
+    proxy_logging.post_call_failure_hook.side_effect = _as_proxy_failure_hook(callback)
     proxy_logging.post_call_response_headers_hook.return_value = {}
     processor = ProxyBaseLLMRequestProcessing(data={})
 
@@ -1161,9 +1182,7 @@ async def test_bedrock_marketplace_denial_survives_litellm_serialization(
     )
     callback = TracecatCallbackHandler()
     proxy_logging = AsyncMock(spec=ProxyLogging)
-    proxy_logging.post_call_failure_hook.side_effect = (
-        callback.async_post_call_failure_hook
-    )
+    proxy_logging.post_call_failure_hook.side_effect = _as_proxy_failure_hook(callback)
     proxy_logging.post_call_response_headers_hook.return_value = {}
     processor = ProxyBaseLLMRequestProcessing(data={})
 
@@ -1247,9 +1266,7 @@ async def test_provider_quota_survives_litellm_request_and_serialization(
     assert provider_failure.value.code == "429"
     callback = TracecatCallbackHandler()
     proxy_logging = AsyncMock(spec=ProxyLogging)
-    proxy_logging.post_call_failure_hook.side_effect = (
-        callback.async_post_call_failure_hook
-    )
+    proxy_logging.post_call_failure_hook.side_effect = _as_proxy_failure_hook(callback)
     proxy_logging.post_call_response_headers_hook.return_value = {}
     processor = ProxyBaseLLMRequestProcessing(data={})
     with pytest.raises(ProxyException) as wire_failure:

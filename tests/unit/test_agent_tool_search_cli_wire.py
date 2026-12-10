@@ -30,10 +30,10 @@ import uvicorn
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient
 from fastmcp import FastMCP
 from fastmcp.tools.base import Tool, ToolResult
-from litellm.llms.anthropic.experimental_pass_through.adapters.transformation import (
+from litellm.llms.anthropic.messages.adapters.transformation import (
     LiteLLMAnthropicMessagesAdapter,
 )
-from litellm.llms.anthropic.experimental_pass_through.responses_adapters.transformation import (
+from litellm.llms.anthropic.messages.responses_adapters.transformation import (
     LiteLLMAnthropicToResponsesAPIAdapter,
 )
 from litellm.types.llms.anthropic import AnthropicMessagesRequest
@@ -512,8 +512,9 @@ async def test_bundled_cli_tool_search_followup_stays_within_provider_cap(
         # alwaysLoad tools (never lost from keyword ToolSearch), fills remaining
         # slots with newly discovered tools, keeps ToolSearch, and rewrites
         # tool_reference blocks to readable text.
-        responses_translated = (
-            LiteLLMAnthropicToResponsesAPIAdapter().translate_request(turn_two_req)
+        responses_translated = cast(
+            dict[str, Any],
+            LiteLLMAnthropicToResponsesAPIAdapter().translate_request(turn_two_req),
         )
         responses_tools = responses_translated["tools"]
         assert len(responses_tools) == PROVIDER_MAX_TOOLS_PER_REQUEST
