@@ -12,6 +12,7 @@ from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from mcp import MCPError
 from mcp.types import (
     METHOD_NOT_FOUND,
+    REQUEST_TIMEOUT,
     BlobResourceContents,
     ContentBlock,
     EmbeddedResource,
@@ -269,6 +270,11 @@ def _httpx2_status_error(status_code: int) -> httpx2.HTTPStatusError:
             MCPError(code=METHOD_NOT_FOUND, message="Method not found"),
             UserMCPDiscoveryUnavailableError,
             False,
+        ),
+        (
+            MCPError(code=REQUEST_TIMEOUT, message="Request timed out"),
+            UserMCPDiscoveryUnavailableError,
+            True,
         ),
         (ValueError("bad schema"), UserMCPDiscoveryError, None),
     ],
@@ -665,3 +671,19 @@ async def test_discovery_caps_servers_in_flight(
 def test_parse_user_mcp_tool_name_rejects_non_mcp_prefix() -> None:
     assert UserMCPClient.parse_user_mcp_tool_name("core.http_request") is None
     assert UserMCPClient.parse_user_mcp_tool_name("mcp__only_two_parts") is None
+
+
+@pytest.mark.parametrize(
+    ("configured_timeout", "expected_read_timeout"),
+    [(None, 300.0), (30, 300.0), (600, 600.0)],
+)
+def test_streamable_http_read_timeout_only_extends_mcp_default(
+    configured_timeout: int | None, expected_read_timeout: float
+) -> None:
+    transport = _create_transport(
+        "https://mcp.example.com/mcp", "http", timeout=configured_timeout
+    )
+    assert transport.httpx_client_factory is not None
+    client = transport.httpx_client_factory()
+    assert client.timeout.read == expected_read_timeout
+    assert client.timeout.connect == 30.0

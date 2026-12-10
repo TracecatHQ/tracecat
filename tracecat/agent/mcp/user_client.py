@@ -21,6 +21,7 @@ from fastmcp.client.transports import SSETransport, StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from mcp import MCPError
 from mcp.shared._httpx_utils import McpHttpClientFactory
+from mcp.types import REQUEST_TIMEOUT as MCP_REQUEST_TIMEOUT
 from tenacity import (
     AsyncRetrying,
     retry_if_exception,
@@ -98,8 +99,10 @@ def _drop_forwarded_authorization(
         if not keeps_authorization:
             merged.pop("authorization", None)
         if timeout is None:
+            # Like FastMCP, a configured timeout may only extend the 300s read.
             timeout = httpx2.Timeout(
-                30.0, read=read_timeout or _DEFAULT_MCP_READ_TIMEOUT_SECONDS
+                30.0,
+                read=max(_DEFAULT_MCP_READ_TIMEOUT_SECONDS, read_timeout or 0),
             )
         kwargs.setdefault("follow_redirects", True)
         return create_bounded_mcp_http_client(
@@ -210,7 +213,7 @@ def _is_retryable_discovery_error_leaf(exc: BaseException) -> bool:
     if isinstance(exc, _HTTP_TRANSPORT_ERRORS + _HTTP_TIMEOUT_ERRORS):
         return True
     if isinstance(exc, MCPError):
-        return exc.error.code == int(httpx.codes.REQUEST_TIMEOUT)
+        return exc.error.code == MCP_REQUEST_TIMEOUT
     return False
 
 

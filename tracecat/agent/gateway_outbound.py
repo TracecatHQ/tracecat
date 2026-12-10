@@ -93,14 +93,17 @@ def install_outbound_http_policy() -> None:
     would take precedence over the guarded default transport.
     This compatibility shim is covered against the pinned LiteLLM version.
     """
-    for name, factory in _GUARDED_FACTORIES.items():
-        # A renamed factory would leave LiteLLM egress unguarded: fail startup.
+    # A renamed hook would leave LiteLLM egress unguarded: fail startup before
+    # patching anything.
+    for name in _GUARDED_FACTORIES:
         if not callable(getattr(AsyncHTTPHandler, name, None)):
             raise RuntimeError(f"LiteLLM AsyncHTTPHandler.{name} is missing")
+    if not callable(getattr(litellm_rust_http_transport, "sends_through_python", None)):
+        raise RuntimeError("LiteLLM Rust sends_through_python hook is missing")
+
+    for name, factory in _GUARDED_FACTORIES.items():
         setattr(AsyncHTTPHandler, name, staticmethod(factory))
         setattr(AsyncHTTPHandler, f"_{name}", staticmethod(factory))
     # LiteLLM's Rust core sends native Messages calls on its own client unless
     # this hook says Python must send them; ours always must.
-    if not callable(getattr(litellm_rust_http_transport, "sends_through_python", None)):
-        raise RuntimeError("LiteLLM Rust sends_through_python hook is missing")
     litellm_rust_http_transport.sends_through_python = _always_send_through_python  # ty: ignore[invalid-assignment]
