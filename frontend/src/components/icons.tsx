@@ -57,7 +57,6 @@ import {
   Network,
   Newspaper,
   Plug2,
-  Radar,
   Repeat,
   ScanSearch,
   Search,
@@ -847,10 +846,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
       Fingerprint,
       "bg-red-500/10 text-red-600 dark:text-red-400"
     ),
-    "tools.threatstream": createColoredLucideRenderer(
-      Radar,
-      "bg-violet-500/10 text-violet-600 dark:text-violet-400"
-    ),
+    "tools.threatstream": createIconRenderer(AnomaliIcon),
     "tools.urlhaus": createColoredLucideRenderer(
       Link,
       "bg-rose-500/10 text-rose-600 dark:text-rose-400"
@@ -1753,6 +1749,30 @@ export function WazuhIcon({ className, ...rest }: IconProps) {
         style={{ fill: "#fff" }}
       />
       <circle cx="74" cy="62.5" r="4.8" style={{ fill: "#fff" }} />
+    </svg>
+  )
+}
+
+/** Anomali brand mark, rendered in the current text color. */
+export function AnomaliIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="100%"
+      height="100%"
+      viewBox="0 -3 71 71"
+      preserveAspectRatio="xMidYMid meet"
+      className={className}
+      {...rest}
+    >
+      <path
+        d="M23.7901 0.769531H15.9401C15.4801 0.769531 15.1401 1.18953 15.2401 1.62953C17.0401 9.35953 21.2701 18.5295 27.4001 25.6295C15.9001 22.2795 11.1601 13.2195 9.21008 6.29953C9.12008 5.98953 8.85008 5.78953 8.53008 5.78953H0.710081C0.250081 5.78953 -0.0899187 6.21953 0.0200813 6.65953C1.64008 13.5695 6.27008 25.9395 19.1801 32.1595C6.26008 38.3795 1.63008 50.7495 0.0200813 57.6595C-0.0799187 58.1095 0.250081 58.5295 0.710081 58.5295H8.54008C8.86008 58.5295 9.13008 58.3195 9.22008 58.0195C11.2601 50.7795 16.3501 41.1795 29.0801 38.2495H29.0901C22.0801 45.5095 17.2701 55.5495 15.2901 63.9395C15.1801 64.3795 15.5301 64.8095 15.9901 64.8095H23.8401C24.1601 64.8095 24.4301 64.6095 24.5101 64.3095C27.4301 54.2495 36.0501 39.0095 47.9201 37.4895C49.0101 37.3495 49.8501 36.4695 49.8501 35.3695V30.3695C49.8501 29.2695 49.0101 28.3895 47.9201 28.2495C35.9901 26.7195 27.3601 11.3395 24.4701 1.28953C24.3801 0.989531 24.1101 0.779531 23.7901 0.779531V0.769531Z"
+        fill="currentColor"
+      />
+      <path
+        d="M66.05 27.5796H59.31C57.0567 27.5796 55.23 29.4063 55.23 31.6596V34.0696C55.23 36.3229 57.0567 38.1496 59.31 38.1496H66.05C68.3033 38.1496 70.13 36.3229 70.13 34.0696V31.6596C70.13 29.4063 68.3033 27.5796 66.05 27.5796Z"
+        fill="currentColor"
+      />
     </svg>
   )
 }

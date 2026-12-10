@@ -1,0 +1,123 @@
+type: action
+definition:
+  title: Search threat models
+  description: >-
+    Search threat model entities such as actors, campaigns, incidents, malware, signatures, Threat
+    Bulletins, TTPs, and vulnerabilities. Calls GET /api/v1/threat_model_search/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/tm_search_api.htm
+  namespace: tools.threatstream
+  name: search_threat_models
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    model_type:
+      type: str | None
+      description: >-
+        Type of the threat model entity: actor, attackpattern, campaign, incident, malware,
+        signature, tipreport (Threat Bulletin), ttp, vulnerability. Required for searching
+        vulnerabilities.
+      default: null
+    value:
+      type: str | None
+      description: >-
+        Threat model keyword search. Yields the same results as a keyword search through the
+        ThreatStream user interface (names, aliases, descriptions, and tags).
+      default: null
+    name:
+      type: str | None
+      description: Exact name of the entity.
+      default: null
+    name__contains:
+      type: str | None
+      description: Entities whose name contains this string.
+      default: null
+    publication_status:
+      type: str | None
+      description: Entities can be in new, pending_review, review_requested, reviewed, published statuses.
+      default: null
+    tlp:
+      type: str | None
+      description: TLP setting associated with the entity.
+      default: null
+    is_public:
+      type: bool | None
+      description: Whether the entity is public or private (including belonging to a trusted circle).
+      default: null
+    feed_id:
+      type: str | None
+      description: Numeric ID of the threat feed that provided the threat model entity.
+      default: null
+    trusted_circle_ids:
+      type: str | None
+      description: Used for querying entities associated with specified trusted circles.
+      default: null
+    created_ts__gte:
+      type: str | None
+      description: Entities created on ThreatStream at or after this UTC time stamp. For example, 2014-10-02T20:44:35.
+      default: null
+    modified_ts__gte:
+      type: str | None
+      description: Entities last updated on ThreatStream at or after this UTC time stamp.
+      default: null
+    search_filter:
+      type: int | None
+      description: ID of a search filter saved from the ThreatStream user interface.
+      default: null
+    order_by:
+      type: str | None
+      description: Attribute to sort by. Prefix with - for descending order. Defaults to -modified_ts.
+      default: null
+    limit:
+      type: int | None
+      description: Number of results returned. Defaults to 20. limit=0 returns up to a maximum of 1000 results.
+      default: null
+    offset:
+      type: int | None
+      description: The result row number to start from.
+      default: null
+    full_count:
+      type: int | None
+      description: Set full_count=1 to retrieve the exact total count for high-volume searches.
+      default: null
+    remote_api:
+      type: bool | None
+      description: >-
+        ThreatStream OnPrem only. Set to true to retrieve remote entities from ThreatStream
+        Cloud. Do not set to false.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/threat_model_search/
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        params:
+          model_type: ${{ inputs.model_type }}
+          value: ${{ inputs.value }}
+          name: ${{ inputs.name }}
+          name__contains: ${{ inputs.name__contains }}
+          publication_status: ${{ inputs.publication_status }}
+          tlp: ${{ inputs.tlp }}
+          is_public: ${{ inputs.is_public }}
+          feed_id: ${{ inputs.feed_id }}
+          trusted_circle_ids: ${{ inputs.trusted_circle_ids }}
+          created_ts__gte: ${{ inputs.created_ts__gte }}
+          modified_ts__gte: ${{ inputs.modified_ts__gte }}
+          search_filter: ${{ inputs.search_filter }}
+          order_by: ${{ inputs.order_by }}
+          limit: ${{ inputs.limit }}
+          offset: ${{ inputs.offset }}
+          full_count: ${{ inputs.full_count }}
+          remote_api: ${{ inputs.remote_api }}
+  returns: ${{ steps.request.result }}

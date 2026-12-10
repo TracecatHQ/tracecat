@@ -1,0 +1,138 @@
+type: action
+definition:
+  title: Search intelligence
+  description: Search observables in Anomali ThreatStream. Calls GET /api/v2/intelligence/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/intelligence_api.htm
+  namespace: tools.threatstream
+  name: search_intelligence
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    q:
+      type: str | None
+      description: >-
+        Advanced search query in the ThreatStream filter language, using symbolic operators
+        (=, <, >, and so on). For example, (confidence>=90 AND itype="apt_ip").
+      default: null
+    value:
+      type: str | None
+      description: Value of the observable. For example, 192.168.0.10 or http://www.google.com.
+      default: null
+    value__contains:
+      type: str | None
+      description: >-
+        Observables whose value contains this string. For best results, values specified after the
+        contains operator should be at least 3 characters.
+      default: null
+    type:
+      type: str | None
+      description: Type of indicator—domain, email, ip, md5, string, url.
+      default: null
+    itype:
+      type: str | None
+      description: Indicator type. For example, mal_ip or apt_domain.
+      default: null
+    status:
+      type: str | None
+      description: Status assigned to the indicator. For example, active, inactive, falsepos.
+      default: null
+    tags_name:
+      type: str | None
+      description: Name of a tag applied to the observables (sent as tags.name).
+      default: null
+    confidence__gte:
+      type: int | None
+      description: Minimum confidence score (0-100).
+      default: null
+    modified_ts__gte:
+      type: str | None
+      description: >-
+        Observables last updated on ThreatStream at or after this UTC time stamp. For example,
+        2014-10-02T20:44:35.
+      default: null
+    modified_ts__lt:
+      type: str | None
+      description: Observables last updated on ThreatStream before this UTC time stamp.
+      default: null
+    update_id__gt:
+      type: int | None
+      description: >-
+        Observables whose update_id is greater than this value. Combine with order_by=update_id to
+        iterate over result sets larger than 10,000.
+      default: null
+    import_session_id:
+      type: int | None
+      description: ID of import session in which the indicator was imported.
+      default: null
+    feed_id:
+      type: int | None
+      description: Numeric ID of the threat feed that generated the indicator. feed_id = 0 for user-created indicators.
+      default: null
+    search_filter:
+      type: int | None
+      description: ID of a search filter saved from the ThreatStream user interface.
+      default: null
+    order_by:
+      type: str | None
+      description: Attribute to sort by. Prefix with - for descending order. For example, -created_ts or update_id.
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        Number of results returned. Defaults to 20. limit=0 returns up to a maximum of 1000
+        results.
+      default: null
+    offset:
+      type: int | None
+      description: The result row number to start from.
+      default: null
+    full_count:
+      type: int | None
+      description: >-
+        Set full_count=1 to retrieve the exact total count for high-volume searches. This setting
+        may impact retrieval performance for large result sets.
+      default: null
+    remote_api:
+      type: bool | None
+      description: >-
+        ThreatStream OnPrem only. Set to true to retrieve remote observables from ThreatStream
+        Cloud. Do not set to false.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v2/intelligence/
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        params:
+          q: ${{ inputs.q }}
+          value: ${{ inputs.value }}
+          value__contains: ${{ inputs.value__contains }}
+          type: ${{ inputs.type }}
+          itype: ${{ inputs.itype }}
+          status: ${{ inputs.status }}
+          tags.name: ${{ inputs.tags_name }}
+          confidence__gte: ${{ inputs.confidence__gte }}
+          modified_ts__gte: ${{ inputs.modified_ts__gte }}
+          modified_ts__lt: ${{ inputs.modified_ts__lt }}
+          update_id__gt: ${{ inputs.update_id__gt }}
+          import_session_id: ${{ inputs.import_session_id }}
+          feed_id: ${{ inputs.feed_id }}
+          search_filter: ${{ inputs.search_filter }}
+          order_by: ${{ inputs.order_by }}
+          limit: ${{ inputs.limit }}
+          offset: ${{ inputs.offset }}
+          full_count: ${{ inputs.full_count }}
+          remote_api: ${{ inputs.remote_api }}
+  returns: ${{ steps.request.result }}

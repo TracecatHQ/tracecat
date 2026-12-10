@@ -1,0 +1,48 @@
+type: action
+definition:
+  title: Import intelligence without approval
+  description: >-
+    Import structured observables without approval in the ThreatStream UI. Calls PATCH
+    /api/v2/intelligence/ directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/import_withoutapproval_api.htm
+  namespace: tools.threatstream
+  name: import_without_approval
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    objects:
+      type: list[dict[str, Any]]
+      description: >-
+        Observables to import, with per-observable settings. Required fields by type: domain
+        (domain, itype), email (email, itype, confidence), hash (md5, itype, confidence), IP
+        (srcip, itype), URL (url, itype). Optional shared fields: classification, confidence,
+        source_confidence_weight, expiration_ts, severity, source_feed_id, source_locations,
+        tags, target_industry, target_locations, trustedcircles.
+    meta:
+      type: dict[str, Any]
+      description: >-
+        Global settings applied to all observables. Specifying global settings is not mandatory.
+        Meta-only fields: allow_unresolved, ignore_url_host_whitelists, ignore_whitelist. Shared
+        fields such as classification and confidence can also be set here.
+      default: {}
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v2/intelligence/
+        method: PATCH
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        payload:
+          meta: ${{ inputs.meta }}
+          objects: ${{ inputs.objects }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: Update incident
+  description: >-
+    Update an incident. Only the fields provided are changed. Calls PATCH /api/v1/incident/{id}/
+    directly.
+  display_group: Anomali ThreatStream
+  doc_url: https://docs.anomali.com/Content/ThreatStream%20API/incidents_api.htm
+  namespace: tools.threatstream
+  name: update_incident
+  secrets:
+    - name: threatstream
+      keys: ["ANOMALI_USERNAME", "ANOMALI_API_KEY"]
+  expects:
+    id:
+      type: str
+      description: ID of the incident.
+    payload:
+      # Generic: PATCH semantics mean an explicit null would clear unspecified fields, and a
+      # literal payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: >-
+        Fields to update. Documented fields: name (required on create, unique within your
+        organization, up to 255 characters), description, status (status ID from
+        /api/v1/incidentstatustype/), status_desc, tlp (red, amber, amber+strict, green, clear),
+        tags, is_public, start_date, end_date, actors, intelligence, sandbox_reports,
+        signatures, ttps, victims (IDs).
+    base_url:
+      type: str | None
+      description: >-
+        ThreatStream API base URL. Defaults to https://api.threatstream.com (US Cloud). Use
+        https://api-eu.threatstream.com for EU Cloud or your ThreatStream OnPrem URL.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.threatstream.base_url || "https://api.threatstream.com" }}/api/v1/incident/${{ FN.url_encode(inputs.id) }}/
+        method: PATCH
+        headers:
+          Accept: application/json
+          Authorization: apikey ${{ SECRETS.threatstream.ANOMALI_USERNAME }}:${{ SECRETS.threatstream.ANOMALI_API_KEY }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}
