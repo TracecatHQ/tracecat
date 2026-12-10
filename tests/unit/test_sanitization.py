@@ -82,11 +82,27 @@ def test_redact_sensitive_text_preserves_serialized_pem_shape() -> None:
             "client Basic [redacted]",
         ),
         (
+            "client Basic Yjph",
+            "client Basic [redacted]",
+        ),
+        (
+            "client Basic ajpr",
+            "client Basic [redacted]",
+        ),
+        (
+            "client Basic dXNlcjpzZWNyZXQ=.",
+            "client Basic [redacted].",
+        ),
+        (
             "client Basic\tdXNlcjpzZWNyZXQ=",
             "client Basic\t[redacted]",
         ),
         (
             'client token="synthetic-unclosed-secret',
+            'client token="[redacted]"',
+        ),
+        (
+            'client token="synthetic-dangling-escape\\',
             'client token="[redacted]"',
         ),
         (
@@ -96,6 +112,10 @@ def test_redact_sensitive_text_preserves_serialized_pem_shape() -> None:
         (
             "Basic client/1.0",
             "Basic client/1.0",
+        ),
+        (
+            "Basic auth",
+            "Basic auth",
         ),
         (
             "Basic authentication",

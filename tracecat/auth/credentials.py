@@ -494,6 +494,13 @@ async def _attributed_optional_user(
     return user
 
 
+def _optional_user_dep(*, attribute: bool) -> Any:
+    """Return the optional-user dependency, attributing only on user-allowed routes."""
+    return Depends(
+        _attributed_optional_user if attribute else optional_current_active_user
+    )
+
+
 OptionalUserDep = Annotated[User | None, Depends(_attributed_optional_user)]
 OptionalInternalServiceKeyDep = Annotated[
     str | None, Security(internal_service_key_header_scheme)
@@ -1041,6 +1048,8 @@ def RoleACL(
 
         return Depends(role_dependency_executor_only)
 
+    user_dep = _optional_user_dep(attribute=allow_user)
+
     if require_workspace == "yes":
         if workspace_id_in_path == "auto":
             if allow_service and allow_api_key:
@@ -1053,7 +1062,7 @@ def RoleACL(
                         alias="workspace_id",
                         include_in_schema=False,
                     ),
-                    user: OptionalUserDep = None,
+                    user: User | None = user_dep,
                     internal_service_key: OptionalInternalServiceKeyDep = None,
                     tracecat_api_key: OptionalTracecatApiKeyDep = None,
                 ) -> Role:
@@ -1086,7 +1095,7 @@ def RoleACL(
                         alias="workspace_id",
                         include_in_schema=False,
                     ),
-                    user: OptionalUserDep = None,
+                    user: User | None = user_dep,
                     internal_service_key: OptionalInternalServiceKeyDep = None,
                 ) -> Role:
                     workspace_id = _resolve_workspace_id_from_path_or_query(
@@ -1118,7 +1127,7 @@ def RoleACL(
                         alias="workspace_id",
                         include_in_schema=False,
                     ),
-                    user: OptionalUserDep = None,
+                    user: User | None = user_dep,
                     tracecat_api_key: OptionalTracecatApiKeyDep = None,
                 ) -> Role:
                     workspace_id = _resolve_workspace_id_from_path_or_query(
@@ -1148,7 +1157,7 @@ def RoleACL(
                     alias="workspace_id",
                     include_in_schema=False,
                 ),
-                user: OptionalUserDep = None,
+                user: User | None = user_dep,
             ) -> Role:
                 workspace_id = _resolve_workspace_id_from_path_or_query(
                     request, workspace_id_query
@@ -1177,7 +1186,7 @@ def RoleACL(
                 request: Request,
                 session: AsyncDBSession,
                 workspace_id: uuid.UUID = GetWsDep(...),
-                user: OptionalUserDep = None,
+                user: User | None = user_dep,
                 internal_service_key: OptionalInternalServiceKeyDep = None,
                 tracecat_api_key: OptionalTracecatApiKeyDep = None,
             ) -> Role:
@@ -1203,7 +1212,7 @@ def RoleACL(
                 request: Request,
                 session: AsyncDBSession,
                 workspace_id: uuid.UUID = GetWsDep(...),
-                user: OptionalUserDep = None,
+                user: User | None = user_dep,
                 internal_service_key: OptionalInternalServiceKeyDep = None,
             ) -> Role:
                 return await _role_dependency(
@@ -1228,7 +1237,7 @@ def RoleACL(
                 request: Request,
                 session: AsyncDBSession,
                 workspace_id: uuid.UUID = GetWsDep(...),
-                user: OptionalUserDep = None,
+                user: User | None = user_dep,
                 tracecat_api_key: OptionalTracecatApiKeyDep = None,
             ) -> Role:
                 return await _role_dependency(
@@ -1251,7 +1260,7 @@ def RoleACL(
             request: Request,
             session: AsyncDBSession,
             workspace_id: uuid.UUID = GetWsDep(...),
-            user: OptionalUserDep = None,
+            user: User | None = user_dep,
         ) -> Role:
             return await _role_dependency(
                 request=request,
@@ -1281,7 +1290,7 @@ def RoleACL(
                 request: Request,
                 session: AsyncDBSession,
                 workspace_id: uuid.UUID | None = Query(None),
-                user: OptionalUserDep = None,
+                user: User | None = user_dep,
                 internal_service_key: OptionalInternalServiceKeyDep = None,
                 tracecat_api_key: OptionalTracecatApiKeyDep = None,
             ) -> Role:
@@ -1307,7 +1316,7 @@ def RoleACL(
                 request: Request,
                 session: AsyncDBSession,
                 workspace_id: uuid.UUID | None = Query(None),
-                user: OptionalUserDep = None,
+                user: User | None = user_dep,
                 internal_service_key: OptionalInternalServiceKeyDep = None,
             ) -> Role:
                 return await _role_dependency(
@@ -1332,7 +1341,7 @@ def RoleACL(
                 request: Request,
                 session: AsyncDBSession,
                 workspace_id: uuid.UUID | None = Query(None),
-                user: OptionalUserDep = None,
+                user: User | None = user_dep,
                 tracecat_api_key: OptionalTracecatApiKeyDep = None,
             ) -> Role:
                 return await _role_dependency(
@@ -1355,7 +1364,7 @@ def RoleACL(
             request: Request,
             session: AsyncDBSession,
             workspace_id: uuid.UUID | None = Query(None),
-            user: OptionalUserDep = None,
+            user: User | None = user_dep,
         ) -> Role:
             return await _role_dependency(
                 request=request,
@@ -1381,7 +1390,7 @@ def RoleACL(
             async def role_dependency_not_req_ws(
                 request: Request,
                 session: AsyncDBSession,
-                user: OptionalUserDep = None,
+                user: User | None = user_dep,
                 internal_service_key: OptionalInternalServiceKeyDep = None,
                 tracecat_api_key: OptionalTracecatApiKeyDep = None,
             ) -> Role:
@@ -1405,7 +1414,7 @@ def RoleACL(
             async def role_dependency_not_req_ws_service(
                 request: Request,
                 session: AsyncDBSession,
-                user: OptionalUserDep = None,
+                user: User | None = user_dep,
                 internal_service_key: OptionalInternalServiceKeyDep = None,
             ) -> Role:
                 return await _role_dependency(
@@ -1428,7 +1437,7 @@ def RoleACL(
             async def role_dependency_not_req_ws_api_key(
                 request: Request,
                 session: AsyncDBSession,
-                user: OptionalUserDep = None,
+                user: User | None = user_dep,
                 tracecat_api_key: OptionalTracecatApiKeyDep = None,
             ) -> Role:
                 return await _role_dependency(
@@ -1449,7 +1458,7 @@ def RoleACL(
         async def role_dependency_not_req_ws_user(
             request: Request,
             session: AsyncDBSession,
-            user: OptionalUserDep = None,
+            user: User | None = user_dep,
         ) -> Role:
             return await _role_dependency(
                 request=request,

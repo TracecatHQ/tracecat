@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import re
 from collections.abc import Iterable
 
@@ -10,13 +11,7 @@ _URL_USERINFO_PATTERN = re.compile(r"^(https?://)[^/@]*@", re.IGNORECASE)
 _EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
 _BEARER_TOKEN_PATTERN = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+")
 _BASIC_AUTH_PATTERN = re.compile(
-    r"\b((?i:Basic)[ \t]+)"
-    r"(?:"
-    r"[A-Za-z0-9+/]{4,}={1,2}|"
-    r"(?=[A-Za-z0-9+/]+[A-Z0-9+/])(?=[A-Za-z0-9+/]*[a-z])[A-Za-z0-9+/]{4,}|"
-    r"(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[0-9+/])[A-Za-z0-9+/]{8,}"
-    r")"
-    r"(?![A-Za-z0-9+/=.-])"
+    r"\b((?i:Basic)[ \t]+)([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])"
 )
 _TRACECAT_API_KEY_PATTERN = re.compile(r"\btc_(?:(?:org|ws|scim)_)?sk_[A-Za-z0-9_-]+")
 _AUTHORIZATION_VALUE_PATTERN = re.compile(r"(?im)\b(Authorization\s*:\s*)[^\r\n]+")
@@ -38,8 +33,8 @@ _SENSITIVE_VALUE_PATTERN = re.compile(
     r"id[ _-]?token|oauth[ _-]?token|client[ _-]?secret|private[ _-]?key|"
     r"secret[ _-]?key|service[ _-]?key|token|password|passwd|secret)\b['\"]?\s*[:=]\s*)"
     r"(?:"
-    r'(?P<double_quoted>"(?:\\.|[^"\\\r\n])*(?:"|(?=[\r\n]|$)))|'
-    r"(?P<single_quoted>'(?:\\.|[^'\\\r\n])*(?:'|(?=[\r\n]|$)))|"
+    r'(?P<double_quoted>"(?:\\.|[^"\\\r\n])*(?:"|\\?(?=[\r\n]|$)))|'
+    r"(?P<single_quoted>'(?:\\.|[^'\\\r\n])*(?:'|\\?(?=[\r\n]|$)))|"
     r"(?P<unquoted>[^\s,;}\]\"']+)"
     r")"
 )
@@ -108,8 +103,23 @@ def redact_sensitive_text(
     sanitized = _JWT_PATTERN.sub("[redacted token]", sanitized)
     sanitized = _SENSITIVE_VALUE_PATTERN.sub(_redact_sensitive_value, sanitized)
     # After key-value masking, so a placeholder space cannot split a value.
-    sanitized = _BASIC_AUTH_PATTERN.sub(r"\1[redacted]", sanitized)
+    sanitized = _BASIC_AUTH_PATTERN.sub(_redact_basic_auth, sanitized)
     return _TRACECAT_API_KEY_PATTERN.sub("[redacted token]", sanitized)
+
+
+def _redact_basic_auth(match: re.Match[str]) -> str:
+    """Redact RFC 7617 Basic credentials (base64 ``user:pass``) without touching prose."""
+    token = match.group(2)
+    if len(token) % 4 == 1:
+        return match.group(0)
+    padded = token + "=" * (-len(token) % 4)
+    try:
+        decoded = base64.b64decode(padded, validate=True)
+    except ValueError:
+        return match.group(0)
+    if b":" not in decoded or any(b < 32 or b == 127 for b in decoded):
+        return match.group(0)
+    return f"{match.group(1)}[redacted]"
 
 
 def _redact_serialized_header_value(match: re.Match[str]) -> str:

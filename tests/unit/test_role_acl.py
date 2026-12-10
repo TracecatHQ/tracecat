@@ -412,6 +412,17 @@ def test_role_acl_attributes_denied_session_user_to_request_context(
     ) -> dict[str, str]:
         return {"role_type": role.type}
 
+    @role_acl_app.get("/service-only/{workspace_id}/items")
+    async def service_only_workspace_route(
+        role: Role = RoleACL(
+            allow_user=False,
+            allow_api_key=True,
+            require_workspace="yes",
+            workspace_id_in_path="auto",
+        ),
+    ) -> dict[str, str]:
+        return {"role_type": role.type}
+
     client = TestClient(role_acl_app)
     ws_id_a = uuid.uuid4()
     ws_id_b = uuid.uuid4()
@@ -421,14 +432,16 @@ def test_role_acl_attributes_denied_session_user_to_request_context(
         f"/workspaces/{ws_id_a}/items?workspace_id={ws_id_b}"
     )
     svc_response = client.get("/service-only")
+    svc_invalid_ws_response = client.get("/service-only/not-a-uuid/items")
 
     assert ws_response.status_code == 404
     assert invalid_ws_response.status_code == 422
     assert conflict_ws_response.status_code == 400
     assert svc_response.status_code == 403
+    assert svc_invalid_ws_response.status_code == 422
     # allow_user=True routes attribute even early 422/400 workspace denials;
     # allow_user=False routes do not attribute an unrelated session cookie.
-    assert seen_user_ids == [user.id, user.id, user.id, None]
+    assert seen_user_ids == [user.id, user.id, user.id, None, None]
 
 
 @pytest.mark.anyio

@@ -159,8 +159,8 @@ LOG_USER_AGENT_MAX_LENGTH = 256
 _UNPRINTABLE_PATTERN = re.compile(r"[^\x20-\x7e]")
 _UA_SESSION_VALUE_PATTERN = re.compile(
     r"(?i)(?P<prefix>['\"]?\bsession\b['\"]?\s*[:=]\s*)"
-    r'(?:"(?:\\.|[^"\\\r\n])*(?:"|(?=[\r\n]|$))'
-    r"|'(?:\\.|[^'\\\r\n])*(?:'|(?=[\r\n]|$))"
+    r'(?:"(?:\\.|[^"\\\r\n])*(?:"|\\?(?=[\r\n]|$))'
+    r"|'(?:\\.|[^'\\\r\n])*(?:'|\\?(?=[\r\n]|$))"
     r"|[^\s,;}\]\"']+)"
 )
 # The ALB adds X-Amzn-Trace-Id and writes the same Root to its access log.

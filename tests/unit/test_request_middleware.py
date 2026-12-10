@@ -295,6 +295,28 @@ def test_request_log_context_suppresses_oversized_raw_user_agent() -> None:
     assert "synthetic-session-" not in response.text
 
 
+@pytest.mark.parametrize(
+    ("raw_ua", "leaked_secret"),
+    [
+        ("Scanner Basic Yjph", "Yjph"),
+        ("Scanner Basic ajpr", "ajpr"),
+        ("Scanner (Basic dXNlcjpzZWNyZXQ=.)", "dXNlcjpzZWNyZXQ="),
+        ('Scanner session="synthetic-dangling-escape\\', "synthetic-dangling-escape"),
+        ('Scanner token="synthetic-dangling-token\\', "synthetic-dangling-token"),
+    ],
+)
+def test_request_log_context_redacts_short_basic_and_dangling_escapes(
+    raw_ua: str,
+    leaked_secret: str,
+) -> None:
+    with TestClient(_log_context_app()) as client:
+        response = client.get("/", headers={"User-Agent": raw_ua})
+
+    context = response.json()
+    assert context["user_agent_raw"] is not None
+    assert leaked_secret not in context["user_agent_raw"]
+
+
 def test_request_log_context_classifies_auth_schemes_and_ignores_blank_headers() -> (
     None
 ):
