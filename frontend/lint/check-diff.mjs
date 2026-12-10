@@ -87,6 +87,7 @@ function parseAddedLinesFromDiff(diffText) {
   let currentFile = null
   let oldRemaining = 0
   let newRemaining = 0
+  let currentNewLine = 0
 
   for (const line of diffText.split("\n")) {
     if (oldRemaining > 0 || newRemaining > 0) {
@@ -94,9 +95,19 @@ function parseAddedLinesFromDiff(diffText) {
         oldRemaining -= 1
       } else if (line.startsWith("+")) {
         newRemaining -= 1
+        if (currentFile) {
+          let set = addedByFile.get(currentFile)
+          if (!set) {
+            set = new Set()
+            addedByFile.set(currentFile, set)
+          }
+          set.add(currentNewLine)
+        }
+        currentNewLine += 1
       } else if (line.startsWith(" ")) {
         oldRemaining -= 1
         newRemaining -= 1
+        currentNewLine += 1
       }
       // `\ No newline at end of file` decrements neither counter.
       continue
@@ -118,18 +129,8 @@ function parseAddedLinesFromDiff(diffText) {
     const match = line.match(/@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/)
     if (!match) continue
     oldRemaining = match[2] === undefined ? 1 : Number.parseInt(match[2], 10)
-    const start = Number.parseInt(match[3], 10)
-    const count = match[4] === undefined ? 1 : Number.parseInt(match[4], 10)
-    newRemaining = count
-    if (count === 0) continue
-    let set = addedByFile.get(currentFile)
-    if (!set) {
-      set = new Set()
-      addedByFile.set(currentFile, set)
-    }
-    for (let ln = start; ln < start + count; ln += 1) {
-      set.add(ln)
-    }
+    currentNewLine = Number.parseInt(match[3], 10)
+    newRemaining = match[4] === undefined ? 1 : Number.parseInt(match[4], 10)
   }
   return addedByFile
 }
@@ -209,6 +210,9 @@ function getGitDiff(frontendDir, mode, diffRefs) {
     "core.quotepath=false",
     "diff",
     "-U0",
+    "--inter-hunk-context=0",
+    "--text",
+    "--no-textconv",
     "--no-color",
     "--src-prefix=a/",
     "--dst-prefix=b/",

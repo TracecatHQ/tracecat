@@ -303,6 +303,17 @@ describe("frontend Biome typing gates", () => {
     expect(jsonParseBaselineEntries.length).toBeLessThanOrEqual(
       MAX_BASELINE_COUNTS.noJsonParse
     )
+
+    // Every baseline entry must target a single concrete existing file, never a glob wildcard.
+    for (const entry of [
+      ...nonNullEntries,
+      ...castsBaselineEntries,
+      ...jsonParseBaselineEntries,
+    ]) {
+      expect(entry).not.toMatch(/[*?]/)
+      const rel = entry.replace(/^!/, "").replace(/\\(\[|\])/g, "$1")
+      expect(fs.statSync(path.join(FRONTEND_DIR, rel)).isFile()).toBe(true)
+    }
   })
 
   it("keeps .vscode/settings.json pointing at frontend/biome.jsonc", () => {
@@ -431,6 +442,44 @@ describe("frontend/lint/check-diff.mjs changed-line gate on baselined files", ()
       const worktreeResult = runCheckDiff(dir)
       expect(worktreeResult.status).toBe(1)
       expect(worktreeResult.stderr).toContain(`${BASELINED_FILE}:8`)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("ignores diff.interHunkContext merging around legacy violations and .gitattributes -diff", () => {
+    const dir = initGitFixture({
+      ".gitattributes": "src/** -diff\n",
+      [BASELINED_FILE]: [
+        "export const before = 1",
+        "export const legacy = 1 as unknown",
+        "export const after = 1",
+        "",
+      ].join("\n"),
+    })
+    try {
+      git(dir, ["config", "diff.interHunkContext", "20"])
+
+      const target = path.join(dir, BASELINED_FILE)
+      // Two clean edits surrounding an untouched legacy cast must still pass.
+      fs.writeFileSync(
+        target,
+        [
+          "export const before = 2",
+          "export const legacy = 1 as unknown",
+          "export const after = 2",
+          "",
+        ].join("\n"),
+        "utf8"
+      )
+      expect(runCheckDiff(dir).status).toBe(0)
+
+      // Adding a new cast must still fail even with `.gitattributes -diff`.
+      fs.appendFileSync(target, "export const added = 1 as unknown\n")
+      const failResult = runCheckDiff(dir)
+      expect(failResult.status).toBe(1)
+      expect(failResult.stderr).toContain(`${BASELINED_FILE}:4`)
+      expect(failResult.stderr).not.toContain(`${BASELINED_FILE}:2`)
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
