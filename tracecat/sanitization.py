@@ -13,7 +13,7 @@ _BEARER_TOKEN_PATTERN = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+")
 _BASIC_AUTH_PATTERN = re.compile(
     r"\b((?i:Basic)[ \t]+)([A-Za-z0-9+/]{2,}={0,2})(?![A-Za-z0-9+/=])"
 )
-_TRACECAT_API_KEY_PATTERN = re.compile(r"\btc_(?:(?:org|ws|scim)_)?sk_[A-Za-z0-9_-]+")
+_TRACECAT_API_KEY_PATTERN = re.compile(r"\btc_(?:[a-z0-9_]*sk_|mcp_pat_)[A-Za-z0-9_-]+")
 _AUTHORIZATION_VALUE_PATTERN = re.compile(r"(?im)\b(Authorization\s*:\s*)[^\r\n]+")
 _COOKIE_VALUE_PATTERN = re.compile(r"(?im)\b((?:Set-)?Cookie\s*:\s*)[^\r\n]+")
 _SERIALIZED_HEADER_VALUE_PATTERN = re.compile(
@@ -91,8 +91,6 @@ def redact_sensitive_text(
         sanitized_value = sanitize_urls_in_text(value)
         if sanitized_value != value:
             sanitized = sanitized.replace(sanitized_value, "[redacted]")
-    if redact_emails:
-        sanitized = _EMAIL_PATTERN.sub("[redacted email]", sanitized)
     sanitized = _SERIALIZED_HEADER_VALUE_PATTERN.sub(
         _redact_serialized_header_value,
         sanitized,
@@ -106,7 +104,10 @@ def redact_sensitive_text(
     sanitized = _BASIC_AUTH_PATTERN.sub(_redact_basic_auth, sanitized)
     sanitized = _SENSITIVE_VALUE_PATTERN.sub(_redact_sensitive_value, sanitized)
     # After key-value masking, so a placeholder space cannot split a value.
-    return _TRACECAT_API_KEY_PATTERN.sub("[redacted token]", sanitized)
+    sanitized = _TRACECAT_API_KEY_PATTERN.sub("[redacted token]", sanitized)
+    if redact_emails:
+        sanitized = _EMAIL_PATTERN.sub("[redacted email]", sanitized)
+    return sanitized
 
 
 def _redact_basic_auth(match: re.Match[str]) -> str:

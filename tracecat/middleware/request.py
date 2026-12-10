@@ -16,6 +16,7 @@ from tracecat.contexts import (
     ctx_role,
 )
 from tracecat.logger.redaction import redact_query_string, redact_url_secrets
+from tracecat.sanitization import redact_sensitive_text
 
 # === Client IP resolution === #
 
@@ -128,7 +129,7 @@ def normalize_user_agent(value: str | None) -> str | None:
 
 # === Audit context === #
 
-RAW_USER_AGENT_MAX_LENGTH = 512
+RAW_USER_AGENT_MAX_LENGTH = 1024
 REQUEST_PATH_MAX_LENGTH = 512
 
 
@@ -154,6 +155,21 @@ def build_request_audit_context(request: Request) -> RequestAuditContext:
 
 # === Request log attribution === #
 
+_UNPRINTABLE_PATTERN = re.compile(r"[^\x20-\x7e]")
+# Scrub any token after Basic or Bearer in User-Agent logs, including opaque
+# tokens (e.g. `Basic sk-abc123`) that do not decode to RFC 7617 `user:pass`.
+_UA_AUTH_SCHEME_PATTERN = re.compile(
+    r"(?i)\b(?P<prefix>(?:Basic|Bearer)[ \t]+)(?!\[redacted\b)"
+    r'(?:"(?:\\.|[^"\\\r\n])*(?:"|\\?(?=[\r\n]|$))'
+    r"|'(?:\\.|[^'\\\r\n])*(?:'|\\?(?=[\r\n]|$))"
+    r"|[^\s,;}\)\"']+)"
+)
+_UA_SESSION_VALUE_PATTERN = re.compile(
+    r"(?i)(?P<prefix>['\"]?\b(?:session(?:[ _-]?id)?|sess|cookie)\b['\"]?\s*[:=]\s*)"
+    r'(?:"(?:\\.|[^"\\\r\n])*(?:"|\\?(?=[\r\n]|$))'
+    r"|'(?:\\.|[^'\\\r\n])*(?:'|\\?(?=[\r\n]|$))"
+    r"|[^\s,;}\]\"']+)"
+)
 # The ALB adds X-Amzn-Trace-Id and writes the same Root to its access log.
 _AWS_TRACE_ROOT_PATTERN = re.compile(
     r"(?:^|;)Root=(?P<root>1-[0-9a-f]{8}-[0-9a-f]{24})(?:;|$)"
@@ -172,6 +188,9 @@ class RequestLogContext(TypedDict):
     client_ip: str | None
     user_agent: str | None
     """Normalized client family/version."""
+    user_agent_raw: str | None
+    """User-Agent header capped at RAW_USER_AGENT_MAX_LENGTH with credentials
+    scrubbed and emails retained for incident response."""
     aws_trace_id: str | None
     """Shape-validated X-Amzn-Trace-Id Root; edge join key only behind an ALB
     (which preserves a client-supplied Root)."""
@@ -181,6 +200,17 @@ class RequestLogContext(TypedDict):
     """Credential kinds the request presented; never their values."""
     user_id: str | None
     service_account_id: str | None
+
+
+def _log_safe_user_agent(value: str | None) -> str | None:
+    if not value:
+        return None
+    sanitized = _UA_AUTH_SCHEME_PATTERN.sub(r"\g<prefix>[redacted]", value)
+    sanitized = redact_sensitive_text(sanitized)
+    sanitized = _UA_SESSION_VALUE_PATTERN.sub(r"\g<prefix>[redacted]", sanitized)
+    sanitized = redact_url_secrets(sanitized)
+    printable = _UNPRINTABLE_PATTERN.sub("?", sanitized)
+    return printable[:RAW_USER_AGENT_MAX_LENGTH]
 
 
 def _aws_trace_root(value: str | None) -> str | None:
@@ -236,6 +266,7 @@ def build_request_log_context(request: Request) -> RequestLogContext:
     return RequestLogContext(
         client_ip=audit.client_ip,
         user_agent=audit.user_agent,
+        user_agent_raw=_log_safe_user_agent(request.headers.get("User-Agent")),
         aws_trace_id=_aws_trace_root(request.headers.get("X-Amzn-Trace-Id")),
         cf_ray=_cf_ray(request.headers.get("CF-Ray")),
         credentials=_presented_credentials(request),

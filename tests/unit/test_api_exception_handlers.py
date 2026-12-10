@@ -683,8 +683,7 @@ def test_http_error_log_attributes_the_caller(
     kwargs = logged.warning.call_args.kwargs
     assert kwargs["client_ip"] == "203.0.113.7"
     assert kwargs["user_agent"] == "browser/other"
-    assert "user_agent_raw" not in kwargs
-    assert "synthetic-recon" not in repr(logged.warning.call_args)
+    assert kwargs["user_agent_raw"] == "Mozilla/5.0 (synthetic-recon)"
     assert kwargs["user_id"] == str(user_id)
     assert kwargs["credentials"] == ["cookie"]
     assert "synthetic-cookie" not in repr(logged.warning.call_args)

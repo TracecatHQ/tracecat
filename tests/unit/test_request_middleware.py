@@ -226,6 +226,7 @@ def test_request_log_context_attributes_an_unauthenticated_probe() -> None:
     assert response.json() == {
         "client_ip": "203.0.113.7",
         "user_agent": "browser/other",
+        "user_agent_raw": "Mozilla/5.0 (synthetic-recon)",
         "aws_trace_id": "1-67891233-abcdef012345678912345678",
         "cf_ray": "8f1a2b3c4d5e6f70-SJC",
         "credentials": [],
@@ -234,10 +235,21 @@ def test_request_log_context_attributes_an_unauthenticated_probe() -> None:
     }
 
 
-def test_request_log_context_omits_raw_user_agent_and_credential_values() -> None:
+def test_request_log_context_scrubs_credentials_keeps_emails_and_caps_user_agent() -> (
+    None
+):
     user_agent = (
-        "UnknownClient (+ops@example.com) session=synthetic-ua-session "
-        "Basic dXNlcjpzZWNyZXQ= Authorization: Bearer synthetic-token\x01 " + "x" * 120
+        "UnknownClient (+ops@example.com) "
+        "Basic sk-synthetic-opaque-basic "
+        "Bearer sk-synthetic-opaque-bearer "
+        "password=ops@example.com#synthetic-suffix "
+        "api_key=tc_sk_synthetic_key.synthetic-tail "
+        "tc_org_sk_synthetic_org_key tc_mcp_pat_synthetic_pat "
+        "x-tracecat-service-key: synthetic-ua-service-key "
+        "session=synthetic-ua-session "
+        "https://example.test/webhooks/wf_synthetic/synthetic-webhook-secret\x01 "
+        + "x"
+        * 1200
     )
     with TestClient(_log_context_app()) as client:
         response = client.get(
@@ -255,18 +267,62 @@ def test_request_log_context_omits_raw_user_agent_and_credential_values() -> Non
 
     context = response.json()
     assert context["user_agent"] == "other"
-    assert "user_agent_raw" not in context
-    assert "ops@example.com" not in response.text
-    assert "synthetic-ua-session" not in response.text
-    assert "dXNlcjpzZWNyZXQ=" not in response.text
-    assert "synthetic-token" not in response.text
-    assert "synthetic-session-token" not in response.text
-    assert "synthetic-cookie" not in response.text
-    assert "synthetic-service-key" not in response.text
-    assert "synthetic-webhook-key" not in response.text
+    assert context["user_agent_raw"].startswith("UnknownClient (+ops@example.com) ")
+    assert len(context["user_agent_raw"]) == 1024
+    assert "\x01" not in context["user_agent_raw"]
+    for secret in (
+        "sk-synthetic-opaque-basic",
+        "sk-synthetic-opaque-bearer",
+        "synthetic-suffix",
+        "tc_sk_synthetic_key",
+        "synthetic-tail",
+        "tc_org_sk_synthetic_org_key",
+        "tc_mcp_pat_synthetic_pat",
+        "synthetic-ua-service-key",
+        "synthetic-ua-session",
+        "synthetic-webhook-secret",
+        "synthetic-session-token",
+        "synthetic-cookie",
+        "synthetic-service-key",
+        "synthetic-webhook-key",
+    ):
+        assert secret not in response.text
     assert context["aws_trace_id"] is None
     assert context["cf_ray"] is None
     assert context["credentials"] == ["bearer", "cookie", "service_key", "api_key"]
+
+
+@pytest.mark.parametrize(
+    ("raw_ua", "leaked_secret"),
+    [
+        ("Scanner Basic Yjph", "Yjph"),
+        ("Scanner Basic ajpr", "ajpr"),
+        ("Scanner Basic OnA=", "OnA="),
+        ("Scanner Basic sk-abc123", "sk-abc123"),
+        ("Scanner secret=Basic sk-abc123", "sk-abc123"),
+        (
+            "Scanner Basic eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.synthetic_sig",
+            "synthetic_sig",
+        ),
+        ('Scanner session="synthetic-dangling-escape\\', "synthetic-dangling-escape"),
+        ('Scanner token="synthetic-dangling-token\\', "synthetic-dangling-token"),
+        (
+            'curl/8.23.0 session="' + "synthetic-long-session-" * 60 + '"',
+            "synthetic-long-session-",
+        ),
+    ],
+)
+def test_request_log_context_scrubs_edge_case_credentials_in_user_agent(
+    raw_ua: str,
+    leaked_secret: str,
+) -> None:
+    with TestClient(_log_context_app()) as client:
+        response = client.get("/", headers={"User-Agent": raw_ua})
+
+    context = response.json()
+    assert context["user_agent_raw"] is not None
+    assert len(context["user_agent_raw"]) <= 1024
+    assert leaked_secret not in context["user_agent_raw"]
 
 
 def test_request_log_context_classifies_auth_schemes_and_ignores_blank_headers() -> (

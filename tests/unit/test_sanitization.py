@@ -74,6 +74,10 @@ def test_redact_sensitive_text_preserves_serialized_pem_shape() -> None:
             "client [redacted token]",
         ),
         (
+            "client tc_mcp_pat_synthetic_key_123456",
+            "client [redacted token]",
+        ),
+        (
             "client Basic dXNlcjpzZWNyZXQ=",
             "client Basic [redacted]",
         ),
@@ -156,3 +160,22 @@ def test_redact_sensitive_text_redacts_tracecat_keys_basic_and_service_key(
     expected: str,
 ) -> None:
     assert redact_sensitive_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("redact_emails", "expected"),
+    [
+        (False, "client password=[redacted] contact ops@example.com"),
+        (True, "client password=[redacted] contact [redacted email]"),
+    ],
+)
+def test_redact_sensitive_text_redacts_email_shaped_credentials_without_suffix(
+    redact_emails: bool,
+    expected: str,
+) -> None:
+    text = "client password=ops@example.com#synthetic-suffix contact ops@example.com"
+
+    sanitized = redact_sensitive_text(text, redact_emails=redact_emails)
+
+    assert "synthetic-suffix" not in sanitized
+    assert sanitized == expected
