@@ -61,27 +61,37 @@ from tracecat.temporal.errors import (
     raise_wrapped_application_error,
 )
 
-_TRANSIENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
+# Unmapped or new codes retry, because failing a run on a platform blip is the
+# incident class this goal fixes. A stuck run can be cancelled and shows on the
+# backlog alert.
+_PERMANENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
     {
-        SecretResolutionErrorCode.THROTTLED,
-        SecretResolutionErrorCode.TIMEOUT,
-        SecretResolutionErrorCode.UNAVAILABLE,
-        # Fallback for unmapped provider/resolver failures (e.g. Azure 408 or
-        # resolver batch errors): fail safe by retrying so platform blips do
-        # not fail automated runs; a stuck run can still be cancelled and shows
-        # up on the backlog alert.
-        SecretResolutionErrorCode.UNKNOWN,
+        SecretResolutionErrorCode.STORE_DISABLED,
+        SecretResolutionErrorCode.STORE_NOT_AUTHORIZED,
+        SecretResolutionErrorCode.ASSUME_ROLE_FAILED,
+        SecretResolutionErrorCode.ACCESS_DENIED,
+        SecretResolutionErrorCode.NOT_FOUND,
+        SecretResolutionErrorCode.DECRYPTION_FAILED,
+        SecretResolutionErrorCode.BINARY_VALUE,
+        SecretResolutionErrorCode.MALFORMED_JSON,
+        SecretResolutionErrorCode.MISSING_FIELD,
+        SecretResolutionErrorCode.NON_STRING_FIELD,
+        SecretResolutionErrorCode.INVALID_MAPPING,
+        SecretResolutionErrorCode.REGION_MISMATCH,
+        SecretResolutionErrorCode.AUTH_FAILED,
+        SecretResolutionErrorCode.INVALID_REFERENCE,
+        SecretResolutionErrorCode.CREDENTIAL_MISSING,
     }
 )
 
 
 def _raise_secret_resolution_error(exc: SecretResolutionError) -> NoReturn:
     """Classify external secret resolution errors by their typed error code."""
-    if exc.code in _TRANSIENT_SECRET_RESOLUTION_ERROR_CODES:
-        raise_application_error_from_classification(
-            agent_preparation_failed(exc, retryable=True)
-        )
-    raise_application_error_from_classification(invalid_agent_configuration(exc))
+    if exc.code in _PERMANENT_SECRET_RESOLUTION_ERROR_CODES:
+        raise_application_error_from_classification(invalid_agent_configuration(exc))
+    raise_application_error_from_classification(
+        agent_preparation_failed(exc, retryable=True)
+    )
 
 
 def _agent_prep_platform_error(error: Exception) -> RuntimeErrorClassification:

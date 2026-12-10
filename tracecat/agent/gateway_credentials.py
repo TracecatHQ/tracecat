@@ -198,11 +198,16 @@ def _validate_vertex_token_uri(token_uri: object) -> None:
         raise TracecatValidationError(invalid_msg)
     if any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch == "\\" for ch in token_uri):
         raise TracecatValidationError(invalid_msg)
+    parsed = None
+    port = None
+    malformed = False
     try:
         parsed = urlparse(token_uri)
         port = parsed.port
-    except ValueError as exc:
-        raise TracecatValidationError(invalid_msg) from exc
+    except ValueError:
+        malformed = True
+    if malformed or parsed is None:
+        raise TracecatValidationError(invalid_msg)
     if (
         parsed.scheme.lower() != "https"
         or parsed.username is not None
@@ -228,16 +233,15 @@ def _validate_vertex_token_uri(token_uri: object) -> None:
 
 def _refresh_vertex_token(credentials_blob: str) -> str:
     """Synchronously refresh a Vertex AI service-account bearer token."""
+    invalid_msg = "Invalid Vertex AI service account credentials JSON."
+    info: object = None
+    malformed = False
     try:
         info = orjson.loads(credentials_blob)
-    except (TypeError, ValueError) as exc:
-        raise TracecatValidationError(
-            "Invalid Vertex AI service account credentials JSON."
-        ) from exc
-    if not isinstance(info, dict):
-        raise TracecatValidationError(
-            "Invalid Vertex AI service account credentials JSON."
-        )
+    except (TypeError, ValueError):
+        malformed = True
+    if malformed or not isinstance(info, dict):
+        raise TracecatValidationError(invalid_msg)
     if "token_uri" in info:
         _validate_vertex_token_uri(info["token_uri"])
 
@@ -246,27 +250,35 @@ def _refresh_vertex_token(credentials_blob: str) -> str:
     from google.auth.transport.requests import Request as GoogleAuthRequest
     from google.oauth2 import service_account
 
+    creds = None
+    malformed = False
     try:
         creds = service_account.Credentials.from_service_account_info(
             info,
             scopes=[_GOOGLE_CLOUD_SCOPE],
         )
-    except (TypeError, ValueError) as exc:
-        raise TracecatValidationError(
-            "Invalid Vertex AI service account credentials JSON."
-        ) from exc
+    except (TypeError, ValueError):
+        malformed = True
+    if malformed or creds is None:
+        raise TracecatValidationError(invalid_msg)
+
+    malformed_response = False
+    rejected = False
     try:
         creds.refresh(GoogleAuthRequest())
-    except MalformedError as exc:
-        raise TracecatValidationError(
-            "Invalid Vertex AI service account credentials JSON."
-        ) from exc
+    except MalformedError:
+        malformed_response = True
     except RefreshError as exc:
         if not exc.retryable:
-            raise TracecatValidationError(
-                "Vertex AI service account credentials were rejected."
-            ) from exc
-        raise
+            rejected = True
+        else:
+            raise
+    if malformed_response:
+        raise TracecatValidationError(invalid_msg)
+    if rejected:
+        raise TracecatValidationError(
+            "Vertex AI service account credentials were rejected."
+        )
     return creds.token
 
 
@@ -309,16 +321,24 @@ async def resolve_azure_ad_token(
     from azure.core.exceptions import ClientAuthenticationError
     from azure.identity.aio import ClientSecretCredential
 
+    credential = None
+    invalid_config = False
     try:
         credential = ClientSecretCredential(
             tenant_id=tenant_id,
             client_id=client_id,
             client_secret=client_secret,
         )
-    except ValueError as exc:
+    except ValueError:
+        invalid_config = True
+    if invalid_config or credential is None:
         raise TracecatValidationError(
             "Invalid Azure Entra client credentials configuration."
-        ) from exc
+        )
+
+    token = None
+    permanent_auth_rejection = False
+    transient_auth_failure = False
     try:
         token = await credential.get_token(_AZURE_COGNITIVE_SCOPE)
     except Exception as exc:
@@ -326,15 +346,18 @@ async def resolve_azure_ad_token(
             isinstance(exc, ClientAuthenticationError)
             and exc.status_code in _AZURE_PERMANENT_AUTH_STATUS_CODES
         ):
-            raise TracecatValidationError(
-                "Azure Entra rejected the configured client credentials."
-            ) from exc
-        raise ValueError(
-            "Failed to acquire Azure Entra token from client credentials."
-        ) from exc
+            permanent_auth_rejection = True
+        else:
+            transient_auth_failure = True
     finally:
         with contextlib.suppress(Exception):
             await credential.close()
+    if permanent_auth_rejection:
+        raise TracecatValidationError(
+            "Azure Entra rejected the configured client credentials."
+        )
+    if transient_auth_failure or token is None:
+        raise ValueError("Failed to acquire Azure Entra token from client credentials.")
 
     augmented = credentials.copy()
     augmented["AZURE_AD_TOKEN"] = token.token

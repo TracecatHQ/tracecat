@@ -73,24 +73,17 @@ def classify_error(error: Exception) -> Failure:
     if not isinstance(error, HttpResponseError):
         return Failure(SecretResolutionErrorCode.UNKNOWN, None)
     match error:
-        case HttpResponseError(status_code=429):
-            code = SecretResolutionErrorCode.THROTTLED
-        case HttpResponseError(status_code=int(status)) if status >= 500:
-            code = SecretResolutionErrorCode.UNAVAILABLE
-        # Subclasses of HttpResponseError come after transient 429/5xx checks so
-        # Entra/Key Vault outages (e.g. ClientAuthenticationError with HTTP 503)
-        # stay retryable instead of looking like permanent credential failures.
-        case ClientAuthenticationError(status_code=None) if isinstance(
-            error.__cause__,
-            ServiceRequestError | ServiceResponseError | TimeoutError | ConnectionError,
-        ):
-            code = SecretResolutionErrorCode.UNAVAILABLE
+        # Subclasses of HttpResponseError, so they come first.
         case ClientAuthenticationError():
             code = SecretResolutionErrorCode.AUTH_FAILED
         case ResourceNotFoundError():
             code = SecretResolutionErrorCode.NOT_FOUND
         case HttpResponseError(status_code=403):
             code = SecretResolutionErrorCode.ACCESS_DENIED
+        case HttpResponseError(status_code=429):
+            code = SecretResolutionErrorCode.THROTTLED
+        case HttpResponseError(status_code=int(status)) if status >= 500:
+            code = SecretResolutionErrorCode.UNAVAILABLE
         case _:
             code = SecretResolutionErrorCode.UNKNOWN
     return Failure(code, _vendor_code(error))

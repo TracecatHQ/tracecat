@@ -57,12 +57,6 @@ _STS_CODE_TO_ERROR: dict[str, SecretResolutionErrorCode] = {
     "AccessDeniedException": SecretResolutionErrorCode.ASSUME_ROLE_FAILED,
     "Throttling": SecretResolutionErrorCode.THROTTLED,
     "ThrottlingException": SecretResolutionErrorCode.THROTTLED,
-    "RequestTimeout": SecretResolutionErrorCode.TIMEOUT,
-    "RequestTimeoutException": SecretResolutionErrorCode.TIMEOUT,
-    "InternalFailure": SecretResolutionErrorCode.UNAVAILABLE,
-    "InternalError": SecretResolutionErrorCode.UNAVAILABLE,
-    "ServiceUnavailable": SecretResolutionErrorCode.UNAVAILABLE,
-    "ServiceUnavailableException": SecretResolutionErrorCode.UNAVAILABLE,
 }
 
 _SECRETS_CODE_TO_ERROR: dict[str, SecretResolutionErrorCode] = {
@@ -71,11 +65,6 @@ _SECRETS_CODE_TO_ERROR: dict[str, SecretResolutionErrorCode] = {
     "DecryptionFailure": SecretResolutionErrorCode.DECRYPTION_FAILED,
     "ThrottlingException": SecretResolutionErrorCode.THROTTLED,
     "TooManyRequestsException": SecretResolutionErrorCode.THROTTLED,
-    "RequestTimeout": SecretResolutionErrorCode.TIMEOUT,
-    "RequestTimeoutException": SecretResolutionErrorCode.TIMEOUT,
-    "InternalServiceError": SecretResolutionErrorCode.UNAVAILABLE,
-    "ServiceUnavailable": SecretResolutionErrorCode.UNAVAILABLE,
-    "ServiceUnavailableException": SecretResolutionErrorCode.UNAVAILABLE,
     "InvalidRequestException": SecretResolutionErrorCode.INVALID_MAPPING,
     "InvalidParameterException": SecretResolutionErrorCode.INVALID_MAPPING,
 }
@@ -144,14 +133,7 @@ def _classify_client_error(
     error: ClientError, table: dict[str, SecretResolutionErrorCode]
 ) -> tuple[SecretResolutionErrorCode, str]:
     code = str(error.response.get("Error", {}).get("Code", "Unknown"))
-    if mapped := table.get(code):
-        return mapped, code
-    http_status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-    if http_status == 429:
-        return SecretResolutionErrorCode.THROTTLED, code
-    if isinstance(http_status, int) and 500 <= http_status < 600:
-        return SecretResolutionErrorCode.UNAVAILABLE, code
-    return SecretResolutionErrorCode.UNKNOWN, code
+    return table.get(code, SecretResolutionErrorCode.UNKNOWN), code
 
 
 async def _fetch_secret_string(store: StoreContext, secret_id: str) -> FetchOutcome:
@@ -182,10 +164,7 @@ async def _fetch_secret_string(store: StoreContext, secret_id: str) -> FetchOutc
         if failure == SecretResolutionErrorCode.UNKNOWN:
             failure = SecretResolutionErrorCode.ASSUME_ROLE_FAILED
         return Failure(failure, aws_code)
-    except CredentialRetrievalError:
-        # Fetching workload identity credentials (IMDS/ECS/IRSA) failed transiently.
-        return Failure(SecretResolutionErrorCode.UNAVAILABLE)
-    except (NoCredentialsError, PartialCredentialsError):
+    except (NoCredentialsError, PartialCredentialsError, CredentialRetrievalError):
         # The executor has no usable workload identity to assume the role with.
         return Failure(SecretResolutionErrorCode.ASSUME_ROLE_FAILED)
     except (BotoCoreError, TimeoutError):

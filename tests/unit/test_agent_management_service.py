@@ -1068,8 +1068,9 @@ def test_refresh_vertex_token_rejects_malformed_credentials_json(blob: str) -> N
     with pytest.raises(
         TracecatValidationError,
         match="Invalid Vertex AI service account credentials JSON",
-    ):
+    ) as exc_info:
         agent_service._refresh_vertex_token(blob)
+    assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
 
 
 @pytest.mark.parametrize(
@@ -1119,6 +1120,7 @@ def test_refresh_vertex_token_rejects_invalid_or_non_google_token_uri(
         agent_service._refresh_vertex_token(blob)
     if isinstance(token_uri, str) and token_uri:
         assert token_uri not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
     assert called is False
 
 
@@ -1163,8 +1165,9 @@ def test_refresh_vertex_token_rejects_malformed_error_and_allows_google_token_ur
     with pytest.raises(
         TracecatValidationError,
         match="Invalid Vertex AI service account credentials JSON",
-    ):
+    ) as exc_info:
         agent_service._refresh_vertex_token(blob)
+    assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
 
 
 def test_refresh_vertex_token_rejects_permanent_refresh_error_and_retries_transient(
@@ -1188,8 +1191,9 @@ def test_refresh_vertex_token_rejects_permanent_refresh_error_and_retries_transi
     with pytest.raises(
         TracecatValidationError,
         match="Vertex AI service account credentials were rejected",
-    ):
+    ) as exc_info:
         agent_service._refresh_vertex_token('{"type": "service_account"}')
+    assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
 
     monkeypatch.setattr(
         google_service_account.Credentials,
@@ -1205,7 +1209,7 @@ async def test_resolve_azure_ad_token_rejects_malformed_tenant_id() -> None:
     with pytest.raises(
         TracecatValidationError,
         match="Invalid Azure Entra client credentials configuration",
-    ):
+    ) as exc_info:
         await agent_service._resolve_azure_ad_token(
             {
                 "AZURE_TENANT_ID": "invalid tenant",
@@ -1213,6 +1217,7 @@ async def test_resolve_azure_ad_token_rejects_malformed_tenant_id() -> None:
                 "AZURE_CLIENT_SECRET": "client-secret",
             }
         )
+    assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
 
 
 @pytest.mark.anyio

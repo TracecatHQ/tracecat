@@ -319,14 +319,6 @@ async def test_failed_run_is_sanitized(monkeypatch: pytest.MonkeyPatch) -> None:
             Failure(SecretResolutionErrorCode.AUTH_FAILED, "http_401"),
         ),
         (
-            http_error(ClientAuthenticationError, 429, "Throttled"),
-            Failure(SecretResolutionErrorCode.THROTTLED, "Throttled"),
-        ),
-        (
-            http_error(ClientAuthenticationError, 503, "temporarily_unavailable"),
-            Failure(SecretResolutionErrorCode.UNAVAILABLE, "temporarily_unavailable"),
-        ),
-        (
             http_error(ResourceNotFoundError, 404, "SecretNotFound"),
             Failure(SecretResolutionErrorCode.NOT_FOUND, "SecretNotFound"),
         ),
