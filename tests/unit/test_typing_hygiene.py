@@ -541,6 +541,96 @@ class TestErrorStringControlFlow:
             (74, "error-string-control-flow"),
         ]
 
+    def test_walrus_throw_trystar_aliased_base_exception_shift_register_match_guard_and_nested_loops(
+        self,
+    ) -> None:
+        source = (
+            "from builtins import BaseException as BE\n"
+            "\n"
+            "def walrus_in_throwing_call(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    try:\n"
+            "        work(msg := str(exc))\n"
+            '        msg = "ok"\n'
+            "    except ValueError:\n"
+            '        if "timeout" in msg:\n'
+            "            return 504\n"
+            "    return 200\n"
+            "\n"
+            "def sequential_except_star(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    result = 200\n"
+            "    try:\n"
+            '        raise ExceptionGroup("g", [ValueError(), TypeError()])\n'
+            "    except* ValueError:\n"
+            "        msg = str(exc)\n"
+            "    except* TypeError:\n"
+            '        if "timeout" in msg:\n'
+            "            result = 504\n"
+            "    return result\n"
+            "\n"
+            "def aliased_catchall_clears_finally(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    try:\n"
+            "        msg = str(exc)\n"
+            "        work()\n"
+            '        msg = "ok"\n'
+            "    except BE:\n"
+            '        msg = "ok"\n'
+            "    finally:\n"
+            '        if "timeout" in msg:\n'
+            "            return 504\n"
+            "    return 200\n"
+            "\n"
+            "def seven_step_shift_register(exc: Exception) -> int:\n"
+            "    m0 = str(exc)\n"
+            '    m1 = m2 = m3 = m4 = m5 = m6 = "ok"\n'
+            "    for _ in range(7):\n"
+            '        if "timeout" in m6:\n'
+            "            return 504\n"
+            "        m6 = m5\n"
+            "        m5 = m4\n"
+            "        m4 = m3\n"
+            "        m3 = m2\n"
+            "        m2 = m1\n"
+            "        m1 = m0\n"
+            "    return 200\n"
+            "\n"
+            "def failed_match_guard_keeps_side_effect(exc: Exception, enabled: bool) -> int:\n"
+            '    msg = "ok"\n'
+            "    match 1:\n"
+            "        case _ if (msg := str(exc)) and enabled:\n"
+            "            return 500\n"
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+        )
+        assert _rules(source) == [
+            (9, "error-string-control-flow"),
+            (21, "error-string-control-flow"),
+            (42, "error-string-control-flow"),
+            (57, "error-string-control-flow"),
+        ]
+
+        # 16 deeply nested 2-iteration loops must converge linearly, not exponentially.
+        lines = ["def deeply_nested(exc: Exception) -> int:"]
+        for i in range(16):
+            lines.append(f'    x{i} = "ok"')
+        for i in range(16):
+            indent = "    " * (i + 1)
+            lines.append(f"{indent}for _ in range(2):")
+            lines.append(f'{indent}    x{i} = "ok"')
+        deep = "    " * 17
+        lines.append(f"{deep}x15 = str(exc)")
+        for i in range(15, -1, -1):
+            indent = "    " * (i + 2)
+            lines.append(f"{indent}x{i} = str(exc)")
+        lines.append('    if "timeout" in x15:')
+        lines.append("        return 504")
+        lines.append("    return 200")
+        nested_source = "\n".join(lines) + "\n"
+        assert _rules(nested_source) == [(len(lines) - 2, "error-string-control-flow")]
+
     def test_ignores_logging_and_non_error_conditionals_and_tests(self) -> None:
         source = (
             "def f(name: str) -> None:\n"
