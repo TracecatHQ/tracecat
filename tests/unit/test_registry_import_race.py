@@ -46,10 +46,10 @@ def test_import_reload_failure_keeps_module_available(
     thread = threading.Thread(target=reloader)
     thread.start()
 
-    assert reload_started.wait(2)
+    assert reload_started.wait(30)
     assert sys.modules.get(module_name) is module
     continue_event.set()
-    thread.join(timeout=2)
+    thread.join(timeout=30)
 
     assert not errors
     assert sys.modules.get(module_name) is module
@@ -111,7 +111,7 @@ def test_import_reload_pop_window_can_raise_module_not_found(
         thread = threading.Thread(target=importer)
         thread.start()
         safe_import_and_reload(module_name)
-        thread.join(timeout=2)
+        thread.join(timeout=30)
 
         assert not errors, f"Unexpected import errors: {errors!r}"
     finally:

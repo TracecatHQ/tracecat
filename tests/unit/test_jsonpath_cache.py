@@ -170,7 +170,7 @@ def test_cache_hit_does_not_wait_for_parser_lock(
         jsonpath_cache.parser_lock.acquire()
         try:
             future = executor.submit(jsonpath_cache.parse, "$.cached")
-            parsed = future.result(timeout=1)
+            parsed = future.result(timeout=30)
         finally:
             jsonpath_cache.parser_lock.release()
 

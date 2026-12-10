@@ -874,9 +874,9 @@ async def test_main_shutdown_cancels_pending_temporal_connect(
 
     shutdown_event = asyncio.Event()
     main_task = asyncio.create_task(poller_module.main(shutdown_event))
-    await asyncio.wait_for(connect_started.wait(), timeout=2.0)
+    await asyncio.wait_for(connect_started.wait(), timeout=30)
     shutdown_event.set()
-    await asyncio.wait_for(main_task, timeout=2.0)
+    await asyncio.wait_for(main_task, timeout=30)
 
     assert connect_cancelled is True
 

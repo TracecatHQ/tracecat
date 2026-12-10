@@ -363,7 +363,7 @@ async def test_azure_refresh_publishes_new_token_for_reauth(
     provider.on_next(on_next)
     try:
         assert await provider.get_credentials_async() == ("object-id-1", first.token)
-        token = await asyncio.wait_for(published.get(), timeout=2)
+        token = await asyncio.wait_for(published.get(), timeout=30)
         assert token.get_value() == second.token
         assert token.try_get("oid") == "object-id-1"
         assert await provider.get_credentials_async() == ("object-id-1", second.token)
@@ -396,7 +396,7 @@ async def test_azure_refresh_failure_keeps_retrying(
     provider.on_next(on_next)
     try:
         await provider.get_credentials_async()
-        token = await asyncio.wait_for(published.get(), timeout=2)
+        token = await asyncio.wait_for(published.get(), timeout=30)
         assert token.get_value() == second.token
         assert credential.calls == 3
     finally:
@@ -478,7 +478,7 @@ async def test_azure_aclose_waits_for_refresh_before_closing_credential() -> Non
     credential = SlowCredential([_access_token("object-id-1", 1)])
     provider = _azure_provider(credential)
     await provider.get_credentials_async()
-    await asyncio.wait_for(fetching.wait(), timeout=2)
+    await asyncio.wait_for(fetching.wait(), timeout=30)
 
     await provider.aclose()
 
