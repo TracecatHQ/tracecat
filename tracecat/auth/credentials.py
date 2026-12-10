@@ -54,6 +54,7 @@ from tracecat.contexts import (
     ExecutorProvenance,
     ctx_agent_session_id,
     ctx_executor_provenance,
+    ctx_request_user_id,
     ctx_role,
     ctx_trigger_chain,
 )
@@ -837,6 +838,7 @@ async def _role_dependency(
     service_key = internal_service_key or api_key
 
     if user and allow_user:
+        ctx_request_user_id.set(user.id)
         # Membership and org resolution happen before we know the final role.
         # Use an auth-safe context for this phase so deny-default RLS does not
         # block legitimate membership checks.
@@ -1472,6 +1474,7 @@ async def _require_superuser(
     The platform admin IP allowlist is checked after the superuser check so
     non-superusers never learn whether one is configured.
     """
+    ctx_request_user_id.set(user.id)
     if not user.is_superuser:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
