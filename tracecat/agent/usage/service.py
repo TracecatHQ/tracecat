@@ -18,6 +18,7 @@ from tracecat.identifiers import InternalServiceID
 from tracecat.logger import logger
 from tracecat.service import BaseWorkspaceService
 
+# Bounds the hot-path waits on the session totals row lock and the session key-share lock.
 _STATEMENT_TIMEOUT = text("SET LOCAL statement_timeout = '10s'")
 _TOTAL_COLUMNS = (
     "input_tokens",
