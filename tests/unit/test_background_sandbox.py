@@ -19,17 +19,8 @@ def test_background_workflows_load_in_sandbox() -> None:
                 from tracecat.background import worker
                 from tracecat.background.sandbox import new_sandbox_runner
 
-                # Worker() validates every registered workflow at startup.
-                workflows = [
-                    value
-                    for value in vars(worker).values()
-                    if isinstance(value, type)
-                    and hasattr(value, "__temporal_workflow_definition")
-                ]
-                assert workflows, "no workflows found in the worker module"
-
                 async def validate():
-                    for cls in workflows:
+                    for cls in worker.BACKGROUND_WORKFLOWS:
                         definition = workflow._Definition.must_from_class(cls)
                         new_sandbox_runner().prepare_workflow(definition)
 
