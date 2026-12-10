@@ -2032,6 +2032,9 @@ class LLMSocketProxy:
         route = self.routing_plan.resolve(request_model)
         # The gateway records managed calls; the proxy meters direct ones.
         recorder = self._usage_recorder if route.is_direct else None
+        caller_attribution = (
+            recorder.caller_attribution(headers) if recorder is not None else None
+        )
         if recorder is not None and data is not None:
             metered = prepare_metered_request(route_path, data)
             if metered is not data:
@@ -2226,10 +2229,14 @@ class LLMSocketProxy:
                                             model_name=route.upstream_model_name
                                             or str(request_model),
                                             catalog_id=route.catalog_id,
-                                            subagent_preset=recorder.subagent_presets.get(
+                                            # A child session's token names its preset; a shared token maps by model.
+                                            subagent_preset=None
+                                            if caller_attribution
+                                            else recorder.subagent_presets.get(
                                                 str(request_model)
                                             ),
                                         ),
+                                        attribution=caller_attribution,
                                     )
 
                             await self._write_response(

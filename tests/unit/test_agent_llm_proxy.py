@@ -56,7 +56,11 @@ from tracecat.agent.sandbox.llm_proxy import (
 from tracecat.agent.sandbox.llm_routing import materialize_routing_plan
 from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
 from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
-from tracecat.agent.usage.types import LLMUsageAttribution, LLMUsageClaim
+from tracecat.agent.usage.types import (
+    LLMCallTarget,
+    LLMUsageAttribution,
+    LLMUsageClaim,
+)
 from tracecat.observability.otel import (
     get_platform_tracing,
     initialize_platform_tracing,
@@ -4372,3 +4376,141 @@ async def test_shared_proxy_enforces_per_proxy_concurrency_cap() -> None:
                 await proxy_b.stop()
     finally:
         await shared.aclose()
+
+
+_USAGE_STREAM = (
+    b'event: message_start\ndata: {"type":"message_start",'
+    b'"message":{"usage":{"input_tokens":5,"output_tokens":1}}}\n\n'
+    b'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+)
+_ROOT_ATTRIBUTION = LLMUsageAttribution(
+    session_id=uuid.uuid4(),
+    workspace_id=uuid.uuid4(),
+    organization_id=uuid.uuid4(),
+    run_id=uuid.uuid4(),
+    agent_preset_id=uuid.uuid4(),
+    agent_preset_version_id=uuid.uuid4(),
+)
+_SUBAGENT_PRESET = AgentPresetVersionRef(
+    preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
+)
+_CHILD_USAGE = LLMUsageClaim(
+    run_id=uuid.uuid4(),
+    agent_preset_id=uuid.uuid4(),
+    agent_preset_version_id=uuid.uuid4(),
+)
+
+
+def _caller_token(
+    *,
+    session_id: uuid.UUID,
+    workspace_id: uuid.UUID = _ROOT_ATTRIBUTION.workspace_id,
+    organization_id: uuid.UUID = _ROOT_ATTRIBUTION.organization_id,
+    ttl_seconds: int | None = None,
+) -> str:
+    return mint_llm_token(
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        session_id=session_id,
+        model="direct-model",
+        provider="openai",
+        usage=_CHILD_USAGE,
+        ttl_seconds=ttl_seconds,
+    )
+
+
+async def _recorded_direct_call(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    authorization: str | None,
+) -> tuple[LLMUsageAttribution, LLMCallTarget]:
+    recorded: list[tuple[LLMUsageAttribution, LLMCallTarget]] = []
+
+    async def record(
+        attribution: LLMUsageAttribution, *, target: LLMCallTarget, **_: object
+    ) -> None:
+        recorded.append((attribution, target))
+
+    monkeypatch.setattr(
+        "tracecat.agent.sandbox.llm_usage_meter.record_llm_usage", record
+    )
+    headers = {"Content-Type": "application/json"}
+    if authorization is not None:
+        headers["Authorization"] = authorization
+    await _forward(
+        tmp_path,
+        lambda _: httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=_USAGE_STREAM
+        ),
+        _request({"model": "direct-model", "stream": True}, headers=headers),
+        routing_plan=_direct_plan("https://provider.example", alias="direct-model"),
+        usage_attribution=_ROOT_ATTRIBUTION,
+        subagent_presets={"direct-model": _SUBAGENT_PRESET},
+    )
+    [call] = recorded
+    return call
+
+
+@pytest.mark.anyio
+async def test_direct_call_records_against_calling_child_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    child_session_id = uuid.uuid4()
+
+    attribution, target = await _recorded_direct_call(
+        tmp_path,
+        monkeypatch,
+        f"Bearer {_caller_token(session_id=child_session_id)}",
+    )
+
+    assert attribution == _CHILD_USAGE.attribution(
+        session_id=child_session_id,
+        workspace_id=_ROOT_ATTRIBUTION.workspace_id,
+        organization_id=_ROOT_ATTRIBUTION.organization_id,
+    )
+    # The child token's preset wins over the root's model-keyed subagent presets.
+    assert target.subagent_preset is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "authorization",
+    [
+        pytest.param(lambda: None, id="missing"),
+        pytest.param(lambda: "Bearer not-a-jwt", id="invalid"),
+        pytest.param(
+            lambda: f"Bearer {_caller_token(session_id=uuid.uuid4(), ttl_seconds=-60)}",
+            id="expired",
+        ),
+        pytest.param(
+            lambda: (
+                "Bearer "
+                + _caller_token(session_id=uuid.uuid4(), workspace_id=uuid.uuid4())
+            ),
+            id="other-workspace",
+        ),
+        pytest.param(
+            lambda: (
+                "Bearer "
+                + _caller_token(session_id=uuid.uuid4(), organization_id=uuid.uuid4())
+            ),
+            id="other-organization",
+        ),
+        pytest.param(
+            lambda: f"Bearer {_caller_token(session_id=_ROOT_ATTRIBUTION.session_id)}",
+            id="root-token",
+        ),
+    ],
+)
+async def test_direct_call_falls_back_to_root_attribution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    authorization: Callable[[], str | None],
+) -> None:
+    attribution, target = await _recorded_direct_call(
+        tmp_path, monkeypatch, authorization()
+    )
+
+    assert attribution == _ROOT_ATTRIBUTION
+    # Shared-token subagents keep their model-keyed preset.
+    assert target.subagent_preset == _SUBAGENT_PRESET

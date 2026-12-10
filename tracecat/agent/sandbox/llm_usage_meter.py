@@ -14,6 +14,7 @@ from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.shim_entrypoint import LLM_MAX_BODY_SIZE
 from tracecat.agent.sandbox.sse import SSEFrameBuffer, sse_data
 from tracecat.agent.sandbox.tool_use_rewrite import MESSAGES_PATH
+from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
     usage_from_messages,
@@ -194,6 +195,38 @@ class LLMUsageRecorder:
     def attribution(self) -> LLMUsageAttribution:
         return self._attribution
 
+    def caller_attribution(
+        self, headers: Mapping[str, str]
+    ) -> LLMUsageAttribution | None:
+        """Return the attribution of a child session whose token signed a request.
+
+        None means the call counts against the root attribution: the token is
+        the root session's own, or missing, invalid, expired or another tenant's.
+        """
+        authorization = next(
+            (value for key, value in headers.items() if key.lower() == "authorization"),
+            "",
+        )
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() != "bearer":
+            return None
+        try:
+            claims = verify_llm_token(token)
+        except ValueError:
+            return None
+        root = self._attribution
+        if (
+            claims.session_id == root.session_id
+            or claims.workspace_id != root.workspace_id
+            or claims.organization_id != root.organization_id
+        ):
+            return None
+        return claims.usage.attribution(
+            session_id=claims.session_id,
+            workspace_id=claims.workspace_id,
+            organization_id=claims.organization_id,
+        )
+
     def metered(
         self,
         chunks: AsyncIterable[bytes],
@@ -202,8 +235,12 @@ class LLMUsageRecorder:
         method: str,
         route_path: str,
         target: LLMCallTarget,
+        attribution: LLMUsageAttribution | None = None,
     ) -> AsyncIterable[bytes]:
-        """Relay a direct response's body, metering it when it is inference."""
+        """Relay a direct response's body, metering it when it is inference.
+
+        ``attribution`` replaces the root attribution for this one call.
+        """
         meter = LLMUsageMeter.for_response(
             method=method,
             route_path=route_path,
@@ -212,7 +249,9 @@ class LLMUsageRecorder:
         )
         if meter is None:
             return chunks
-        return self._relay(chunks, meter, target=target)
+        return self._relay(
+            chunks, meter, target=target, attribution=attribution or self._attribution
+        )
 
     async def _relay(
         self,
@@ -220,6 +259,7 @@ class LLMUsageRecorder:
         meter: LLMUsageMeter,
         *,
         target: LLMCallTarget,
+        attribution: LLMUsageAttribution,
     ) -> AsyncIterator[bytes]:
         async for chunk in chunks:
             meter.observe(chunk)
@@ -228,7 +268,7 @@ class LLMUsageRecorder:
             return
         task = asyncio.create_task(
             record_llm_usage(
-                self._attribution,
+                attribution,
                 service_id="tracecat-agent-executor",
                 target=target,
                 usage=usage,
