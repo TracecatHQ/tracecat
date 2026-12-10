@@ -43,7 +43,9 @@ import {
   CaseDateFilterChip,
   type CaseFilterProperty,
   CaseMultiFilterChip,
+  CaseTimeOfDayFilterChip,
   isDateFilterActive,
+  TimeOfDayFilterOptions,
 } from "@/components/cases/case-filter-chips"
 import {
   DropdownDefinitionIcon,
@@ -79,6 +81,7 @@ import {
 } from "@/components/ui/tooltip"
 import {
   type CaseDateFilterValue,
+  type CaseTimeOfDayFilter,
   CURRENT_USER,
   DEFAULT_CREATED_PRESET,
   type DropdownFilterState,
@@ -263,6 +266,8 @@ interface CasesHeaderProps {
   onUpdatedAfterChange: (value: CaseDateFilterValue) => void
   createdAfter: CaseDateFilterValue
   onCreatedAfterChange: (value: CaseDateFilterValue) => void
+  createdTimeOfDay?: CaseTimeOfDayFilter | null
+  onCreatedTimeOfDayChange?: (value: CaseTimeOfDayFilter | null) => void
   includeSubCases?: boolean
   onIncludeSubCasesChange?: (value: boolean) => void
   members?: WorkspaceMember[]
@@ -347,6 +352,8 @@ export function CasesHeader({
   onUpdatedAfterChange,
   createdAfter,
   onCreatedAfterChange,
+  createdTimeOfDay = null,
+  onCreatedTimeOfDayChange,
   includeSubCases = false,
   onIncludeSubCasesChange,
   members,
@@ -478,6 +485,7 @@ export function CasesHeader({
     hasDropdownFilters ||
     isDateFilterActive(updatedAfter) ||
     (isDateFilterActive(createdAfter) && !hasDefaultCreatedAfter) ||
+    createdTimeOfDay !== null ||
     (includeSubCases && onIncludeSubCasesChange !== undefined)
 
   const handleReset = () => {
@@ -512,6 +520,7 @@ export function CasesHeader({
       type: "preset",
       value: DEFAULT_CREATED_PRESET,
     })
+    onCreatedTimeOfDayChange?.(null)
     onIncludeSubCasesChange?.(false)
     onSortByChange(
       onSearchModeChange
@@ -593,6 +602,23 @@ export function CasesHeader({
       value: createdAfter,
       onChange: onCreatedAfterChange,
     },
+    ...(onCreatedTimeOfDayChange
+      ? [
+          {
+            kind: "custom" as const,
+            key: "created_time_of_day",
+            label: "Time of day",
+            icon: <ClockIcon className="size-3.5 text-muted-foreground" />,
+            render: (onDone: () => void) => (
+              <TimeOfDayFilterOptions
+                value={createdTimeOfDay}
+                onChange={onCreatedTimeOfDayChange}
+                onDone={onDone}
+              />
+            ),
+          },
+        ]
+      : []),
   ]
 
   const hasFilterChips =
@@ -603,7 +629,8 @@ export function CasesHeader({
     tagFilter.length > 0 ||
     hasDropdownFilters ||
     isDateFilterActive(updatedAfter) ||
-    isDateFilterActive(createdAfter)
+    isDateFilterActive(createdAfter) ||
+    createdTimeOfDay !== null
 
   return (
     <div className="shrink-0 border-b">
@@ -756,7 +783,6 @@ export function CasesHeader({
               onChange={onAssigneeChange}
               mode={assigneeMode}
               onModeChange={onAssigneeModeChange}
-              allowExclude={false}
               emptyMessage="No matching assignees."
             />
           )}
@@ -771,7 +797,6 @@ export function CasesHeader({
               onChange={onTagChange}
               mode={tagMode}
               onModeChange={onTagModeChange}
-              allowExclude={false}
               emptyMessage="No matching tags."
             />
           )}
@@ -791,7 +816,6 @@ export function CasesHeader({
                   onChange={(values) => onDropdownFilterChange(def.ref, values)}
                   mode={state.mode}
                   onModeChange={(mode) => onDropdownModeChange(def.ref, mode)}
-                  allowExclude={false}
                 />
               )
             })}
@@ -839,6 +863,16 @@ export function CasesHeader({
               onRemove={() =>
                 onCreatedAfterChange({ type: "preset", value: null })
               }
+            />
+          )}
+          {createdTimeOfDay && onCreatedTimeOfDayChange && (
+            <CaseTimeOfDayFilterChip
+              key="created_time_of_day"
+              label="Time of day"
+              icon={<ClockIcon className="size-3.5 text-muted-foreground" />}
+              value={createdTimeOfDay}
+              onChange={onCreatedTimeOfDayChange}
+              onRemove={() => onCreatedTimeOfDayChange(null)}
             />
           )}
 
