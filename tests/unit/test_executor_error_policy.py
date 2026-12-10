@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import socket
+
 import aiohttp
+import asyncpg
 import httpx
 import pytest
 from botocore.exceptions import (
@@ -14,7 +17,20 @@ from botocore.exceptions import (
 )
 from cryptography.fernet import InvalidToken
 from pydantic import BaseModel, ValidationError
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import (
+    DataError,
+    DBAPIError,
+    DisconnectionError,
+    IntegrityError,
+    OperationalError,
+    ProgrammingError,
+)
+from sqlalchemy.exc import (
+    InterfaceError as SQLAlchemyInterfaceError,
+)
+from sqlalchemy.exc import (
+    TimeoutError as SQLAlchemyTimeoutError,
+)
 from tracecat_ee.secrets.errors import SecretResolutionError
 from tracecat_ee.tunnels.routing import TunnelRouteError
 
@@ -259,8 +275,43 @@ def test_backend_initialization_error_is_retryable_platform_error() -> None:
             OperationalError("SELECT 1", {}, Exception("db down")),
             id="sqlalchemy-operational",
         ),
-        pytest.param(ConnectionResetError("connection lost"), id="oserror"),
+        pytest.param(
+            SQLAlchemyInterfaceError("SELECT 1", {}, Exception("conn closed")),
+            id="sqlalchemy-interface",
+        ),
+        pytest.param(
+            DBAPIError(
+                "SELECT 1", {}, Exception("conn reset"), connection_invalidated=True
+            ),
+            id="sqlalchemy-dbapi-invalidated",
+        ),
+        pytest.param(
+            SQLAlchemyTimeoutError("QueuePool limit reached"),
+            id="sqlalchemy-pool-timeout",
+        ),
+        pytest.param(
+            DisconnectionError("connection invalidated"),
+            id="sqlalchemy-disconnection",
+        ),
+        pytest.param(
+            asyncpg.ConnectionFailureError("connection lost"),
+            id="asyncpg-connection-failure",
+        ),
+        pytest.param(
+            asyncpg.CannotConnectNowError("starting up"),
+            id="asyncpg-cannot-connect-now",
+        ),
+        pytest.param(
+            asyncpg.TooManyConnectionsError("too many connections"),
+            id="asyncpg-too-many-connections",
+        ),
+        pytest.param(
+            asyncpg.InterfaceError("connection is closed"),
+            id="asyncpg-interface",
+        ),
+        pytest.param(ConnectionResetError("connection lost"), id="connection-error"),
         pytest.param(TimeoutError("db pool timed out"), id="timeout"),
+        pytest.param(socket.gaierror(-3, "temporary failure"), id="dns-gaierror"),
         pytest.param(
             DatabaseCredentialUnavailableError("sts unreachable"),
             id="db-cred-unavailable",
@@ -394,6 +445,18 @@ def test_prepare_shared_context_leaves_user_and_deterministic_errors_unclassifie
         httpx.UnsupportedProtocol("bad scheme"),
         httpx.LocalProtocolError("malformed client request"),
         aiohttp.InvalidURL("not-a-url"),
+        IntegrityError("INSERT INTO t", {}, Exception("unique violation")),
+        ProgrammingError("SELECT bad_col", {}, Exception("undefined column")),
+        DataError("SELECT 1", {}, Exception("invalid input syntax")),
+        DBAPIError(
+            "SELECT 1", {}, Exception("query bug"), connection_invalidated=False
+        ),
+        asyncpg.UniqueViolationError("duplicate key"),
+        asyncpg.UndefinedTableError("relation does not exist"),
+        asyncpg.ClientConfigurationError("invalid client config"),
+        PermissionError("permission denied on registry cache"),
+        FileNotFoundError("artifact missing from registry cache"),
+        OSError("generic local os error"),
     ]
     for error in non_platform_errors:
         assert classify_prepare_shared_context_error(error) is None, type(

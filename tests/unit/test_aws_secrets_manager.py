@@ -11,7 +11,19 @@ from dataclasses import replace
 from typing import Any, Self
 
 import pytest
-from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
+from botocore.exceptions import (
+    ClientError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    InvalidConfigError,
+    InvalidRegionError,
+    NoCredentialsError,
+    NoRegionError,
+    ParamValidationError,
+    ReadTimeoutError,
+    ServiceNotInRegionError,
+    UnknownRegionError,
+)
 from tracecat_ee.secrets.providers import aws_secrets_manager as asm
 from tracecat_ee.secrets.providers.aws_secrets_manager import (
     AwsSecretResolutionError,
@@ -285,6 +297,58 @@ async def test_friendly_name_reference_skips_region_check(
             lambda: EndpointConnectionError(endpoint_url="https://example.invalid"),
             "sm",
             SecretResolutionErrorCode.TIMEOUT,
+            None,
+        ),
+        (
+            lambda: ConnectTimeoutError(endpoint_url="https://sts.example.com"),
+            "sts",
+            SecretResolutionErrorCode.TIMEOUT,
+            None,
+        ),
+        (
+            lambda: ReadTimeoutError(endpoint_url="https://sm.example.com"),
+            "sm",
+            SecretResolutionErrorCode.TIMEOUT,
+            None,
+        ),
+        (
+            lambda: UnknownRegionError(
+                region_name="us-invalid-1", error_msg="unknown region"
+            ),
+            "sts",
+            SecretResolutionErrorCode.REGION_MISMATCH,
+            None,
+        ),
+        (
+            NoRegionError,
+            "sts",
+            SecretResolutionErrorCode.REGION_MISMATCH,
+            None,
+        ),
+        (
+            lambda: InvalidRegionError(region_name="bad region!"),
+            "sm",
+            SecretResolutionErrorCode.REGION_MISMATCH,
+            None,
+        ),
+        (
+            lambda: ServiceNotInRegionError(
+                service_name="secretsmanager", region_name="us-invalid-1"
+            ),
+            "sm",
+            SecretResolutionErrorCode.REGION_MISMATCH,
+            None,
+        ),
+        (
+            lambda: ParamValidationError(report="Invalid length for SecretId"),
+            "sm",
+            SecretResolutionErrorCode.INVALID_MAPPING,
+            None,
+        ),
+        (
+            lambda: InvalidConfigError(error_msg="bad config"),
+            "sts",
+            SecretResolutionErrorCode.INVALID_MAPPING,
             None,
         ),
         (

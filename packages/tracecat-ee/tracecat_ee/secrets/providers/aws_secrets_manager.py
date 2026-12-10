@@ -19,8 +19,21 @@ from botocore.exceptions import (
     BotoCoreError,
     ClientError,
     CredentialRetrievalError,
+    InvalidRegionError,
     NoCredentialsError,
+    NoRegionError,
     PartialCredentialsError,
+    ServiceNotInRegionError,
+    UnknownRegionError,
+)
+from botocore.exceptions import (
+    ConnectionError as BotoConnectionError,
+)
+from botocore.exceptions import (
+    HTTPClientError as BotoHTTPClientError,
+)
+from botocore.exceptions import (
+    IncompleteReadError as BotoIncompleteReadError,
 )
 
 from tracecat.exceptions import TracecatConflictError
@@ -129,6 +142,20 @@ def reference_region_matches(secret_id: str, region: str) -> bool:
     return arn_region(secret_id) == region
 
 
+_AWS_TRANSPORT_ERRORS: tuple[type[Exception], ...] = (
+    BotoConnectionError,
+    BotoHTTPClientError,
+    BotoIncompleteReadError,
+    TimeoutError,
+)
+_AWS_REGION_CONFIG_ERRORS: tuple[type[Exception], ...] = (
+    UnknownRegionError,
+    NoRegionError,
+    InvalidRegionError,
+    ServiceNotInRegionError,
+)
+
+
 def _classify_client_error(
     error: ClientError, table: dict[str, SecretResolutionErrorCode]
 ) -> tuple[SecretResolutionErrorCode, str]:
@@ -167,8 +194,12 @@ async def _fetch_secret_string(store: StoreContext, secret_id: str) -> FetchOutc
     except (NoCredentialsError, PartialCredentialsError, CredentialRetrievalError):
         # The executor has no usable workload identity to assume the role with.
         return Failure(SecretResolutionErrorCode.ASSUME_ROLE_FAILED)
-    except (BotoCoreError, TimeoutError):
+    except _AWS_TRANSPORT_ERRORS:
         return Failure(SecretResolutionErrorCode.TIMEOUT)
+    except _AWS_REGION_CONFIG_ERRORS:
+        return Failure(SecretResolutionErrorCode.REGION_MISMATCH)
+    except BotoCoreError:
+        return Failure(SecretResolutionErrorCode.INVALID_MAPPING)
 
     credentials = assumed["Credentials"]
     try:
@@ -185,8 +216,12 @@ async def _fetch_secret_string(store: StoreContext, secret_id: str) -> FetchOutc
     except ClientError as e:
         failure, aws_code = _classify_client_error(e, _SECRETS_CODE_TO_ERROR)
         return Failure(failure, aws_code)
-    except (BotoCoreError, TimeoutError):
+    except _AWS_TRANSPORT_ERRORS:
         return Failure(SecretResolutionErrorCode.TIMEOUT)
+    except _AWS_REGION_CONFIG_ERRORS:
+        return Failure(SecretResolutionErrorCode.REGION_MISMATCH)
+    except BotoCoreError:
+        return Failure(SecretResolutionErrorCode.INVALID_MAPPING)
 
     secret_string = response.get("SecretString")
     if secret_string is None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import socket
+
 import aiohttp
 import asyncpg
 import httpx
@@ -14,7 +16,17 @@ from botocore.exceptions import (
 from botocore.exceptions import (
     IncompleteReadError as BotoIncompleteReadError,
 )
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import (
+    DBAPIError,
+    DisconnectionError,
+    OperationalError,
+)
+from sqlalchemy.exc import (
+    InterfaceError as SQLAlchemyInterfaceError,
+)
+from sqlalchemy.exc import (
+    TimeoutError as SQLAlchemyTimeoutError,
+)
 from temporalio.exceptions import ApplicationError
 from tracecat_ee.secrets.errors import SecretResolutionError
 from tracecat_ee.tunnels.routing import TunnelRouteError
@@ -251,16 +263,23 @@ def classify_execute_action_error(
     )
 
 
-# Explicit platform transport/I/O exception types that may escape prefetch_lock
-# or resolve_shared_action_context during a transient dependency outage (DB,
-# pool, cloud IAM token, network/HTTP/STS transport). Non-transport SDK/client
-# errors (e.g. ParamValidationError, InvalidRegionError, ClientError,
-# httpx.UnsupportedProtocol, aiohttp.InvalidURL, aiohttp.ClientResponseError)
-# and deterministic prepare bugs fall through to None so they fail immediately
-# instead of looping forever.
+# Explicit platform transport/connection exception types that may escape
+# prefetch_lock or resolve_shared_action_context during a transient dependency
+# outage (DB/pool connection, cloud IAM token, network/HTTP/STS transport).
+# Non-transport SDK/client errors (e.g. ParamValidationError, InvalidRegionError,
+# ClientError, httpx.UnsupportedProtocol, httpx.LocalProtocolError,
+# aiohttp.InvalidURL), SQL/data/schema bugs (IntegrityError, ProgrammingError,
+# DataError, asyncpg.ClientConfigurationError), and local filesystem errors
+# (PermissionError, FileNotFoundError) fall through to None so they fail
+# immediately instead of looping forever.
 _PLATFORM_PREPARE_IO_EXCEPTIONS: tuple[type[Exception], ...] = (
-    SQLAlchemyError,
-    asyncpg.PostgresError,
+    OperationalError,
+    SQLAlchemyInterfaceError,
+    SQLAlchemyTimeoutError,
+    DisconnectionError,
+    asyncpg.PostgresConnectionError,
+    asyncpg.OperatorInterventionError,
+    asyncpg.TooManyConnectionsError,
     asyncpg.InterfaceError,
     asyncpg.InternalClientError,
     AuthPoolExhaustedError,
@@ -275,8 +294,9 @@ _PLATFORM_PREPARE_IO_EXCEPTIONS: tuple[type[Exception], ...] = (
     httpx.NetworkError,
     httpx.ProxyError,
     httpx.RemoteProtocolError,
-    OSError,
+    ConnectionError,
     TimeoutError,
+    socket.gaierror,
 )
 
 
@@ -286,9 +306,10 @@ def classify_prepare_shared_context_error(
     """Classify platform I/O failures during action context preparation.
 
     Returns a retryable platform classification only for explicit transient
-    transport/I/O types (DB/pool, provably transient external secret store
-    codes, AWS STS transport, HTTP/network/timeout, or operator-owned tunnel
-    gateway DNS lookup). All other exceptions (user/config/credential errors,
+    transport/connection types (DB/pool connection, provably transient external
+    secret store codes, AWS STS transport, HTTP/network/timeout, or
+    operator-owned tunnel gateway DNS lookup). All other exceptions
+    (user/config/credential errors, SQL/data bugs, filesystem errors,
     deterministic bugs, already-classified errors) return ``None`` so they fail
     as today and never loop forever.
     """
@@ -312,6 +333,15 @@ def classify_prepare_shared_context_error(
                 cause=error,
             )
         return None
+    if isinstance(error, asyncpg.ClientConfigurationError):
+        return None
+    if isinstance(error, DBAPIError) and error.connection_invalidated:
+        return RuntimeErrorClassification.platform(
+            kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
+            message="Tracecat could not prepare the action context",
+            retry_disposition=RetryDisposition.RETRYABLE,
+            cause=error,
+        )
     if isinstance(error, _PLATFORM_PREPARE_IO_EXCEPTIONS):
         return RuntimeErrorClassification.platform(
             kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,

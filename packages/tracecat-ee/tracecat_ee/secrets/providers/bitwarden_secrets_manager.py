@@ -220,7 +220,10 @@ async def fetch_with_child(
                 logger.warning("Bitwarden server did not resolve to a public address")
                 return fail_all(
                     references,
-                    Failure(SecretResolutionErrorCode.UNAVAILABLE, "server_not_public"),
+                    Failure(
+                        SecretResolutionErrorCode.STORE_NOT_AUTHORIZED,
+                        "server_not_public",
+                    ),
                 )
             async with _SERVER_SLOTS[api_url], _SLOTS:
                 stdout, returncode = await _run_child(
