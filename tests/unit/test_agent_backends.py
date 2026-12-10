@@ -26,7 +26,7 @@ from temporalio.service import ConnectConfig, RPCError, RPCStatusCode, ServiceCl
 from tracecat_ee.agent.workflows.durable import DurableAgentWorkflow
 
 from tracecat.agent.backends import registry
-from tracecat.agent.backends.base import AgentBackend
+from tracecat.agent.backends.base import AgentBackend, workflow_context
 from tracecat.agent.backends.default import DefaultBackend
 from tracecat.agent.backends.schemas import (
     AgentWorkflowArgs,
@@ -2314,3 +2314,145 @@ async def test_default_backend_caps_sessions_at_agent_default(
     assert args.agent_args.timeout_seconds == AGENT_TIMEOUT_SECONDS_DEFAULT
     # A peer's prompt keeps its sender, so the executor writes it with no author.
     assert args.agent_args.from_session_id == sender
+    assert args.trigger_chain == []
+
+
+@pytest.mark.anyio
+async def test_default_backend_build_workflow_args_forwards_trigger_chain_only_for_trigger_turns() -> (
+    None
+):
+    workspace_id = uuid4()
+    trigger_id = uuid4()
+    session_id = uuid4()
+    session = SimpleNamespace(
+        id=session_id,
+        backend_id="default",
+        harness_type=None,
+        title="Trigger run",
+        entity_type=AgentSessionEntity.AGENT_PRESET.value,
+        entity_id=uuid4(),
+        tools=None,
+        agent_preset_id=uuid4(),
+        agent_preset_version_id=None,
+        # Even when a session row was created by a trigger, a later human chat
+        # turn must not inherit the session's trigger_chain onto workflow args.
+        trigger_chain=[trigger_id],
+    )
+    role = Role(
+        type="service",
+        workspace_id=workspace_id,
+        organization_id=uuid4(),
+        user_id=None,
+        service_id="tracecat-triggers",
+    )
+    cfg = AgentConfig(model_name="claude-sonnet-4-5", model_provider="anthropic")
+
+    trigger_args = await DefaultBackend().build_workflow_args(
+        workflow_context(
+            SessionTurnContext(
+                db=Mock(),
+                session=session,  # ty: ignore[invalid-argument-type]
+                role=role,
+                config=cfg,
+                prompt="alert payload",
+                run_id=uuid4(),
+                stream_id=uuid4(),
+                trigger_id=trigger_id,
+                trigger_chain=(trigger_id,),
+            )
+        )
+    )
+    assert trigger_args.trigger_chain == [trigger_id]
+
+    chat_args = await DefaultBackend().build_workflow_args(
+        workflow_context(
+            SessionTurnContext(
+                db=Mock(),
+                session=session,  # ty: ignore[invalid-argument-type]
+                role=role,
+                config=cfg,
+                prompt="human follow-up",
+                run_id=uuid4(),
+                stream_id=uuid4(),
+            )
+        )
+    )
+    assert chat_args.trigger_chain == []
+
+
+@pytest.mark.anyio
+async def test_trigger_start_populates_trigger_chain_on_workflow_args() -> None:
+    from tracecat.triggers.start import AgentTarget, start_agent_target
+
+    ctx = context()
+    trigger_id = uuid4()
+    upstream_trigger_id = uuid4()
+    chain = [upstream_trigger_id, trigger_id]
+    preset_id = uuid4()
+    ctx.session.created_by = None
+    ctx.session.entity_type = AgentSessionEntity.AGENT_PRESET.value
+    ctx.session.entity_id = preset_id
+    ctx.session.agent_preset_id = preset_id
+    ctx.session.curr_run_id = None
+    ctx.session.backend_id = "default"
+    ctx.session.harness_type = None
+
+    service = AgentSessionService(ctx.db, ctx.role)
+    backend = DefaultBackend()
+    built_args: list[AgentWorkflowArgs] = []
+
+    async def capture_start_turn(turn_ctx: SessionTurnContext) -> None:
+        built_args.append(await backend.build_workflow_args(workflow_context(turn_ctx)))
+
+    @contextlib.asynccontextmanager
+    async def fake_agent_config(_session: object):
+        yield ctx.config
+
+    admission = SimpleNamespace(raise_if_refused=lambda: None)
+    target = AgentTarget(
+        binding_id=uuid4(),
+        trigger_id=trigger_id,
+        trigger_name="Alert trigger",
+        agent_preset_id=preset_id,
+        instruction="Triage the alert",
+    )
+
+    with (
+        patch.object(
+            service,
+            "get_or_create_session",
+            AsyncMock(return_value=(ctx.session, True)),
+        ),
+        patch.object(
+            service,
+            "_load_message_session",
+            AsyncMock(return_value=(ctx.session, backend, admission)),
+        ),
+        patch.object(service, "_message_run", AsyncMock(return_value=ctx.run_id)),
+        patch.object(
+            service, "is_first_prompt_for_session", AsyncMock(return_value=False)
+        ),
+        patch.object(service, "_page_context_prompt", AsyncMock(return_value=None)),
+        patch.object(service, "_build_agent_config", fake_agent_config),
+        patch(
+            "tracecat.agent.session.service.artifact_mention_prompt",
+            AsyncMock(return_value=None),
+        ),
+        patch(
+            "tracecat.agent.session.service.get_agent_backend",
+            return_value=backend,
+        ),
+        patch.object(backend, "start_turn", AsyncMock(side_effect=capture_start_turn)),
+    ):
+        outcome = await start_agent_target(
+            service,
+            target=target,
+            occurrence_key="occ-1",
+            message="alert payload",
+            trigger_chain=chain,
+        )
+
+    assert outcome == "started"
+    assert len(built_args) == 1
+    assert built_args[0].trigger_chain == chain
+    assert built_args[0].source_wf_exec_id is None

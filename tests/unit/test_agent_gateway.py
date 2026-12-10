@@ -39,7 +39,11 @@ from tracecat.agent.gateway import (
 from tracecat.agent.gateway_providers import GATEWAY_PROVIDER_SPECS
 from tracecat.agent.sandbox.llm_proxy import _http_error_classification
 from tracecat.agent.tokens import verify_llm_token
-from tracecat.exceptions import AgentModelNotEnabledError, TracecatAuthorizationError
+from tracecat.exceptions import (
+    AgentModelNotEnabledError,
+    TracecatAuthorizationError,
+    TracecatValidationError,
+)
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorKind,
@@ -663,6 +667,33 @@ async def test_other_catalog_authorization_errors_are_not_model_not_enabled(
             provider="anthropic",
             catalog_id=uuid.uuid4(),
         )
+
+
+@pytest.mark.anyio
+async def test_validation_error_in_provider_credentials_returns_400_config_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_catalog_credentials_error(
+        monkeypatch,
+        TracecatValidationError(
+            "Azure Entra rejected the configured client credentials."
+        ),
+    )
+
+    with pytest.raises(ProxyException) as exc_info:
+        await get_provider_credentials(
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            provider="azure_openai",
+            catalog_id=uuid.uuid4(),
+        )
+
+    assert exc_info.value.code == "400"
+    assert exc_info.value.to_dict()["type"] == "config_error"
+    assert (
+        "Azure Entra rejected the configured client credentials."
+        in exc_info.value.message
+    )
 
 
 @pytest.mark.parametrize(

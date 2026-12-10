@@ -2561,6 +2561,7 @@ class AgentSessionService(BaseWorkspaceService):
         author_id: uuid.UUID | None = None,
         prompt_run_id: uuid.UUID | None = None,
         trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
         from_session_id: uuid.UUID | None = None,
         hop_count: int | None = None,
         steer_request_id: str | None = None,
@@ -2569,6 +2570,7 @@ class AgentSessionService(BaseWorkspaceService):
 
         ``prompt_run_id``: the run that first sent a retried prompt.
         ``trigger_id``: the trigger that sent the prompt, if any.
+        ``trigger_chain``: the triggers that led to this turn, empty for chat.
         ``from_session_id`` and ``hop_count``: the peer agent session that sent
         the prompt and its hop count; None for a person's prompt.
         """
@@ -2619,6 +2621,7 @@ class AgentSessionService(BaseWorkspaceService):
                     author_id=author_id,
                     prompt_run_id=prompt_run_id,
                     trigger_id=trigger_id,
+                    trigger_chain=tuple(trigger_chain),
                     from_session_id=from_session_id,
                     hop_count=hop_count,
                     steer_request_id=steer_request_id,
@@ -3013,6 +3016,7 @@ class AgentSessionService(BaseWorkspaceService):
         author_id: uuid.UUID | None = None,
         origin: UserMessageOrigin = UserMessageOrigin.CHANNEL,
         trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
         from_session_id: uuid.UUID | None = None,
         hop_count: int | None = None,
         steer_request_id: str | None = None,
@@ -3022,6 +3026,8 @@ class AgentSessionService(BaseWorkspaceService):
         ``origin`` is where the message entered: channel ingress by default, or
         ``TRACECAT`` for a caller inside Tracecat, such as a trigger.
         ``trigger_id`` is that trigger, set on the turn as ``TracecatTriggerId``.
+        ``trigger_chain`` is the trigger chain that led to this turn; empty for
+        interactive chat and channel messages.
         ``from_session_id`` and ``hop_count`` attribute a peer agent's message.
 
         A retry of the same ``request_id`` returns the run the first attempt
@@ -3070,6 +3076,7 @@ class AgentSessionService(BaseWorkspaceService):
                     author_id=author_id,
                     stream_id=uuid.uuid4(),
                     trigger_id=trigger_id,
+                    trigger_chain=trigger_chain,
                     from_session_id=from_session_id,
                     hop_count=hop_count,
                     steer_request_id=steer_request_id,

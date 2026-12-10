@@ -169,6 +169,7 @@ def workflow_context(context: SessionTurnContext) -> SessionWorkflowContext:
         prompt_run_id=context.prompt_run_id,
         from_session_id=context.from_session_id,
         hop_count=context.hop_count,
+        trigger_chain=context.trigger_chain,
     )
 
 

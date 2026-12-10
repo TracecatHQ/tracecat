@@ -478,7 +478,7 @@ class DSLWorkflow:
                     resolve_run_limits_activity,
                     arg=self.organization_id,
                     start_to_close_timeout=timedelta(seconds=30),
-                    retry_policy=RETRY_POLICIES["activity:retry_rollout"],
+                    retry_policy=RETRY_POLICIES["activity:platform_retry"],
                 )
             else:
                 snapshot = await workflow.execute_local_activity(
@@ -1156,7 +1156,7 @@ class DSLWorkflow:
                             default_environment=self.run_context.environment,
                         ),
                         start_to_close_timeout=timedelta(seconds=60),
-                        retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                        retry_policy=RETRY_POLICIES["activity:platform_retry"],
                     )
                     preset_ref = await workflow.execute_activity(
                         resolve_agent_preset_version_ref_activity,
@@ -1166,7 +1166,7 @@ class DSLWorkflow:
                             preset_version=preset_action_args.preset_version,
                         ),
                         start_to_close_timeout=timedelta(seconds=30),
-                        retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                        retry_policy=RETRY_POLICIES["activity:platform_retry"],
                     )
 
                     # Create override config with placeholder model/provider
