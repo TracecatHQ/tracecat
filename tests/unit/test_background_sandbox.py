@@ -1,11 +1,11 @@
-"""Background workflow imports remain valid with process-wide import hooks."""
+"""Every background-worker workflow loads in the Temporal sandbox."""
 
 import subprocess
 import sys
 import textwrap
 
 
-def test_background_sandbox_with_fastmcp_import_hook() -> None:
+def test_background_workflows_load_in_sandbox() -> None:
     # Isolate the process-wide hook so this regression does not depend on or
     # change the order in which the rest of the unit suite imports FastMCP.
     result = subprocess.run(
@@ -16,17 +16,13 @@ def test_background_sandbox_with_fastmcp_import_hook() -> None:
                 import asyncio
                 import fastmcp
                 from temporalio import workflow
+                from tracecat.background import worker
                 from tracecat.background.sandbox import new_sandbox_runner
-                from tracecat.cases.triggers.dispatcher import CaseTriggerDispatcher
-                from tracecat.search.indexing_workflow import SearchIndexDispatcher
-                from tracecat.workspace_sync.operations.workflows import WorkspaceSyncWorkflow
+
+                assert worker.BACKGROUND_WORKFLOWS, "no background workflows registered"
 
                 async def validate():
-                    for cls in (
-                        WorkspaceSyncWorkflow,
-                        SearchIndexDispatcher,
-                        CaseTriggerDispatcher,
-                    ):
+                    for cls in worker.BACKGROUND_WORKFLOWS:
                         definition = workflow._Definition.must_from_class(cls)
                         new_sandbox_runner().prepare_workflow(definition)
 

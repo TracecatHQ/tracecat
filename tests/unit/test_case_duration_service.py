@@ -10,18 +10,16 @@ from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.support.sql_capture import capture_statements
-from tracecat.cases.durations import (
+from tracecat.cases.durations.probe_plan import plan_probes
+from tracecat.cases.durations.schemas import (
     CaseDurationAnchorSelection,
+    CaseDurationChangeAnchor,
     CaseDurationComputation,
     CaseDurationDefinitionCreate,
     CaseDurationDefinitionRead,
     CaseDurationDefinitionUpdate,
     CaseDurationEventAnchor,
     CaseDurationEventFilters,
-)
-from tracecat.cases.durations.probe_plan import plan_probes
-from tracecat.cases.durations.schemas import (
-    CaseDurationChangeAnchor,
     filters_from_storage,
     is_legacy_anchor,
 )
