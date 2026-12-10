@@ -56,3 +56,13 @@ def test_redact_sensitive_text_preserves_serialized_pem_shape() -> None:
     sanitized = redact_sensitive_text(serialized)
 
     assert orjson.loads(sanitized) == {"pem": "[redacted PEM block]"}
+
+
+def test_redact_sensitive_text_redacts_credentials_containing_emails() -> None:
+    text = "client password=ops@example.com#synthetic-suffix contact ops@example.com"
+
+    sanitized = redact_sensitive_text(text, redact_emails=True)
+
+    assert "synthetic-suffix" not in sanitized
+    assert "ops@example.com" not in sanitized
+    assert sanitized == "client password=[redacted] contact [redacted email]"
