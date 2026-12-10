@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable
-from typing import Any, NotRequired, TypedDict
+from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import ColumnElement, select, update
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from temporalio import activity
 
@@ -38,7 +38,11 @@ from tracecat.agent.session.service import (
     complete_auto_title,
     refuse_channel_envelope,
 )
-from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.session.types import (
+    AgentSessionEntity,
+    _CreateClaimKwargs,
+    _TurnClaimValues,
+)
 from tracecat.agent.stream.artifacts import artifact_stream_event
 from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.stream.feed import SessionFeedEventType, publish_session_event
@@ -174,22 +178,6 @@ class LoadSessionMessagesResult(BaseModel):
 
     messages: list[ChatMessage] | None = None
     error: str | None = None
-
-
-class _CreateClaimKwargs(TypedDict, total=False):
-    curr_run_id: uuid.UUID
-    turn_generation: int
-    turn_claim_run_id: str
-
-
-class _TurnClaimValues(TypedDict):
-    curr_run_id: uuid.UUID
-    last_error: None
-    turn_generation: ColumnElement[int]
-    turn_claim_run_id: str
-    agents_binding: NotRequired[dict[str, Any]]
-    trigger_chain: NotRequired[list[uuid.UUID]]
-    source_wf_exec_id: NotRequired[str]
 
 
 def _create_session_platform_error(error: Exception) -> RuntimeErrorClassification:
