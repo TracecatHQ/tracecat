@@ -86,6 +86,8 @@ def redact_sensitive_text(
         sanitized_value = sanitize_urls_in_text(value)
         if sanitized_value != value:
             sanitized = sanitized.replace(sanitized_value, "[redacted]")
+    if redact_emails:
+        sanitized = _EMAIL_PATTERN.sub("[redacted email]", sanitized)
     sanitized = _SERIALIZED_HEADER_VALUE_PATTERN.sub(
         _redact_serialized_header_value,
         sanitized,
@@ -94,11 +96,7 @@ def redact_sensitive_text(
     sanitized = _AUTHORIZATION_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _COOKIE_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _JWT_PATTERN.sub("[redacted token]", sanitized)
-    sanitized = _SENSITIVE_VALUE_PATTERN.sub(_redact_sensitive_value, sanitized)
-    # Mask emails last so the placeholder's space cannot split a credential.
-    if redact_emails:
-        sanitized = _EMAIL_PATTERN.sub("[redacted email]", sanitized)
-    return sanitized
+    return _SENSITIVE_VALUE_PATTERN.sub(_redact_sensitive_value, sanitized)
 
 
 def _redact_serialized_header_value(match: re.Match[str]) -> str:

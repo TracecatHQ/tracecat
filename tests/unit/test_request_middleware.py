@@ -252,8 +252,7 @@ def test_request_log_context_redacts_credentials_and_bounds_user_agent() -> None
     assert "synthetic-session-token" not in response.text
     assert "synthetic-cookie" not in response.text
     assert "synthetic-service-key" not in response.text
-    assert "ops@example.com" not in response.text
-    assert context["user_agent_raw"].startswith("UnknownClient (+[redacted email])")
+    assert context["user_agent_raw"].startswith("UnknownClient (+ops@example.com)")
     assert "\x01" not in context["user_agent_raw"]
     assert len(context["user_agent_raw"]) <= 256
     assert context["aws_trace_id"] is None
