@@ -2,13 +2,10 @@
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from decimal import Decimal
-from typing import Any, Literal, NamedTuple, NotRequired, TypedDict
+from typing import Literal, NamedTuple, NotRequired, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
-
-from tracecat.agent.catalog.enums import PricingSource
 
 
 class ModelKey(NamedTuple):
@@ -92,85 +89,3 @@ class PlatformCatalogDocument(TypedDict):
 
     models: NotRequired[object]
     retired: NotRequired[object]
-
-
-CloudProviderSlug = Literal["bedrock", "azure_openai", "azure_ai", "vertex_ai"]
-
-
-@dataclass(frozen=True, slots=True)
-class CloudTargetKey:
-    """Cloud catalog metadata key and the runtime credential key it fills."""
-
-    metadata_key: str
-    credential_key: str
-    # Names a provider model LiteLLM prices; changing it retargets the row.
-    model_reference: bool = True
-
-
-CLOUD_PROVIDER_TARGET_KEYS: dict[CloudProviderSlug, tuple[CloudTargetKey, ...]] = {
-    "bedrock": (
-        CloudTargetKey("inference_profile_id", "AWS_INFERENCE_PROFILE_ID"),
-        CloudTargetKey("model_id", "AWS_MODEL_ID"),
-        CloudTargetKey(
-            "use_converse", "AWS_BEDROCK_USE_CONVERSE", model_reference=False
-        ),
-    ),
-    # A deployment name is not a model LiteLLM can price.
-    "azure_openai": (
-        CloudTargetKey(
-            "deployment_name", "AZURE_DEPLOYMENT_NAME", model_reference=False
-        ),
-    ),
-    "azure_ai": (CloudTargetKey("azure_ai_model_name", "AZURE_AI_MODEL_NAME"),),
-    "vertex_ai": (CloudTargetKey("vertex_model", "VERTEX_AI_MODEL"),),
-}
-
-# Metadata keys naming the provider model behind a cloud row, by provider.
-MODEL_REFERENCE_METADATA_KEYS: dict[str, tuple[str, ...]] = {
-    provider: model_keys
-    for provider, target_keys in CLOUD_PROVIDER_TARGET_KEYS.items()
-    if (
-        model_keys := tuple(
-            key.metadata_key for key in target_keys if key.model_reference
-        )
-    )
-}
-
-
-class PricingRowValues(TypedDict):
-    """Row shape passed to ``insert(AgentCatalogPricing).values(...)``."""
-
-    organization_id: UUID | None
-    catalog_id: UUID
-    source: PricingSource
-    input_cost_per_token: Decimal
-    output_cost_per_token: Decimal
-    cache_read_input_token_cost: Decimal | None
-    cache_creation_input_token_cost: Decimal | None
-
-
-class AgentCatalogTokenRates(BaseModel):
-    """USD per-token rates."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    input_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
-    output_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
-    cache_read_input_token_cost: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
-    cache_creation_input_token_cost: float | None = Field(
-        default=None, ge=0, le=1, allow_inf_nan=False
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class CatalogCallPricing:
-    """A catalog row's model reference and stored rates for one priced call."""
-
-    catalog_id: UUID
-    catalog_organization_id: UUID | None
-    model_provider: str
-    model_metadata: dict[str, Any]
-    list_rates: AgentCatalogTokenRates | None
-    customer_rates: AgentCatalogTokenRates | None

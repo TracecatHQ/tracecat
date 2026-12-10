@@ -24,6 +24,7 @@ from tracecat.agent.usage.partitions import maintain_partitions
 from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.db.models import (
+    AgentCatalog,
     AgentSession,
     AgentSessionUsage,
     AgentUsage,
@@ -233,10 +234,29 @@ async def _agent_session(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUI
         return agent_session.id
 
 
+async def _priced_catalog(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUID:
+    """An org catalog row; deleted with the organization."""
+    async with sessions() as session:
+        row = AgentCatalog(
+            organization_id=_ORGANIZATION_ID,
+            model_provider="openai",
+            model_name="model-test",
+            model_metadata={
+                "input_cost_per_token": 1e-6,
+                "output_cost_per_token": 2e-6,
+                "cache_read_input_token_cost": 1e-7,
+                "cache_creation_input_token_cost": 3e-6,
+            },
+        )
+        session.add(row)
+        await session.commit()
+        return row.id
+
+
 async def _record_call(
-    session_id: uuid.UUID, usage: LLMUsage, *, model_provider: str = "openai"
+    session_id: uuid.UUID, usage: LLMUsage, *, catalog_id: uuid.UUID | None = None
 ) -> None:
-    """Record one call; only openrouter's reported cost prices it here."""
+    """Record one call, priced only when it names a catalog row."""
     await record_llm_usage(
         LLMUsageAttribution(
             session_id=session_id,
@@ -244,7 +264,9 @@ async def _record_call(
             organization_id=_ORGANIZATION_ID,
         ),
         service_id="tracecat-llm-gateway",
-        target=LLMCallTarget(model_provider=model_provider, model_name="model-test"),
+        target=LLMCallTarget(
+            model_provider="openai", model_name="model-test", catalog_id=catalog_id
+        ),
         usage=usage,
     )
 
@@ -301,34 +323,25 @@ async def test_session_totals_equal_the_sum_of_the_session_ledger(
 ) -> None:
     session_id = await _agent_session(usage_db)
     other_session_id = await _agent_session(usage_db)
+    catalog_id = await _priced_catalog(usage_db)
     await _record_call(
         session_id,
         LLMUsage(input_tokens=100, output_tokens=20, cache_read_tokens=300),
-        model_provider="openrouter",
     )
     await _record_call(
         session_id,
-        LLMUsage(
-            input_tokens=7,
-            output_tokens=3,
-            cache_write_tokens=50,
-            reported_cost_usd=Decimal("0.0123456789"),
-        ),
-        model_provider="openrouter",
+        LLMUsage(input_tokens=7, output_tokens=3, cache_write_tokens=50),
+        catalog_id=catalog_id,
     )
     await _record_call(session_id, LLMUsage(input_tokens=1, cache_read_tokens=9))
-    await _record_call(
-        session_id,
-        LLMUsage(output_tokens=5, reported_cost_usd=Decimal("0.25")),
-        model_provider="openrouter",
-    )
+    await _record_call(session_id, LLMUsage(output_tokens=5), catalog_id=catalog_id)
     await _record_call(other_session_id, LLMUsage(input_tokens=1000))
 
     async with usage_db() as session:
         totals = await _session_totals(session, session_id)
         assert totals == await _ledger_sums(session, session_id)
-        # Two calls had no cost: openrouter without one, and openai.
-        assert totals == (108, 28, 309, 50, Decimal("0.2623456789"), 2)
+        # The two calls without a catalog row are unpriced.
+        assert totals == (108, 28, 309, 50, Decimal("0.000173"), 2)
         assert await _session_totals(session, other_session_id) == (
             1000,
             0,
@@ -343,17 +356,14 @@ async def test_concurrent_calls_all_land_in_the_session_totals(
     usage_db: async_sessionmaker[AsyncSession], recorder_uses_usage_db: None
 ) -> None:
     session_id = await _agent_session(usage_db)
+    catalog_id = await _priced_catalog(usage_db)
     calls = 20
     await asyncio.gather(
         *(
             _record_call(
                 session_id,
-                LLMUsage(
-                    input_tokens=i + 1,
-                    output_tokens=1,
-                    reported_cost_usd=Decimal("0.01"),
-                ),
-                model_provider="openrouter",
+                LLMUsage(input_tokens=i + 1, output_tokens=1),
+                catalog_id=catalog_id,
             )
             for i in range(calls)
         )
@@ -366,7 +376,7 @@ async def test_concurrent_calls_all_land_in_the_session_totals(
             calls,
             0,
             0,
-            Decimal("0.20"),
+            Decimal("0.00025"),
             0,
         )
 

@@ -1,8 +1,7 @@
-"""Add catalog pricing, the agent usage ledger and session usage totals.
+"""Add the agent usage ledger and session usage totals.
 
-Expand-only: ``agent_catalog_pricing``, ``agent_usage`` and
-``agent_session_usage`` are new tables, so the previous app version keeps
-reading and writing existing tables unchanged.
+Expand-only: ``agent_usage`` and ``agent_session_usage`` are new tables, so
+the previous app version keeps reading and writing existing tables unchanged.
 
 ``agent_usage`` holds one row per completed LLM call. It is partitioned by
 month on ``created_at``, like ``table_row_change``: this revision creates a
@@ -34,10 +33,8 @@ import sqlalchemy as sa
 
 from alembic import op
 from tracecat.db.tenant_rls import (
-    disable_agent_catalog_pricing_table_rls,
     disable_org_optional_workspace_table_rls,
     disable_workspace_table_rls,
-    enable_agent_catalog_pricing_table_rls,
     enable_org_optional_workspace_table_rls,
     enable_workspace_table_rls,
 )
@@ -265,97 +262,9 @@ def _create_agent_session_usage() -> None:
 
 
 def upgrade() -> None:
-    # The foreign keys lock organization, agent_catalog and agent_session;
-    # fail fast rather than queue behind a long transaction.
+    # The foreign keys lock organization and agent_session; fail fast rather
+    # than queue behind a long transaction.
     op.execute("SET LOCAL lock_timeout = '10s'")
-    op.create_table(
-        "agent_catalog_pricing",
-        sa.Column("id", sa.UUID(), nullable=False),
-        sa.Column("organization_id", sa.UUID(), nullable=True),
-        sa.Column("catalog_id", sa.UUID(), nullable=False),
-        sa.Column("source", sa.String(length=32), nullable=False),
-        sa.Column(
-            "input_cost_per_token",
-            sa.Numeric(precision=20, scale=12),
-            nullable=False,
-        ),
-        sa.Column(
-            "output_cost_per_token",
-            sa.Numeric(precision=20, scale=12),
-            nullable=False,
-        ),
-        sa.Column(
-            "cache_read_input_token_cost",
-            sa.Numeric(precision=20, scale=12),
-            nullable=True,
-        ),
-        sa.Column(
-            "cache_creation_input_token_cost",
-            sa.Numeric(precision=20, scale=12),
-            nullable=True,
-        ),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.TIMESTAMP(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.CheckConstraint(
-            "source = 'list' OR organization_id IS NOT NULL",
-            name=op.f("ck_agent_catalog_pricing_customer_requires_org"),
-        ),
-        sa.CheckConstraint(
-            "input_cost_per_token >= 0 AND input_cost_per_token <= 1",
-            name=op.f("ck_agent_catalog_pricing_input_range"),
-        ),
-        sa.CheckConstraint(
-            "output_cost_per_token >= 0 AND output_cost_per_token <= 1",
-            name=op.f("ck_agent_catalog_pricing_output_range"),
-        ),
-        sa.CheckConstraint(
-            "cache_read_input_token_cost IS NULL OR "
-            "(cache_read_input_token_cost >= 0 AND cache_read_input_token_cost <= 1)",
-            name=op.f("ck_agent_catalog_pricing_cache_read_range"),
-        ),
-        sa.CheckConstraint(
-            "cache_creation_input_token_cost IS NULL OR "
-            "(cache_creation_input_token_cost >= 0 AND cache_creation_input_token_cost <= 1)",
-            name=op.f("ck_agent_catalog_pricing_cache_creation_range"),
-        ),
-        sa.ForeignKeyConstraint(
-            ["organization_id"],
-            ["organization.id"],
-            name=op.f("fk_agent_catalog_pricing_organization_id_organization"),
-            ondelete="CASCADE",
-        ),
-        sa.ForeignKeyConstraint(
-            ["catalog_id"],
-            ["agent_catalog.id"],
-            name=op.f("fk_agent_catalog_pricing_catalog_id_agent_catalog"),
-            ondelete="CASCADE",
-        ),
-        sa.PrimaryKeyConstraint("id", name=op.f("pk_agent_catalog_pricing")),
-    )
-    op.create_index(
-        "uq_agent_catalog_pricing_catalog_org_source",
-        "agent_catalog_pricing",
-        ["catalog_id", "organization_id", "source"],
-        unique=True,
-        postgresql_nulls_not_distinct=True,
-    )
-    op.create_index(
-        "ix_agent_catalog_pricing_organization_id_catalog_id",
-        "agent_catalog_pricing",
-        ["organization_id", "catalog_id"],
-        unique=False,
-    )
-    op.execute(enable_agent_catalog_pricing_table_rls())
     _create_agent_usage()
     _create_agent_session_usage()
 
@@ -370,13 +279,3 @@ def downgrade() -> None:
     op.execute(disable_org_optional_workspace_table_rls("agent_usage"))
     # Drops every partition with it.
     op.drop_table("agent_usage")
-    op.execute(disable_agent_catalog_pricing_table_rls())
-    op.drop_index(
-        "ix_agent_catalog_pricing_organization_id_catalog_id",
-        table_name="agent_catalog_pricing",
-    )
-    op.drop_index(
-        "uq_agent_catalog_pricing_catalog_org_source",
-        table_name="agent_catalog_pricing",
-    )
-    op.drop_table("agent_catalog_pricing")

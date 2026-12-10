@@ -2,7 +2,6 @@
 
 import uuid
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import Any, TypedDict
 
 from pydantic import BaseModel, ConfigDict
@@ -13,22 +12,20 @@ from tracecat.identifiers import OrganizationID, WorkspaceID
 
 @dataclass(frozen=True, slots=True)
 class LLMUsage:
-    """Tokens and any response-reported cost of one LLM call.
+    """Tokens of one LLM call.
 
     ``input_tokens`` excludes cache reads and writes, so the four counts are
-    disjoint and each is billed at its own rate. ``reported_cost_usd`` is
-    trusted only for providers that report their billed amount.
+    disjoint and each is billed at its own rate.
     """
 
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
-    reported_cost_usd: Decimal | None = None
 
     @property
     def is_empty(self) -> bool:
-        """Whether the call reported neither tokens nor a cost."""
+        """Whether the call reported no tokens."""
         return self == LLMUsage()
 
 

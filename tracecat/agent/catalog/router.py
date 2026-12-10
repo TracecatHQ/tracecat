@@ -9,13 +9,7 @@ from tracecat.agent.access.schemas import (
     WorkspaceAgentModelAccessUpdate,
 )
 from tracecat.agent.access.service import AgentModelAccessService
-from tracecat.agent.catalog.pricing_service import (
-    CUSTOMER_RATES_SCOPE,
-    AgentCatalogPricingService,
-)
 from tracecat.agent.catalog.schemas import (
-    AgentCatalogAdminListResponse,
-    AgentCatalogAdminRead,
     AgentCatalogCreate,
     AgentCatalogListResponse,
     AgentCatalogRead,
@@ -29,38 +23,18 @@ from tracecat.auth.dependencies import (
     OrgUserRole,
     WorkspaceActorRouteRole,
 )
-from tracecat.auth.types import Role
-from tracecat.authz.controls import has_scope, require_scope
-from tracecat.common import UNSET
+from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
-from tracecat.db.models import AgentCatalog
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.pagination import CursorPaginationParams
 
 router = APIRouter(generate_unique_id_function=route_name_unique_id)
 
 
-def _can_manage_customer_rates(role: Role) -> bool:
-    return role.scopes is not None and has_scope(role.scopes, CUSTOMER_RATES_SCOPE)
-
-
-async def _catalog_read(
-    service: AgentCatalogService, row: AgentCatalog, role: Role
-) -> AgentCatalogAdminRead | AgentCatalogRead:
-    """Serialize a catalog row, with customer rates only for org admins."""
-    if _can_manage_customer_rates(role) and role.organization_id is not None:
-        pricing_service = AgentCatalogPricingService(service.session)
-        [read] = await pricing_service.read_with_customer_rates(
-            [row], org_id=role.organization_id
-        )
-        return read
-    return AgentCatalogRead.model_validate(row)
-
-
 @router.get(
     "/organization/agent-catalog",
     tags=["agent-catalog"],
-    response_model=AgentCatalogAdminListResponse | AgentCatalogListResponse,
+    response_model=AgentCatalogListResponse,
 )
 @require_scope("agent:read")
 async def list_catalog(
@@ -70,7 +44,7 @@ async def list_catalog(
     model_name: str | None = Query(None),
     cursor: str | None = Query(None),
     limit: int = Query(50, ge=1, le=100),
-) -> AgentCatalogAdminListResponse | AgentCatalogListResponse:
+) -> AgentCatalogListResponse:
     """List catalog entries with optional filtering and pagination."""
     # Workspace-bound keys must use the workspace-effective model view instead.
     if role.type == "service_account" and role.bound_workspace_id is not None:
@@ -78,22 +52,13 @@ async def list_catalog(
     service = AgentCatalogService(session=session)
     try:
         params = CursorPaginationParams(cursor=cursor, limit=limit)
-        rows, next_cursor = await service.list_catalog(
+        items, next_cursor = await service.list_catalog(
             org_id=role.organization_id,
             provider_filter=provider,
             model_name_filter=model_name,
             cursor_params=params,
         )
-        if _can_manage_customer_rates(role) and role.organization_id is not None:
-            return AgentCatalogAdminListResponse(
-                items=await AgentCatalogPricingService(
-                    session
-                ).read_with_customer_rates(rows, org_id=role.organization_id),
-                next_cursor=next_cursor,
-            )
-        return AgentCatalogListResponse.model_validate(
-            {"items": rows, "next_cursor": next_cursor}
-        )
+        return AgentCatalogListResponse(items=items, next_cursor=next_cursor)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -104,14 +69,14 @@ async def list_catalog(
 @router.get(
     "/organization/agent-catalog/{catalog_id}",
     tags=["agent-catalog"],
-    response_model=AgentCatalogAdminRead | AgentCatalogRead,
+    response_model=AgentCatalogRead,
 )
 @require_scope("agent:read")
 async def get_catalog_entry(
     catalog_id: UUID,
     role: OrgActorRole,
     session: AsyncDBSession,
-) -> AgentCatalogAdminRead | AgentCatalogRead:
+) -> AgentCatalogRead:
     """Get a specific catalog entry."""
     assert role.organization_id is not None  # OrgActorRole guarantees this
     # Workspace-bound keys must use the workspace-effective model view instead.
@@ -128,13 +93,13 @@ async def get_catalog_entry(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
-    return await _catalog_read(service, row, role)
+    return AgentCatalogRead.model_validate(row)
 
 
 @router.post(
     "/organization/agent-catalog",
     tags=["agent-catalog"],
-    response_model=AgentCatalogAdminRead | AgentCatalogRead,
+    response_model=AgentCatalogRead,
     status_code=status.HTTP_201_CREATED,
 )
 @require_scope("agent:create")
@@ -142,21 +107,18 @@ async def create_catalog_entry(
     role: OrgUserRole,
     session: AsyncDBSession,
     params: AgentCatalogCreate = Body(...),
-) -> AgentCatalogAdminRead | AgentCatalogRead:
+) -> AgentCatalogRead:
     """Create an org-scoped catalog entry and auto-enable it at the org level."""
     assert role.organization_id is not None  # OrgUserRole guarantees this
     catalog_service = AgentCatalogService(session=session)
     access_service = AgentModelAccessService(session=session, role=role)
-    metadata = params.model_dump(
-        exclude={"model_provider", "model_name", "customer_rates"}
-    )
+    metadata = params.model_dump(exclude={"model_provider", "model_name"})
     try:
         row = await catalog_service.create_catalog_entry(
             org_id=role.organization_id,
             model_provider=params.model_provider,
             model_name=params.model_name,
             metadata=metadata,
-            customer_rates=params.customer_rates,
         )
     except TracecatValidationError as e:
         raise HTTPException(
@@ -168,13 +130,13 @@ async def create_catalog_entry(
     except TracecatValidationError:
         # Already enabled — ignore duplicate access row
         pass
-    return await _catalog_read(catalog_service, row, role)
+    return AgentCatalogRead.model_validate(row)
 
 
 @router.patch(
     "/organization/agent-catalog/{catalog_id}",
     tags=["agent-catalog"],
-    response_model=AgentCatalogAdminRead | AgentCatalogRead,
+    response_model=AgentCatalogRead,
 )
 @require_scope("agent:update")
 async def update_catalog_entry(
@@ -182,7 +144,7 @@ async def update_catalog_entry(
     role: OrgUserRole,
     session: AsyncDBSession,
     params: AgentCatalogUpdate = Body(...),
-) -> AgentCatalogAdminRead | AgentCatalogRead:
+) -> AgentCatalogRead:
     """Update metadata on an org-scoped catalog entry."""
     assert role.organization_id is not None  # OrgUserRole guarantees this
     service = AgentCatalogService(session=session)
@@ -196,19 +158,13 @@ async def update_catalog_entry(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
-    metadata = params.model_dump(
-        exclude={"model_provider", "customer_rates"}, exclude_unset=True
-    )
+    metadata = params.model_dump(exclude={"model_provider"}, exclude_unset=True)
     try:
         updated = await service.update_catalog_entry(
             row,
             org_id=role.organization_id,
             expected_provider=params.model_provider,
             metadata=metadata,
-            # Omitted keeps the stored rates; an explicit null clears them.
-            customer_rates=params.customer_rates
-            if "customer_rates" in params.model_fields_set
-            else UNSET,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
@@ -220,7 +176,7 @@ async def update_catalog_entry(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
         ) from e
-    return await _catalog_read(service, updated, role)
+    return AgentCatalogRead.model_validate(updated)
 
 
 @router.delete(

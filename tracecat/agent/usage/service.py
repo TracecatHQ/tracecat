@@ -1,20 +1,25 @@
 """Record LLM calls in the agent usage ledger and their sessions' totals."""
 
 import asyncio
+import math
 import uuid
+from collections.abc import Mapping
 from decimal import Decimal
+from typing import Any
 
-from sqlalchemy import Insert, and_, case, func, insert, literal, select, text
+from sqlalchemy import Insert, and_, case, func, insert, literal, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
-from tracecat.agent.catalog.pricing import price_usage
-from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
-from tracecat.agent.gateway_providers import reports_billed_cost
 from tracecat.agent.metrics import record_usage_record_failure
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
-from tracecat.db.models import AgentSession, AgentSessionUsage, AgentUsage
+from tracecat.db.models import (
+    AgentCatalog,
+    AgentSession,
+    AgentSessionUsage,
+    AgentUsage,
+)
 from tracecat.identifiers import InternalServiceID
 from tracecat.logger import logger
 from tracecat.service import BaseWorkspaceService
@@ -31,6 +36,37 @@ _TOTAL_COLUMNS = (
     "cost_usd",
     "unpriced_calls",
 )
+
+
+def _rate(metadata: Mapping[str, Any], key: str) -> Decimal | None:
+    value = metadata.get(key)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return Decimal(str(value)) if math.isfinite(value) and value >= 0 else None
+
+
+def cost_at_catalog_rates(
+    usage: LLMUsage, model_metadata: Mapping[str, Any]
+) -> Decimal | None:
+    """Price ``usage`` at a catalog row's per-token list rates.
+
+    None without both input and output rates. A missing cache rate falls back
+    to the input rate.
+    """
+    input_rate = _rate(model_metadata, "input_cost_per_token")
+    output_rate = _rate(model_metadata, "output_cost_per_token")
+    if input_rate is None or output_rate is None:
+        return None
+    cache_read_rate = _rate(model_metadata, "cache_read_input_token_cost")
+    cache_write_rate = _rate(model_metadata, "cache_creation_input_token_cost")
+    return (
+        usage.input_tokens * input_rate
+        + usage.output_tokens * output_rate
+        + usage.cache_read_tokens
+        * (input_rate if cache_read_rate is None else cache_read_rate)
+        + usage.cache_write_tokens
+        * (input_rate if cache_write_rate is None else cache_write_rate)
+    )
 
 
 def _add_to_session_usage(ledger_insert: Insert) -> Insert:
@@ -94,16 +130,14 @@ class AgentUsageService(BaseWorkspaceService):
     ) -> None:
         """Insert a completed call's ledger row and add it to its session's totals.
 
-        Cost is the reported cost for providers that report their bill, else
-        the catalog row's rates. With neither, ``cost_usd`` is null.
+        Cost is priced at the catalog row's list rates; without them, or
+        without a catalog row, ``cost_usd`` is null.
         """
         cost = (
-            usage.reported_cost_usd
-            if reports_billed_cost(target.model_provider)
-            else None
+            None
+            if target.catalog_id is None
+            else await self._catalog_cost(target.catalog_id, usage)
         )
-        if cost is None and target.catalog_id is not None:
-            cost = await self._catalog_cost(target.catalog_id, usage)
         preset = target.subagent_preset
         ledger_insert = insert(AgentUsage).values(
             organization_id=self.organization_id,
@@ -132,17 +166,17 @@ class AgentUsageService(BaseWorkspaceService):
     async def _catalog_cost(
         self, catalog_id: uuid.UUID, usage: LLMUsage
     ) -> Decimal | None:
-        """Price ``usage`` at a catalog row's rates."""
-        pricing = await AgentCatalogPricingService(self.session).get_call_rates(
-            org_id=self.organization_id, catalog_id=catalog_id
+        """Price ``usage`` at a visible catalog row's list rates."""
+        metadata = await self.session.scalar(
+            select(AgentCatalog.model_metadata).where(
+                AgentCatalog.id == catalog_id,
+                or_(
+                    AgentCatalog.organization_id == self.organization_id,
+                    AgentCatalog.organization_id.is_(None),
+                ),
+            )
         )
-        if pricing is None:
-            return None
-        return price_usage(
-            usage,
-            customer_rates=pricing.customer_rates,
-            list_rates=pricing.list_rates,
-        )
+        return None if metadata is None else cost_at_catalog_rates(usage, metadata)
 
 
 async def record_llm_usage(

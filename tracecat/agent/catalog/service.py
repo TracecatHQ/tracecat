@@ -23,31 +23,13 @@ from tracecat.agent.bedrock import (
 )
 from tracecat.agent.catalog.bundled import get_retired_platform_models
 from tracecat.agent.catalog.lifecycle import read_model_lifecycle
-from tracecat.agent.catalog.pricing import parse_token_rates
-from tracecat.agent.catalog.pricing_service import (
-    CUSTOMER_RATES_SCOPE,
-    AgentCatalogPricingService,
-)
-from tracecat.agent.catalog.schemas import (
-    AgentCatalogRead,
-)
-from tracecat.agent.catalog.types import (
-    MODEL_REFERENCE_METADATA_KEYS,
-    AgentCatalogTokenRates,
-    ModelKey,
-    ModelLifecycle,
-    ModelReplacement,
-)
+from tracecat.agent.catalog.schemas import AgentCatalogRead
+from tracecat.agent.catalog.types import ModelKey, ModelLifecycle, ModelReplacement
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
-from tracecat.authz.controls import check_scopes, require_scope
-from tracecat.common import UNSET, Unset
+from tracecat.authz.controls import require_scope
 from tracecat.db.errors import is_unique_violation
-from tracecat.db.models import (
-    AgentCatalog,
-    AgentCustomProvider,
-    OrganizationSetting,
-)
+from tracecat.db.models import AgentCatalog, AgentCustomProvider, OrganizationSetting
 from tracecat.exceptions import (
     TracecatAuthorizationError,
     TracecatNotFoundError,
@@ -133,24 +115,8 @@ class AgentCatalogService(BaseService):
                 "model_metadata": stmt.excluded.model_metadata,
                 "last_refreshed_at": stmt.excluded.last_refreshed_at,
             },
-        ).returning(
-            AgentCatalog.id,
-            AgentCatalog.model_provider,
-            AgentCatalog.model_name,
         )
-        upserted = (await self.session.execute(stmt)).tuples().all()
-        list_rates_by_key = {
-            ModelKey(entry.model_provider, entry.model_name): parse_token_rates(
-                entry.metadata
-            )
-            for entry in entries
-        }
-        await AgentCatalogPricingService(self.session).sync_platform_list_rates(
-            {
-                catalog_id: list_rates_by_key[ModelKey(provider, name)]
-                for catalog_id, provider, name in upserted
-            }
-        )
+        await self.session.execute(stmt)
         await self.session.commit()
         return len(values)
 
@@ -564,7 +530,7 @@ class AgentCatalogService(BaseService):
         provider_filter: str | None = None,
         model_name_filter: str | None = None,
         cursor_params: CursorPaginationParams | None = None,
-    ) -> tuple[Sequence[AgentCatalog], str | None]:
+    ) -> tuple[list[AgentCatalogRead], str | None]:
         """List catalog entries with filtering and cursor pagination."""
         conditions: list[Any] = []
         if org_id is not None:
@@ -588,13 +554,12 @@ class AgentCatalogService(BaseService):
         cursor_params: CursorPaginationParams | None = None,
     ) -> tuple[list[AgentCatalogRead], str | None]:
         """List platform-owned catalog entries."""
-        rows, next_cursor = await self._list_catalog(
+        return await self._list_catalog(
             conditions=[AgentCatalog.organization_id.is_(None)],
             provider_filter=provider_filter,
             model_name_filter=model_name_filter,
             cursor_params=cursor_params,
         )
-        return [AgentCatalogRead.model_validate(row) for row in rows], next_cursor
 
     async def _list_catalog(
         self,
@@ -603,7 +568,7 @@ class AgentCatalogService(BaseService):
         provider_filter: str | None,
         model_name_filter: str | None,
         cursor_params: CursorPaginationParams | None,
-    ) -> tuple[Sequence[AgentCatalog], str | None]:
+    ) -> tuple[list[AgentCatalogRead], str | None]:
         params = cursor_params or CursorPaginationParams(limit=50)
         if provider_filter:
             conditions.append(AgentCatalog.model_provider == provider_filter)
@@ -652,7 +617,7 @@ class AgentCatalogService(BaseService):
                 sort_value=last_row.created_at,
             )
 
-        return rows, next_cursor
+        return [AgentCatalogRead.model_validate(row) for row in rows], next_cursor
 
     async def upsert_catalog_entry(
         self,
@@ -698,17 +663,13 @@ class AgentCatalogService(BaseService):
         model_provider: str,
         model_name: str,
         metadata: dict[str, Any] | None = None,
-        customer_rates: AgentCatalogTokenRates | None = None,
     ) -> AgentCatalog:
         """Create a new org-scoped catalog entry.
 
         Raises:
-            ScopeDeniedError: ``customer_rates`` is set without ``org:update``.
             TracecatValidationError: A row already exists for
                 ``(org_id, model_provider, model_name)``.
         """
-        if customer_rates is not None:
-            check_scopes(None, CUSTOMER_RATES_SCOPE)
         now = datetime.now(UTC)
         row = AgentCatalog(
             organization_id=org_id,
@@ -720,11 +681,6 @@ class AgentCatalogService(BaseService):
         )
         self.session.add(row)
         try:
-            if customer_rates is not None:
-                await self.session.flush()
-                await AgentCatalogPricingService(self.session).set_customer_rates(
-                    org_id=org_id, catalog_id=row.id, customer_rates=customer_rates
-                )
             await self.session.commit()
         except IntegrityError as err:
             await self.session.rollback()
@@ -748,18 +704,14 @@ class AgentCatalogService(BaseService):
         org_id: UUID,
         expected_provider: str,
         metadata: dict[str, Any] | None,
-        customer_rates: AgentCatalogTokenRates | None | Unset = UNSET,
     ) -> AgentCatalog:
-        """Update metadata, and optionally customer rates, on a pre-fetched org row.
+        """Update metadata on a pre-fetched org-scoped catalog row.
 
         The ``expected_provider`` must match the stored row; model_provider is
         immutable and the request body's discriminator is used purely to pick
-        the correct metadata schema. ``customer_rates=None`` clears the rates.
-        Platform rows (``organization_id IS NULL``) and rows from other orgs
-        are rejected. Setting or clearing rates requires ``org:update``.
+        the correct metadata schema. Platform rows (``organization_id IS NULL``)
+        and rows from other orgs are rejected.
         """
-        if not isinstance(customer_rates, Unset):
-            check_scopes(None, CUSTOMER_RATES_SCOPE)
         if row.organization_id is None or row.organization_id != org_id:
             raise TracecatNotFoundError(f"Catalog entry {row.id} not found")
         if row.model_provider != expected_provider:
@@ -768,36 +720,16 @@ class AgentCatalogService(BaseService):
                 f"got {expected_provider!r}"
             )
         current_metadata = dict(row.model_metadata or {})
-        reference_keys = MODEL_REFERENCE_METADATA_KEYS.get(row.model_provider, ())
-        previous_reference = [current_metadata.get(key) for key in reference_keys]
         if (
             row.model_provider == "bedrock"
             and metadata
-            and not metadata.keys().isdisjoint(reference_keys)
+            and ("inference_profile_id" in metadata or "model_id" in metadata)
         ):
-            # The new reference replaces the old one, and the next Bedrock
-            # refresh re-resolves the foundation model and subscription.
-            for key in (
-                *reference_keys,
-                BEDROCK_FOUNDATION_MODEL_METADATA_KEY,
-                BEDROCK_SUBSCRIPTION_METADATA_KEY,
-            ):
-                current_metadata.pop(key, None)
-        merged_metadata = {**current_metadata, **(metadata or {})}
-        retargeted = previous_reference != [
-            merged_metadata.get(key) for key in reference_keys
-        ]
-        row.model_metadata = merged_metadata
+            # A retargeted row must be re-resolved on the next Bedrock refresh.
+            current_metadata.pop(BEDROCK_FOUNDATION_MODEL_METADATA_KEY, None)
+            current_metadata.pop(BEDROCK_SUBSCRIPTION_METADATA_KEY, None)
+        row.model_metadata = {**current_metadata, **(metadata or {})}
         row.last_refreshed_at = datetime.now(UTC)
-        pricing_service = AgentCatalogPricingService(self.session)
-        if retargeted:
-            # Lock agent_catalog before agent_catalog_pricing, as usage write-backs do.
-            await self.session.flush()
-            await pricing_service.delete_list_rates(org_id=org_id, catalog_id=row.id)
-        if not isinstance(customer_rates, Unset):
-            await pricing_service.set_customer_rates(
-                org_id=org_id, catalog_id=row.id, customer_rates=customer_rates
-            )
         await self.session.commit()
         await self.session.refresh(row)
         return row

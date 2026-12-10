@@ -20,12 +20,6 @@
   Returns JSON with a `concurrency` array. Each entry has `name` (the limit, such as `max_concurrent_actions`), `limit` (null means unlimited), `in_use` (null means usage is unknown, not zero) and `observed_at` (when usage was read).
 </ResponseField>
 
-<ResponseField name="set_agent_catalog_customer_rates" type="tool">
-  Set or clear negotiated per-token USD rates on an organization model.
-
-  Agent usage prices this model's LLM calls with these rates instead of the list rates, which do not reflect enterprise discounts or provisioned throughput. Model refreshes never overwrite them. Works on organization-scoped catalog rows (cloud, gateway, and custom-provider models), not platform models. Requires the `agent:update` and `org:update` scopes.
-</ResponseField>
-
 <ResponseField name="update_workspace_attachment_types" type="tool">
   Configure which file extensions and MIME types case attachments may use.
 

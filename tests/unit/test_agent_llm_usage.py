@@ -29,15 +29,6 @@ from tests.unit.test_agent_llm_proxy import (
 )
 from tracecat.agent import llm as llm_module
 from tracecat.agent import metrics as agent_metrics
-from tracecat.agent.catalog import pricing_service as pricing_service_module
-from tracecat.agent.catalog.enums import PricingSource
-from tracecat.agent.catalog.pricing import (
-    _litellm_cost_map,
-    parse_token_rates,
-    price_usage,
-)
-from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
-from tracecat.agent.catalog.types import AgentCatalogTokenRates
 from tracecat.agent.gateway import TracecatCallbackHandler, user_api_key_auth
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.llm_proxy import LLMRoute
@@ -52,7 +43,7 @@ from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
     usage_from_messages,
 )
-from tracecat.agent.usage.service import record_llm_usage
+from tracecat.agent.usage.service import cost_at_catalog_rates, record_llm_usage
 from tracecat.agent.usage.types import (
     LLMCallTarget,
     LLMUsage,
@@ -63,7 +54,6 @@ from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.db.models import (
     AgentCatalog,
-    AgentCatalogPricing,
     AgentSession,
     AgentUsage,
     Workspace,
@@ -72,8 +62,6 @@ from tracecat.db.models import (
 pytestmark = pytest.mark.usefixtures("db")
 
 _LIST = {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}
-_CUSTOMER = {"input_cost_per_token": 1e-5, "output_cost_per_token": 2e-5}
-_BEDROCK_MODEL_ID = "anthropic.claude-sonnet-4-5-20250929-v1:0"
 
 
 @pytest.fixture
@@ -94,9 +82,7 @@ async def _catalog(
     metadata: dict[str, Any],
     *,
     model_provider: str = "openai",
-    customer_rates: dict[str, Any] | None = None,
     organization_id: uuid.UUID | None = None,
-    rate_organization_id: uuid.UUID | None = None,
 ) -> AgentCatalog:
     row = AgentCatalog(
         organization_id=organization_id,
@@ -105,34 +91,8 @@ async def _catalog(
         model_metadata=metadata,
     )
     session.add(row)
-    await session.flush()
-    pricing_service = AgentCatalogPricingService(session)
-    if organization_id is None:
-        # Mirrors the startup platform sync.
-        await pricing_service.sync_platform_list_rates(
-            {row.id: parse_token_rates(metadata)}
-        )
-    if customer_rates is not None:
-        org_for_rate = rate_organization_id or organization_id
-        assert org_for_rate is not None
-        await pricing_service.set_customer_rates(
-            org_id=org_for_rate,
-            catalog_id=row.id,
-            customer_rates=AgentCatalogTokenRates.model_validate(customer_rates),
-        )
     await session.commit()
     return row
-
-
-async def _stored_list_rates(
-    session: AsyncSession, catalog_id: uuid.UUID
-) -> AgentCatalogPricing | None:
-    return await session.scalar(
-        select(AgentCatalogPricing).where(
-            AgentCatalogPricing.catalog_id == catalog_id,
-            AgentCatalogPricing.source == PricingSource.LIST,
-        )
-    )
 
 
 async def _ledger(session: AsyncSession, session_id: uuid.UUID) -> list[AgentUsage]:
@@ -219,40 +179,26 @@ _CHAT_USAGE_OBJECT = {
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("provider", "usage_cost", "customer_rates", "expected_cost", "unpriced"),
+    ("provider", "metadata", "usage_cost", "expected_cost", "unpriced"),
     [
-        pytest.param("openrouter", {"cost": 0.5}, _CUSTOMER, "0.5", 0, id="openrouter"),
+        pytest.param("openai", _LIST, {}, "0.00013", 0, id="list"),
         pytest.param(
-            "openrouter",
-            {"cost": 0.5, "cost_details": {"upstream_inference_cost": 0.5}},
-            _CUSTOMER,
-            "0.5",
+            "openai",
+            {**_LIST, "cache_read_input_token_cost": 1e-7},
+            {},
+            "0.000112",
             0,
-            id="openrouter-upstream-in-cost",
+            id="cache-read-rate",
         ),
         pytest.param(
             "openrouter",
-            {
-                "cost": 0.5,
-                "is_byok": True,
-                "cost_details": {"upstream_inference_cost": 0.25},
-            },
-            _CUSTOMER,
-            "0.75",
+            _LIST,
+            {"cost": 0.5},
+            "0.00013",
             0,
-            id="openrouter-byok",
+            id="reported-cost-ignored",
         ),
-        pytest.param(
-            "openrouter",
-            {"cost": 0, "is_byok": True, "cost_details": {}},
-            _CUSTOMER,
-            "0.0013",
-            0,
-            id="openrouter-byok-without-upstream",
-        ),
-        pytest.param("openai", {"cost": 0.5}, _CUSTOMER, "0.0013", 0, id="customer"),
-        pytest.param("openai", {}, None, "0.00013", 0, id="list"),
-        pytest.param("anthropic", {}, None, "0", 1, id="unpriced"),
+        pytest.param("anthropic", {}, {}, "0", 1, id="unpriced"),
     ],
 )
 async def test_gateway_success_hook_records_managed_call_once(
@@ -262,17 +208,12 @@ async def test_gateway_success_hook_records_managed_call_once(
     mock_agent_session: AgentSession,
     monkeypatch: pytest.MonkeyPatch,
     provider: str,
+    metadata: dict[str, Any],
     usage_cost: dict[str, Any],
-    customer_rates: dict[str, Any] | None,
     expected_cost: str,
     unpriced: int,
 ) -> None:
-    catalog = await _catalog(
-        session,
-        _LIST if unpriced == 0 else {},
-        customer_rates=customer_rates,
-        rate_organization_id=svc_workspace.organization_id,
-    )
+    catalog = await _catalog(session, metadata)
 
     await _gateway_call(
         monkeypatch,
@@ -294,127 +235,96 @@ async def test_gateway_success_hook_records_managed_call_once(
 
 
 @pytest.mark.anyio
-async def test_first_priced_call_writes_list_rates_back_to_cloud_row(
-    session: AsyncSession,
-    svc_workspace: Workspace,
-    recorder_uses_test_session: None,
-    mock_agent_session: AgentSession,
-) -> None:
-    catalog = await _catalog(
-        session,
-        {"model_id": _BEDROCK_MODEL_ID},
-        model_provider="bedrock",
-        organization_id=svc_workspace.organization_id,
-    )
-    list_rates = _litellm_cost_map()[_BEDROCK_MODEL_ID]
-
-    await record_llm_usage(
-        _attribution(svc_workspace, mock_agent_session.id),
-        service_id="tracecat-agent-executor",
-        target=LLMCallTarget(
-            model_provider="bedrock",
-            model_name=_BEDROCK_MODEL_ID,
-            catalog_id=catalog.id,
-        ),
-        usage=LLMUsage(input_tokens=1000),
-    )
-
-    await session.refresh(catalog)
-    assert catalog.model_metadata == {"model_id": _BEDROCK_MODEL_ID}
-    stored_list = await _stored_list_rates(session, catalog.id)
-    assert stored_list is not None
-    assert stored_list.input_cost_per_token == Decimal(
-        str(list_rates["input_cost_per_token"])
-    )
-    assert stored_list.output_cost_per_token == Decimal(
-        str(list_rates["output_cost_per_token"])
-    )
-    expected = 1000 * Decimal(str(list_rates["input_cost_per_token"]))
-    assert (await _totals(session, mock_agent_session.id))[4] == expected
-
-
-@pytest.mark.anyio
-async def test_list_rate_write_back_skips_row_retargeted_mid_call(
-    session: AsyncSession,
-    svc_workspace: Workspace,
-    recorder_uses_test_session: None,
-    mock_agent_session: AgentSession,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    catalog = await _catalog(
-        session,
-        {"model_id": _BEDROCK_MODEL_ID},
-        model_provider="bedrock",
-        organization_id=svc_workspace.organization_id,
-    )
-    retargeted = {
-        "model_id": _BEDROCK_MODEL_ID,
-        "inference_profile_id": f"us.{_BEDROCK_MODEL_ID}",
-    }
-
-    def retarget_then_lookup(*_: object) -> Any:
-        # The retarget keeps model_id and flushes before the write-back runs.
-        catalog.model_metadata = retargeted
-        return parse_token_rates(_LIST)
-
-    monkeypatch.setattr(
-        pricing_service_module, "lookup_list_rates", retarget_then_lookup
-    )
-    await record_llm_usage(
-        _attribution(svc_workspace, mock_agent_session.id),
-        service_id="tracecat-agent-executor",
-        target=LLMCallTarget(
-            model_provider="bedrock",
-            model_name=_BEDROCK_MODEL_ID,
-            catalog_id=catalog.id,
-        ),
-        usage=LLMUsage(input_tokens=1000),
-    )
-
-    await session.refresh(catalog)
-    assert catalog.model_metadata == retargeted
-    assert await _stored_list_rates(session, catalog.id) is None
-
-
 @pytest.mark.parametrize(
-    ("customer_rates", "list_rates", "cache_rates"),
+    ("model_provider", "metadata", "org_owned", "expected_cost"),
     [
+        pytest.param("openai", _LIST, False, Decimal("0.001"), id="platform-row"),
+        pytest.param("bedrock", _LIST, True, Decimal("0.001"), id="org-row-with-rates"),
         pytest.param(
-            _CUSTOMER,
-            {**_LIST, "cache_read_input_token_cost": 1e-7},
-            (Decimal("1E-7"), Decimal("0.00001")),
-            id="customer-falls-back-to-list-cache-rate",
-        ),
-        pytest.param(
-            {**_CUSTOMER, "cache_creation_input_token_cost": 3e-5},
-            _LIST,
-            (Decimal("0.00001"), Decimal("0.00003")),
-            id="customer-cache-rate-wins",
-        ),
-        pytest.param(
+            "bedrock",
+            {"model_id": "anthropic.claude-sonnet-4-5-20250929-v1:0"},
+            True,
             None,
-            _LIST,
-            (Decimal("0.000001"), Decimal("0.000001")),
-            id="list-falls-back-to-input-rate",
+            id="cloud-row-without-rates",
         ),
     ],
 )
-def test_missing_cache_rates_fall_back_to_list_cache_then_input_rate(
-    customer_rates: dict[str, Any] | None,
-    list_rates: dict[str, Any],
-    cache_rates: tuple[Decimal, Decimal],
+async def test_call_is_priced_at_its_catalog_rows_list_rates(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+    model_provider: str,
+    metadata: dict[str, Any],
+    org_owned: bool,
+    expected_cost: Decimal | None,
 ) -> None:
-    def price(usage: LLMUsage) -> Decimal | None:
-        return price_usage(
-            usage,
-            customer_rates=parse_token_rates(customer_rates),
-            list_rates=parse_token_rates(list_rates),
-        )
+    catalog = await _catalog(
+        session,
+        metadata,
+        model_provider=model_provider,
+        organization_id=svc_workspace.organization_id if org_owned else None,
+    )
 
-    assert (
-        price(LLMUsage(cache_read_tokens=1)),
-        price(LLMUsage(cache_write_tokens=1)),
-    ) == cache_rates
+    await record_llm_usage(
+        _attribution(svc_workspace, mock_agent_session.id),
+        service_id="tracecat-agent-executor",
+        target=LLMCallTarget(
+            model_provider=model_provider,
+            model_name=catalog.model_name,
+            catalog_id=catalog.id,
+        ),
+        usage=LLMUsage(input_tokens=1000),
+    )
+
+    [row] = await _ledger(session, mock_agent_session.id)
+    assert row.cost_usd == expected_cost
+
+
+@pytest.mark.anyio
+async def test_call_without_a_visible_catalog_row_is_unpriced(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+) -> None:
+    await record_llm_usage(
+        _attribution(svc_workspace, mock_agent_session.id),
+        service_id="tracecat-agent-executor",
+        target=LLMCallTarget(
+            model_provider="openai", model_name="gone", catalog_id=uuid.uuid4()
+        ),
+        usage=LLMUsage(input_tokens=1000),
+    )
+
+    assert (await _totals(session, mock_agent_session.id))[4:] == (Decimal(0), 1)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        pytest.param(
+            {
+                **_LIST,
+                "cache_read_input_token_cost": 1e-7,
+                "cache_creation_input_token_cost": 3e-6,
+            },
+            Decimal("0.0000031"),
+            id="cache-rates",
+        ),
+        pytest.param(_LIST, Decimal("0.000002"), id="cache-falls-back-to-input"),
+        pytest.param({"input_cost_per_token": 1e-6}, None, id="no-output-rate"),
+        pytest.param({**_LIST, "input_cost_per_token": -1e-6}, None, id="negative"),
+        pytest.param({**_LIST, "input_cost_per_token": True}, None, id="bool"),
+        pytest.param({**_LIST, "output_cost_per_token": float("nan")}, None, id="nan"),
+        pytest.param({**_LIST, "input_cost_per_token": "1e-6"}, None, id="string"),
+    ],
+)
+def test_cost_at_catalog_rates(
+    metadata: dict[str, Any], expected: Decimal | None
+) -> None:
+    usage = LLMUsage(cache_read_tokens=1, cache_write_tokens=1)
+    assert cost_at_catalog_rates(usage, metadata) == expected
 
 
 def _sse(*events: dict[str, Any]) -> bytes:
@@ -796,11 +706,8 @@ def test_chat_completions_parser_reads_openrouter_cache_writes() -> None:
 
 
 def test_parsers_ignore_non_finite_values() -> None:
-    usage = usage_from_messages(
-        {"input_tokens": float("nan"), "output_tokens": 5, "cost": float("inf")}
-    )
+    usage = usage_from_messages({"input_tokens": float("nan"), "output_tokens": 5})
     assert (usage.input_tokens, usage.output_tokens) == (0, 5)
-    assert usage.reported_cost_usd is None
 
 
 def test_messages_stream_without_usage_is_not_counted() -> None:

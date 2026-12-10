@@ -6,7 +6,6 @@ counts disjoint: input tokens never include cache reads or writes.
 
 import math
 from collections.abc import Mapping
-from decimal import Decimal
 from typing import Any
 
 from tracecat.agent.usage.types import LLMUsage
@@ -28,22 +27,6 @@ def _details(usage: Mapping[str, Any], key: str) -> Mapping[str, Any]:
     return details if isinstance(details, Mapping) else {}
 
 
-def _usd(value: object) -> Decimal | None:
-    number = _finite_number(value)
-    return None if number is None or number < 0 else Decimal(str(number))
-
-
-def _reported_cost(usage: Mapping[str, Any]) -> Decimal | None:
-    if (cost := _usd(usage.get("cost"))) is None:
-        return None
-    if usage.get("is_byok") is not True:
-        return cost
-    # With BYOK, OpenRouter reports its fee as ``cost`` and the upstream apart;
-    # without the upstream amount the call is priced from rates instead.
-    upstream = _usd(_details(usage, "cost_details").get("upstream_inference_cost"))
-    return None if upstream is None else cost + upstream
-
-
 def usage_from_messages(usage: Mapping[str, Any]) -> LLMUsage:
     """Anthropic Messages usage; ``input_tokens`` already excludes cache tokens."""
     return LLMUsage(
@@ -51,7 +34,6 @@ def usage_from_messages(usage: Mapping[str, Any]) -> LLMUsage:
         output_tokens=_count(usage.get("output_tokens")),
         cache_read_tokens=_count(usage.get("cache_read_input_tokens")),
         cache_write_tokens=_count(usage.get("cache_creation_input_tokens")),
-        reported_cost_usd=_reported_cost(usage),
     )
 
 
@@ -62,7 +44,6 @@ def usage_from_responses(usage: Mapping[str, Any]) -> LLMUsage:
         input_tokens=max(_count(usage.get("input_tokens")) - cache_read, 0),
         output_tokens=_count(usage.get("output_tokens")),
         cache_read_tokens=cache_read,
-        reported_cost_usd=_reported_cost(usage),
     )
 
 
@@ -84,5 +65,4 @@ def usage_from_chat_completions(usage: Mapping[str, Any]) -> LLMUsage:
         output_tokens=_count(usage.get("completion_tokens")),
         cache_read_tokens=cache_read,
         cache_write_tokens=cache_write,
-        reported_cost_usd=_reported_cost(usage),
     )

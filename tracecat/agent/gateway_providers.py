@@ -50,8 +50,6 @@ class GatewayProviderSpec:
         litellm_api_base_strips_version: Whether the LiteLLM adapter expects
             the host root rather than the ``/v1`` OpenAI-compatible base.
         requires_api_key: Whether managed LiteLLM calls need a real API key.
-        reports_billed_cost: Whether ``usage.cost`` is the provider's bill.
-            LiteLLM stamps its own estimate there for other providers.
     """
 
     slug: GatewayProviderSlug
@@ -64,7 +62,6 @@ class GatewayProviderSpec:
     default_passthrough: bool
     litellm_api_base_strips_version: bool = False
     requires_api_key: bool = False
-    reports_billed_cost: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +118,6 @@ GATEWAY_PROVIDER_SPECS: dict[str, GatewayProviderSpec] = {
         default_base_url=OPENROUTER_DEFAULT_BASE_URL,
         default_passthrough=False,
         requires_api_key=True,
-        reports_billed_cost=True,
     ),
     CUSTOM_MODEL_PROVIDER_SLUG: GatewayProviderSpec(
         slug=CUSTOM_MODEL_PROVIDER_SLUG,
@@ -155,12 +151,6 @@ def parse_passthrough_flag(value: str | None, *, default: bool = False) -> bool:
     if value is None or not value.strip():
         return default
     return value.strip().lower() in _TRUTHY_FLAGS
-
-
-def reports_billed_cost(provider: str) -> bool:
-    """Return whether ``provider``'s reported ``usage.cost`` is its bill."""
-    spec = GATEWAY_PROVIDER_SPECS.get(provider)
-    return spec is not None and spec.reports_billed_cost
 
 
 def strip_openai_version_suffix(base_url: str) -> str:
