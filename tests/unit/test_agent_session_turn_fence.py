@@ -686,6 +686,74 @@ async def test_same_token_takeover_temporal_rpc_outage_raises_retryable_platform
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
 
 
+async def test_live_successor_retries_after_delayed_predecessor_wins_takeover_cas(
+    seeded: SeededFence,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If a delayed predecessor (r1) commits r0 -> r1 between live successor r2's
+    holder read and takeover CAS, r2 re-reads r1, re-verifies RUNNING, and takes
+    over r1 -> r2 instead of falsely failing with AGENT_SESSION_BUSY."""
+    dsl_token = seeded.session_id
+    workflow_id = f"agent/{dsl_token}"
+    r0_wf_run = f"wf-dsl-r0-{uuid.uuid4()}"
+    r1_wf_run = f"wf-dsl-r1-{uuid.uuid4()}"
+    r2_wf_run = f"wf-dsl-r2-{uuid.uuid4()}"
+    r2_chain = [uuid.uuid4()]
+
+    # Session retains dead execution r0's claim.
+    await _activity_env(r0_wf_run, workflow_id=workflow_id).run(
+        create_session_activity,
+        _create_input(seeded, curr_run_id=dsl_token, require_existing=True),
+    )
+
+    describe_count = 0
+
+    async def _describe_r2() -> MagicMock:
+        nonlocal describe_count
+        describe_count += 1
+        if describe_count == 1:
+            # While r2 is verifying RUNNING after observing r0, delayed r1 commits r0 -> r1.
+            async with seeded.sessions() as db:
+                await db.execute(
+                    sa.update(AgentSession)
+                    .where(
+                        AgentSession.id == seeded.session_id,
+                        AgentSession.turn_claim_run_id == r0_wf_run,
+                    )
+                    .values(turn_claim_run_id=r1_wf_run)
+                )
+                await db.commit()
+        return MagicMock(status=WorkflowExecutionStatus.RUNNING)
+
+    handle = MagicMock()
+    handle.describe = AsyncMock(side_effect=_describe_r2)
+    fake_client = MagicMock()
+    fake_client.get_workflow_handle = MagicMock(return_value=handle)
+    monkeypatch.setattr(
+        "tracecat.agent.session.activities.get_temporal_client",
+        AsyncMock(return_value=fake_client),
+    )
+
+    result = await _activity_env(r2_wf_run, workflow_id=workflow_id).run(
+        create_session_activity,
+        _create_input(
+            seeded,
+            curr_run_id=dsl_token,
+            require_existing=True,
+            trigger_chain=r2_chain,
+            source_wf_exec_id="exec-r2",
+        ),
+    )
+
+    assert result.success is True
+    assert describe_count == 2
+    row = await _fetch_session(seeded, seeded.session_id)
+    assert row.curr_run_id == dsl_token
+    assert row.turn_claim_run_id == r2_wf_run
+    assert row.trigger_chain == r2_chain
+    assert row.source_wf_exec_id == "exec-r2"
+
+
 async def test_concurrent_claims_leave_single_winner_and_loser_clear_cannot_clear_winner(
     seeded: SeededFence,
 ) -> None:

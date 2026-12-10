@@ -261,6 +261,9 @@ async def _push_turn_started(input: CreateSessionInput, curr_run_id: uuid.UUID) 
     )
 
 
+_MAX_SAME_TOKEN_TAKEOVER_ATTEMPTS = 3
+
+
 async def _claim_turn(
     service: AgentSessionService,
     input: CreateSessionInput,
@@ -306,53 +309,65 @@ async def _claim_turn(
     if claimed_row is not None:
         return (claimed_row.workspace_id, claimed_row.active_stream_id)
 
-    holder = (
-        await service.session.execute(
-            select(
-                AgentSession.curr_run_id,
-                AgentSession.turn_claim_run_id,
-            ).where(
-                AgentSession.id == input.session_id,
-                AgentSession.workspace_id == service.workspace_id,
-            )
-        )
-    ).one_or_none()
-    # End the read transaction before any Temporal RPC so no DB transaction stays open.
-    await service.session.rollback()
-    if (
-        holder is not None
-        and holder.curr_run_id == curr_run_id
-        and holder.turn_claim_run_id is not None
-        and holder.turn_claim_run_id != claim_run_id
-    ):
-        workflow_id = activity.info().workflow_id
-        if not workflow_id:
-            raise RuntimeError("Missing workflow_id in Temporal activity context")
-        if await _is_current_workflow_run_open(workflow_id, claim_run_id):
-            takeover_stmt = (
-                update(AgentSession)
-                .where(
+    for _ in range(_MAX_SAME_TOKEN_TAKEOVER_ATTEMPTS):
+        holder = (
+            await service.session.execute(
+                select(
+                    AgentSession.curr_run_id,
+                    AgentSession.turn_claim_run_id,
+                ).where(
                     AgentSession.id == input.session_id,
                     AgentSession.workspace_id == service.workspace_id,
-                    or_(
-                        AgentSession.curr_run_id.is_(None),
-                        and_(
-                            AgentSession.curr_run_id == curr_run_id,
-                            or_(
-                                AgentSession.turn_claim_run_id.is_(None),
-                                AgentSession.turn_claim_run_id
-                                == holder.turn_claim_run_id,
-                            ),
-                        ),
-                    ),
                 )
-                .values(**claim_values)
-                .returning(AgentSession.workspace_id, AgentSession.active_stream_id)
             )
-            taken_row = (await service.session.execute(takeover_stmt)).one_or_none()
-            await service.session.commit()
-            if taken_row is not None:
-                return (taken_row.workspace_id, taken_row.active_stream_id)
+        ).one_or_none()
+        # End the read transaction before any Temporal RPC so no DB transaction stays open.
+        await service.session.rollback()
+        if holder is None or (
+            holder.curr_run_id is not None and holder.curr_run_id != curr_run_id
+        ):
+            break
+
+        expected_prior_claim = holder.turn_claim_run_id
+        if (
+            holder.curr_run_id == curr_run_id
+            and expected_prior_claim is not None
+            and expected_prior_claim != claim_run_id
+        ):
+            workflow_id = activity.info().workflow_id
+            if not workflow_id:
+                raise RuntimeError("Missing workflow_id in Temporal activity context")
+            if not await _is_current_workflow_run_open(workflow_id, claim_run_id):
+                break
+
+        takeover_claim_match = [
+            AgentSession.turn_claim_run_id.is_(None),
+            AgentSession.turn_claim_run_id == claim_run_id,
+        ]
+        if expected_prior_claim is not None:
+            takeover_claim_match.append(
+                AgentSession.turn_claim_run_id == expected_prior_claim
+            )
+        takeover_stmt = (
+            update(AgentSession)
+            .where(
+                AgentSession.id == input.session_id,
+                AgentSession.workspace_id == service.workspace_id,
+                or_(
+                    AgentSession.curr_run_id.is_(None),
+                    and_(
+                        AgentSession.curr_run_id == curr_run_id,
+                        or_(*takeover_claim_match),
+                    ),
+                ),
+            )
+            .values(**claim_values)
+            .returning(AgentSession.workspace_id, AgentSession.active_stream_id)
+        )
+        taken_row = (await service.session.execute(takeover_stmt)).one_or_none()
+        await service.session.commit()
+        if taken_row is not None:
+            return (taken_row.workspace_id, taken_row.active_stream_id)
 
     raise_application_error_from_classification(agent_session_busy())
 
