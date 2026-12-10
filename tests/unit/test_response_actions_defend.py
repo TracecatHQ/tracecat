@@ -1,7 +1,9 @@
 import pytest
+from pydantic import ValidationError
 
 from tracecat.exceptions import TracecatValidationError
 from tracecat.response_actions.defend import (
+    _DefendCatalogFile,
     defend_technique_ids_under,
     get_defend_catalog,
     list_defend_techniques,
@@ -69,3 +71,13 @@ def test_list_filters_by_tactic_and_search() -> None:
     assert [t.id for t in list_defend_techniques(search="d3-pt").techniques] == [
         "D3-PT"
     ]
+
+
+def test_defend_catalog_schema_rejects_malformed_json() -> None:
+    with pytest.raises(ValidationError):
+        _DefendCatalogFile.model_validate_json(
+            '{"version": "1.6.0", "techniques": [{"id": "D3-NI", "name": "Net", '
+            '"tactic": "InvalidTactic", "parent_id": null, "url": "https://example.com"}]}'
+        )
+    with pytest.raises(ValidationError):
+        _DefendCatalogFile.model_validate_json('{"techniques": []}')

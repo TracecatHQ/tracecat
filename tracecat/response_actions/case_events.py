@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 
+from pydantic import TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +39,9 @@ from tracecat.workflow.executions.enums import TemporalSearchAttr
 
 _INTERVAL = timedelta(seconds=30)
 _START_GRACE = timedelta(minutes=10)
+_RESPONSE_ACTIVITY_ADAPTER: TypeAdapter[ResponseActivityVariant] = TypeAdapter(
+    ResponseActivityVariant
+)
 _OUTCOMES = {
     WorkflowExecutionStatus.COMPLETED: ResponseActivityOutcome.SUCCEEDED,
     WorkflowExecutionStatus.FAILED: ResponseActivityOutcome.FAILED,
@@ -165,22 +169,23 @@ def _append_response_outcome(
     started_at: datetime | None = None,
     finished_at: datetime | None = None,
 ) -> None:
+    event = _RESPONSE_ACTIVITY_ADAPTER.validate_python(
+        {"type": dispatch.type, **dispatch.data}
+    )
+    updated = event.model_copy(
+        update={
+            "run_id": run_id,
+            "outcome": outcome,
+            "started_at": started_at,
+            "finished_at": finished_at,
+        }
+    )
     session.add(
         CaseEvent(
             workspace_id=dispatch.workspace_id,
             case_id=dispatch.case_id,
             type=dispatch.type,
-            data={
-                **dispatch.data,
-                "run_id": run_id,
-                "outcome": outcome.value,
-                "started_at": started_at.isoformat()
-                if started_at is not None
-                else None,
-                "finished_at": finished_at.isoformat()
-                if finished_at is not None
-                else None,
-            },
+            data=updated.model_dump(mode="json", exclude={"type"}),
             user_id=dispatch.user_id,
             change_set_id=dispatch.change_set_id,
             created_at=max(dispatch.created_at, finished_at or observed_at),

@@ -114,7 +114,7 @@ async def start_revert_run(
     case_id = await case_of_response_run(
         service.session, service.workspace_id, wf_exec_id, run.correlation_id
     )
-    action_args, payload = build_call_payload(
+    built = build_call_payload(
         revert_target,
         revert_args,
         call=ResponseActionCallKind.REVERT,
@@ -131,14 +131,15 @@ async def start_revert_run(
         target = await service.build_call_target(
             response_action,
             ResponseActionCallKind.REVERT,
-            action_args=action_args,
+            action_args=built.action_args,
+            agent_prompt=built.agent_prompt,
             case_id=case_id,
         )
         response = await start_target(
             service,
             executions,
             target,
-            payload,
+            built.payload,
             correlation_id=run.correlation_id,
             case_id=case_id,
             case_event=lambda execution_id: ResponseRevertEvent(

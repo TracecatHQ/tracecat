@@ -9026,6 +9026,8 @@ async def test_get_agent_preset_authoring_context_includes_output_type_guidance(
 
     class _Model:
         def __init__(self, name: str, provider: str) -> None:
+            self.name = name
+            self.provider = provider
             self._payload = {
                 "name": name,
                 "provider": provider,

@@ -10,7 +10,7 @@ import uuid
 from base64 import urlsafe_b64decode
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 import httpx
@@ -1178,10 +1178,19 @@ async def resolve_role(email: str, workspace_id: WorkspaceID) -> Role:
     return role
 
 
+class WorkspaceListItem(TypedDict):
+    """Workspace metadata returned by MCP workspace-listing helpers."""
+
+    id: str
+    name: str
+    org_id: str
+    org_slug: str
+
+
 async def list_user_workspaces(
     email: str,
     organization_ids: frozenset[OrganizationID] | None = None,
-) -> list[dict[str, str]]:
+) -> list[WorkspaceListItem]:
     """List workspaces accessible to the user.
 
     Users with ``org:workspace:read`` scope (org admins/owners) see every
@@ -1263,7 +1272,7 @@ async def list_user_workspaces(
             if has_scope(scopes, "org:workspace:read"):
                 org_admin_ids.add(oid)
 
-        workspace_map: dict[uuid.UUID, dict[str, str]] = {}
+        workspace_map: dict[uuid.UUID, WorkspaceListItem] = {}
 
         # For orgs where the user is org-admin/owner, list all workspaces in that org.
         if org_admin_ids:
@@ -1446,8 +1455,8 @@ async def resolve_org_role_for_request(
 
 
 async def _filter_ip_allowed_workspaces(
-    email: str, workspaces: list[dict[str, str]]
-) -> list[dict[str, str]]:
+    email: str, workspaces: list[WorkspaceListItem]
+) -> list[WorkspaceListItem]:
     """Drop workspaces whose organization IP allowlist excludes the caller.
 
     Platform superusers bypass organization allowlists, matching the REST API.
@@ -1469,7 +1478,7 @@ async def _filter_ip_allowed_workspaces(
     ]
 
 
-async def list_workspaces_for_request() -> list[dict[str, str]]:
+async def list_workspaces_for_request() -> list[WorkspaceListItem]:
     """List workspaces accessible to the current MCP caller."""
     identity = get_token_identity()
     if identity.email is None:

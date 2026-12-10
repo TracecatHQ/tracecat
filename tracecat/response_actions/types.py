@@ -4,7 +4,7 @@ import datetime
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict
 
 from tracecat.dsl.common import DSLInput
 from tracecat.identifiers.workflow import WorkflowUUID
@@ -116,3 +116,50 @@ class DefendCatalog:
 
     version: str
     techniques: Mapping[str, DefendTechnique]
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSummary:
+    """Slug and display name of an active agent preset."""
+
+    slug: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowSummary:
+    """Alias and display title of a workflow referenced by a response action call."""
+
+    alias: str | None
+    title: str
+
+
+@dataclass(frozen=True, slots=True)
+class RunKey:
+    """Identifies one workflow run attempt by execution ID and Temporal run ID."""
+
+    wf_exec_id: str
+    run_id: str
+
+
+class StoredClassification(TypedDict, total=False):
+    """Persisted security framework technique IDs on a response action."""
+
+    defend: list[str]
+
+
+class AgentCallArgs(TypedDict):
+    """Arguments of the ``ai.preset_agent`` step that runs an agent target."""
+
+    preset: str
+    user_prompt: str
+    session_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class BuiltCallPayload:
+    """Resolved arguments and trigger payload for starting a revert or check."""
+
+    action_args: dict[str, Any] | None
+    payload: Any
+    agent_prompt: str | None = None

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import asynccontextmanager
-from typing import Any
+from datetime import datetime
+from typing import Any, TypedDict
 
 import sqlalchemy as sa
 from sqlalchemy import and_, select, update
@@ -51,7 +52,6 @@ from tracecat.registry.actions.types import IndexEntry
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.response_actions.calls import (
-    AGENT_PROMPT_ARG,
     agent_call_args,
     validate_call_args,
     validate_prompt,
@@ -74,20 +74,41 @@ from tracecat.response_actions.schemas import (
     ResponseActionCall,
     ResponseActionCallRead,
     ResponseActionClassification,
+    ResponseActionClassificationRead,
     ResponseActionCreate,
     ResponseActionRead,
     ResponseActionUpdate,
 )
 from tracecat.response_actions.types import (
     AgentRunSession,
+    AgentSummary,
     ResponseActionRunTarget,
     ResponseActionTarget,
+    RunKey,
     RunRevertState,
+    StoredClassification,
+    WorkflowSummary,
 )
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 
 ACTION_RUN_REF = "run"
+
+
+class _ResponseActionCommonFields(TypedDict):
+    id: uuid.UUID
+    ref: str
+    kind: ResponseActionKind
+    args: dict[str, Any] | None
+    icon: str | None
+    icon_color: str | None
+    classification: ResponseActionClassificationRead
+    revert: ResponseActionCallRead | None
+    check: ResponseActionCallRead | None
+    revertible: bool
+    task_count: int
+    created_at: datetime
+    updated_at: datetime
 
 
 def _name_expr() -> sa.ColumnElement[str]:
@@ -161,8 +182,8 @@ def set_call(
 
 
 def _merge_classification(
-    requested: ResponseActionClassification | None, *, saved: dict[str, list[str]]
-) -> dict[str, list[str]]:
+    requested: ResponseActionClassification | None, *, saved: Mapping[str, list[str]]
+) -> StoredClassification:
     """Build the classification to store from a request and the saved value.
 
     A framework set on ``requested`` replaces its saved list, and an empty list
@@ -174,7 +195,9 @@ def _merge_classification(
     """
     if requested is None:
         return {}
-    classification = dict(saved)
+    classification: StoredClassification = {}
+    if (saved_defend := saved.get("defend")) is not None:
+        classification["defend"] = list(saved_defend)
     if "defend" in requested.model_fields_set:
         technique_ids = normalize_defend_technique_ids(
             requested.defend, saved=saved.get("defend", ())
@@ -184,6 +207,12 @@ def _merge_classification(
         else:
             classification.pop("defend", None)
     return classification
+
+
+def _classification_to_dict(
+    classification: StoredClassification,
+) -> dict[str, list[str]]:
+    return {"defend": classification["defend"]} if "defend" in classification else {}
 
 
 class ResponseActionsService(BaseWorkspaceService):
@@ -294,7 +323,7 @@ class ResponseActionsService(BaseWorkspaceService):
             )
             if workflow_id is not None
         }
-        call_workflows: dict[uuid.UUID, tuple[str | None, str]] = {}
+        call_workflows: dict[uuid.UUID, WorkflowSummary] = {}
         if call_workflow_ids:
             workflow_rows = await self.session.execute(
                 select(Workflow.id, Workflow.alias, Workflow.title).where(
@@ -303,7 +332,7 @@ class ResponseActionsService(BaseWorkspaceService):
                 )
             )
             call_workflows = {
-                workflow_id: (alias, title)
+                workflow_id: WorkflowSummary(alias=alias, title=title)
                 for workflow_id, alias, title in workflow_rows.tuples().all()
             }
 
@@ -322,11 +351,15 @@ class ResponseActionsService(BaseWorkspaceService):
 
         def call_read(target: ResponseActionTarget) -> ResponseActionCallRead | None:
             if target.workflow_id is not None:
-                alias, title = call_workflows.get(target.workflow_id, (None, None))
+                workflow_summary = call_workflows.get(target.workflow_id)
                 return ResponseActionCallRead(
                     workflow_id=WorkflowUUID.new(target.workflow_id).short(),
-                    workflow_alias=alias,
-                    workflow_title=title,
+                    workflow_alias=workflow_summary.alias
+                    if workflow_summary is not None
+                    else None,
+                    workflow_title=workflow_summary.title
+                    if workflow_summary is not None
+                    else None,
                     args=target.args,
                 )
             if target.action_name is not None:
@@ -334,32 +367,34 @@ class ResponseActionsService(BaseWorkspaceService):
                     action_name=target.action_name, args=target.args
                 )
             if target.agent_preset_id is not None:
-                slug, name = agents.get(target.agent_preset_id, (None, None))
+                agent_summary = agents.get(target.agent_preset_id)
                 return ResponseActionCallRead(
-                    agent=slug,
+                    agent=agent_summary.slug if agent_summary is not None else None,
                     agent_preset_id=target.agent_preset_id,
-                    agent_name=name,
+                    agent_name=agent_summary.name
+                    if agent_summary is not None
+                    else None,
                     prompt=target.prompt,
                 )
             return None
 
         items: list[ResponseActionRead] = []
         for response_action in response_actions:
-            common: dict[str, Any] = {
+            common: _ResponseActionCommonFields = {
                 "id": response_action.id,
                 "ref": response_action.ref,
                 "kind": ResponseActionKind(response_action.kind),
                 "args": response_action.args,
                 "icon": response_action.icon,
                 "icon_color": response_action.icon_color,
-                "classification": {
-                    "defend": [
+                "classification": ResponseActionClassificationRead(
+                    defend=[
                         to_defend_technique_read(technique_id)
                         for technique_id in response_action.classification.get(
                             "defend", []
                         )
                     ]
-                },
+                ),
                 "revert": (
                     revert := call_read(
                         call_of(response_action, ResponseActionCallKind.REVERT)
@@ -388,17 +423,21 @@ class ResponseActionsService(BaseWorkspaceService):
                 )
                 continue
             if (agent_preset_id := response_action.agent_preset_id) is not None:
-                slug, name = agents.get(agent_preset_id, (None, None))
+                agent_summary = agents.get(agent_preset_id)
                 items.append(
                     ResponseActionRead(
                         **common,
-                        title=response_action.title or name or "Agent",
+                        title=response_action.title
+                        or (agent_summary.name if agent_summary is not None else None)
+                        or "Agent",
                         description=response_action.description,
-                        agent=slug,
+                        agent=agent_summary.slug if agent_summary is not None else None,
                         agent_preset_id=agent_preset_id,
-                        agent_name=name,
+                        agent_name=agent_summary.name
+                        if agent_summary is not None
+                        else None,
                         prompt=response_action.prompt,
-                        available=slug is not None,
+                        available=agent_summary is not None,
                     )
                 )
                 continue
@@ -422,7 +461,7 @@ class ResponseActionsService(BaseWorkspaceService):
 
     async def _agents(
         self, agent_preset_ids: Collection[uuid.UUID]
-    ) -> dict[uuid.UUID, tuple[str, str]]:
+    ) -> dict[uuid.UUID, AgentSummary]:
         """Slug and name of these agents, leaving out deleted ones."""
         if not agent_preset_ids:
             return {}
@@ -434,7 +473,7 @@ class ResponseActionsService(BaseWorkspaceService):
             )
         )
         return {
-            agent_preset_id: (slug, name)
+            agent_preset_id: AgentSummary(slug=slug, name=name)
             for agent_preset_id, slug, name in rows.tuples().all()
         }
 
@@ -663,7 +702,9 @@ class ResponseActionsService(BaseWorkspaceService):
             "workspace_id": self.workspace_id,
             "title": params.title,
             "description": params.description or None,
-            "classification": _merge_classification(params.classification, saved={}),
+            "classification": _classification_to_dict(
+                _merge_classification(params.classification, saved={})
+            ),
         }
         if params.workflow_id is not None:
             workflow_id = WorkflowUUID.new(params.workflow_id)
@@ -794,8 +835,10 @@ class ResponseActionsService(BaseWorkspaceService):
                 validate_prompt(params.prompt)
                 response_action.prompt = params.prompt
         if "classification" in fields:
-            response_action.classification = _merge_classification(
-                params.classification, saved=response_action.classification
+            response_action.classification = _classification_to_dict(
+                _merge_classification(
+                    params.classification, saved=response_action.classification
+                )
             )
         if "revert" in fields:
             set_call(
@@ -827,7 +870,7 @@ class ResponseActionsService(BaseWorkspaceService):
         """Title stored when no custom one is set: the registry title or agent name."""
         if (agent_preset_id := response_action.agent_preset_id) is not None:
             agent = (await self._agents({agent_preset_id})).get(agent_preset_id)
-            return agent[1] if agent else None
+            return agent.name if agent is not None else None
         if (action_name := response_action.action_name) is None:
             return None
         entry = (await self._index_entries({action_name})).get(action_name)
@@ -948,10 +991,13 @@ class ResponseActionsService(BaseWorkspaceService):
         Args:
             runs: The execution ID and Temporal run ID of each run.
         """
-        states = {run: RunRevertState() for run in runs}
-        if not states:
-            return states
-        wf_exec_ids = {wf_exec_id for wf_exec_id, _ in states}
+        run_keys = [
+            RunKey(wf_exec_id=wf_exec_id, run_id=run_id) for wf_exec_id, run_id in runs
+        ]
+        states_by_key = {key: RunRevertState() for key in run_keys}
+        if not states_by_key:
+            return {}
+        wf_exec_ids = {key.wf_exec_id for key in states_by_key}
         reverts = await self.session.execute(
             select(
                 ResponseActionRevert.wf_exec_id,
@@ -971,11 +1017,13 @@ class ResponseActionsService(BaseWorkspaceService):
         )
         for reverted, run_id, revert, started_at in reverts.tuples().all():
             # A reset run is a new run that the earlier revert does not cover
-            if (state := states.get((reverted, run_id))) is not None:
+            if (
+                state := states_by_key.get(RunKey(wf_exec_id=reverted, run_id=run_id))
+            ) is not None:
                 state.revert_started_at = started_at
                 state.reverted_by = revert
-            for run, state in states.items():
-                if run[0] == revert:
+            for key, state in states_by_key.items():
+                if key.wf_exec_id == revert:
                     state.reverts = reverted
                     state.reverts_run_id = run_id
         checks = await self.session.scalars(
@@ -985,12 +1033,12 @@ class ResponseActionsService(BaseWorkspaceService):
             )
         )
         check_ids = set(checks.all())
-        for run, state in states.items():
-            state.is_check = run[0] in check_ids
-        workflow_ids: dict[tuple[str, str], uuid.UUID] = {}
-        for run in states:
+        for key, state in states_by_key.items():
+            state.is_check = key.wf_exec_id in check_ids
+        workflow_ids: dict[RunKey, uuid.UUID] = {}
+        for key in states_by_key:
             try:
-                workflow_ids[run] = exec_id_to_parts(run[0])[0]
+                workflow_ids[key] = exec_id_to_parts(key.wf_exec_id)[0]
             except ValueError:
                 continue
         has_revert = _has_call(ResponseActionCallKind.REVERT)
@@ -1019,14 +1067,16 @@ class ResponseActionsService(BaseWorkspaceService):
                 revertible_ids |= ids
             if checkable:
                 checkable_ids |= ids
-        for run, wf_id in workflow_ids.items():
-            state = states[run]
+        for key, wf_id in workflow_ids.items():
+            state = states_by_key[key]
             state.response_action_id = response_action_ids.get(wf_id)
             # A revert or a check is not a run of the response action
             is_run = state.reverts is None and not state.is_check
             state.has_revert = wf_id in revertible_ids and is_run
             state.has_check = wf_id in checkable_ids and is_run
-        return states
+        return {
+            (key.wf_exec_id, key.run_id): state for key, state in states_by_key.items()
+        }
 
     async def workflow_trigger_defaults(self, workflow_id: uuid.UUID) -> dict[str, Any]:
         """Saved ``args`` of a workflow's response action: the base of its trigger payload."""
@@ -1146,14 +1196,16 @@ class ResponseActionsService(BaseWorkspaceService):
         kind: ResponseActionCallKind,
         *,
         action_args: dict[str, Any] | None = None,
+        agent_prompt: str | None = None,
         case_id: uuid.UUID | None = None,
     ) -> ResponseActionRunTarget:
         """Resolve what to start for a revert or a check of this response action.
 
         Args:
             action_args: Arguments of an action target, in place of the saved
-                ones. For an agent target, its prompt under ``user_prompt``
-                replaces the saved prompt.
+                ones.
+            agent_prompt: Rewritten prompt of an agent target, in place of the
+                saved prompt.
             case_id: The case the run is for. An agent's session is listed
                 under it.
 
@@ -1163,9 +1215,11 @@ class ResponseActionsService(BaseWorkspaceService):
         target = call_of(response_action, kind)
         if not target.is_set:
             raise TracecatValidationError(f"The response action has no {kind.value}")
-        prompt = target.prompt
-        if action_args is not None and target.agent_preset_id is not None:
-            prompt = action_args[AGENT_PROMPT_ARG]
+        prompt = (
+            agent_prompt
+            if agent_prompt is not None and target.agent_preset_id is not None
+            else target.prompt
+        )
         return await self._build_target(
             response_action,
             ResponseActionTarget(
@@ -1319,9 +1373,8 @@ class ResponseActionsService(BaseWorkspaceService):
             )
             if agent is None:
                 raise TracecatValidationError("The agent no longer exists")
-            slug, name = agent
             action_name = PlatformAction.AI_PRESET_AGENT.value
-            title = response_action.title or name
+            title = response_action.title or agent.name
             if title_suffix is not None:
                 title = f"{title} ({title_suffix})"
             registry_lock = await self._resolve_lock(action_name)
@@ -1331,8 +1384,10 @@ class ResponseActionsService(BaseWorkspaceService):
                 title=title,
                 case_id=case_id,
             )
-            args = agent_call_args(
-                agent=slug, prompt=target.prompt, session_id=agent_session_id
+            args: dict[str, Any] = dict(
+                agent_call_args(
+                    agent=agent.slug, prompt=target.prompt, session_id=agent_session_id
+                )
             )
         elif target.action_name is not None:
             action_name = title = target.action_name

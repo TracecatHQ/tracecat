@@ -938,3 +938,29 @@ async def test_check_rejects_runs_it_cannot_check(
     with pytest.raises(TracecatValidationError, match="no longer be read"):
         await check(wf_exec_id)
     assert len(executions.started) == started
+
+
+def test_build_call_payload_returns_typed_agent_prompt() -> None:
+    from tracecat.response_actions.calls import build_call_payload, call_args_of
+    from tracecat.response_actions.types import BuiltCallPayload, ResponseActionTarget
+
+    target = ResponseActionTarget(
+        agent_preset_id=uuid.uuid4(),
+        prompt="Verify ${{ TRIGGER.host }} with ${{ RUN.result.ticket }}",
+    )
+    call_args = call_args_of(target, ResponseActionCallKind.CHECK)
+    built = build_call_payload(
+        target,
+        call_args,
+        call=ResponseActionCallKind.CHECK,
+        inputs={"host": "db-1"},
+        result={"ticket": "INC-9"},
+        keep_case_task=False,
+    )
+    assert isinstance(built, BuiltCallPayload)
+    assert built.action_args is None
+    assert (
+        built.agent_prompt
+        == "Verify ${{ TRIGGER.inputs.host }} with ${{ TRIGGER.result.ticket }}"
+    )
+    assert built.payload == {"inputs": {"host": "db-1"}, "result": {"ticket": "INC-9"}}
