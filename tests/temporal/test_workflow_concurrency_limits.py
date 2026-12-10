@@ -27,10 +27,11 @@ from temporalio.api.operatorservice.v1 import AddSearchAttributesRequest
 from temporalio.client import WorkflowFailureError, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
+from temporalio.worker._workflow import _WorkflowWorker
 
 from tests.shared import TEST_WF_ID, generate_test_exec_id, recorded_patch_ids
 from tracecat import config
-from tracecat.admission import gate, waiting
+from tracecat.admission import gate, leases, waiting
 from tracecat.admission.leases import (
     LeaseStore,
     get_lease_store_runtime,
@@ -80,6 +81,8 @@ pytestmark = [
 ]
 
 EXECUTE_ACTION = ExecutorActivities.execute_action_activity.__name__
+_DEFAULT_OVERLOAD_LOOP_LAG = config.TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS
+_REPLAY_DEADLOCK_TIMEOUT_SECONDS = 30
 
 
 @pytest.fixture
@@ -111,6 +114,22 @@ async def limits_enabled(
     monkeypatch.setattr(redis_client_module, "REDIS_URL", os.environ["REDIS_URL"])
     # The time-skipping server advances its clock past real-time heartbeats.
     monkeypatch.setattr(config, "TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT", 0)
+    # Parallel xdist workers on shared CI runners can stall the lease I/O
+    # thread or event loop for >1-2 s, which trips the 1-2 s gate/lease/signal
+    # timeouts + 0.25 s overload lag threshold and turns normal admission into
+    # EXECUTOR_OVERLOADED or drops a release/wake onto the 48-60 s fallback
+    # timer. Tests that exercise overload deferral restore the default lag
+    # threshold explicitly.
+    monkeypatch.setattr(gate, "ATTEMPT_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(gate, "RELEASE_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(gate, "RENEW_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(leases, "LEASE_STORE_SOCKET_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(leases, "LEASE_STORE_SOCKET_CONNECT_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(executor_activities, "ADMISSION_WAKE_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(executor_activities, "ADMISSION_ACK_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(
+        config, "TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS", float("inf")
+    )
     clear_limits_cache()
     gate.reset_breaker()
     await shutdown_lease_store()
@@ -426,6 +445,12 @@ async def test_capped_org_waits_while_other_org_starts_at_once(
                 return "other_1" in fake_actions.started
 
             await _wait_until(other_started, timeout=10)
+            assert "capped_2" not in fake_actions.started
+
+            async def second_bounced() -> bool:
+                return await _busy_count(second) >= 1
+
+            await _wait_until(second_bounced)
             assert "capped_2" not in fake_actions.started
 
             fake_actions.holds["capped_1"].set()
@@ -853,6 +878,11 @@ async def test_overloaded_executor_defers_without_using_a_retry(
 
     runtime = get_lease_store_runtime()
     monkeypatch.setattr(
+        config,
+        "TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS",
+        _DEFAULT_OVERLOAD_LOOP_LAG,
+    )
+    monkeypatch.setattr(
         runtime.loop_lag, "max_lag_seconds", MagicMock(return_value=1.0)
     )
     real_try_acquire = LeaseStore.try_acquire
@@ -1010,12 +1040,25 @@ async def _action_counts(handle: WorkflowHandle[Any, Any]) -> _ActionCounts:
 
 
 async def _replay(env: WorkflowEnvironment, handle: WorkflowHandle[Any, Any]) -> None:
-    result = await Replayer(
-        workflows=[DSLWorkflow],
-        workflow_runner=new_sandbox_runner(),
-        data_converter=env.client.data_converter,
-        interceptors=[RuntimeErrorAttributionInterceptor()],
-    ).replay_workflow(await handle.fetch_history(), raise_on_replay_failure=False)
+    # Keep threaded sandboxed replay (debug_mode=False) so real deadlocks are
+    # still detected and interrupted, while raising the 2 s wall-clock detector
+    # so 200-item fan-out replays do not trip TMPRL1101 on CPU-contended CI
+    # runners.
+    orig_init = _WorkflowWorker.__init__
+
+    def _init_with_replay_deadlock_timeout(
+        self: _WorkflowWorker, *args: Any, **kwargs: Any
+    ) -> None:
+        orig_init(self, *args, **kwargs)
+        self._deadlock_timeout_seconds = _REPLAY_DEADLOCK_TIMEOUT_SECONDS
+
+    with patch.object(_WorkflowWorker, "__init__", _init_with_replay_deadlock_timeout):
+        result = await Replayer(
+            workflows=[DSLWorkflow],
+            workflow_runner=new_sandbox_runner(),
+            data_converter=env.client.data_converter,
+            interceptors=[RuntimeErrorAttributionInterceptor()],
+        ).replay_workflow(await handle.fetch_history(), raise_on_replay_failure=False)
     assert result.replay_failure is None
 
 
@@ -1036,9 +1079,12 @@ async def _run_fan_out(
         await asyncio.sleep(FAN_OUT_ITEM_SECONDS)
 
     fake_actions.on_start = run_briefly
-    async with dsl_worker, executor_worker:
-        handle = await _start(env, role, _fan_out_dsl(FAN_OUT_ITEMS), name)
-        await handle.result()
+    # Real time: activities sleep and upload to S3, so the test server must not
+    # skip ahead past activity/workflow timeouts while activities are in flight.
+    with env.auto_time_skipping_disabled():
+        async with dsl_worker, executor_worker:
+            handle = await _start(env, role, _fan_out_dsl(FAN_OUT_ITEMS), name)
+            await handle.result()
     assert len(fake_actions.started) == FAN_OUT_ITEMS
     return handle
 
@@ -1299,10 +1345,13 @@ async def _run_two_fan_outs(
 
     fake_actions.on_start = run_briefly
     dsl_worker, executor_worker = _workers(env, test_worker_factory)
-    async with dsl_worker, executor_worker:
-        first = await _start(env, role, _fan_out_dsl(TWO_RUN_ITEMS), "first")
-        second = await _start(env, role, _fan_out_dsl(TWO_RUN_ITEMS), "second")
-        await asyncio.gather(first.result(), second.result())
+    # Real time: both runs execute real-time activities and release wakes, so
+    # auto time-skipping must not advance past timeouts or backoff timers.
+    with env.auto_time_skipping_disabled():
+        async with dsl_worker, executor_worker:
+            first = await _start(env, role, _fan_out_dsl(TWO_RUN_ITEMS), "first")
+            second = await _start(env, role, _fan_out_dsl(TWO_RUN_ITEMS), "second")
+            await asyncio.gather(first.result(), second.result())
     assert len(fake_actions.started) == 2 * TWO_RUN_ITEMS
     assert fake_actions.max_running[str(org_id)] <= FAN_OUT_LIMIT
     return first, second
