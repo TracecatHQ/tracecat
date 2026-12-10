@@ -2694,6 +2694,65 @@ class TriggerEmissionReceipt(Base):
     )
 
 
+TRIGGER_DISPATCH_OUTCOME_STATUS_CHECK = (
+    "status IN ('started', 'retryable_failed', 'dropped')"
+)
+
+
+class TriggerDispatchOutcome(Base):
+    """Per-binding dispatch outcome for one ``event_outbox`` row.
+
+    Written in the same transaction that finishes, retries, or stops the
+    outbox row. Survives deletion of the delivered ``event_outbox`` row so
+    partial and undelivered dispatches leave a durable record instead of
+    vanishing silently. Retries read terminal rows here (``started`` and
+    ``dropped``) so only bindings that still need delivery are re-attempted,
+    using the original ``occurrence_key``.
+    """
+
+    __tablename__ = "trigger_dispatch_outcome"
+    __table_args__ = (
+        CheckConstraint(TRIGGER_DISPATCH_OUTCOME_STATUS_CHECK, name="status"),
+        CheckConstraint("attempts >= 1", name="attempts_positive"),
+        UniqueConstraint("outbox_id", "binding_id"),
+        Index(
+            "ix_trigger_dispatch_outcome_workspace_id_occurrence_key",
+            "workspace_id",
+            "occurrence_key",
+        ),
+        Index(
+            "ix_trigger_dispatch_outcome_workspace_id_created_at",
+            "workspace_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    outbox_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    trigger_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    binding_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    occurrence_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    attempts: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
 class EventOutbox(Base):
     """One received event (one object) that still has to start its targets.
 

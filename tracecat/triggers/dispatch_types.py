@@ -5,12 +5,46 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import Any, Literal
 
 from tracecat.dsl.common import DSLInput
 from tracecat.registry.lock.types import RegistryLock
 
 type StartOutcome = Literal["started", "already_started", "dropped"]
+type TerminalDropReason = Literal[
+    "permanent_drop",
+    "attempt_cap_reached",
+    "lease_expired_at_cap",
+    "permanent_match_error",
+]
+
+
+class BindingOutcomeStatus(StrEnum):
+    """Per-binding start status recorded in ``trigger_dispatch_outcome``."""
+
+    STARTED = "started"
+    RETRYABLE_FAILED = "retryable_failed"
+    DROPPED = "dropped"
+
+
+class RowDeliveryStatus(StrEnum):
+    """Overall delivery outcome of a finished or stopped outbox row."""
+
+    DELIVERED = "delivered"
+    PARTIAL = "partial"
+    UNDELIVERED = "undelivered"
+
+
+@dataclass(frozen=True, slots=True)
+class BindingOutcome:
+    """Outcome of attempting one binding for an outbox row."""
+
+    binding_id: uuid.UUID
+    trigger_id: uuid.UUID
+    target_type: str
+    status: BindingOutcomeStatus
+    error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +53,9 @@ class RowOutcome:
 
     error: str | None = None
     deferred: bool = False
+    binding_outcomes: tuple[BindingOutcome, ...] = ()
+    deferred_targets: tuple[Target, ...] = ()
+    terminal_drop_error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,3 +142,5 @@ class BatchResult:
     retrying: int
     stopped: int
     deferred: int = 0
+    partial: int = 0
+    undelivered: int = 0

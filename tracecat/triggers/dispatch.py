@@ -30,9 +30,11 @@ import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import TypedDict
 
 from opentelemetry import metrics
 from sqlalchemy import and_, delete, func, select, text, tuple_, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.session.service import (
@@ -41,7 +43,7 @@ from tracecat.agent.session.service import (
 )
 from tracecat.auth.types import Role
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
-from tracecat.db.models import EventOutbox, Workspace
+from tracecat.db.models import EventOutbox, TriggerDispatchOutcome, Workspace
 from tracecat.db.rls import set_rls_context
 from tracecat.logger import logger
 from tracecat.sanitization import redact_sensitive_text
@@ -52,12 +54,16 @@ from tracecat.triggers.dispatch_types import (
     AgentTarget,
     Backlog,
     BatchResult,
+    BindingOutcome,
+    BindingOutcomeStatus,
     ClaimedRow,
     ExtensionTarget,
     PublishedWorkflow,
+    RowDeliveryStatus,
     RowOutcome,
     StartOutcome,
     Target,
+    TerminalDropReason,
     WorkflowTarget,
 )
 from tracecat.triggers.enums import TriggerKind, TriggerTargetType
@@ -99,6 +105,10 @@ slow failing targets ahead of it cannot use up its attempts.
 """
 LAST_ERROR_MAX_LENGTH = 2_000
 LEASE_EXPIRED_ERROR = "The last attempt's lease ran out before it finished"
+_OUTCOME_UPSERT_CHUNK_SIZE = 500
+_TERMINAL_BINDING_STATUSES = frozenset(
+    {BindingOutcomeStatus.STARTED, BindingOutcomeStatus.DROPPED}
+)
 
 _METER = metrics.get_meter("tracecat.triggers")
 _ROWS = _METER.create_counter(
@@ -107,6 +117,20 @@ _ROWS = _METER.create_counter(
         "Outbox rows finished by the trigger dispatcher, by outcome: delivered "
         "(row deleted), retrying (left for another attempt) or stopped (attempt "
         "cap reached)."
+    ),
+)
+_DELIVERY_OUTCOMES = _METER.create_counter(
+    "triggers.dispatch.delivery_outcomes",
+    description=(
+        "Terminal outbox rows classified by per-binding delivery outcome: "
+        "delivered, partial, or undelivered."
+    ),
+)
+_TERMINAL_DROPS = _METER.create_counter(
+    "triggers.dispatch.terminal_drops",
+    description=(
+        "Terminal trigger dispatch drops or attempt-cap stops requiring "
+        "owner attention."
     ),
 )
 _OLDEST_READY_AGE = _METER.create_gauge(
@@ -118,6 +142,183 @@ _STOPPED_ROWS = _METER.create_gauge(
     "triggers.outbox.stopped_rows",
     description="Outbox rows that hit the attempt cap and no longer retry.",
 )
+
+
+class _OutcomeRowValues(TypedDict):
+    """Column payload for one ``trigger_dispatch_outcome`` upsert row."""
+
+    workspace_id: uuid.UUID
+    outbox_id: int
+    trigger_id: uuid.UUID
+    binding_id: uuid.UUID
+    occurrence_key: str
+    kind: str
+    target_type: str
+    status: str
+    attempts: int
+    last_error: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _StartAttempt:
+    """Outcome of starting one binding, carrying a redacted reason on drop."""
+
+    outcome: StartOutcome
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _FinishSummary:
+    """Terminal row counts produced by ``TriggerOutboxDispatcher._finish``."""
+
+    stopped: int
+    partial: int
+    undelivered: int
+
+
+def classify_row_delivery_status(
+    statuses: Sequence[BindingOutcomeStatus],
+) -> RowDeliveryStatus:
+    """Classify a terminal outbox row from its per-binding statuses.
+
+    - ``delivered``: all matched bindings started (or no bindings matched).
+    - ``partial``: at least one binding started and at least one failed/dropped.
+    - ``undelivered``: no bindings started and at least one failed/dropped.
+    """
+    if not statuses:
+        return RowDeliveryStatus.DELIVERED
+    started = sum(status is BindingOutcomeStatus.STARTED for status in statuses)
+    if started == len(statuses):
+        return RowDeliveryStatus.DELIVERED
+    if started > 0:
+        return RowDeliveryStatus.PARTIAL
+    return RowDeliveryStatus.UNDELIVERED
+
+
+def _emit_terminal_drop_alert(
+    *,
+    outbox_id: int,
+    workspace_id: uuid.UUID,
+    kind: str,
+    trigger_id: uuid.UUID | None,
+    occurrence_key: str,
+    delivery_status: RowDeliveryStatus,
+    reason: TerminalDropReason,
+    attempts: int,
+    dropped_binding_ids: Sequence[uuid.UUID],
+    started_binding_ids: Sequence[uuid.UUID],
+    error: str | None = None,
+) -> None:
+    """Emit structured owner-alert log and metric for a terminal drop or stop.
+
+    The trigger dispatcher has no external owner-notification channel; alerts
+    are routed via structured error logs and ``triggers.dispatch.terminal_drops``.
+    """
+    _TERMINAL_DROPS.add(
+        1,
+        {"reason": reason, "delivery_status": delivery_status.value},
+    )
+    message = (
+        "Trigger event stopped retrying after the attempt cap"
+        if reason == "attempt_cap_reached"
+        else "Trigger event delivery suffered a terminal drop"
+    )
+    logger.error(
+        message,
+        alert_type="trigger_dispatch_terminal_drop",
+        outbox_id=outbox_id,
+        workspace_id=str(workspace_id),
+        kind=kind,
+        trigger_id=str(trigger_id) if trigger_id is not None else None,
+        occurrence_key=occurrence_key,
+        delivery_status=delivery_status.value,
+        reason=reason,
+        attempts=attempts,
+        dropped_binding_ids=sorted(str(b) for b in dropped_binding_ids),
+        started_binding_ids=sorted(str(b) for b in started_binding_ids),
+        error=redact_sensitive_text(error)[:LAST_ERROR_MAX_LENGTH]
+        if error is not None
+        else None,
+    )
+
+
+async def _load_prior_outcomes(
+    session: AsyncSession, outbox_ids: Sequence[int]
+) -> dict[int, dict[uuid.UUID, BindingOutcomeStatus]]:
+    """Read already-recorded per-binding statuses for a batch of outbox rows."""
+    if not outbox_ids:
+        return {}
+    rows = await session.execute(
+        select(
+            TriggerDispatchOutcome.outbox_id,
+            TriggerDispatchOutcome.binding_id,
+            TriggerDispatchOutcome.status,
+        ).where(TriggerDispatchOutcome.outbox_id.in_(outbox_ids))
+    )
+    prior: dict[int, dict[uuid.UUID, BindingOutcomeStatus]] = {}
+    for outbox_id, binding_id, status in rows.tuples():
+        prior.setdefault(outbox_id, {})[binding_id] = BindingOutcomeStatus(status)
+    return prior
+
+
+async def _upsert_binding_outcomes(
+    session: AsyncSession, values: Sequence[_OutcomeRowValues]
+) -> None:
+    """Upsert per-binding outcomes monotonically inside the caller's tx."""
+    if not values:
+        return
+    # Deduplicate by (outbox_id, binding_id) so ON CONFLICT DO UPDATE never
+    # sees the same key twice in one statement.
+    deduped: dict[tuple[int, uuid.UUID], _OutcomeRowValues] = {}
+    for item in values:
+        deduped[(item["outbox_id"], item["binding_id"])] = item
+    rows_list = list(deduped.values())
+    for start in range(0, len(rows_list), _OUTCOME_UPSERT_CHUNK_SIZE):
+        chunk = rows_list[start : start + _OUTCOME_UPSERT_CHUNK_SIZE]
+        stmt = pg_insert(TriggerDispatchOutcome).values(chunk)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[
+                TriggerDispatchOutcome.outbox_id,
+                TriggerDispatchOutcome.binding_id,
+            ],
+            set_={
+                "status": stmt.excluded.status,
+                "attempts": TriggerDispatchOutcome.attempts + 1,
+                "last_error": stmt.excluded.last_error,
+                "updated_at": func.now(),
+            },
+            where=TriggerDispatchOutcome.status
+            == BindingOutcomeStatus.RETRYABLE_FAILED.value,
+        )
+        await session.execute(stmt)
+
+
+async def _mark_retryable_outcomes_dropped(
+    session: AsyncSession,
+    outbox_ids: Sequence[int],
+    *,
+    fallback_error: str | None = None,
+) -> None:
+    """Promote remaining retryable_failed outcomes to dropped on terminal stop."""
+    if not outbox_ids:
+        return
+    values: dict[str, object] = {
+        "status": BindingOutcomeStatus.DROPPED.value,
+        "updated_at": func.now(),
+    }
+    if fallback_error is not None:
+        values["last_error"] = func.coalesce(
+            TriggerDispatchOutcome.last_error, fallback_error
+        )
+    await session.execute(
+        update(TriggerDispatchOutcome)
+        .where(
+            TriggerDispatchOutcome.outbox_id.in_(outbox_ids),
+            TriggerDispatchOutcome.status
+            == BindingOutcomeStatus.RETRYABLE_FAILED.value,
+        )
+        .values(**values)
+    )
 
 
 class StartDeferred(Exception):
@@ -202,6 +403,10 @@ class BatchContext:
     """Everything a batch looked up once, read by every start."""
 
     targets: dict[int, list[Target]] = field(default_factory=dict)
+    prior_outcomes: dict[int, dict[uuid.UUID, BindingOutcomeStatus]] = field(
+        default_factory=dict
+    )
+    """Previously recorded per-binding statuses keyed by ``outbox_id``."""
     entitled: set[tuple[uuid.UUID, str]] = field(default_factory=set)
     """(workspace, event kind) pairs whose organization has the kind's feature."""
     roles: dict[uuid.UUID, Role] = field(default_factory=dict)
@@ -263,14 +468,38 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
     still_ready = and_(
         EventOutbox.id.in_(ids), EventOutbox.next_attempt_at <= func.now()
     )
-    await session.execute(
-        update(EventOutbox)
-        .where(still_ready, EventOutbox.attempts >= MAX_ATTEMPTS)
-        .values(
-            next_attempt_at=None,
-            last_error=func.coalesce(EventOutbox.last_error, LEASE_EXPIRED_ERROR),
+    stopped_rows = (
+        (
+            await session.execute(
+                update(EventOutbox)
+                .where(still_ready, EventOutbox.attempts >= MAX_ATTEMPTS)
+                .values(
+                    next_attempt_at=None,
+                    last_error=func.coalesce(
+                        EventOutbox.last_error, LEASE_EXPIRED_ERROR
+                    ),
+                )
+                .returning(
+                    EventOutbox.id,
+                    EventOutbox.workspace_id,
+                    EventOutbox.kind,
+                    EventOutbox.trigger_id,
+                    EventOutbox.occurrence_key,
+                    EventOutbox.attempts,
+                    EventOutbox.last_error,
+                )
+            )
         )
+        .tuples()
+        .all()
     )
+    stopped_outcomes: dict[int, dict[uuid.UUID, BindingOutcomeStatus]] = {}
+    if stopped_rows:
+        stopped_ids = [row[0] for row in stopped_rows]
+        await _mark_retryable_outcomes_dropped(
+            session, stopped_ids, fallback_error=LEASE_EXPIRED_ERROR
+        )
+        stopped_outcomes = await _load_prior_outcomes(session, stopped_ids)
     result = await session.execute(
         update(EventOutbox)
         .where(still_ready, EventOutbox.attempts < MAX_ATTEMPTS)
@@ -309,6 +538,43 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
         for row in result
     }
     await session.commit()
+    for (
+        outbox_id,
+        workspace_id,
+        kind,
+        trigger_id,
+        occurrence_key,
+        attempts,
+        last_error,
+    ) in stopped_rows:
+        per_binding = stopped_outcomes.get(outbox_id, {})
+        delivery_status = (
+            classify_row_delivery_status(list(per_binding.values()))
+            if per_binding
+            else RowDeliveryStatus.UNDELIVERED
+        )
+        _DELIVERY_OUTCOMES.add(1, {"status": delivery_status.value})
+        _emit_terminal_drop_alert(
+            outbox_id=outbox_id,
+            workspace_id=workspace_id,
+            kind=kind,
+            trigger_id=trigger_id,
+            occurrence_key=occurrence_key,
+            delivery_status=delivery_status,
+            reason="lease_expired_at_cap",
+            attempts=attempts,
+            dropped_binding_ids=[
+                bid
+                for bid, status in per_binding.items()
+                if status is BindingOutcomeStatus.DROPPED
+            ],
+            started_binding_ids=[
+                bid
+                for bid, status in per_binding.items()
+                if status is BindingOutcomeStatus.STARTED
+            ],
+            error=last_error,
+        )
     # Keep the pick's order, so starts queue in workspace turns.
     return [claimed[row_id] for row_id in ids if row_id in claimed]
 
@@ -442,7 +708,12 @@ async def _matching_targets(
                     (row_id, 1) if prev is None else (prev[0], prev[1] + 1)
                 )
             if startable:
-                targets.setdefault(row_id, []).extend(startable)
+                existing_list = targets.setdefault(row_id, [])
+                seen_bindings = {target.binding_id for target in existing_list}
+                for target in startable:
+                    if target.binding_id not in seen_bindings:
+                        seen_bindings.add(target.binding_id)
+                        existing_list.append(target)
     for (
         ws_id,
         target_ws_id,
@@ -507,21 +778,25 @@ class TriggerOutboxDispatcher:
         }
 
         async with get_async_session_bypass_rls_context_manager() as session:
-            stopped = await self._finish(session, rows, outcomes)
+            summary = await self._finish(
+                session, rows, outcomes, context.prior_outcomes
+            )
         failed = sum(o.error is not None for o in outcomes.values())
         deferred = sum(o.deferred for o in outcomes.values())
         delivered = len(rows) - failed - deferred
         _ROWS.add(delivered, {"outcome": "delivered"})
-        _ROWS.add(failed - stopped, {"outcome": "retrying"})
-        _ROWS.add(stopped, {"outcome": "stopped"})
+        _ROWS.add(failed - summary.stopped, {"outcome": "retrying"})
+        _ROWS.add(summary.stopped, {"outcome": "stopped"})
         _ROWS.add(deferred, {"outcome": "deferred"})
         return BatchResult(
             picked=len(row_ids),
             claimed=len(rows),
             delivered=delivered,
-            retrying=failed - stopped,
-            stopped=stopped,
+            retrying=failed - summary.stopped,
+            stopped=summary.stopped,
             deferred=deferred,
+            partial=summary.partial,
+            undelivered=summary.undelivered,
         )
 
     async def _load_context(
@@ -529,18 +804,28 @@ class TriggerOutboxDispatcher:
     ) -> BatchContext:
         """Read everything the batch's starts need, once, then let go of the DB."""
         match_errors: dict[int, Exception] = {}
+        row_ids = [row.id for row in rows]
         context = BatchContext(
             targets=await _matching_targets(
                 session,
-                [row.id for row in rows],
+                row_ids,
                 rows=rows,
                 match_errors=match_errors,
             ),
+            prior_outcomes=await _load_prior_outcomes(session, row_ids),
             match_errors=match_errors,
         )
+        pending_by_row: dict[int, list[Target]] = {}
         kinds_by_workspace: dict[uuid.UUID, set[str]] = {}
         for row in rows:
-            if row.id in context.targets:
+            prior = context.prior_outcomes.get(row.id, {})
+            pending = [
+                target
+                for target in context.targets.get(row.id, [])
+                if prior.get(target.binding_id) not in _TERMINAL_BINDING_STATUSES
+            ]
+            if pending:
+                pending_by_row[row.id] = pending
                 kinds_by_workspace.setdefault(row.workspace_id, set()).add(row.kind)
         if not kinds_by_workspace:
             return context
@@ -571,7 +856,7 @@ class TriggerOutboxDispatcher:
             target
             for row in rows
             if (row.workspace_id, row.kind) in context.entitled
-            for target in context.targets.get(row.id, [])
+            for target in pending_by_row.get(row.id, [])
         ]
         workflow_workspaces = {
             row.workspace_id
@@ -579,7 +864,7 @@ class TriggerOutboxDispatcher:
             if (row.workspace_id, row.kind) in context.entitled
             and any(
                 isinstance(target, WorkflowTarget)
-                for target in context.targets.get(row.id, [])
+                for target in pending_by_row.get(row.id, [])
             )
         }
         for workspace_id in workflow_workspaces:
@@ -640,6 +925,7 @@ class TriggerOutboxDispatcher:
     ) -> RowOutcome:
         """Start every target of one row and say how it went."""
         if (match_error := context.match_errors.get(row.id)) is not None:
+            err = _error_text(match_error)
             if not isinstance(match_error, RETRYABLE_START_ERRORS) and isinstance(
                 match_error, PERMANENT_START_ERRORS
             ):
@@ -648,10 +934,13 @@ class TriggerOutboxDispatcher:
                     outbox_id=row.id,
                     workspace_id=str(row.workspace_id),
                     kind=row.kind,
-                    error=_error_text(match_error),
+                    error=err,
                 )
-                return RowOutcome()
-            err = _error_text(match_error)
+                return RowOutcome(
+                    terminal_drop_error=f"match {row.kind}: {err}"[
+                        :LAST_ERROR_MAX_LENGTH
+                    ]
+                )
             logger.warning(
                 "Trigger handler failed to match row; the row will retry",
                 outbox_id=row.id,
@@ -676,6 +965,14 @@ class TriggerOutboxDispatcher:
                 )
                 record_extension_skip("no_installed_handler", "dispatch")
             return RowOutcome()
+        prior = context.prior_outcomes.get(row.id, {})
+        pending_targets = [
+            target
+            for target in targets
+            if prior.get(target.binding_id) not in _TERMINAL_BINDING_STATUSES
+        ]
+        if not pending_targets:
+            return RowOutcome()
         if (row.workspace_id, row.kind) not in context.entitled:
             logger.info(
                 "Dropping trigger event; the organization lacks the entitlement",
@@ -685,33 +982,73 @@ class TriggerOutboxDispatcher:
             )
             return RowOutcome()
         results = await asyncio.gather(
-            *(self._start(row, target, context, slots) for target in targets),
+            *(self._start(row, target, context, slots) for target in pending_targets),
             return_exceptions=True,
         )
         errors: list[str] = []
-        deferred = False
-        for target, result in zip(targets, results, strict=True):
+        deferred_targets: list[Target] = []
+        binding_outcomes: list[BindingOutcome] = []
+        for target, result in zip(pending_targets, results, strict=True):
             target_type = _target_type(target)
             if isinstance(result, StartDeferred):
-                deferred = True
+                deferred_targets.append(target)
                 record_trigger_start(target_type, "deferred")
             elif isinstance(result, BaseException):
                 if not isinstance(result, Exception):
                     raise result
                 record_trigger_start(target_type, "failed")
+                err = _error_text(result)
                 logger.warning(
                     "Trigger target failed to start; the row will retry",
                     outbox_id=row.id,
                     binding_id=str(target.binding_id),
                     attempt=row.attempts,
-                    error=_error_text(result),
+                    error=err,
                 )
-                errors.append(f"binding {target.binding_id}: {_error_text(result)}")
+                errors.append(f"binding {target.binding_id}: {err}")
+                binding_outcomes.append(
+                    BindingOutcome(
+                        binding_id=target.binding_id,
+                        trigger_id=target.trigger_id,
+                        target_type=target_type,
+                        status=BindingOutcomeStatus.RETRYABLE_FAILED,
+                        error=err[:LAST_ERROR_MAX_LENGTH],
+                    )
+                )
             else:
-                record_trigger_start(target_type, result)
+                record_trigger_start(target_type, result.outcome)
+                if result.outcome == "dropped":
+                    binding_outcomes.append(
+                        BindingOutcome(
+                            binding_id=target.binding_id,
+                            trigger_id=target.trigger_id,
+                            target_type=target_type,
+                            status=BindingOutcomeStatus.DROPPED,
+                            error=result.error[:LAST_ERROR_MAX_LENGTH]
+                            if result.error is not None
+                            else None,
+                        )
+                    )
+                else:
+                    binding_outcomes.append(
+                        BindingOutcome(
+                            binding_id=target.binding_id,
+                            trigger_id=target.trigger_id,
+                            target_type=target_type,
+                            status=BindingOutcomeStatus.STARTED,
+                        )
+                    )
         if errors:
-            return RowOutcome(error="; ".join(errors)[:LAST_ERROR_MAX_LENGTH])
-        return RowOutcome(deferred=deferred)
+            return RowOutcome(
+                error="; ".join(errors)[:LAST_ERROR_MAX_LENGTH],
+                binding_outcomes=tuple(binding_outcomes),
+                deferred_targets=tuple(deferred_targets),
+            )
+        return RowOutcome(
+            deferred=bool(deferred_targets),
+            binding_outcomes=tuple(binding_outcomes),
+            deferred_targets=tuple(deferred_targets),
+        )
 
     async def _start(
         self,
@@ -719,7 +1056,7 @@ class TriggerOutboxDispatcher:
         target: Target,
         context: BatchContext,
         slots: asyncio.Semaphore,
-    ) -> StartOutcome:
+    ) -> _StartAttempt:
         async with slots:
             if time.monotonic() >= self._start_deadline:
                 raise StartDeferred
@@ -746,7 +1083,7 @@ class TriggerOutboxDispatcher:
                             dispatcher = load_trigger_extensions().dispatchers[
                                 target.target_type
                             ]
-                            return await dispatcher.dispatch(
+                            outcome = await dispatcher.dispatch(
                                 row=row,
                                 target=target,
                                 role=role,
@@ -755,18 +1092,25 @@ class TriggerOutboxDispatcher:
                                 ),
                                 prepared=context.prepared.get(key),
                             )
+                            if outcome == "dropped":
+                                return _StartAttempt(
+                                    "dropped",
+                                    f"Extension target dispatcher {target.target_type!r} dropped the event",
+                                )
+                            return _StartAttempt(outcome)
             except RETRYABLE_START_ERRORS:
                 raise
             except PERMANENT_START_ERRORS as e:
+                err = _error_text(e)
                 log.error(
                     "Dropping trigger target that cannot start",
-                    error=_error_text(e),
+                    error=err,
                 )
-                return "dropped"
+                return _StartAttempt("dropped", err)
 
     async def _start_workflow(
         self, row: ClaimedRow, target: WorkflowTarget, context: BatchContext
-    ) -> StartOutcome:
+    ) -> _StartAttempt:
         published = context.workflows.get(target.workflow_id)
         if published is None:
             logger.warning(
@@ -775,9 +1119,11 @@ class TriggerOutboxDispatcher:
                 binding_id=str(target.binding_id),
                 workflow_id=str(target.workflow_id),
             )
-            return "dropped"
+            return _StartAttempt(
+                "dropped", "Workflow has no valid published definition"
+            )
         handler = self._handler(row)
-        return await start_workflow_target(
+        outcome = await start_workflow_target(
             context.executions[row.workspace_id],
             target=target,
             published=published,
@@ -788,6 +1134,7 @@ class TriggerOutboxDispatcher:
             trigger_type=handler.trigger_type,
             trigger_chain=extend_trigger_chain(row.chain, target.trigger_id),
         )
+        return _StartAttempt(outcome)
 
     async def _start_agent(
         self,
@@ -795,7 +1142,7 @@ class TriggerOutboxDispatcher:
         target: AgentTarget,
         role: Role,
         context: BatchContext,
-    ) -> StartOutcome:
+    ) -> _StartAttempt:
         if target.agent_preset_id not in context.live_presets:
             logger.warning(
                 "Dropping trigger run; the agent preset was deleted",
@@ -803,7 +1150,7 @@ class TriggerOutboxDispatcher:
                 binding_id=str(target.binding_id),
                 agent_preset_id=str(target.agent_preset_id),
             )
-            return "dropped"
+            return _StartAttempt("dropped", "Agent preset was deleted")
         handler = self._handler(row)
         if handler.agent_event_notice is None:
             raise ValueError(f"Trigger kind {row.kind} has no agent event notice")
@@ -816,13 +1163,14 @@ class TriggerOutboxDispatcher:
         # for a channel message's envelope.
         refuse_channel_envelope(message)
         async with AgentSessionService.with_session(role=role) as service:
-            return await start_agent_target(
+            outcome = await start_agent_target(
                 service,
                 target=target,
                 occurrence_key=row.occurrence_key,
                 message=message,
                 trigger_chain=extend_trigger_chain(row.chain, target.trigger_id),
             )
+        return _StartAttempt(outcome)
 
     @staticmethod
     def _handler(row: ClaimedRow) -> OutboxHandler:
@@ -836,50 +1184,62 @@ class TriggerOutboxDispatcher:
         session: AsyncSession,
         rows: Sequence[ClaimedRow],
         outcomes: dict[int, RowOutcome],
-    ) -> int:
-        """Delete delivered rows, release deferred ones, schedule or stop the rest.
+        prior_outcomes: dict[int, dict[uuid.UUID, BindingOutcomeStatus]],
+    ) -> _FinishSummary:
+        """Delete delivered rows, release deferred ones, schedule or stop the rest,
+        and persist per-binding outcomes in the same transaction.
 
         A row is deleted or updated only while it still carries this batch's
         lease, so a slow batch whose lease ran out never overrides a newer
         attempt, which may have matched a binding added since. The newer
         attempt finds this batch's runs already started and finishes the row.
-        Returns how many rows were stopped.
         """
         delivered = [
             (row.id, row.lease_until)
             for row in rows
             if outcomes[row.id].error is None and not outcomes[row.id].deferred
         ]
+        fenced_deleted: set[int] = set()
         if delivered:
-            await session.execute(
-                delete(EventOutbox)
-                .where(
-                    tuple_(EventOutbox.id, EventOutbox.next_attempt_at).in_(delivered)
-                )
-                # The batch holds no ORM objects to keep in sync.
-                .execution_options(synchronize_session=False)
+            fenced_deleted = set(
+                (
+                    await session.scalars(
+                        delete(EventOutbox)
+                        .where(
+                            tuple_(EventOutbox.id, EventOutbox.next_attempt_at).in_(
+                                delivered
+                            )
+                        )
+                        .returning(EventOutbox.id)
+                        # The batch holds no ORM objects to keep in sync.
+                        .execution_options(synchronize_session=False)
+                    )
+                ).all()
             )
-        stopped = 0
+        fenced_rows: set[int] = set(fenced_deleted)
+        fenced_stopped: set[int] = set()
         for row in rows:
             this_attempt = and_(
                 EventOutbox.id == row.id, EventOutbox.next_attempt_at == row.lease_until
             )
             outcome = outcomes[row.id]
             if outcome.deferred and outcome.error is None:
-                # None of its targets began; give the attempt back.
-                await session.execute(
+                # None of its deferred targets began; give the attempt back.
+                updated_id = await session.scalar(
                     update(EventOutbox)
                     .where(this_attempt)
                     .values(
                         attempts=EventOutbox.attempts - 1, next_attempt_at=func.now()
                     )
+                    .returning(EventOutbox.id)
                 )
+                if updated_id is not None:
+                    fenced_rows.add(row.id)
                 continue
             if (error := outcome.error) is None:
                 continue
             stop = row.attempts >= MAX_ATTEMPTS
-            stopped += stop
-            await session.execute(
+            updated_id = await session.scalar(
                 update(EventOutbox)
                 .where(this_attempt)
                 .values(
@@ -888,13 +1248,201 @@ class TriggerOutboxDispatcher:
                     if stop
                     else func.now() + retry_delay(row.attempts),
                 )
+                .returning(EventOutbox.id)
             )
-            if stop:
-                logger.error(
-                    "Trigger event stopped retrying after the attempt cap",
-                    outbox_id=row.id,
-                    workspace_id=str(row.workspace_id),
-                    attempts=row.attempts,
+            if updated_id is not None:
+                fenced_rows.add(row.id)
+                if stop:
+                    fenced_stopped.add(row.id)
+
+        upsert_rows: list[_OutcomeRowValues] = []
+        for row in rows:
+            if row.id not in fenced_rows:
+                continue
+            outcome = outcomes[row.id]
+            is_stopped = row.id in fenced_stopped
+            for bo in outcome.binding_outcomes:
+                final_status = (
+                    BindingOutcomeStatus.DROPPED
+                    if is_stopped and bo.status is BindingOutcomeStatus.RETRYABLE_FAILED
+                    else bo.status
                 )
+                upsert_rows.append(
+                    _OutcomeRowValues(
+                        workspace_id=row.workspace_id,
+                        outbox_id=row.id,
+                        trigger_id=bo.trigger_id,
+                        binding_id=bo.binding_id,
+                        occurrence_key=row.occurrence_key,
+                        kind=row.kind,
+                        target_type=bo.target_type,
+                        status=final_status.value,
+                        attempts=1,
+                        last_error=bo.error,
+                    )
+                )
+            if is_stopped:
+                for target in outcome.deferred_targets:
+                    upsert_rows.append(
+                        _OutcomeRowValues(
+                            workspace_id=row.workspace_id,
+                            outbox_id=row.id,
+                            trigger_id=target.trigger_id,
+                            binding_id=target.binding_id,
+                            occurrence_key=row.occurrence_key,
+                            kind=row.kind,
+                            target_type=_target_type(target),
+                            status=BindingOutcomeStatus.DROPPED.value,
+                            attempts=1,
+                            last_error="Batch start deadline passed on final attempt",
+                        )
+                    )
+        await _upsert_binding_outcomes(session, upsert_rows)
+        if fenced_stopped:
+            await _mark_retryable_outcomes_dropped(session, list(fenced_stopped))
+        if fenced_deleted:
+            await _mark_retryable_outcomes_dropped(
+                session,
+                list(fenced_deleted),
+                fallback_error="Binding was disabled or removed before retry",
+            )
         await session.commit()
-        return stopped
+
+        partial = 0
+        undelivered = 0
+        for row in rows:
+            if row.id not in fenced_rows:
+                continue
+            outcome = outcomes[row.id]
+            is_stopped = row.id in fenced_stopped
+            is_deleted = row.id in fenced_deleted
+            combined: dict[uuid.UUID, BindingOutcomeStatus] = dict(
+                prior_outcomes.get(row.id, {})
+            )
+            newly_dropped_errors: list[str] = []
+            newly_dropped_ids: list[uuid.UUID] = []
+            for bo in outcome.binding_outcomes:
+                final_status = (
+                    BindingOutcomeStatus.DROPPED
+                    if is_stopped and bo.status is BindingOutcomeStatus.RETRYABLE_FAILED
+                    else bo.status
+                )
+                if combined.get(bo.binding_id) not in _TERMINAL_BINDING_STATUSES:
+                    combined[bo.binding_id] = final_status
+                if final_status is BindingOutcomeStatus.DROPPED:
+                    newly_dropped_ids.append(bo.binding_id)
+                    if bo.error is not None:
+                        newly_dropped_errors.append(
+                            f"binding {bo.binding_id}: {bo.error}"
+                        )
+            if is_stopped:
+                for target in outcome.deferred_targets:
+                    if (
+                        combined.get(target.binding_id)
+                        not in _TERMINAL_BINDING_STATUSES
+                    ):
+                        combined[target.binding_id] = BindingOutcomeStatus.DROPPED
+                        newly_dropped_ids.append(target.binding_id)
+                for bid, status in list(combined.items()):
+                    if status is BindingOutcomeStatus.RETRYABLE_FAILED:
+                        combined[bid] = BindingOutcomeStatus.DROPPED
+
+            started_ids = [
+                bid
+                for bid, status in combined.items()
+                if status is BindingOutcomeStatus.STARTED
+            ]
+            all_dropped_ids = [
+                bid
+                for bid, status in combined.items()
+                if status is BindingOutcomeStatus.DROPPED
+            ]
+
+            if is_deleted:
+                if outcome.terminal_drop_error is not None:
+                    row_status = RowDeliveryStatus.UNDELIVERED
+                else:
+                    row_status = classify_row_delivery_status(list(combined.values()))
+                _DELIVERY_OUTCOMES.add(1, {"status": row_status.value})
+                if row_status is RowDeliveryStatus.PARTIAL:
+                    partial += 1
+                elif row_status is RowDeliveryStatus.UNDELIVERED:
+                    undelivered += 1
+                if outcome.terminal_drop_error is not None:
+                    _emit_terminal_drop_alert(
+                        outbox_id=row.id,
+                        workspace_id=row.workspace_id,
+                        kind=row.kind,
+                        trigger_id=row.trigger_id,
+                        occurrence_key=row.occurrence_key,
+                        delivery_status=row_status,
+                        reason="permanent_match_error",
+                        attempts=row.attempts,
+                        dropped_binding_ids=all_dropped_ids,
+                        started_binding_ids=started_ids,
+                        error=outcome.terminal_drop_error,
+                    )
+                elif newly_dropped_ids:
+                    _emit_terminal_drop_alert(
+                        outbox_id=row.id,
+                        workspace_id=row.workspace_id,
+                        kind=row.kind,
+                        trigger_id=row.trigger_id,
+                        occurrence_key=row.occurrence_key,
+                        delivery_status=row_status,
+                        reason="permanent_drop",
+                        attempts=row.attempts,
+                        dropped_binding_ids=newly_dropped_ids,
+                        started_binding_ids=started_ids,
+                        error="; ".join(newly_dropped_errors)
+                        if newly_dropped_errors
+                        else None,
+                    )
+            elif is_stopped:
+                row_status = (
+                    classify_row_delivery_status(list(combined.values()))
+                    if combined
+                    else RowDeliveryStatus.UNDELIVERED
+                )
+                _DELIVERY_OUTCOMES.add(1, {"status": row_status.value})
+                if row_status is RowDeliveryStatus.PARTIAL:
+                    partial += 1
+                elif row_status is RowDeliveryStatus.UNDELIVERED:
+                    undelivered += 1
+                _emit_terminal_drop_alert(
+                    outbox_id=row.id,
+                    workspace_id=row.workspace_id,
+                    kind=row.kind,
+                    trigger_id=row.trigger_id,
+                    occurrence_key=row.occurrence_key,
+                    delivery_status=row_status,
+                    reason="attempt_cap_reached",
+                    attempts=row.attempts,
+                    dropped_binding_ids=all_dropped_ids,
+                    started_binding_ids=started_ids,
+                    error=outcome.error,
+                )
+            elif newly_dropped_ids:
+                # Some binding permanently dropped while siblings are retrying/deferred;
+                # alert immediately so the terminal drop is never delayed or lost.
+                row_status = classify_row_delivery_status(list(combined.values()))
+                _emit_terminal_drop_alert(
+                    outbox_id=row.id,
+                    workspace_id=row.workspace_id,
+                    kind=row.kind,
+                    trigger_id=row.trigger_id,
+                    occurrence_key=row.occurrence_key,
+                    delivery_status=row_status,
+                    reason="permanent_drop",
+                    attempts=row.attempts,
+                    dropped_binding_ids=newly_dropped_ids,
+                    started_binding_ids=started_ids,
+                    error="; ".join(newly_dropped_errors)
+                    if newly_dropped_errors
+                    else None,
+                )
+        return _FinishSummary(
+            stopped=len(fenced_stopped),
+            partial=partial,
+            undelivered=undelivered,
+        )
