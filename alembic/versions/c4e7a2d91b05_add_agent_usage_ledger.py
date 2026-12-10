@@ -182,9 +182,6 @@ def _create_agent_usage() -> None:
             server_default=sa.text("now()"),
             nullable=False,
         ),
-        sa.Column(
-            "kind", sa.String(length=32), server_default="llm_call", nullable=False
-        ),
         sa.Column("organization_id", sa.UUID(), nullable=False),
         sa.Column("workspace_id", sa.UUID(), nullable=False),
         sa.Column("session_id", sa.UUID(), nullable=False),

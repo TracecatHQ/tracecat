@@ -74,7 +74,6 @@ from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.skill.types import StoredSkillResources
-from tracecat.agent.usage.enums import AgentUsageKind
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.secrets import get_signing_secret
 from tracecat.authz.enums import ScimConnectionStatus, ScopeSource
@@ -5885,9 +5884,6 @@ class AgentUsage(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), primary_key=True, server_default=func.now()
-    )
-    kind: Mapped[AgentUsageKind] = mapped_column(
-        String(32), nullable=False, server_default=AgentUsageKind.LLM_CALL.value
     )
     organization_id: Mapped[OrganizationID] = mapped_column(
         UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False

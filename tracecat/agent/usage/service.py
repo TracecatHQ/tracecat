@@ -9,7 +9,6 @@ from tracecat.agent.catalog.pricing import price_usage
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.gateway_providers import reports_billed_cost
 from tracecat.agent.metrics import record_usage_record_failure
-from tracecat.agent.usage.enums import AgentUsageKind
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -47,7 +46,6 @@ class AgentUsageService(BaseWorkspaceService):
         preset = target.subagent_preset
         await self.session.execute(
             insert(AgentUsage).values(
-                kind=AgentUsageKind.LLM_CALL,
                 organization_id=self.organization_id,
                 workspace_id=self.workspace_id,
                 session_id=attribution.session_id,

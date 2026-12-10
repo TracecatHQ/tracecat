@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
-from tracecat.agent.usage.enums import AgentUsageKind
 from tracecat.agent.usage.partitions import maintain_partitions
 from tracecat.db.models import AgentUsage, Organization, Workspace
 
@@ -159,15 +158,15 @@ async def test_partition_maintenance_adds_months_and_drops_expired_ones(
         placed = (
             await session.execute(
                 sa.text(
-                    "SELECT tableoid::regclass::text, kind FROM agent_usage "
+                    "SELECT tableoid::regclass::text FROM agent_usage "
                     "WHERE organization_id = :id ORDER BY created_at"
                 ),
                 {"id": _ORGANIZATION_ID},
             )
         ).all()
         assert placed == [
-            (f"agent_usage_p{now:%Y%m}", AgentUsageKind.LLM_CALL),
-            (f"agent_usage_p{later:%Y%m}", AgentUsageKind.LLM_CALL),
+            (f"agent_usage_p{now:%Y%m}",),
+            (f"agent_usage_p{later:%Y%m}",),
         ]
         # New partitions get the org policy, so they can't be read around it.
         secured = (

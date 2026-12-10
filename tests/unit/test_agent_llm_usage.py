@@ -47,7 +47,6 @@ from tracecat.agent.sandbox.llm_usage_meter import (
 from tracecat.agent.session.auto_title import AUTO_TITLE_SERVICE_ID
 from tracecat.agent.tokens import LLMRouteClaim, LLMUsageClaim, verify_llm_token
 from tracecat.agent.usage import service as usage_service
-from tracecat.agent.usage.enums import AgentUsageKind
 from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
     usage_from_messages,
@@ -839,7 +838,6 @@ async def test_record_llm_usage_skips_calls_without_usage(
 
 def _identifiers(row: AgentUsage) -> dict[str, Any]:
     return {
-        "kind": row.kind,
         "organization_id": row.organization_id,
         "workspace_id": row.workspace_id,
         "run_id": row.run_id,
@@ -958,7 +956,6 @@ async def test_gateway_ledger_row_carries_token_attribution(
 
     [row] = await _ledger(session, mock_agent_session.id)
     assert _identifiers(row) == {
-        "kind": AgentUsageKind.LLM_CALL,
         "organization_id": svc_workspace.organization_id,
         "workspace_id": svc_workspace.id,
         "model_provider": "openai",
@@ -1017,7 +1014,6 @@ async def test_proxy_ledger_row_carries_attribution_and_subagent_preset(
 
     [row] = await _ledger(session, mock_agent_session.id)
     assert _identifiers(row) == {
-        "kind": AgentUsageKind.LLM_CALL,
         "organization_id": svc_workspace.organization_id,
         "workspace_id": svc_workspace.id,
         "run_id": attribution.run_id,
@@ -1079,7 +1075,6 @@ async def test_direct_completion_ledger_row_carries_role_user(
 
     [row] = await _ledger(session, mock_agent_session.id)
     assert _identifiers(row) == {
-        "kind": AgentUsageKind.LLM_CALL,
         "organization_id": svc_workspace.organization_id,
         "workspace_id": svc_workspace.id,
         "run_id": None,
