@@ -3,6 +3,10 @@
 import orjson
 import pytest
 
+from scripts.generate_platform_catalog import (
+    MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+    ReasoningLevel,
+)
 from tracecat.agent.catalog import bundled, loader
 from tracecat.agent.catalog.service import PlatformCatalogEntry
 from tracecat.agent.catalog.types import ModelKey
@@ -82,20 +86,18 @@ def test_bundled_platform_catalog_loads() -> None:
     assert {entry.model_provider for entry in entries} >= {"openai", "anthropic"}
 
 
-# Reasoning levels from none to most, the order rows list them in.
-_REASONING_LEVEL_ORDER = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
-
-
 def test_bundled_platform_rows_fit_an_agent_with_ordered_levels() -> None:
     for entry in loader.get_platform_catalog_models():
         metadata = entry.metadata
-        assert metadata["max_input_tokens"] >= 64_000, entry.model_name
+        assert metadata["max_input_tokens"] >= MIN_AGENT_CONTEXT_WINDOW_TOKENS, (
+            entry.model_name
+        )
         assert metadata["max_output_tokens"] > 0, entry.model_name
         # Absent only on always-on reasoning models, which take no level.
         if (levels := metadata.get("reasoning_levels")) is None:
             continue
         assert levels, entry.model_name
-        assert levels == sorted(levels, key=_REASONING_LEVEL_ORDER.index), (
+        assert levels == sorted(levels, key=list(ReasoningLevel).index), (
             entry.model_name
         )
         assert metadata["supports_reasoning"] == (levels != ["off"]), entry.model_name
@@ -219,7 +221,7 @@ def test_platform_catalog_marks_redirected_models_deprecated() -> None:
     }
 
     expected = {
-        ("mistral", "mistral-large-2512"): ("2027-04-30", "mistral-large-4"),
+        ("mistral", "mistral-large-2512"): ("2027-04-30", "mistral-large-4-0"),
         ("mistral", "codestral-2508"): ("2026-12-31", None),
     }
     for key, (retires_on, replacement) in expected.items():
@@ -249,7 +251,7 @@ def test_platform_catalog_mistral_latest_aliases_track_current_models() -> None:
     medium = entries["mistral-medium-latest"]
     assert medium["input_cost_per_token"] == 1.5e-06
     assert medium["max_input_tokens"] == 262144
-    assert medium["lifecycle"]["replacement"] == "mistral-large-4"
+    assert medium["lifecycle"]["replacement"] == "mistral-large-4-0"
     assert (
         entries["codestral-latest"]["lifecycle"]
         == entries["codestral-2508"]["lifecycle"]

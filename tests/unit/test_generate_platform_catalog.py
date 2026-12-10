@@ -581,21 +581,34 @@ factor = {{ text = 2, audio = 3 }}
 
 
 @pytest.mark.parametrize(
-    ("factor", "raises"),
+    ("when", "factor", "raises"),
     [
-        pytest.param("0.5", True, id="scales-token-rates"),
-        pytest.param("{ audio = 0.5 }", False, id="scales-audio-only"),
+        pytest.param(
+            '{ utc_hours = { gte = "22:00" } }', "0.5", True, id="scales-token-rates"
+        ),
+        pytest.param(
+            '{ utc_hours = { gte = "22:00" } }',
+            "{ audio = 0.5 }",
+            False,
+            id="scales-audio-only",
+        ),
+        pytest.param(
+            '{ date = { gte = "2026-01-01", lt = "2026-02-01" } }',
+            "0.5",
+            True,
+            id="date-window",
+        ),
     ],
 )
 def test_unsupported_multiplier_conditions_fail_only_on_token_rates(
-    tmp_path: Path, factor: str, raises: bool
+    tmp_path: Path, when: str, factor: str, raises: bool
 ) -> None:
     _write_models_dev(tmp_path)
     (tmp_path / "providers/google/models/toggle-1.toml").write_text(
         _TOGGLE_ONLY
         + f"""
 [[cost.multipliers]]
-when = {{ utc_hours = {{ gte = "22:00" }} }}
+when = {when}
 factor = {factor}
 """
     )

@@ -224,7 +224,7 @@ model_provider = "mistral"
 model_name = "mistral-large-2512"
 deprecated_on = 2026-10-31
 retires_on = 2027-04-30
-replacement = "mistral-large-4"
+replacement = "mistral-large-4-0"
 reason = "Mistral deprecation of Mistral Large 3"
 
 [[lifecycle]]
@@ -232,7 +232,7 @@ model_provider = "mistral"
 model_name = "mistral-medium-latest"
 deprecated_on = 2026-10-31
 retires_on = 2027-04-30
-replacement = "mistral-large-4"
+replacement = "mistral-large-4-0"
 reason = "Alias of Mistral Medium 3.5, which Mistral deprecated"
 
 [[lifecycle]]
@@ -439,14 +439,14 @@ reason = "Alias of the retired Devstral 2; models.dev lists no Devstral on the M
 model_provider = "mistral"
 model_name = "magistral-medium-1-2-2509"
 retires_on = 2026-07-31
-replacement = "mistral-large-4"
+replacement = "mistral-large-4-0"
 reason = "Mistral retired Magistral Medium 1.2"
 
 [[retired]]
 model_provider = "mistral"
 model_name = "magistral-medium-latest"
 retires_on = 2026-07-31
-replacement = "mistral-large-4"
+replacement = "mistral-large-4-0"
 reason = "Mistral retired Magistral Medium; models.dev still lists the alias"
 
 [[retired]]

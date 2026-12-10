@@ -15,6 +15,7 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -298,7 +299,7 @@ class CatalogRow(BaseModel):
 
     model_provider: str
     model_name: str
-    metadata: dict[str, object]
+    metadata: dict[str, object] = Field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -517,7 +518,9 @@ def _factor_at(factor: float | Mapping[str, Any], path: Iterable[str]) -> Decima
 def _applies_by_default(when: Mapping[str, object], as_of: date) -> bool:
     """Whether a multiplier applies to a default request on ``as_of``."""
     match when:
-        case {"date": {"gte": str(start)}} if len(when) == 1:
+        case {"date": {"gte": str(start)} as window} if (
+            len(when) == 1 and len(window) == 1
+        ):
             return date.fromisoformat(start) <= as_of
         # A non-global region is opt-in; other negations can cover default requests.
         case {"not": {"region": {"equals": "global"}} as negated} if (
@@ -544,32 +547,29 @@ def _rate_factors(cost: Cost, as_of: date) -> dict[str, Decimal]:
     return factors
 
 
+def _input_prices(
+    price: float | None, cache: CachePrices | None
+) -> dict[str, float | None]:
+    return {
+        "input_cost_per_token": price,
+        "cache_read_input_token_cost": cache.read if cache else None,
+        "cache_creation_input_token_cost": _cache_write_price(cache),
+    }
+
+
 def token_rates(cost: Cost, as_of: date) -> dict[str, float]:
     """Per-token rates on ``as_of`` in LiteLLM's spelling, long-context tiers included."""
     text = cost.text
     if text is None or text.input is None or text.output is None:
         return {}
-    prices: dict[str, float | None] = {
-        "input_cost_per_token": text.input.price,
-        "output_cost_per_token": text.output.price,
-        "cache_read_input_token_cost": text.input.cache.read
-        if text.input.cache
-        else None,
-        "cache_creation_input_token_cost": _cache_write_price(text.input.cache),
+    prices = _input_prices(text.input.price, text.input.cache) | {
+        "output_cost_per_token": text.output.price
     }
     tiers: dict[int, dict[str, float | None]] = {}
     for override in text.input.overrides:
         if (threshold := _context_threshold(override.when)) is not None:
             tiers.setdefault(threshold, {}).update(
-                {
-                    "input_cost_per_token": override.price,
-                    "cache_read_input_token_cost": (
-                        override.cache.read if override.cache else None
-                    ),
-                    "cache_creation_input_token_cost": _cache_write_price(
-                        override.cache
-                    ),
-                }
+                _input_prices(override.price, override.cache)
             )
     for override in text.output.overrides:
         if (threshold := _context_threshold(override.when)) is not None:
@@ -649,8 +649,71 @@ def _with_lifecycle(
     }
 
 
-def _levels(metadata: Mapping[str, object]) -> list[str]:
-    return cast(list[str], metadata.get(REASONING_LEVELS_METADATA_KEY, []))
+def _row_problems(key: ModelKey, model: ModelsDevModel) -> list[str]:
+    """The checks a listed models.dev row fails; aliases copy these rows."""
+    limit = model.limit
+    reasoning = model.capabilities.reasoning
+    levels = reasoning_levels(reasoning) or []
+    default = default_reasoning_level(reasoning)
+    text = model.cost.text if model.cost else None
+    checks = {
+        "Rows without input and output prices": text is None
+        or text.input is None
+        or text.output is None,
+        "Rows below the agent context window": (max_input_tokens(limit) or 0)
+        < MIN_AGENT_CONTEXT_WINDOW_TOKENS,
+        "Output caps above the context window": (limit.output or 0)
+        > (limit.context or limit.input or 0),
+        # models.dev omits Claude defaults; the overrides state the level Claude Code runs.
+        "Reasoning Claude rows need a default level": key.model_provider == "anthropic"
+        and bool(set(levels) - {ReasoningLevel.OFF})
+        and default is None,
+        "Default levels the row does not accept": default is not None
+        and default not in levels,
+    }
+    return [problem for problem, failed in checks.items() if failed]
+
+
+def _override_problems(
+    overrides: CatalogOverrides,
+    models_dev_keys: set[ModelKey],
+    models_dev_rows: Mapping[ModelKey, Mapping[str, object]],
+    rows: Mapping[ModelKey, Mapping[str, object]],
+) -> dict[str, set[ModelKey]]:
+    """Override entries that name models the catalog does not list as they expect."""
+    retired = {entry.key for entry in overrides.retired}
+    aliases = {
+        alias.key: ModelKey(alias.model_provider, alias.source)
+        for alias in overrides.alias
+    }
+    current = {
+        key for key, metadata in rows.items() if LIFECYCLE_METADATA_KEY not in metadata
+    }
+    return {
+        "Exclusions name models models.dev does not have": {
+            entry.key for entry in overrides.exclude
+        }
+        - models_dev_keys,
+        "Patches name models the catalog does not list from models.dev": {
+            entry.key for entry in overrides.patch
+        }
+        - models_dev_rows.keys(),
+        "Aliases name sources the catalog does not list": set(aliases.values())
+        - models_dev_rows.keys(),
+        "Aliases reuse a models.dev model ID": aliases.keys() & models_dev_rows.keys(),
+        "Lifecycles name models the catalog does not list": {
+            entry.key for entry in overrides.lifecycle
+        }
+        - rows.keys(),
+        "Retired models are still listed": rows.keys() & retired,
+        "Replacements must be listed models without a lifecycle": {
+            entry.key
+            for entry in (*overrides.lifecycle, *overrides.retired)
+            if (replacement := entry.lifecycle().replacement_key(entry.model_provider))
+            is not None
+            and replacement not in current
+        },
+    }
 
 
 def build_platform_catalog(
@@ -670,7 +733,7 @@ def build_platform_catalog(
     excluded_families = {entry.family for entry in overrides.exclude_family}
     provider_models = load_provider_models(models_dev_dir, overrides.patch)
     models_dev_rows: dict[ModelKey, dict[str, object]] = {}
-    oversized_output: set[ModelKey] = set()
+    problems: defaultdict[str, set[ModelKey]] = defaultdict(set)
     for provider_model in provider_models:
         key = provider_model.key
         if (
@@ -680,73 +743,24 @@ def build_platform_catalog(
             or (provider_model.model.status == "deprecated" and key not in lifecycles)
         ):
             continue
-        limit = provider_model.model.limit
-        if (limit.output or 0) > (limit.context or limit.input or 0):
-            oversized_output.add(key)
+        for problem in _row_problems(key, provider_model.model):
+            problems[problem].add(key)
         models_dev_rows[key] = _with_lifecycle(
             catalog_metadata(key.model_provider, provider_model.model, as_of),
             lifecycles.get(key),
         )
-    aliases = {
-        alias.key: ModelKey(alias.model_provider, alias.source)
-        for alias in overrides.alias
-    }
     rows = models_dev_rows | {
-        alias_key: _with_lifecycle(source, lifecycles.get(alias_key))
-        for alias_key, source_key in aliases.items()
-        if (source := models_dev_rows.get(source_key)) is not None
+        alias.key: _with_lifecycle(source, lifecycles.get(alias.key))
+        for alias in overrides.alias
+        if (source := models_dev_rows.get(ModelKey(alias.model_provider, alias.source)))
+        is not None
     }
-
-    listed = rows.keys()
-    current = {
-        key for key, metadata in rows.items() if LIFECYCLE_METADATA_KEY not in metadata
-    }
-    problems = {
-        "Exclusions name models models.dev does not have": excluded
-        - {provider_model.key for provider_model in provider_models},
-        "Patches name models the catalog does not list from models.dev": {
-            entry.key for entry in overrides.patch
-        }
-        - models_dev_rows.keys(),
-        "Aliases name sources the catalog does not list": set(aliases.values())
-        - models_dev_rows.keys(),
-        "Aliases reuse a models.dev model ID": aliases.keys() & models_dev_rows.keys(),
-        "Lifecycles name models the catalog does not list": lifecycles.keys() - listed,
-        "Retired models are still listed": listed & retired,
-        "Replacements must be listed models without a lifecycle": {
-            entry.key
-            for entry in (*overrides.lifecycle, *overrides.retired)
-            if (replacement := entry.lifecycle().replacement_key(entry.model_provider))
-            is not None
-            and replacement not in current
-        },
-        "Rows without input and output prices": {
-            key
-            for key, metadata in rows.items()
-            if not {"input_cost_per_token", "output_cost_per_token"} <= metadata.keys()
-        },
-        "Rows below the agent context window": {
-            key
-            for key, metadata in rows.items()
-            if cast(int, metadata["max_input_tokens"]) < MIN_AGENT_CONTEXT_WINDOW_TOKENS
-        },
-        "Output caps above the context window": oversized_output,
-        # models.dev omits Claude defaults; the overrides state the level Claude Code runs.
-        "Reasoning Claude rows need a default level": {
-            key
-            for key, metadata in rows.items()
-            if key.model_provider == "anthropic"
-            and set(_levels(metadata)) - {ReasoningLevel.OFF}
-            and DEFAULT_REASONING_LEVEL_METADATA_KEY not in metadata
-        },
-        "Default levels the row does not accept": {
-            key
-            for key, metadata in rows.items()
-            if (default := metadata.get(DEFAULT_REASONING_LEVEL_METADATA_KEY))
-            is not None
-            and default not in _levels(metadata)
-        },
-    }
+    problems |= _override_problems(
+        overrides,
+        {provider_model.key for provider_model in provider_models},
+        models_dev_rows,
+        rows,
+    )
     if failures := [
         f"{problem}: {sorted(keys)}" for problem, keys in problems.items() if keys
     ]:
@@ -782,9 +796,9 @@ def load_overrides(path: Path = OVERRIDES_PATH) -> CatalogOverrides:
 def unlisted_models(previous: bytes, catalog: PlatformCatalog) -> list[ModelKey]:
     """Models the previous catalog listed or retired that the new one drops."""
     document = orjson.loads(previous)
+    previous_rows = [CatalogRow.model_validate(entry) for entry in document["models"]]
     previous_keys = {
-        ModelKey(entry["model_provider"], entry["model_name"])
-        for entry in document.get("models", [])
+        ModelKey(row.model_provider, row.model_name) for row in previous_rows
     } | parse_retired_models(document).keys()
     return sorted(previous_keys - catalog.keys())
 
@@ -815,15 +829,22 @@ def verify_checkout_commit(models_dev_dir: Path, commit: str) -> None:
         raise SystemExit(
             f"{models_dev_dir} is not a git checkout; clone models.dev at {commit}"
         )
-    head = subprocess.run(
-        ["git", "-C", str(models_dev_dir), "rev-parse", "HEAD"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-    if head != commit:
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(models_dev_dir), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    if (head := git("rev-parse", "HEAD")) != commit:
         raise SystemExit(
             f"{models_dev_dir} is at {head}; check out the pinned commit {commit}"
+        )
+    if git("status", "--porcelain"):
+        raise SystemExit(
+            f"{models_dev_dir} has local changes; the catalog reads {commit}"
         )
 
 
