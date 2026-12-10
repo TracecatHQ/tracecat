@@ -11,14 +11,16 @@ from unittest.mock import ANY, AsyncMock, Mock, patch
 
 import pytest
 from fastapi import FastAPI, Response, status
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from saml2.saml import assertion_from_string
 
 import tracecat.auth.saml as saml_module
+from tracecat import config
 from tracecat.api.common import bootstrap_role
 from tracecat.auth.enums import AuthType
 from tracecat.auth.users import auth_backend, get_user_manager
-from tracecat.db.engine import get_async_session_bypass_rls
+from tracecat.db.engine import get_async_session, get_async_session_bypass_rls
 from tracecat.db.models import SAMLRequestData
 
 
@@ -159,6 +161,11 @@ class _InMemorySamlSession:
         if "FROM organization_membership" in sql:
             return _FakeExecuteResult([object()] if self.has_membership else [])
 
+        if "DELETE FROM saml_request_data" in sql:
+            request_id = next(value for key, value in params.items() if "id" in key)
+            row = self.requests.pop(request_id, None)
+            return _FakeExecuteResult([row] if row is not None else [])
+
         if "FROM saml_request_data" in sql:
             if "saml_request_data.relay_state =" in sql:
                 relay_state = next(
@@ -173,11 +180,6 @@ class _InMemorySamlSession:
                     if req.relay_state == relay_state and req.expires_at > now
                 ]
                 return _FakeExecuteResult(matched)
-
-            if "saml_request_data.id =" in sql:
-                request_id = next(value for key, value in params.items() if "id" in key)
-                row = self.requests.get(request_id)
-                return _FakeExecuteResult([row] if row is not None else [])
 
             return _FakeExecuteResult(list(self.requests.values()))
 
@@ -226,7 +228,7 @@ def _setup_acs_overrides(
     user_manager.on_after_login = AsyncMock()
     strategy = Mock()
 
-    async def override_bypass_session() -> _InMemorySamlSession:
+    async def override_session() -> _InMemorySamlSession:
         return session
 
     async def override_user_manager() -> Mock:
@@ -236,7 +238,7 @@ def _setup_acs_overrides(
         return strategy
 
     app = cast(FastAPI, client.app)
-    app.dependency_overrides[get_async_session_bypass_rls] = override_bypass_session
+    app.dependency_overrides[get_async_session] = override_session
     app.dependency_overrides[get_user_manager] = override_user_manager
     app.dependency_overrides[auth_backend.get_strategy] = override_strategy
 
@@ -621,3 +623,59 @@ async def test_saml_acs_rejects_replayed_request(client: TestClient) -> None:
     assert first_response.status_code == status.HTTP_200_OK
     assert replay_response.status_code == status.HTTP_400_BAD_REQUEST
     assert replay_response.json()["detail"] == "Authentication failed"
+
+
+def test_saml_acs_shares_single_request_session_dependency(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ACS, user_manager, and strategy must resolve one shared get_async_session."""
+    monkeypatch.setattr(config, "USER_AUTH_SECRET", "synthetic-user-auth-secret")
+    acs_route = next(
+        route
+        for route in saml_module.router.routes
+        if isinstance(route, APIRoute) and route.endpoint is saml_module.sso_acs
+    )
+
+    calls: list[object] = []
+
+    def collect(dependant: Any) -> None:
+        if dependant.call is not None:
+            calls.append(dependant.call)
+        for child in dependant.dependencies:
+            collect(child)
+
+    collect(acs_route.dependant)
+
+    assert get_async_session in calls
+    assert get_async_session_bypass_rls not in calls
+
+    session = _InMemorySamlSession([])
+    main_checkouts = 0
+    bypass_checkouts = 0
+
+    async def counting_main_session() -> _InMemorySamlSession:
+        nonlocal main_checkouts
+        main_checkouts += 1
+        return session
+
+    async def counting_bypass_session() -> _InMemorySamlSession:
+        nonlocal bypass_checkouts
+        bypass_checkouts += 1
+        return session
+
+    app = cast(FastAPI, client.app)
+    app.dependency_overrides[get_async_session] = counting_main_session
+    app.dependency_overrides[get_async_session_bypass_rls] = counting_bypass_session
+
+    response = client.post(
+        "/auth/saml/acs",
+        data={
+            "SAMLResponse": "synthetic-response",
+            "RelayState": f"{uuid.uuid4()}:unknown-token",
+        },
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert main_checkouts == 1
+    assert bypass_checkouts == 0

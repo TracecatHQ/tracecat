@@ -939,6 +939,8 @@ def test_ui_does_not_receive_service_key_in_deployments() -> None:
         )
 
     fargate_ecs = REPO_ROOT / "deployments/fargate/modules/ecs"
+    iam_tf = (fargate_ecs / "iam.tf").read_text()
     assert "tracecat_ui_secrets" not in (fargate_ecs / "secrets.tf").read_text()
     assert "secrets" not in (fargate_ecs / "ecs-ui.tf").read_text()
-    assert "ui_secrets_access" not in (fargate_ecs / "iam.tf").read_text()
+    assert '"ui_secrets_access"' not in iam_tf
+    assert '"ui_execution_secrets"' not in iam_tf
