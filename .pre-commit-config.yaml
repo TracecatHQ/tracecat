@@ -19,7 +19,7 @@ repos:
       - id: trailing-whitespace
         exclude: \.patch$
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.7
+    rev: v0.15.0
     hooks:
       - id: ruff-check
         args:

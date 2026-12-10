@@ -106,7 +106,7 @@ def workflow_spec_from_orm(
     if include_schedules:
         schedules = [
             RemoteWorkflowSchedule(
-                status=cast(Status, s.status),
+                status=s.status,
                 cron=s.cron,
                 every=s.every,
                 offset=s.offset,

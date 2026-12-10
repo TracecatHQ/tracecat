@@ -5020,6 +5020,53 @@ async def test_search_cases_forwards_canonical_request(
 
 
 @pytest.mark.anyio
+async def test_search_cases_forwards_exclusions_and_time_of_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        user_id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"case:read"}),
+    )
+    result = CursorPaginatedResponse(items=[], total_estimate=None)
+    query = AsyncMock(return_value=result)
+
+    async def resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", resolve)
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(SimpleNamespace(query_cases=query))
+        ),
+    )
+    await _tool(mcp_server.search_cases)(
+        workspace_id=workspace_id,
+        exclude_tags=["noisy"],
+        exclude_assignee_id=["unassigned"],
+        exclude_dropdown=["verdict:false_positive"],
+        created_time_of_day={
+            "start": "09:00",
+            "end": "17:00",
+            "timezone": "America/New_York",
+        },
+    )
+    assert query.await_args is not None
+    request = query.await_args.args[0]
+    assert request.exclude_tags == ["noisy"]
+    assert request.exclude_assignee_id == ["unassigned"]
+    assert request.exclude_dropdown == ["verdict:false_positive"]
+    assert request.created_time_of_day is not None
+    assert request.created_time_of_day.timezone == "America/New_York"
+
+
+@pytest.mark.anyio
 async def test_search_cases_forwards_view_id(monkeypatch: pytest.MonkeyPatch) -> None:
     workspace_id = uuid.uuid4()
     role = Role(

@@ -10,7 +10,7 @@ from jwt import PyJWTError
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from tracecat import config
-from tracecat.auth.secrets import get_service_key
+from tracecat.auth.secrets import decode_service_jwt, get_service_key
 from tracecat.identifiers import InternalServiceID, SessionID, UserID, WorkspaceID
 from tracecat.triggers.chain import (
     TRIGGER_CHAIN_MAX_LENGTH,
@@ -141,13 +141,11 @@ def verify_executor_token(token: str) -> ExecutorTokenPayload:
     wf_id, and wf_exec_id.
     """
     try:
-        payload = jwt.decode(
+        payload = decode_service_jwt(
             token,
-            get_service_key(),
-            algorithms=["HS256"],
             audience=EXECUTOR_TOKEN_AUDIENCE,
             issuer=EXECUTOR_TOKEN_ISSUER,
-            options={"require": list(REQUIRED_CLAIMS)},
+            required_claims=REQUIRED_CLAIMS,
         )
     except PyJWTError as exc:
         raise ValueError("Invalid executor token") from exc

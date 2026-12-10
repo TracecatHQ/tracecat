@@ -28,7 +28,7 @@ from sentry_sdk.integrations.atexit import AtexitIntegration
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
 from sentry_sdk.transport import Transport
-from sentry_sdk.types import Event, Hint
+from sentry_sdk.types import Event
 from sqlalchemy import create_engine
 from sqlalchemy.exc import (
     DBAPIError,
@@ -347,7 +347,7 @@ def test_sentry_contexts_are_filtered_by_context_and_field() -> None:
         },
     )
 
-    sanitized = _sanitize_platform_event(event, cast(Hint, {}))
+    sanitized = _sanitize_platform_event(event, {})
 
     assert sanitized is not None
     assert "contexts" in sanitized
@@ -416,7 +416,7 @@ def test_sentry_event_allowlist_drops_unknown_payload_fields() -> None:
         },
     )
 
-    sanitized = _sanitize_platform_event(event, cast(Hint, {}))
+    sanitized = _sanitize_platform_event(event, {})
 
     assert sanitized is not None
     assert sanitized is not event

@@ -18,6 +18,7 @@ import {
   ALL_CASE_STATUSES,
   type CaseDateFilterValue,
   type CaseDatePreset,
+  type CaseTimeOfDayFilter,
   CURRENT_USER,
   DEFAULT_CASES_FILTERS,
   DEFAULT_DATE_FILTER,
@@ -25,6 +26,7 @@ import {
   emptyRulesMatchNone,
   formatDropdownEntry,
   getCaseSearchTerm,
+  normalizeTimeHHMM,
   parseDropdownEntry,
   presetToWindow,
   resolveEnumIncludeFilter,
@@ -46,11 +48,15 @@ const FILTER_BAR_FIELDS = new Set<keyof CaseCriteria_Output>([
   "priority",
   "severity",
   "assignee_id",
+  "exclude_assignee_id",
   "tags",
+  "exclude_tags",
   "dropdown",
+  "exclude_dropdown",
   "start_time",
   "end_time",
   "created_within",
+  "created_time_of_day",
   "updated_after",
   "updated_before",
   "updated_within",
@@ -133,13 +139,19 @@ export function filtersToViewQuery(filters: UseCasesFilters): CaseViewQuery {
   if (status.values) query.status = status.values
   if (priority.values) query.priority = priority.values
   if (severity.values) query.severity = severity.values
-  // The filter bar only offers "include" for these; an old stored "exclude"
-  // selection is ignored, as the search request always did.
-  if (filters.assigneeFilter.length > 0 && filters.assigneeMode === "include") {
-    query.assignee_id = filters.assigneeFilter
+  if (filters.assigneeFilter.length > 0) {
+    if (filters.assigneeMode === "exclude") {
+      query.exclude_assignee_id = filters.assigneeFilter
+    } else {
+      query.assignee_id = filters.assigneeFilter
+    }
   }
-  if (filters.tagFilter.length > 0 && filters.tagMode === "include") {
-    query.tags = filters.tagFilter
+  if (filters.tagFilter.length > 0) {
+    if (filters.tagMode === "exclude") {
+      query.exclude_tags = filters.tagFilter
+    } else {
+      query.tags = filters.tagFilter
+    }
   }
   const dropdown = Object.entries(filters.dropdownFilters).flatMap(
     ([ref, state]) =>
@@ -148,11 +160,28 @@ export function filtersToViewQuery(filters: UseCasesFilters): CaseViewQuery {
         : []
   )
   if (dropdown.length > 0) query.dropdown = dropdown
+  const excludeDropdown = Object.entries(filters.dropdownFilters).flatMap(
+    ([ref, state]) =>
+      state.mode === "exclude"
+        ? state.values.map((option) => formatDropdownEntry(ref, option))
+        : []
+  )
+  if (excludeDropdown.length > 0) query.exclude_dropdown = excludeDropdown
 
   const created = dateFilterToQuery(filters.createdAfter)
   if (created.window) query.created_within = created.window
   if (created.start) query.start_time = created.start
   if (created.end) query.end_time = created.end
+  if (
+    filters.createdTimeOfDay &&
+    filters.createdTimeOfDay.start !== filters.createdTimeOfDay.end
+  ) {
+    query.created_time_of_day = {
+      start: filters.createdTimeOfDay.start,
+      end: filters.createdTimeOfDay.end,
+      timezone: filters.createdTimeOfDay.timezone || "UTC",
+    }
+  }
   const updated = dateFilterToQuery(filters.updatedAfter)
   if (updated.window) query.updated_within = updated.window
   if (updated.start) query.updated_after = updated.start
@@ -336,6 +365,74 @@ export function viewToFilters(view: CaseViewDetail): CaseViewFilters {
     state.values.push(parsed.option)
     dropdownFilters[parsed.definition] = state
   }
+  const emptiedDropdownRefs = new Set(view.empty_rules?.dropdown_refs ?? [])
+  const extraExcludeDropdown: string[] = []
+  for (const entry of query.exclude_dropdown ?? []) {
+    const parsed = parseDropdownEntry(entry)
+    if (!parsed) continue
+    if (
+      dropdownFilters[parsed.definition]?.mode === "include" ||
+      emptiedDropdownRefs.has(parsed.definition)
+    ) {
+      // Keep the exclude side read-only when the same dropdown also has an
+      // include rule (or an emptied include rule waiting for replacement).
+      extraExcludeDropdown.push(entry)
+      continue
+    }
+    const state = dropdownFilters[parsed.definition] ?? {
+      values: [],
+      mode: "exclude",
+      sortDirection: null,
+    }
+    state.values.push(parsed.option)
+    dropdownFilters[parsed.definition] = state
+  }
+  if (extraExcludeDropdown.length > 0) {
+    extraQuery.exclude_dropdown = extraExcludeDropdown
+    extraLabels.push("Excluding dropdown options")
+  }
+
+  let assigneeFilter = query.assignee_id ?? []
+  let assigneeMode: "include" | "exclude" = "include"
+  if (query.exclude_assignee_id && query.exclude_assignee_id.length > 0) {
+    if (assigneeFilter.length === 0) {
+      assigneeFilter = query.exclude_assignee_id
+      assigneeMode = "exclude"
+    } else {
+      extraQuery.exclude_assignee_id = query.exclude_assignee_id
+      extraLabels.push("Excluding assignees")
+    }
+  }
+
+  let tagFilter = query.tags ?? []
+  let tagMode: "include" | "exclude" = "include"
+  if (query.exclude_tags && query.exclude_tags.length > 0) {
+    if (tagFilter.length === 0 && !view.empty_rules?.tags) {
+      tagFilter = query.exclude_tags
+      tagMode = "exclude"
+    } else {
+      extraQuery.exclude_tags = query.exclude_tags
+      extraLabels.push("Excluding tags")
+    }
+  }
+
+  let createdTimeOfDay: CaseTimeOfDayFilter | null = null
+  if (query.created_time_of_day) {
+    const start = normalizeTimeHHMM(query.created_time_of_day.start)
+    const end = normalizeTimeHHMM(query.created_time_of_day.end)
+    if (start && end && start !== end) {
+      createdTimeOfDay = {
+        start,
+        end,
+        timezone: query.created_time_of_day.timezone || "UTC",
+      }
+    } else {
+      extraQuery.created_time_of_day = query.created_time_of_day
+      extraLabels.push(
+        `Time of day ${query.created_time_of_day.start}–${query.created_time_of_day.end} ${query.created_time_of_day.timezone || "UTC"}`
+      )
+    }
+  }
 
   const sortBy = viewSort(view)
   const filters: UseCasesFilters = {
@@ -347,10 +444,13 @@ export function viewToFilters(view: CaseViewDetail): CaseViewFilters {
     statusFilter: (query.status ?? []) as CaseStatus[],
     priorityFilter: query.priority ?? [],
     severityFilter: query.severity ?? [],
-    assigneeFilter: query.assignee_id ?? [],
-    tagFilter: query.tags ?? [],
+    assigneeFilter,
+    assigneeMode,
+    tagFilter,
+    tagMode,
     dropdownFilters,
     createdAfter,
+    createdTimeOfDay,
     updatedAfter,
     includeSubCases: query.hierarchy !== "top_level",
     prioritySortDirection:
@@ -382,6 +482,17 @@ export function mergeViewQuery(
   barQuery: CaseViewQuery
 ): CaseViewQuery {
   const merged: CaseViewQuery = { ...extraQuery, ...barQuery }
+  for (const field of [
+    "exclude_dropdown",
+    "exclude_tags",
+    "exclude_assignee_id",
+  ] as const) {
+    const extraValues = extraQuery[field]
+    const barValues = barQuery[field]
+    if (extraValues?.length && barValues?.length) {
+      merged[field] = Array.from(new Set([...extraValues, ...barValues]))
+    }
+  }
   const groups: (keyof CaseViewQuery)[][] = [
     ["created_within", "start_time", "end_time"],
     ["updated_within", "updated_after", "updated_before"],
@@ -498,8 +609,20 @@ function canonical(value: unknown): unknown {
 }
 
 function withoutDefaults(query: CaseViewQuery): CaseViewQuery {
-  const { hierarchy, ...rest } = query as CaseCriteria_Output
-  return hierarchy === "top_level" ? { ...rest, hierarchy } : rest
+  const { hierarchy, created_time_of_day, ...rest } = query
+  const normalized: CaseViewQuery =
+    hierarchy === "top_level" ? { ...rest, hierarchy } : { ...rest }
+  if (created_time_of_day) {
+    normalized.created_time_of_day = {
+      start:
+        normalizeTimeHHMM(created_time_of_day.start) ??
+        created_time_of_day.start,
+      end:
+        normalizeTimeHHMM(created_time_of_day.end) ?? created_time_of_day.end,
+      timezone: created_time_of_day.timezone || "UTC",
+    }
+  }
+  return normalized
 }
 
 /** Whether two view queries match the same cases. */
