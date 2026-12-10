@@ -2928,6 +2928,7 @@ mcp = FastMCP(
     "tracecat-workflows",
     auth=auth,
     instructions=_MCP_INSTRUCTIONS_RENDERED,
+    on_duplicate="error",
 )
 
 # ---------------------------------------------------------------------------
