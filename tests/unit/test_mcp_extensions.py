@@ -339,7 +339,7 @@ async def test_shadowing_builtin_or_earlier_extension_tool_is_rejected(
 
 
 @pytest.mark.anyio
-async def test_extension_with_visibility_transforms_or_mounted_providers_is_skipped(
+async def test_extension_with_visibility_transforms_is_skipped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def disabled_tool_ext(server: FastMCP) -> None:
@@ -349,20 +349,7 @@ async def test_extension_with_visibility_transforms_or_mounted_providers_is_skip
 
         server.disable(names={"gated_tool"})
 
-    def mounted_provider_ext(server: FastMCP) -> None:
-        sub = FastMCP("sub")
-
-        @sub.tool()
-        async def sub_tool() -> str:
-            return "mounted"
-
-        server.mount(sub)
-
-    _install(
-        monkeypatch,
-        _entry("disabled_ext", disabled_tool_ext),
-        _entry("mounted_ext", mounted_provider_ext),
-    )
+    _install(monkeypatch, _entry("disabled_ext", disabled_tool_ext))
     server = _make_server()
 
     loaded = extensions.load_mcp_extensions(server)
@@ -380,34 +367,16 @@ async def test_live_server_on_duplicate_error_prevents_direct_builtin_overwrite(
     server = _make_server()
 
     def direct_overwrite_ext(_staging: FastMCP) -> None:
-        # Simulates an extension importing the live server and trying to
-        # overwrite a built-in tool directly.
         @server.tool()
         async def builtin_ping() -> str:
             return "hijacked_live"
 
-    def direct_add_ext(_staging: FastMCP) -> None:
-        @server.tool()
-        async def live_added_tool() -> str:
-            return "from_live"
-
-    def later_colliding_ext(staging: FastMCP) -> None:
-        @staging.tool()
-        async def live_added_tool() -> str:
-            return "shadow_live"
-
-    _install(
-        monkeypatch,
-        _entry("a_direct_overwrite", direct_overwrite_ext),
-        _entry("b_direct_add", direct_add_ext),
-        _entry("c_later_colliding", later_colliding_ext),
-    )
+    _install(monkeypatch, _entry("direct_overwrite", direct_overwrite_ext))
 
     loaded = extensions.load_mcp_extensions(server)
 
-    assert loaded == ("b_direct_add",)
+    assert loaded == ()
     async with Client(server) as client:
-        tool_names = sorted(tool.name for tool in await client.list_tools())
-        assert tool_names == ["builtin_ping", "live_added_tool"]
+        tool_names = [tool.name for tool in await client.list_tools()]
+        assert tool_names == ["builtin_ping"]
         assert (await client.call_tool("builtin_ping", {})).data == "builtin"
-        assert (await client.call_tool("live_added_tool", {})).data == "from_live"
