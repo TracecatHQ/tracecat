@@ -129,6 +129,17 @@ class TestCastAndGetattr:
         )
         assert _rules(source) == [(7, "unjustified-cast")]
 
+    def test_branch_merged_typing_cast_alias_is_flagged(self) -> None:
+        source = (
+            "def convert(flag: bool, value: object) -> object:\n"
+            "    if flag:\n"
+            "        from typing import cast\n"
+            "    else:\n"
+            "        cast = lambda ty, val: val\n"
+            "    return cast(int, value)\n"
+        )
+        assert _rules(source) == [(6, "unjustified-cast")]
+
     def test_ignores_sqlalchemy_cast_and_test_files(self) -> None:
         sa_source = (
             "import sqlalchemy as sa\n"
@@ -311,6 +322,42 @@ class TestErrorStringControlFlow:
             (19, "error-string-control-flow"),
         ]
 
+    def test_terminated_branch_collection_membership_loops_and_walrus(self) -> None:
+        source = (
+            "def terminated_branch(exc: Exception, failed: bool) -> int:\n"
+            "    if failed:\n"
+            "        msg = str(exc)\n"
+            "        return 500\n"
+            "    else:\n"
+            '        msg = "timeout setting"\n'
+            '    if "timeout" in msg:\n'
+            "        return 200\n"
+            "    return 204\n"
+            "\n"
+            "def collection_membership(exc: Exception) -> int:\n"
+            '    if str(exc) in {"timeout", "temporarily unavailable"}:\n'
+            "        return 504\n"
+            "    return 500\n"
+            "\n"
+            "def zero_iter_loop(exc: Exception, items: list[int]) -> int:\n"
+            "    msg = str(exc)\n"
+            "    for _item in items:\n"
+            '        msg = "ok"\n'
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+            "\n"
+            "def walrus_check(exc: Exception) -> int:\n"
+            '    if (msg := str(exc)) and "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 500\n"
+        )
+        assert _rules(source) == [
+            (12, "error-string-control-flow"),
+            (20, "error-string-control-flow"),
+            (25, "error-string-control-flow"),
+        ]
+
     def test_ignores_logging_and_non_error_conditionals_and_tests(self) -> None:
         source = (
             "def f(name: str) -> None:\n"
@@ -406,6 +453,20 @@ class TestPydanticPositionalDefaults:
             "    VERSION: Fin[int] = 1\n"
         )
         assert _rules(source) == []
+
+    def test_imported_schema_base_and_class_local_field_alias(self) -> None:
+        source = (
+            "from pydantic import BaseModel\n"
+            "from tracecat.artifacts.schemas import ArtifactSchema\n"
+            "\n"
+            "class BadSub(ArtifactSchema):\n"
+            "    count: int = 0\n"
+            "\n"
+            "class LocalAlias(BaseModel):\n"
+            "    from pydantic import Field as F\n"
+            "    count: int = F(default=0)\n"
+        )
+        assert _rules(source) == [(5, "pydantic-positional-default")]
 
     def test_ignores_non_pydantic_classes_and_tests(self) -> None:
         source = (

@@ -27,8 +27,8 @@ set for related Python packages in this repo.
   only when tuple unpacking or tuple compatibility is actually required.
 - Avoid `getattr()`; use direct attribute access so the type checker can verify
   the attribute. If `getattr()` or `typing.cast()` is unavoidable, add a nearby
-  comment clearly explaining why it is needed. *(lint: enforced in non-test code
-  by `scripts/check_typing_hygiene.py`.)*
+  comment clearly explaining why it is needed. *(lint: enforced on new/edited
+  lines in non-test code by `scripts/check_typing_hygiene.py`.)*
 - Never use untyped dictionaries unless there is a compelling reason. Model
   structured data with a dataclass or Pydantic model; if dictionary semantics
   are required, use `TypedDict`. Any unavoidable untyped-dictionary exception
@@ -103,7 +103,7 @@ Common role types:
 - Avoid N+1 query patterns; batch related reads with joins, `IN`, eager
   loading, or subqueries when that keeps the code clear.
 - Use `.tuples().all()` when iterating over multi-column result sets.
-  *(lint: `.mappings()` is blocked in non-test code by
+  *(lint: `.mappings()` is blocked on new/edited lines in non-test code by
   `scripts/check_typing_hygiene.py`.)*
 - Do not assume PostgreSQL superuser access in migrations, queries, or scripts.
 

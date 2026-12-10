@@ -93,7 +93,7 @@ _ERR_FLOW_MSG = (
 
 
 class _Sym(StrEnum):
-    """Unified lexical symbol kind for imports, classes, and local variables."""
+    """Lexical symbol kinds tracked as a may-set per binding."""
 
     TYPING_MOD = "typing_mod"
     TYPING_CAST = "typing_cast"
@@ -111,7 +111,7 @@ class _Sym(StrEnum):
 
 
 _ScopeKind = Literal["module", "func", "class", "comp"]
-_TAINT_PRIORITY = {_Sym.ERR_STR_VAR: 2, _Sym.EXC_VAR: 1}
+_Frame = dict[str, frozenset[_Sym]]
 
 
 def _sanitize_path_display(path: Path) -> str:
@@ -133,37 +133,119 @@ class Violation:
         return f"{_sanitize_path_display(self.path)}:{self.lineno}: [{self.rule}] {self.message}"
 
 
-def _default_module_symbols() -> dict[str, _Sym]:
-    """Built-in and conventional default bindings at module entry."""
-    syms: dict[str, _Sym] = dict.fromkeys(_BUILTIN_EXCEPTION_NAMES, _Sym.EXCEPTION_CLS)
-    for name in _PYDANTIC_BASES:
-        syms[name] = _Sym.PYDANTIC_BASE
-    syms["Field"] = _Sym.PYDANTIC_FIELD
-    syms["PrivateAttr"] = _Sym.PYDANTIC_PRIVATE_ATTR
-    syms["Annotated"] = _Sym.TYPING_ANNOTATED
-    syms["ClassVar"] = _Sym.TYPING_CLASSVAR
-    syms["Final"] = _Sym.TYPING_CLASSVAR
-    return syms
+class _ScopeTable:
+    """Python-LEGB lexical scope table storing may-sets of ``_Sym`` per name."""
+
+    def __init__(self) -> None:
+        base: _Frame = {
+            name: frozenset({_Sym.EXCEPTION_CLS}) for name in _BUILTIN_EXCEPTION_NAMES
+        }
+        for name in _PYDANTIC_BASES:
+            base[name] = frozenset({_Sym.PYDANTIC_BASE})
+        base["Field"] = frozenset({_Sym.PYDANTIC_FIELD})
+        base["PrivateAttr"] = frozenset({_Sym.PYDANTIC_PRIVATE_ATTR})
+        base["Annotated"] = frozenset({_Sym.TYPING_ANNOTATED})
+        base["ClassVar"] = frozenset({_Sym.TYPING_CLASSVAR})
+        base["Final"] = frozenset({_Sym.TYPING_CLASSVAR})
+        self._frames: list[_Frame] = [base]
+        self._kinds: list[_ScopeKind] = ["module"]
+
+    def push(self, kind: _ScopeKind, initial: _Frame | None = None) -> None:
+        self._frames.append(dict(initial) if initial else {})
+        self._kinds.append(kind)
+
+    def pop(self) -> tuple[_ScopeKind, _Frame]:
+        return self._kinds.pop(), self._frames.pop()
+
+    def restore_pushed(self, kind: _ScopeKind, frame: _Frame) -> None:
+        self._frames.append(frame)
+        self._kinds.append(kind)
+
+    def bind(self, name: str, sym: _Sym) -> None:
+        self._frames[-1][name] = frozenset({sym})
+
+    def bind_walrus(self, name: str, sym: _Sym) -> None:
+        """Bind a ``:=`` target in the nearest enclosing non-comprehension scope."""
+        for idx in range(len(self._frames) - 1, -1, -1):
+            if self._kinds[idx] != "comp":
+                self._frames[idx][name] = frozenset({sym})
+                return
+        self.bind(name, sym)
+
+    def resolve(self, name: str) -> frozenset[_Sym] | None:
+        """Resolve ``name`` using Python LEGB (skipping enclosing class bodies)."""
+        top_idx = len(self._frames) - 1
+        for idx in range(top_idx, -1, -1):
+            if idx != top_idx and self._kinds[idx] == "class":
+                continue
+            syms = self._frames[idx].get(name)
+            if syms is not None:
+                return syms
+        return None
+
+    def has(self, name: str, sym: _Sym) -> bool:
+        syms = self.resolve(name)
+        return syms is not None and sym in syms
+
+    def snapshot(self) -> _Frame:
+        return dict(self._frames[-1])
+
+    def set_current(self, frame: _Frame) -> None:
+        self._frames[-1] = dict(frame)
+
+    def _resolve_enclosing(self, name: str) -> frozenset[_Sym] | None:
+        """Resolve ``name`` in enclosing scopes (below current frame, skipping classes)."""
+        for idx in range(len(self._frames) - 2, -1, -1):
+            if self._kinds[idx] == "class":
+                continue
+            syms = self._frames[idx].get(name)
+            if syms is not None:
+                return syms
+        return None
+
+    def merge_into_current(self, frames: Sequence[_Frame]) -> None:
+        if not frames:
+            return
+        merged: _Frame = {}
+        all_keys: set[str] = set()
+        for frame in frames:
+            all_keys.update(frame)
+        for key in all_keys:
+            present = [frame[key] for frame in frames if key in frame]
+            if len(present) < len(frames):
+                enclosing = self._resolve_enclosing(key)
+                if enclosing is not None:
+                    present.append(enclosing)
+            if present:
+                merged[key] = frozenset().union(*present)
+        self._frames[-1] = merged
 
 
-def _merge_branch_frames(
-    frames: Sequence[dict[str, _Sym]],
-) -> dict[str, _Sym]:
-    """Conservatively merge variable/binding states across control-flow branches."""
-    merged: dict[str, _Sym] = {}
-    all_keys: set[str] = set()
-    for frame in frames:
-        all_keys.update(frame)
-    for key in all_keys:
-        vals = [frame[key] for frame in frames if key in frame]
-        if not vals:
-            continue
-        tainted = [v for v in vals if v in _TAINT_PRIORITY]
-        if tainted:
-            merged[key] = max(tainted, key=lambda v: _TAINT_PRIORITY[v])
-        else:
-            merged[key] = vals[-1]
-    return merged
+def _stmts_terminate(stmts: Sequence[ast.stmt]) -> bool:
+    """Return True if control flow cannot fall through the end of ``stmts``."""
+    for stmt in stmts:
+        if isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+            return True
+        if isinstance(stmt, ast.If):
+            if (
+                stmt.orelse
+                and _stmts_terminate(stmt.body)
+                and _stmts_terminate(stmt.orelse)
+            ):
+                return True
+        elif isinstance(stmt, ast.Try):
+            if _stmts_terminate(stmt.finalbody):
+                return True
+            try_done = _stmts_terminate(stmt.body) or (
+                bool(stmt.orelse) and _stmts_terminate(stmt.orelse)
+            )
+            if (
+                try_done
+                and stmt.handlers
+                and all(_stmts_terminate(h.body) for h in stmt.handlers)
+            ):
+                return True
+    return False
 
 
 def _is_test_file(path: Path) -> bool:
@@ -269,7 +351,6 @@ def _iter_target_names(target: ast.expr) -> Iterator[str]:
 
 
 def _iter_pattern_names(pattern: ast.pattern) -> Iterator[str]:
-    """Yield every variable name captured by a ``match``/``case`` pattern."""
     if isinstance(pattern, ast.MatchAs):
         if pattern.name:
             yield pattern.name
@@ -366,7 +447,7 @@ def _is_non_null_non_empty_operand(expr: ast.expr) -> bool:
 
 
 class _HygieneVisitor(ast.NodeVisitor):
-    """AST checker for Rules 2-5 using one unified Python-LEGB symbol table."""
+    """AST checker for Rules 2-5 delegating lexical resolution to ``_ScopeTable``."""
 
     def __init__(
         self,
@@ -380,25 +461,10 @@ class _HygieneVisitor(ast.NodeVisitor):
         self._comments = comments
         self._comment_only = comment_only
         self._changed = changed
-        self._scopes: list[dict[str, _Sym]] = [_default_module_symbols()]
-        self._scope_kinds: list[_ScopeKind] = ["module"]
+        self._sym = _ScopeTable()
         self._imports_pydantic = False
         self._in_cond_depth = 0
         self.violations: list[Violation] = []
-
-    def _bind(self, name: str, sym: _Sym) -> None:
-        self._scopes[-1][name] = sym
-
-    def _resolve(self, name: str) -> _Sym | None:
-        """Resolve ``name`` using Python LEGB (skipping enclosing class bodies)."""
-        top_idx = len(self._scopes) - 1
-        for idx in range(top_idx, -1, -1):
-            if idx != top_idx and self._scope_kinds[idx] == "class":
-                continue
-            sym = self._scopes[idx].get(name)
-            if sym is not None:
-                return sym
-        return None
 
     def _add(self, node: ast.stmt | ast.expr, rule: str, message: str) -> None:
         start, end = node.lineno, node.end_lineno or node.lineno
@@ -410,71 +476,60 @@ class _HygieneVisitor(ast.NodeVisitor):
             Violation(path=self._path, lineno=start, rule=rule, message=message)
         )
 
-    def _is_typing_attr(self, expr: ast.expr, attr: str) -> bool:
+    def _is_mod_attr(self, expr: ast.expr, mod_sym: _Sym, attr: str) -> bool:
         return (
             isinstance(expr, ast.Attribute)
             and expr.attr == attr
             and isinstance(expr.value, ast.Name)
-            and self._resolve(expr.value.id) == _Sym.TYPING_MOD
-        )
-
-    def _is_pydantic_attr(self, expr: ast.expr, attr: str) -> bool:
-        return (
-            isinstance(expr, ast.Attribute)
-            and expr.attr == attr
-            and isinstance(expr.value, ast.Name)
-            and self._resolve(expr.value.id) == _Sym.PYDANTIC_MOD
+            and self._sym.has(expr.value.id, mod_sym)
         )
 
     def _is_typing_cast_call(self, node: ast.Call) -> bool:
         if isinstance(node.func, ast.Name):
-            return self._resolve(node.func.id) == _Sym.TYPING_CAST
-        return self._is_typing_attr(node.func, "cast")
+            return self._sym.has(node.func.id, _Sym.TYPING_CAST)
+        return self._is_mod_attr(node.func, _Sym.TYPING_MOD, "cast")
 
     def _is_pydantic_field_call(self, expr: ast.expr) -> bool:
         if not isinstance(expr, ast.Call):
             return False
         if isinstance(expr.func, ast.Name):
-            return self._resolve(expr.func.id) == _Sym.PYDANTIC_FIELD
-        return self._is_pydantic_attr(expr.func, "Field")
+            return self._sym.has(expr.func.id, _Sym.PYDANTIC_FIELD)
+        return self._is_mod_attr(expr.func, _Sym.PYDANTIC_MOD, "Field")
 
     def _is_private_attr_call(self, expr: ast.expr) -> bool:
         if not isinstance(expr, ast.Call):
             return False
         if isinstance(expr.func, ast.Name):
-            return self._resolve(expr.func.id) == _Sym.PYDANTIC_PRIVATE_ATTR
-        return self._is_pydantic_attr(expr.func, "PrivateAttr")
+            return self._sym.has(expr.func.id, _Sym.PYDANTIC_PRIVATE_ATTR)
+        return self._is_mod_attr(expr.func, _Sym.PYDANTIC_MOD, "PrivateAttr")
 
     def _is_annotated_subscript(self, expr: ast.expr) -> bool:
         if not isinstance(expr, ast.Subscript):
             return False
         if isinstance(expr.value, ast.Name):
-            return self._resolve(expr.value.id) == _Sym.TYPING_ANNOTATED
-        return self._is_typing_attr(expr.value, "Annotated")
+            return self._sym.has(expr.value.id, _Sym.TYPING_ANNOTATED)
+        return self._is_mod_attr(expr.value, _Sym.TYPING_MOD, "Annotated")
 
     def _is_classvar_or_final_annotation(self, expr: ast.expr) -> bool:
         target = expr.value if isinstance(expr, ast.Subscript) else expr
         if isinstance(target, ast.Name):
-            return self._resolve(target.id) == _Sym.TYPING_CLASSVAR
-        return self._is_typing_attr(target, "ClassVar") or self._is_typing_attr(
-            target, "Final"
+            return self._sym.has(target.id, _Sym.TYPING_CLASSVAR)
+        return self._is_mod_attr(target, _Sym.TYPING_MOD, "ClassVar") or (
+            self._is_mod_attr(target, _Sym.TYPING_MOD, "Final")
         )
 
     def _is_pydantic_base_expr(self, expr: ast.expr) -> bool:
         unwrapped = expr.value if isinstance(expr, ast.Subscript) else expr
         if isinstance(unwrapped, ast.Name):
-            sym = self._resolve(unwrapped.id)
-            if sym == _Sym.PYDANTIC_BASE:
-                return True
-            if sym is not None:
-                return False
+            syms = self._sym.resolve(unwrapped.id)
+            if syms is not None:
+                return _Sym.PYDANTIC_BASE in syms
             return self._imports_pydantic and unwrapped.id.endswith(
                 ("Schema", "BaseModel", "BaseSettings")
             )
         if isinstance(unwrapped, ast.Attribute):
-            if (
-                isinstance(unwrapped.value, ast.Name)
-                and self._resolve(unwrapped.value.id) == _Sym.PYDANTIC_MOD
+            if isinstance(unwrapped.value, ast.Name) and self._sym.has(
+                unwrapped.value.id, _Sym.PYDANTIC_MOD
             ):
                 return unwrapped.attr in _PYDANTIC_BASES
             return self._imports_pydantic and unwrapped.attr.endswith(
@@ -497,11 +552,9 @@ class _HygieneVisitor(ast.NodeVisitor):
         if annotation is None:
             return False
         if isinstance(annotation, ast.Name):
-            sym = self._resolve(annotation.id)
-            if sym == _Sym.EXCEPTION_CLS:
-                return True
-            if sym == _Sym.NON_EXCEPTION_CLS or sym is not None:
-                return False
+            syms = self._sym.resolve(annotation.id)
+            if syms is not None:
+                return _Sym.EXCEPTION_CLS in syms
             return _looks_like_external_exception_name(annotation.id)
         if isinstance(annotation, ast.Attribute):
             return _looks_like_external_exception_name(annotation.attr)
@@ -512,10 +565,11 @@ class _HygieneVisitor(ast.NodeVisitor):
                 return False
             for part in non_none:
                 leaf = part.rsplit(".", 1)[-1]
-                sym = self._resolve(leaf)
-                if sym == _Sym.EXCEPTION_CLS:
-                    continue
-                if sym is not None or not _looks_like_external_exception_name(leaf):
+                syms = self._sym.resolve(leaf)
+                if syms is not None:
+                    if _Sym.EXCEPTION_CLS not in syms:
+                        return False
+                elif not _looks_like_external_exception_name(leaf):
                     return False
             return True
         if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
@@ -532,9 +586,6 @@ class _HygieneVisitor(ast.NodeVisitor):
             return self._annotation_is_exception(annotation.slice)
         return False
 
-    def _is_exception_class(self, cls: ast.ClassDef) -> bool:
-        return any(self._annotation_is_exception(base) for base in cls.bases)
-
     def _is_str_of_exc(self, expr: ast.expr) -> bool:
         cur = _unwrap_normalizers(expr)
         if not (
@@ -547,11 +598,9 @@ class _HygieneVisitor(ast.NodeVisitor):
         ):
             return False
         name = cur.args[0].id
-        sym = self._resolve(name)
-        if sym == _Sym.EXC_VAR:
-            return True
-        if sym is not None:
-            return False
+        syms = self._sym.resolve(name)
+        if syms is not None:
+            return _Sym.EXC_VAR in syms
         return name in _ERR_STR_VARS
 
     def _is_error_string_expr(
@@ -563,11 +612,9 @@ class _HygieneVisitor(ast.NodeVisitor):
         if not isinstance(cur, ast.Name):
             return False
         name = cur.id
-        sym = self._resolve(name)
-        if sym == _Sym.ERR_STR_VAR:
-            return True
-        if sym is not None:
-            return False
+        syms = self._sym.resolve(name)
+        if syms is not None:
+            return _Sym.ERR_STR_VAR in syms
         if name in _EXPLICIT_ERR_MSG_VARS:
             return True
         return allow_untyped_err and name == "err"
@@ -589,14 +636,14 @@ class _HygieneVisitor(ast.NodeVisitor):
         for alias in node.names:
             local = alias.asname or alias.name.split(".")[0]
             if alias.name in {"typing", "typing_extensions"}:
-                self._bind(local, _Sym.TYPING_MOD)
+                self._sym.bind(local, _Sym.TYPING_MOD)
             elif alias.name.startswith(
                 ("pydantic", "pydantic_settings", "tracecat.core.schemas")
             ):
-                self._bind(local, _Sym.PYDANTIC_MOD)
+                self._sym.bind(local, _Sym.PYDANTIC_MOD)
                 self._imports_pydantic = True
             else:
-                self._bind(local, _Sym.OTHER)
+                self._sym.bind(local, _Sym.OTHER)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         mod = node.module or ""
@@ -604,31 +651,36 @@ class _HygieneVisitor(ast.NodeVisitor):
         is_pydantic_mod = mod.startswith(
             ("pydantic", "pydantic_settings", "tracecat.core.schemas")
         )
-        if is_pydantic_mod or mod.endswith(".schemas") or mod == "schemas":
+        is_schema_mod = is_pydantic_mod or mod.endswith(".schemas") or mod == "schemas"
+        if is_schema_mod:
             self._imports_pydantic = True
         for alias in node.names:
             if alias.name == "*":
                 continue
             local = alias.asname or alias.name
             if is_typing and alias.name == "cast":
-                self._bind(local, _Sym.TYPING_CAST)
+                self._sym.bind(local, _Sym.TYPING_CAST)
             elif is_typing and alias.name == "Annotated":
-                self._bind(local, _Sym.TYPING_ANNOTATED)
+                self._sym.bind(local, _Sym.TYPING_ANNOTATED)
             elif is_typing and alias.name in {"ClassVar", "Final"}:
-                self._bind(local, _Sym.TYPING_CLASSVAR)
+                self._sym.bind(local, _Sym.TYPING_CLASSVAR)
             elif is_pydantic_mod and alias.name in _PYDANTIC_BASES:
-                self._bind(local, _Sym.PYDANTIC_BASE)
+                self._sym.bind(local, _Sym.PYDANTIC_BASE)
             elif is_pydantic_mod and alias.name == "Field":
-                self._bind(local, _Sym.PYDANTIC_FIELD)
+                self._sym.bind(local, _Sym.PYDANTIC_FIELD)
             elif is_pydantic_mod and alias.name == "PrivateAttr":
-                self._bind(local, _Sym.PYDANTIC_PRIVATE_ATTR)
+                self._sym.bind(local, _Sym.PYDANTIC_PRIVATE_ATTR)
+            elif is_schema_mod and alias.name.endswith(
+                ("Schema", "BaseModel", "BaseSettings")
+            ):
+                self._sym.bind(local, _Sym.PYDANTIC_BASE)
             elif _looks_like_external_exception_name(alias.name):
-                self._bind(local, _Sym.EXCEPTION_CLS)
+                self._sym.bind(local, _Sym.EXCEPTION_CLS)
             else:
-                self._bind(local, _Sym.OTHER)
+                self._sym.bind(local, _Sym.OTHER)
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        self._bind(node.name, _Sym.OTHER)
+        self._sym.bind(node.name, _Sym.OTHER)
         for dec in node.decorator_list:
             self.visit(dec)
         for default in (*node.args.defaults, *node.args.kw_defaults):
@@ -637,30 +689,30 @@ class _HygieneVisitor(ast.NodeVisitor):
         if node.returns is not None:
             self.visit(node.returns)
 
-        param_scope: dict[str, _Sym] = {}
+        param_frame: _Frame = {}
         for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
             if arg.annotation is not None:
                 self.visit(arg.annotation)
-            param_scope[arg.arg] = self._classify_param(arg.arg, arg.annotation)
+            param_frame[arg.arg] = frozenset(
+                {self._classify_param(arg.arg, arg.annotation)}
+            )
         if node.args.vararg:
             if node.args.vararg.annotation is not None:
                 self.visit(node.args.vararg.annotation)
-            param_scope[node.args.vararg.arg] = _Sym.OTHER
+            param_frame[node.args.vararg.arg] = frozenset({_Sym.OTHER})
         if node.args.kwarg:
             if node.args.kwarg.annotation is not None:
                 self.visit(node.args.kwarg.annotation)
-            param_scope[node.args.kwarg.arg] = _Sym.OTHER
+            param_frame[node.args.kwarg.arg] = frozenset({_Sym.OTHER})
 
         saved_cond_depth = self._in_cond_depth
         self._in_cond_depth = 0
-        self._scopes.append(param_scope)
-        self._scope_kinds.append("func")
+        self._sym.push("func", param_frame)
         try:
             for stmt in node.body:
                 self.visit(stmt)
         finally:
-            self._scope_kinds.pop()
-            self._scopes.pop()
+            self._sym.pop()
             self._in_cond_depth = saved_cond_depth
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
@@ -673,38 +725,43 @@ class _HygieneVisitor(ast.NodeVisitor):
         for default in (*node.args.defaults, *node.args.kw_defaults):
             if default is not None:
                 self.visit(default)
-        param_scope: dict[str, _Sym] = {
-            arg.arg: self._classify_param(arg.arg, None)
+        param_frame: _Frame = {
+            arg.arg: frozenset({self._classify_param(arg.arg, None)})
             for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
         }
         if node.args.vararg:
-            param_scope[node.args.vararg.arg] = _Sym.OTHER
+            param_frame[node.args.vararg.arg] = frozenset({_Sym.OTHER})
         if node.args.kwarg:
-            param_scope[node.args.kwarg.arg] = _Sym.OTHER
+            param_frame[node.args.kwarg.arg] = frozenset({_Sym.OTHER})
 
         saved_cond_depth = self._in_cond_depth
         self._in_cond_depth = 0
-        self._scopes.append(param_scope)
-        self._scope_kinds.append("func")
+        self._sym.push("func", param_frame)
         try:
             self.visit(node.body)
         finally:
-            self._scope_kinds.pop()
-            self._scopes.pop()
+            self._sym.pop()
             self._in_cond_depth = saved_cond_depth
+
+    def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+        self.visit(node.value)
+        rhs_is_err = self._is_error_string_expr(node.value)
+        self._sym.bind_walrus(
+            node.target.id, _Sym.ERR_STR_VAR if rhs_is_err else _Sym.OTHER
+        )
 
     def visit_Assign(self, node: ast.Assign) -> None:
         self.visit(node.value)
-        rhs_is_err_str = self._is_error_string_expr(node.value)
+        rhs_is_err = self._is_error_string_expr(node.value)
         for target in node.targets:
             self.visit(target)
             if isinstance(target, ast.Name):
-                self._bind(
-                    target.id, _Sym.ERR_STR_VAR if rhs_is_err_str else _Sym.OTHER
+                self._sym.bind(
+                    target.id, _Sym.ERR_STR_VAR if rhs_is_err else _Sym.OTHER
                 )
             else:
                 for name in _iter_target_names(target):
-                    self._bind(name, _Sym.OTHER)
+                    self._sym.bind(name, _Sym.OTHER)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         self.visit(node.annotation)
@@ -714,25 +771,38 @@ class _HygieneVisitor(ast.NodeVisitor):
         if isinstance(node.target, ast.Name):
             name = node.target.id
             if node.value is not None and self._is_error_string_expr(node.value):
-                self._bind(name, _Sym.ERR_STR_VAR)
+                self._sym.bind(name, _Sym.ERR_STR_VAR)
             elif self._annotation_is_exception(node.annotation):
-                self._bind(name, _Sym.EXC_VAR)
+                self._sym.bind(name, _Sym.EXC_VAR)
             elif name in _ERR_STR_ANNOTATED_VARS and _annotation_is_str(
                 node.annotation
             ):
-                self._bind(name, _Sym.ERR_STR_VAR)
+                self._sym.bind(name, _Sym.ERR_STR_VAR)
             else:
-                self._bind(name, _Sym.OTHER)
+                self._sym.bind(name, _Sym.OTHER)
 
     def _visit_for(self, node: ast.For | ast.AsyncFor) -> None:
         self.visit(node.iter)
+        before = self._sym.snapshot()
         self.visit(node.target)
         for name in _iter_target_names(node.target):
-            self._bind(name, _Sym.OTHER)
+            self._sym.bind(name, _Sym.OTHER)
         for stmt in node.body:
             self.visit(stmt)
-        for stmt in node.orelse:
-            self.visit(stmt)
+        after_body = self._sym.snapshot()
+        # A loop may execute 0 or >=1 times; merge pre-loop and post-body states.
+        post_loop: list[_Frame] = [before]
+        if not _stmts_terminate(node.body):
+            post_loop.append(after_body)
+        self._sym.merge_into_current(post_loop)
+        if node.orelse:
+            after_loop_merged = self._sym.snapshot()
+            for stmt in node.orelse:
+                self.visit(stmt)
+            if _stmts_terminate(node.orelse):
+                self._sym.set_current(after_loop_merged)
+            else:
+                self._sym.merge_into_current((after_loop_merged, self._sym.snapshot()))
 
     def visit_For(self, node: ast.For) -> None:
         self._visit_for(node)
@@ -740,13 +810,36 @@ class _HygieneVisitor(ast.NodeVisitor):
     def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
         self._visit_for(node)
 
+    def visit_While(self, node: ast.While) -> None:
+        self._in_cond_depth += 1
+        try:
+            self.visit(node.test)
+        finally:
+            self._in_cond_depth -= 1
+        before = self._sym.snapshot()
+        for stmt in node.body:
+            self.visit(stmt)
+        after_body = self._sym.snapshot()
+        post_loop: list[_Frame] = [before]
+        if not _stmts_terminate(node.body):
+            post_loop.append(after_body)
+        self._sym.merge_into_current(post_loop)
+        if node.orelse:
+            after_loop_merged = self._sym.snapshot()
+            for stmt in node.orelse:
+                self.visit(stmt)
+            if _stmts_terminate(node.orelse):
+                self._sym.set_current(after_loop_merged)
+            else:
+                self._sym.merge_into_current((after_loop_merged, self._sym.snapshot()))
+
     def _visit_with(self, node: ast.With | ast.AsyncWith) -> None:
         for item in node.items:
             self.visit(item.context_expr)
             if item.optional_vars is not None:
                 self.visit(item.optional_vars)
                 for name in _iter_target_names(item.optional_vars):
-                    self._bind(name, _Sym.OTHER)
+                    self._sym.bind(name, _Sym.OTHER)
         for stmt in node.body:
             self.visit(stmt)
 
@@ -761,23 +854,20 @@ class _HygieneVisitor(ast.NodeVisitor):
         generators: Sequence[ast.comprehension],
         elts: Sequence[ast.expr],
     ) -> None:
-        self._scopes.append({})
-        self._scope_kinds.append("comp")
+        self._sym.push("comp")
         try:
             for idx, gen in enumerate(generators):
                 if idx == 0:
-                    cur_kind = self._scope_kinds.pop()
-                    cur_scope = self._scopes.pop()
+                    kind, frame = self._sym.pop()
                     try:
                         self.visit(gen.iter)
                     finally:
-                        self._scopes.append(cur_scope)
-                        self._scope_kinds.append(cur_kind)
+                        self._sym.restore_pushed(kind, frame)
                 else:
                     self.visit(gen.iter)
                 self.visit(gen.target)
                 for name in _iter_target_names(gen.target):
-                    self._bind(name, _Sym.OTHER)
+                    self._sym.bind(name, _Sym.OTHER)
                 for cond in gen.ifs:
                     self._in_cond_depth += 1
                     try:
@@ -787,8 +877,7 @@ class _HygieneVisitor(ast.NodeVisitor):
             for elt in elts:
                 self.visit(elt)
         finally:
-            self._scope_kinds.pop()
-            self._scopes.pop()
+            self._sym.pop()
 
     def visit_ListComp(self, node: ast.ListComp) -> None:
         self._visit_comprehension_expr(node.generators, (node.elt,))
@@ -805,28 +894,28 @@ class _HygieneVisitor(ast.NodeVisitor):
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
         if node.type is not None:
             self.visit(node.type)
-        had_prev = False
-        prev: _Sym | None = None
+        before = self._sym.snapshot()
+        prev = before.get(node.name) if node.name else None
         if node.name:
-            cur = self._scopes[-1]
-            had_prev = node.name in cur
-            prev = cur.get(node.name)
-            cur[node.name] = _Sym.EXC_VAR
+            self._sym.bind(node.name, _Sym.EXC_VAR)
         try:
             for stmt in node.body:
                 self.visit(stmt)
         finally:
             if node.name:
-                cur = self._scopes[-1]
-                if had_prev and prev is not None:
+                cur = self._sym.snapshot()
+                if prev is not None:
                     cur[node.name] = prev
                 else:
                     cur.pop(node.name, None)
+                self._sym.set_current(cur)
 
     def _compare_flags_error_string(self, sub: ast.Compare) -> bool:
         left = sub.left
         for op, comp in zip(sub.ops, sub.comparators, strict=False):
-            if isinstance(op, (ast.In, ast.NotIn)) and self._is_error_string_expr(comp):
+            if isinstance(op, (ast.In, ast.NotIn)) and (
+                self._is_error_string_expr(comp) or self._is_error_string_expr(left)
+            ):
                 return True
             if isinstance(op, (ast.Eq, ast.NotEq)):
                 if (
@@ -856,56 +945,74 @@ class _HygieneVisitor(ast.NodeVisitor):
         finally:
             self._in_cond_depth -= 1
 
-        before = dict(self._scopes[-1])
+        before = self._sym.snapshot()
         for stmt in node.body:
             self.visit(stmt)
-        after_body = dict(self._scopes[-1])
+        after_body = self._sym.snapshot()
 
-        self._scopes[-1] = dict(before)
+        self._sym.set_current(before)
         for stmt in node.orelse:
             self.visit(stmt)
-        after_else = dict(self._scopes[-1])
+        after_else = self._sym.snapshot()
 
-        self._scopes[-1] = _merge_branch_frames((after_body, after_else))
+        live: list[_Frame] = []
+        if not _stmts_terminate(node.body):
+            live.append(after_body)
+        if not _stmts_terminate(node.orelse):
+            live.append(after_else)
+        self._sym.merge_into_current(live if live else (after_body, after_else))
 
     def visit_Try(self, node: ast.Try) -> None:
-        before = dict(self._scopes[-1])
+        before = self._sym.snapshot()
         for stmt in node.body:
             self.visit(stmt)
-        after_try = dict(self._scopes[-1])
+        after_try = self._sym.snapshot()
 
-        branch_frames: list[dict[str, _Sym]] = []
+        live: list[_Frame] = []
         if node.orelse:
             for stmt in node.orelse:
                 self.visit(stmt)
-            branch_frames.append(dict(self._scopes[-1]))
-        else:
-            branch_frames.append(after_try)
+            if not _stmts_terminate(node.orelse):
+                live.append(self._sym.snapshot())
+        elif not _stmts_terminate(node.body):
+            live.append(after_try)
 
-        handler_base = _merge_branch_frames((before, after_try))
+        self._sym.merge_into_current((before, after_try))
+        handler_base = self._sym.snapshot()
         for handler in node.handlers:
-            self._scopes[-1] = dict(handler_base)
+            self._sym.set_current(handler_base)
             self.visit(handler)
-            branch_frames.append(dict(self._scopes[-1]))
+            if not _stmts_terminate(handler.body):
+                live.append(self._sym.snapshot())
 
-        self._scopes[-1] = _merge_branch_frames(branch_frames)
+        self._sym.merge_into_current(live if live else (before, after_try))
         for stmt in node.finalbody:
             self.visit(stmt)
 
     def visit_Match(self, node: ast.Match) -> None:
         self.visit(node.subject)
-        before = dict(self._scopes[-1])
-        branch_frames: list[dict[str, _Sym]] = [dict(before)]
+        before = self._sym.snapshot()
+        live: list[_Frame] = []
+        has_irrefutable = False
         for case in node.cases:
-            self._scopes[-1] = dict(before)
+            self._sym.set_current(before)
             self.visit(case)
-            branch_frames.append(dict(self._scopes[-1]))
-        self._scopes[-1] = _merge_branch_frames(branch_frames)
+            if not _stmts_terminate(case.body):
+                live.append(self._sym.snapshot())
+            if (
+                case.guard is None
+                and isinstance(case.pattern, ast.MatchAs)
+                and case.pattern.pattern is None
+            ):
+                has_irrefutable = True
+        if not has_irrefutable:
+            live.append(before)
+        self._sym.merge_into_current(live if live else (before,))
 
     def visit_match_case(self, node: ast.match_case) -> None:
         self.visit(node.pattern)
         for name in _iter_pattern_names(node.pattern):
-            self._bind(name, _Sym.OTHER)
+            self._sym.bind(name, _Sym.OTHER)
         if node.guard is not None:
             self._in_cond_depth += 1
             try:
@@ -923,17 +1030,6 @@ class _HygieneVisitor(ast.NodeVisitor):
             self._in_cond_depth -= 1
         self.visit(node.body)
         self.visit(node.orelse)
-
-    def visit_While(self, node: ast.While) -> None:
-        self._in_cond_depth += 1
-        try:
-            self.visit(node.test)
-        finally:
-            self._in_cond_depth -= 1
-        for stmt in node.body:
-            self.visit(stmt)
-        for stmt in node.orelse:
-            self.visit(stmt)
 
     def visit_Call(self, node: ast.Call) -> None:
         start, end = node.lineno, node.end_lineno or node.lineno
@@ -985,26 +1081,22 @@ class _HygieneVisitor(ast.NodeVisitor):
             self.visit(kw.value)
 
         is_pydantic = self._is_pydantic_class(node)
-        is_exc = self._is_exception_class(node)
+        is_exc = any(self._annotation_is_exception(base) for base in node.bases)
         if is_pydantic:
-            self._bind(node.name, _Sym.PYDANTIC_BASE)
+            self._sym.bind(node.name, _Sym.PYDANTIC_BASE)
         elif is_exc:
-            self._bind(node.name, _Sym.EXCEPTION_CLS)
+            self._sym.bind(node.name, _Sym.EXCEPTION_CLS)
         else:
-            self._bind(node.name, _Sym.NON_EXCEPTION_CLS)
+            self._sym.bind(node.name, _Sym.NON_EXCEPTION_CLS)
 
-        # Class body gets an empty delta frame; LEGB skips enclosing class frames
-        # for methods, comprehensions, lambdas, and nested classes inside it.
-        self._scopes.append({})
-        self._scope_kinds.append("class")
+        self._sym.push("class")
         try:
-            if is_pydantic:
-                self._check_pydantic_fields(node)
             for stmt in node.body:
+                if is_pydantic and isinstance(stmt, ast.AnnAssign):
+                    self._check_pydantic_field(stmt)
                 self.visit(stmt)
         finally:
-            self._scope_kinds.pop()
-            self._scopes.pop()
+            self._sym.pop()
 
     def _has_positional_field_default(self, expr: ast.expr) -> bool:
         if not self._is_pydantic_field_call(expr):
@@ -1036,41 +1128,36 @@ class _HygieneVisitor(ast.NodeVisitor):
                 return True
         return False
 
-    def _check_pydantic_fields(self, cls: ast.ClassDef) -> None:
-        for stmt in cls.body:
-            if not isinstance(stmt, ast.AnnAssign) or not isinstance(
-                stmt.target, ast.Name
-            ):
-                continue
-            name = stmt.target.id
-            if (
-                name == "model_config"
-                or name.startswith("_")
-                or self._is_classvar_or_final_annotation(stmt.annotation)
-            ):
-                continue
-            if self._check_annotated_field_metadata(stmt, name):
-                continue
-            if stmt.value is None:
-                continue
-            if self._is_private_attr_call(stmt.value):
-                continue
-            if self._is_pydantic_field_call(stmt.value):
-                if self._has_positional_field_default(stmt.value):
-                    self._add(
-                        stmt,
-                        "pydantic-positional-default",
-                        f"Pydantic field `{name}` uses a positional default in Field(...); "
-                        "use Field(default=...) instead (see tracecat/AGENTS.md).",
-                    )
-                continue
-            self._add(
-                stmt,
-                "pydantic-positional-default",
-                f"Pydantic field `{name}` uses a bare default; "
-                "use Field(default=...) or Field(default_factory=...) instead "
-                "(see tracecat/AGENTS.md).",
-            )
+    def _check_pydantic_field(self, stmt: ast.AnnAssign) -> None:
+        if not isinstance(stmt.target, ast.Name):
+            return
+        name = stmt.target.id
+        if (
+            name == "model_config"
+            or name.startswith("_")
+            or self._is_classvar_or_final_annotation(stmt.annotation)
+        ):
+            return
+        if self._check_annotated_field_metadata(stmt, name):
+            return
+        if stmt.value is None or self._is_private_attr_call(stmt.value):
+            return
+        if self._is_pydantic_field_call(stmt.value):
+            if self._has_positional_field_default(stmt.value):
+                self._add(
+                    stmt,
+                    "pydantic-positional-default",
+                    f"Pydantic field `{name}` uses a positional default in Field(...); "
+                    "use Field(default=...) instead (see tracecat/AGENTS.md).",
+                )
+            return
+        self._add(
+            stmt,
+            "pydantic-positional-default",
+            f"Pydantic field `{name}` uses a bare default; "
+            "use Field(default=...) or Field(default_factory=...) instead "
+            "(see tracecat/AGENTS.md).",
+        )
 
 
 def check_source(
