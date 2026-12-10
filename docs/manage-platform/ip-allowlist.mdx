@@ -6,7 +6,7 @@ keywords: ["IP allowlist", "CIDR", "VPN", "network access", "sessions", "X-Forwa
 
 ## Overview
 
-An IP allowlist limits an organization to requests from approved IP addresses and CIDR ranges, such as your corporate VPN egress. While enforcement is on, Tracecat rejects every sign-in and every organization-scoped REST API request from an address outside the allowlist with `403` and `Access from your IP address is not permitted by your organization's IP allowlist.`
+An IP allowlist limits an organization to requests from approved IP addresses and CIDR ranges, such as your corporate VPN egress. While enforcement is on, Tracecat rejects every sign-in, every organization-scoped REST API request, and every Tracecat MCP server tool call from an address outside the allowlist with `Access from your IP address is not permitted by your organization's IP allowlist.` REST API requests fail with `403`, and MCP tool calls return the message as a tool error. Organization-scoped denials (REST API, MCP, SCIM, SAML sign-in, and channel links) emit an `ip_allowlist` `deny` event to the organization's audit log, while platform admin denials and unscoped sign-in denials emit to the platform audit log. Each denial event includes the client IP, normalized user agent, operation, HTTP method, and redacted request path.
 
 The allowlist lives under IP allowlist in the organization sidebar at `/organization/settings/security`. Reading it needs `org:settings:read` and changing it needs `org:settings:update`, which `organization-admin` and `organization-owner` hold.
 
@@ -38,7 +38,8 @@ Turning enforcement off restores access from every address and keeps the allowli
 
 - Sign-in: password, OIDC, and SAML sign-in fail after credentials are verified when the address is denied. SAML checks the organization the connection belongs to. Password and OIDC sign-in succeed when at least one of the user's organizations admits the address; requests to a denying organization still fail.
 - REST API: every request that resolves to the organization, whether it authenticates with a session cookie, a service account API key, or a SCIM token. Requests from a denied address fail after the credential is verified and before the endpoint runs.
-- Not covered: the Tracecat MCP server, which authenticates with its own OAuth tokens, inbound workflow webhooks, and Tracecat's internal service calls. Use [webhook CIDR allowlists](/automations/triggers/webhooks) to restrict webhook senders.
+- Tracecat MCP server: every tool call that resolves to the organization or one of its workspaces, whether it authenticates with OAuth or an MCP personal access token. `list_workspaces` omits workspaces in organizations that deny the address. Remote MCP clients such as claude.ai or ChatGPT call Tracecat from their vendor's addresses, so add those ranges to the allowlist to keep them working.
+- Not covered: inbound workflow webhooks and Tracecat's internal service calls. Use [webhook CIDR allowlists](/automations/triggers/webhooks) to restrict webhook senders.
 - Platform superusers bypass the allowlist for break-glass access.
 
 ## Platform admin IP allowlist

@@ -57302,7 +57302,7 @@ export const $WebhookTriggerConfig = {
       type: "array",
       title: "Allowlisted Cidrs",
       description:
-        "IPv4 addresses or CIDR ranges allowed to call the webhook. Empty allows every address.",
+        "IPv4 or IPv6 addresses or CIDR ranges allowed to call the webhook. Empty allows every address.",
     },
     include_headers: {
       type: "boolean",
