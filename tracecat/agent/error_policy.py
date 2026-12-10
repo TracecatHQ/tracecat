@@ -304,6 +304,18 @@ def agent_session_initialization_failed(
     )
 
 
+def agent_session_busy(
+    error: BaseException | None = None,
+) -> RuntimeErrorClassification:
+    """Classify a turn rejected because another active turn holds the session."""
+    return RuntimeErrorClassification.user(
+        kind=RuntimeErrorKind.AGENT_SESSION_BUSY,
+        message="Agent session already has an active turn",
+        retry_disposition=RetryDisposition.NON_RETRYABLE,
+        cause=error,
+    )
+
+
 def user_agent_execution_failed(
     error: BaseException | None = None,
     *,

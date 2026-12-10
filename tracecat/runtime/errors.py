@@ -88,6 +88,7 @@ class RuntimeErrorKind(StrEnum):
     AGENT_PROVIDER_CREDENTIALS_MISSING = "agent.provider.credentials_missing"
     AGENT_PREPARATION_FAILED = "agent.preparation.failed"
     AGENT_SESSION_INITIALIZATION_FAILED = "agent.session.initialization_failed"
+    AGENT_SESSION_BUSY = "agent.session.busy"
     AGENT_LLM_GATEWAY_AUTH_FAILED = "agent.llm.gateway_auth_failed"
     AGENT_LLM_PROVIDER_AUTH_FAILED = "agent.llm.provider_auth_failed"
     AGENT_LLM_BUDGET_EXCEEDED = "agent.llm.budget_exceeded"

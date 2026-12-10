@@ -1573,8 +1573,16 @@ async def test_agent_workflow_resolves_turn_bindings_and_replays(
         stored_session.agents_binding = stored_binding.model_dump(mode="json")
         stored_session.sdk_session_id = "sdk-session"
         service = AsyncMock()
+        service.workspace_id = svc_role.workspace_id
         service.get_or_create_session.return_value = (stored_session, False)
         service.session = MagicMock()
+        claimed_row = MagicMock(
+            workspace_id=svc_role.workspace_id,
+            active_stream_id=None,
+        )
+        execute_result = MagicMock()
+        execute_result.one_or_none.return_value = claimed_row
+        service.session.execute = AsyncMock(return_value=execute_result)
         service.session.commit = AsyncMock()
         context = AsyncMock()
         context.__aenter__.return_value = service

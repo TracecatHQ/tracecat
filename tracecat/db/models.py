@@ -5870,6 +5870,15 @@ class AgentSession(WorkspaceModel):
         nullable=True,
         doc="When reserved_run_id was reserved - recovery waits out its start deadline",
     )
+    # Temporal workflow_run_id recorded when create_session_activity claims
+    # ownership of the active turn. Fences clear_turn_pointers when
+    # claim_run_id is set so a late finalizer from a closed execution cannot
+    # clear a newer execution's claim on the same curr_run_id token.
+    turn_claim_run_id: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="Temporal workflow_run_id that atomically claimed the active turn",
+    )
     # Terminal error summary for the most recent run
     last_error: Mapped[str | None] = mapped_column(
         Text,

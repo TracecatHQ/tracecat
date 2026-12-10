@@ -42635,6 +42635,7 @@ export const $RuntimeErrorKind = {
     "agent.provider.credentials_missing",
     "agent.preparation.failed",
     "agent.session.initialization_failed",
+    "agent.session.busy",
     "agent.llm.gateway_auth_failed",
     "agent.llm.provider_auth_failed",
     "agent.llm.budget_exceeded",

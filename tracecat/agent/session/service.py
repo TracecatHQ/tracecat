@@ -712,6 +712,8 @@ class AgentSessionService(BaseWorkspaceService):
         persist_agents_binding: bool = True,
         trigger_chain: Sequence[uuid.UUID] = (),
         source_wf_exec_id: str | None = None,
+        curr_run_id: uuid.UUID | None = None,
+        turn_claim_run_id: str | None = None,
     ) -> AgentSession:
         """Create a new agent session.
 
@@ -802,6 +804,8 @@ class AgentSessionService(BaseWorkspaceService):
             # Harness
             backend_id=args.backend_id,
             harness_type=args.harness_type or backend.default_harness,
+            curr_run_id=curr_run_id,
+            turn_claim_run_id=turn_claim_run_id,
             spawned_by_session_id=args.spawned_by_session_id,
             trigger_chain=list(trigger_chain),
             source_wf_exec_id=source_wf_exec_id,
@@ -1158,6 +1162,8 @@ class AgentSessionService(BaseWorkspaceService):
         persist_agents_binding: bool = True,
         trigger_chain: Sequence[uuid.UUID] = (),
         source_wf_exec_id: str | None = None,
+        curr_run_id: uuid.UUID | None = None,
+        turn_claim_run_id: str | None = None,
     ) -> tuple[AgentSession, bool]:
         """Get an existing session or create a new one.
 
@@ -1181,6 +1187,8 @@ class AgentSessionService(BaseWorkspaceService):
             persist_agents_binding=persist_agents_binding,
             trigger_chain=trigger_chain,
             source_wf_exec_id=source_wf_exec_id,
+            curr_run_id=curr_run_id,
+            turn_claim_run_id=turn_claim_run_id,
         )
         return new_session, True
 
@@ -1535,28 +1543,41 @@ class AgentSessionService(BaseWorkspaceService):
         self,
         session_id: uuid.UUID,
         run_id: uuid.UUID,
+        *,
+        claim_run_id: str | None = None,
     ) -> None:
         """Clear the active-turn pointers with a compare-and-clear update.
 
-        Nulls ``curr_run_id`` and ``active_stream_id`` only while the session
-        still points at ``run_id``. The compare guards against a newer turn that
-        already overwrote these pointers: a stale terminal must not clear the
-        live turn's state. Nulling ``curr_run_id`` is what flips the mid-turn DB
-        filter off (final rows become visible) and makes reconnect resolve to
-        NONE -> 204.
+        Nulls ``curr_run_id``, ``active_stream_id``, and ``turn_claim_run_id``
+        only while the session still points at ``run_id`` (and, when
+        ``claim_run_id`` is provided and ``turn_claim_run_id`` is set on the
+        row, only while ``turn_claim_run_id == claim_run_id``). The compare
+        guards against a newer turn that already overwrote these pointers: a
+        stale terminal must not clear the live turn's state. Nulling
+        ``curr_run_id`` is what flips the mid-turn DB filter off (final rows
+        become visible) and makes reconnect resolve to NONE -> 204.
         """
+        where_clauses = [
+            AgentSession.id == session_id,
+            AgentSession.workspace_id == self.workspace_id,
+            AgentSession.curr_run_id == run_id,
+        ]
+        if claim_run_id is not None:
+            where_clauses.append(
+                or_(
+                    AgentSession.turn_claim_run_id.is_(None),
+                    AgentSession.turn_claim_run_id == claim_run_id,
+                )
+            )
         stmt = (
             update(AgentSession)
-            .where(
-                AgentSession.id == session_id,
-                AgentSession.workspace_id == self.workspace_id,
-                AgentSession.curr_run_id == run_id,
-            )
+            .where(*where_clauses)
             .values(
                 curr_run_id=None,
                 active_stream_id=None,
                 reserved_run_id=None,
                 reserved_at=None,
+                turn_claim_run_id=None,
             )
             .returning(AgentSession.id)
         )
@@ -1576,20 +1597,24 @@ class AgentSessionService(BaseWorkspaceService):
         run_id: uuid.UUID,
         *,
         active_stream_id: uuid.UUID | None,
+        claim_run_id: str | None = None,
     ) -> None:
         """Publish terminal DB state, then close the captured Redis stream.
 
         When this method returns, this run no longer owns the session's active
         pointers and its captured stream contains ``END``. Both operations are
-        retry-safe: the database update is compare-and-clear by ``run_id``, and
-        clients tolerate duplicate terminal stream markers.
+        retry-safe: the database update is compare-and-clear by ``run_id`` (and
+        ``turn_claim_run_id`` when set), and clients tolerate duplicate
+        terminal stream markers.
 
         Args:
             session_id: Agent session being finalized.
             run_id: Run that is relinquishing ownership of the active pointers.
             active_stream_id: Stream captured by that run before pointer cleanup.
+            claim_run_id: Temporal workflow run ID that claimed the active turn,
+                used to fence cleanup when ``turn_claim_run_id`` is set.
         """
-        await self.clear_turn_pointers(session_id, run_id)
+        await self.clear_turn_pointers(session_id, run_id, claim_run_id=claim_run_id)
         stream = await AgentStream.new(
             workspace_id=self.workspace_id,
             session_id=session_id,
@@ -1692,6 +1717,7 @@ class AgentSessionService(BaseWorkspaceService):
                 active_stream_id=None,
                 reserved_run_id=None,
                 reserved_at=None,
+                turn_claim_run_id=None,
             )
             .returning(AgentSession.id)
         )
@@ -2347,6 +2373,7 @@ class AgentSessionService(BaseWorkspaceService):
                 # Its run will never release the session, so take it over.
                 locked.curr_run_id = None
                 locked.active_stream_id = None
+                locked.turn_claim_run_id = None
         agent_session = await self.validate_turn_request(
             session_id,
             BasicChatRequest(message=prompt),
@@ -2366,6 +2393,7 @@ class AgentSessionService(BaseWorkspaceService):
             else self._build_agent_config(agent_session)
         )
         async with session_config as agent_config:
+            adopted_run = agent_session.curr_run_id is not None
             run_id = agent_session.curr_run_id or caller_run_id or uuid.uuid4()
             # Reuse a stream only with the run it belongs to.
             adopted_stream = (
@@ -2393,6 +2421,8 @@ class AgentSessionService(BaseWorkspaceService):
             agent_session.curr_run_id = run_id
             agent_session.active_stream_id = stream_id
             agent_session.last_error = None
+            if not adopted_run:
+                agent_session.turn_claim_run_id = None
             self.session.add(agent_session)
             # The caller's child start has no deadline, so recovery must never
             # tombstone this run, even one adopted from a direct dispatch. The
