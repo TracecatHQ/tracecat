@@ -1,7 +1,7 @@
 "use client"
 
 import { type ChatStatus, isToolUIPart, type UIMessage } from "ai"
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import type { ApprovalDecision } from "@/client"
 import {
   getToolRunKey,
@@ -285,30 +285,54 @@ export function AgentTurn({
   const livePeers = useLivePeerSessions()
   // Track peers observed actively streaming during this turn so finished
   // recovering sessions from an earlier turn never appear as running in an
-  // unrelated later turn, while this turn keeps its own unanchored peers
-  // mounted across disconnects (`status === "error"`) and settlement.
-  const seenActivePeersRef = useRef<Set<string>>(new Set())
+  // unrelated later turn, while this turn keeps its own unanchored or anchored
+  // peers mounted across disconnects (`status === "error"`) and settlement.
+  const [seenActivePeers, setSeenActivePeers] = useState<ReadonlySet<string>>(
+    () => new Set()
+  )
   const attachLivePeers = isLive || !isSuperseded
-  if (attachLivePeers) {
-    for (const peer of livePeers) {
-      if (!peer.closed) {
-        seenActivePeersRef.current.add(peer.sessionId.toLowerCase())
-      }
-    }
-  }
+  useEffect(() => {
+    if (!attachLivePeers) return
+    const missing = livePeers
+      .filter((peer) => !peer.closed)
+      .map((peer) => peer.sessionId.toLowerCase())
+      .filter((id) => !seenActivePeers.has(id))
+    if (missing.length === 0) return
+    setSeenActivePeers((prev) => {
+      const next = new Set(prev)
+      for (const id of missing) next.add(id)
+      return next
+    })
+  }, [attachLivePeers, livePeers, seenActivePeers])
+  const anchoredSessionIds = useMemo(
+    () =>
+      new Set(
+        collectTurnPeers(messages, []).map((peer) =>
+          peer.sessionId.toLowerCase()
+        )
+      ),
+    [messages]
+  )
   const turnPeers = useMemo(() => {
     let attached: readonly PeerSessionSnapshot[] = []
     if (isLive) {
       attached = livePeers.filter((peer) => !peer.closed)
     } else if (!isSuperseded) {
-      attached = livePeers.filter(
-        (peer) =>
-          !peer.closed ||
-          seenActivePeersRef.current.has(peer.sessionId.toLowerCase())
-      )
+      attached = livePeers.filter((peer) => {
+        if (!peer.closed) return true
+        const id = peer.sessionId.toLowerCase()
+        return seenActivePeers.has(id) || anchoredSessionIds.has(id)
+      })
     }
     return collectTurnPeers(messages, attached)
-  }, [isLive, isSuperseded, livePeers, messages])
+  }, [
+    anchoredSessionIds,
+    isLive,
+    isSuperseded,
+    livePeers,
+    messages,
+    seenActivePeers,
+  ])
   const split =
     isLive || !foldFinishedTurns ? null : splitFinishedTurn(messages)
   const [open, setOpen] = useState(false)

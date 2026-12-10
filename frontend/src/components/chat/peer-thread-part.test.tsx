@@ -674,4 +674,72 @@ describe("AgentTurn peer thread grouping", () => {
       store.dispose()
     })
   })
+
+  it("retains a closed buffered peer snapshot when the settled turn anchors that session", async () => {
+    const store = new SubagentStreamStore()
+    const unsub = store.subscribe(PEER_A, () => {})
+    for (const [index, chunk] of [
+      { type: "start", messageId: PEER_A },
+      { type: "text-start", id: "late-t1" },
+      {
+        type: "text-delta",
+        id: "late-t1",
+        delta: "Late anchored buffered output",
+      },
+    ].entries()) {
+      store.ingest({
+        session_id: PEER_A,
+        event_id: "ev-late",
+        index,
+        peer: "analyst",
+        chunk: chunk as never,
+      })
+    }
+    await store.complete()
+
+    const settledMessages: UIMessage[] = [
+      {
+        id: "t2-anchored",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_send",
+            toolCallId: "send-late",
+            state: "output-available",
+            input: { peer: "analyst", message: "Check again" },
+            output: { session_id: PEER_A, status: "sent" },
+          } as never,
+        ],
+      },
+    ]
+
+    render(
+      <WorkspaceIdProvider workspaceId="workspace-1">
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status: "ready" }}
+        >
+          <ChatVerbosityContext.Provider value="default">
+            <AgentTurn
+              messages={settledMessages}
+              startedAt={null}
+              isLive={false}
+              isSuperseded={false}
+              status="ready"
+              lastMessageId="t2-anchored"
+            />
+          </ChatVerbosityContext.Provider>
+        </SubagentStreamContext.Provider>
+      </WorkspaceIdProvider>
+    )
+
+    expect(
+      await within(screen.getByTestId("peer-threads")).findByText(
+        "Late anchored buffered output"
+      )
+    ).toBeInTheDocument()
+    act(() => {
+      unsub()
+      store.dispose()
+    })
+  })
 })

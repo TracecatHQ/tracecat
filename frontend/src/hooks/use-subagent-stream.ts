@@ -771,6 +771,7 @@ export function useSubagentTranscript({
     context?.store,
     effectiveDirty,
     hasPersistedHistory,
+    hasUnrecoveredDetached,
     hasUnrecoveredUnobserved,
     ownedGeneration,
     parentSettled,
