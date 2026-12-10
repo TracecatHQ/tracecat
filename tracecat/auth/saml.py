@@ -20,9 +20,8 @@ Security and policy gates:
   one-time SAML request record with expiry.
 - RelayState embeds org ID so ACS can select org-scoped configuration without
   trusting query/body parameters.
-- `/acs` requires the `tracecat-ui` service role, validates RelayState exists
-  and is not expired, validates `InResponseTo`, and deletes used request rows to
-  prevent replay.
+- `/acs` validates RelayState exists and is not expired, validates
+  `InResponseTo`, and deletes used request rows to prevent replay.
 - Assertion email is selected from known claims and then validated against the
   org-domain allowlist. SAML sign-in is denied when an org has no active
   allowlisted domains, except for first-user superadmin bootstrap in the
@@ -54,7 +53,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.api.common import bootstrap_role, get_default_organization_id
-from tracecat.auth.dependencies import ServiceRole, verify_auth_type
+from tracecat.auth.dependencies import verify_auth_type
 from tracecat.auth.domain_policy import (
     is_domain_allowed_for_org,
 )
@@ -79,7 +78,7 @@ from tracecat.config import (
     TRACECAT__PUBLIC_API_URL,
     XMLSEC_BINARY_PATH,
 )
-from tracecat.db.dependencies import AsyncDBSession, AsyncDBSessionBypass
+from tracecat.db.dependencies import AsyncDBSessionBypass
 from tracecat.db.models import (
     Invitation,
     OrganizationDomain,
@@ -658,21 +657,9 @@ async def sso_acs(
     relay_state: str = Form(..., alias="RelayState"),
     user_manager: UserManagerDep,
     strategy: AuthBackendStrategyDep,
-    db_session: AsyncDBSession,
-    role: ServiceRole,
+    db_session: AsyncDBSessionBypass,
 ) -> Response:
     """Handle the SAML SSO response from the IdP post-authentication."""
-
-    if role.service_id != "tracecat-ui":
-        logger.warning(
-            f"SAML ACS accessed by unexpected service: '{role.service_id}'. "
-            f"Expected 'tracecat-ui' for enhanced security."
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden",
-        )
-
     logger.info("SAML ACS endpoint called")
     logger.info(f"Configured SAML ACS URL: {SAML_PUBLIC_ACS_URL}")
     logger.info(f"Received RelayState: '{relay_state}' (type: {type(relay_state)})")

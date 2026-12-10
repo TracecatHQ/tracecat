@@ -575,7 +575,10 @@ def test_connect_provider_uses_bypass_session_for_global_oauth_state_cleanup() -
 
 def test_saml_acs_primes_rls_context_before_org_scoped_queries() -> None:
     source = inspect.getsource(sso_acs)
+    assert "db_session: AsyncDBSessionBypass" in source
+    assert "ServiceRole" not in source
     assert "await set_rls_context(" in source
+    assert "bypass=False" in source
     assert "organization_id = parse_relay_state_org_id" in source
     assert "get_org_saml_metadata_url(db_session, organization_id)" in source
 

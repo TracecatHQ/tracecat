@@ -175,6 +175,11 @@ run "enabled_mirrors_and_uses_mirrored_mist_images" {
   }
 
   assert {
+    condition     = !contains(keys(jsondecode(aws_ecs_task_definition.ui_task_definition.container_definitions)[0]), "secrets")
+    error_message = "The UI container definition must not declare secrets."
+  }
+
+  assert {
     condition = (
       aws_iam_role_policy_attachment.mist_image_mirror_vpc_access[0].policy_arn == "arn:aws-us-gov:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole" &&
       [

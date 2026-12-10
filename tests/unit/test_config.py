@@ -924,3 +924,21 @@ def test_managed_sns_max_sources_rejects_invalid_values(
                 importlib.reload(tracecat_config)
     finally:
         importlib.reload(tracecat_config)
+
+
+def test_ui_does_not_receive_service_key_in_deployments() -> None:
+    """The UI no longer needs TRACECAT__SERVICE_KEY in Compose or Fargate."""
+    for path in SANDBOX_POLICY_COMPOSE_ENV_FILES:
+        match = re.search(
+            r"(?ms)^  ui:\n(?P<body>.*?)(?=^  [a-z][a-z0-9_-]*:\n|\Z)",
+            path.read_text(),
+        )
+        assert match is not None, f"{path.name}: no ui service block"
+        assert "TRACECAT__SERVICE_KEY" not in match.group("body"), (
+            f"{path.name}: ui must not receive TRACECAT__SERVICE_KEY"
+        )
+
+    fargate_ecs = REPO_ROOT / "deployments/fargate/modules/ecs"
+    assert "tracecat_ui_secrets" not in (fargate_ecs / "secrets.tf").read_text()
+    assert "secrets" not in (fargate_ecs / "ecs-ui.tf").read_text()
+    assert "ui_secrets_access" not in (fargate_ecs / "iam.tf").read_text()
