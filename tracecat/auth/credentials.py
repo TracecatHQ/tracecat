@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
 import uuid
 from contextlib import contextmanager
 from functools import partial
@@ -42,7 +41,7 @@ from tracecat.auth.ip_allowlist_enforcement import (
 )
 from tracecat.auth.last_used import touch_credential_last_used
 from tracecat.auth.mfa.dependencies import VerifiedMfaSession, enforce_step_up
-from tracecat.auth.secrets import get_service_key
+from tracecat.auth.secrets import verify_service_key
 from tracecat.auth.types import PlatformRole, Role
 from tracecat.auth.users import (
     current_active_user,
@@ -291,7 +290,7 @@ async def _authenticate_service(
         msg = f"x-tracecat-role-service-id {service_role_id!r} invalid or not allowed"
         logger.error(msg)
         raise HTTP_EXC(msg)
-    if not secrets.compare_digest(api_key, get_service_key()):
+    if not verify_service_key(api_key):
         logger.error("Could not validate service key")
         raise UNAUTHORIZED_EXCEPTION
     user_id = (

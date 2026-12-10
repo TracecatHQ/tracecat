@@ -4,6 +4,14 @@ Each function reads the config value and raises ValueError if empty/unset.
 Use these at the point of use instead of reading config.* directly.
 """
 
+from __future__ import annotations
+
+import secrets
+from collections.abc import Sequence
+from typing import Any
+
+import jwt
+
 from tracecat import config
 
 
@@ -33,3 +41,64 @@ def get_service_key() -> str:
     if not config.TRACECAT__SERVICE_KEY:
         raise ValueError("TRACECAT__SERVICE_KEY is not set")
     return config.TRACECAT__SERVICE_KEY
+
+
+def get_service_keys() -> tuple[str, ...]:
+    """Get active and previous service keys for verification, primary first.
+
+    Blank or whitespace-only entries and duplicates are ignored. Raises
+    ValueError if TRACECAT__SERVICE_KEY is not set.
+    """
+    primary = get_service_key()
+    keys = [primary]
+    seen = {primary}
+    for raw in config.TRACECAT__SERVICE_PREVIOUS_KEYS:
+        if (candidate := raw.strip()) and candidate not in seen:
+            keys.append(candidate)
+            seen.add(candidate)
+    return tuple(keys)
+
+
+def verify_service_key(candidate: str) -> bool:
+    """Return True if candidate matches any configured service key.
+
+    Compares candidate against every configured key in constant time without
+    early exit. Raises ValueError if TRACECAT__SERVICE_KEY is not set.
+    """
+    candidate_bytes = candidate.encode("utf-8")
+    matched = False
+    for key in get_service_keys():
+        matched |= secrets.compare_digest(candidate_bytes, key.encode("utf-8"))
+    return matched
+
+
+def decode_service_jwt(
+    token: str,
+    *,
+    audience: str,
+    issuer: str,
+    required_claims: Sequence[str],
+) -> dict[str, Any]:
+    """Decode and verify a service-signed HS256 JWT against active and previous keys.
+
+    Tries the primary service key first and retries previous keys only on
+    ``jwt.InvalidSignatureError``. Expired, bad-audience, bad-issuer, and
+    malformed tokens fail immediately with their original PyJWT error.
+    """
+    keys = get_service_keys()
+    for index, key in enumerate(keys):
+        try:
+            return jwt.decode(
+                token,
+                key,
+                algorithms=["HS256"],
+                audience=audience,
+                issuer=issuer,
+                options={"require": list(required_claims)},
+            )
+        except jwt.InvalidSignatureError:
+            if index == len(keys) - 1:
+                raise
+    raise RuntimeError(
+        "Unreachable: get_service_keys() always returns at least one key"
+    )
