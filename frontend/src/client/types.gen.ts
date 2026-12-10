@@ -13563,6 +13563,7 @@ export type RunActionInput = {
   tool_call_id?: string | null
   ack_admission?: boolean
   wake_on_release?: boolean
+  allow_inline_persist_fallback?: boolean
   registry_lock: RegistryLock
 }
 

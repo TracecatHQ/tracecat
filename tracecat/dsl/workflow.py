@@ -137,6 +137,11 @@ with workflow.unsafe.imports_passed_through():
         TracecatExpressionError,
         TracecatNotFoundError,
     )
+    from tracecat.executor.outcomes import (
+        PendingResultPersistence,
+        PersistActionResultInput,
+        parse_pending_result_persistence,
+    )
     from tracecat.expressions.eval import is_template_only
     from tracecat.identifiers.workflow import (
         WorkflowExecutionID,
@@ -287,6 +292,8 @@ class DSLWorkflow:
     """Run throttle: keeps at most the org's action limit of action activities
     outstanding, so the run stops asking for slots it can't get. ``None`` means
     no throttle; the org's lease pool stays the only limit."""
+    _deferred_persist_semaphore: asyncio.Semaphore | None = None
+    """Serialize deferred persist activities so one workflow task never batches N x 1 MiB (>4 MiB gRPC cap)."""
 
     @workflow.init
     def __init__(self, args: DSLRunArgs) -> None:
@@ -296,6 +303,7 @@ class DSLWorkflow:
         """The activity execution timeout."""
         self.execution_type = args.execution_type
         """Execution type (draft or published). Draft executions use draft aliases for child workflows."""
+        self._deferred_persist_semaphore = asyncio.Semaphore(1)
 
     def _initialize_run(self, args: DSLRunArgs) -> None:
         """Initialize fallible workflow runtime state inside the interceptor."""
@@ -2070,7 +2078,61 @@ class DSLWorkflow:
                 )
             raise
 
+        if (pending := parse_pending_result_persistence(stored)) is not None:
+            stored = await self._persist_deferred_action_result(task, arg, pending)
+
         return StoredObjectValidator.validate_python(stored)
+
+    async def _persist_deferred_action_result(
+        self,
+        task: ActionStatement,
+        arg: RunActionInput,
+        pending: PendingResultPersistence,
+    ) -> Any:
+        """Persist an inline action result via the write-only persistence activity."""
+        if self._deferred_persist_semaphore is None:
+            self._deferred_persist_semaphore = asyncio.Semaphore(1)
+        # Serialize deferred persist dispatches per workflow so N parallel 1 MiB
+        # deferrals in one workflow task never batch >4 MiB into a single gRPC
+        # RespondWorkflowTaskCompleted request.
+        async with self._deferred_persist_semaphore:
+            self.logger.warning(
+                "Action result deferred for persistence; scheduling write-only persist activity",
+                task_ref=task.ref,
+                storage_key=pending.key,
+            )
+            try:
+                return await workflow.execute_activity(
+                    "persist_action_result_activity",
+                    args=(
+                        PersistActionResultInput(
+                            key=pending.key,
+                            data=pending.data,
+                            typename=pending.typename,
+                            task_ref=task.ref,
+                            wf_id=str(arg.run_context.wf_id),
+                            wf_exec_id=arg.run_context.wf_exec_id,
+                            stream_id=str(arg.stream_id),
+                        ),
+                        self.role,
+                    ),
+                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                    start_to_close_timeout=timedelta(minutes=2),
+                    retry_policy=RetryPolicy(
+                        initial_interval=timedelta(seconds=2),
+                        maximum_interval=timedelta(minutes=5),
+                        maximum_attempts=0,
+                    ),
+                )
+            except ActivityError as exc:
+                if is_cancelled_exception(exc) and workflow.patched(
+                    WorkflowPatch.PRESERVE_TEMPORAL_CANCELLATION
+                ):
+                    raise
+                # A persistence failure happens after the action already ran; treat
+                # it as a platform failure so action `.error` edges cannot mask it.
+                cause = exc.cause if isinstance(exc.cause, Exception) else exc
+                raise PlatformExecutionError(cause) from exc
 
     @staticmethod
     def _should_retry_interrupted_action(
@@ -2104,6 +2166,8 @@ class DSLWorkflow:
                 update["ack_admission"] = True
             if self._admission_wake_enabled:
                 update["wake_on_release"] = True
+            if config.TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED:
+                update["allow_inline_persist_fallback"] = True
             run_input = arg.model_copy(update=update) if update else arg
             # Dispatch to ExecutorWorker on shared-action-queue
             # Using string activity name since it's registered on a different worker

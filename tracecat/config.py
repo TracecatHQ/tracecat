@@ -976,6 +976,27 @@ Payloads smaller than this are kept inline in workflow history.
 Default: 128 KB.
 """
 
+TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED = env_bool(
+    "TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED", default=False
+)
+"""Allow DSL workflows to rescue action results inline when S3 persistence fails.
+
+When enabled, ``execute_action_activity`` may return a masked result up to
+1 MiB inline (``PendingResultPersistence``) if in-activity storage retries
+exhaust on a transient transport error. The workflow then persists it via a
+dedicated write-only activity retried without re-running the action.
+
+History budget: each deferred result is recorded twice in Temporal workflow
+history (the ``execute_action_activity`` completion and the scheduled
+``persist_action_result_activity`` input), costing roughly 2x its payload size
+in history. A ``for_each`` or fan-out with ~25 deferred 1 MiB results reaches
+Temporal's 50 MiB workflow history size cap.
+
+Defaults to ``False`` for one rolling deploy so all DSL workers, executor
+workers, and history readers understand ``PendingResultPersistence`` before
+it is enabled.
+"""
+
 # === Collection Manifests Config === #
 TRACECAT__COLLECTION_MANIFESTS_ENABLED = env_bool(
     "TRACECAT__COLLECTION_MANIFESTS_ENABLED", default=False
