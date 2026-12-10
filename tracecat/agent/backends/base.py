@@ -459,6 +459,7 @@ class AgentBackend[InputT, OutputT](ABC):
                 active_stream_id=None,
                 reserved_run_id=None,
                 reserved_at=None,
+                turn_claim_run_id=None,
                 last_error=session.last_error or last_error,
             )
             .returning(AgentSession.id)
@@ -527,6 +528,8 @@ class AgentBackend[InputT, OutputT](ABC):
             # that deadline begins. Recovery waits it out from here.
             session.reserved_run_id = context.run_id
             session.reserved_at = func.clock_timestamp()
+            if not reissue:
+                session.turn_claim_run_id = None
             context.db.add(session)
             # Clone the public client configuration to retain codecs and tracing
             # without changing the process-wide client's service connection.
@@ -623,6 +626,7 @@ class AgentBackend[InputT, OutputT](ABC):
                 active_stream_id=None,
                 reserved_run_id=None,
                 reserved_at=None,
+                turn_claim_run_id=None,
             )
             .returning(AgentSession.id)
         )

@@ -134,6 +134,7 @@ export function CaseFilterMultiSelect<T extends string>({
         {selectedCount > 0 && (
           <div className="border-t p-1">
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               className="h-7 w-full text-xs"

@@ -97,6 +97,14 @@ from tracecat.agent.stream.events import StreamDelta, StreamEnd
 from tracecat.audit.service import AuditService
 from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
+from tracecat.cases.durations.conversion import CHANGE_ANCHORS_UNAVAILABLE
+from tracecat.cases.durations.schemas import (
+    CaseDurationCapabilities,
+    CaseDurationChangeAnchor,
+    CaseDurationDefinitionRead,
+    CaseDurationEventAnchor,
+)
+from tracecat.cases.durations.service import CaseDurationDefinitionService
 from tracecat.cases.enums import (
     CaseFieldReadType,
     CaseListLayout,
@@ -4453,6 +4461,325 @@ def _patch_dropdown_definitions_service(monkeypatch, service: SimpleNamespace) -
         "CaseDropdownDefinitionsService",
         SimpleNamespace(with_session=lambda role: _AsyncContext(service)),
     )
+
+
+def _patch_duration_definitions_service(monkeypatch, service: SimpleNamespace) -> None:
+    monkeypatch.setattr(
+        mcp_server,
+        "CaseDurationDefinitionService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(service)),
+    )
+
+
+def _resolve_duration_role(
+    monkeypatch: pytest.MonkeyPatch, scopes: frozenset[str]
+) -> Role:
+    """Resolve every workspace to a role holding exactly ``scopes``."""
+    role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=scopes,
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        assert role.workspace_id is not None
+        return role.workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    return role
+
+
+def _fake_duration_definition(**updates: Any) -> CaseDurationDefinitionRead:
+    return CaseDurationDefinitionRead.model_validate(
+        {
+            "id": uuid.uuid4(),
+            "name": "Time in triage",
+            "start_anchor": {"kind": "change", "field": "status", "to_values": ["new"]},
+            "end_anchor": {"event_type": "case_closed"},
+            **updates,
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_create_case_duration_definition_accepts_change_anchors(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset({"case:create"}))
+    captured: dict[str, Any] = {}
+
+    async def _create_definition(params):
+        captured["params"] = params
+        return _fake_duration_definition(
+            name=params.name,
+            start_anchor=params.start_anchor.model_dump(),
+            end_anchor=params.end_anchor.model_dump(),
+        )
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(create_definition=_create_definition)
+    )
+
+    result = await _tool(mcp_server.create_case_duration_definition)(
+        workspace_id=str(uuid.uuid4()),
+        name="Time to first human action",
+        start_anchor={"kind": "event", "event_type": "case_created"},
+        end_anchor={
+            "kind": "change",
+            "field": "status",
+            "actor": {"types": ["user"], "via": ["direct"]},
+        },
+    )
+    payload = _payload(result)
+    params = captured["params"]
+    assert isinstance(params.start_anchor, CaseDurationEventAnchor)
+    assert isinstance(params.end_anchor, CaseDurationChangeAnchor)
+    assert params.end_anchor.actor is not None
+    assert params.end_anchor.actor.types == ["user"]
+    assert payload["end_anchor"]["kind"] == "change"
+
+
+@pytest.mark.anyio
+async def test_create_case_duration_definition_rejects_bad_field(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset({"case:create"}))
+    _patch_duration_definitions_service(monkeypatch, SimpleNamespace())
+
+    with pytest.raises(ToolError, match="Unsupported change anchor field"):
+        await _tool(mcp_server.create_case_duration_definition)(
+            workspace_id=str(uuid.uuid4()),
+            name="Bad",
+            start_anchor={"kind": "change", "field": "colour"},
+            end_anchor={"event_type": "case_closed"},
+        )
+
+
+@pytest.mark.anyio
+async def test_create_case_duration_definition_reports_unavailable_change_anchors(
+    monkeypatch,
+):
+    _resolve_duration_role(monkeypatch, frozenset({"case:create"}))
+
+    async def _create_definition(params):
+        raise TracecatValidationError(CHANGE_ANCHORS_UNAVAILABLE)
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(create_definition=_create_definition)
+    )
+
+    with pytest.raises(ToolError, match="about a day after upgrading"):
+        await _tool(mcp_server.create_case_duration_definition)(
+            workspace_id=str(uuid.uuid4()),
+            name="Time to close",
+            start_anchor={"event_type": "case_created"},
+            end_anchor={"kind": "change", "field": "status", "to_values": ["closed"]},
+        )
+
+
+@pytest.mark.anyio
+async def test_update_case_duration_definition_sends_only_given_fields(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset({"case:update"}))
+    captured: dict[str, Any] = {}
+    definition_id = uuid.uuid4()
+
+    async def _update_definition(duration_id, params):
+        captured["args"] = (duration_id, params)
+        return _fake_duration_definition(id=duration_id)
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(update_definition=_update_definition)
+    )
+
+    await _tool(mcp_server.update_case_duration_definition)(
+        workspace_id=str(uuid.uuid4()),
+        definition_id=definition_id,
+        end_anchor={"kind": "change", "field": "status", "to_values": ["closed"]},
+    )
+
+    duration_id, params = captured["args"]
+    assert duration_id == definition_id
+    assert params.model_fields_set == {"end_anchor"}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_list_and_get_case_duration_definitions(monkeypatch):
+    definition = _fake_duration_definition()
+
+    async def _list_definitions():
+        return [definition]
+
+    async def _get_definition(duration_id):
+        assert duration_id == definition.id
+        return definition
+
+    _patch_duration_definitions_service(
+        monkeypatch,
+        SimpleNamespace(
+            list_definitions=_list_definitions, get_definition=_get_definition
+        ),
+    )
+
+    listed = _payload(
+        await _tool(mcp_server.list_case_duration_definitions)(
+            workspace_id=str(uuid.uuid4())
+        )
+    )
+    got = _payload(
+        await _tool(mcp_server.get_case_duration_definition)(
+            workspace_id=str(uuid.uuid4()), definition_id=definition.id
+        )
+    )
+
+    assert [item["id"] for item in listed["items"]] == [str(definition.id)]
+    assert got["start_anchor"]["field"] == "status"
+
+
+@pytest.mark.anyio
+async def test_list_case_duration_definitions_needs_case_read(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset())
+
+    async def _list_definitions():
+        raise ScopeDeniedError(
+            required_scopes=["case:read"], missing_scopes=["case:read"]
+        )
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(list_definitions=_list_definitions)
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: case:read"):
+        await _tool(mcp_server.list_case_duration_definitions)(
+            workspace_id=str(uuid.uuid4())
+        )
+
+
+@pytest.mark.anyio
+async def test_case_duration_definition_reads_need_case_read() -> None:
+    """The service itself denies a role without case:read, before it reads."""
+    role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset(),
+    )
+    service = CaseDurationDefinitionService(session=AsyncMock(), role=role)
+
+    with pytest.raises(ScopeDeniedError):
+        await service.list_definitions()
+    with pytest.raises(ScopeDeniedError):
+        await service.get_definition(uuid.uuid4())
+    with pytest.raises(ScopeDeniedError):
+        await service.get_capabilities()
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_get_case_duration_capabilities(monkeypatch):
+    async def _get_capabilities():
+        return CaseDurationCapabilities(change_anchors=False)
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(get_capabilities=_get_capabilities)
+    )
+
+    result = await _tool(mcp_server.get_case_duration_capabilities)(
+        workspace_id=str(uuid.uuid4())
+    )
+
+    assert _payload(result) == {"change_anchors": False}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_get_case_duration_capabilities_reports_missing_scope(monkeypatch):
+    async def _get_capabilities():
+        raise ScopeDeniedError(
+            required_scopes=["case:read"], missing_scopes=["case:read"]
+        )
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(get_capabilities=_get_capabilities)
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: case:read"):
+        await _tool(mcp_server.get_case_duration_capabilities)(
+            workspace_id=str(uuid.uuid4())
+        )
+
+
+@pytest.mark.anyio
+async def test_update_case_duration_definition_clears_description(monkeypatch):
+    _resolve_duration_role(monkeypatch, frozenset({"case:update"}))
+    captured: dict[str, Any] = {}
+
+    async def _update_definition(duration_id, params):
+        captured["params"] = params
+        return _fake_duration_definition(id=duration_id)
+
+    _patch_duration_definitions_service(
+        monkeypatch, SimpleNamespace(update_definition=_update_definition)
+    )
+
+    await _tool(mcp_server.update_case_duration_definition)(
+        workspace_id=str(uuid.uuid4()),
+        definition_id=uuid.uuid4(),
+        description="",
+    )
+
+    params = captured["params"]
+    assert params.model_fields_set == {"description"}
+    assert params.description is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool_name", "arguments", "scope"),
+    [
+        (
+            "create_case_duration_definition",
+            {
+                "name": "Time in triage",
+                "start_anchor": {"kind": "event", "event_type": "case_created"},
+                "end_anchor": {"kind": "event", "event_type": "case_closed"},
+            },
+            "case:create",
+        ),
+        (
+            "update_case_duration_definition",
+            {"definition_id": str(uuid.uuid4()), "name": "Renamed"},
+            "case:update",
+        ),
+    ],
+    ids=["create", "update"],
+)
+async def test_case_duration_definition_writes_need_write_scope(
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    arguments: dict[str, Any],
+    scope: str,
+) -> None:
+    """The real service's `@require_scope` refuses a read-only role.
+
+    The tool builds an actual `CaseDurationDefinitionService`, so the scope
+    check runs as in production. It must fail before the database is touched.
+    """
+    role = _resolve_duration_role(monkeypatch, frozenset({"case:read"}))
+    session = AsyncMock()
+    monkeypatch.setattr(
+        mcp_server.CaseDurationDefinitionService,
+        "with_session",
+        lambda role: _AsyncContext(
+            mcp_server.CaseDurationDefinitionService(session, role=role)
+        ),
+    )
+
+    with pytest.raises(ToolError, match=f"^Missing required scope: {scope}$"):
+        await _tool(getattr(mcp_server, tool_name))(
+            workspace_id=str(role.workspace_id), **arguments
+        )
+
+    assert session.mock_calls == []
 
 
 def _patch_dropdown_values_service(monkeypatch, service: SimpleNamespace) -> None:

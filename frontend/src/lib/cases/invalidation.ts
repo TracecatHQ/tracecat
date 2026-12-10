@@ -29,6 +29,11 @@ export function caseDurationsKeyVersion(
   return typeof version === "number" ? version : undefined
 }
 
+/** Query key for what duration definitions a workspace can store. */
+export function caseDurationCapabilitiesQueryKey(workspaceId: string) {
+  return ["case-duration-capabilities", workspaceId] as const
+}
+
 /** Invalidate field metadata and case data after a field definition changes. */
 export async function invalidateCaseFieldQueries(
   queryClient: QueryClient,
