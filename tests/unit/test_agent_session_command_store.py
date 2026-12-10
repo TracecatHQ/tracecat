@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 import asyncpg
 import pytest
 from pydantic import JsonValue
-from sqlalchemy import delete
+from sqlalchemy import delete, event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -424,3 +424,48 @@ async def test_notify_is_delivered_only_after_admission_commits(
         assert len(notifications) == 1
     finally:
         await listener.close()
+
+
+async def test_admit_collapses_sql_to_two_statements_and_orders_concurrent_commands(
+    engine: AsyncEngine, store: PgSessionCommandStore, root: AgentSession
+) -> None:
+    """Each admit executes lock + single CTE (2 statements) and keeps concurrent seq monotonic."""
+    statements: list[str] = []
+
+    def record_sql(
+        _conn: object,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: object,
+    ) -> None:
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record_sql)
+    try:
+        first = await store.admit(_command(root, "req-1", SteerPayload(text="first")))
+        first_count = len(statements)
+
+        statements.clear()
+        duplicate = await store.admit(
+            _command(root, "req-1", SteerPayload(text="first"))
+        )
+        duplicate_count = len(statements)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record_sql)
+
+    assert not first.existing and first.row.seq == 1
+    assert duplicate.existing and duplicate.row == first.row
+    assert first_count == 2
+    assert duplicate_count == 2
+
+    # Concurrent distinct admissions on the same root produce contiguous seqs 2..9.
+    concurrent = await asyncio.gather(
+        *(
+            store.admit(_command(root, f"burst-{i}", SteerPayload(text=f"m{i}")))
+            for i in range(8)
+        )
+    )
+    assert all(not item.existing for item in concurrent)
+    assert sorted(item.row.seq for item in concurrent) == list(range(2, 10))

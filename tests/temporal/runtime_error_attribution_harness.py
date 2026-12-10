@@ -767,6 +767,10 @@ async def run_executor_boundary_failure_sets_owner(
             "tracecat.executor.activities.get_object_storage",
             return_value=storage,
         ),
+        patch(
+            "tracecat.executor.activities.RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS",
+            config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT + 60.0,
+        ),
     ):
         async with (
             test_worker_factory(

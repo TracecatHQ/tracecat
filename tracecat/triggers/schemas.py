@@ -447,7 +447,7 @@ class WebhookTriggerConfig(Schema):
     )  # ty: ignore[invalid-assignment]
     allowlisted_cidrs: list[str] = Field(
         default_factory=list,
-        description="IPv4 addresses or CIDR ranges allowed to call the webhook."
+        description="IPv4 or IPv6 addresses or CIDR ranges allowed to call the webhook."
         " Empty allows every address.",
     )
     include_headers: bool = Field(

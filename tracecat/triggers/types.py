@@ -42,6 +42,12 @@ EXECUTE_SCOPE_BY_TARGET: dict[TriggerTargetType, str] = {
     TriggerTargetType.AGENT: "agent:execute",
 }
 
+# Built-in target types: a binding of a trigger extension's target type feeds
+# another trigger, and readers of built-in targets keep to these.
+KNOWN_TARGET_TYPES: tuple[str, ...] = tuple(
+    target.value for target in TriggerTargetType
+)
+
 
 @dataclass(frozen=True, slots=True)
 class TargetsChange:

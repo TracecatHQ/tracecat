@@ -54,7 +54,7 @@ def _ip_allowed(client_ip: str, cidr_list: Sequence[str]) -> bool:
                 entry=cidr,
             )
             continue
-        if ip_obj in network:
+        if ip_obj.version == network.version and ip_obj in network:
             return True
     return False
 

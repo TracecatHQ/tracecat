@@ -43,6 +43,7 @@ from tracecat_ee.tunnels.schemas import (
 from tracecat_registry import RegistryOAuthSecret, RegistrySecret
 
 import tracecat.mcp.auth as mcp_auth
+import tracecat.response_actions.check_runs as check_runs
 from tracecat import __version__ as APP_VERSION
 from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
@@ -5806,7 +5807,10 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     # An agent runs the same way a registry action does, in its own session
     agent_session_id = uuid.uuid4()
     response_action = SimpleNamespace(
-        id=response_action_id, workflow_id=None, agent_preset_id=uuid.uuid4()
+        id=response_action_id,
+        kind="agent",
+        workflow_id=None,
+        agent_preset_id=uuid.uuid4(),
     )
     existing_task = SimpleNamespace(
         position=None,
@@ -5827,7 +5831,8 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
 
     class _ResponseActions:
         def __init__(self, session, role):
-            pass
+            self.session = session
+            self.role = role
 
         async def build_run_target(self, target, *, case_id):
             built["target"] = target
@@ -5849,8 +5854,9 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
 
     started: dict[str, Any] = {}
     execution_id = f"{mcp_server.WorkflowUUID.new(response_action_id).short()}:exec-1"
-    prepare = AsyncMock(return_value=execution_id)
-    monkeypatch.setattr(mcp_server, "prepare_case_response_run", prepare)
+    dispatch = AsyncMock()
+    monkeypatch.setattr(check_runs, "record_response_dispatch", dispatch)
+    session = SimpleNamespace(commit=AsyncMock())
 
     class _ExecService:
         async def create_workflow_execution_wait_for_start(self, **kwargs):
@@ -5870,7 +5876,7 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
         "CaseTasksService",
         SimpleNamespace(
             with_session=lambda role: _AsyncContext(
-                SimpleNamespace(get_task=_get_task, session=object())
+                SimpleNamespace(get_task=_get_task, session=session)
             )
         ),
     )
@@ -5897,9 +5903,15 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     assert built["case_id"] == case_id
     assert built["guarded"] == agent_session_id
     assert built["recorded"] == execution_id
-    assert started["wf_exec_id"] == execution_id
-    assert prepare.await_args is not None
-    assert prepare.await_args.args[3:] == (case_id, response_action_id)
+    # The run's dispatch is recorded on the case before the run starts
+    assert dispatch.await_args is not None
+    _, _, dispatched_case_id, event = dispatch.await_args.args
+    assert (dispatched_case_id, event.response_action_id) == (
+        case_id,
+        response_action_id,
+    )
+    assert started["wf_exec_id"] == event.execution_id
+    session.commit.assert_awaited()
     assert payload["agent_session_id"] == str(agent_session_id)
     assert started["payload"] == {
         "value": "override",
@@ -11050,6 +11062,8 @@ async def test_request_audit_middleware_sets_context_during_tool_call(
     from tracecat.mcp import middleware as mcp_middleware
 
     fake_request = SimpleNamespace(
+        method="POST",
+        url=SimpleNamespace(path="/mcp"),
         headers={"X-Forwarded-For": "203.0.113.7, 10.0.0.1", "User-Agent": "curl/8.5"},
         client=SimpleNamespace(host="10.0.0.2"),
     )

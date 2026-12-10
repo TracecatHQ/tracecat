@@ -320,6 +320,7 @@ from tracecat.mcp.config import (
     TRACECAT_MCP__RATE_LIMIT_BURST,
     TRACECAT_MCP__RATE_LIMIT_RPS,
 )
+from tracecat.mcp.extensions import load_mcp_extensions
 from tracecat.mcp.json_patch import apply_json_patch_operations
 from tracecat.mcp.middleware import (
     MCPClientConnectionMiddleware,
@@ -380,7 +381,11 @@ from tracecat.registry.repositories.schemas import RegistryRepositorySync
 from tracecat.registry.repositories.service import RegistryReposService
 from tracecat.registry.repository import Repository
 from tracecat.response_actions.case_events import prepare_case_response_run
-from tracecat.response_actions.check_runs import start_check_run
+from tracecat.response_actions.check_runs import (
+    case_task_run_inputs,
+    start_check_run,
+    start_run,
+)
 from tracecat.response_actions.defend import list_defend_techniques as list_defend
 from tracecat.response_actions.enums import (
     DefendTactic,
@@ -6853,8 +6858,8 @@ async def update_webhook(
         status: Enum string: `"online"` or `"offline"`.
         methods: List of uppercase HTTP methods, e.g. `["GET","POST"]`.
         entrypoint_ref: Entrypoint action ref.
-        allowlisted_cidrs: List of CIDR strings, e.g.
-            `["10.0.0.0/8","192.168.1.0/24"]`.
+        allowlisted_cidrs: List of IPv4 or IPv6 IP/CIDR strings, e.g.
+            `["10.0.0.0/8","2001:db8::/32"]`.
 
     Returns a confirmation message.
     """
@@ -9996,44 +10001,20 @@ async def run_case_task(
             ) and response_action.workflow_id is None:
                 # A registry action or an agent runs as a one-step workflow
                 check_scopes(role, "workflow:execute")
-                trigger_inputs = {
-                    **(task.default_trigger_values or {}),
-                    **(inputs or {}),
-                }
-                response_actions = ResponseActionsService(svc.session, role=role)
-                target = await response_actions.build_run_target(
-                    response_action, case_id=case_id
-                )
-                async with response_actions.starting(target):
-                    run_text = await render_case_task_run_text(svc.session, role, task)
-                    exec_service = await WorkflowExecutionsService.connect(role=role)
-                    execution_id = await prepare_case_response_run(
-                        svc.session, role, target.wf_id, case_id, response_action.id
-                    )
-                    response = (
-                        await exec_service.create_workflow_execution_wait_for_start(
-                            dsl=target.dsl,
-                            wf_id=target.wf_id,
-                            wf_exec_id=execution_id,
-                            payload={
-                                **trigger_inputs,
-                                "case_id": str(case_id),
-                                "task_id": str(task_id),
-                            },
-                            registry_lock=target.registry_lock,
-                            correlation_id=build_case_task_correlation_id(task_id),
-                        )
-                    )
-                await response_actions.record_agent_run(target, response["wf_exec_id"])
-                await record_case_task_run(
-                    svc.session, task, response["wf_exec_id"], run_text
+                response = await start_run(
+                    ResponseActionsService(svc.session, role=role),
+                    await WorkflowExecutionsService.connect(role=role),
+                    response_action,
+                    case_task_run_inputs(response_action, task, inputs),
+                    task=task,
+                    wait_for_start=True,
                 )
                 return CaseTaskRunStartedResponse(
                     workflow_id=WorkflowUUID.new(response["wf_id"]),
                     execution_id=response["wf_exec_id"],
                     message=response["message"],
                     task_id=task_id,
-                    agent_session_id=target.agent_session_id,
+                    agent_session_id=response.get("agent_session_id"),
                 )
             if not task.workflow_id:
                 raise ToolError(
@@ -16203,3 +16184,8 @@ async def issue_tunnel_enroll_code(
             return await svc.issue_enroll_code(tunnel)
     except Exception as e:
         raise _tunnel_tool_error(e, "issue tunnel enrollment code") from e
+
+
+# Load optional installed MCP extensions after all built-in tools are registered
+# so extension tools inherit auth/middleware and cannot shadow built-ins.
+load_mcp_extensions(mcp)
