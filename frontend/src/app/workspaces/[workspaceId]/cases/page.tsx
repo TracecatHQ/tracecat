@@ -300,6 +300,7 @@ function CasesPageBody({
     setDropdownSortDirection,
     setUpdatedAfter,
     setCreatedAfter,
+    setCreatedTimeOfDay,
     setIncludeSubCases,
     totalFilteredCaseEstimate,
     isCountCapped,
@@ -377,6 +378,7 @@ function CasesPageBody({
         onTagSortDirectionChange={setTagSortDirection}
         onUpdatedAfterChange={setUpdatedAfter}
         onCreatedAfterChange={setCreatedAfter}
+        onCreatedTimeOfDayChange={setCreatedTimeOfDay}
         onIncludeSubCasesChange={setIncludeSubCases}
         dropdownDefinitions={
           caseAddonsEnabled ? dropdownDefinitions : undefined
