@@ -2,7 +2,7 @@
 
 from typing import Annotated, Any
 
-import orjson
+import meteorjson as orjson
 from pydantic import Field
 from pymongo import MongoClient
 from pymongo.cursor import Cursor
