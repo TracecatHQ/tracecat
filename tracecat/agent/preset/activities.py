@@ -61,14 +61,14 @@ from tracecat.temporal.errors import (
     raise_wrapped_application_error,
 )
 
-# Unmapped or new codes retry, because failing a run on a platform blip is the
-# incident class this goal fixes. A stuck run can be cancelled and shows on the
-# backlog alert.
+# Unmapped, new, or ambiguous codes (such as ASSUME_ROLE_FAILED and AUTH_FAILED,
+# which mix permanent and transient provider causes) retry; a genuinely bad
+# credential is cancellable and shows on the backlog alert, while failing a run
+# on a platform blip is the incident class this goal fixes.
 _PERMANENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
     {
         SecretResolutionErrorCode.STORE_DISABLED,
         SecretResolutionErrorCode.STORE_NOT_AUTHORIZED,
-        SecretResolutionErrorCode.ASSUME_ROLE_FAILED,
         SecretResolutionErrorCode.ACCESS_DENIED,
         SecretResolutionErrorCode.NOT_FOUND,
         SecretResolutionErrorCode.DECRYPTION_FAILED,
@@ -78,7 +78,6 @@ _PERMANENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
         SecretResolutionErrorCode.NON_STRING_FIELD,
         SecretResolutionErrorCode.INVALID_MAPPING,
         SecretResolutionErrorCode.REGION_MISMATCH,
-        SecretResolutionErrorCode.AUTH_FAILED,
         SecretResolutionErrorCode.INVALID_REFERENCE,
         SecretResolutionErrorCode.CREDENTIAL_MISSING,
     }
