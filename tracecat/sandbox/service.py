@@ -173,7 +173,8 @@ class SandboxService:
             return None
         if not socket_path.exists():
             raise SandboxInfrastructureError(
-                f"Action Gateway socket is unavailable: {socket_path}"
+                f"Action Gateway socket is unavailable: {socket_path}",
+                started=False,
             )
         return socket_path
 
@@ -276,6 +277,7 @@ class SandboxService:
                 raise_for_sandbox_error_code(
                     result.error_code,
                     "Package installation sandbox failed before starting",
+                    workload_started=result.workload_started,
                 )
             raise PackageInstallError(
                 f"Failed to install packages: {result.error or 'Unknown error'}"
@@ -513,7 +515,11 @@ class SandboxService:
                     if isinstance(error_msg, str)
                     else "Sandbox execution failed"
                 )
-                raise_for_sandbox_error_code(result.error_code, message)
+                raise_for_sandbox_error_code(
+                    result.error_code,
+                    message,
+                    workload_started=result.workload_started,
+                )
                 raise SandboxExecutionError(message)
 
             return result.output
@@ -638,7 +644,11 @@ class SandboxService:
                         if isinstance(error_msg, str)
                         else "Sandbox execution failed"
                     )
-                raise_for_sandbox_error_code(result.error_code, message)
+                raise_for_sandbox_error_code(
+                    result.error_code,
+                    message,
+                    workload_started=result.workload_started,
+                )
                 raise SandboxExecutionError(message)
 
             return result.output

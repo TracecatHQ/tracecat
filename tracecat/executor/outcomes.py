@@ -58,3 +58,58 @@ def parse_not_started(result: Any) -> NotStarted | None:
                 return None
         case _:
             return None
+
+
+PENDING_RESULT_PERSISTENCE_TYPE: Final = "tracecat.executor.pending_result_persistence"
+"""Discriminator of an inline action result deferred for workflow-managed persistence."""
+
+
+class PendingResultPersistence(BaseModel):
+    """Inline action result returned when in-activity S3 persistence exhausted its budget.
+
+    Returned only when the caller opted in via ``allow_inline_persist_fallback``
+    and the masked, serialized result fits safely under Temporal's payload cap.
+    The workflow persists it via a dedicated write-only activity retried without
+    re-running the action.
+    """
+
+    type: Literal["tracecat.executor.pending_result_persistence"] = Field(
+        default=PENDING_RESULT_PERSISTENCE_TYPE
+    )
+    key: str
+    data: Any
+    typename: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _always_tag(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "type" not in data:
+            return {**data, "type": PENDING_RESULT_PERSISTENCE_TYPE}
+        return data
+
+
+class PersistActionResultInput(BaseModel):
+    """Input for the write-only result persistence activity."""
+
+    key: str
+    data: Any
+    typename: str | None = None
+
+
+_PendingResultPersistenceValidator: TypeAdapter[PendingResultPersistence] = TypeAdapter(
+    PendingResultPersistence
+)
+
+
+def parse_pending_result_persistence(result: Any) -> PendingResultPersistence | None:
+    """Return ``PendingResultPersistence`` if an activity result is one, else ``None``."""
+    match result:
+        case PendingResultPersistence():
+            return result
+        case {"type": "tracecat.executor.pending_result_persistence"}:
+            try:
+                return _PendingResultPersistenceValidator.validate_python(result)
+            except ValidationError:
+                return None
+        case _:
+            return None

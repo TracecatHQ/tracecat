@@ -840,11 +840,15 @@ async def test_result_save_endpoint_error_after_success_rescues_inline_and_persi
             )
         stored_blobs[key] = content
 
+    async def _download_from_store(*, key: str, bucket: str) -> bytes:
+        return stored_blobs[key]
+
     with (
         patch.object(
             blob_module, "ensure_bucket_exists_once", new=AsyncMock(return_value=None)
         ),
         patch.object(blob_module, "upload_file", new=_flaky_upload),
+        patch.object(blob_module, "download_file", new=_download_from_store),
         patch(
             "tracecat.executor.activities.get_executor_backend",
             return_value=object(),
@@ -923,11 +927,15 @@ async def test_result_save_http_client_error_past_deadline_rescues_inline_and_pe
             raise HTTPClientError(error="connection reset during S3 outage")
         stored_blobs[key] = content
 
+    async def _download_from_store(*, key: str, bucket: str) -> bytes:
+        return stored_blobs[key]
+
     with (
         patch.object(
             blob_module, "ensure_bucket_exists_once", new=AsyncMock(return_value=None)
         ),
         patch.object(blob_module, "upload_file", new=_flaky_upload),
+        patch.object(blob_module, "download_file", new=_download_from_store),
         patch(
             "tracecat.executor.activities.get_executor_backend",
             return_value=object(),
@@ -947,6 +955,73 @@ async def test_result_save_http_client_error_past_deadline_rescues_inline_and_pe
     assert side_effects == 1
     assert isinstance(result, ExternalObject)
     assert result.ref.key in stored_blobs
+
+
+@pytest.mark.anyio
+async def test_result_save_oversized_payload_fails_non_retryable_without_double_run(
+    temporal_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Results larger than INLINE_RESULT_FALLBACK_MAX_BYTES fail NON_RETRYABLE cleanly."""
+    monkeypatch.setattr(
+        config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", True, raising=False
+    )
+    monkeypatch.setattr(
+        executor_activities_module,
+        "RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS",
+        10_000.0,
+    )
+    monkeypatch.setattr(
+        executor_activities_module,
+        "INLINE_RESULT_FALLBACK_MAX_BYTES",
+        5_000,  # cap at 5 KiB for fast test
+    )
+    monkeypatch.setattr(
+        object_module,
+        "_object_storage",
+        S3ObjectStorage(bucket="test-bucket", threshold_bytes=1024),
+    )
+
+    side_effects = 0
+
+    async def _side_effect_action(*_args: Any, **_kwargs: Any) -> dict[str, str]:
+        nonlocal side_effects
+        side_effects += 1
+        return {"payload": "z" * 10_000}
+
+    async def _always_fail_upload(**_kw: Any) -> None:
+        raise EndpointConnectionError(endpoint_url="https://s3.us-east-1.amazonaws.com")
+
+    with (
+        patch.object(
+            blob_module, "ensure_bucket_exists_once", new=AsyncMock(return_value=None)
+        ),
+        patch.object(blob_module, "upload_file", new=_always_fail_upload),
+        patch(
+            "tracecat.executor.activities.get_executor_backend",
+            return_value=object(),
+        ),
+        patch(
+            "tracecat.executor.activities.dispatch_action",
+            new=_side_effect_action,
+        ),
+    ):
+        with pytest.raises(WorkflowFailureError) as exc_info:
+            await _run_with_workers(
+                temporal_env,
+                _run_args(max_attempts=3, timeout=30),
+                executor_activities=ExecutorActivities.get_activities(),
+                task_queue=f"dive-persist-oversized-{uuid.uuid4()}",
+            )
+
+    assert side_effects == 1  # NON_RETRYABLE even with max_attempts=3
+    classifications = extract_error_classifications(exc_info.value)
+    assert classifications
+    assert classifications[0].owner is RuntimeErrorOwner.PLATFORM
+    assert (
+        classifications[0].kind
+        is RuntimeErrorKind.STORAGE_PERSISTENCE_TRANSPORT_UNAVAILABLE
+    )
 
 
 @pytest.mark.anyio

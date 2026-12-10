@@ -847,6 +847,7 @@ class NsjailExecutor:
             stderr=stderr_tail,
             exit_code=returncode,
             execution_time_ms=execution_time_ms,
+            workload_started=workload_started or result_file_exists,
         )
 
     async def execute_install(
@@ -937,6 +938,7 @@ class NsjailExecutor:
             error_code=error_code,
             exit_code=returncode,
             execution_time_ms=execution_time_ms,
+            workload_started=completed.workload_started,
         )
 
     def _build_action_config(
@@ -1262,4 +1264,5 @@ class NsjailExecutor:
             stderr=workload_stderr_tail(stderr, limit=_FAILURE_STDERR_TAIL_CHARS),
             exit_code=returncode,
             execution_time_ms=execution_time_ms,
+            workload_started=workload_started or result_file_exists,
         )

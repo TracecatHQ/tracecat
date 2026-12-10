@@ -367,3 +367,28 @@ def result_persistence_error_classification(
         retry_disposition=RetryDisposition.NON_RETRYABLE,
         cause=error,
     )
+
+
+def deferred_result_persistence_error_classification(
+    error: Exception,
+) -> RuntimeErrorClassification:
+    """Classify a failure inside the write-only persist_action_result_activity.
+
+    Because this activity never re-runs the action, transient storage transport
+    errors are safely RETRYABLE indefinitely; non-transport errors fail fast.
+    """
+    transport_failure = is_retryable_storage_transport_error(error)
+    return RuntimeErrorClassification.platform(
+        kind=(
+            RuntimeErrorKind.STORAGE_PERSISTENCE_TRANSPORT_UNAVAILABLE
+            if transport_failure
+            else RuntimeErrorKind.RUNTIME_UNCLASSIFIED
+        ),
+        message="Tracecat could not persist the action result",
+        retry_disposition=(
+            RetryDisposition.RETRYABLE
+            if transport_failure
+            else RetryDisposition.NON_RETRYABLE
+        ),
+        cause=error,
+    )

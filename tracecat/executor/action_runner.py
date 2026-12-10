@@ -425,6 +425,7 @@ class ActionRunner:
                     stderr=result.stderr,
                     mask_values=secret_projection.mask_values,
                 ),
+                workload_started=result.workload_started,
             )
 
             # Handle error from sandbox

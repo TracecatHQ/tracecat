@@ -104,6 +104,7 @@ with workflow.unsafe.imports_passed_through():
         build_terminal_application_error,
         is_worker_shutdown_error,
         raise_child_failures_application_error,
+        raise_heartbeat_timeout_error,
         raise_worker_shutdown_error,
     )
     from tracecat.dsl.init_activities import (
@@ -137,7 +138,11 @@ with workflow.unsafe.imports_passed_through():
         TracecatExpressionError,
         TracecatNotFoundError,
     )
-    from tracecat.executor.outcomes import parse_not_started
+    from tracecat.executor.outcomes import (
+        PersistActionResultInput,
+        parse_not_started,
+        parse_pending_result_persistence,
+    )
     from tracecat.expressions.eval import is_template_only
     from tracecat.identifiers.workflow import (
         WorkflowExecutionID,
@@ -2071,6 +2076,16 @@ class DSLWorkflow:
                 raise_worker_shutdown_error(
                     exc.cause, ref=task.ref, stream_id=arg.stream_id
                 )
+            if (
+                isinstance(exc.cause, TemporalTimeoutError)
+                and exc.cause.type is TimeoutType.HEARTBEAT
+                and workflow.patched(
+                    WorkflowPatch.ACTION_HEARTBEAT_TIMEOUT_CLASSIFICATION
+                )
+            ):
+                raise_heartbeat_timeout_error(
+                    exc.cause, ref=task.ref, stream_id=arg.stream_id
+                )
             raise
 
         return StoredObjectValidator.validate_python(stored)
@@ -2127,7 +2142,10 @@ class DSLWorkflow:
                 dispatched_max_attempts = max_attempts
                 # A probe asks the executor to signal its admission, and a run that
                 # handles the wake asks to be queued if refused (see RunAdmission).
-                update: dict[str, Any] = {"return_not_started": True}
+                update: dict[str, Any] = {
+                    "return_not_started": True,
+                    "allow_inline_persist_fallback": True,
+                }
                 if _prior_not_started > 0:
                     update["not_started_attempts"] = _prior_not_started
                 if probe_id is not None:
@@ -2171,6 +2189,29 @@ class DSLWorkflow:
 
             not_started = parse_not_started(result)
             if not_started is None:
+                if (pending := parse_pending_result_persistence(result)) is not None:
+                    self.logger.warning(
+                        "Action result deferred for persistence; scheduling write-only persist activity",
+                        task_ref=task.ref,
+                        storage_key=pending.key,
+                    )
+                    return await workflow.execute_activity(
+                        "persist_action_result_activity",
+                        args=(
+                            PersistActionResultInput(
+                                key=pending.key,
+                                data=pending.data,
+                                typename=pending.typename,
+                            ),
+                        ),
+                        task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                        start_to_close_timeout=timedelta(minutes=2),
+                        retry_policy=RetryPolicy(
+                            initial_interval=timedelta(seconds=2),
+                            maximum_interval=timedelta(minutes=5),
+                            maximum_attempts=0,
+                        ),
+                    )
                 return result
 
             remaining = remaining_attempts_after_busy(

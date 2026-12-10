@@ -596,6 +596,8 @@ class RunActionInput(BaseModel):
     """If not admitted, queue the run to be woken when units free (actions only)."""
     return_not_started: bool = False
     """Return ``NotStarted`` on retryable platform failures before any invocation starts."""
+    allow_inline_persist_fallback: bool = False
+    """Return ``PendingResultPersistence`` if in-activity result storage fails transiently and payload fits inline."""
     not_started_attempts: int = Field(
         default=0,
         ge=0,

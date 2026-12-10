@@ -271,3 +271,5 @@ class SandboxResult:
     exit_code: int | None = None
     execution_time_ms: float | None = None
     phase_marks: RunnerPhaseMarks | None = None
+    workload_started: bool = True
+    """Whether the jailed workload may have started (fail-safe True)."""

@@ -50,10 +50,15 @@ from tracecat.exceptions import ExecutionError, LoopExecutionError, RateLimitExc
 from tracecat.executor.backends import get_executor_backend
 from tracecat.executor.error_policy import (
     classify_execute_action_error,
+    deferred_result_persistence_error_classification,
     executor_backend_initialization_error_classification,
     result_persistence_error_classification,
 )
-from tracecat.executor.outcomes import NotStarted
+from tracecat.executor.outcomes import (
+    NotStarted,
+    PendingResultPersistence,
+    PersistActionResultInput,
+)
 from tracecat.executor.service import DispatchActionContext, dispatch_action
 from tracecat.logger import logger
 from tracecat.observability.otel import platform_span, set_current_span_attributes
@@ -125,6 +130,13 @@ RESULT_STORE_RETRY_MAX_DELAY_SECONDS: Final = 30.0
 
 RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS: Final = 60.0
 """Headroom reserved before the activity deadline for cleanup and non-cancellable work."""
+
+INLINE_RESULT_FALLBACK_MAX_BYTES: Final = 1 * 1024 * 1024
+"""Maximum serialized JSON size returned inline for workflow-managed persistence.
+
+Stays safely below Temporal's 2 MiB hard payload limit even with compression
+disabled and envelope + AES-GCM encryption overhead.
+"""
 
 
 def _activity_deadline(info: activity.Info) -> datetime | None:
@@ -471,9 +483,25 @@ class ExecutorActivities:
 
     @staticmethod
     @activity.defn
+    async def persist_action_result_activity(
+        input: PersistActionResultInput,
+    ) -> StoredObject:
+        """Write-only persistence activity for an already-executed action result.
+
+        Safe to retry indefinitely on transient storage transport errors because
+        the action itself is never re-invoked.
+        """
+        with platform_span("tracecat.action.persist_result"):
+            with activity_error_boundary(
+                deferred_result_persistence_error_classification
+            ):
+                return await get_object_storage().store(input.key, input.data)
+
+    @staticmethod
+    @activity.defn
     async def execute_action_activity(
         input: RunActionInput, role: Role
-    ) -> StoredObject | NotAdmitted | NotStarted:
+    ) -> StoredObject | NotAdmitted | NotStarted | PendingResultPersistence:
         """Execute an action on the ExecutorWorker.
 
         This activity runs on 'shared-action-queue' and handles:
@@ -703,16 +731,53 @@ class ExecutorActivities:
                     ref=task.ref,
                 )
                 with platform_span("tracecat.action.store_result"):
-                    with activity_error_boundary(
-                        result_persistence_error_classification
-                    ):
-                        stored = await _store_result_with_retry(
-                            get_object_storage(),
-                            key=key,
-                            result=result,
-                            deadline=_activity_deadline(act_info),
-                            log=log,
-                        )
+                    try:
+                        with activity_error_boundary(
+                            result_persistence_error_classification
+                        ):
+                            try:
+                                stored = await _store_result_with_retry(
+                                    get_object_storage(),
+                                    key=key,
+                                    result=result,
+                                    deadline=_activity_deadline(act_info),
+                                    log=log,
+                                )
+                            except Exception as store_err:
+                                if (
+                                    input.allow_inline_persist_fallback
+                                    and not is_cancelled_exception(store_err)
+                                    and is_retryable_storage_transport_error(store_err)
+                                ):
+                                    serialized_size = len(
+                                        await asyncio.to_thread(
+                                            serialize_object, result
+                                        )
+                                    )
+                                    if (
+                                        serialized_size
+                                        <= INLINE_RESULT_FALLBACK_MAX_BYTES
+                                    ):
+                                        log.warning(
+                                            "Returning action result inline for workflow-managed persistence",
+                                            size_bytes=serialized_size,
+                                            error_type=type(store_err).__name__,
+                                        )
+                                        _ACTIONS.add(1, {"outcome": "deferred_persist"})
+                                        return PendingResultPersistence(
+                                            key=key,
+                                            data=result,
+                                            typename=type(result).__name__,
+                                        )
+                                    log.error(
+                                        "Action result too large for inline persistence fallback",
+                                        size_bytes=serialized_size,
+                                        max_bytes=INLINE_RESULT_FALLBACK_MAX_BYTES,
+                                        error_type=type(store_err).__name__,
+                                    )
+                                raise
+                    except Exception:
+                        raise
                 _ACTIONS.add(1, {"outcome": "succeeded"})
                 return stored
             except Exception as e:

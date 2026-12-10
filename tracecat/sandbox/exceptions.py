@@ -18,6 +18,10 @@ class SandboxExecutionError(SandboxError):
 class SandboxInfrastructureError(SandboxError):
     """Sandbox host or setup failed independently of the workload."""
 
+    def __init__(self, message: str, *, started: bool = True) -> None:
+        super().__init__(message)
+        self.started = started
+
 
 class SandboxWorkloadError(SandboxError):
     """Sandboxed workload stopped without producing a structured result."""
@@ -54,10 +58,12 @@ def sandbox_resource_limit_message(*, memory_mb: int, memory_env_var: str) -> st
 def raise_for_sandbox_error_code(
     error_code: SandboxErrorCode | None,
     message: str,
+    *,
+    workload_started: bool = True,
 ) -> None:
     """Raise the typed exception a sandbox result's error code selects."""
     if error_code is SandboxErrorCode.INFRASTRUCTURE_FAILURE:
-        raise SandboxInfrastructureError(message)
+        raise SandboxInfrastructureError(message, started=workload_started)
     if error_code is not None:
         raise SandboxWorkloadError(message, error_code=error_code)
 

@@ -11,8 +11,14 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 import orjson
-from aiohttp import ClientPayloadError
-from botocore.exceptions import HTTPClientError
+from aiohttp import ClientConnectionError, ClientPayloadError
+from botocore.exceptions import (
+    ClientError,
+    HTTPClientError,
+    IncompleteReadError,
+    SSLError,
+)
+from botocore.exceptions import ConnectionError as BotoConnectionError
 from cachetools import TTLCache
 
 from tracecat.logger import logger
@@ -29,15 +35,29 @@ STORAGE_TRANSPORT_RETRY_ATTEMPTS = 3
 STORAGE_TRANSPORT_RETRY_BASE_DELAY_SECONDS = 0.25
 
 
-def is_retryable_storage_transport_error(exc: BaseException) -> bool:
-    """Return true for transient blob-storage transport failures.
+_TRANSIENT_S3_ERROR_CODES = frozenset(
+    {"SlowDown", "ServiceUnavailable", "InternalError", "RequestTimeout"}
+)
 
-    Keep this deliberately narrow: retry aiobotocore/botocore HTTP client
-    transport failures and aiohttp response-body errors (including truncated
-    or malformed responses), but do not retry S3 service errors, missing
-    objects, integrity failures, validation errors,
-    or user/data errors. Walk the exception chain so a wrapped transport error
-    is still detected.
+
+def _is_transient_s3_client_error(exc: ClientError) -> bool:
+    response = exc.response or {}
+    status_code = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    if isinstance(status_code, int) and status_code >= 500:
+        return True
+    code = response.get("Error", {}).get("Code")
+    return isinstance(code, str) and code in _TRANSIENT_S3_ERROR_CODES
+
+
+def is_retryable_storage_transport_error(exc: BaseException) -> bool:
+    """Return true for transient blob-storage transport or 5xx service failures.
+
+    Matches aiobotocore/botocore connection & HTTP client transport errors
+    (EndpointConnectionError, ConnectTimeoutError, ReadTimeoutError,
+    ConnectionClosedError, ProxyConnectionError, IncompleteReadError),
+    aiohttp connection/payload errors, and transient S3 5xx/throttling
+    ClientErrors. Excludes SSLError, 4xx ClientErrors (AccessDenied, NoSuchKey,
+    NoSuchBucket), integrity failures, and validation/data errors.
     """
     seen: set[int] = set()
     stack: list[BaseException | None] = [exc]
@@ -49,7 +69,19 @@ def is_retryable_storage_transport_error(exc: BaseException) -> bool:
         if current_id in seen:
             continue
         seen.add(current_id)
-        if isinstance(current, HTTPClientError | ClientPayloadError):
+        if isinstance(
+            current,
+            HTTPClientError
+            | IncompleteReadError
+            | ClientPayloadError
+            | ClientConnectionError,
+        ):
+            return True
+        if isinstance(current, BotoConnectionError) and not isinstance(
+            current, SSLError
+        ):
+            return True
+        if isinstance(current, ClientError) and _is_transient_s3_client_error(current):
             return True
         if isinstance(current, BaseExceptionGroup):
             stack.extend(current.exceptions)

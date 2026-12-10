@@ -131,6 +131,7 @@ async def invoke_nsjail(
         if launcher_path is not None:
             _cleanup_executor_file(launcher_path)
 
+    spawned = False
     try:
         log_file = await run_blocking_rejoin_on_cancel(
             _prepare_invocation_files,
@@ -150,6 +151,7 @@ async def invoke_nsjail(
             pass_fds=(log_file.fileno(),),
             start_new_session=True,
         )
+        spawned = True
         try:
             stdout, stderr = await communicate_process_group(
                 process,
@@ -178,7 +180,8 @@ async def invoke_nsjail(
         )
     except OSError as error:
         raise SandboxInfrastructureError(
-            "Sandbox host failed to prepare or launch nsjail"
+            "Sandbox host failed to prepare or launch nsjail",
+            started=spawned,
         ) from error
     finally:
         try:

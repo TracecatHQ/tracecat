@@ -98,6 +98,7 @@ from tracecat.runtime.errors import (
     RuntimeErrorOwner,
     TracecatRuntimeError,
 )
+from tracecat.sandbox.exceptions import SandboxInfrastructureError
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.common import (
     apply_masks_object,
@@ -774,12 +775,21 @@ async def _invoke_step(
         case "udf":
             # Leaf node - execute via backend
             call_timeout = _udf_call_timeout(resolved_context, timeout)
-            result = await backend.execute(
-                input=input,
-                role=ctx.role,
-                resolved_context=resolved_context,
-                timeout=call_timeout,
-            )
+            proven_not_started = False
+            try:
+                result = await backend.execute(
+                    input=input,
+                    role=ctx.role,
+                    resolved_context=resolved_context,
+                    timeout=call_timeout,
+                )
+            except SandboxInfrastructureError as e:
+                if not e.started:
+                    proven_not_started = True
+                raise
+            finally:
+                if not proven_not_started:
+                    ctx.invocations_started += 1
             if isinstance(result, ExecutorResultSuccess):
                 # Opaque code can transform credentials without an AST observer.
                 # Register its output before a later template expression can
@@ -1263,9 +1273,9 @@ async def invoke_once(
         template_scope = asyncio.timeout(
             timeout if resolved_context.action_impl.type == "template" else None
         )
-        # Mark that an invocation is starting before entering _invoke_step so
-        # any failure from this point on cannot return NotStarted.
-        ctx.invocations_started += 1
+        # invocations_started is incremented per leaf UDF execution in
+        # _invoke_step() unless a backend provably failed before starting the
+        # workload (e.g. SandboxInfrastructureError(started=False)).
         try:
             async with template_scope:
                 # Delegate execution to _invoke_step (shared logic for template/udf)
