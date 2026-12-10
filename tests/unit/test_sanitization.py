@@ -85,6 +85,10 @@ def test_redact_sensitive_text_preserves_serialized_pem_shape() -> None:
             "Basic client/1.0",
             "Basic client/1.0",
         ),
+        (
+            "client api_key=tc_sk_synthetic_key.synthetic-suffix",
+            "client api_key=[redacted]",
+        ),
     ],
 )
 def test_redact_sensitive_text_redacts_tracecat_keys_basic_and_service_key(

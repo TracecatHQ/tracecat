@@ -98,11 +98,12 @@ def redact_sensitive_text(
     )
     sanitized = _BEARER_TOKEN_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _BASIC_AUTH_PATTERN.sub(r"\1[redacted]", sanitized)
-    sanitized = _TRACECAT_API_KEY_PATTERN.sub("[redacted token]", sanitized)
     sanitized = _AUTHORIZATION_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _COOKIE_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _JWT_PATTERN.sub("[redacted token]", sanitized)
-    return _SENSITIVE_VALUE_PATTERN.sub(_redact_sensitive_value, sanitized)
+    sanitized = _SENSITIVE_VALUE_PATTERN.sub(_redact_sensitive_value, sanitized)
+    # After key-value masking, so a placeholder space cannot split a value.
+    return _TRACECAT_API_KEY_PATTERN.sub("[redacted token]", sanitized)
 
 
 def _redact_serialized_header_value(match: re.Match[str]) -> str:
