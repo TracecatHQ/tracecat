@@ -2301,6 +2301,15 @@ class WorkspaceSyncService(SyncMappingService):
                 }
             )
         target_spec = target_spec.model_copy(update={"agent_presets": target_presets})
+        # Compare each incoming spec as importing it would store it.
+        target_spec = target_spec.model_copy(
+            update={
+                adapter.spec_attr: await adapter.normalize_for_pull(
+                    self, adapter.specs(target_spec)
+                )
+                for adapter in WORKSPACE_RESOURCE_ADAPTERS
+            }
+        )
         target_paths = plan_resource_paths(target_spec, fixed=snapshot.paths)
         target_files = self._files_from_spec(
             manifest=WorkspaceManifest(),

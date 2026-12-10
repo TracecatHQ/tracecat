@@ -162,6 +162,14 @@ class _SourceIdAssigner:
         self.reserved.add(source_id)
         return source_id
 
+    def assign_all(self, rows: Iterable[tuple[uuid.UUID, str]]) -> dict[uuid.UUID, str]:
+        """:meth:`assign` each ``(local_id, name)`` row, in the given order.
+
+        A minted id's ``-2`` suffix goes to whichever row asks second, so the
+        order of ``rows`` decides which row gets it.
+        """
+        return {local_id: self.assign(local_id, name) for local_id, name in rows}
+
     def assign_environment(
         self, local_id: uuid.UUID, environment: str, name: str
     ) -> str:
@@ -186,6 +194,50 @@ class _WorkspaceRow(Protocol):
 
     id: Mapped[uuid.UUID]
     workspace_id: Mapped[uuid.UUID]
+
+
+class _WorkspaceRefRow(_WorkspaceRow, Protocol):
+    """A workspace row whose ``ref`` is the name its source id is minted from.
+
+    The bound for :meth:`ResourceAdapter._sync_names` (case tags and case
+    dropdowns).
+    """
+
+    ref: Mapped[str]
+
+
+def ref_order[ModelT: _WorkspaceRefRow](
+    model: type[ModelT],
+) -> tuple[ColumnElement[Any], ...]:
+    """The order source ids are assigned to ``model``'s rows in: ref, then id.
+
+    A fixed order keeps the serialized output stable, and makes a minted id's
+    ``-2`` suffix land on the same row every time.
+    """
+    return (model.ref.asc(), model.id.asc())
+
+
+@dataclass(frozen=True, slots=True)
+class SyncNames:
+    """Both directions of naming for one ref-named resource type.
+
+    Git files name a row by its source id: the sync mapping's, else one minted
+    from its ref. A local rename changes the ref but not the mapping, and a ref
+    need not be a valid source id, so the two can differ.
+    """
+
+    source_ids: dict[uuid.UUID, str]
+    """Each row's source id by row id, in :func:`ref_order`, for export."""
+    local_ids: dict[str, uuid.UUID]
+    """Each row's id by Git name, for import: by mapped source id, else by
+    ref, else by the id minted for it. A mapping names its row even after a
+    rename, so it wins over a ref; a minted id can equal another row's ref,
+    so a ref wins over it, as the tag and dropdown imports bind that name.
+
+    One case differs: a pull that skips an unmapped row's own file as
+    unchanged, while another row's ref equals the id minted for it, binds the
+    name to the ref's row here. That needs the file to come from another
+    workspace or by hand, since a full push maps every row it projects."""
 
 
 _TEMP_NAME_PREFIX = "__tracecat_sync_tmp_"
@@ -618,6 +670,17 @@ class ResourceAdapter(ABC):
         """
         return self.root_read_scopes if self.specs(spec) else frozenset()
 
+    async def normalize_for_pull(
+        self,
+        workspace_service: SyncMappingService,
+        specs: Mapping[str, BaseModel],
+    ) -> dict[str, BaseModel]:
+        """Incoming specs as importing them would store them, for pull diffs.
+
+        By default they are compared as they are.
+        """
+        return dict(specs)
+
     # -- helpers ----------------------------------------------------------
     def specs(self, spec: WorkspaceSpec) -> dict[str, BaseModel]:
         """Pull this resource type's ``source_id`` -> spec map off a workspace spec."""
@@ -764,6 +827,50 @@ class ResourceAdapter(ABC):
         if options:
             stmt = stmt.options(*options)
         return await workspace_service.session.scalar(stmt)
+
+    async def _sync_names[ModelT: _WorkspaceRefRow](
+        self,
+        workspace_service: SyncMappingService,
+        model: type[ModelT],
+    ) -> SyncNames:
+        """Name every ``model`` row both ways: by source id and by local id.
+
+        Source ids come from the same assignment ``project`` uses. Column
+        queries read the database, not rows already loaded in the session.
+
+        Args:
+            workspace_service: Workspace-scoped sync service.
+            model: The ref-named model this adapter syncs.
+
+        Returns:
+            Each row's source id by id, and each row's id by Git name.
+        """
+        rows = (
+            (
+                await workspace_service.session.execute(
+                    select(model.id, model.ref)
+                    .where(model.workspace_id == workspace_service.workspace_id)
+                    .order_by(*ref_order(model))
+                )
+            )
+            .tuples()
+            .all()
+        )
+        assigner = await self.source_id_assigner(workspace_service)
+        source_ids = assigner.assign_all(rows)
+        refs = {ref: row_id for row_id, ref in rows}
+        existing_ids = set(refs.values())
+        mapped = {
+            source_id: row_id
+            for row_id, source_id in assigner.mapped.items()
+            if row_id in existing_ids
+        }
+        # As the import resolves a name: its mapping, else a row with that
+        # ref. A name minted for an unmapped row (such as ``foo-2``) fills in
+        # only where no row holds it as a ref or a mapping, since a minted name
+        # can equal another row's ref.
+        minted = {source_id: row_id for row_id, source_id in source_ids.items()}
+        return SyncNames(source_ids=source_ids, local_ids=minted | refs | mapped)
 
     async def plan_name_swap[ModelT: _WorkspaceRow](
         self,

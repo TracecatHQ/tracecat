@@ -192,6 +192,14 @@ from tracecat.cases.dropdowns.service import (
     CaseDropdownDefinitionsService,
     CaseDropdownValuesService,
 )
+from tracecat.cases.durations.schemas import (
+    CaseDurationAnchor,
+    CaseDurationCapabilities,
+    CaseDurationDefinitionCreate,
+    CaseDurationDefinitionRead,
+    CaseDurationDefinitionUpdate,
+)
+from tracecat.cases.durations.service import CaseDurationDefinitionService
 from tracecat.cases.enums import (
     CaseEventType,
     CaseFieldKind,
@@ -11315,6 +11323,224 @@ async def update_case_field(
     except Exception as e:
         logger.error("Failed to update case field", error=str(e))
         raise ToolError(f"Failed to update case field: {e}") from None
+
+
+# ---------------------------------------------------------------------------
+# Case Durations
+# ---------------------------------------------------------------------------
+
+
+def _case_duration_tool_error(e: Exception, action: str) -> ToolError:
+    match e:
+        case ScopeDeniedError():
+            return ToolError(f"Missing required scope: {', '.join(e.required_scopes)}")
+        case (
+            EntitlementRequired()
+            | TracecatNotFoundError()
+            | TracecatValidationError()
+            | ValueError()
+        ):
+            return ToolError(str(e))
+        case _:
+            logger.error(f"Failed to {action}", error=str(e))
+            return ToolError(f"Failed to {action}: {e}")
+
+
+@mcp.tool()
+async def list_case_duration_definitions(
+    workspace_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[CaseDurationDefinitionRead]:
+    """List case duration definitions in a workspace, oldest first. Needs
+    `case:read` and the case add-ons entitlement.
+
+    Returns a paginated JSON array of definitions with `id`, `name`,
+    `description`, `start_anchor` and `end_anchor`. Durations themselves are
+    computed per case: use `search_cases` with `include_durations`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with CaseDurationDefinitionService.with_session(role=role) as svc:
+            definitions = await svc.list_definitions()
+            return _paginate_items(
+                definitions,
+                tool_name="list_case_duration_definitions",
+                limit=_normalize_limit(
+                    limit,
+                    default=config.TRACECAT__LIMIT_DEFAULT,
+                    max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+                ),
+                cursor=cursor,
+            )
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_duration_tool_error(e, "list case duration definitions") from e
+
+
+@mcp.tool()
+async def get_case_duration_definition(
+    workspace_id: uuid.UUID,
+    definition_id: uuid.UUID,
+) -> CaseDurationDefinitionRead:
+    """Get one case duration definition. Needs `case:read` and the case
+    add-ons entitlement.
+
+    Returns JSON with `id`, `name`, `description`, `start_anchor` and
+    `end_anchor`.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with CaseDurationDefinitionService.with_session(role=role) as svc:
+            return await svc.get_definition(definition_id)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_duration_tool_error(e, "get case duration definition") from e
+
+
+@mcp.tool()
+async def get_case_duration_capabilities(
+    workspace_id: uuid.UUID,
+) -> CaseDurationCapabilities:
+    """What case duration definitions this deployment can store. Requires the
+    case add-ons entitlement.
+
+    Returns JSON with `change_anchors`: whether definitions can use change
+    anchors (`kind: change`). It is false until the upgrade finishes moving
+    existing durations, about a day after upgrading; until then, use event
+    anchors.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with CaseDurationDefinitionService.with_session(role=role) as svc:
+            return await svc.get_capabilities()
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_duration_tool_error(e, "get case duration capabilities") from e
+
+
+@mcp.tool()
+async def create_case_duration_definition(
+    workspace_id: uuid.UUID,
+    name: str,
+    start_anchor: CaseDurationAnchor,
+    end_anchor: CaseDurationAnchor,
+    description: str | None = None,
+) -> CaseDurationDefinitionRead:
+    """Create a case duration definition: the time from a start anchor to an
+    end anchor on each case. Needs `case:create` and the case add-ons
+    entitlement.
+
+    Args:
+        workspace_id: The workspace ID.
+        name: Unique display name, for example "Time to first human action".
+        start_anchor: The event or field change that starts the duration.
+        end_anchor: The event or field change that ends the duration.
+        description: Optional description.
+
+    Each anchor is an event anchor or a change anchor. An event anchor
+    matches case events by type, for occurrences that change no field
+    (case_created, case_viewed, comment and reply events):
+    {"kind": "event", "event_type": "case_created", "selection": "first"}.
+    Optional `filters` narrow older event types (new_values, tag_refs,
+    field_ids, dropdown_definition_id, dropdown_option_ids).
+
+    A change anchor matches a change to one case field:
+    {"kind": "change", "field": "status", "from_values": ["new"],
+    "to_values": ["in_progress"], "actor": {"types": ["user"]},
+    "selection": "first"}. `field` is status, priority, severity, verdict,
+    assignee, summary, description, payload or parent; field:<ref>;
+    tag:<tag_id> (true when added, false when removed);
+    dropdown:<definition_id> (the option ID); task:*:<attribute>; or
+    attachment:*, row:* or sub_case:*. from_values match the value a change
+    replaced, as recorded with the change. Omit from_values or to_values to
+    match any value; null in the list means no value. `actor` filters by
+    `types` (user, agent, service_account, system), `via` (direct, workflow,
+    mcp) and `overrides_only`. `ignore_creation` skips the values a case or
+    task was created with. `selection` picks the first or last match; the end only
+    counts matches at or after the start. Change anchors are accepted once
+    the upgrade finishes moving existing durations, about a day after
+    upgrading; until then a change anchor is rejected, so use an event
+    anchor. After that move, an event anchor on a value change (such as
+    status_changed) is computed from change lines, but still reads back as
+    the event anchor it was written as.
+
+    Returns JSON with the created definition.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        params = CaseDurationDefinitionCreate(
+            name=name,
+            description=description,
+            start_anchor=start_anchor,
+            end_anchor=end_anchor,
+        )
+        async with CaseDurationDefinitionService.with_session(role=role) as svc:
+            return await svc.create_definition(params)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_duration_tool_error(e, "create case duration definition") from e
+
+
+@mcp.tool()
+async def update_case_duration_definition(
+    workspace_id: uuid.UUID,
+    definition_id: uuid.UUID,
+    name: str | None = None,
+    description: str | None = None,
+    start_anchor: CaseDurationAnchor | None = None,
+    end_anchor: CaseDurationAnchor | None = None,
+) -> CaseDurationDefinitionRead:
+    """Update a case duration definition. Omitted arguments are unchanged.
+    Needs `case:update` and the case add-ons entitlement. The next read of
+    any case's durations uses the new definition, over the case's whole
+    history.
+
+    Args:
+        workspace_id: The workspace ID.
+        definition_id: The definition to update.
+        name: New unique display name.
+        description: New description. Pass an empty string to clear it.
+        start_anchor: New start anchor.
+        end_anchor: New end anchor.
+
+    Anchors take the same shape as in `create_case_duration_definition`.
+    Change anchors are accepted once the upgrade finishes moving existing
+    durations, about a day after upgrading; until then a change anchor is
+    rejected. An anchor sent back as it reads keeps how it is stored.
+
+    Returns JSON with the updated definition.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        updates: dict[str, Any] = {
+            key: value
+            for key, value in {
+                "name": name,
+                "start_anchor": start_anchor,
+                "end_anchor": end_anchor,
+            }.items()
+            if value is not None
+        }
+        if description is not None:
+            # An empty string clears the description.
+            updates["description"] = description or None
+        params = CaseDurationDefinitionUpdate.model_validate(updates)
+        async with CaseDurationDefinitionService.with_session(role=role) as svc:
+            return await svc.update_definition(definition_id, params)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise _case_duration_tool_error(e, "update case duration definition") from e
 
 
 # ---------------------------------------------------------------------------

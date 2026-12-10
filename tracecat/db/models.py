@@ -3953,7 +3953,17 @@ class CaseDropdownValue(Base):
 
 
 class CaseDurationDefinition(WorkspaceModel):
-    """Workspace-defined case duration metric anchored on case events."""
+    """Workspace-defined case duration metric anchored on case events.
+
+    Each side (start and end) has event columns (``<side>_event_type``,
+    ``_timestamp_path``, ``_field_filters`` and ``_selection``) and a change
+    anchor column (``<side>_anchor``, a versioned JSON document). An event
+    anchor fills the event columns. A change anchor converted from an event
+    anchor is stored in the document, next to that event anchor. A change
+    anchor built as one is stored in the document, next to placeholder event
+    columns that no event matches, so older app versions can read the row.
+    Every side has an event type. See ``tracecat.cases.durations.storage``.
+    """
 
     __tablename__ = "case_duration_definition"
     __table_args__ = (
@@ -3961,6 +3971,15 @@ class CaseDurationDefinition(WorkspaceModel):
             "workspace_id",
             "name",
             name="uq_case_duration_definition_workspace_name",
+        ),
+        # A side's change anchor document, when present, is a JSON object.
+        CheckConstraint(
+            "start_anchor IS NULL OR jsonb_typeof(start_anchor) = 'object'",
+            name="start_anchor_stored",
+        ),
+        CheckConstraint(
+            "end_anchor IS NULL OR jsonb_typeof(end_anchor) = 'object'",
+            name="end_anchor_stored",
         ),
     )
 
@@ -3992,6 +4011,18 @@ class CaseDurationDefinition(WorkspaceModel):
     )
     end_selection: Mapped[CaseDurationAnchorSelection] = mapped_column(
         default=CaseDurationAnchorSelection.FIRST, nullable=False
+    )
+    # Change anchors match only cases with change-line history; the
+    # background worker's backfill writes it for older cases' events.
+    start_anchor: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+        doc="The start's change anchor as a versioned document, if it is one.",
+    )
+    end_anchor: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+        doc="The end's change anchor as a versioned document, if it is one.",
     )
 
     workspace: Mapped[Workspace] = relationship(
@@ -4715,6 +4746,8 @@ class CaseEventChange(Base):
             "created_at",
             postgresql_using="brin",
         ),
+        # Whether an event has lines, for the change line backfill.
+        Index("ix_case_event_change_case_event", "case_id", "event_id"),
         # Overrides, newest first: only override lines.
         Index(
             "ix_case_event_change_override",

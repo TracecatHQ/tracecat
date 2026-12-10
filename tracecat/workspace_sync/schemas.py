@@ -10,8 +10,10 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
     StringConstraints,
+    Tag,
     field_validator,
     model_validator,
 )
@@ -22,7 +24,12 @@ from tracecat.case_types.schemas import (
     CaseTypeTask,
     CaseTypeTaskGroup,
 )
-from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
+from tracecat.cases.durations.schemas import (
+    CaseDurationAnchorSelection,
+    CaseDurationChangeAnchor,
+    anchor_kind,
+    canonical_change_field,
+)
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.schemas import (
     CASE_TYPE_ICON_COLOR_DOC,
@@ -660,12 +667,52 @@ class CaseDurationAnchorSpec(BaseModel):
     )
 
 
+class CaseDurationChangeAnchorSpec(CaseDurationChangeAnchor):
+    """A field change boundary describing one end of a case duration.
+
+    Tags and dropdowns are named by the ID their own sync file uses, so the
+    file means the same in every workspace: ``tag:<tag ID>`` and
+    ``dropdown:<dropdown ID>``. That ID is the tag's or dropdown's ref,
+    unless it was renamed locally since it was last synced or its ref isn't
+    path-safe. Import also accepts a ref. Options in a dropdown anchor's
+    ``from_values`` and ``to_values`` are named by option ref. Other fields
+    are written as change anchors write them.
+    """
+
+    @field_validator("field")
+    @classmethod
+    def validate_field(cls, value: str) -> str:
+        kind, _, name = value.partition(":")
+        if kind in ("tag", "dropdown"):
+            if not name:
+                raise ValueError(f"{kind}: needs a {kind} ID or ref")
+            return value
+        return canonical_change_field(value)
+
+
+type CaseDurationAnchorSpecVariant = Annotated[
+    Annotated[CaseDurationAnchorSpec, Tag("event")]
+    | Annotated[CaseDurationChangeAnchorSpec, Tag("change")],
+    Discriminator(anchor_kind),
+]
+"""An event boundary, or (version 2) a field change boundary with ``kind: change``."""
+
+
 class CaseDurationResourceSpec(BaseModel):
-    """Canonical Git-owned desired state for a case duration metric."""
+    """Canonical Git-owned desired state for a case duration metric.
+
+    Version 1 anchors are event boundaries. Version 2 also allows change
+    anchors (``kind: change``); a duration with no change anchor is still
+    written as version 1. Once the one-off move to change anchors is done,
+    event anchors on value changes are also stored as change anchors on
+    import, but still export as the event anchors they came from, so such a
+    version 1 file stays version 1. Change anchors are accepted on import
+    only once that move is done.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    version: Literal[1] = Field(default=1, description="Spec schema version.")
+    version: Literal[1, 2] = Field(default=1, description="Spec schema version.")
     type: Literal["case_duration"] = Field(
         default="case_duration", description="Resource type discriminator."
     )
@@ -677,12 +724,21 @@ class CaseDurationResourceSpec(BaseModel):
     description: str | None = Field(
         default=None, description="Optional metric description."
     )
-    start: CaseDurationAnchorSpec = Field(
-        description="Event boundary that starts the duration."
+    start: CaseDurationAnchorSpecVariant = Field(
+        description="Event or field change boundary that starts the duration."
     )
-    end: CaseDurationAnchorSpec = Field(
-        description="Event boundary that ends the duration."
+    end: CaseDurationAnchorSpecVariant = Field(
+        description="Event or field change boundary that ends the duration."
     )
+
+    @model_validator(mode="after")
+    def validate_version(self) -> CaseDurationResourceSpec:
+        has_change_anchor = isinstance(
+            self.start, CaseDurationChangeAnchor
+        ) or isinstance(self.end, CaseDurationChangeAnchor)
+        if has_change_anchor and self.version < 2:
+            raise ValueError("Change anchors (kind: change) need version: 2")
+        return self
 
 
 def _validate_response_action_target(

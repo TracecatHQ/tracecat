@@ -24,12 +24,27 @@ from cryptography.fernet import Fernet
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from tracecat_ee.secrets.references.service import SecretReferencesService
 
 from tests.support.fake_vcs import FakeVcsServer
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, SERVICE_PRINCIPAL_SCOPES
+from tracecat.cases.durations.conversion import to_change_anchor
+from tracecat.cases.durations.move_activities import move_definitions
+from tracecat.cases.durations.schemas import (
+    CaseDurationChangeAnchor,
+    CaseDurationEventAnchor,
+    CaseDurationEventFilters,
+)
+from tracecat.cases.durations.storage import (
+    PLACEHOLDER_TIMESTAMP_PATH,
+    StoredAnchor,
+    anchor_columns,
+    read_stored_anchors,
+)
+from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import (
     Action,
     AgentCatalog,
@@ -97,6 +112,7 @@ from tracecat.workspace_sync.adapters import (
     WORKSPACE_RESOURCE_ADAPTERS,
 )
 from tracecat.workspace_sync.adapters.base import VersionedSlug
+from tracecat.workspace_sync.adapters.case_duration import _load_names
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.importer import WorkspaceResourceImportService
 from tracecat.workspace_sync.operations.domain import DurableSyncService
@@ -117,6 +133,7 @@ from tracecat.workspace_sync.schemas import (
     WORKFLOW_ROOT,
     AgentPresetResourceSpec,
     AgentPresetSubagentRef,
+    CaseDurationResourceSpec,
     McpIntegrationHint,
     ResourceRef,
     SecretMetadataResourceSpec,
@@ -7640,6 +7657,1118 @@ async def test_case_duration_sync_preserves_anchor_fields(
         "timestamp_path": "resolved_at",
         "field_filters": {"status": "triaged"},
     }
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_case_duration_sync_round_trips_change_anchors(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A version 2 spec carries change anchors through import and projection,
+    and a duration with no change anchor still projects as version 1."""
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    change_start = {
+        "kind": "change",
+        "field": "status",
+        "from_values": ["new"],
+        "to_values": ["in_progress"],
+        "actor": {"types": ["user"], "via": ["direct"], "overrides_only": False},
+        "ignore_creation": False,
+        "selection": "first",
+    }
+    event_end = {
+        "event": "case_viewed",
+        "selection": "last",
+        "timestamp_path": "created_at",
+        "field_filters": {},
+    }
+    files = {
+        MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+        f"{CASE_DURATION_ROOT}/qa_time_in_triage.yml": _yaml(
+            {
+                "version": 2,
+                "type": "case_duration",
+                "id": "qa_time_in_triage",
+                "name": "qa_time_in_triage",
+                "start": change_start,
+                "end": event_end,
+            }
+        ),
+    }
+
+    snapshot, diagnostics = await service.parse_files(files, commit_sha="v" * 40)
+
+    assert diagnostics == []
+    await WorkspaceResourceImportService(
+        session=session,
+        role=svc_role,
+    ).import_non_workflow_resources(snapshot.spec)
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == svc_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_in_triage",
+        )
+    )
+    assert duration is not None
+    # Placeholder event columns, which older versions read as an anchor
+    # that never matches.
+    assert duration.start_event_type == "case_created"
+    assert duration.start_timestamp_path == PLACEHOLDER_TIMESTAMP_PATH
+    assert duration.start_anchor == {
+        "version": 2,
+        **change_start,
+        "placeholder": {
+            "event_type": "case_created",
+            "timestamp_path": PLACEHOLDER_TIMESTAMP_PATH,
+            "field_filters": {},
+            "selection": "first",
+        },
+    }
+    assert duration.end_event_type == "case_viewed"
+    assert duration.end_anchor is None
+
+    projection = await service.project_workspace(create_missing_mappings=False)
+    duration_spec = yaml.safe_load(
+        projection.files[f"{CASE_DURATION_ROOT}/qa_time_in_triage.yml"]
+    )
+    assert duration_spec["version"] == 2
+    assert duration_spec["start"] == change_start
+    assert duration_spec["end"] == event_end
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_pulling_an_older_versions_export_keeps_built_change_anchors(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """Older Tracecat versions export a change anchor built as one as its
+    placeholder event anchor, in a version 1 file. Pulling that file shows
+    no change and keeps the change anchor."""
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    path = f"{CASE_DURATION_ROOT}/qa_time_in_progress.yml"
+    change_start = {
+        "kind": "change",
+        "field": "status",
+        "to_values": ["in_progress"],
+    }
+    event_end = {"event": "case_viewed"}
+
+    def _file(version: int, start: dict[str, Any]) -> dict[str, str]:
+        return {
+            MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+            path: _yaml(
+                {
+                    "version": version,
+                    "type": "case_duration",
+                    "id": "qa_time_in_progress",
+                    "name": "qa_time_in_progress",
+                    "start": start,
+                    "end": event_end,
+                }
+            ),
+        }
+
+    importer = WorkspaceResourceImportService(session=session, role=svc_role)
+    built, diagnostics = await service.parse_files(
+        _file(2, change_start), commit_sha="x" * 40
+    )
+    assert diagnostics == []
+    await importer.import_non_workflow_resources(built.spec)
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == svc_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_in_progress",
+        )
+    )
+    assert duration is not None
+    document = duration.start_anchor
+    assert document is not None
+    older_export, diagnostics = await service.parse_files(
+        _file(
+            1,
+            {
+                "event": "case_created",
+                "selection": "first",
+                "timestamp_path": PLACEHOLDER_TIMESTAMP_PATH,
+                "field_filters": {},
+            },
+        ),
+        commit_sha="y" * 40,
+    )
+    assert diagnostics == []
+
+    diffs = await service._resource_diffs_for_pull(older_export, sync_schedules=False)
+    await importer.import_non_workflow_resources(older_export.spec)
+
+    assert [diff for diff in diffs if diff.source_path == path] == []
+    await session.refresh(duration)
+    assert duration.start_anchor == document
+    projection = await service.project_workspace(create_missing_mappings=False)
+    assert yaml.safe_load(projection.files[path])["version"] == 2
+
+
+def _duration_file(
+    name: str, version: int, start: dict[str, Any], end: dict[str, Any]
+) -> dict[str, str]:
+    return {
+        MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+        f"{CASE_DURATION_ROOT}/{name}.yml": _yaml(
+            {
+                "version": version,
+                "type": "case_duration",
+                "id": name,
+                "name": name,
+                "start": start,
+                "end": end,
+            }
+        ),
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_pull_preview_of_a_placeholder_over_a_tag_change_anchor(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """An older version's export of a built change anchor on a tag shows no
+    change: the preview names the kept tag by ref, as the export does."""
+    assert svc_role.workspace_id is not None
+    tag = CaseTag(workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing")
+    session.add(tag)
+    await session.flush()
+    name = "qa_time_to_phishing"
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name=name,
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationChangeAnchor(field=f"tag:{tag.id}", to_values=[True])
+                ),
+                "start",
+            ),
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(event_type=CaseEventType.CASE_VIEWED)
+                ),
+                "end",
+            ),
+        )
+    )
+    await session.commit()
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    path = f"{CASE_DURATION_ROOT}/{name}.yml"
+    exported = (await service.project_workspace(create_missing_mappings=False)).files[
+        path
+    ]
+    assert yaml.safe_load(exported)["start"]["field"] == "tag:phishing"
+    older_export, diagnostics = await service.parse_files(
+        _duration_file(
+            name,
+            1,
+            {
+                "event": "case_created",
+                "selection": "first",
+                "timestamp_path": PLACEHOLDER_TIMESTAMP_PATH,
+                "field_filters": {},
+            },
+            {"event": "case_viewed"},
+        ),
+        commit_sha="t" * 40,
+    )
+    assert diagnostics == []
+
+    diffs = await service._resource_diffs_for_pull(older_export, sync_schedules=False)
+
+    assert [diff for diff in diffs if diff.source_path == path] == []
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_pull_preview_of_a_change_spec_over_a_converted_side(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A version 2 file naming the change anchor a stored side was converted
+    to shows no change: the import keeps the side converted from its event
+    anchor, which exports as version 1, as the workspace does now."""
+    assert svc_role.workspace_id is not None
+    name = "qa_time_to_high"
+    to_high = CaseDurationEventAnchor(
+        event_type=CaseEventType.PRIORITY_CHANGED,
+        filters=CaseDurationEventFilters(new_values=["high"]),
+    )
+    converted = to_change_anchor(to_high, skip_event_types=frozenset())
+    assert converted is not None
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name=name,
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+                ),
+                "start",
+            ),
+            **anchor_columns(StoredAnchor(converted, converted_from=to_high), "end"),
+        )
+    )
+    await session.commit()
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    path = f"{CASE_DURATION_ROOT}/{name}.yml"
+    before = (await service.project_workspace(create_missing_mappings=False)).files[
+        path
+    ]
+    assert yaml.safe_load(before)["version"] == 1
+    change_file, diagnostics = await service.parse_files(
+        _duration_file(
+            name,
+            2,
+            {"event": "case_created"},
+            converted.model_dump(mode="json", exclude_none=True),
+        ),
+        commit_sha="u" * 40,
+    )
+    assert diagnostics == []
+
+    diffs = await service._resource_diffs_for_pull(change_file, sync_schedules=False)
+    await WorkspaceResourceImportService(
+        session=session, role=svc_role
+    ).import_non_workflow_resources(change_file.spec)
+
+    assert [diff for diff in diffs if diff.source_path == path] == []
+    after = (await service.project_workspace(create_missing_mappings=False)).files[path]
+    assert after == before
+
+
+async def _mapped_duration_with_converted_end(
+    session: AsyncSession, role: Role, *, name: str, source_id: str
+) -> CaseDurationChangeAnchor:
+    """Store a duration whose end was converted to a change anchor, mapped to
+    ``source_id``, and return that change anchor."""
+    assert role.workspace_id is not None
+    to_high = CaseDurationEventAnchor(
+        event_type=CaseEventType.PRIORITY_CHANGED,
+        filters=CaseDurationEventFilters(new_values=["high"]),
+    )
+    converted = to_change_anchor(to_high, skip_event_types=frozenset())
+    assert converted is not None
+    duration = CaseDurationDefinition(
+        workspace_id=role.workspace_id,
+        name=name,
+        **anchor_columns(
+            StoredAnchor(
+                CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+            ),
+            "start",
+        ),
+        **anchor_columns(StoredAnchor(converted, converted_from=to_high), "end"),
+    )
+    session.add(duration)
+    await session.flush()
+    session.add(
+        WorkspaceSyncResourceMapping(
+            workspace_id=role.workspace_id,
+            provider=VcsProvider.GITHUB.value,
+            resource_type=SyncResourceType.CASE_DURATION.value,
+            source_id=source_id,
+            source_path=f"{CASE_DURATION_ROOT}/{source_id}.yml",
+            local_id=duration.id,
+        )
+    )
+    await session.commit()
+    return converted
+
+
+def _change_duration_yaml(
+    source_id: str, name: str, end: CaseDurationChangeAnchor
+) -> str:
+    """A version 2 duration file that ends on ``end``."""
+    return _yaml(
+        {
+            "version": 2,
+            "type": "case_duration",
+            "id": source_id,
+            "name": name,
+            "start": {"event": "case_created"},
+            "end": end.model_dump(mode="json", exclude_none=True),
+        }
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_pull_preview_of_a_renamed_mapped_duration_keeps_its_converted_side(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A mapped duration renamed in Git previews as the rename alone: the
+    preview finds the definition by its sync mapping, not its old name, so
+    it keeps the converted side as the import does."""
+    converted = await _mapped_duration_with_converted_end(
+        session, svc_role, name="qa_time_to_high", source_id="qa_duration"
+    )
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    renamed, diagnostics = await service.parse_files(
+        {
+            MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+            f"{CASE_DURATION_ROOT}/qa_duration.yml": _change_duration_yaml(
+                "qa_duration", "qa_time_to_high_priority", converted
+            ),
+        },
+        commit_sha="m" * 40,
+    )
+    assert diagnostics == []
+
+    diffs = await service._resource_diffs_for_pull(renamed, sync_schedules=False)
+
+    [diff] = [diff for diff in diffs if diff.source_id == "qa_duration"]
+    assert diff.change_type == "modified"
+    changed = [
+        line
+        for line in diff.diff.splitlines()
+        if line[:1] in "+-" and not line.startswith(("+++", "---"))
+    ]
+    assert changed == ["-name: qa_time_to_high", "+name: qa_time_to_high_priority"]
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_pull_preview_skips_a_renamed_mapped_duration_by_its_old_name(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A new duration taking the old name of a mapped duration renamed in the
+    same pull previews as the import creates it: the import renames the
+    mapped one first, so the new one doesn't keep its stored anchors."""
+    converted = await _mapped_duration_with_converted_end(
+        session, svc_role, name="qa_time_to_high", source_id="qa_s1"
+    )
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    new_path = f"{CASE_DURATION_ROOT}/qa_s2.yml"
+    snapshot, diagnostics = await service.parse_files(
+        {
+            MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+            f"{CASE_DURATION_ROOT}/qa_s1.yml": _change_duration_yaml(
+                "qa_s1", "qa_time_to_high_renamed", converted
+            ),
+            new_path: _change_duration_yaml("qa_s2", "qa_time_to_high", converted),
+        },
+        commit_sha="n" * 40,
+    )
+    assert diagnostics == []
+
+    diffs = await service._resource_diffs_for_pull(snapshot, sync_schedules=False)
+    await WorkspaceResourceImportService(
+        session=session, role=svc_role
+    ).import_non_workflow_resources(snapshot.spec)
+
+    # The preview shows the new duration's change anchor built as one, as
+    # version 2, not shown as the renamed duration's converted event anchor.
+    [diff] = [diff for diff in diffs if diff.source_id == "qa_s2"]
+    assert diff.change_type == "added"
+    assert "+version: 2" in diff.diff.splitlines()
+    durations = (
+        await session.scalars(
+            select(CaseDurationDefinition).where(
+                CaseDurationDefinition.workspace_id == svc_role.workspace_id
+            )
+        )
+    ).all()
+    built = {
+        duration.name: read_stored_anchors(duration).end.is_built
+        for duration in durations
+    }
+    assert built == {"qa_time_to_high_renamed": False, "qa_time_to_high": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_pull_preview_compares_durations_as_imported(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A version 1 file whose anchors import as change anchors doesn't show as
+    changed on the next pull, and the workspace still exports it unchanged."""
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    duration_path = f"{CASE_DURATION_ROOT}/qa_time_to_close.yml"
+    files = {
+        MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+        duration_path: _yaml(
+            {
+                "version": 1,
+                "type": "case_duration",
+                "id": "qa_time_to_close",
+                "name": "qa_time_to_close",
+                "start": {"event": "case_created"},
+                "end": {"event": "case_closed", "selection": "last"},
+            }
+        ),
+    }
+    snapshot, diagnostics = await service.parse_files(files, commit_sha="w" * 40)
+    assert diagnostics == []
+    await WorkspaceResourceImportService(
+        session=session, role=svc_role
+    ).import_non_workflow_resources(snapshot.spec)
+
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == svc_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_to_close",
+        )
+    )
+    assert duration is not None
+    assert duration.end_anchor is not None
+
+    diffs = await service._resource_diffs_for_pull(snapshot, sync_schedules=False)
+
+    assert [diff for diff in diffs if diff.source_path == duration_path] == []
+    projection = await service.project_workspace(create_missing_mappings=False)
+    assert yaml.safe_load(projection.files[duration_path]) == {
+        "version": 1,
+        "type": "case_duration",
+        "id": "qa_time_to_close",
+        "name": "qa_time_to_close",
+        "start": {
+            "event": "case_created",
+            "selection": "first",
+            "timestamp_path": "created_at",
+            "field_filters": {},
+        },
+        "end": {
+            "event": "case_closed",
+            "selection": "last",
+            "timestamp_path": "created_at",
+            "field_filters": {},
+        },
+    }
+
+    # Pulling the same file again keeps the stored conversion.
+    await WorkspaceResourceImportService(
+        session=session, role=svc_role
+    ).import_non_workflow_resources(snapshot.spec)
+    await session.refresh(duration)
+    assert duration.end_anchor is not None
+
+
+@pytest.mark.anyio
+# Its teardown clears the marker the move records.
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_moved_durations_export_the_same_files(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """The first push after the move rewrites no duration file: moved sides
+    export as the event anchors they were converted from, as version 1."""
+    assert svc_role.workspace_id is not None
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name="qa_time_to_high",
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+                ),
+                "start",
+            ),
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(
+                        event_type=CaseEventType.PRIORITY_CHANGED,
+                        filters=CaseDurationEventFilters(new_values=["high"]),
+                    )
+                ),
+                "end",
+            ),
+        )
+    )
+    await session.commit()
+    path = f"{CASE_DURATION_ROOT}/qa_time_to_high.yml"
+    before = (await service.project_workspace(create_missing_mappings=False)).files[
+        path
+    ]
+
+    await move_definitions(session, skip_event_types=frozenset())
+
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == svc_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_to_high",
+        )
+    )
+    assert duration is not None
+    assert duration.end_anchor is not None
+    after = (await service.project_workspace(create_missing_mappings=False)).files[path]
+    assert after == before
+    assert yaml.safe_load(after)["version"] == 1
+
+
+@pytest.mark.anyio
+async def test_case_duration_import_rejects_change_anchors_until_the_move(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """Change anchors import only once the move is done: until then, old
+    case events may have no change lines to match."""
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    duration_path = f"{CASE_DURATION_ROOT}/qa_time_in_triage.yml"
+    files = {
+        MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+        duration_path: _yaml(
+            {
+                "version": 2,
+                "type": "case_duration",
+                "id": "qa_time_in_triage",
+                "name": "qa_time_in_triage",
+                "start": {"event": "case_created"},
+                "end": {"kind": "change", "field": "status", "to_values": ["closed"]},
+            }
+        ),
+    }
+    snapshot, diagnostics = await service.parse_files(files, commit_sha="x" * 40)
+    assert diagnostics == []
+
+    with pytest.raises(TracecatValidationError, match="about a day after"):
+        await WorkspaceResourceImportService(
+            session=session, role=svc_role
+        ).import_non_workflow_resources(snapshot.spec)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_case_duration_change_anchors_sync_between_workspaces(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """Change anchors on a tag or dropdown export by ref and import with the
+    target workspace's own tag, dropdown and option IDs."""
+    assert svc_role.workspace_id is not None
+    tag = CaseTag(workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing")
+    dropdown = CaseDropdownDefinition(
+        workspace_id=svc_role.workspace_id, name="Tier", ref="tier"
+    )
+    session.add_all([tag, dropdown])
+    await session.flush()
+    gold = CaseDropdownOption(definition_id=dropdown.id, label="Gold", ref="gold")
+    session.add(gold)
+    await session.flush()
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name="qa_time_to_gold",
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationChangeAnchor(field=f"tag:{tag.id}", to_values=[True])
+                ),
+                "start",
+            ),
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationChangeAnchor(
+                        field=f"dropdown:{dropdown.id}",
+                        to_values=[str(gold.id), None],
+                    )
+                ),
+                "end",
+            ),
+        )
+    )
+    await session.flush()
+
+    source = WorkspaceSyncService(session=session, role=svc_role)
+    projection = await source.project_workspace(create_missing_mappings=False)
+    duration_file = projection.files[f"{CASE_DURATION_ROOT}/qa_time_to_gold.yml"]
+    exported = yaml.safe_load(duration_file)
+    assert exported["start"]["field"] == "tag:phishing"
+    assert exported["end"]["field"] == "dropdown:tier"
+    assert exported["end"]["to_values"] == ["gold", None]
+
+    target_role = await _create_workspace_role(
+        session,
+        source_role=svc_role,
+        workspace_name="Duration sync target",
+        repo_url="git+ssh://git@github.com/TracecatHQ/duration-sync.git",
+    )
+    target = WorkspaceSyncService(session=session, role=target_role)
+    snapshot, diagnostics = await target.parse_files(
+        dict(projection.files), commit_sha="d" * 40
+    )
+    assert diagnostics == []
+    await WorkspaceResourceImportService(
+        session=session, role=target_role
+    ).import_non_workflow_resources(snapshot.spec)
+
+    target_tag = await session.scalar(
+        select(CaseTag).where(
+            CaseTag.workspace_id == target_role.workspace_id, CaseTag.ref == "phishing"
+        )
+    )
+    target_dropdown = await session.scalar(
+        select(CaseDropdownDefinition).where(
+            CaseDropdownDefinition.workspace_id == target_role.workspace_id,
+            CaseDropdownDefinition.ref == "tier",
+        )
+    )
+    assert target_tag is not None and target_tag.id != tag.id
+    assert target_dropdown is not None and target_dropdown.id != dropdown.id
+    target_gold = await session.scalar(
+        select(CaseDropdownOption).where(
+            CaseDropdownOption.definition_id == target_dropdown.id,
+            CaseDropdownOption.ref == "gold",
+        )
+    )
+    assert target_gold is not None
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == target_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_to_gold",
+        )
+    )
+    assert duration is not None
+    assert duration.start_anchor is not None
+    assert duration.start_anchor["field"] == f"tag:{target_tag.id}"
+    assert duration.end_anchor is not None
+    assert duration.end_anchor["field"] == f"dropdown:{target_dropdown.id}"
+    assert duration.end_anchor["to_values"] == [str(target_gold.id), None]
+
+    # Exporting the target writes the same file.
+    target_projection = await target.project_workspace(create_missing_mappings=False)
+    assert (
+        yaml.safe_load(
+            target_projection.files[f"{CASE_DURATION_ROOT}/qa_time_to_gold.yml"]
+        )
+        == exported
+    )
+
+
+async def _pull_files(
+    session: AsyncSession, role: Role, files: dict[str, str], *, commit_sha: str
+) -> None:
+    """Parse ``files`` as a commit and import them into ``role``'s workspace."""
+    service = WorkspaceSyncService(session=session, role=role)
+    snapshot, diagnostics = await service.parse_files(files, commit_sha=commit_sha)
+    assert diagnostics == []
+    await WorkspaceResourceImportService(
+        session=session, role=role
+    ).import_non_workflow_resources(snapshot.spec)
+
+
+async def _duration_named(
+    session: AsyncSession, workspace_id: uuid.UUID | None, name: str
+) -> CaseDurationDefinition:
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == workspace_id,
+            CaseDurationDefinition.name == name,
+        )
+    )
+    assert duration is not None
+    return duration
+
+
+@pytest.mark.anyio
+async def test_duration_names_resolve_a_minted_tag_id(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """An unmapped tag whose ref collides with another tag's mapped ID gets a
+    minted ID such as ``phishing-2`` in its file; duration imports resolve
+    that name to it, and the mapped ID still names the mapped tag."""
+    assert svc_role.workspace_id is not None
+    mapped = CaseTag(
+        workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing"
+    )
+    session.add(mapped)
+    await session.flush()
+    # The first push maps the tag to source ID "phishing"; a rename then frees
+    # its ref for a new, unmapped tag.
+    await WorkspaceSyncService(session=session, role=svc_role).project_workspace()
+    mapped.name = "Phishing email"
+    mapped.ref = "phishing-email"
+    unmapped = CaseTag(
+        workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing"
+    )
+    session.add(unmapped)
+    await session.flush()
+
+    names = await _load_names(WorkspaceSyncService(session=session, role=svc_role))
+
+    assert names.tags.source_ids[mapped.id] == "phishing"
+    minted = names.tags.source_ids[unmapped.id]
+    assert minted != "phishing"
+    assert names.tags.local_ids[minted] == unmapped.id
+    assert names.tags.local_ids["phishing"] == mapped.id
+
+
+@pytest.mark.anyio
+async def test_duration_names_prefer_a_ref_over_a_minted_tag_id(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A name minted for one unmapped tag can equal another tag's ref; the
+    tag import resolves that name by ref, so duration imports must too."""
+    assert svc_role.workspace_id is not None
+    mapped = CaseTag(
+        workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing"
+    )
+    session.add(mapped)
+    await session.flush()
+    await WorkspaceSyncService(session=session, role=svc_role).project_workspace()
+    mapped.name = "Phishing email"
+    mapped.ref = "phishing-email"
+    unmapped = CaseTag(
+        workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing"
+    )
+    second = CaseTag(
+        workspace_id=svc_role.workspace_id, name="Phishing 2", ref="phishing-2"
+    )
+    session.add_all([unmapped, second])
+    await session.flush()
+
+    names = await _load_names(WorkspaceSyncService(session=session, role=svc_role))
+
+    # "phishing" is mapped, so the unmapped tag is minted "phishing-2", which
+    # is also the second tag's ref: the ref wins, as in the tag import.
+    assert names.tags.source_ids[unmapped.id] == "phishing-2"
+    assert names.tags.local_ids["phishing-2"] == second.id
+    assert names.tags.local_ids["phishing"] == mapped.id
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_change_anchor_on_a_locally_renamed_tag_names_its_synced_id(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A local rename changes a synced tag's ref, but its file keeps the
+    mapped source ID; a change anchor on it names that ID too, so the push
+    pulls back into this workspace and into another."""
+    assert svc_role.workspace_id is not None
+    tag = CaseTag(workspace_id=svc_role.workspace_id, name="Phishing", ref="phishing")
+    session.add(tag)
+    await session.flush()
+    name = "qa_time_to_phishing"
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name=name,
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationChangeAnchor(field=f"tag:{tag.id}", to_values=[True])
+                ),
+                "start",
+            ),
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
+                ),
+                "end",
+            ),
+        )
+    )
+    await session.flush()
+    source = WorkspaceSyncService(session=session, role=svc_role)
+    # The first push maps the tag to source ID "phishing".
+    await source.project_workspace()
+    tag.name = "Phishing email"
+    tag.ref = "phishing-email"
+    await session.flush()
+
+    files = dict((await source.project_workspace(create_missing_mappings=False)).files)
+    bundle = yaml.safe_load(files[f"{CASE_TAG_ROOT}/_all.yml"])
+    assert [entry["id"] for entry in bundle["tags"]] == ["phishing"]
+    duration_path = f"{CASE_DURATION_ROOT}/{name}.yml"
+    assert yaml.safe_load(files[duration_path])["start"]["field"] == "tag:phishing"
+
+    # A preview of the push's own files shows no duration change.
+    snapshot, diagnostics = await source.parse_files(files, commit_sha="r" * 40)
+    assert diagnostics == []
+    diffs = await source._resource_diffs_for_pull(snapshot, sync_schedules=False)
+    assert [diff for diff in diffs if diff.source_path == duration_path] == []
+
+    # Pulling back into this workspace resets the tag's ref to its source ID.
+    await _pull_files(session, svc_role, files, commit_sha="r" * 40)
+    await session.refresh(tag)
+    assert tag.ref == "phishing"
+    duration = await _duration_named(session, svc_role.workspace_id, name)
+    assert duration.start_anchor is not None
+    assert duration.start_anchor["field"] == f"tag:{tag.id}"
+
+    target_role = await _create_workspace_role(
+        session,
+        source_role=svc_role,
+        workspace_name="Renamed tag target",
+        repo_url="git+ssh://git@github.com/TracecatHQ/renamed-tag.git",
+    )
+    await _pull_files(session, target_role, files, commit_sha="s" * 40)
+    target_tag = await session.scalar(
+        select(CaseTag).where(
+            CaseTag.workspace_id == target_role.workspace_id, CaseTag.ref == "phishing"
+        )
+    )
+    assert target_tag is not None and target_tag.id != tag.id
+    target_duration = await _duration_named(session, target_role.workspace_id, name)
+    assert target_duration.start_anchor is not None
+    assert target_duration.start_anchor["field"] == f"tag:{target_tag.id}"
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_change_anchor_on_a_dropdown_whose_ref_is_not_a_path_segment(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A dropdown's free-text ref is written as the sanitized source ID its
+    file uses; a change anchor on it names that ID and round-trips."""
+    assert svc_role.workspace_id is not None
+    dropdown = CaseDropdownDefinition(
+        workspace_id=svc_role.workspace_id, name="Risk tier", ref="Risk Tier"
+    )
+    session.add(dropdown)
+    await session.flush()
+    high = CaseDropdownOption(definition_id=dropdown.id, label="High", ref="high")
+    session.add(high)
+    await session.flush()
+    name = "qa_time_to_high_risk"
+    session.add(
+        CaseDurationDefinition(
+            workspace_id=svc_role.workspace_id,
+            name=name,
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
+                ),
+                "start",
+            ),
+            **anchor_columns(
+                StoredAnchor(
+                    CaseDurationChangeAnchor(
+                        field=f"dropdown:{dropdown.id}", to_values=[str(high.id)]
+                    )
+                ),
+                "end",
+            ),
+        )
+    )
+    await session.flush()
+    source = WorkspaceSyncService(session=session, role=svc_role)
+
+    files = dict((await source.project_workspace()).files)
+    dropdown_ids = [
+        spec["id"]
+        for path, text in files.items()
+        if path.startswith(f"{CASE_DROPDOWN_ROOT}/")
+        and (spec := yaml.safe_load(text) or {}).get("type") == "case_dropdown"
+    ]
+    assert dropdown_ids == ["Risk-Tier"]
+    duration_path = f"{CASE_DURATION_ROOT}/{name}.yml"
+    exported = yaml.safe_load(files[duration_path])
+    assert exported["end"]["field"] == "dropdown:Risk-Tier"
+    assert exported["end"]["to_values"] == ["high"]
+
+    await _pull_files(session, svc_role, files, commit_sha="u" * 40)
+    await session.refresh(dropdown)
+    assert dropdown.ref == "Risk-Tier"
+    duration = await _duration_named(session, svc_role.workspace_id, name)
+    assert duration.end_anchor is not None
+    assert duration.end_anchor["field"] == f"dropdown:{dropdown.id}"
+    assert duration.end_anchor["to_values"] == [str(high.id)]
+
+    target_role = await _create_workspace_role(
+        session,
+        source_role=svc_role,
+        workspace_name="Risk tier target",
+        repo_url="git+ssh://git@github.com/TracecatHQ/risk-tier.git",
+    )
+    await _pull_files(session, target_role, files, commit_sha="v" * 40)
+    target_dropdown = await session.scalar(
+        select(CaseDropdownDefinition).where(
+            CaseDropdownDefinition.workspace_id == target_role.workspace_id,
+            CaseDropdownDefinition.ref == "Risk-Tier",
+        )
+    )
+    assert target_dropdown is not None
+    target_high = await session.scalar(
+        select(CaseDropdownOption).where(
+            CaseDropdownOption.definition_id == target_dropdown.id,
+            CaseDropdownOption.ref == "high",
+        )
+    )
+    assert target_high is not None
+    target_duration = await _duration_named(session, target_role.workspace_id, name)
+    assert target_duration.end_anchor is not None
+    assert target_duration.end_anchor["field"] == f"dropdown:{target_dropdown.id}"
+    assert target_duration.end_anchor["to_values"] == [str(target_high.id)]
+    target = WorkspaceSyncService(session=session, role=target_role)
+    target_files = (await target.project_workspace(create_missing_mappings=False)).files
+    assert yaml.safe_load(target_files[duration_path]) == exported
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("case_duration_move_done")
+async def test_one_pull_adds_a_dropdown_option_and_a_duration_on_it(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """A pull that adds an option to a synced dropdown and a duration on that
+    option resolves the new option: the dropdown import loaded the old option
+    list into the session, and refs must come from the database instead."""
+    assert svc_role.workspace_id is not None
+    dropdown = CaseDropdownDefinition(
+        workspace_id=svc_role.workspace_id, name="Tier", ref="tier"
+    )
+    session.add(dropdown)
+    await session.flush()
+    session.add(CaseDropdownOption(definition_id=dropdown.id, label="Gold", ref="gold"))
+    await session.flush()
+    source = WorkspaceSyncService(session=session, role=svc_role)
+    files = dict((await source.project_workspace(create_missing_mappings=False)).files)
+
+    target_role = await _create_workspace_role(
+        session,
+        source_role=svc_role,
+        workspace_name="Dropdown option target",
+        repo_url="git+ssh://git@github.com/TracecatHQ/duration-options.git",
+    )
+    target = WorkspaceSyncService(session=session, role=target_role)
+    importer = WorkspaceResourceImportService(session=session, role=target_role)
+    snapshot, diagnostics = await target.parse_files(files, commit_sha="f" * 40)
+    assert diagnostics == []
+    await importer.import_non_workflow_resources(snapshot.spec)
+
+    # One commit adds option "platinum" and a duration that ends on it.
+    dropdown_path = next(
+        path
+        for path, text in files.items()
+        if path.endswith(".yml")
+        and (yaml.safe_load(text) or {}).get("type") == "case_dropdown"
+    )
+    dropdown_spec = yaml.safe_load(files[dropdown_path])
+    gold_spec = next(
+        option for option in dropdown_spec["options"] if option["ref"] == "gold"
+    )
+    dropdown_spec["options"].append(
+        {**gold_spec, "ref": "platinum", "label": "Platinum"}
+    )
+    files[dropdown_path] = _yaml(dropdown_spec)
+    files[f"{CASE_DURATION_ROOT}/qa_time_to_platinum.yml"] = _yaml(
+        {
+            "version": 2,
+            "type": "case_duration",
+            "id": "qa_time_to_platinum",
+            "name": "qa_time_to_platinum",
+            "start": {"event": "case_created"},
+            "end": {
+                "kind": "change",
+                "field": "dropdown:tier",
+                "to_values": ["platinum"],
+            },
+        }
+    )
+    snapshot, diagnostics = await target.parse_files(files, commit_sha="a" * 40)
+    assert diagnostics == []
+    await importer.import_non_workflow_resources(snapshot.spec)
+
+    target_dropdown = await session.scalar(
+        select(CaseDropdownDefinition).where(
+            CaseDropdownDefinition.workspace_id == target_role.workspace_id,
+            CaseDropdownDefinition.ref == "tier",
+        )
+    )
+    assert target_dropdown is not None
+    platinum = await session.scalar(
+        select(CaseDropdownOption).where(
+            CaseDropdownOption.definition_id == target_dropdown.id,
+            CaseDropdownOption.ref == "platinum",
+        )
+    )
+    assert platinum is not None
+    duration = await session.scalar(
+        select(CaseDurationDefinition).where(
+            CaseDurationDefinition.workspace_id == target_role.workspace_id,
+            CaseDurationDefinition.name == "qa_time_to_platinum",
+        )
+    )
+    assert duration is not None and duration.end_anchor is not None
+    assert duration.end_anchor["to_values"] == [str(platinum.id)]
+
+
+@pytest.mark.anyio
+async def test_duration_names_see_options_added_after_the_dropdown_loaded(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    """The dropdown import loads a dropdown's options, then adds and deletes
+    option rows in the same session; duration names must read the database,
+    not that loaded, stale collection."""
+    assert svc_role.workspace_id is not None
+    dropdown = CaseDropdownDefinition(
+        workspace_id=svc_role.workspace_id, name="Tier", ref="tier"
+    )
+    session.add(dropdown)
+    await session.flush()
+    old = CaseDropdownOption(definition_id=dropdown.id, label="Old", ref="old")
+    session.add(old)
+    await session.flush()
+    loaded = await session.scalar(
+        select(CaseDropdownDefinition)
+        .where(CaseDropdownDefinition.id == dropdown.id)
+        .options(selectinload(CaseDropdownDefinition.options))
+    )
+    assert loaded is not None and [option.ref for option in loaded.options] == ["old"]
+    new = CaseDropdownOption(definition_id=dropdown.id, label="New", ref="new")
+    session.add(new)
+    await session.delete(old)
+    await session.flush()
+
+    names = await _load_names(WorkspaceSyncService(session=session, role=svc_role))
+
+    assert names.option_ids[dropdown.id] == {"new": str(new.id)}
+
+
+@pytest.mark.anyio
+async def test_case_duration_import_rejects_an_unknown_tag(
+    session: AsyncSession,
+    svc_role: Role,
+) -> None:
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    files = {
+        MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+        f"{CASE_DURATION_ROOT}/qa_time_to_tag.yml": _yaml(
+            {
+                "version": 2,
+                "type": "case_duration",
+                "id": "qa_time_to_tag",
+                "name": "qa_time_to_tag",
+                "start": {"event": "case_created"},
+                "end": {"kind": "change", "field": "tag:missing", "to_values": [True]},
+            }
+        ),
+    }
+    snapshot, diagnostics = await service.parse_files(files, commit_sha="e" * 40)
+    assert diagnostics == []
+
+    with pytest.raises(TracecatValidationError, match="tag 'missing'"):
+        await WorkspaceResourceImportService(
+            session=session, role=svc_role
+        ).import_non_workflow_resources(snapshot.spec)
+
+
+def test_case_duration_spec_needs_version_2_for_change_anchors() -> None:
+    with pytest.raises(ValidationError, match="need version: 2"):
+        CaseDurationResourceSpec.model_validate(
+            {
+                "version": 1,
+                "id": "qa",
+                "name": "qa",
+                "start": {"kind": "change", "field": "status"},
+                "end": {"event": "case_closed"},
+            }
+        )
 
 
 @pytest.mark.anyio
