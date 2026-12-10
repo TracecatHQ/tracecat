@@ -103,6 +103,7 @@ from tracecat.agent.otel_config import AgentOtelConfig, ResolvedAgentOtelConfig
 from tracecat.agent.otel_delivery import OtelDeliveryPool
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
+from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
 from tracecat.agent.resources.tools import ResourceToolBuild
 from tracecat.agent.resources.types import ResourceBinding
@@ -128,6 +129,7 @@ from tracecat.agent.subagents import (
     ResolvedAttachedSubagentRef,
     has_manual_tool_approvals,
 )
+from tracecat.agent.tokens import LLMRouteClaim, LLMUsageClaim, mint_llm_token
 from tracecat.agent.tools import BuildToolsResult, create_tool_from_registry
 from tracecat.agent.types import AgentConfig, Tool
 from tracecat.agent.usage.types import LLMUsageAttribution
@@ -5270,27 +5272,47 @@ async def test_stage_resolved_skills_cleans_temp_dirs_when_sibling_download_fail
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("has_organization", [True, False])
-async def test_llm_socket_proxy_gets_session_usage_attribution(
+@pytest.mark.parametrize("valid_token", [True, False], ids=["verified", "invalid"])
+async def test_llm_socket_proxy_records_against_the_gateway_token(
     executor_input: AgentExecutorInput,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    has_organization: bool,
+    valid_token: bool,
 ) -> None:
-    executor_input = executor_input.model_copy(
-        update={
-            "curr_run_id": uuid.uuid4(),
-            "author_id": uuid.uuid4(),
-            "entity_type": AgentSessionEntity.CASE,
-            "entity_id": uuid.uuid4(),
-            "agent_preset_id": uuid.uuid4(),
-            "agent_preset_version_id": uuid.uuid4(),
-        }
+    role = executor_input.role
+    assert role.organization_id is not None
+    usage = LLMUsageClaim(
+        run_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        agent_preset_id=uuid.uuid4(),
+        agent_preset_version_id=uuid.uuid4(),
+        entity_type=AgentSessionEntity.CASE,
+        entity_id=uuid.uuid4(),
     )
-    if not has_organization:
+    subagent_preset = AgentPresetVersionRef(
+        preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
+    )
+    if valid_token:
         executor_input = executor_input.model_copy(
             update={
-                "role": executor_input.role.model_copy(update={"organization_id": None})
+                "llm_gateway_auth_token": mint_llm_token(
+                    workspace_id=executor_input.workspace_id,
+                    organization_id=role.organization_id,
+                    session_id=executor_input.session_id,
+                    model="gpt-4o-mini",
+                    provider="openai",
+                    routes={
+                        "subagent-route": LLMRouteClaim(
+                            model="gpt-4o-mini",
+                            provider="openai",
+                            agent_preset=subagent_preset,
+                        ),
+                        "plain-route": LLMRouteClaim(
+                            model="gpt-4o-mini", provider="openai"
+                        ),
+                    },
+                    usage=usage,
+                )
             }
         )
     captured: dict[str, Any] = {}
@@ -5313,19 +5335,19 @@ async def test_llm_socket_proxy_gets_session_usage_attribution(
     executor = SandboxedAgentExecutor(input=executor_input)
     await executor._create_llm_socket_proxy(tmp_path / "llm.sock")
 
-    organization_id = executor_input.role.organization_id
-    assert captured["usage_attribution"] == (
-        None
-        if organization_id is None
-        else LLMUsageAttribution(
-            session_id=executor_input.session_id,
-            workspace_id=executor_input.workspace_id,
-            organization_id=organization_id,
-            run_id=executor_input.curr_run_id,
-            user_id=executor_input.author_id,
-            agent_preset_id=executor_input.agent_preset_id,
-            agent_preset_version_id=executor_input.agent_preset_version_id,
-            entity_type=AgentSessionEntity.CASE,
-            entity_id=executor_input.entity_id,
-        )
+    recorder = captured["usage_recorder"]
+    if not valid_token:
+        assert recorder is None
+        return
+    assert recorder._attribution == LLMUsageAttribution(
+        session_id=executor_input.session_id,
+        workspace_id=executor_input.workspace_id,
+        organization_id=role.organization_id,
+        run_id=usage.run_id,
+        user_id=usage.user_id,
+        agent_preset_id=usage.agent_preset_id,
+        agent_preset_version_id=usage.agent_preset_version_id,
+        entity_type=AgentSessionEntity.CASE,
+        entity_id=usage.entity_id,
     )
+    assert recorder.subagent_presets == {"subagent-route": subagent_preset}

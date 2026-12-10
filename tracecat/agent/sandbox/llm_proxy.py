@@ -16,7 +16,7 @@ import re
 import ssl
 import time
 import uuid
-from collections.abc import AsyncIterable, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterable, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
@@ -86,11 +86,7 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
 )
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig
-from tracecat.agent.usage.types import (
-    AgentPresetVersionRef,
-    LLMCallTarget,
-    LLMUsageAttribution,
-)
+from tracecat.agent.usage.types import LLMCallTarget
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.logger import logger
 from tracecat.network import DisallowedUrlError
@@ -623,8 +619,6 @@ class LLMRoute:
             provider-specific body cleanup before forwarding. Shared managed
             routes defer that cleanup to the gateway, which selects the
             request's provider from the signed token.
-        subagent_preset: A subagent's preset, which direct calls' usage is
-            recorded against.
     """
 
     base_url: str
@@ -634,7 +628,6 @@ class LLMRoute:
     catalog_id: uuid.UUID | None = None
     authorization: str | None = field(default=None, repr=False)
     local_provider_cleanup: bool = True
-    subagent_preset: AgentPresetVersionRef | None = None
 
     @property
     def error_diagnostics(self) -> LLMErrorDiagnostics:
@@ -903,22 +896,16 @@ def _normalize_direct_route(route: LLMRoute) -> LLMRoute:
     Returns:
         Equivalent direct route with a normalized `base_url`.
     """
-    return LLMRoute(
+    return replace(
+        route,
         base_url=_normalize_passthrough_base_url(route.base_url),
-        model_provider=route.model_provider,
-        upstream_model_name=route.upstream_model_name,
         mode="direct",
-        catalog_id=route.catalog_id,
-        authorization=route.authorization,
-        local_provider_cleanup=route.local_provider_cleanup,
-        subagent_preset=route.subagent_preset,
     )
 
 
 def build_llm_routing_plan(
     config: AgentConfig | SandboxAgentConfig,
     subagents: Sequence[SandboxSubagentConfig] = (),
-    subagent_presets: Mapping[str, AgentPresetVersionRef] | None = None,
 ) -> LLMRoutingPlan:
     """Build the socket proxy routing table from each agent's model config.
 
@@ -931,7 +918,6 @@ def build_llm_routing_plan(
     Args:
         config: Root agent model config.
         subagents: Subagents that share the root agent's proxy.
-        subagent_presets: Each subagent's preset, by alias.
 
     Returns:
         Routing plan for the host-side LLM socket proxy.
@@ -950,16 +936,13 @@ def build_llm_routing_plan(
             # the proxy should let LiteLLM do provider-specific body cleanup.
             local_provider_cleanup=not subagents,
         ),
-        direct_routes=_direct_passthrough_routes(
-            config, subagents, subagent_presets or {}
-        ),
+        direct_routes=_direct_passthrough_routes(config, subagents),
     )
 
 
 def _direct_passthrough_routes(
     config: AgentConfig | SandboxAgentConfig,
     subagents: Sequence[SandboxSubagentConfig],
-    subagent_presets: Mapping[str, AgentPresetVersionRef],
 ) -> dict[str, LLMRoute]:
     """Build direct passthrough routes from each agent's own model config.
 
@@ -1002,7 +985,6 @@ def _direct_passthrough_routes(
             model_provider=subagent_config.model_provider,
             catalog_id=subagent_config.catalog_id,
             upstream_model_name=subagent_config.model_name,
-            subagent_preset=subagent_presets.get(subagent.alias),
         )
     return routes
 
@@ -1013,7 +995,6 @@ def _direct_passthrough_route(
     model_provider: str,
     catalog_id: uuid.UUID | None,
     upstream_model_name: str | None = None,
-    subagent_preset: AgentPresetVersionRef | None = None,
 ) -> LLMRoute:
     """Create one direct passthrough route.
 
@@ -1022,7 +1003,6 @@ def _direct_passthrough_route(
         model_provider: Provider behind the direct route.
         catalog_id: Optional provider catalog row for credentials.
         upstream_model_name: Optional model name to send to the upstream.
-        subagent_preset: The subagent's preset, for its usage.
 
     Returns:
         Direct route for the model config.
@@ -1040,7 +1020,6 @@ def _direct_passthrough_route(
         model_provider=model_provider,
         catalog_id=catalog_id,
         upstream_model_name=upstream_model_name,
-        subagent_preset=subagent_preset,
     )
 
 
@@ -1556,7 +1535,7 @@ class LLMSocketProxy:
         managed_client: httpx.AsyncClient | None = None,
         direct_client: httpx.AsyncClient | None = None,
         max_concurrent_requests: int | None = None,
-        usage_attribution: LLMUsageAttribution | None = None,
+        usage_recorder: LLMUsageRecorder | None = None,
     ):
         """Initialize the LLM socket proxy.
 
@@ -1584,8 +1563,8 @@ class LLMSocketProxy:
                 (unbounded) in all cases; callers sharing a pod-wide pool should
                 size ``httpx.Limits`` on the shared clients and only set this
                 when they want an explicit per-proxy HTTP 429 limit.
-            usage_attribution: Agent session that direct calls' token usage is
-                recorded against. Unset records nothing; the gateway records
+            usage_recorder: Records direct calls' token usage against the
+                agent session. Unset records nothing; the gateway records
                 managed calls.
         """
         if managed_client is not None:
@@ -1613,9 +1592,7 @@ class LLMSocketProxy:
         self._error_emitted = False  # Only call callback once
         # Consecutive mid-stream drops ended cleanly for runtime recovery.
         self._stream_recoveries = 0
-        self._usage_recorder = (
-            LLMUsageRecorder(usage_attribution) if usage_attribution else None
-        )
+        self._usage_recorder = usage_recorder
 
     async def start(self) -> None:
         """Start the Unix socket server.
@@ -2249,7 +2226,9 @@ class LLMSocketProxy:
                                             model_name=route.upstream_model_name
                                             or str(request_model),
                                             catalog_id=route.catalog_id,
-                                            subagent_preset=route.subagent_preset,
+                                            subagent_preset=recorder.subagent_presets.get(
+                                                str(request_model)
+                                            ),
                                         ),
                                     )
 

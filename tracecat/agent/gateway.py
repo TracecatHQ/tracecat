@@ -62,15 +62,11 @@ from tracecat.agent.gateway_providers import (
 )
 from tracecat.agent.litellm_compat import apply_patch
 from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.tokens import LLMUsageClaim, verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import (
-    AgentPresetVersionRef,
-    LLMCallTarget,
-    LLMUsageAttribution,
-    LLMUsageRoute,
-)
+from tracecat.agent.usage.types import LLMCallTarget, LLMUsageRoute
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.contexts import ctx_role
@@ -103,8 +99,8 @@ class LLMRouteMetadata(TypedDict):
     base_url: str | None
     model_settings: dict[str, Any]
     use_workspace_credentials: bool
-    agent_preset_id: str | None
-    agent_preset_version_id: str | None
+    # AgentPresetVersionRef in JSON form.
+    agent_preset: dict[str, Any] | None
 
 
 _USAGE_ROUTE_METADATA_KEY = "tracecat_usage_route"
@@ -205,10 +201,6 @@ def _credential_cache_key(
     else:
         scope = "workspace"
     return f"creds:{workspace_id}:{organization_id}:{provider}:{scope}"
-
-
-def _optional_str(value: uuid.UUID | None) -> str | None:
-    return str(value) if value is not None else None
 
 
 def _metadata_bool(value: Any) -> bool:
@@ -480,16 +472,7 @@ async def user_api_key_auth(request: Request, api_key: str | None) -> UserAPIKey
         "base_url": claims.base_url,
         "model_settings": claims.model_settings,
         "routes": {
-            key: LLMRouteMetadata(
-                model=route.model,
-                provider=route.provider,
-                catalog_id=str(route.catalog_id) if route.catalog_id else None,
-                base_url=route.base_url,
-                model_settings=route.model_settings,
-                use_workspace_credentials=route.use_workspace_credentials,
-                agent_preset_id=_optional_str(route.agent_preset_id),
-                agent_preset_version_id=_optional_str(route.agent_preset_version_id),
-            )
+            key: cast(LLMRouteMetadata, route.model_dump(mode="json"))
             for key, route in getattr(claims, "routes", {}).items()
         },
         "usage": claims.usage.model_dump(mode="json") if claims.usage else None,
@@ -868,22 +851,16 @@ class TracecatCallbackHandler(CustomLogger):
         if provider == "bedrock":
             _strip_bedrock_unsupported_params(data)
 
-        if selected_route is not None:
-            # A subagent's route: its calls count against its own preset.
-            usage_model_name = model
-            subagent_preset_id = selected_route.get("agent_preset_id")
-            subagent_preset_version_id = selected_route.get("agent_preset_version_id")
-        else:
-            usage_model_name = (metadata.get("usage") or {}).get("model_name") or model
-            subagent_preset_id = subagent_preset_version_id = None
         _attach_usage_route(
             data,
             LLMUsageRoute(
                 provider=provider,
                 catalog_id=str(catalog_id) if catalog_id else None,
-                model_name=usage_model_name,
-                subagent_preset_id=subagent_preset_id,
-                subagent_preset_version_id=subagent_preset_version_id,
+                model_name=model,
+                # A subagent's route: its calls count against its own preset.
+                subagent_preset=selected_route.get("agent_preset")
+                if selected_route
+                else None,
             ),
         )
 
@@ -934,36 +911,22 @@ class TracecatCallbackHandler(CustomLogger):
             case _:
                 return
         claim = LLMUsageClaim.model_validate(token_metadata.get("usage") or {})
-        match usage_route:
-            case {
-                "subagent_preset_id": str(preset_id),
-                "subagent_preset_version_id": str(preset_version_id),
-            }:
-                subagent_preset = AgentPresetVersionRef(
-                    preset_id=uuid.UUID(preset_id),
-                    preset_version_id=uuid.UUID(preset_version_id),
-                )
-            case _:
-                subagent_preset = None
+        subagent_preset = usage_route.get("subagent_preset")
         # The token verifier and the pre-call hook stringified these UUIDs.
         await record_llm_usage(
-            LLMUsageAttribution(
+            claim.attribution(
                 session_id=uuid.UUID(session_id),
                 workspace_id=WorkspaceID(workspace_id),
                 organization_id=OrganizationID(organization_id),
-                run_id=claim.run_id,
-                user_id=claim.user_id,
-                agent_preset_id=claim.agent_preset_id,
-                agent_preset_version_id=claim.agent_preset_version_id,
-                entity_type=claim.entity_type,
-                entity_id=claim.entity_id,
             ),
             service_id="tracecat-llm-gateway",
             target=LLMCallTarget(
                 model_provider=provider,
                 model_name=model_name,
                 catalog_id=uuid.UUID(catalog_id) if catalog_id else None,
-                subagent_preset=subagent_preset,
+                subagent_preset=AgentPresetVersionRef.model_validate(subagent_preset)
+                if subagent_preset
+                else None,
             ),
             usage=usage_from_chat_completions(usage_object),
         )

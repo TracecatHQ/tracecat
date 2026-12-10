@@ -78,11 +78,11 @@ from tracecat.agent.sandbox.llm_proxy import (
     LLMRoute,
     LLMRoutingPlan,
 )
+from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.types import AgentConfig
-from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.executor.enums import ExecutorBackendType
@@ -700,9 +700,9 @@ class _FakeLLMSocketProxy:
         routing_plan: LLMRoutingPlan,
         on_error: Callable[[llm_proxy_module.LLMProxyError], None] | None = None,
         backend: str | None = None,
-        usage_attribution: LLMUsageAttribution | None = None,
+        usage_recorder: LLMUsageRecorder | None = None,
     ) -> None:
-        del on_error, backend, usage_attribution
+        del on_error, backend, usage_recorder
         self.socket_path = socket_path
         self.routing_plan = routing_plan
         self.direct_routes = routing_plan.direct_routes

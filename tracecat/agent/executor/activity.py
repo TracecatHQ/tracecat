@@ -116,6 +116,7 @@ from tracecat.agent.sandbox.llm_proxy import (
     build_llm_routing_plan,
 )
 from tracecat.agent.sandbox.llm_routing import materialize_routing_plan
+from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
 from tracecat.agent.sandbox.otel_relay import (
     OTEL_SOCKET_NAME,
     OtelRoutingPlan,
@@ -132,8 +133,8 @@ from tracecat.agent.skill.builtin.staging import (
 )
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.skill.types import ResolvedSkillRef
+from tracecat.agent.tokens import LLMUsageClaim, verify_llm_token
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
-from tracecat.agent.usage.types import AgentPresetVersionRef, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
 from tracecat.concurrency import (
@@ -290,12 +291,6 @@ class AgentExecutorInput(BaseModel):
     # session's surface. Turn metrics only; None on legacy inputs skips them.
     turn_started_at: datetime | None = None
     entity_type: AgentSessionEntity | None = None
-    # Usage ledger attribution; None on inputs from before these fields.
-    entity_id: uuid.UUID | None = None
-    agent_preset_id: uuid.UUID | None = None
-    agent_preset_version_id: uuid.UUID | None = None
-    subagent_presets: dict[str, AgentPresetVersionRef] = Field(default_factory=dict)
-    """Each subagent's preset, by alias."""
 
 
 class AgentExecutorResult(BaseModel):
@@ -619,9 +614,7 @@ class SandboxedAgentExecutor:
             self._fatal_error = error
             self._fatal_error_event.set()
 
-        routing_plan = build_llm_routing_plan(
-            self.input.config, self.input.subagents, self.input.subagent_presets
-        )
+        routing_plan = build_llm_routing_plan(self.input.config, self.input.subagents)
         runtime_routing_plan = await materialize_routing_plan(
             routing_plan, self.input.role
         )
@@ -631,30 +624,37 @@ class SandboxedAgentExecutor:
             passthrough=bool(routing_plan.direct_routes),
         )
 
-        usage_attribution: LLMUsageAttribution | None = None
-        if (organization_id := self.input.role.organization_id) is None:
-            logger.warning(
-                "Organization context is missing; LLM usage will not be recorded",
-                session_id=self.input.session_id,
-            )
-        else:
-            usage_attribution = LLMUsageAttribution(
-                session_id=self.input.session_id,
-                workspace_id=self.input.workspace_id,
-                organization_id=organization_id,
-                run_id=self.input.curr_run_id,
-                user_id=prompt_author_id(self.input),
-                agent_preset_id=self.input.agent_preset_id,
-                agent_preset_version_id=self.input.agent_preset_version_id,
-                entity_type=self.input.entity_type,
-                entity_id=self.input.entity_id,
-            )
         return LLMSocketProxy(
             socket_path=socket_path,
             routing_plan=runtime_routing_plan,
             on_error=on_error,
             backend=_CLAUDE_CODE_BACKEND,
-            usage_attribution=usage_attribution,
+            usage_recorder=self._llm_usage_recorder(),
+        )
+
+    def _llm_usage_recorder(self) -> LLMUsageRecorder | None:
+        """Record direct calls against the attribution the gateway token carries."""
+        try:
+            claims = verify_llm_token(self.input.llm_gateway_auth_token)
+        except ValueError:
+            logger.warning(
+                "LLM gateway token failed verification; LLM usage will not be recorded",
+                session_id=self.input.session_id,
+            )
+            return None
+        usage = claims.usage or LLMUsageClaim()
+        return LLMUsageRecorder(
+            usage.attribution(
+                session_id=claims.session_id,
+                workspace_id=claims.workspace_id,
+                organization_id=claims.organization_id,
+            ),
+            # Direct routes and route claims share the subagent's scoped model key.
+            subagent_presets={
+                request_model: route.agent_preset
+                for request_model, route in claims.routes.items()
+                if route.agent_preset is not None
+            },
         )
 
     async def _resolve_agent_otel_config(self) -> ResolvedAgentOtelConfig:

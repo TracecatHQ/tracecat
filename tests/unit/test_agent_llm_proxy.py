@@ -6,7 +6,7 @@ import ssl
 import subprocess
 import sys
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,6 +35,7 @@ from tracecat.agent.diagnostics import (
 )
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.observability import LLMGatewayLoadTracker
+from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox import llm_proxy
 from tracecat.agent.sandbox.llm_proxy import (
     LLMProxyError,
@@ -53,6 +54,7 @@ from tracecat.agent.sandbox.llm_proxy import (
     create_managed_llm_http_client,
 )
 from tracecat.agent.sandbox.llm_routing import materialize_routing_plan
+from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
 from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
 from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.observability.otel import (
@@ -206,6 +208,7 @@ async def _forward(
     routing_plan: LLMRoutingPlan | None = None,
     rewrite_tool_use: bool = True,
     usage_attribution: LLMUsageAttribution | None = None,
+    subagent_presets: Mapping[str, AgentPresetVersionRef] | None = None,
 ) -> tuple[str, list[LLMProxyError]]:
     errors: list[LLMProxyError] = []
     socket_proxy = LLMSocketProxy(
@@ -213,7 +216,9 @@ async def _forward(
         routing_plan=routing_plan or _routing_plan(),
         on_error=errors.append,
         rewrite_tool_use=rewrite_tool_use,
-        usage_attribution=usage_attribution,
+        usage_recorder=LLMUsageRecorder(usage_attribution, subagent_presets or {})
+        if usage_attribution
+        else None,
     )
     writer = _FakeWriter()
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:

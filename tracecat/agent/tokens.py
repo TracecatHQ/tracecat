@@ -25,7 +25,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from tracecat import config
 from tracecat.agent.mcp.utils import canonical_mcp_tool_name
+from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.resources.types import ResourceToolGrant
+from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.auth.secrets import get_service_key
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
 from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
@@ -344,9 +346,8 @@ class LLMRouteClaim(BaseModel):
     base_url: str | None = None
     model_settings: dict[str, Any] = Field(default_factory=dict)
     use_workspace_credentials: bool = False
-    # A subagent route's preset, which its calls' usage is recorded against.
-    agent_preset_id: uuid.UUID | None = None
-    agent_preset_version_id: uuid.UUID | None = None
+    agent_preset: AgentPresetVersionRef | None = None
+    """A subagent route's preset, which its calls' usage is recorded against."""
 
 
 class LLMUsageClaim(BaseModel):
@@ -363,8 +364,26 @@ class LLMUsageClaim(BaseModel):
     agent_preset_version_id: uuid.UUID | None = None
     entity_type: str | None = None
     entity_id: uuid.UUID | None = None
-    model_name: str | None = None
-    """Catalog model name, when the token's ``model`` is a LiteLLM route key."""
+
+    def attribution(
+        self,
+        *,
+        session_id: uuid.UUID,
+        workspace_id: WorkspaceID,
+        organization_id: OrganizationID,
+    ) -> LLMUsageAttribution:
+        """The ledger attribution of this token's calls in one session."""
+        return LLMUsageAttribution(
+            session_id=session_id,
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            run_id=self.run_id,
+            user_id=self.user_id,
+            agent_preset_id=self.agent_preset_id,
+            agent_preset_version_id=self.agent_preset_version_id,
+            entity_type=self.entity_type,
+            entity_id=self.entity_id,
+        )
 
 
 class LLMTokenClaims(BaseModel):

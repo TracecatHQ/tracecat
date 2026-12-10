@@ -154,20 +154,19 @@ async def complete_with_target(
                     workspace_id=role.workspace_id,
                     organization_id=role.organization_id,
                     session_id=agent_session_id,
+                    model=target.model_name,
+                    provider=target.model_provider,
+                    catalog_id=target.catalog_id,
+                    usage=LLMUsageClaim(user_id=role.user_id),
+                )
+                usage = None
+                resp = await _call_litellm(
+                    messages=messages,
                     model=get_litellm_route_model(
                         model_name=target.model_name,
                         model_provider=target.model_provider,
                         passthrough=False,
                     ),
-                    provider=target.model_provider,
-                    catalog_id=target.catalog_id,
-                    usage=LLMUsageClaim(
-                        user_id=role.user_id, model_name=target.model_name
-                    ),
-                )
-                usage = None
-                resp = await _call_litellm(
-                    messages=messages,
                     token=token,
                     max_tokens=max_tokens,
                     timeout_seconds=timeout_seconds,
@@ -243,11 +242,13 @@ async def complete(
 async def _call_litellm(
     *,
     messages: list[dict[str, str]],
+    model: str,
     token: str,
     max_tokens: int | None,
     timeout_seconds: float,
 ) -> str:
-    body: dict[str, Any] = {"messages": messages}
+    # The gateway replaces ``model`` with the token's; it names LiteLLM's route.
+    body: dict[str, Any] = {"model": model, "messages": messages}
     if max_tokens is not None:
         body["max_tokens"] = max_tokens
     async with httpx.AsyncClient(timeout=timeout_seconds) as client:

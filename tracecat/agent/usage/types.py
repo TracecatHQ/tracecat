@@ -3,8 +3,9 @@
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import TypedDict
+from typing import Any, TypedDict
 
+from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.identifiers import OrganizationID, WorkspaceID
 
 
@@ -49,14 +50,6 @@ class LLMUsageAttribution:
 
 
 @dataclass(frozen=True, slots=True)
-class AgentPresetVersionRef:
-    """A preset and the version of it an agent runs."""
-
-    preset_id: uuid.UUID
-    preset_version_id: uuid.UUID
-
-
-@dataclass(frozen=True, slots=True)
 class LLMCallTarget:
     """The model one LLM call went to.
 
@@ -76,5 +69,5 @@ class LLMUsageRoute(TypedDict):
     provider: str
     catalog_id: str | None
     model_name: str
-    subagent_preset_id: str | None
-    subagent_preset_version_id: str | None
+    # A subagent route's AgentPresetVersionRef in JSON form.
+    subagent_preset: dict[str, Any] | None

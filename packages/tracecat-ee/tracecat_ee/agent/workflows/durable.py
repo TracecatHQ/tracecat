@@ -96,6 +96,7 @@ with workflow.unsafe.imports_passed_through():
         ResolvedAgentsRuntimeConfig,
         ResolvedSubagentConfig,
     )
+    from tracecat.agent.preset.types import AgentPresetVersionRef
     from tracecat.agent.schemas import AgentOutput, RunUsage, ToolFilters
     from tracecat.agent.session.activities import (
         CreateSessionInput,
@@ -137,7 +138,6 @@ with workflow.unsafe.imports_passed_through():
         apply_preset_overrides,
         clamp_agent_timeout_seconds,
     )
-    from tracecat.agent.usage.types import AgentPresetVersionRef
     from tracecat.agent.workflow_config import (
         agent_config_from_payload,
         agent_config_to_payload,
@@ -553,16 +553,6 @@ class CompiledAgentRun(BaseModel):
     def sandbox_subagents(self) -> list[SandboxSubagentConfig]:
         return [subagent.to_sandbox_subagent() for subagent in self.subagents]
 
-    @property
-    def subagent_presets(self) -> dict[str, AgentPresetVersionRef]:
-        return {
-            subagent.resolved.alias: AgentPresetVersionRef(
-                preset_id=subagent.resolved.binding.preset_id,
-                preset_version_id=subagent.resolved.binding.preset_version_id,
-            )
-            for subagent in self.subagents
-        }
-
 
 def _use_per_turn_agent_bindings() -> bool:
     """Accept recorded activation histories without activating new turns yet.
@@ -630,6 +620,9 @@ class DurableAgentWorkflow:
     # Instance variables initialized in run() before _run_with_agent_executor()
     workspace_id: uuid.UUID
     organization_id: uuid.UUID
+    # Set once at the start of _run_with_agent_executor(); every LLM gateway
+    # token the run mints carries it.
+    _llm_usage_claim: LLMUsageClaim
 
     @workflow.init
     def __init__(self, args: AgentWorkflowArgs):
@@ -651,8 +644,6 @@ class DurableAgentWorkflow:
         self.max_tool_calls = args.agent_args.max_tool_calls
         self._cancel_requested: bool = False
         self._cancel_reason: str | None = None
-        # Set per run; carried by every LLM gateway token the run mints.
-        self._llm_usage_claim: LLMUsageClaim | None = None
         self._executor_terminal_stream_error_emitted: bool | None = None
         self._prep_mode: _PrepRetryMode = _PrepRetryMode.BOUNDED
         self._prep_deadline: datetime | None = None
@@ -1166,8 +1157,10 @@ class DurableAgentWorkflow:
             binding = subagent_spec.resolved.binding
             llm_routes[scoped_route_model] = route_resolution.claim.model_copy(
                 update={
-                    "agent_preset_id": binding.preset_id,
-                    "agent_preset_version_id": binding.preset_version_id,
+                    "agent_preset": AgentPresetVersionRef(
+                        preset_id=binding.preset_id,
+                        preset_version_id=binding.preset_version_id,
+                    )
                 }
             )
 
@@ -1822,10 +1815,6 @@ class DurableAgentWorkflow:
             is_fork=load_result.is_fork,
             turn_started_at=workflow.info().start_time,
             entity_type=args.entity_type,
-            entity_id=args.entity_id,
-            agent_preset_id=args.agent_preset_id,
-            agent_preset_version_id=args.agent_preset_version_id,
-            subagent_presets=compiled_run.subagent_presets,
         )
         executor_input = _apply_configured_timeout(
             executor_input,
@@ -2049,10 +2038,6 @@ class DurableAgentWorkflow:
                     is_approval_continuation=True,
                     turn_started_at=resumed_at,
                     entity_type=args.entity_type,
-                    entity_id=args.entity_id,
-                    agent_preset_id=args.agent_preset_id,
-                    agent_preset_version_id=args.agent_preset_version_id,
-                    subagent_presets=compiled_run.subagent_presets,
                 )
                 executor_input = _apply_configured_timeout(
                     executor_input,

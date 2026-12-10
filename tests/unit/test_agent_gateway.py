@@ -38,7 +38,7 @@ from tracecat.agent.gateway import (
 )
 from tracecat.agent.gateway_providers import GATEWAY_PROVIDER_SPECS
 from tracecat.agent.sandbox.llm_proxy import _http_error_classification
-from tracecat.agent.tokens import verify_llm_token
+from tracecat.agent.tokens import LLMRouteClaim, verify_llm_token
 from tracecat.exceptions import (
     AgentModelNotEnabledError,
     TracecatAuthorizationError,
@@ -747,19 +747,8 @@ async def test_user_api_key_auth_applies_anthropic_beta_metadata_by_route(
     preserves_metadata: bool,
 ) -> None:
     routes = (
-        {
-            route_key: SimpleNamespace(
-                model=route_model,
-                provider=route_provider,
-                catalog_id=None,
-                base_url=None,
-                model_settings={},
-                use_workspace_credentials=False,
-                agent_preset_id=None,
-                agent_preset_version_id=None,
-            )
-        }
-        if route_key
+        {route_key: LLMRouteClaim(model=route_model, provider=route_provider)}
+        if route_key and route_model and route_provider
         else {}
     )
     monkeypatch.setattr(

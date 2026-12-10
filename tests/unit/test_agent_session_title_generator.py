@@ -288,12 +288,14 @@ async def test_call_litellm_forwards_max_tokens_and_extracts_reasoning_response(
     with patch.object(httpx.AsyncClient, "post", fake_post):
         result = await _call_litellm(
             messages=[{"role": "user", "content": "Check suspicious login"}],
+            model="openai/gpt-4o-mini",
             token="test-token",
             max_tokens=TITLE_GEN_MAX_TOKENS,
             timeout_seconds=5.0,
         )
 
     assert captured_body["max_tokens"] == TITLE_GEN_MAX_TOKENS
+    assert captured_body["model"] == "openai/gpt-4o-mini"
     assert result == "Triage suspicious login row"
 
 
@@ -354,16 +356,17 @@ async def test_resolve_default_model_target_and_complete_with_target() -> None:
     assert mint.call_args.kwargs["workspace_id"] == role.workspace_id
     assert mint.call_args.kwargs["organization_id"] == role.organization_id
     assert mint.call_args.kwargs["session_id"] == agent_session_id
-    assert mint.call_args.kwargs["model"] == get_litellm_route_model(
-        model_name="gpt-4o-mini",
-        model_provider="openai",
-        passthrough=False,
-    )
+    assert mint.call_args.kwargs["model"] == "gpt-4o-mini"
     assert mint.call_args.kwargs["provider"] == "openai"
     assert mint.call_args.kwargs["catalog_id"] == catalog_id
     call_litellm.assert_awaited_once()
     assert call_litellm.await_args is not None
     assert call_litellm.await_args.kwargs["token"] == "jwt-token"
+    assert call_litellm.await_args.kwargs["model"] == get_litellm_route_model(
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+        passthrough=False,
+    )
     assert call_litellm.await_args.kwargs["max_tokens"] == TITLE_GEN_MAX_TOKENS
     assert (
         call_litellm.await_args.kwargs["timeout_seconds"] == TITLE_GEN_TIMEOUT_SECONDS

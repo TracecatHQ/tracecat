@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import orjson
 
+from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.shim_entrypoint import LLM_MAX_BODY_SIZE
 from tracecat.agent.sandbox.sse import SSEFrameBuffer, sse_data
 from tracecat.agent.sandbox.tool_use_rewrite import MESSAGES_PATH
@@ -173,10 +174,20 @@ class LLMUsageMeter:
 
 
 class LLMUsageRecorder:
-    """Record direct calls' usage against one agent session, off the response path."""
+    """Record direct calls' usage against one agent session, off the response path.
 
-    def __init__(self, attribution: LLMUsageAttribution) -> None:
+    Args:
+        attribution: Agent session, and who and what ran it, that calls count against.
+        subagent_presets: Each subagent's preset, by the request model it sends.
+    """
+
+    def __init__(
+        self,
+        attribution: LLMUsageAttribution,
+        subagent_presets: Mapping[str, AgentPresetVersionRef],
+    ) -> None:
         self._attribution = attribution
+        self.subagent_presets = subagent_presets
         self._tasks: set[asyncio.Task[None]] = set()
 
     def metered(
