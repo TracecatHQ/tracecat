@@ -1,0 +1,56 @@
+type: action
+definition:
+  title: Simulate alerts
+  description: >-
+    Simulate Microsoft Defender for Cloud security alerts for validation and detection
+    testing. This is a long-running operation returning `202 Accepted`.
+  display_group: Microsoft Defender for Cloud
+  doc_url: https://learn.microsoft.com/en-us/rest/api/defenderforcloud/alerts/simulate?view=rest-defenderforcloud-2022-01-01
+  namespace: tools.microsoft_defender_cloud
+  name: simulate_alerts
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: The ID of the target subscription (UUID).
+    ascLocation:
+      type: str
+      description: The location where Defender for Cloud stores the data of the subscription (for example, `centralus`).
+    payload:
+      # Generic: AlertSimulatorRequestBody.properties is a discriminated union on `kind`.
+      type: dict[str, Any]
+      description: >-
+        API-native `AlertSimulatorRequestBody` JSON body. Documented structure:
+        `{"properties": {"kind": "Bundles", "bundles": ["AppServices", "DNS",
+        "KeyVaults", "KubernetesService", "ResourceManager", "SqlServers",
+        "StorageAccounts", "VirtualMachines", "CosmosDbs"]}}`.
+    api_version:
+      type: str
+      description: API version.
+      default: "2022-01-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for
+        Azure Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_cloud.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/providers/Microsoft.Security/locations/${{ FN.url_encode(inputs.ascLocation) }}/alerts/default/simulate
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

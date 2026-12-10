@@ -1,0 +1,60 @@
+type: action
+definition:
+  title: Update email threat submission policy
+  description: >-
+    Update the properties of an emailThreatSubmissionPolicy object. Uses the Microsoft
+    Graph beta endpoint. Permission: ThreatSubmissionPolicy.ReadWrite.All (delegated or
+    application).
+  display_group: Microsoft Defender for Office 365
+  doc_url: https://learn.microsoft.com/en-us/graph/api/security-emailthreatsubmissionpolicy-update?view=graph-rest-beta
+  namespace: tools.microsoft_defender_office365
+  name: update_email_threat_submission_policy
+  secrets:
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: client_credentials
+      optional: true
+  expects:
+    emailThreatSubmissionPoliciesId:
+      type: str
+      description: The unique identifier of the emailThreatSubmissionPolicy object.
+    payload:
+      # Generic: PATCH body updates only supplied fields; Graph rejects explicit nulls on unset fields.
+      type: dict[str, Any]
+      description: >-
+        API-native partial `emailThreatSubmissionPolicy` JSON body with fields to update,
+        such as `isAlwaysReportEnabledForUsers`, `isAskMeEnabledForUsers`,
+        `isReportToMicrosoftEnabled`, `isReportToCustomizedEmailAddressEnabled`,
+        `customizedReportRecipientEmailAddress`, `isReviewEmailNotificationEnabled`.
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "beta"
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host without the API version. Defaults to
+        https://graph.microsoft.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_office365.base_url || VARS.microsoft_graph_security.base_url || VARS.microsoft_graph.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/security/threatSubmission/emailThreatSubmissionPolicies/${{ FN.url_encode(inputs.emailThreatSubmissionPoliciesId) }}
+        method: PATCH
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_USER_TOKEN || SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_SERVICE_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_USER_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_SERVICE_TOKEN }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

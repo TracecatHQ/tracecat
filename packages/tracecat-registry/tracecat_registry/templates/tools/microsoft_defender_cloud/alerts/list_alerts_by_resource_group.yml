@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: List alerts by resource group
+  description: >-
+    List all Microsoft Defender for Cloud security alerts associated with a resource group.
+  display_group: Microsoft Defender for Cloud
+  doc_url: https://learn.microsoft.com/en-us/rest/api/defenderforcloud/alerts/list-by-resource-group?view=rest-defenderforcloud-2022-01-01
+  namespace: tools.microsoft_defender_cloud
+  name: list_alerts_by_resource_group
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: The ID of the target subscription (UUID).
+    resourceGroupName:
+      type: str
+      description: The name of the resource group (case insensitive).
+    api_version:
+      type: str
+      description: API version.
+      default: "2022-01-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for
+        Azure Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_cloud.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.Security/alerts
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+  returns: ${{ steps.request.result }}

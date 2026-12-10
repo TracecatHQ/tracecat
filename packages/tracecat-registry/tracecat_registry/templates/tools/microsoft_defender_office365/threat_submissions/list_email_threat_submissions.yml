@@ -1,0 +1,69 @@
+type: action
+definition:
+  title: List email threat submissions
+  description: >-
+    Get a list of emailThreatSubmission objects and their properties from Microsoft
+    Defender for Office 365. Uses the Microsoft Graph beta endpoint. Permissions:
+    ThreatSubmission.Read (delegated) or ThreatSubmission.Read.All (application).
+  display_group: Microsoft Defender for Office 365
+  doc_url: https://learn.microsoft.com/en-us/graph/api/security-emailthreatsubmission-list?view=graph-rest-beta
+  namespace: tools.microsoft_defender_office365
+  name: list_email_threat_submissions
+  secrets:
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: client_credentials
+      optional: true
+  expects:
+    filter:
+      type: str | None
+      description: OData `$filter` expression.
+      default: null
+    top:
+      type: int | None
+      description: OData `$top`. Maximum number of submissions to return per page.
+      default: null
+    skipToken:
+      type: str | None
+      description: OData `$skipToken` pagination token.
+      default: null
+    count:
+      type: bool | None
+      description: OData `$count`. Include a count of the matching resources.
+      default: null
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "beta"
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host without the API version. Defaults to
+        https://graph.microsoft.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_office365.base_url || VARS.microsoft_graph_security.base_url || VARS.microsoft_graph.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/security/threatSubmission/emailThreats
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_USER_TOKEN || SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_SERVICE_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_USER_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_SERVICE_TOKEN }}
+        params:
+          $filter: ${{ inputs.filter }}
+          $top: ${{ inputs.top }}
+          $skipToken: ${{ inputs.skipToken }}
+          $count: ${{ inputs.count }}
+  returns: ${{ steps.request.result }}

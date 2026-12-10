@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: List regulatory compliance standards
+  description: >-
+    List supported regulatory compliance standards and their compliance state for a
+    subscription.
+  display_group: Microsoft Defender for Cloud
+  doc_url: https://learn.microsoft.com/en-us/rest/api/defenderforcloud/regulatory-compliance-standards/list?view=rest-defenderforcloud-2019-01-01-preview
+  namespace: tools.microsoft_defender_cloud
+  name: list_regulatory_compliance_standards
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: The ID of the target subscription (UUID).
+    filter:
+      type: str | None
+      description: OData `$filter` expression.
+      default: null
+    api_version:
+      type: str
+      description: API version.
+      default: "2019-01-01-preview"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for
+        Azure Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_cloud.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/providers/Microsoft.Security/regulatoryComplianceStandards
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+          $filter: ${{ inputs.filter }}
+  returns: ${{ steps.request.result }}

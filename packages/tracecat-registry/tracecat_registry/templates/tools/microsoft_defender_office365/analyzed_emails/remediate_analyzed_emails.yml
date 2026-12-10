@@ -1,0 +1,72 @@
+type: action
+definition:
+  title: Remediate analyzed emails
+  description: >-
+    Remove a potential threat from end users' mailboxes or move false positives back to
+    the Inbox in Microsoft Defender for Office 365. Triggers email purge actions such as
+    `moveToJunk`, `moveToInbox`, `hardDelete`, `softDelete`, or `moveToDeletedItems`.
+    Application-only permission: SecurityAnalyzedMessage.ReadWrite.All.
+  display_group: Microsoft Defender for Office 365
+  doc_url: https://learn.microsoft.com/en-us/graph/api/security-analyzedemail-remediate?view=graph-rest-1.0
+  namespace: tools.microsoft_defender_office365
+  name: remediate_analyzed_emails
+  secrets:
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: client_credentials
+      optional: true
+  expects:
+    displayName:
+      type: str
+      description: The name of the remediation used as a reference in the action center.
+    description:
+      type: str
+      description: The description of the remediation.
+    severity:
+      type: str
+      description: >-
+        The severity of the remediation. Documented values: `low`, `medium`, `high`.
+    action:
+      type: str
+      description: >-
+        The remediation action to perform. Documented values: `moveToJunk`, `moveToInbox`,
+        `hardDelete`, `softDelete`, `moveToDeletedItems`.
+    remediateSendersCopy:
+      type: bool
+      description: >-
+        For internal or outbound email, indicates whether to remediate the sender's copy.
+    analyzedEmails:
+      type: list[dict[str, Any]]
+      description: >-
+        List of analyzedEmail target objects, each containing `networkMessageId` and
+        `recipientEmailAddress`.
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "v1.0"
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host without the API version. Defaults to
+        https://graph.microsoft.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_office365.base_url || VARS.microsoft_graph_security.base_url || VARS.microsoft_graph.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/security/collaboration/analyzedEmails/remediate
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_SERVICE_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_SERVICE_TOKEN }}
+        payload:
+          displayName: ${{ inputs.displayName }}
+          description: ${{ inputs.description }}
+          severity: ${{ inputs.severity }}
+          action: ${{ inputs.action }}
+          remediateSendersCopy: ${{ inputs.remediateSendersCopy }}
+          analyzedEmails: ${{ inputs.analyzedEmails }}
+  returns: ${{ steps.request.result }}

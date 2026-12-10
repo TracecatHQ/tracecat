@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: Get analyzed email
+  description: >-
+    Read the properties and relationships of a single analyzedEmail object, including
+    verdicts, attachments, URLs, authentication details, and associated alert IDs.
+    Application-only permission: SecurityAnalyzedMessage.Read.All (least privileged) or
+    SecurityAnalyzedMessage.ReadWrite.All.
+  display_group: Microsoft Defender for Office 365
+  doc_url: https://learn.microsoft.com/en-us/graph/api/security-analyzedemail-get?view=graph-rest-1.0
+  namespace: tools.microsoft_defender_office365
+  name: get_analyzed_email
+  secrets:
+    - type: oauth
+      provider_id: microsoft_graph_security
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: microsoft_graph
+      grant_type: client_credentials
+      optional: true
+  expects:
+    analyzedEmailId:
+      type: str
+      description: The unique identifier of the analyzedEmail object.
+    api_version:
+      type: str
+      description: Microsoft Graph API version.
+      default: "v1.0"
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host without the API version. Defaults to
+        https://graph.microsoft.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_defender_office365.base_url || VARS.microsoft_graph_security.base_url || VARS.microsoft_graph.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/security/collaboration/analyzedEmails/${{ FN.url_encode(inputs.analyzedEmailId) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_SERVICE_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_SERVICE_TOKEN }}
+  returns: ${{ steps.request.result }}
