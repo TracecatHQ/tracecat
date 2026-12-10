@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
@@ -709,13 +710,44 @@ async def test_proxy_requests_usage_only_for_metered_chat_completions(
     assert upstream_body.get("stream_options") == expected
 
 
-@pytest.mark.anyio
-async def test_record_llm_usage_swallows_failures(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _raise_on_add(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fail(*_: object, **__: object) -> None:
         raise RuntimeError("database unavailable")
 
+    monkeypatch.setattr(usage_service.AgentUsageService, "add_llm_call", fail)
+
+
+def _stall_on_add(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def stall(*_: object, **__: object) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(usage_service.AgentUsageService, "add_llm_call", stall)
+
+
+def _stall_on_session_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    @asynccontextmanager
+    async def stalled_session(**_: object) -> AsyncIterator[object]:
+        await asyncio.Event().wait()
+        yield object()
+
+    monkeypatch.setattr(
+        usage_service.AgentUsageService, "with_session", stalled_session
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "inject_failure",
+    [
+        pytest.param(_raise_on_add, id="raises"),
+        pytest.param(_stall_on_add, id="stalled-statement"),
+        pytest.param(_stall_on_session_open, id="stalled-session-open"),
+    ],
+)
+async def test_record_llm_usage_swallows_failures(
+    monkeypatch: pytest.MonkeyPatch,
+    inject_failure: Callable[[pytest.MonkeyPatch], None],
+) -> None:
     reader = InMemoryMetricReader()
     monkeypatch.setattr(
         agent_metrics,
@@ -724,7 +756,8 @@ async def test_record_llm_usage_swallows_failures(
             MeterProvider(metric_readers=[reader]).get_meter("tracecat.agent")
         ),
     )
-    monkeypatch.setattr(usage_service.AgentUsageService, "add_llm_call", fail)
+    monkeypatch.setattr(usage_service, "_RECORD_TIMEOUT_SECONDS", 0.05)
+    inject_failure(monkeypatch)
     await record_llm_usage(
         LLMUsageAttribution(
             session_id=uuid.uuid4(),

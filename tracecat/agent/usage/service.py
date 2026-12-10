@@ -1,5 +1,6 @@
 """Record LLM calls in the agent usage ledger and their sessions' totals."""
 
+import asyncio
 import uuid
 from decimal import Decimal
 
@@ -18,8 +19,10 @@ from tracecat.identifiers import InternalServiceID
 from tracecat.logger import logger
 from tracecat.service import BaseWorkspaceService
 
+# Bounds the whole write, including pool waits and session open, on the hot path.
+_RECORD_TIMEOUT_SECONDS = 10
 # Bounds hot-path waits on the totals row lock and the session key-share lock.
-_STATEMENT_TIMEOUT = text("SET LOCAL statement_timeout = '10s'")
+_STATEMENT_TIMEOUT = text(f"SET LOCAL statement_timeout = '{_RECORD_TIMEOUT_SECONDS}s'")
 _TOTAL_COLUMNS = (
     "input_tokens",
     "output_tokens",
@@ -162,7 +165,10 @@ async def record_llm_usage(
         scopes=SERVICE_PRINCIPAL_SCOPES[service_id],
     )
     try:
-        async with AgentUsageService.with_session(role=role) as service:
+        async with (
+            asyncio.timeout(_RECORD_TIMEOUT_SECONDS),
+            AgentUsageService.with_session(role=role) as service,
+        ):
             await service.session.execute(_STATEMENT_TIMEOUT)
             await service.add_llm_call(
                 attribution, service_id=service_id, target=target, usage=usage
