@@ -5316,6 +5316,7 @@ async def test_llm_socket_proxy_records_against_the_gateway_token(
             }
         )
     captured: dict[str, Any] = {}
+    failures: list[str] = []
 
     async def _materialize(_plan: object, _role: Role | None) -> object:
         return SimpleNamespace()
@@ -5331,6 +5332,11 @@ async def test_llm_socket_proxy_records_against_the_gateway_token(
     )
     monkeypatch.setattr(executor_activity, "materialize_routing_plan", _materialize)
     monkeypatch.setattr(executor_activity, "LLMSocketProxy", _capture_proxy)
+    monkeypatch.setattr(
+        executor_activity,
+        "record_usage_record_failure",
+        lambda *, service_id: failures.append(service_id),
+    )
 
     executor = SandboxedAgentExecutor(input=executor_input)
     await executor._create_llm_socket_proxy(tmp_path / "llm.sock")
@@ -5338,7 +5344,9 @@ async def test_llm_socket_proxy_records_against_the_gateway_token(
     recorder = captured["usage_recorder"]
     if not valid_token:
         assert recorder is None
+        assert failures == ["tracecat-agent-executor"]
         return
+    assert failures == []
     assert recorder.attribution == LLMUsageAttribution(
         session_id=executor_input.session_id,
         workspace_id=executor_input.workspace_id,

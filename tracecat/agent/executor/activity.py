@@ -92,6 +92,7 @@ from tracecat.agent.metrics import (
     TurnTokens,
     backend_label,
     record_turn,
+    record_usage_record_failure,
 )
 from tracecat.agent.otel_config import (
     AgentOtelConfig,
@@ -641,6 +642,7 @@ class SandboxedAgentExecutor:
                 "LLM gateway token failed verification; LLM usage will not be recorded",
                 session_id=self.input.session_id,
             )
+            record_usage_record_failure(service_id="tracecat-agent-executor")
             return None
         return LLMUsageRecorder(
             claims.usage.attribution(
