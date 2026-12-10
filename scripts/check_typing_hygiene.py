@@ -106,6 +106,8 @@ class _Sym(StrEnum):
     EXCEPTION_CLS = "exception_cls"
     BASE_EXCEPTION_CLS = "base_exception_cls"
     BUILTINS_MOD = "builtins_mod"
+    CONTEXTLIB_MOD = "contextlib_mod"
+    SUPPRESS_CM = "suppress_cm"
     NON_EXCEPTION_CLS = "non_exception_cls"
     EXC_VAR = "exc_var"
     ERR_STR_VAR = "err_str_var"
@@ -152,6 +154,16 @@ class _TryChannels:
     unhandled_throws: list[_Frame] = field(default_factory=list)
     returns: list[_Frame] = field(default_factory=list)
     capturing_throws: bool = True
+
+
+@dataclass(slots=True)
+class _DeferredCallable:
+    """Nested function/lambda body deferred until its enclosing scope converges."""
+
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
+    param_frame: _Frame
+    frames: list[_Frame]
+    kinds: list[_ScopeKind]
 
 
 class _ScopeTable:
@@ -249,6 +261,13 @@ class _ScopeTable:
 
     def merge_into_current(self, frames: Sequence[_Frame]) -> None:
         self.merge_at(len(self._frames) - 1, frames)
+
+    def snapshot_stack(self) -> tuple[list[_Frame], list[_ScopeKind]]:
+        return [dict(f) for f in self._frames], list(self._kinds)
+
+    def restore_stack(self, frames: list[_Frame], kinds: list[_ScopeKind]) -> None:
+        self._frames = [dict(f) for f in frames]
+        self._kinds = list(kinds)
 
 
 def _is_test_file(path: Path) -> bool:
@@ -498,26 +517,91 @@ class _HygieneVisitor(ast.NodeVisitor):
         self._loop_in: dict[tuple[tuple[str, ...], int], _Frame] = {}
         self._loop_dirty = False
         self._channel_path: tuple[str, ...] = ()
+        self._deferred_callables: dict[
+            tuple[tuple[str, ...], int], _DeferredCallable
+        ] = {}
+        self._gen_effects: dict[str, _Frame] = {}
+        self._last_gen_effect: _Frame | None = None
+        self._eager_gen = False
         self._seen_violations: set[Violation] = set()
         self.violations: list[Violation] = []
 
     def _run_fixpoint_scope(
         self, initial_frame: _Frame, body_fn: Callable[[], None]
     ) -> None:
-        """Iterate a lexical scope until all loop/comprehension entry states converge."""
-        saved = (self._loop_in, self._loop_dirty, self._channel_path)
+        """Iterate a lexical scope until all loops converge, then analyze nested callables once."""
+        saved = (
+            self._loop_in,
+            self._loop_dirty,
+            self._channel_path,
+            self._deferred_callables,
+            self._gen_effects,
+        )
         self._loop_in = {}
         self._loop_dirty = False
         self._channel_path = ()
+        self._deferred_callables = {}
+        self._gen_effects = {}
         try:
             while True:
                 self._sym.set_current(initial_frame)
                 self._loop_dirty = False
+                self._gen_effects = {}
                 body_fn()
                 if not self._loop_dirty:
                     break
+            deferred = list(self._deferred_callables.values())
         finally:
-            self._loop_in, self._loop_dirty, self._channel_path = saved
+            (
+                self._loop_in,
+                self._loop_dirty,
+                self._channel_path,
+                self._deferred_callables,
+                self._gen_effects,
+            ) = saved
+
+        if not deferred:
+            return
+        saved_stack = self._sym.snapshot_stack()
+        saved_state = (
+            self._in_cond_depth,
+            self._terminated,
+            self._loop_stack,
+            self._try_stack,
+        )
+        try:
+            for item in deferred:
+                self._sym.restore_stack(item.frames, item.kinds)
+                self._in_cond_depth = 0
+                self._terminated = False
+                self._loop_stack = []
+                self._try_stack = []
+                self._sym.push("func", item.param_frame)
+                try:
+                    if isinstance(item.node, ast.Lambda):
+                        lam = item.node
+
+                        def _run_lambda(n: ast.Lambda = lam) -> None:
+                            self.visit(n.body)
+
+                        self._run_fixpoint_scope(item.param_frame, _run_lambda)
+                    else:
+                        fn_body = item.node.body
+
+                        def _run_fn(stmts: Sequence[ast.stmt] = fn_body) -> None:
+                            self._visit_block(stmts)
+
+                        self._run_fixpoint_scope(item.param_frame, _run_fn)
+                finally:
+                    self._sym.pop()
+        finally:
+            self._sym.restore_stack(*saved_stack)
+            (
+                self._in_cond_depth,
+                self._terminated,
+                self._loop_stack,
+                self._try_stack,
+            ) = saved_state
 
     def visit_Module(self, node: ast.Module) -> None:
         initial_frame = self._sym.snapshot()
@@ -746,6 +830,8 @@ class _HygieneVisitor(ast.NodeVisitor):
                 self._sym.bind(local, _Sym.TYPING_MOD)
             elif alias.name == "builtins":
                 self._sym.bind(local, _Sym.BUILTINS_MOD)
+            elif alias.name == "contextlib":
+                self._sym.bind(local, _Sym.CONTEXTLIB_MOD)
             elif alias.name.startswith(
                 ("pydantic", "pydantic_settings", "tracecat.core.schemas")
             ):
@@ -758,6 +844,7 @@ class _HygieneVisitor(ast.NodeVisitor):
         mod = node.module or ""
         is_typing = mod in {"typing", "typing_extensions"}
         is_builtins = mod == "builtins"
+        is_contextlib = mod == "contextlib"
         is_pydantic_mod = mod.startswith(
             ("pydantic", "pydantic_settings", "tracecat.core.schemas")
         )
@@ -776,6 +863,8 @@ class _HygieneVisitor(ast.NodeVisitor):
                 self._sym.bind(local, _Sym.TYPING_CLASSVAR)
             elif is_builtins and alias.name == "BaseException":
                 self._sym.bind(local, _Sym.BASE_EXCEPTION_CLS)
+            elif is_contextlib and alias.name == "suppress":
+                self._sym.bind(local, _Sym.SUPPRESS_CM)
             elif is_pydantic_mod and alias.name in _PYDANTIC_BASES:
                 self._sym.bind(local, _Sym.PYDANTIC_BASE)
             elif is_pydantic_mod and alias.name == "Field":
@@ -817,29 +906,13 @@ class _HygieneVisitor(ast.NodeVisitor):
                 self.visit(node.args.kwarg.annotation)
             param_frame[node.args.kwarg.arg] = frozenset({_Sym.OTHER})
 
-        saved = (
-            self._in_cond_depth,
-            self._terminated,
-            self._loop_stack,
-            self._try_stack,
+        frames, kinds = self._sym.snapshot_stack()
+        self._deferred_callables[(self._channel_path, id(node))] = _DeferredCallable(
+            node=node,
+            param_frame=param_frame,
+            frames=frames,
+            kinds=kinds,
         )
-        self._in_cond_depth = 0
-        self._terminated = False
-        self._loop_stack = []
-        self._try_stack = []
-        self._sym.push("func", param_frame)
-        try:
-            self._run_fixpoint_scope(
-                param_frame, lambda: self._visit_block(node.body) and None
-            )
-        finally:
-            self._sym.pop()
-            (
-                self._in_cond_depth,
-                self._terminated,
-                self._loop_stack,
-                self._try_stack,
-            ) = saved
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._visit_function(node)
@@ -860,27 +933,13 @@ class _HygieneVisitor(ast.NodeVisitor):
         if node.args.kwarg:
             param_frame[node.args.kwarg.arg] = frozenset({_Sym.OTHER})
 
-        saved = (
-            self._in_cond_depth,
-            self._terminated,
-            self._loop_stack,
-            self._try_stack,
+        frames, kinds = self._sym.snapshot_stack()
+        self._deferred_callables[(self._channel_path, id(node))] = _DeferredCallable(
+            node=node,
+            param_frame=param_frame,
+            frames=frames,
+            kinds=kinds,
         )
-        self._in_cond_depth = 0
-        self._terminated = False
-        self._loop_stack = []
-        self._try_stack = []
-        self._sym.push("func", param_frame)
-        try:
-            self._run_fixpoint_scope(param_frame, lambda: self.visit(node.body))
-        finally:
-            self._sym.pop()
-            (
-                self._in_cond_depth,
-                self._terminated,
-                self._loop_stack,
-                self._try_stack,
-            ) = saved
 
     def visit_BoolOp(self, node: ast.BoolOp) -> None:
         """Short-circuiting ``and``/``or``: later operands may be skipped."""
@@ -895,24 +954,65 @@ class _HygieneVisitor(ast.NodeVisitor):
         if len(frames) > 1:
             self._sym.merge_at(idx, frames)
 
+    def _is_suppress_cm_expr(self, expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Name):
+            return self._sym.has(expr.id, _Sym.SUPPRESS_CM)
+        return self._is_mod_attr(expr, _Sym.CONTEXTLIB_MOD, "suppress")
+
     def _classify_rhs(self, expr: ast.expr) -> _Sym:
         if self._is_error_string_expr(expr):
             return _Sym.ERR_STR_VAR
         if self._expr_catches_base_exception(expr):
             return _Sym.BASE_EXCEPTION_CLS
-        if isinstance(expr, ast.Name) and self._sym.resolve(expr.id) == frozenset(
-            {_Sym.BUILTINS_MOD}
-        ):
-            return _Sym.BUILTINS_MOD
+        if self._is_suppress_cm_expr(expr):
+            return _Sym.SUPPRESS_CM
+        if isinstance(expr, ast.Name):
+            syms = self._sym.resolve(expr.id)
+            if syms == frozenset({_Sym.BUILTINS_MOD}):
+                return _Sym.BUILTINS_MOD
+            if syms == frozenset({_Sym.CONTEXTLIB_MOD}):
+                return _Sym.CONTEXTLIB_MOD
         return _Sym.OTHER
 
+    def _update_gen_effect_binding(
+        self, name: str, value: ast.expr, gen_effect: _Frame | None
+    ) -> None:
+        if isinstance(value, ast.GeneratorExp):
+            if gen_effect is not None:
+                self._gen_effects[name] = gen_effect
+            else:
+                self._gen_effects.pop(name, None)
+        elif isinstance(value, ast.Name) and value.id in self._gen_effects:
+            self._gen_effects[name] = self._gen_effects[value.id]
+        else:
+            self._gen_effects.pop(name, None)
+
+    def _consume_expr(self, expr: ast.expr) -> None:
+        if isinstance(expr, ast.GeneratorExp):
+            prev = self._eager_gen
+            self._eager_gen = True
+            try:
+                self.visit(expr)
+            finally:
+                self._eager_gen = prev
+            return
+        self.visit(expr)
+        if isinstance(expr, ast.Name) and expr.id in self._gen_effects:
+            idx = self._sym.walrus_target_index()
+            cur = self._sym.snapshot_at(idx)
+            self._sym.merge_at(idx, (cur, self._gen_effects[expr.id]))
+
     def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+        self._last_gen_effect = None
         self.visit(node.value)
+        gen_effect = self._last_gen_effect
         self._sym.bind_walrus(node.target.id, self._classify_rhs(node.value))
-        self._record_throw_point()
+        self._update_gen_effect_binding(node.target.id, node.value, gen_effect)
 
     def visit_Assign(self, node: ast.Assign) -> None:
+        self._last_gen_effect = None
         self.visit(node.value)
+        gen_effect = self._last_gen_effect
         rhs_sym = self._classify_rhs(node.value)
         bound_any = False
         for target in node.targets:
@@ -921,16 +1021,20 @@ class _HygieneVisitor(ast.NodeVisitor):
             self.visit(target)
             if isinstance(target, ast.Name):
                 self._sym.bind(target.id, rhs_sym)
+                self._update_gen_effect_binding(target.id, node.value, gen_effect)
                 bound_any = True
             else:
                 for name in _iter_target_names(target):
                     self._sym.bind(name, _Sym.OTHER)
+                    self._gen_effects.pop(name, None)
                     bound_any = True
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         self.visit(node.annotation)
+        self._last_gen_effect = None
         if node.value is not None:
             self.visit(node.value)
+        gen_effect = self._last_gen_effect
         self.visit(node.target)
         if not isinstance(node.target, ast.Name):
             return
@@ -955,6 +1059,7 @@ class _HygieneVisitor(ast.NodeVisitor):
             self._sym.bind(name, _Sym.ERR_STR_VAR)
         else:
             self._sym.bind(name, _Sym.OTHER)
+        self._update_gen_effect_binding(name, node.value, gen_effect)
 
     def visit_Return(self, node: ast.Return) -> None:
         if node.value is not None:
@@ -1052,24 +1157,60 @@ class _HygieneVisitor(ast.NodeVisitor):
             self._terminated = False
 
     def visit_For(self, node: ast.For) -> None:
-        self.visit(node.iter)
+        self._consume_expr(node.iter)
         self._visit_loop(node, node.body, node.orelse, target=node.target)
 
     def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
-        self.visit(node.iter)
+        self._consume_expr(node.iter)
         self._visit_loop(node, node.body, node.orelse, target=node.target)
 
     def visit_While(self, node: ast.While) -> None:
         self._visit_loop(node, node.body, node.orelse, test=node.test)
 
+    def _with_item_suppress_kind(
+        self, expr: ast.expr
+    ) -> Literal["none", "partial", "catchall"]:
+        if not isinstance(expr, ast.Call) or not self._is_suppress_cm_expr(expr.func):
+            return "none"
+        if any(self._expr_catches_base_exception(arg) for arg in expr.args):
+            return "catchall"
+        return "partial"
+
     def _visit_with(self, node: ast.With | ast.AsyncWith) -> None:
+        suppress_kind: Literal["none", "partial", "catchall"] = "none"
         for item in node.items:
+            kind = self._with_item_suppress_kind(item.context_expr)
+            if kind == "catchall" or (kind == "partial" and suppress_kind == "none"):
+                suppress_kind = kind
             self.visit(item.context_expr)
             if item.optional_vars is not None:
                 self.visit(item.optional_vars)
                 for name in _iter_target_names(item.optional_vars):
                     self._sym.bind(name, _Sym.OTHER)
-        self._visit_block(node.body)
+        if suppress_kind == "none":
+            self._visit_block(node.body)
+            return
+
+        ctx = _TryChannels(has_finally=False)
+        self._try_stack.append(ctx)
+        try:
+            body_ok = self._visit_block(node.body)
+            after_body = self._sym.snapshot()
+        finally:
+            self._try_stack.pop()
+
+        if suppress_kind != "catchall":
+            for frame in ctx.body_throws:
+                self._record_throw_point(frame)
+
+        live: list[_Frame] = [*ctx.body_throws]
+        if body_ok:
+            live.append(after_body)
+        if live:
+            self._sym.merge_into_current(live)
+            self._terminated = False
+        else:
+            self._terminated = True
 
     def visit_With(self, node: ast.With) -> None:
         self._visit_with(node)
@@ -1082,13 +1223,46 @@ class _HygieneVisitor(ast.NodeVisitor):
         node: ast.AST,
         generators: Sequence[ast.comprehension],
         elts: Sequence[ast.expr],
+        *,
+        eager: bool = True,
     ) -> None:
         if generators:
-            self.visit(generators[0].iter)
+            self._consume_expr(generators[0].iter)
         walrus_idx = self._sym.walrus_target_index()
+        cur = self._sym.snapshot_at(walrus_idx)
+
+        if not eager:
+            # Lazy generator construction evaluates only the first iterable immediately;
+            # check its body for violations without mutating the enclosing scope or
+            # recording synthetic throw points in an enclosing `try`.
+            saved_try = self._try_stack
+            self._try_stack = []
+            self._sym.push("comp")
+            try:
+                for idx, gen in enumerate(generators):
+                    if idx > 0:
+                        self._consume_expr(gen.iter)
+                    self.visit(gen.target)
+                    for name in _iter_target_names(gen.target):
+                        self._sym.bind(name, _Sym.OTHER)
+                    for cond in gen.ifs:
+                        self._in_cond_depth += 1
+                        try:
+                            self.visit(cond)
+                        finally:
+                            self._in_cond_depth -= 1
+                for elt in elts:
+                    self.visit(elt)
+            finally:
+                self._sym.pop()
+                self._try_stack = saved_try
+            after_lazy = self._sym.snapshot_at(walrus_idx)
+            self._sym.set_at(walrus_idx, cur)
+            self._last_gen_effect = after_lazy if after_lazy != cur else None
+            return
+
         key = (self._channel_path, id(node))
         prev = self._loop_in.get(key)
-        cur = self._sym.snapshot_at(walrus_idx)
         if prev is not None:
             self._sym.merge_at(walrus_idx, (prev, cur))
         entry = self._sym.snapshot_at(walrus_idx)
@@ -1097,7 +1271,7 @@ class _HygieneVisitor(ast.NodeVisitor):
         try:
             for idx, gen in enumerate(generators):
                 if idx > 0:
-                    self.visit(gen.iter)
+                    self._consume_expr(gen.iter)
                 self.visit(gen.target)
                 for name in _iter_target_names(gen.target):
                     self._sym.bind(name, _Sym.OTHER)
@@ -1130,10 +1304,19 @@ class _HygieneVisitor(ast.NodeVisitor):
         self._visit_comprehension_expr(node, node.generators, (node.elt,))
 
     def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
-        self._visit_comprehension_expr(node, node.generators, (node.elt,))
+        self._visit_comprehension_expr(
+            node, node.generators, (node.elt,), eager=self._eager_gen
+        )
 
     def visit_DictComp(self, node: ast.DictComp) -> None:
         self._visit_comprehension_expr(node, node.generators, (node.key, node.value))
+
+    def visit_Starred(self, node: ast.Starred) -> None:
+        self._consume_expr(node.value)
+
+    def visit_YieldFrom(self, node: ast.YieldFrom) -> None:
+        self._consume_expr(node.value)
+        self._record_throw_point()
 
     def _visit_handler(self, node: ast.ExceptHandler) -> bool:
         if node.type is not None:
@@ -1263,19 +1446,26 @@ class _HygieneVisitor(ast.NodeVisitor):
 
             self._sym.merge_into_current(ctx.body_throws or [before])
             handler_entry = self._sym.snapshot()
+            has_catchall = False
             if isinstance(node, ast.TryStar):
-                # Multiple `except*` handlers can run sequentially on one ExceptionGroup.
+                # Multiple `except*` handlers can run sequentially on one ExceptionGroup,
+                # even when an earlier handler raises.
                 cur_entry = handler_entry
                 for handler in node.handlers:
                     self._sym.set_current(cur_entry)
-                    if self._visit_handler(handler):
-                        after_h = self._sym.snapshot()
+                    if self._is_catchall_handler(handler):
+                        has_catchall = True
+                    falls_through = self._visit_handler(handler)
+                    after_h = self._sym.snapshot()
+                    if falls_through:
                         live.append(after_h)
-                        self._sym.merge_into_current((cur_entry, after_h))
-                        cur_entry = self._sym.snapshot()
+                    self._sym.merge_into_current((cur_entry, after_h))
+                    cur_entry = self._sym.snapshot()
             else:
                 for handler in node.handlers:
                     self._sym.set_current(handler_entry)
+                    if self._is_catchall_handler(handler):
+                        has_catchall = True
                     if self._visit_handler(handler):
                         live.append(self._sym.snapshot())
         finally:
@@ -1283,7 +1473,6 @@ class _HygieneVisitor(ast.NodeVisitor):
                 self._loop_stack.pop()
             self._try_stack.pop()
 
-        has_catchall = any(self._is_catchall_handler(h) for h in node.handlers)
         escaping_throws: list[_Frame] = [*ctx.unhandled_throws]
         if not has_catchall:
             escaping_throws.extend(ctx.body_throws)
@@ -1445,7 +1634,41 @@ class _HygieneVisitor(ast.NodeVisitor):
                     "sqlalchemy-mappings",
                     "Avoid SQLAlchemy .mappings(); use .tuples().all() instead (see tracecat/AGENTS.md).",
                 )
+        self.visit(node.func)
+        if (
+            isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.attr in {"__next__", "send"}
+            and node.func.value.id in self._gen_effects
+        ):
+            idx = self._sym.walrus_target_index()
+            cur = self._sym.snapshot_at(idx)
+            self._sym.merge_at(idx, (cur, self._gen_effects[node.func.value.id]))
+        for arg in node.args:
+            self._consume_expr(arg)
+        for kw in node.keywords:
+            self._consume_expr(kw.value)
+        self._record_throw_point()
+
+    def visit_BinOp(self, node: ast.BinOp) -> None:
         self.generic_visit(node)
+        self._record_throw_point()
+
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> None:
+        self.generic_visit(node)
+        self._record_throw_point()
+
+    def visit_Subscript(self, node: ast.Subscript) -> None:
+        self.generic_visit(node)
+        self._record_throw_point()
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        self.generic_visit(node)
+        self._record_throw_point()
+
+    def visit_Await(self, node: ast.Await) -> None:
+        self.generic_visit(node)
+        self._record_throw_point()
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         for dec in node.decorator_list:

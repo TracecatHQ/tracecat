@@ -631,6 +631,99 @@ class TestErrorStringControlFlow:
         nested_source = "\n".join(lines) + "\n"
         assert _rules(nested_source) == [(len(lines) - 2, "error-string-control-flow")]
 
+    def test_mutated_catch_alias_raising_trystar_suppress_walrus_try_lazy_gen_and_nested_fns(
+        self,
+    ) -> None:
+        source = (
+            "from contextlib import suppress\n"
+            "\n"
+            "def mutated_catch_alias(exc: Exception) -> int:\n"
+            "    Catch = KeyError\n"
+            '    msg = "ok"\n'
+            "    try:\n"
+            "        msg = str(exc)\n"
+            '        int("invalid")\n'
+            '        msg = "ok"\n'
+            "    except Catch:\n"
+            '        msg = "ok"\n'
+            "        Catch = BaseException\n"
+            "    finally:\n"
+            '        if "timeout" in msg:\n'
+            "            return 504\n"
+            "    return 200\n"
+            "\n"
+            "def raising_except_star_threads_state(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    result = 200\n"
+            "    try:\n"
+            "        try:\n"
+            '            raise ExceptionGroup("g", [ValueError(), TypeError()])\n'
+            "        except* ValueError:\n"
+            "            msg = str(exc)\n"
+            "            raise RuntimeError()\n"
+            "        except* TypeError:\n"
+            '            if "timeout" in msg:\n'
+            "                result = 504\n"
+            "    except RuntimeError:\n"
+            "        pass\n"
+            "    return result\n"
+            "\n"
+            "def contextlib_suppress_keeps_raised_provenance(exc: Exception, flag: bool) -> int:\n"
+            '    msg = "ok"\n'
+            "    with suppress(ValueError):\n"
+            "        if flag:\n"
+            "            msg = str(exc)\n"
+            "            raise ValueError()\n"
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+            "\n"
+            "def bare_walrus_then_reset_in_try_is_clean(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    result = 200\n"
+            "    try:\n"
+            "        (msg := str(exc))\n"
+            '        msg = "ok"\n'
+            "    finally:\n"
+            '        if "timeout" in msg:\n'
+            "            result = 504\n"
+            "    return result\n"
+            "\n"
+            "def unconsumed_generator_does_not_taint_but_consumed_does(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    gen = ((msg := str(exc)) for _ in [1])\n"
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    list(gen)\n"
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+        )
+        assert _rules(source) == [
+            (14, "error-string-control-flow"),
+            (28, "error-string-control-flow"),
+            (40, "error-string-control-flow"),
+            (61, "error-string-control-flow"),
+        ]
+
+        # 14 nested functions inside loops must run linearly (not 2^14 visits).
+        fn_lines: list[str] = []
+        for i in range(14):
+            indent = "    " * (i * 2)
+            fn_lines.append(f"{indent}def f{i}(exc: Exception) -> int:")
+            fn_lines.append(f'{indent}    msg{i} = "ok"')
+            fn_lines.append(f"{indent}    for _ in range(2):")
+        deep_indent = "    " * 28
+        fn_lines.append(f'{deep_indent}if "timeout" in msg13:')
+        fn_lines.append(f"{deep_indent}    return 504")
+        for i in range(13, -1, -1):
+            body_indent = "    " * (i * 2 + 2)
+            ret_indent = "    " * (i * 2 + 1)
+            fn_lines.append(f"{body_indent}msg{i} = str(exc)")
+            fn_lines.append(f"{ret_indent}return 200")
+        nested_fns = "\n".join(fn_lines) + "\n"
+        assert _rules(nested_fns) == [(43, "error-string-control-flow")]
+
     def test_ignores_logging_and_non_error_conditionals_and_tests(self) -> None:
         source = (
             "def f(name: str) -> None:\n"
