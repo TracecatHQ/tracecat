@@ -11,7 +11,7 @@ _URL_USERINFO_PATTERN = re.compile(r"^(https?://)[^/@]*@", re.IGNORECASE)
 _EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
 _BEARER_TOKEN_PATTERN = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+")
 _BASIC_AUTH_PATTERN = re.compile(
-    r"\b((?i:Basic)[ \t]+)([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])"
+    r"\b((?i:Basic)[ \t]+)([A-Za-z0-9+/]{2,}={0,2})(?![A-Za-z0-9+/=])"
 )
 _TRACECAT_API_KEY_PATTERN = re.compile(r"\btc_(?:(?:org|ws|scim)_)?sk_[A-Za-z0-9_-]+")
 _AUTHORIZATION_VALUE_PATTERN = re.compile(r"(?im)\b(Authorization\s*:\s*)[^\r\n]+")
@@ -98,12 +98,12 @@ def redact_sensitive_text(
         sanitized,
     )
     sanitized = _BEARER_TOKEN_PATTERN.sub(r"\1[redacted]", sanitized)
+    sanitized = _BASIC_AUTH_PATTERN.sub(_redact_basic_auth, sanitized)
     sanitized = _AUTHORIZATION_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _COOKIE_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _JWT_PATTERN.sub("[redacted token]", sanitized)
     sanitized = _SENSITIVE_VALUE_PATTERN.sub(_redact_sensitive_value, sanitized)
     # After key-value masking, so a placeholder space cannot split a value.
-    sanitized = _BASIC_AUTH_PATTERN.sub(_redact_basic_auth, sanitized)
     return _TRACECAT_API_KEY_PATTERN.sub("[redacted token]", sanitized)
 
 

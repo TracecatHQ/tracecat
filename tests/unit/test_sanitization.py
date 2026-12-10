@@ -82,6 +82,10 @@ def test_redact_sensitive_text_preserves_serialized_pem_shape() -> None:
             "client Basic [redacted]",
         ),
         (
+            "client Basic OnA=",
+            "client Basic [redacted]",
+        ),
+        (
             "client Basic Yjph",
             "client Basic [redacted]",
         ),
@@ -92,6 +96,10 @@ def test_redact_sensitive_text_preserves_serialized_pem_shape() -> None:
         (
             "client Basic dXNlcjpzZWNyZXQ=.",
             "client Basic [redacted].",
+        ),
+        (
+            "client secret=Basic dXNlcjpwYXNz",
+            "client secret=[redacted] [redacted]",
         ),
         (
             "client Basic\tdXNlcjpzZWNyZXQ=",
@@ -116,6 +124,10 @@ def test_redact_sensitive_text_preserves_serialized_pem_shape() -> None:
         (
             "Basic auth",
             "Basic auth",
+        ),
+        (
+            "Basic ok",
+            "Basic ok",
         ),
         (
             "Basic authentication",
