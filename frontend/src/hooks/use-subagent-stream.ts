@@ -164,6 +164,7 @@ export function useSubagentTranscript({
   // Only `ready` (or no live context) represents a settled parent turn;
   // `error` is a connection drop while the run may still be active.
   const parentSettled = !context || context.status === "ready"
+  const parentDisconnected = context?.status === "error"
   // Track the exact store generation this card owns so an older card (even if
   // still recovering from a delayed checkpoint) can never adopt or release a
   // newer turn's live snapshot.
@@ -181,6 +182,7 @@ export function useSubagentTranscript({
   const canUseLiveStore =
     !peer ||
     keepLiveOverlay ||
+    parentDisconnected ||
     isDirty ||
     unobservedFloor !== undefined ||
     unobservedSnapshot !== undefined ||
@@ -190,7 +192,11 @@ export function useSubagentTranscript({
       ? context.store.getGeneration(sessionId)
       : undefined
   if (sessionId && currentGeneration !== undefined) {
-    if (!peer || keepLiveOverlay) {
+    if (
+      !peer ||
+      keepLiveOverlay ||
+      (parentDisconnected && ownedLiveRef.current?.sessionId !== sessionId)
+    ) {
       ownedLiveRef.current = { sessionId, generation: currentGeneration }
     }
   } else if (ownedLiveRef.current?.sessionId !== sessionId) {
@@ -373,7 +379,10 @@ export function useSubagentTranscript({
   // reconnect fetches.
   useEffect(() => {
     if (
-      keepLiveOverlay &&
+      (keepLiveOverlay ||
+        (peer &&
+          parentDisconnected &&
+          ownedGeneration === currentGeneration)) &&
       hasEffectiveLive &&
       sessionId &&
       currentGeneration !== undefined &&
@@ -395,6 +404,9 @@ export function useSubagentTranscript({
     dirtyGeneration,
     hasEffectiveLive,
     keepLiveOverlay,
+    ownedGeneration,
+    parentDisconnected,
+    peer,
     sessionId,
   ])
   const liveMessagesRef = useRef(effectiveLiveMessages)

@@ -1288,4 +1288,72 @@ describe("peer stream helpers and grouping", () => {
       ])
     ).toEqual({ texts: 0, compactions: 1, cancellations: 0 })
   })
+
+  it("matches an archived older generation against its persisted window when later turns have already saved", () => {
+    const persisted: UIMessage[] = [
+      {
+        id: "m0",
+        role: "assistant",
+        metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+        parts: [{ type: "text", text: "Earlier" }],
+      },
+      {
+        id: "m1",
+        role: "assistant",
+        metadata: { created_at: "2025-12-10T00:00:10.000Z" },
+        parts: [{ type: "text", text: "First response" }],
+      },
+      {
+        id: "m2",
+        role: "assistant",
+        metadata: { created_at: "2025-12-10T00:00:20.000Z" },
+        parts: [{ type: "text", text: "Second response" }],
+      },
+    ]
+    const olderGenerationLive: UIMessage[] = [
+      {
+        id: `${CHILD_A}:gen:1`,
+        role: "assistant",
+        parts: [{ type: "text", text: "First response" }],
+      },
+    ]
+    const baseline = { texts: 1, compactions: 0, cancellations: 0 }
+    expect(
+      hasUncheckpointedLiveParts(persisted, olderGenerationLive, baseline)
+    ).toBe(false)
+    expect(
+      mergePersistedAndLiveMessages(
+        persisted,
+        olderGenerationLive,
+        baseline
+      ).flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Earlier", "First response", "Second response"])
+
+    // Also works when a later turn has written a trailing peer-message divider after gen 1 started.
+    const persistedWithLaterDivider: UIMessage[] = [
+      persisted[0],
+      persisted[1],
+      {
+        id: "div-2",
+        role: "system",
+        metadata: { created_at: "2025-12-10T00:00:19.000Z" },
+        parts: [
+          {
+            type: PEER_MESSAGE_DATA_PART_TYPE,
+            data: { from_peer: "root", session_id: null, hop: 1, text: "Next" },
+          } as never,
+        ],
+      },
+    ]
+    expect(
+      hasUncheckpointedLiveParts(
+        persistedWithLaterDivider,
+        olderGenerationLive,
+        baseline,
+        Date.parse("2025-12-10T00:00:09.000Z")
+      )
+    ).toBe(false)
+  })
 })

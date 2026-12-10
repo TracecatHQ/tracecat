@@ -2842,4 +2842,227 @@ describe("persistent peer transcript overlay", () => {
     store.dispose()
     queryClient.clear()
   })
+
+  it("shows buffered live output when reopening a collapsed peer after a disconnect", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValue({
+      id: CHILD_ID,
+      messages: [
+        {
+          id: "earlier",
+          role: "assistant",
+          metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+          parts: [{ type: "text", text: "Earlier reply" }],
+        },
+      ],
+    } as unknown as AgentSessionsGetSessionVercelResponse)
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    // Peer streams while card is collapsed, then connection drops (`status = "error"`).
+    const turn2StartMs = Date.parse("2025-12-10T00:00:10.000Z")
+    for (const [index, chunk] of [
+      { type: "start" as const, messageId: CHILD_ID },
+      { type: "text-start" as const, id: "disc-t1" },
+      { type: "text-delta" as const, id: "disc-t1", delta: "Current progress" },
+    ].entries()) {
+      store.ingest({
+        session_id: CHILD_ID,
+        event_id: "disc-e1",
+        index,
+        peer: "analyst",
+        stream_time_ms: turn2StartMs,
+        chunk,
+      })
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    let status: ChatStatus = "error"
+    let finished = true
+    let keepLiveOverlay = false
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+
+    // User reopens the collapsed peer card while disconnected: buffered live progress must be visible.
+    const view = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished,
+          isPeer: true,
+          keepLiveOverlay,
+        }),
+      { wrapper }
+    )
+    await waitFor(() =>
+      expect(
+        view.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Earlier reply", "Current progress"])
+    )
+
+    // If the turn later settles before checkpointing, the reopened card keeps showing progress until saved.
+    await act(async () => {
+      await store.complete()
+      status = "ready"
+      finished = true
+      keepLiveOverlay = false
+      view.rerender()
+    })
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(2))
+    expect(store.getMessage(CHILD_ID)).toBeDefined()
+    expect(
+      view.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Earlier reply", "Current progress"])
+
+    view.unmount()
+    store.dispose()
+    queryClient.clear()
+  })
+
+  it("releases an archived recovering generation without duplicating when a later turn also checkpoints", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValue({
+      id: CHILD_ID,
+      messages: [
+        {
+          id: "m0",
+          role: "assistant",
+          metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+          parts: [{ type: "text", text: "Earlier" }],
+        },
+      ],
+    } as unknown as AgentSessionsGetSessionVercelResponse)
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let status: ChatStatus = "streaming"
+    let turn1Live = true
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+
+    const turn1Card = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: !turn1Live,
+          isPeer: true,
+          keepLiveOverlay: turn1Live,
+        }),
+      { wrapper }
+    )
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(1))
+    act(() => {
+      for (const [index, chunk] of [
+        { type: "start" as const, messageId: CHILD_ID },
+        { type: "text-start" as const, id: "arch-t1" },
+        { type: "text-delta" as const, id: "arch-t1", delta: "First response" },
+      ].entries()) {
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "arch-e1",
+          index,
+          peer: "analyst",
+          stream_time_ms: Date.parse("2025-12-10T00:00:10.000Z"),
+          chunk,
+        })
+      }
+    })
+    await waitFor(() =>
+      expect(
+        turn1Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Earlier", "First response"])
+    )
+
+    // Turn 1 settles before checkpointing, then Turn 2 starts and archives Gen 1.
+    await act(async () => {
+      await store.complete()
+      turn1Live = false
+      status = "streaming"
+      turn1Card.rerender()
+      for (const [index, chunk] of [
+        { type: "start" as const, messageId: CHILD_ID },
+        { type: "text-start" as const, id: "arch-t2" },
+        {
+          type: "text-delta" as const,
+          id: "arch-t2",
+          delta: "Second response",
+        },
+      ].entries()) {
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "arch-e2",
+          index,
+          peer: "analyst",
+          stream_time_ms: Date.parse("2025-12-10T00:00:20.000Z"),
+          chunk,
+        })
+      }
+    })
+
+    // Both Turn 1 and Turn 2 land in persisted history before Turn 1 card finishes recovering.
+    fetchHistory.mockResolvedValue({
+      id: CHILD_ID,
+      messages: [
+        {
+          id: "m0",
+          role: "assistant",
+          metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+          parts: [{ type: "text", text: "Earlier" }],
+        },
+        {
+          id: "m1",
+          role: "assistant",
+          metadata: { created_at: "2025-12-10T00:00:11.000Z" },
+          parts: [{ type: "text", text: "First response" }],
+        },
+        {
+          id: "m2",
+          role: "assistant",
+          metadata: { created_at: "2025-12-10T00:00:21.000Z" },
+          parts: [{ type: "text", text: "Second response" }],
+        },
+      ],
+    } as unknown as AgentSessionsGetSessionVercelResponse)
+
+    await act(async () => {
+      await store.complete()
+      status = "ready"
+      turn1Card.rerender()
+    })
+    await waitFor(() =>
+      expect(
+        turn1Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Earlier", "First response", "Second response"])
+    )
+    expect(store.getGenerationMessages(CHILD_ID, 1)).toEqual([])
+
+    turn1Card.unmount()
+    store.dispose()
+    queryClient.clear()
+  })
 })

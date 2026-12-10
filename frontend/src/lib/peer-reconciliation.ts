@@ -12,6 +12,34 @@ type TextEntry = {
   text: string
 }
 
+function sameTextEntry(a: TextEntry, b: TextEntry): boolean {
+  return a.kind === b.kind && a.text === b.text
+}
+
+function matchesTailTextEntry(persisted: TextEntry, live: TextEntry): boolean {
+  return (
+    persisted.kind === live.kind &&
+    (persisted.text === live.text || persisted.text.startsWith(live.text))
+  )
+}
+
+function buildTextPrefixTable(
+  entries: readonly TextEntry[],
+  length: number
+): number[] {
+  const pi = new Array<number>(length).fill(0)
+  for (let i = 1, matched = 0; i < length; i += 1) {
+    while (matched > 0 && !sameTextEntry(entries[i], entries[matched])) {
+      matched = pi[matched - 1]
+    }
+    if (sameTextEntry(entries[i], entries[matched])) {
+      matched += 1
+    }
+    pi[i] = matched
+  }
+  return pi
+}
+
 /** Monotonic persisted counts captured before a peer's live turn begins. */
 export type HistoryBaseline = {
   texts: number
@@ -344,7 +372,16 @@ function mergePersistedAndLive(
       }
     }
   }
-  const endsWithDivider = isPeerSubmissionDivider(persisted.at(-1))
+  const lastPersistedMsg = persisted.at(-1)
+  const lastPersistedMs = lastPersistedMsg
+    ? parseMessageCreatedAtMs(lastPersistedMsg)
+    : null
+  const dividerPrecedesLive =
+    liveStartedAtMs === undefined ||
+    lastPersistedMs === null ||
+    lastPersistedMs <= liveStartedAtMs
+  const endsWithDivider =
+    dividerPrecedesLive && isPeerSubmissionDivider(lastPersistedMsg)
   const maxOverlap = Math.min(
     persistedTextSequence.length,
     endsWithDivider
@@ -354,60 +391,83 @@ function mergePersistedAndLive(
   let matchedLiveTextCount = 0
   if (maxOverlap > 0) {
     const prefixLen = maxOverlap - 1
-    const pi = new Array<number>(prefixLen).fill(0)
-    for (let i = 1, matched = 0; i < prefixLen; i += 1) {
-      while (
-        matched > 0 &&
-        (liveTextSequence[i].kind !== liveTextSequence[matched].kind ||
-          liveTextSequence[i].text !== liveTextSequence[matched].text)
-      ) {
-        matched = pi[matched - 1]
+    const pi = buildTextPrefixTable(liveTextSequence, prefixLen)
+
+    // 1. Check whether the entire live sequence already appears contiguously
+    // within this generation's persisted window (for example when an older
+    // recovering generation's reply was checkpointed before a later turn
+    // appended additional persisted text). Runs in O(P + L) time.
+    if (
+      !endsWithDivider &&
+      liveTextSequence.length <= persistedTextSequence.length
+    ) {
+      const fullPrefixLen = liveTextSequence.length - 1
+      const lastLive = liveTextSequence[fullPrefixLen]
+      let matched = 0
+      for (let i = 0; i < persistedTextSequence.length; i += 1) {
+        const entry = persistedTextSequence[i]
+        if (
+          matched === fullPrefixLen &&
+          matchesTailTextEntry(entry, lastLive)
+        ) {
+          matchedLiveTextCount = liveTextSequence.length
+          break
+        }
+        if (fullPrefixLen === 0) continue
+        if (matched === fullPrefixLen) {
+          matched = pi[matched - 1]
+        }
+        while (
+          matched > 0 &&
+          !sameTextEntry(entry, liveTextSequence[matched])
+        ) {
+          matched = pi[matched - 1]
+        }
+        if (sameTextEntry(entry, liveTextSequence[matched])) {
+          matched += 1
+        }
       }
-      if (
-        liveTextSequence[i].kind === liveTextSequence[matched].kind &&
-        liveTextSequence[i].text === liveTextSequence[matched].text
-      ) {
-        matched += 1
-      }
-      pi[i] = matched
     }
 
-    const prefixEnd = persistedTextSequence.length - 1
-    const prefixStart = prefixEnd - prefixLen
-    let suffixMatch = 0
-    for (let i = prefixStart; i < prefixEnd; i += 1) {
-      while (
-        suffixMatch > 0 &&
-        (persistedTextSequence[i].kind !== liveTextSequence[suffixMatch].kind ||
-          persistedTextSequence[i].text !== liveTextSequence[suffixMatch].text)
-      ) {
-        suffixMatch = pi[suffixMatch - 1]
+    // 2. Otherwise match the longest prefix of live text/reasoning entries
+    // against the suffix of `persistedTextSequence` in O(maxOverlap) time.
+    if (matchedLiveTextCount === 0) {
+      const prefixEnd = persistedTextSequence.length - 1
+      const prefixStart = prefixEnd - prefixLen
+      let suffixMatch = 0
+      for (let i = prefixStart; i < prefixEnd; i += 1) {
+        while (
+          suffixMatch > 0 &&
+          !sameTextEntry(
+            persistedTextSequence[i],
+            liveTextSequence[suffixMatch]
+          )
+        ) {
+          suffixMatch = pi[suffixMatch - 1]
+        }
+        if (
+          suffixMatch < prefixLen &&
+          sameTextEntry(persistedTextSequence[i], liveTextSequence[suffixMatch])
+        ) {
+          suffixMatch += 1
+        }
       }
-      if (
-        suffixMatch < prefixLen &&
-        persistedTextSequence[i].kind === liveTextSequence[suffixMatch].kind &&
-        persistedTextSequence[i].text === liveTextSequence[suffixMatch].text
-      ) {
-        suffixMatch += 1
-      }
-    }
 
-    const lastPersisted = persistedTextSequence[prefixEnd]
-    let candidate = suffixMatch
-    while (true) {
-      const candidateLive = liveTextSequence[candidate]
-      if (
-        candidateLive &&
-        lastPersisted &&
-        candidateLive.kind === lastPersisted.kind &&
-        (lastPersisted.text === candidateLive.text ||
-          lastPersisted.text.startsWith(candidateLive.text))
-      ) {
-        matchedLiveTextCount = candidate + 1
-        break
+      const lastPersisted = persistedTextSequence[prefixEnd]
+      let candidate = suffixMatch
+      while (true) {
+        const candidateLive = liveTextSequence[candidate]
+        if (
+          candidateLive &&
+          lastPersisted &&
+          matchesTailTextEntry(lastPersisted, candidateLive)
+        ) {
+          matchedLiveTextCount = candidate + 1
+          break
+        }
+        if (candidate === 0) break
+        candidate = pi[candidate - 1]
       }
-      if (candidate === 0) break
-      candidate = pi[candidate - 1]
     }
   }
 
