@@ -191,3 +191,24 @@ def test_cli_staged_and_diff_modes_in_git_repo(
     assert hygiene.main(["--files", "tracecat/mod.py", "--staged"]) == 1
     git("commit", "-m", "add violation")
     assert hygiene.main(["--diff", "HEAD~1...HEAD"]) == 1
+
+
+def test_non_utf8_files_and_git_error_exit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    declared = tmp_path / "latin1_declared.py"
+    declared.write_bytes(
+        b'# -*- coding: latin-1 -*-\nlabel = "caf\xe9"\nx = 1  # type: ignore\n'
+    )
+    assert hygiene.main(["--files", str(declared)]) == 1
+    assert "[bare-ignore]" in capsys.readouterr().out
+
+    undeclared = tmp_path / "latin1_undeclared.py"
+    undeclared.write_bytes(b'label = "caf\xe9"\n')
+    assert hygiene.main(["--files", str(undeclared)]) == 0
+    assert "skipped (undecodable)" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit) as exc_info:
+        hygiene._run_git(["rev-parse", "--verify", "nonexistent-ref-xyz"], cwd=tmp_path)
+    assert exc_info.value.code == 2
+    assert capsys.readouterr().err.strip() != ""

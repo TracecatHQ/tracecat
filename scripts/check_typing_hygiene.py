@@ -88,6 +88,12 @@ _MSG_ERR = (
 )
 
 
+def _safe_path(path: Path) -> str:
+    return "".join(
+        c if (c.isprintable() and c != ":") else f"\\x{ord(c):02x}" for c in str(path)
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Violation:
     """Single typing-hygiene violation."""
@@ -99,11 +105,7 @@ class Violation:
 
     def format(self) -> str:
         """Render ``path:line: [rule] message`` with escaped control chars/colons."""
-        safe = "".join(
-            c if (c.isprintable() and c != ":") else f"\\x{ord(c):02x}"
-            for c in str(self.path)
-        )
-        return f"{safe}:{self.lineno}: [{self.rule}] {self.message}"
+        return f"{_safe_path(self.path)}:{self.lineno}: [{self.rule}] {self.message}"
 
 
 def _extract_comments(source: str) -> tuple[dict[int, str], set[int]]:
@@ -704,9 +706,14 @@ def parse_unified_diff(diff_text: str) -> dict[Path, set[int]]:
 
 
 def _run_git(args: Sequence[str], *, cwd: Path | None = None) -> str:
-    return subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, check=True
-    ).stdout.decode("utf-8")
+    try:
+        return subprocess.run(
+            ["git", *args], cwd=cwd, capture_output=True, check=True
+        ).stdout.decode("utf-8", errors="replace")
+    except subprocess.CalledProcessError as exc:
+        err = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
+        print(err or str(exc), file=sys.stderr)
+        sys.exit(2)
 
 
 def _git_diff_lines(
@@ -744,7 +751,14 @@ def _check_file(
     disk = path if path.is_absolute() or root is None else root / path
     if not disk.is_file():
         return []
-    return check_source(path, disk.read_text(encoding="utf-8"), changed_lines)
+    raw = disk.read_bytes()
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
+        source = raw.decode(encoding)
+    except (SyntaxError, LookupError, UnicodeDecodeError):
+        print(f"{_safe_path(path)}: skipped (undecodable)", file=sys.stderr)
+        return []
+    return check_source(path, source, changed_lines)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
