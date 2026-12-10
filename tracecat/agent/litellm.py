@@ -35,6 +35,9 @@ from urllib.parse import urlparse
 from gunicorn.app.base import BaseApplication
 from uvicorn.workers import UvicornWorker
 
+from tracecat.db import engine as db_engine
+from tracecat.outbound import _cached_default_ssl_context
+
 DEFAULT_PORT = 4000
 DEFAULT_NUM_WORKERS = 2
 # Effectively unbounded (7 days) so pod grace (SIGKILL) remains the only hard
@@ -203,8 +206,6 @@ def configure_process_environment(config_path: Path) -> None:
 
 def _assert_no_prefork_db_engines() -> None:
     """Fail closed if any async DB engine was initialized before ``fork()``."""
-    from tracecat.db import engine as db_engine
-
     if any(
         eng is not None
         for eng in (
@@ -228,15 +229,16 @@ def scrub_prefork_state() -> None:
     HTTP clients or cached SSL contexts cross ``fork()``; ``post_fork``
     recreates fresh worker-local handlers under the guarded outbound transport.
     """
-    # Lazy: keeps LiteLLM (~335 MiB) out of launcher module import until preload.
+    _assert_no_prefork_db_engines()
+
+    # Ordering: litellm and tracecat.agent.gateway (which imports litellm and
+    # patches its adapters) must only load inside Gunicorn master preload after
+    # configure_process_environment() has populated sys.path and WORKER_CONFIG.
     import litellm
     from litellm.llms.custom_httpx import http_handler
     from litellm.proxy import proxy_server
 
     from tracecat.agent import gateway
-    from tracecat.outbound import _cached_default_ssl_context
-
-    _assert_no_prefork_db_engines()
 
     license_check = proxy_server._license_check
     if license_check.http_handler is not None:
@@ -263,7 +265,10 @@ def scrub_prefork_state() -> None:
 
 def rehydrate_worker_state() -> None:
     """Initialize fresh worker-local HTTP handlers and clear inherited caches."""
-    # Lazy: runs only inside forked Gunicorn workers after preload.
+    _assert_no_prefork_db_engines()
+
+    # Ordering: runs in forked workers after preload_gateway_app() loaded litellm
+    # and tracecat.agent.gateway; keeps litellm out of launcher module import.
     import litellm
     from litellm.constants import NON_LLM_CONNECTION_TIMEOUT
     from litellm.llms.custom_httpx import http_handler
@@ -278,9 +283,6 @@ def rehydrate_worker_state() -> None:
     from litellm.types.llms.custom_http import httpxSpecialProvider
 
     from tracecat.agent import gateway
-    from tracecat.outbound import _cached_default_ssl_context
-
-    _assert_no_prefork_db_engines()
 
     gateway.callback_handler._outbound_http_handler = None
 
@@ -321,7 +323,8 @@ def preload_gateway_app() -> Any:
     ``tracecat.*``) copy-on-write across workers and applies compatibility and
     outbound HTTP policy patches before scrubbing pre-fork clients.
     """
-    # Lazy: imports LiteLLM + gateway graph only during master preload.
+    # Ordering: must load inside Gunicorn master preload after
+    # configure_process_environment() has populated sys.path and WORKER_CONFIG.
     from litellm.proxy import proxy_server
 
     import tracecat.agent.gateway  # noqa: F401  # preload hooks & shared imports

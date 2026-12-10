@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from tracecat.agent import litellm as litellm_launcher
+from tracecat.db import engine as db_engine
 
 
 def test_build_gunicorn_options_uses_safe_defaults(
@@ -45,8 +46,6 @@ def test_scrub_prefork_state_fails_closed_if_db_engine_exists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Preload refuses to fork if an async DB engine was materialized in master."""
-    from tracecat.db import engine as db_engine
-
     monkeypatch.setattr(db_engine, "_async_engine", object())
     with pytest.raises(
         RuntimeError, match="Async database engine must not be initialized"
