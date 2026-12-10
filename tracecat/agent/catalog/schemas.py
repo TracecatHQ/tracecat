@@ -6,7 +6,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from tracecat.agent.catalog.lifecycle import read_model_lifecycle
-from tracecat.agent.catalog.types import ModelLifecycle, ModelLifecycleStatus
+from tracecat.agent.catalog.types import (
+    AgentCatalogTokenRates,
+    ModelLifecycle,
+    ModelLifecycleStatus,
+)
 
 
 class ModelLifecycleRead(ModelLifecycle):
@@ -47,6 +51,19 @@ class AgentCatalogListResponse(BaseModel):
     next_cursor: str | None = None
 
 
+class AgentCatalogAdminRead(AgentCatalogRead):
+    """Catalog entry with the negotiated rates only org admins may read."""
+
+    customer_rates: AgentCatalogTokenRates | None = None
+
+
+class AgentCatalogAdminListResponse(BaseModel):
+    """Org-settings catalog entries, with negotiated rates, and pagination."""
+
+    items: list[AgentCatalogAdminRead]
+    next_cursor: str | None = None
+
+
 class WorkspaceAgentModelCandidate(AgentCatalogRead):
     """Catalog entry a workspace can pick, labelled with its custom provider."""
 
@@ -80,14 +97,17 @@ class WorkspaceAgentModelListResponse(BaseModel):
 class CloudCatalogModelBase(BaseModel):
     """Shared, user-supplied fields for a cloud catalog entry.
 
-    Capability and cost hints (``max_input_tokens``, ``input_cost_per_token``,
-    ``supports_*``, ``mode``, etc.) are platform-derived and not accepted from
-    the client; they are populated by platform bootstrap or discovery jobs.
+    Capability hints (``max_input_tokens``, ``supports_*``, ``mode``, etc.) are
+    platform-derived and not accepted here. Token rates (both list rates and
+    ``customer_rates`` overrides) are stored in ``agent_catalog_pricing``.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     display_name: str | None = None
+    customer_rates: AgentCatalogTokenRates | None = Field(
+        default=None, description="Rates to store; on update, null clears them."
+    )
 
 
 class BedrockCatalogCreate(CloudCatalogModelBase):

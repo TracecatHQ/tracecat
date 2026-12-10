@@ -29,6 +29,7 @@ from tracecat.agent.preset.resolver import (
     resolve_agents_config,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.activities import (
     LoadSessionResult,
@@ -130,11 +131,6 @@ class ResolveAgentPresetVersionRefActivityInput(BaseModel):
     role: Role
     preset_slug: str
     preset_version: int | None = None
-
-
-class AgentPresetVersionRef(BaseModel):
-    preset_id: uuid.UUID
-    preset_version_id: uuid.UUID
 
 
 class ResolveAgentsConfigActivityInput(BaseModel):

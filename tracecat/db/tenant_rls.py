@@ -80,6 +80,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "agent_channel_bot",
     "agent_channel_route",
     "agent_session_thread",
+    "agent_session_usage",
     "agent_preset_version",
     "agent_folder",
     "agent_tag",
@@ -161,6 +162,7 @@ POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
     "mcp_client_connection",
     "agent_model_access",
     "workspace_secret_store_authorization",
+    "agent_usage",
 )
 
 SPECIAL_TENANT_POLICY_TABLES = frozenset(
@@ -202,7 +204,15 @@ SPECIAL_WORKSPACE_POLICY_TABLES = (
     | READ_ONLY_WORKSPACE_POLICY_TABLES
 )
 SPECIAL_ORG_POLICY_TABLES = (
-    frozenset({"workspace", "scope", "agent_catalog", "group_member"})
+    frozenset(
+        {
+            "workspace",
+            "scope",
+            "agent_catalog",
+            "agent_catalog_pricing",
+            "group_member",
+        }
+    )
     | SEARCH_POLICY_TABLES
 )
 
@@ -544,20 +554,20 @@ def disable_parent_scoped_table_rls(table: str) -> str:
     """
 
 
-def _agent_catalog_platform_read_policy() -> str:
-    return f"{policy_name('agent_catalog')}_platform_read"
+def _platform_read_policy(table: str) -> str:
+    return f"{policy_name(table)}_platform_read"
 
 
-def enable_agent_catalog_table_rls() -> str:
+def _enable_platform_readable_org_table_rls(table: str) -> str:
     # Split policy so platform rows (organization_id IS NULL) are readable by
     # every org but cannot be written or deleted by an org-scoped session.
     # Writes/deletes are gated by the FOR ALL policy, which only matches
     # rows owned by the current org; platform-row read access is granted
     # additively via a FOR SELECT policy (permissive policies OR together).
     return f"""
-        ALTER TABLE "agent_catalog" ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY;
 
-        CREATE POLICY {policy_name("agent_catalog")} ON "agent_catalog"
+        CREATE POLICY {policy_name(table)} ON "{table}"
             FOR ALL
             USING (
                 current_setting('{RLS_BYPASS_VAR}', true) = '{RLS_BYPASS_ON}'
@@ -568,12 +578,28 @@ def enable_agent_catalog_table_rls() -> str:
                 OR organization_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid
             );
 
-        CREATE POLICY {_agent_catalog_platform_read_policy()} ON "agent_catalog"
+        CREATE POLICY {_platform_read_policy(table)} ON "{table}"
             FOR SELECT
             USING (
                 organization_id IS NULL
             );
     """
+
+
+def _disable_platform_readable_org_table_rls(table: str) -> str:
+    return f"""
+        DROP POLICY IF EXISTS {_platform_read_policy(table)} ON "{table}";
+        DROP POLICY IF EXISTS {policy_name(table)} ON "{table}";
+        ALTER TABLE "{table}" DISABLE ROW LEVEL SECURITY;
+    """
+
+
+def enable_agent_catalog_table_rls() -> str:
+    return _enable_platform_readable_org_table_rls("agent_catalog")
+
+
+def enable_agent_catalog_pricing_table_rls() -> str:
+    return _enable_platform_readable_org_table_rls("agent_catalog_pricing")
 
 
 def disable_service_account_child_table_rls(table: str) -> str:
@@ -712,11 +738,11 @@ def disable_skill_tag_link_table_rls() -> str:
 
 
 def disable_agent_catalog_table_rls() -> str:
-    return f"""
-        DROP POLICY IF EXISTS {_agent_catalog_platform_read_policy()} ON "agent_catalog";
-        DROP POLICY IF EXISTS {policy_name("agent_catalog")} ON "agent_catalog";
-        ALTER TABLE "agent_catalog" DISABLE ROW LEVEL SECURITY;
-    """
+    return _disable_platform_readable_org_table_rls("agent_catalog")
+
+
+def disable_agent_catalog_pricing_table_rls() -> str:
+    return _disable_platform_readable_org_table_rls("agent_catalog_pricing")
 
 
 def enable_workspace_special_rls() -> str:

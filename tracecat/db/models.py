@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -35,6 +36,7 @@ from sqlalchemy import (
     Interval,
     LargeBinary,
     MetaData,
+    Numeric,
     PrimaryKeyConstraint,
     Select,
     String,
@@ -66,6 +68,7 @@ from sqlalchemy.orm import (
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
+from tracecat.agent.catalog.enums import PricingSource
 from tracecat.agent.channels.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
@@ -5765,6 +5768,208 @@ class AgentCatalog(Base, TimestampMixin):
         "AgentModelAccess",
         back_populates="catalog",
         cascade="all, delete-orphan",
+    )
+
+
+class AgentCatalogPricing(Base, TimestampMixin):
+    """Per-token USD rates for a catalog entry (both list rates and customer overrides).
+
+    - ``source = "list"`` holds platform or cloud list rates (``organization_id``
+      matches the catalog row: ``NULL`` for platform models, org ID for org-owned
+      cloud models).
+    - ``source = "customer"`` holds organization-negotiated overrides
+      (``organization_id`` is always non-null and may target either org-owned or
+      shared platform catalog entries).
+    """
+
+    __tablename__ = "agent_catalog_pricing"
+    __table_args__ = (
+        CheckConstraint(
+            "source = 'list' OR organization_id IS NOT NULL",
+            name="customer_requires_org",
+        ),
+        CheckConstraint(
+            "input_cost_per_token >= 0 AND input_cost_per_token <= 1",
+            name="input_range",
+        ),
+        CheckConstraint(
+            "output_cost_per_token >= 0 AND output_cost_per_token <= 1",
+            name="output_range",
+        ),
+        CheckConstraint(
+            "cache_read_input_token_cost IS NULL OR "
+            "(cache_read_input_token_cost >= 0 AND cache_read_input_token_cost <= 1)",
+            name="cache_read_range",
+        ),
+        CheckConstraint(
+            "cache_creation_input_token_cost IS NULL OR "
+            "(cache_creation_input_token_cost >= 0 AND cache_creation_input_token_cost <= 1)",
+            name="cache_creation_range",
+        ),
+        Index(
+            "uq_agent_catalog_pricing_catalog_org_source",
+            "catalog_id",
+            "organization_id",
+            "source",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+        Index(
+            "ix_agent_catalog_pricing_organization_id_catalog_id",
+            "organization_id",
+            "catalog_id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[OrganizationID | None] = mapped_column(
+        UUID,
+        ForeignKey("organization.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    catalog_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("agent_catalog.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source: Mapped[PricingSource] = mapped_column(String(32), nullable=False)
+    input_cost_per_token: Mapped[Decimal] = mapped_column(
+        Numeric(20, 12),
+        nullable=False,
+    )
+    output_cost_per_token: Mapped[Decimal] = mapped_column(
+        Numeric(20, 12),
+        nullable=False,
+    )
+    cache_read_input_token_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 12),
+        nullable=True,
+    )
+    cache_creation_input_token_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 12),
+        nullable=True,
+    )
+
+
+class AgentUsage(Base):
+    """One measured unit of agent usage: today, one completed LLM call.
+
+    Immutable; each writer inserts one row per call. Partitioned by month on
+    ``created_at``: the migration creates the first partitions and a daily
+    background job adds and drops them. The only foreign key is to the
+    organization, so deleting it deletes its usage. Session, run, user, preset
+    and catalog identifiers are copied at write time with no foreign key, so
+    the history outlives their deletes until retention drops it. The insert
+    also adds the call to its session's ``agent_session_usage`` totals.
+    """
+
+    __tablename__ = "agent_usage"
+    __table_args__ = (
+        # Org-wide time series; leads with the organization for its cascade.
+        Index(
+            "ix_agent_usage_organization_id_created_at",
+            "organization_id",
+            "created_at",
+        ),
+        {"postgresql_partition_by": "RANGE (created_at)"},
+    )
+
+    seq: Mapped[int] = mapped_column(
+        BigInteger,
+        Identity(always=True),
+        primary_key=True,
+        doc="Write order; a stable key for paging the ledger.",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), primary_key=True, server_default=func.now()
+    )
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[WorkspaceID] = mapped_column(UUID, nullable=False)
+    session_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True, doc="The agent run (turn) that made the call."
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True, doc="Author of the prompt the call answered."
+    )
+    agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True, doc="Preset of the agent, root or subagent, that called."
+    )
+    agent_preset_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True
+    )
+    entity_type: Mapped[str | None] = mapped_column(
+        String, nullable=True, doc="Surface the session belongs to."
+    )
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    model_provider: Mapped[str] = mapped_column(String, nullable=False)
+    model_name: Mapped[str] = mapped_column(String, nullable=False)
+    catalog_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    service_id: Mapped[str] = mapped_column(
+        String(64), nullable=False, doc="The internal service that recorded the call."
+    )
+    input_tokens: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        doc="Input tokens billed at the input rate, excluding cache reads and writes",
+    )
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cache_write_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cost_usd: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 10),
+        nullable=True,
+        doc="Null when the call had no reported cost and no catalog rate.",
+    )
+
+
+class AgentSessionUsage(Base):
+    """A session's running LLM usage totals, updated with each ``agent_usage`` insert.
+
+    They include rows that retention later drops. Deleted with the session.
+    """
+
+    __tablename__ = "agent_session_usage"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["session_id", "workspace_id"],
+            ["agent_session.id", "agent_session.workspace_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    session_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, nullable=False, doc="Copied from the session for RLS."
+    )
+    input_tokens: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        server_default="0",
+        doc="Input tokens billed at the input rate, excluding cache reads and writes",
+    )
+    output_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cache_read_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cache_write_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(20, 10),
+        nullable=False,
+        server_default="0",
+        doc="Cost of the priced calls; a lower bound when unpriced_calls > 0.",
+    )
+    unpriced_calls: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        server_default="0",
+        doc="Calls with no reported cost and no catalog rate.",
     )
 
 

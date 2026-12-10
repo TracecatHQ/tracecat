@@ -120,6 +120,25 @@ Read-only. Returns each per-organization concurrency limit (`limit` null means
 unlimited) with its observed usage (`in_use` null means unknown, not zero).
 Needs the `org:read` scope. There is no write tool: the platform sets limits.
 
+## Model pricing tools
+
+- `set_agent_catalog_customer_rates(catalog_id, customer_rates, org_id=None)`
+
+Sets or clears negotiated per-token USD rates on an organization catalog model
+(cloud, gateway, or custom-provider rows, not platform models) through the same
+catalog service method as the API. Agent usage costs use a cost the provider
+reports first (OpenRouter), then these rates, then list rates. Model
+refreshes never overwrite them. Needs the `agent:update` and `org:update`
+scopes.
+
+- `customer_rates` (required; pass null to clear): an object of USD per-token
+  rates, each between 0 and 1. `input_cost_per_token` and
+  `output_cost_per_token` are required. `cache_read_input_token_cost` and
+  `cache_creation_input_token_cost` are optional; a missing one falls back to
+  the list cache rate, then the input rate.
+- `org_id`: required when the connection covers more than one organization.
+- Returns the catalog entry with its stored `customer_rates`.
+
 ## Action discovery and authoring context
 
 - `list_actions(workspace_id, query=None, namespace=None, limit=50, cursor=None)`

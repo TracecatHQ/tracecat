@@ -25,7 +25,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from tracecat import config
 from tracecat.agent.mcp.utils import canonical_mcp_tool_name
+from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.resources.types import ResourceToolGrant
+from tracecat.agent.usage.types import LLMUsageClaim
 from tracecat.auth.secrets import get_service_key
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
 from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
@@ -344,6 +346,8 @@ class LLMRouteClaim(BaseModel):
     base_url: str | None = None
     model_settings: dict[str, Any] = Field(default_factory=dict)
     use_workspace_credentials: bool = False
+    agent_preset: AgentPresetVersionRef | None = None
+    """A subagent route's preset, which its calls' usage is recorded against."""
 
 
 class LLMTokenClaims(BaseModel):
@@ -402,6 +406,8 @@ class LLMTokenClaims(BaseModel):
     routes: dict[str, LLMRouteClaim] = Field(default_factory=dict)
     """Optional request-model keyed route map for subagent model isolation."""
 
+    usage: LLMUsageClaim = Field(default_factory=LLMUsageClaim)
+
 
 def mint_llm_token(
     *,
@@ -415,6 +421,7 @@ def mint_llm_token(
     model_settings: dict[str, Any] | None = None,
     use_workspace_credentials: bool = False,
     routes: dict[str, LLMRouteClaim] | None = None,
+    usage: LLMUsageClaim,
     ttl_seconds: int | None = None,
 ) -> str:
     """Create a signed LLM JWT for jailed agent runtime.
@@ -436,6 +443,7 @@ def mint_llm_token(
         model_settings: Model-specific settings (temperature, max_tokens,
             reasoning_effort, etc.) passed through to LLM provider
         use_workspace_credentials: Legacy credential scope for no-catalog tokens
+        usage: Usage ledger attribution for the token's calls
         ttl_seconds: Token TTL in seconds (defaults to the agent sandbox timeout
             plus a small buffer so the token outlives one full turn)
 
@@ -468,6 +476,7 @@ def mint_llm_token(
         payload["routes"] = {
             key: route.model_dump(mode="json") for key, route in routes.items()
         }
+    payload["usage"] = usage.model_dump(mode="json")
 
     return jwt.encode(payload, get_service_key(), algorithm="HS256")
 

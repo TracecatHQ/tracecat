@@ -103,6 +103,7 @@ def prepare_runtime_config() -> Path:
 def build_exec_env() -> dict[str, str]:
     """Build the environment for the managed LiteLLM process."""
     env = os.environ.copy()
+    env["LITELLM_LOCAL_MODEL_COST_MAP"] = "true"
     pythonpath = env.get("PYTHONPATH", "")
     app_paths = ":".join(_APP_PATHS)
     env["PYTHONPATH"] = f"{app_paths}:{pythonpath}" if pythonpath else app_paths

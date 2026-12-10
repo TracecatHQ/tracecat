@@ -47,6 +47,7 @@ import tracecat.response_actions.check_runs as check_runs
 from tracecat import __version__ as APP_VERSION
 from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
+from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.common.stream_types import (
     StreamEventType,
     ToolCallContent,
@@ -97,6 +98,7 @@ from tracecat.agent.stream.events import StreamDelta, StreamEnd
 from tracecat.audit.service import AuditService
 from tracecat.auth.schemas import UserRead, UserRole
 from tracecat.auth.types import Role
+from tracecat.authz.scopes import EDITOR_SCOPES, VIEWER_SCOPES
 from tracecat.cases.durations.conversion import CHANGE_ANCHORS_UNAVAILABLE
 from tracecat.cases.durations.schemas import (
     CaseDurationCapabilities,
@@ -136,9 +138,12 @@ from tracecat.change_sets.schemas import (
     OverrideRecord,
 )
 from tracecat.change_sets.types import OverrideExportCutOff, OverrideFilters
+from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     Action,
+    AgentCatalog,
     CaseTrigger,
+    Organization,
     Schedule,
     Workflow,
     WorkflowDefinition,
@@ -13387,6 +13392,126 @@ async def test_get_concurrency_limits_requires_organization_context(monkeypatch)
 
     with pytest.raises(ToolError, match="organization context"):
         await _tool(mcp_server.get_concurrency_limits)()
+
+
+@contextlib.contextmanager
+def _catalog_rates_tool_as(
+    monkeypatch: pytest.MonkeyPatch,
+    session: AsyncSession,
+    *,
+    scopes: frozenset[str],
+    organization_id: uuid.UUID,
+) -> Iterator[None]:
+    """Run the catalog rates tool on the test session as an org role."""
+    role = _concurrency_limits_role(scopes=scopes, organization_id=organization_id)
+    _patch_concurrency_limits_role(monkeypatch, role)
+    monkeypatch.setattr(
+        mcp_server.AgentCatalogService,
+        "with_session",
+        lambda: _AsyncContext(mcp_server.AgentCatalogService(session)),
+    )
+    # The real org role resolver sets the request role for service checks.
+    token = ctx_role.set(role)
+    try:
+        yield
+    finally:
+        ctx_role.reset(token)
+
+
+async def _org_catalog_row(
+    session: AsyncSession, organization_id: uuid.UUID
+) -> AgentCatalog:
+    row = AgentCatalog(
+        organization_id=organization_id,
+        model_provider="azure_openai",
+        model_name=f"gpt-4o-{uuid.uuid4().hex[:8]}",
+        model_metadata={"deployment_name": "gpt-4o"},
+    )
+    session.add(row)
+    await session.flush()
+    await AgentCatalogPricingService(session).set_customer_rates(
+        org_id=organization_id,
+        catalog_id=row.id,
+        customer_rates=mcp_server.AgentCatalogTokenRates(
+            input_cost_per_token=2e-6, output_cost_per_token=8e-6
+        ),
+    )
+    await session.commit()
+    return row
+
+
+async def _stored_customer_rates(
+    session: AsyncSession, organization_id: uuid.UUID, catalog_id: uuid.UUID
+) -> mcp_server.AgentCatalogTokenRates | None:
+    rates = await AgentCatalogPricingService(session).get_customer_rates(
+        org_id=organization_id, catalog_ids=[catalog_id]
+    )
+    return rates.get(catalog_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_set_agent_catalog_customer_rates_sets_and_clears(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = await _org_catalog_row(session, svc_organization.id)
+    rates = mcp_server.AgentCatalogTokenRates(
+        input_cost_per_token=1e-6, output_cost_per_token=4e-6
+    )
+    set_rates = _tool(mcp_server.set_agent_catalog_customer_rates)
+
+    with _catalog_rates_tool_as(
+        monkeypatch,
+        session,
+        scopes=frozenset({"agent:update", "org:update"}),
+        organization_id=svc_organization.id,
+    ):
+        result = await set_rates(catalog_id=row.id, customer_rates=rates)
+        assert await _stored_customer_rates(session, svc_organization.id, row.id) == (
+            rates
+        )
+
+        cleared = await set_rates(catalog_id=row.id, customer_rates=None)
+        await session.refresh(row)
+
+    assert _payload(result)["customer_rates"] == rates.model_dump()
+    assert _payload(cleared)["customer_rates"] is None
+    assert await _stored_customer_rates(session, svc_organization.id, row.id) is None
+    assert row.model_metadata == {"deployment_name": "gpt-4o"}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+@pytest.mark.parametrize(
+    ("scopes", "missing"),
+    [
+        pytest.param(VIEWER_SCOPES, "agent:update", id="org-wide-viewer"),
+        pytest.param(EDITOR_SCOPES, "org:update", id="org-wide-editor"),
+    ],
+)
+async def test_set_agent_catalog_customer_rates_requires_org_admin(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+    scopes: frozenset[str],
+    missing: str,
+) -> None:
+    row = await _org_catalog_row(session, svc_organization.id)
+    stored = await _stored_customer_rates(session, svc_organization.id, row.id)
+
+    with (
+        _catalog_rates_tool_as(
+            monkeypatch, session, scopes=scopes, organization_id=svc_organization.id
+        ),
+        pytest.raises(ToolError, match=f"Missing required scope: {missing}$"),
+    ):
+        await _tool(mcp_server.set_agent_catalog_customer_rates)(
+            catalog_id=row.id, customer_rates=None
+        )
+
+    assert await _stored_customer_rates(session, svc_organization.id, row.id) == stored
 
 
 async def _seed_case_trigger(

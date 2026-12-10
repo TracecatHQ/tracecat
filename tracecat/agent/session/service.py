@@ -289,8 +289,8 @@ def message_run_id(session_id: uuid.UUID, request_id: str, attempt: int) -> uuid
 async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
     """Run the outbound auto-title LLM call with no DB session held, then persist.
 
-    Opens a short-lived DB session only if a new title is produced and needs to
-    be persisted via compare-and-set update.
+    Opens short-lived DB sessions only to record passthrough usage and to
+    persist a new title via compare-and-set update.
 
     Returns:
         The persisted new title when the compare-and-set update succeeded, or
@@ -307,6 +307,7 @@ async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
             user_prompt=plan.prompt,
             target=plan.target,
             role=plan.service_role,
+            agent_session_id=plan.session_id,
         )
     except AUTO_TITLE_EXPECTED_ERRORS as e:
         log.warning(
@@ -2218,6 +2219,7 @@ class AgentSessionService(BaseWorkspaceService):
                 user_prompt=prompt,
                 session=self.session,
                 role=service_role,
+                agent_session_id=session_id,
             )
         except AUTO_TITLE_EXPECTED_ERRORS as e:
             logger.warning(

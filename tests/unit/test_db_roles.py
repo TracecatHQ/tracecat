@@ -251,6 +251,27 @@ def test_app_has_dml_but_no_ownership_in_public(topology: Topology) -> None:
             conn.execute("CREATE TABLE public.not_allowed (id int)")
 
 
+@pytest.mark.parametrize(
+    "function",
+    ["maintain_table_row_change_partitions", "maintain_agent_usage_partitions"],
+)
+def test_only_app_may_run_partition_maintenance(
+    topology: Topology, function: str
+) -> None:
+    roles = topology.roles
+    signature = f"public.{function}(integer, integer)"
+    with psycopg.connect(topology.url(topology.admin)) as conn:
+        row = conn.execute(
+            "SELECT has_function_privilege(%s, %s, 'EXECUTE'), "
+            "has_function_privilege(%s, %s, 'EXECUTE')",
+            (roles.app, signature, roles.readonly, signature),
+        ).fetchone()
+    assert row == (True, False)
+    # Runs as the owner keyring, which the app login is not.
+    with psycopg.connect(topology.url(roles.app)) as conn:
+        _run(conn, f"SELECT public.{function}(3, 400)")
+
+
 def test_readonly_keyring_can_only_select(topology: Topology) -> None:
     roles = topology.roles
     with psycopg.connect(topology.url(topology.admin)) as conn:
@@ -907,9 +928,23 @@ CREDENTIAL_NAME = re.compile(
 # that matches CREDENTIAL_NAME must go here or in READONLY_HIDDEN_COLUMNS.
 SAFE_CREDENTIAL_NAMED_COLUMNS = {
     ("agent_catalog", "last_refreshed_at"),
+    # LLM per-token USD rates.
+    ("agent_catalog_pricing", "cache_creation_input_token_cost"),
+    ("agent_catalog_pricing", "cache_read_input_token_cost"),
+    ("agent_catalog_pricing", "input_cost_per_token"),
+    ("agent_catalog_pricing", "output_cost_per_token"),
     ("agent_channel_bot", "token_refresh_due_at"),  # a timestamp
     ("agent_custom_provider", "api_key_header"),  # a header name
     ("agent_custom_provider", "last_refreshed_at"),
+    # LLM token counts.
+    ("agent_session_usage", "cache_read_tokens"),
+    ("agent_session_usage", "cache_write_tokens"),
+    ("agent_session_usage", "input_tokens"),
+    ("agent_session_usage", "output_tokens"),
+    ("agent_usage", "cache_read_tokens"),
+    ("agent_usage", "cache_write_tokens"),
+    ("agent_usage", "input_tokens"),
+    ("agent_usage", "output_tokens"),
     ("agent_session_command", "payload_hash"),
     # Identifies which MCP token or OAuth client connected; never the secret.
     ("mcp_client_connection", "credential_id"),
