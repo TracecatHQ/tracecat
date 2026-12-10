@@ -510,10 +510,8 @@ async def test_registry_state_cache_never_crosses_organizations(
     assert owner_state.custom_registry_enabled is True
     assert other_state.entitlements == frozenset()
     assert other_state.custom_registry_enabled is False
-    assert private_repo.id in {repo_id for repo_id, _, _ in owner_state.repositories}
-    assert private_repo.id not in {
-        repo_id for repo_id, _, _ in other_state.repositories
-    }
+    assert private_repo.id in {repo.id for repo in owner_state.repositories}
+    assert private_repo.id not in {repo.id for repo in other_state.repositories}
 
 
 @pytest.mark.anyio

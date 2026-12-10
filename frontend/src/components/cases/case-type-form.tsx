@@ -2,10 +2,19 @@
 
 import type { CompletionContext } from "@codemirror/autocomplete"
 import { EditorState, type Extension } from "@codemirror/state"
-import { type ReactNode, useId, useMemo, useRef, useState } from "react"
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 import { Document, parseDocument } from "yaml"
 import type {
   CaseFieldReadMinimal,
+  CaseTypeTask,
+  CaseTypeTaskGroup_Input,
   ResponseActionRead,
   TableReadMinimal,
 } from "@/client"
@@ -28,6 +37,8 @@ import {
   caseTypeDraftToYaml,
   commentResponseActions,
   compactCaseTypeTask,
+  parseCaseTypeTaskGroups,
+  parseCaseTypeTasks,
   readCaseTypeYamlDraft,
 } from "@/lib/case-type-yaml"
 
@@ -35,6 +46,7 @@ import {
 export function CaseTypeForm({
   draft,
   onChange,
+  onValidChange,
   isEdit,
   fields,
   tables,
@@ -42,11 +54,33 @@ export function CaseTypeForm({
 }: {
   draft: CaseTypeDraft
   onChange: (draft: CaseTypeDraft) => void
+  /** Notifies the parent when any inline YAML task field becomes invalid or valid again. */
+  onValidChange?: (valid: boolean) => void
   isEdit: boolean
   fields: CaseFieldReadMinimal[]
   tables: TableReadMinimal[]
   responseActions: ResponseActionRead[]
 }) {
+  const taskFieldErrorsRef = useRef({ task_groups: false, tasks: false })
+
+  useEffect(() => () => onValidChange?.(true), [onValidChange])
+
+  function handleTaskFieldErrorChange(
+    field: "task_groups" | "tasks",
+    hasError: boolean
+  ) {
+    if (taskFieldErrorsRef.current[field] === hasError) {
+      return
+    }
+    taskFieldErrorsRef.current = {
+      ...taskFieldErrorsRef.current,
+      [field]: hasError,
+    }
+    onValidChange?.(
+      !taskFieldErrorsRef.current.task_groups &&
+        !taskFieldErrorsRef.current.tasks
+    )
+  }
   const selectedFields = draft.definition.fields ?? []
   const selectedTables = draft.definition.tables ?? []
   const availableFields = fields.filter((field) => !field.reserved)
@@ -222,6 +256,9 @@ export function CaseTypeForm({
             draft={draft}
             options={completionOptions}
             onChange={onChange}
+            onErrorChange={(hasError) =>
+              handleTaskFieldErrorChange("task_groups", hasError)
+            }
           />
         </FormSection>
         <FormSection
@@ -234,6 +271,9 @@ export function CaseTypeForm({
             draft={draft}
             options={completionOptions}
             onChange={onChange}
+            onErrorChange={(hasError) =>
+              handleTaskFieldErrorChange("tasks", hasError)
+            }
           />
         </FormSection>
       </div>
@@ -344,24 +384,24 @@ function Checklist({
   )
 }
 
-function TaskYamlField({
-  root,
-  value,
-  draft,
-  options,
-  onChange,
-}: {
-  root: "task_groups" | "tasks"
-  value: unknown[]
+type TaskYamlValue =
+  | { root: "task_groups"; value: CaseTypeTaskGroup_Input[] }
+  | { root: "tasks"; value: CaseTypeTask[] }
+
+type TaskYamlFieldProps = TaskYamlValue & {
   draft: CaseTypeDraft
   options: CompletionOptions
   onChange: (draft: CaseTypeDraft) => void
-}) {
+  onErrorChange?: (hasError: boolean) => void
+}
+
+function TaskYamlField(props: TaskYamlFieldProps) {
+  const { root, draft, options, onChange, onErrorChange } = props
   const [text, setText] = useState(() => {
-    if (value.length === 0) {
+    if (props.value.length === 0) {
       return ""
     }
-    const doc = new Document(compactTaskYamlValue(root, value))
+    const doc = new Document(compactTaskYamlValue(props))
     commentResponseActions(doc, responseActionTitles(options.responseActions))
     return doc.toString({ lineWidth: 0 })
   })
@@ -382,44 +422,36 @@ function TaskYamlField({
     ]
   })
 
-  function updateDraft(values: unknown[]) {
-    const candidate: CaseTypeDraft =
-      root === "task_groups"
-        ? {
-            ...draft,
-            definition: {
-              ...draft.definition,
-              task_groups: values as NonNullable<
-                CaseTypeDraft["definition"]["task_groups"]
-              >,
-            },
-          }
-        : {
-            ...draft,
-            definition: {
-              ...draft.definition,
-              tasks: values as NonNullable<
-                CaseTypeDraft["definition"]["tasks"]
-              >,
-            },
-          }
+  function invalidListMessage(): string {
+    return root === "task_groups"
+      ? "Must be a list of task groups"
+      : "Must be a list of tasks"
+  }
 
+  function updateError(nextError: string | null) {
+    setError(nextError)
+    onErrorChange?.(nextError !== null)
+  }
+
+  function applyCandidate(candidate: CaseTypeDraft) {
     if (readCaseTypeYamlDraft(caseTypeDraftToYaml(candidate)) !== null) {
       onChange(candidate)
-      setError(null)
+      updateError(null)
     } else {
-      setError(
-        root === "task_groups"
-          ? "Must be a list of task groups"
-          : "Must be a list of tasks"
-      )
+      updateError(invalidListMessage())
     }
   }
 
   function handleChange(nextText: string) {
     setText(nextText)
     if (!nextText.trim()) {
-      updateDraft([])
+      applyCandidate({
+        ...draft,
+        definition:
+          root === "task_groups"
+            ? { ...draft.definition, task_groups: [] }
+            : { ...draft.definition, tasks: [] },
+      })
       return
     }
 
@@ -427,23 +459,37 @@ function TaskYamlField({
     try {
       const document = parseDocument(nextText)
       if (document.errors.length > 0) {
-        setError("Invalid YAML")
+        updateError("Invalid YAML")
         return
       }
       parsed = document.toJS()
     } catch {
-      setError("Invalid YAML")
+      updateError("Invalid YAML")
       return
     }
-    if (!Array.isArray(parsed)) {
-      setError(
-        root === "task_groups"
-          ? "Must be a list of task groups"
-          : "Must be a list of tasks"
-      )
+
+    if (root === "task_groups") {
+      const taskGroups = parseCaseTypeTaskGroups(parsed)
+      if (taskGroups === null) {
+        updateError(invalidListMessage())
+        return
+      }
+      applyCandidate({
+        ...draft,
+        definition: { ...draft.definition, task_groups: taskGroups },
+      })
       return
     }
-    updateDraft(parsed)
+
+    const tasks = parseCaseTypeTasks(parsed)
+    if (tasks === null) {
+      updateError(invalidListMessage())
+      return
+    }
+    applyCandidate({
+      ...draft,
+      definition: { ...draft.definition, tasks },
+    })
   }
 
   const placeholder =
@@ -470,31 +516,18 @@ function TaskYamlField({
 }
 
 function compactTaskYamlValue(
-  root: "task_groups" | "tasks",
-  value: unknown[]
-): unknown[] {
-  if (root === "tasks") {
-    return compactTaskList(value)
+  input: TaskYamlValue
+): CaseTypeTaskGroup_Input[] | CaseTypeTask[] {
+  if (input.root === "tasks") {
+    return input.value.map(compactCaseTypeTask)
   }
-  return value.map((group) => {
-    if (typeof group !== "object" || group === null || Array.isArray(group)) {
-      return group
-    }
-    const groupData = group as Record<string, unknown>
-    if (!Array.isArray(groupData.tasks)) {
+  return input.value.map((group) => {
+    if (!group.tasks) {
       return group
     }
     return {
-      ...groupData,
-      tasks: compactTaskList(groupData.tasks),
+      ...group,
+      tasks: group.tasks.map(compactCaseTypeTask),
     }
   })
-}
-
-function compactTaskList(tasks: unknown[]): unknown[] {
-  return tasks.map((task) =>
-    typeof task === "object" && task !== null && !Array.isArray(task)
-      ? compactCaseTypeTask(task)
-      : task
-  )
 }

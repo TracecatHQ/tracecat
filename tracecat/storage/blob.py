@@ -30,8 +30,10 @@ if TYPE_CHECKING:
     from types_aiobotocore_s3.client import S3Client
     from types_aiobotocore_s3.type_defs import (
         BucketLifecycleConfigurationTypeDef,
+        CopyObjectRequestTypeDef,
         GetBucketLifecycleConfigurationOutputTypeDef,
         LifecycleRuleOutputTypeDef,
+        PutObjectRequestTypeDef,
     )
 
 
@@ -827,7 +829,7 @@ async def upload_file(
 
     try:
         async with get_storage_client() as s3_client:
-            kwargs = {
+            kwargs: PutObjectRequestTypeDef = {
                 "Bucket": bucket,
                 "Key": key,
                 "Body": content,
@@ -835,7 +837,7 @@ async def upload_file(
             if content_type:
                 kwargs["ContentType"] = content_type
 
-            await s3_client.put_object(**kwargs)  # ty: ignore[invalid-argument-type]
+            await s3_client.put_object(**kwargs)
             logger.info(
                 "File uploaded successfully",
                 key=log_key,
@@ -968,7 +970,7 @@ async def copy_file(
 
     try:
         async with get_storage_client() as s3_client:
-            kwargs = {
+            kwargs: CopyObjectRequestTypeDef = {
                 "Bucket": bucket,
                 "Key": destination_key,
                 "CopySource": {"Bucket": bucket, "Key": source_key},
@@ -977,7 +979,7 @@ async def copy_file(
                 kwargs["ContentType"] = content_type
                 kwargs["MetadataDirective"] = "REPLACE"
 
-            await s3_client.copy_object(**kwargs)  # ty: ignore[invalid-argument-type]
+            await s3_client.copy_object(**kwargs)
             logger.info(
                 "File copied successfully",
                 source_key=log_source_key,

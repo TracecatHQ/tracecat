@@ -36,6 +36,10 @@ import { useCases } from "@/hooks/use-cases"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
 import {
+  durationColumnId,
+  parseDurationColumnId,
+} from "@/lib/cases/duration-columns"
+import {
   useCaseDropdownDefinitions,
   useCaseDurationDefinitions,
   useCaseFields,
@@ -94,7 +98,7 @@ export default function CasesPage() {
       }
     }
     if (caseAddonsEnabled && caseDurationDefinitions) {
-      for (const d of caseDurationDefinitions) ids.add(`duration:${d.id}`)
+      for (const d of caseDurationDefinitions) ids.add(durationColumnId(d.id))
     }
     return ids
   }, [
@@ -244,9 +248,11 @@ function CasesPageBody({
       caseDurationDefinitions.map((definition) => definition.id)
     )
     return visibleColumnIds
-      .filter((columnId) => columnId.startsWith("duration:"))
-      .map((columnId) => columnId.slice("duration:".length))
-      .filter((definitionId) => definitionIds.has(definitionId))
+      .map(parseDurationColumnId)
+      .filter(
+        (definitionId): definitionId is string =>
+          definitionId !== null && definitionIds.has(definitionId)
+      )
   }, [caseAddonsEnabled, caseDurationDefinitions, visibleColumnIds])
 
   const casesResult = useCases({

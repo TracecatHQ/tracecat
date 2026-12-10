@@ -36,7 +36,6 @@ from tracecat.db.models import (
     ObjectStorageTrigger,
     Organization,
     Trigger,
-    TriggerBinding,
     Workflow,
     Workspace,
 )
@@ -133,19 +132,24 @@ def _model_drift(engine: Engine) -> list[Any]:
         ]
 
 
-# ``event_outbox`` and ``event_source`` columns/indexes later revisions changed
-# (1fc19228fcb7, 98a1dd3d1cb8, a4c8e2f7d103), so this revision's schema differs
-# from the models there.
+# ``event_outbox``, ``event_source``, and ``trigger_binding`` columns/indexes
+# later revisions changed (1fc19228fcb7, 98a1dd3d1cb8, a4c8e2f7d103,
+# 3c1877c71824), so this revision's schema differs from the models there.
 _LATER_OUTBOX_COLUMNS = frozenset({"trigger_id", "source_id", "chain"})
 _LATER_SOURCE_COLUMNS = frozenset(
     {"provisioning_status", "provisioning_error", "deleted_at"}
 )
+_LATER_BINDING_COLUMNS = frozenset({"target_trigger_id"})
 _LATER_KEYS = frozenset(
     {
         "fk_event_outbox_trigger_id_workspace_id_trigger",
         "ck_event_outbox_source_or_trigger",
         "ix_event_outbox_trigger_id",
         "ix_event_source_provisioning_work",
+        "uq_event_outbox_trigger_id_occurrence_key",
+        "fk_trigger_binding_target_trigger_id_workspace_id_trigger",
+        "uq_trigger_binding_trigger_id_target_trigger_id",
+        "ix_trigger_binding_target_trigger_id",
     }
 )
 
@@ -158,6 +162,8 @@ def _changed_later(diff: Any) -> bool:
             return column.name in _LATER_OUTBOX_COLUMNS
         case ("add_column", _, "event_source", column):
             return column.name in _LATER_SOURCE_COLUMNS
+        case ("add_column", _, "trigger_binding", column):
+            return column.name in _LATER_BINDING_COLUMNS
         case ("modify_nullable", _, "event_outbox", column, *_):
             return column in _LATER_OUTBOX_COLUMNS
         case ("add_fk" | "add_index" | "add_constraint", item):
@@ -278,6 +284,44 @@ def _event(ws: uuid.UUID, source_id: uuid.UUID, key: str) -> dict[str, Any]:
     }
 
 
+# ``trigger_binding`` as this revision created it. The model also maps
+# ``target_trigger_id`` added by a later revision (3c1877c71824), which the ORM
+# would insert and select here, so these tests write and read bindings with Core.
+_BINDING = table(
+    "trigger_binding",
+    column("id"),
+    column("workspace_id"),
+    column("trigger_id"),
+    column("target_type"),
+    column("workflow_id"),
+    column("agent_preset_id"),
+    column("instruction"),
+    column("status"),
+)
+
+
+def _binding(
+    ws: uuid.UUID,
+    trigger_id: uuid.UUID,
+    *,
+    target_type: str,
+    workflow_id: uuid.UUID | None = None,
+    agent_preset_id: uuid.UUID | None = None,
+    instruction: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "_table": _BINDING,
+        "id": uuid.uuid4(),
+        "workspace_id": ws,
+        "trigger_id": trigger_id,
+        "target_type": target_type,
+        "workflow_id": workflow_id,
+        "agent_preset_id": agent_preset_id,
+        "instruction": instruction,
+        "status": "online",
+    }
+
+
 def _write(db: Session, row: Base | dict[str, Any]) -> None:
     if isinstance(row, dict):
         tbl = row["_table"]
@@ -288,6 +332,9 @@ def _write(db: Session, row: Base | dict[str, Any]) -> None:
             row["surrogate_id"] = db.execute(
                 insert(_SOURCE).values(**values).returning(_SOURCE.c.surrogate_id)
             ).scalar_one()
+        elif tbl is _BINDING:
+            values = {k: v for k, v in row.items() if k != "_table"}
+            db.execute(insert(_BINDING).values(**values))
         else:
             values = {k: v for k, v in row.items() if k not in ("_table", "id")}
             row["id"] = db.execute(
@@ -371,9 +418,9 @@ def test_children_stay_in_their_parents_workspace(engine: Engine) -> None:
     _add(engine, foreign_workflow)
     _refused(
         engine,
-        TriggerBinding(
-            workspace_id=ws,
-            trigger_id=trigger.id,
+        _binding(
+            ws,
+            trigger.id,
             target_type="workflow",
             workflow_id=foreign_workflow.id,
         ),
@@ -381,9 +428,9 @@ def test_children_stay_in_their_parents_workspace(engine: Engine) -> None:
     )
     _refused(
         engine,
-        TriggerBinding(
-            workspace_id=other_ws,
-            trigger_id=trigger.id,
+        _binding(
+            other_ws,
+            trigger.id,
             target_type="agent",
             agent_preset_id=preset_id,
             instruction="i",
@@ -392,9 +439,9 @@ def test_children_stay_in_their_parents_workspace(engine: Engine) -> None:
     )
     _refused(
         engine,
-        TriggerBinding(
-            workspace_id=ws,
-            trigger_id=trigger.id,
+        _binding(
+            ws,
+            trigger.id,
             target_type="agent",
             agent_preset_id=preset_id,
             instruction="i",
@@ -468,16 +515,16 @@ def test_binding_target_shape_and_uniqueness(engine: Engine) -> None:
         engine,
         workflow,
         trigger,
-        TriggerBinding(
-            workspace_id=ws,
-            trigger_id=trigger.id,
+        _binding(
+            ws,
+            trigger.id,
             target_type="workflow",
             workflow_id=workflow.id,
         ),
     )
 
-    def binding(**values: Any) -> TriggerBinding:
-        return TriggerBinding(workspace_id=ws, trigger_id=trigger.id, **values)
+    def binding(**values: Any) -> dict[str, Any]:
+        return _binding(ws, trigger.id, **values)
 
     # A workflow binding carries no instruction; an agent binding needs one.
     _refused(
@@ -502,8 +549,8 @@ def test_binding_target_shape_and_uniqueness(engine: Engine) -> None:
     with Session(engine) as db:
         count = db.scalar(
             select(func.count())
-            .select_from(TriggerBinding)
-            .where(TriggerBinding.trigger_id == trigger.id)
+            .select_from(_BINDING)
+            .where(_BINDING.c.trigger_id == trigger.id)
         )
     assert count == 0
 

@@ -209,3 +209,25 @@ def test_platform_catalog_marks_redirected_models_deprecated() -> None:
         lifecycle = entries[key]["lifecycle"]
         assert lifecycle["retires_on"] == retires_on, key
         assert lifecycle.get("replacement") == replacement, key
+
+
+def test_platform_catalog_mistral_latest_aliases_track_current_models() -> None:
+    entries = {
+        entry.model_name: entry.metadata
+        for entry in loader.get_platform_catalog_models()
+        if entry.model_provider == "mistral"
+    }
+
+    small = entries["mistral-small-latest"]
+    assert small == entries["mistral-small-2603"]
+    medium = entries["mistral-medium-latest"]
+    assert medium["input_cost_per_token"] == 1.5e-06
+    assert medium["max_input_tokens"] == 262144
+    assert medium["lifecycle"]["replacement"] == "mistral-large-4-0"
+    for alias, snapshot in (
+        ("codestral-latest", "codestral-2508"),
+        ("devstral-latest", "devstral-2512"),
+        ("magistral-medium-latest", "magistral-medium-1-2-2509"),
+        ("magistral-small-latest", "magistral-small-1-2-2509"),
+    ):
+        assert entries[alias]["lifecycle"] == entries[snapshot]["lifecycle"], alias

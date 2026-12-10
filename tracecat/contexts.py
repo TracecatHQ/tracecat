@@ -49,6 +49,10 @@ class RequestAuditContext:
     """Normalized client family/version, safe to forward to audit sinks."""
     raw_user_agent: str | None = None
     """Verbatim User-Agent header, bounded in length."""
+    http_method: str | None = None
+    """HTTP method of the incoming request."""
+    request_path: str | None = None
+    """Secret-redacted URL path of the incoming request, bounded in length."""
 
 
 @dataclass(frozen=True, slots=True)

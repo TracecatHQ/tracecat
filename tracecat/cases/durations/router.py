@@ -10,6 +10,7 @@ from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.cases.durations.records import CaseDurationRecordsService
 from tracecat.cases.durations.schemas import (
+    CaseDurationCapabilities,
     CaseDurationCreate,
     CaseDurationDefinitionCreate,
     CaseDurationDefinitionRead,
@@ -45,6 +46,23 @@ async def list_case_duration_definitions(
     """List all case duration definitions for the active workspace."""
     service = CaseDurationDefinitionService(session=session, role=role)
     return await service.list_definitions()
+
+
+# Before "/{duration_id}", which would otherwise match it.
+@definitions_router.get("/capabilities", response_model=CaseDurationCapabilities)
+@require_scope("case:read")
+async def get_case_duration_capabilities(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+) -> CaseDurationCapabilities:
+    """What duration definitions this deployment can store.
+
+    ``change_anchors`` is false until the upgrade finishes moving existing
+    durations, about a day after upgrading.
+    """
+    service = CaseDurationDefinitionService(session=session, role=role)
+    return await service.get_capabilities()
 
 
 @definitions_router.get("/{duration_id}", response_model=CaseDurationDefinitionRead)

@@ -1,10 +1,12 @@
 import {
+  type CaseDurationCapabilities,
   type CaseDurationDefinitionCreate,
   type CaseDurationDefinitionRead,
   type CaseDurationDefinitionUpdate,
   type CaseDurationRead,
   caseDurationsCreateCaseDurationDefinition,
   caseDurationsDeleteCaseDurationDefinition,
+  caseDurationsGetCaseDurationCapabilities,
   caseDurationsGetCaseDurationDefinition,
   caseDurationsListCaseDurationDefinitions,
   caseDurationsListCaseDurations,
@@ -12,6 +14,7 @@ import {
 } from "@/client"
 
 export type {
+  CaseDurationCapabilities,
   CaseDurationDefinitionRead,
   CaseDurationDefinitionCreate,
   CaseDurationDefinitionUpdate,
@@ -22,6 +25,12 @@ export async function listCaseDurationDefinitions(
   workspaceId: string
 ): Promise<CaseDurationDefinitionRead[]> {
   return await caseDurationsListCaseDurationDefinitions({ workspaceId })
+}
+
+export async function getCaseDurationCapabilities(
+  workspaceId: string
+): Promise<CaseDurationCapabilities> {
+  return await caseDurationsGetCaseDurationCapabilities({ workspaceId })
 }
 
 export async function getCaseDurationDefinition(

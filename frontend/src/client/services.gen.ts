@@ -495,6 +495,8 @@ import type {
   CaseDurationsDeleteCaseDurationDefinitionData,
   CaseDurationsDeleteCaseDurationDefinitionResponse,
   CaseDurationsDeleteCaseDurationResponse,
+  CaseDurationsGetCaseDurationCapabilitiesData,
+  CaseDurationsGetCaseDurationCapabilitiesResponse,
   CaseDurationsGetCaseDurationData,
   CaseDurationsGetCaseDurationDefinitionData,
   CaseDurationsGetCaseDurationDefinitionResponse,
@@ -8395,6 +8397,32 @@ export const caseDurationsCreateCaseDurationDefinition = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Duration Capabilities
+ * What duration definitions this deployment can store.
+ *
+ * ``change_anchors`` is false until the upgrade finishes moving existing
+ * durations, about a day after upgrading.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns CaseDurationCapabilities Successful Response
+ * @throws ApiError
+ */
+export const caseDurationsGetCaseDurationCapabilities = (
+  data: CaseDurationsGetCaseDurationCapabilitiesData
+): CancelablePromise<CaseDurationsGetCaseDurationCapabilitiesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-durations/capabilities",
+    path: {
+      workspace_id: data.workspaceId,
+    },
     errors: {
       422: "Validation Error",
     },

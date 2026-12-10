@@ -83,6 +83,7 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { User } from "@/lib/auth"
 import { formatCaseFieldDisplayLabel } from "@/lib/case-field-display"
+import { parseDurationColumnId } from "@/lib/cases/duration-columns"
 import { invalidateAfterCaseUpdate } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { useQueryClient } from "@/lib/query"
@@ -225,6 +226,7 @@ export function CaseItem({
   const columnBadgesById = useMemo(() => {
     const badges = new Map<string, ReactNode>()
     for (const columnId of visibleColumnIds ?? []) {
+      const defId = parseDurationColumnId(columnId)
       if (columnId.startsWith("dropdown:")) {
         const ref = columnId.slice("dropdown:".length)
         const dv = caseData.dropdown_values?.find(
@@ -271,8 +273,7 @@ export function CaseItem({
             )
           )
         }
-      } else if (columnId.startsWith("duration:")) {
-        const defId = columnId.slice("duration:".length)
+      } else if (defId !== null) {
         const dur = caseData.durations?.find((d) => d.definition_id === defId)
         if (dur?.duration == null) {
           continue
@@ -324,14 +325,14 @@ export function CaseItem({
 
   const summaryColumnBadges = useMemo(() => {
     const badges = [...columnBadgesById]
-      .filter(([columnId]) => !columnId.startsWith("duration:"))
+      .filter(([columnId]) => parseDurationColumnId(columnId) === null)
       .map(([, badge]) => badge)
     return badges.length > 0 ? badges : null
   }, [columnBadgesById])
 
   const durationBadges = useMemo(() => {
     const badges = [...columnBadgesById]
-      .filter(([columnId]) => columnId.startsWith("duration:"))
+      .filter(([columnId]) => parseDurationColumnId(columnId) !== null)
       .map(([, badge]) => badge)
     return badges.length > 0 ? badges : null
   }, [columnBadgesById])

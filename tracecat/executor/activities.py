@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from opentelemetry import metrics
 from temporalio import activity
@@ -84,6 +84,9 @@ from tracecat.temporal.errors import (
     raise_application_error_from_classification,
 )
 
+if TYPE_CHECKING:
+    from loguru import Logger
+
 _METER = metrics.get_meter("tracecat.executor")
 _ACTIONS = _METER.create_counter(
     "executor.actions",
@@ -136,9 +139,9 @@ async def _store_result_with_retry(
     storage: ObjectStorage,
     *,
     key: str,
-    result: Any,
+    result: object,
     deadline: datetime | None,
-    log: Any,
+    log: Logger,
 ) -> StoredObject:
     """Persist an action result, retrying transient storage transport failures.
 

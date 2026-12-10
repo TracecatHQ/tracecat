@@ -121,6 +121,7 @@ def _normalize_audit_user_agent(value: str | None) -> str | None:
 # === Audit context === #
 
 RAW_USER_AGENT_MAX_LENGTH = 512
+REQUEST_PATH_MAX_LENGTH = 512
 
 
 def build_request_audit_context(request: Request) -> RequestAuditContext:
@@ -131,12 +132,15 @@ def build_request_audit_context(request: Request) -> RequestAuditContext:
     client_ip = resolve_client_ip(request)
     raw_user_agent = request.headers.get("User-Agent")
     user_agent = _normalize_audit_user_agent(raw_user_agent)
+    redacted_path = redact_url_secrets(request.url.path)
     return RequestAuditContext(
         client_ip=client_ip,
         user_agent=user_agent,
         raw_user_agent=raw_user_agent[:RAW_USER_AGENT_MAX_LENGTH]
         if raw_user_agent
         else None,
+        http_method=request.method.upper() if request.method else None,
+        request_path=redacted_path[:REQUEST_PATH_MAX_LENGTH] if redacted_path else None,
     )
 
 

@@ -61,6 +61,10 @@ import { cn } from "@/lib/utils"
 type Kind = "skills" | "agents" | "workflows"
 type StatusFilter = "all" | "active" | "inactive"
 
+function isStatusFilter(value: string): value is StatusFilter {
+  return value === "all" || value === "active" || value === "inactive"
+}
+
 /** Full-page catalog of built-in content-pack agents and skills for a workspace. */
 export function BuiltinResourcesPage({ workspaceId }: { workspaceId: string }) {
   const { contentPack, contentPackLoading, contentPackError } =
@@ -264,7 +268,9 @@ function ResourcesView({
         </div>
         <Select
           value={status}
-          onValueChange={(value) => setStatus(value as StatusFilter)}
+          onValueChange={(value) => {
+            if (isStatusFilter(value)) setStatus(value)
+          }}
         >
           <SelectTrigger className="h-8 w-44 text-xs">
             <SelectValue />

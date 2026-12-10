@@ -284,8 +284,9 @@ class CaseSearchRequest(CaseQuery, CursorPaginationParams):
         default=None,
         max_length=MAX_DURATION_DEFINITION_IDS,
         description=(
-            "With include_durations, compute only these duration definitions. "
-            "Omit to compute every definition; unknown IDs are ignored."
+            "Compute only these duration definitions; giving them turns on "
+            "include_durations. Omit to compute every definition; unknown IDs "
+            "are ignored."
         ),
     )
     include_payload: bool = Field(default=False)
@@ -303,6 +304,13 @@ class CaseSearchRequest(CaseQuery, CursorPaginationParams):
         default=False,
         description="Place complete case references before filtered text matches within the authorized workspace.",
     )
+
+    @model_validator(mode="after")
+    def durations_for_definition_ids(self) -> Self:
+        """Definition IDs ask for durations, so they turn them on."""
+        if self.duration_definition_ids is not None:
+            self.include_durations = True
+        return self
 
     @model_validator(mode="after")
     def validate_relevance(self) -> Self:

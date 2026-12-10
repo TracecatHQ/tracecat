@@ -47,12 +47,12 @@ class RegistryActionShadowsBuiltinError(RegistrySyncError):
         self.shadowed_actions = shadowed_actions
 
 
-@dataclass
-class SyncResult(BaseSyncResult[RegistryVersion]):  # ty: ignore[invalid-type-arguments]
+@dataclass(frozen=True, slots=True)
+class SyncResult(BaseSyncResult[RegistryVersion]):
     """Result of a registry sync operation."""
 
 
-class RegistrySyncService(BaseRegistrySyncService[RegistryRepository, RegistryVersion]):  # ty: ignore[invalid-type-arguments]
+class RegistrySyncService(BaseRegistrySyncService[RegistryRepository, RegistryVersion]):
     """Service for orchestrating registry sync operations.
 
     Requires organization context (role must be non-None).
@@ -62,7 +62,7 @@ class RegistrySyncService(BaseRegistrySyncService[RegistryRepository, RegistryVe
 
     @override
     @classmethod
-    def _versions_service_cls(cls) -> type[RegistryVersionsService]:  # ty: ignore[incompatible-method-override]
+    def _versions_service_cls(cls) -> type[RegistryVersionsService]:
         return RegistryVersionsService
 
     @override

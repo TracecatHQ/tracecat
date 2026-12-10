@@ -16,7 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
+from tracecat.cases.constants import CHANGE_ANCHOR_EVENT_TYPES
 from tracecat.cases.durations.service import CaseDurationService
+from tracecat.cases.durations.storage import stores_built_change_anchor
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.engine import get_async_session_tenant_context_manager
 from tracecat.db.locks import (
@@ -125,21 +127,29 @@ async def _event_types_require_sync(
         # must get its possibly-placeholder row, like case-scoped backfills.
         return True
 
-    matching_event_types = list(parsed_event_types)
-    if (
-        any(event_type in STATUS_CHANGED_ALIASES for event_type in parsed_event_types)
-        and CaseEventType.STATUS_CHANGED not in matching_event_types
-    ):
-        matching_event_types.append(CaseEventType.STATUS_CHANGED)
+    matching_event_types = set(parsed_event_types)
+    if matching_event_types & STATUS_CHANGED_ALIASES:
+        matching_event_types.add(CaseEventType.STATUS_CHANGED)
 
+    # A side converted from an event anchor keeps it in its event columns
+    # and computes what that event anchor did, so it syncs on the same
+    # event types as before the move.
+    conditions = [
+        CaseDurationDefinitionDB.start_event_type.in_(matching_event_types),
+        CaseDurationDefinitionDB.end_event_type.in_(matching_event_types),
+    ]
+    if matching_event_types & CHANGE_ANCHOR_EVENT_TYPES:
+        # A change anchor built as one has placeholder event columns that
+        # match no event; it syncs on every event that can write a change
+        # line.
+        conditions.extend(
+            (stores_built_change_anchor("start"), stores_built_change_anchor("end"))
+        )
     stmt = (
         select(CaseDurationDefinitionDB.id)
         .where(
             CaseDurationDefinitionDB.workspace_id == workspace_id,
-            or_(
-                CaseDurationDefinitionDB.start_event_type.in_(matching_event_types),
-                CaseDurationDefinitionDB.end_event_type.in_(matching_event_types),
-            ),
+            or_(*conditions),
         )
         .limit(1)
     )

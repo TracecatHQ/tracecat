@@ -61,6 +61,7 @@ from tracecat.triggers.enums import (
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
+from tracecat.triggers.extensions import execute_scope_for
 from tracecat.triggers.handlers import TRIGGER_HANDLERS, HandlerContext, get_handler
 from tracecat.triggers.handlers.base import (
     check_can_run as _check_can_run,
@@ -102,6 +103,7 @@ from tracecat.triggers.schemas import (
 )
 from tracecat.triggers.start import WorkflowPublishState, workflow_publish_states
 from tracecat.triggers.types import (
+    KNOWN_TARGET_TYPES,
     TARGETS_ENTITLEMENT_BY_TRIGGER_KIND,
     TargetsChange,
     event_source_endpoint_url,
@@ -752,7 +754,11 @@ class TriggersService(BaseWorkspaceService):
         if _makes_live(
             trigger.status, params.status, changed=params.config is not None
         ):
-            await self._check_can_run_bound([trigger.id])
+            await self._check_can_run_bound(
+                [trigger.id],
+                builtin_targets_only=kind
+                in (TriggerKind.CASE_TRIGGER, TriggerKind.SCHEDULE),
+            )
         try:
             return await get_handler(kind).update(
                 self._handler_context(commit=commit), trigger, params
@@ -1180,20 +1186,23 @@ class TriggersService(BaseWorkspaceService):
         await lock_trigger_config(self.session, self.workspace_id)
 
     async def _check_can_run_bound(
-        self, trigger_ids: Select[Any] | Sequence[uuid.UUID]
+        self,
+        trigger_ids: Select[Any] | Sequence[uuid.UUID],
+        *,
+        builtin_targets_only: bool = False,
     ) -> None:
         """Require the right to run every target online-bound to these triggers."""
-        target_types = await self.session.scalars(
-            select(TriggerBinding.target_type)
-            .where(
-                TriggerBinding.workspace_id == self.workspace_id,
-                TriggerBinding.trigger_id.in_(trigger_ids),
-                TriggerBinding.status == TriggerStatus.ONLINE.value,
-            )
-            .distinct()
+        stmt = select(TriggerBinding.target_type).where(
+            TriggerBinding.workspace_id == self.workspace_id,
+            TriggerBinding.trigger_id.in_(trigger_ids),
+            TriggerBinding.status == TriggerStatus.ONLINE.value,
         )
+        if builtin_targets_only:
+            stmt = stmt.where(TriggerBinding.target_type.in_(KNOWN_TARGET_TYPES))
+        target_types = await self.session.scalars(stmt.distinct())
         for target_type in target_types:
-            _check_can_run(self.role, TriggerTargetType(target_type))
+            if (scope := execute_scope_for(target_type)) is not None:
+                check_scopes(self.role, scope)
 
     async def _read_triggers(self, triggers: Sequence[Trigger]) -> list[TriggerRead]:
         if not triggers:
@@ -1309,6 +1318,7 @@ class TriggersService(BaseWorkspaceService):
                 TriggerBinding.workspace_id == self.workspace_id,
                 TriggerBinding.trigger_id == trigger_id,
                 TriggerBinding.id == binding_id,
+                TriggerBinding.target_type.in_(KNOWN_TARGET_TYPES),
             )
         )
         if binding is None:
@@ -1459,7 +1469,10 @@ def _binding_health(
 
 
 def select_bindings() -> Select[Any]:
-    """Select bindings with their target's ID, display name, and live state."""
+    """Select bindings with their target's ID, display name, and live state.
+
+    Only built-in target types: a trigger extension's bindings are its own.
+    """
     return (
         select(
             TriggerBinding,
@@ -1480,4 +1493,5 @@ def select_bindings() -> Select[Any]:
             (AgentPreset.id == TriggerBinding.agent_preset_id)
             & (AgentPreset.workspace_id == TriggerBinding.workspace_id),
         )
+        .where(TriggerBinding.target_type.in_(KNOWN_TARGET_TYPES))
     )

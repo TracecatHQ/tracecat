@@ -24,6 +24,12 @@ import type {
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
+  ExtensionBannersSlot,
+  findExtensionTargetType,
+  findExtensionTriggerKind,
+  getWorkspaceTriggersViews,
+} from "@/components/extensions/extension-slots"
+import {
   FilterMultiSelect,
   type FilterOption,
 } from "@/components/filters/filter-multi-select"
@@ -71,7 +77,7 @@ const TRIGGER_SEARCH_MAX_LENGTH = 255
 
 /** A kind tab: a trigger kind, or forms, which come from the Forms list. */
 type KindTab = ShownTriggerKind | "form"
-type ListTab = KindTab | "all"
+type ListTab = KindTab | "all" | (string & {})
 
 /** Tabs in display order; a kind shows only when the workspace has one. */
 const KIND_TABS: readonly KindTab[] = [
@@ -242,8 +248,14 @@ export function WorkspaceTriggers() {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const canCreate = useScopeCheck("trigger:create")
+  const extraViews = getWorkspaceTriggersViews({ workspaceId })
   const kindParam = searchParams?.get("kind") ?? null
-  const requested = isKindTab(kindParam) ? kindParam : null
+  const activeExtraView =
+    kindParam !== null
+      ? extraViews.find((view) => view.id === kindParam)
+      : undefined
+  const requested =
+    activeExtraView === undefined && isKindTab(kindParam) ? kindParam : null
   const listSort = parseSort(searchParams)
 
   const [searchInput, setSearchInput] = useState("")
@@ -287,13 +299,21 @@ export function WorkspaceTriggers() {
     forms.error ? null : forms.forms.length,
     requested
   )
-  const showTabs = kindTabs.length >= 2
+  const showKindTabs = kindTabs.length >= 2
+  const showTabs = showKindTabs || extraViews.length > 0
   const countsKnown = counts !== undefined && !forms.isLoading
   const requestedShown =
-    requested !== null && showTabs && kindTabs.some((t) => t.tab === requested)
+    requested !== null &&
+    showKindTabs &&
+    kindTabs.some((t) => t.tab === requested)
   // An unknown, empty or hidden kind opens All.
   const redirecting = requested !== null && countsKnown && !requestedShown
-  const tab: ListTab = requestedShown && requested !== null ? requested : "all"
+  let tab: ListTab = "all"
+  if (activeExtraView) {
+    tab = activeExtraView.id
+  } else if (requestedShown && requested !== null) {
+    tab = requested
+  }
 
   useEffect(() => {
     if (redirecting) {
@@ -511,6 +531,10 @@ export function WorkspaceTriggers() {
 
   return (
     <div className="flex size-full flex-col overflow-hidden">
+      <ExtensionBannersSlot
+        placement="workspace-triggers"
+        context={{ workspaceId }}
+      />
       {showTabs ? (
         <Tabs value={tab} onValueChange={selectTab}>
           <TabsList
@@ -518,65 +542,90 @@ export function WorkspaceTriggers() {
             className="flex h-10 w-full shrink-0 items-stretch justify-start gap-0.5 overflow-x-auto overflow-y-hidden rounded-none border-b bg-transparent p-0 px-2"
           >
             <KindTab value="all" label="All" count={allCount} />
-            {kindTabs.map(({ tab: kindTab, count }) => (
-              <KindTab
-                key={kindTab}
-                value={kindTab}
-                label={kindTabLabel(kindTab)}
-                count={count}
-                icon={
-                  <KindTabIcon
-                    tab={kindTab}
-                    className="size-3.5 text-muted-foreground"
+            {showKindTabs
+              ? kindTabs.map(({ tab: kindTab, count }) => (
+                  <KindTab
+                    key={kindTab}
+                    value={kindTab}
+                    label={kindTabLabel(kindTab)}
+                    count={count}
+                    icon={
+                      <KindTabIcon
+                        tab={kindTab}
+                        className="size-3.5 text-muted-foreground"
+                      />
+                    }
                   />
-                }
-              />
-            ))}
+                ))
+              : null}
+            {extraViews.map((view) => {
+              const ViewIcon = view.icon
+              return (
+                <KindTab
+                  key={view.id}
+                  value={view.id}
+                  label={view.label}
+                  icon={
+                    ViewIcon ? (
+                      <ViewIcon className="size-3.5 text-muted-foreground" />
+                    ) : undefined
+                  }
+                />
+              )
+            })}
           </TabsList>
         </Tabs>
       ) : null}
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b pl-2.5 pr-4">
-        <ListHeaderSearch
-          placeholder="Search triggers..."
-          // The API's limit; a longer search would only be refused.
-          maxLength={TRIGGER_SEARCH_MAX_LENGTH}
-          aria-label="Search triggers"
-          value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
-        />
-        <FilterMultiSelect
-          placeholder="Status"
-          icon={CircleDotIcon}
-          value={statuses}
-          options={STATUS_OPTIONS}
-          onChange={setStatuses}
-          mode="include"
-          onModeChange={() => {}}
-          allowExclude={false}
-        />
-        <FilterMultiSelect
-          placeholder="Target"
-          icon={WorkflowIcon}
-          value={targets}
-          options={targetOptions}
-          // One target at a time: the last pick replaces the first.
-          onChange={(values) => {
-            const last = values.at(-1)
-            setTargets(last ? [last] : [])
-          }}
-          mode="include"
-          onModeChange={() => {}}
-          allowExclude={false}
-          emptyMessage="No workflows or agents."
-        />
-      </div>
-      <div className="min-h-0 flex-1 overflow-auto">{body}</div>
+      {activeExtraView ? (
+        <div className="min-h-0 flex-1 overflow-auto">
+          <activeExtraView.Component workspaceId={workspaceId} />
+        </div>
+      ) : (
+        <>
+          <div className="flex h-10 shrink-0 items-center gap-2 border-b pl-2.5 pr-4">
+            <ListHeaderSearch
+              placeholder="Search triggers..."
+              // The API's limit; a longer search would only be refused.
+              maxLength={TRIGGER_SEARCH_MAX_LENGTH}
+              aria-label="Search triggers"
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+            />
+            <FilterMultiSelect
+              placeholder="Status"
+              icon={CircleDotIcon}
+              value={statuses}
+              options={STATUS_OPTIONS}
+              onChange={setStatuses}
+              mode="include"
+              onModeChange={() => {}}
+              allowExclude={false}
+            />
+            <FilterMultiSelect
+              placeholder="Target"
+              icon={WorkflowIcon}
+              value={targets}
+              options={targetOptions}
+              // One target at a time: the last pick replaces the first.
+              onChange={(values) => {
+                const last = values.at(-1)
+                setTargets(last ? [last] : [])
+              }}
+              mode="include"
+              onModeChange={() => {}}
+              allowExclude={false}
+              emptyMessage="No workflows or agents."
+            />
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">{body}</div>
+        </>
+      )}
     </div>
   )
 }
 
-function sourceColumnOf(tab: KindTab): string {
-  return tab === "form" ? "Source" : TRIGGER_KINDS[tab].sourceColumn
+function sourceColumnOf(tab: ListTab): string {
+  return isShownTriggerKind(tab) ? TRIGGER_KINDS[tab].sourceColumn : "Source"
 }
 
 /** The workspace's workflows and agents, for the Target filter. */
@@ -699,7 +748,7 @@ function LockedTriggersNote({ locked }: { locked: LockedTriggerCount[] }) {
   const parts = locked.map(({ kind, count }) => {
     const label = isShownTriggerKind(kind)
       ? TRIGGER_KINDS[kind].label.toLowerCase()
-      : kind
+      : (findExtensionTriggerKind(kind)?.label.toLowerCase() ?? kind)
     return `${count} ${label} ${count === 1 ? "trigger" : "triggers"}`
   })
   const total = locked.reduce((sum, { count }) => sum + count, 0)
@@ -723,18 +772,27 @@ function TriggerRow({
   kindColumn: boolean
 }) {
   const definition = getTriggerKind(trigger)
-  const Icon = definition?.icon ?? ZapIcon
-  const source = definition?.describeSource(trigger) ?? ""
+  const extensionKind = definition
+    ? undefined
+    : findExtensionTriggerKind(trigger.kind)
+  const Icon = definition?.icon ?? extensionKind?.icon ?? ZapIcon
+  const source =
+    definition?.describeSource(trigger) ??
+    extensionKind?.describeSource?.(trigger) ??
+    ""
+  const href =
+    extensionKind?.getHref?.(workspaceId, trigger) ??
+    `/workspaces/${workspaceId}/triggers/${trigger.id}`
   return (
     <Link
-      href={`/workspaces/${workspaceId}/triggers/${trigger.id}`}
+      href={href}
       className="flex items-center gap-2 px-4 py-2 text-xs transition-colors hover:bg-muted/50"
     >
       <Icon className="size-4 shrink-0 text-muted-foreground" />
       <span className="w-[220px] shrink-0 truncate">{trigger.name}</span>
       {kindColumn ? (
         <span className="w-[120px] shrink-0 truncate text-muted-foreground">
-          {definition?.label ?? trigger.kind}
+          {definition?.label ?? extensionKind?.label ?? trigger.kind}
         </span>
       ) : null}
       <span
@@ -793,10 +851,14 @@ function TargetSummary({ bindings }: { bindings: TriggerBindingRead[] }) {
   )
 }
 
-/** A workflow or agent target: its icon and name, dimmed while offline. */
+/** A workflow, agent, or extension target: its icon and name, dimmed while offline. */
 export function TargetChip({ binding }: { binding: TriggerBindingRead }) {
-  const Icon =
-    binding.target_type === "agent" ? MousePointerClickIcon : WorkflowIcon
+  let Icon = WorkflowIcon
+  if (binding.target_type === "agent") {
+    Icon = MousePointerClickIcon
+  } else if (binding.target_type !== "workflow") {
+    Icon = findExtensionTargetType(binding.target_type)?.icon ?? WorkflowIcon
+  }
   const offline = binding.status !== "online"
   const cannotStart = binding.health === "cannot_start"
   const titleParts = [binding.target_name]
