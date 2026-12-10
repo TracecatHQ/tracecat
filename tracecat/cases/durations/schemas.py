@@ -569,9 +569,18 @@ class CaseDurationCapabilities(BaseModel):
     )
 
 
-class CaseDurationBase(BaseModel):
-    """Shared fields for persisted case durations."""
+class CaseDurationRead(BaseModel):
+    """A case's duration for one definition, computed from the case's events.
 
+    ``id`` equals ``definition_id``. It is kept so clients that read it keep
+    working.
+    """
+
+    id: uuid.UUID = Field(
+        ...,
+        description="The duration definition's ID, the same as definition_id.",
+    )
+    case_id: uuid.UUID = Field(...)
     definition_id: uuid.UUID = Field(
         ...,
         description="Identifier of the case duration definition generating this duration.",
@@ -597,40 +606,21 @@ class CaseDurationBase(BaseModel):
         description="Total elapsed time between start and end timestamps.",
     )
 
-
-class CaseDurationCreate(CaseDurationBase):
-    """Create payload for case duration records."""
-
-
-class CaseDurationUpdate(BaseModel):
-    """Patch payload for case duration records."""
-
-    definition_id: uuid.UUID | None = None
-    start_event_id: uuid.UUID | None = None
-    end_event_id: uuid.UUID | None = None
-    started_at: datetime | None = None
-    ended_at: datetime | None = None
-    duration: timedelta | None = None
-
-
-class CaseDurationRead(CaseDurationBase):
-    """A case's duration for one definition.
-
-    The list and get endpoints return durations computed from the case's
-    events. The deprecated create and update endpoints return the stored
-    record they wrote.
-    """
-
-    id: uuid.UUID = Field(
-        ...,
-        description=(
-            "The case's stored duration record ID for this definition. When the "
-            "case has no stored record, the duration definition's ID, the same "
-            "as definition_id."
-        ),
-    )
-    case_id: uuid.UUID = Field(...)
-    model_config = ConfigDict(from_attributes=True)
+    @classmethod
+    def from_computation(
+        cls, case_id: uuid.UUID, computation: CaseDurationComputation
+    ) -> CaseDurationRead:
+        """A case's computed duration in the read model."""
+        return cls(
+            id=computation.duration_id,
+            case_id=case_id,
+            definition_id=computation.duration_id,
+            start_event_id=computation.start_event_id,
+            end_event_id=computation.end_event_id,
+            started_at=computation.started_at,
+            ended_at=computation.ended_at,
+            duration=computation.duration,
+        )
 
 
 class CaseDurationComputation(BaseModel):

@@ -348,16 +348,15 @@ async def test_schedule_capture_suppresses_volatile_callbacks(session, svc_role)
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("effect", ["schedules", "case_duration_backfills"])
 async def test_committed_import_resumes_schedule_reconciliation_after_failure(
-    svc_role, monkeypatch, effect
+    svc_role, monkeypatch
 ):
     refresh = AsyncMock(side_effect=TracecatAuthorizationError("Access revoked"))
     monkeypatch.setattr(activities, "refresh_sync_role", refresh)
     reconcile = AsyncMock(
         side_effect=[RuntimeError("Transient schedule failure"), None]
     )
-    monkeypatch.setattr(activities, f"reconcile_{effect}", reconcile)
+    monkeypatch.setattr(activities, "reconcile_schedules", reconcile)
     importer = AsyncMock()
     monkeypatch.setattr(DurableSyncService, "apply", importer)
     async with SyncOperationService.with_session(svc_role) as service:

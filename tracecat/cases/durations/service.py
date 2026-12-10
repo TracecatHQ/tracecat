@@ -57,18 +57,9 @@ from tracecat.cases.durations.storage import (
     read_definition,
     read_stored_anchors,
 )
-from tracecat.cases.durations.stored_overlay import (
-    overlay_stored_records,
-    store_computed_durations,
-)
-from tracecat.cases.durations.sync_queue import (
-    CaseDurationSyncReason,
-    enqueue_case_duration_sync_after_commit,
-    sync_workspace_case_durations_inline,
-)
 from tracecat.cases.durations.types import ComputedDefinition, EventMatch, MoveState
 from tracecat.db.errors import is_unique_violation
-from tracecat.db.models import Case, CaseDuration
+from tracecat.db.models import Case
 from tracecat.db.models import CaseDurationDefinition as CaseDurationDefinitionDB
 from tracecat.exceptions import (
     TracecatNotFoundError,
@@ -117,7 +108,7 @@ async def _load_definitions(
     return [read_definition(entity) for entity in await session.scalars(stmt)]
 
 
-async def load_definition_entity(
+async def _load_definition_entity(
     session: AsyncSession, workspace_id: uuid.UUID, definition_id: uuid.UUID
 ) -> CaseDurationDefinitionDB:
     """One stored definition, with no scope or entitlement check.
@@ -187,7 +178,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         self, duration_id: uuid.UUID
     ) -> CaseDurationDefinitionRead:
         """Retrieve a single case duration definition."""
-        entity = await load_definition_entity(
+        entity = await _load_definition_entity(
             self.session, self.workspace_id, duration_id
         )
         return read_definition(entity).shown
@@ -231,9 +222,6 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         )
         self.session.add(entity)
         try:
-            await self._backfill_after_definition_change(
-                reason="duration_definition_created"
-            )
             await self.session.commit()
         except IntegrityError as exc:
             await self.session.rollback()
@@ -269,7 +257,7 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             local_id=duration_id,
         )
 
-        entity = await load_definition_entity(
+        entity = await _load_definition_entity(
             self.session, self.workspace_id, duration_id
         )
         updates = params.model_dump(exclude_unset=True)
@@ -299,12 +287,9 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
         if new_name is not None:
             await self._ensure_unique_name(new_name, exclude_id=entity.id)
 
-        changes_measure = False
         if move is not None:
             existing = read_stored_anchors(entity)
-            # Converting a side, or keeping its conversion, computes the same
-            # durations, so only a change to the anchors as shown backfills.
-            changes_measure = apply_anchor_write(
+            apply_anchor_write(
                 entity,
                 existing,
                 _stored_if_resent(params.start_anchor, existing.start),
@@ -320,10 +305,6 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
 
         self.session.add(entity)
         try:
-            if changes_measure:
-                await self._backfill_after_definition_change(
-                    reason="duration_definition_updated"
-                )
             await self.session.commit()
         except IntegrityError as exc:
             await self.session.rollback()
@@ -347,41 +328,11 @@ class CaseDurationDefinitionService(BaseWorkspaceService):
             local_id=duration_id,
         )
 
-        entity = await load_definition_entity(
+        entity = await _load_definition_entity(
             self.session, self.workspace_id, duration_id
         )
         await self.session.delete(entity)
         await self.session.commit()
-
-    async def _backfill_after_definition_change(
-        self, *, reason: CaseDurationSyncReason
-    ) -> None:
-        """Rewrite the workspace's stored durations after commit.
-
-        Kept for rollback compatibility; removed in the contract release.
-        Reads compute durations from events, but a rolled-back API reads the
-        stored rows, so they must still follow definition changes.
-        """
-        enqueue_case_duration_sync_after_commit(
-            self.session,
-            workspace_id=self.workspace_id,
-            reason=reason,
-            inline_fallback=self._sync_existing_case_durations_inline_after_commit,
-        )
-
-    async def _sync_existing_case_durations_inline_after_commit(self) -> bool:
-        """Backfill workspace cases through the locked per-case sync path.
-
-        Each case syncs in its own transaction under the case's advisory lock,
-        so two concurrent fallbacks (or a fallback racing the consumer) can no
-        longer insert the same ``(case_id, definition_id)`` row and roll back
-        a whole workspace-wide transaction. Returns False when any case was
-        skipped because its lock was held, so the caller's bounded retry can
-        re-run this backfill.
-        """
-        return await sync_workspace_case_durations_inline(
-            workspace_id=self.workspace_id
-        )
 
     async def _ensure_unique_name(
         self, name: str, *, exclude_id: uuid.UUID | None = None
@@ -433,12 +384,7 @@ class CaseDurationService(BaseWorkspaceService):
     ) -> dict[uuid.UUID, list[CaseDurationRead]]:
         """List durations for many cases, computed from their events.
 
-        A duration keeps its stored record's ID when the case has one for
-        the definition, so IDs stay what they were before durations were
-        computed on read; otherwise its ID is its definition's ID. A record
-        edited by hand through the deprecated record endpoints shows its
-        stored values until a later event of a type the definition's
-        anchors use, and a record removed by hand is left out until then.
+        A duration's ID is its definition's ID.
 
         Args:
             cases: Cases in the active workspace.
@@ -446,18 +392,17 @@ class CaseDurationService(BaseWorkspaceService):
                 every definition. IDs that match no definition are ignored.
 
         Returns:
-            Each case's durations: those with a stored record first, in the
-            order the records were stored, then the rest in definition order.
+            Each case's durations, one per definition, in definition order
+            (oldest definition first).
         """
-        if not cases:
-            return {}
-        case_ids = list(dict.fromkeys(case.id for case in cases))
-        definitions = await _load_definitions(
-            self.session, self.workspace_id, definition_ids=definition_ids
-        )
-        if not definitions:
-            return {case_id: [] for case_id in case_ids}
-        return await self._read_durations(case_ids, definitions)
+        computed = await self.compute_durations(cases, definition_ids=definition_ids)
+        return {
+            case_id: [
+                CaseDurationRead.from_computation(case_id, computation)
+                for computation in computations
+            ]
+            for case_id, computations in computed.items()
+        }
 
     @require_scope("case:read")
     @requires_entitlement(Entitlement.CASE_ADDONS)
@@ -468,66 +413,21 @@ class CaseDurationService(BaseWorkspaceService):
 
         Args:
             case: The case, or its ID.
-            duration_id: The stored record's ID, or the definition's ID.
+            duration_id: The definition's ID.
 
         Raises:
-            TracecatNotFoundError: Neither a record of this case nor a
-                definition in the workspace has this ID, or the case's record
-                for the definition was removed by hand.
+            TracecatNotFoundError: The workspace has no definition with this
+                ID.
         """
 
         case_obj = await self._resolve_case(case)
-        record_definition_id = await self.session.scalar(
-            select(CaseDuration.definition_id).where(
-                CaseDuration.workspace_id == self.workspace_id,
-                CaseDuration.case_id == case_obj.id,
-                CaseDuration.id == duration_id,
-            )
+        entity = await _load_definition_entity(
+            self.session, self.workspace_id, duration_id
         )
-        entity = await load_definition_entity(
-            self.session, self.workspace_id, record_definition_id or duration_id
-        )
-        reads = (await self._read_durations([case_obj.id], [read_definition(entity)]))[
-            case_obj.id
-        ]
-        if not reads:
-            raise TracecatNotFoundError(
-                f"Case duration {duration_id} not found for this case"
-            )
-        return reads[0]
-
-    async def sync_case_durations(
-        self, case: Case | uuid.UUID
-    ) -> list[CaseDurationComputation]:
-        """Store a case's computed durations in ``case_duration``.
-
-        Kept for rollback compatibility; removed in the contract release.
-        Reads compute durations from events, but a rolled-back API reads
-        these rows. The values are the ones reads compute.
-        """
-        if not await self.has_entitlement(Entitlement.CASE_ADDONS):
-            return []
-        case_obj = await self._resolve_case(case)
-        computations = (await self.compute_durations([case_obj]))[case_obj.id]
-
-        await store_computed_durations(
-            self.session, self.workspace_id, case_obj.id, computations
-        )
-        return computations
-
-    async def _read_durations(
-        self,
-        case_ids: Sequence[uuid.UUID],
-        definitions: Sequence[StoredDefinition],
-    ) -> dict[uuid.UUID, list[CaseDurationRead]]:
-        """Compute durations from the definitions' computed anchors, and apply
-        the cases' stored records (see ``overlay_stored_records``)."""
         computed = await self._compute_for_cases(
-            case_ids, [definition.computed for definition in definitions]
+            [case_obj.id], [read_definition(entity).computed]
         )
-        return await overlay_stored_records(
-            self.session, self.workspace_id, case_ids, definitions, computed
-        )
+        return CaseDurationRead.from_computation(case_obj.id, computed[case_obj.id][0])
 
     @require_scope("case:read")
     @requires_entitlement(Entitlement.CASE_ADDONS)
