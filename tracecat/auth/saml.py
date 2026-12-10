@@ -704,8 +704,16 @@ async def sso_acs(
     )
 
     # Load IdP metadata after RelayState validation so ACS config is tied to the
-    # validated org context.
+    # validated org context, then re-bind the session to that org with
+    # bypass=False because get_setting uses bootstrap_role internally.
     saml_idp_metadata_url = await get_org_saml_metadata_url(db_session, organization_id)
+    await set_rls_context(
+        db_session,
+        org_id=organization_id,
+        workspace_id=None,
+        user_id=None,
+        bypass=False,
+    )
     client = await create_saml_client(saml_idp_metadata_url)
 
     # Retrieve stored SAML requests to populate outstanding_queries.

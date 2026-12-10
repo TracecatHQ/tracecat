@@ -321,13 +321,15 @@ async def test_saml_acs_succeeds_without_service_headers(
 
     assert response.status_code == status.HTTP_200_OK
     assert "session=synthetic" in response.headers["set-cookie"]
-    set_rls_mock.assert_awaited_once_with(
-        session,
-        org_id=organization_id,
-        workspace_id=None,
-        user_id=None,
-        bypass=False,
-    )
+    assert set_rls_mock.await_count == 2
+    for call in set_rls_mock.await_args_list:
+        assert call.args == (session,)
+        assert call.kwargs == {
+            "org_id": organization_id,
+            "workspace_id": None,
+            "user_id": None,
+            "bypass": False,
+        }
     assert request_id not in session.requests
     user_manager.saml_callback.assert_awaited_once()
     user_manager.on_after_login.assert_awaited_once()

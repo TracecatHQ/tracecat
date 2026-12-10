@@ -281,7 +281,7 @@ moved {
 resource "aws_iam_policy" "ui_secrets_access" {
   count       = var.ui_legacy_service_key_enabled ? 1 : 0
   name        = "${var.iam_name_prefix}UISecretsAccessPolicy"
-  description = "Policy for accessing legacy Tracecat UI secrets"
+  description = "Policy for accessing Tracecat UI secrets"
 
   policy = jsonencode({
     Version = "2012-10-17"
