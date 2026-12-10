@@ -24,6 +24,7 @@ from tracecat.content_pack.flag import content_pack_enabled
 from tracecat.content_pack.manifest import load_manifest
 from tracecat.content_pack.types import (
     CONTENT_PACK_SOURCE_ID_PREFIX,
+    ContentPackErrorCode,
     content_pack_identity_from_source_id,
 )
 from tracecat.db.models import ManagedResource
@@ -164,7 +165,7 @@ async def gate_resolved_skills(
     raise BuiltinAgentUnavailableError(
         f"{agent.name} is unavailable: connect {needs} to use it",
         detail={
-            "code": "builtin_agent_unavailable",
+            "code": ContentPackErrorCode.BUILTIN_AGENT_UNAVAILABLE.value,
             "agent": agent.slug,
             "missing_slots": missing,
         },
