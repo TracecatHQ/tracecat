@@ -8,11 +8,11 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from unittest.mock import patch
 
 import pytest
 import yaml
-from fastapi import APIRouter
+from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
@@ -139,6 +139,7 @@ def test_prebuilt_openapi_spec_matches_app_openapi_and_skips_in_process_build(
 import json
 from pathlib import Path
 from unittest.mock import patch
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from tracecat.api.openapi_spec import OpenAPIOpenIDStub
 
@@ -146,31 +147,32 @@ spec_path = Path(__import__("os").environ["TRACECAT__API_OPENAPI_SPEC_PATH"])
 file_spec = json.loads(spec_path.read_bytes())
 assert "/openapi.json" not in file_spec["paths"]
 
-with patch("tracecat.auth.oidc.OpenID", OpenAPIOpenIDStub):
+with (
+    patch("tracecat.auth.oidc.OpenID", OpenAPIOpenIDStub),
+    patch.object(
+        FastAPI,
+        "openapi",
+        side_effect=AssertionError("FastAPI.openapi() must not be called when prebuilt spec is loaded"),
+    ),
+):
     from tracecat.api.app import app
 
-assert app.openapi_url is None
-assert app.docs_url is None
-assert app.redoc_url is None
+    assert app.openapi_url is None
+    assert app.docs_url is None
+    assert app.redoc_url is None
 
-original_openapi = app.openapi
-def _forbid_openapi():
-    raise AssertionError("app.openapi() must not be called when prebuilt spec is loaded")
-app.openapi = _forbid_openapi
+    client = TestClient(app)
+    for path in ("/docs", "/docs/oauth2-redirect", "/redoc"):
+        assert client.get(path).status_code == 404, f"expected 404 for {path}"
 
-client = TestClient(app)
-for path in ("/docs", "/docs/oauth2-redirect", "/redoc"):
-    assert client.get(path).status_code == 404, f"expected 404 for {path}"
+    response = client.get("/openapi.json")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    assert response.headers["cache-control"] == "public, max-age=300"
+    served_spec = response.json()
+    assert served_spec == file_spec
+    assert app.openapi_schema is None
 
-response = client.get("/openapi.json")
-assert response.status_code == 200
-assert response.headers["content-type"].startswith("application/json")
-assert response.headers["cache-control"] == "public, max-age=300"
-served_spec = response.json()
-assert served_spec == file_spec
-assert app.openapi_schema is None
-
-app.openapi = original_openapi
 in_process_spec = app.openapi()
 assert served_spec == in_process_spec
 assert list(served_spec["paths"].keys()) == list(in_process_spec["paths"].keys())
@@ -206,31 +208,29 @@ def test_prebuilt_openapi_trims_extra_baked_auth_routes_without_calling_app_open
         lambda msg, **kwargs: info_logs.append((msg, kwargs)),
     )
 
-    app = create_app()
-    ready_logs = [
-        entry for entry in info_logs if entry[0] == "Prebuilt OpenAPI spec ready"
-    ]
-    assert len(ready_logs) == 1
-    assert ready_logs[0][1]["dropped_paths"] == 2
-    assert ready_logs[0][1]["added_paths"] == 0
+    with patch.object(
+        FastAPI,
+        "openapi",
+        side_effect=AssertionError(
+            "FastAPI.openapi() must not be called when trimming baked spec"
+        ),
+    ):
+        app = create_app()
+        ready_logs = [
+            entry for entry in info_logs if entry[0] == "Prebuilt OpenAPI spec ready"
+        ]
+        assert len(ready_logs) == 1
+        assert ready_logs[0][1]["dropped_paths"] == 2
+        assert ready_logs[0][1]["added_paths"] == 0
 
-    original_openapi = app.openapi
-
-    def _forbid_openapi() -> dict[str, Any]:
-        raise AssertionError(
-            "app.openapi() must not be called when trimming baked spec"
-        )
-
-    app.openapi = _forbid_openapi
-    client = TestClient(app)
-    response = client.get("/openapi.json")
-    assert response.status_code == 200
-    assert response.headers["cache-control"] == "public, max-age=300"
-    served_spec = response.json()
-    assert app.openapi_schema is None
+        client = TestClient(app)
+        response = client.get("/openapi.json")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "public, max-age=300"
+        served_spec = response.json()
+        assert app.openapi_schema is None
 
     # Compare served spec against full in-process app.openapi() for the same basic-only app.
-    app.openapi = original_openapi
     runtime_spec = app.openapi()
     assert served_spec["paths"] == runtime_spec["paths"]
     assert list(served_spec["paths"].keys()) == list(runtime_spec["paths"].keys())
@@ -285,28 +285,29 @@ def test_prebuilt_openapi_extends_with_runtime_extension_router_without_full_bui
         lambda msg, **kwargs: info_logs.append((msg, kwargs)),
     )
 
-    app = create_app()
-    ready_logs = [
-        entry for entry in info_logs if entry[0] == "Prebuilt OpenAPI spec ready"
-    ]
-    assert len(ready_logs) == 1
-    assert ready_logs[0][1]["dropped_paths"] == 0
-    assert ready_logs[0][1]["added_paths"] == 1
+    with patch.object(
+        FastAPI,
+        "openapi",
+        side_effect=AssertionError(
+            "FastAPI.openapi() must not be called when extending baked spec"
+        ),
+    ):
+        app = create_app()
+        ready_logs = [
+            entry for entry in info_logs if entry[0] == "Prebuilt OpenAPI spec ready"
+        ]
+        assert len(ready_logs) == 1
+        assert ready_logs[0][1]["dropped_paths"] == 0
+        assert ready_logs[0][1]["added_paths"] == 1
 
-    def _forbid_openapi() -> dict[str, Any]:
-        raise AssertionError(
-            "app.openapi() must not be called when extending baked spec"
-        )
-
-    app.openapi = _forbid_openapi
-    client = TestClient(app)
-    response = client.get("/openapi.json")
-    assert response.status_code == 200
-    payload = response.json()
-    assert "/cloud-ext/ping" in payload["paths"]
-    assert "get" in payload["paths"]["/cloud-ext/ping"]
-    assert "_ExtensionPingResponse" in payload["components"]["schemas"]
-    assert app.openapi_schema is None
+        client = TestClient(app)
+        response = client.get("/openapi.json")
+        assert response.status_code == 200
+        payload = response.json()
+        assert "/cloud-ext/ping" in payload["paths"]
+        assert "get" in payload["paths"]["/cloud-ext/ping"]
+        assert "_ExtensionPingResponse" in payload["components"]["schemas"]
+        assert app.openapi_schema is None
 
 
 def test_prebuilt_openapi_falls_back_on_component_name_conflict(
@@ -546,24 +547,24 @@ def test_prebuilt_openapi_rewrites_servers_for_custom_root_path(
     monkeypatch.setattr(config, "TRACECAT__API_OPENAPI_SPEC_PATH", str(spec_path))
     monkeypatch.setattr(config, "TRACECAT__API_ROOT_PATH", "/custom-api")
 
-    app = create_app()
+    with patch.object(
+        FastAPI,
+        "openapi",
+        side_effect=AssertionError(
+            "FastAPI.openapi() must not be called for matching prebuilt spec"
+        ),
+    ):
+        app = create_app()
+        client = TestClient(app)
+        response = client.get("/openapi.json")
 
-    def _forbid_openapi() -> dict[str, Any]:
-        raise AssertionError(
-            "app.openapi() must not be called for matching prebuilt spec"
-        )
-
-    app.openapi = _forbid_openapi
-    client = TestClient(app)
-    response = client.get("/openapi.json")
-
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("application/json")
-    assert response.headers["cache-control"] == "public, max-age=300"
-    payload = response.json()
-    assert payload["servers"] == [{"url": "/custom-api"}]
-    assert set(payload["paths"].keys()) == set(baked_spec["paths"].keys())
-    assert app.openapi_schema is None
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/json")
+        assert response.headers["cache-control"] == "public, max-age=300"
+        payload = response.json()
+        assert payload["servers"] == [{"url": "/custom-api"}]
+        assert set(payload["paths"].keys()) == set(baked_spec["paths"].keys())
+        assert app.openapi_schema is None
 
 
 @pytest.mark.parametrize(

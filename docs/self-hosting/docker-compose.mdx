@@ -98,7 +98,7 @@ If you build locally with `docker-compose.local.yml`, substitute that file for `
 
 Once deployed, access your instance at:
 - UI: `http://localhost:${PUBLIC_APP_PORT}`
-- OpenAPI schema: `http://localhost:${PUBLIC_APP_PORT}/api/openapi.json` (Swagger UI at `/api/docs` and ReDoc at `/api/redoc` are off by default; set `TRACECAT__API_DOCS_ENABLED=true` to enable them)
+- OpenAPI schema: `http://localhost:${PUBLIC_APP_PORT}/api/openapi.json` (Swagger UI at `/api/docs` and ReDoc at `/api/redoc` are off by default; set `TRACECAT__API_DOCS_ENABLED=true` to enable them. The served schema is built at image build time with default settings; if you override settings that change the schema (for example `TRACECAT__COOKIE_NAME` or aggregation limits) and need `/openapi.json` to reflect them exactly, set `TRACECAT__API_DOCS_ENABLED=true` to build it in process.)
 - MCP: `http://localhost:${PUBLIC_APP_PORT}/mcp`
 
 <Warning>
