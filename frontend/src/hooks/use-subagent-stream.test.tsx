@@ -3556,12 +3556,13 @@ describe("persistent peer transcript overlay", () => {
       ).toEqual(["Earlier", "Turn 2 after retry"])
     )
 
-    // Turn 1 card must NOT attach to store2's generation 1 or display Turn 2's live reply.
+    // Turn 1 card must NOT attach to store2's generation 1 or display Turn 2's live reply;
+    // it preserves its own detached Turn 1 reply until persisted history catches up.
     expect(
       turn1Card.result.current.messages.flatMap((m) =>
         m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
       )
-    ).toEqual(["Earlier"])
+    ).toEqual(["Earlier", "Turn 1 reply"])
 
     // When Turn 2 settles before checkpointing, Turn 1 card must NOT release store2's snapshot.
     await act(async () => {
@@ -3576,11 +3577,152 @@ describe("persistent peer transcript overlay", () => {
       turn1Card.result.current.messages.flatMap((m) =>
         m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
       )
-    ).toEqual(["Earlier"])
+    ).toEqual(["Earlier", "Turn 1 reply"])
 
     turn2Card.unmount()
     turn1Card.unmount()
     store2.dispose()
     queryClient.clear()
+  })
+
+  it("preserves pending peer-history recovery across store replacement when a retry turn does not invoke the peer", async () => {
+    jest.useFakeTimers()
+    try {
+      const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m0",
+            role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+            parts: [{ type: "text", text: "Earlier" }],
+          },
+        ],
+      } as unknown as AgentSessionsGetSessionVercelResponse)
+      let store = new SubagentStreamStore()
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      let status: ChatStatus = "streaming"
+      let turn1Live = true
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <SubagentStreamContext.Provider
+            value={{ store, workspaceId: "workspace-1", status }}
+          >
+            {children}
+          </SubagentStreamContext.Provider>
+        </QueryClientProvider>
+      )
+
+      // Turn 1 loads earlier saved history (setting adoptedSessionId) and streams an uncheckpointed reply.
+      const turn1Card = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: !turn1Live,
+            isPeer: true,
+            keepLiveOverlay: turn1Live,
+          }),
+        { wrapper }
+      )
+      await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(1))
+      act(() => {
+        for (const [index, chunk] of [
+          { type: "start" as const, messageId: CHILD_ID },
+          { type: "text-start" as const, id: "det-t1" },
+          {
+            type: "text-delta" as const,
+            id: "det-t1",
+            delta: "Pending Turn 1 reply",
+          },
+        ].entries()) {
+          store.ingest({
+            session_id: CHILD_ID,
+            event_id: "det-e1",
+            index,
+            peer: "analyst",
+            stream_time_ms: Date.parse("2025-12-10T00:00:10.000Z"),
+            chunk,
+          })
+        }
+      })
+      await waitFor(() =>
+        expect(
+          turn1Card.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Earlier", "Pending Turn 1 reply"])
+      )
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turn1Live = false
+        turn1Card.rerender()
+      })
+
+      // Later root turn does not invoke this peer, disconnects, and user clicks Retry (new store).
+      const store1 = store
+      const store2 = new SubagentStreamStore()
+      act(() => {
+        store1.dispose()
+        store = store2
+        status = "streaming"
+        turn1Card.rerender()
+      })
+
+      // Buffered Turn 1 reply must stay visible across the store swap.
+      expect(
+        turn1Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Earlier", "Pending Turn 1 reply"])
+
+      // Parent settles while server still hasn't checkpointed; card must keep polling.
+      await act(async () => {
+        await store2.complete()
+        status = "ready"
+        turn1Card.rerender()
+      })
+      expect(turn1Card.result.current.isLoading).toBe(true)
+
+      // Checkpoint finally lands; recovery poll picks it up automatically and stops loading.
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m0",
+            role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+            parts: [{ type: "text", text: "Earlier" }],
+          },
+          {
+            id: "m1",
+            role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:11.000Z" },
+            parts: [{ type: "text", text: "Pending Turn 1 reply" }],
+          },
+        ],
+      } as unknown as AgentSessionsGetSessionVercelResponse)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() =>
+        expect(turn1Card.result.current.isLoading).toBe(false)
+      )
+      expect(
+        turn1Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Earlier", "Pending Turn 1 reply"])
+
+      turn1Card.unmount()
+      store2.dispose()
+      queryClient.clear()
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
   })
 })

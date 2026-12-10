@@ -251,6 +251,7 @@ describe("peer stream helpers and grouping", () => {
         sessionId: CHILD_B,
         peer: "analyst",
         generation: 2,
+        closed: false,
         message: undefined,
       },
     ])
@@ -360,6 +361,7 @@ describe("peer stream helpers and grouping", () => {
         sessionId: CHILD_B,
         peer: "reviewer",
         generation: 3,
+        closed: false,
         message: undefined,
       },
     ])
@@ -423,7 +425,13 @@ describe("peer stream helpers and grouping", () => {
     const message = await waitForText(store, CHILD_A, "Turn 2 reply")
     expect(messageText(message)).toBe("Turn 2 reply")
     expect(store.getPeerSessions()).toEqual([
-      { sessionId: CHILD_A, peer: "analyst", generation: 2, message },
+      {
+        sessionId: CHILD_A,
+        peer: "analyst",
+        generation: 2,
+        closed: false,
+        message,
+      },
     ])
     unsub()
     store.dispose()

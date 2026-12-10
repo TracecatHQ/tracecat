@@ -163,6 +163,12 @@ export function useSubagentTranscript({
     sessionId: string
     generation: number
   } | null>(null)
+  const [detachedRecovery, setDetachedRecovery] = useState<{
+    sessionId: string
+    messages: readonly UIMessage[]
+    baseline: HistoryBaseline
+    startedAtMs: number | undefined
+  } | null>(null)
   const [liveBaseline, setLiveBaseline] = useState<HistoryBaseline>(
     EMPTY_HISTORY_BASELINE
   )
@@ -283,6 +289,60 @@ export function useSubagentTranscript({
     (markedDirtyRef.current?.store !== store ||
       markedDirtyRef.current.sessionId !== sessionId ||
       markedDirtyRef.current.generation !== currentGeneration)
+  // Snapshot the latest active dirty live messages so if `SubagentStreamStore`
+  // is replaced on Retry/reconnect before this peer checkpoints, the card can
+  // detach from the new store without losing its buffered reply or cancelling
+  // pending history recovery.
+  const lastDirtySnapshotRef = useRef<{
+    store: SubagentStreamStore
+    sessionId: string
+    generation: number
+    messages: readonly UIMessage[]
+    baseline: HistoryBaseline
+    startedAtMs: number | undefined
+  } | null>(null)
+  const persistedMessagesRef = useRef<readonly UIMessage[]>([])
+  const dirtyGenerationRef = useRef(dirtyGeneration)
+  dirtyGenerationRef.current = dirtyGeneration
+  const preserveDetachedIfUncheckpointed = useCallback(
+    (
+      target: {
+        store: SubagentStreamStore
+        sessionId: string
+        generation: number
+      } | null,
+      persisted: readonly UIMessage[]
+    ) => {
+      if (!target) return
+      const snap = lastDirtySnapshotRef.current
+      if (
+        !snap ||
+        snap.store !== target.store ||
+        snap.sessionId !== target.sessionId ||
+        snap.generation !== target.generation ||
+        snap.messages.length === 0
+      ) {
+        return
+      }
+      const transformed = transformMessages([...snap.messages])
+      if (
+        hasUncheckpointedLiveParts(
+          persisted,
+          transformed,
+          snap.baseline,
+          snap.startedAtMs
+        )
+      ) {
+        setDetachedRecovery({
+          sessionId: target.sessionId,
+          messages: transformed,
+          baseline: snap.baseline,
+          startedAtMs: snap.startedAtMs,
+        })
+      }
+    },
+    []
+  )
   // Clear stale dirty state if the store/session changed (e.g. reconnect) or
   // if the archived generation this card owned was cleared without further
   // recovery needed. Never wipe a pending transition to a newer owned
@@ -296,6 +356,12 @@ export function useSubagentTranscript({
       dirtyGeneration.generation === ownedGeneration &&
       !ownsLiveGeneration
     if (wrongScope || clearedOwnedArchive) {
+      if (dirtyGeneration.sessionId === sessionId) {
+        preserveDetachedIfUncheckpointed(
+          dirtyGeneration,
+          persistedMessagesRef.current
+        )
+      }
       if (
         ownedLiveRef.current &&
         ownedLiveRef.current.store === dirtyGeneration.store &&
@@ -313,15 +379,22 @@ export function useSubagentTranscript({
     needsDirtyMark,
     ownedGeneration,
     ownsLiveGeneration,
+    preserveDetachedIfUncheckpointed,
     sessionId,
     store,
   ])
   const effectiveDirty = isActiveDirty || needsDirtyMark
+  const activeDetachedRecovery =
+    detachedRecovery && detachedRecovery.sessionId === sessionId
+      ? detachedRecovery
+      : null
+  const hasDetachedRecovery = activeDetachedRecovery !== null
   const [pendingUnobservedRecovery, setPendingUnobservedRecovery] =
     useState(false)
   const recovering =
     (adoptedSessionId !== sessionId && (finished || !parentStreaming)) ||
     (effectiveDirty && parentSettled) ||
+    (hasDetachedRecovery && parentSettled) ||
     (pendingUnobservedRecovery && parentSettled)
   useEffect(() => {
     setRecoveryPaused(false)
@@ -360,6 +433,7 @@ export function useSubagentTranscript({
         : [],
     [chat, persistedSessionId]
   )
+  persistedMessagesRef.current = persistedMessages
   const persistedBaseline = useMemo(
     () => countHistoryBaseline(persistedMessages),
     [persistedMessages]
@@ -375,6 +449,36 @@ export function useSubagentTranscript({
     peer && sessionId ? context?.store.getStartedAtMs(sessionId) : undefined
   const liveStartedAtMsRef = useRef(liveStartedAtMs)
   liveStartedAtMsRef.current = liveStartedAtMs
+  if (
+    isActiveDirty &&
+    store &&
+    sessionId &&
+    ownedGeneration !== null &&
+    effectiveLiveMessages.length > 0
+  ) {
+    lastDirtySnapshotRef.current = {
+      store,
+      sessionId,
+      generation: ownedGeneration,
+      messages: effectiveLiveMessages,
+      baseline: liveBaseline,
+      startedAtMs: liveStartedAtMs,
+    }
+  }
+  const hasUnrecoveredDetached = useMemo(() => {
+    if (
+      !activeDetachedRecovery ||
+      activeDetachedRecovery.messages.length === 0
+    ) {
+      return false
+    }
+    return hasUncheckpointedLiveParts(
+      persistedMessages,
+      activeDetachedRecovery.messages,
+      activeDetachedRecovery.baseline,
+      activeDetachedRecovery.startedAtMs
+    )
+  }, [activeDetachedRecovery, persistedMessages])
   const hasUnrecoveredUnobserved = useMemo(() => {
     if (unobservedSnapshot && transformedUnobservedMessages.length > 0) {
       return hasUncheckpointedLiveParts(
@@ -417,6 +521,7 @@ export function useSubagentTranscript({
       parentSettled &&
       persistedSessionId &&
       !effectiveDirty &&
+      !hasUnrecoveredDetached &&
       ownedGeneration === null &&
       !hasUnrecoveredUnobserved &&
       chat !== undefined &&
@@ -446,6 +551,7 @@ export function useSubagentTranscript({
     chatError,
     context?.store,
     effectiveDirty,
+    hasUnrecoveredDetached,
     hasUnrecoveredUnobserved,
     ownedGeneration,
     parentSettled,
@@ -515,6 +621,12 @@ export function useSubagentTranscript({
           : undefined
       const currentLive = liveMessagesRef.current
       if (currentLive.length === 0) {
+        const persisted = freshChat
+          ? transformMessages(
+              (freshChat.messages ?? []).map(toUIMessage)
+            ).filter((message) => message.role !== "user")
+          : persistedMessagesRef.current
+        preserveDetachedIfUncheckpointed(dirtyGenerationRef.current, persisted)
         setDirtyGeneration(null)
         setLiveBaseline(EMPTY_HISTORY_BASELINE)
         return
@@ -538,7 +650,13 @@ export function useSubagentTranscript({
     return () => {
       cancelled = true
     }
-  }, [isActiveDirty, parentSettled, refetchChat, sessionId])
+  }, [
+    isActiveDirty,
+    parentSettled,
+    preserveDetachedIfUncheckpointed,
+    refetchChat,
+    sessionId,
+  ])
   useEffect(() => {
     if (
       recovering &&
@@ -561,6 +679,7 @@ export function useSubagentTranscript({
       return
     }
     if (!hasEffectiveLive) {
+      preserveDetachedIfUncheckpointed(dirtyGeneration, persistedMessages)
       setDirtyGeneration(null)
       setLiveBaseline(EMPTY_HISTORY_BASELINE)
       return
@@ -578,6 +697,7 @@ export function useSubagentTranscript({
     }
   }, [
     chat,
+    dirtyGeneration,
     effectiveLiveMessages,
     hasEffectiveLive,
     hasPersistedHistory,
@@ -586,13 +706,44 @@ export function useSubagentTranscript({
     liveStartedAtMs,
     parentSettled,
     persistedMessages,
+    preserveDetachedIfUncheckpointed,
     settledRefreshAttempted,
+  ])
+  useEffect(() => {
+    if (!parentSettled || !sessionId || !hasDetachedRecovery || isActiveDirty) {
+      return
+    }
+    if (refetchChat) {
+      void refetchChat()
+    }
+  }, [
+    hasDetachedRecovery,
+    isActiveDirty,
+    parentSettled,
+    refetchChat,
+    sessionId,
+  ])
+  useEffect(() => {
+    if (
+      parentSettled &&
+      activeDetachedRecovery &&
+      hasPersistedHistory &&
+      !hasUnrecoveredDetached
+    ) {
+      setDetachedRecovery(null)
+    }
+  }, [
+    activeDetachedRecovery,
+    hasPersistedHistory,
+    hasUnrecoveredDetached,
+    parentSettled,
   ])
   useEffect(() => {
     if (
       hasPersistedHistory &&
       persistedSessionId &&
       !effectiveDirty &&
+      !hasUnrecoveredDetached &&
       !hasUnrecoveredUnobserved
     ) {
       setAdoptedSessionId(persistedSessionId)
@@ -645,6 +796,13 @@ export function useSubagentTranscript({
     }
     if (
       !hasLoadedPersistedHistory &&
+      hasUnrecoveredDetached &&
+      activeDetachedRecovery
+    ) {
+      return [...activeDetachedRecovery.messages]
+    }
+    if (
+      !hasLoadedPersistedHistory &&
       hasUnrecoveredUnobserved &&
       transformedUnobservedMessages.length > 0
     ) {
@@ -664,6 +822,14 @@ export function useSubagentTranscript({
         liveStartedAtMs
       )
     }
+    if (hasUnrecoveredDetached && activeDetachedRecovery) {
+      return mergePersistedAndLiveMessages(
+        persistedMessages,
+        activeDetachedRecovery.messages,
+        activeDetachedRecovery.baseline,
+        activeDetachedRecovery.startedAtMs
+      )
+    }
     if (
       hasUnrecoveredUnobserved &&
       unobservedSnapshot &&
@@ -678,10 +844,12 @@ export function useSubagentTranscript({
     }
     return persistedMessages
   }, [
+    activeDetachedRecovery,
     activeLiveBaseline,
     chat,
     effectiveLiveMessages,
     hasEffectiveLive,
+    hasUnrecoveredDetached,
     hasUnrecoveredUnobserved,
     liveStartedAtMs,
     hasLoadedPersistedHistory,

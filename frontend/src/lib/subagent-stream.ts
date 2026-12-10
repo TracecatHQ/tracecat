@@ -90,6 +90,8 @@ export type PeerSessionSnapshot = {
   sessionId: string
   peer: string
   generation: number
+  /** True once `complete()` closed this reader (awaiting checkpoint release). */
+  closed: boolean
   message: UIMessage | undefined
 }
 
@@ -277,13 +279,14 @@ export function collectTurnPeers(
     const key = normalizeSessionId(sessionId)
     const existing = byKey.get(key)
     const live = liveByKey.get(key)
+    const liveActive = Boolean(live && !live.closed)
     const liveGeneration = patch.liveGeneration ?? live?.generation
     if (existing) {
       if (patch.peer && existing.peer === "peer") existing.peer = patch.peer
       if (patch.alias && !existing.alias) existing.alias = patch.alias
       if (patch.task && !existing.task) existing.task = patch.task
       if (patch.status) existing.status = patch.status
-      if (patch.isLive || live) existing.isLive = true
+      if (patch.isLive || liveActive) existing.isLive = true
       if (liveGeneration !== undefined) existing.liveGeneration = liveGeneration
       return
     }
@@ -293,7 +296,7 @@ export function collectTurnPeers(
       alias: patch.alias ?? null,
       task: patch.task ?? null,
       status: patch.status ?? null,
-      isLive: Boolean(patch.isLive || live),
+      isLive: Boolean(patch.isLive || liveActive),
       ...(liveGeneration !== undefined ? { liveGeneration } : {}),
     })
   }
@@ -361,7 +364,7 @@ export function collectTurnPeers(
   for (const live of livePeers) {
     upsert(live.sessionId, {
       peer: live.peer,
-      isLive: true,
+      isLive: !live.closed,
       liveGeneration: live.generation,
     })
   }
@@ -835,6 +838,7 @@ export class SubagentStreamStore {
           sessionId: session.sessionId,
           peer: session.peer,
           generation: session.generation,
+          closed: session.closed,
           message: session.message,
         })
       }
@@ -847,6 +851,7 @@ export class SubagentStreamStore {
           item.sessionId === this.peerSnapshot[index]?.sessionId &&
           item.peer === this.peerSnapshot[index]?.peer &&
           item.generation === this.peerSnapshot[index]?.generation &&
+          item.closed === this.peerSnapshot[index]?.closed &&
           item.message === this.peerSnapshot[index]?.message
       )
     if (same) return

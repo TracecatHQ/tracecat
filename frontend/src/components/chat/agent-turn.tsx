@@ -1,7 +1,7 @@
 "use client"
 
 import { type ChatStatus, isToolUIPart, type UIMessage } from "ai"
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import type { ApprovalDecision } from "@/client"
 import {
   getToolRunKey,
@@ -28,7 +28,10 @@ import {
 } from "@/hooks/use-chat-verbosity"
 import { useLivePeerSessions } from "@/hooks/use-subagent-stream"
 import { isUserPrompt } from "@/lib/chat"
-import { collectTurnPeers } from "@/lib/subagent-stream"
+import {
+  collectTurnPeers,
+  type PeerSessionSnapshot,
+} from "@/lib/subagent-stream"
 
 type ThreadMessage = Pick<UIMessage, "id" | "role" | "parts" | "metadata">
 
@@ -280,13 +283,32 @@ export function AgentTurn({
   const policy = useChatVerbosityPolicy()
   const { foldFinishedTurns } = policy
   const livePeers = useLivePeerSessions()
-  // Keep unanchored live peers mounted in the latest turn across disconnects
-  // (`status === "error"`) and settlement until their store snapshots release.
+  // Track peers observed actively streaming during this turn so finished
+  // recovering sessions from an earlier turn never appear as running in an
+  // unrelated later turn, while this turn keeps its own unanchored peers
+  // mounted across disconnects (`status === "error"`) and settlement.
+  const seenActivePeersRef = useRef<Set<string>>(new Set())
   const attachLivePeers = isLive || !isSuperseded
-  const turnPeers = useMemo(
-    () => collectTurnPeers(messages, attachLivePeers ? livePeers : []),
-    [attachLivePeers, livePeers, messages]
-  )
+  if (attachLivePeers) {
+    for (const peer of livePeers) {
+      if (!peer.closed) {
+        seenActivePeersRef.current.add(peer.sessionId.toLowerCase())
+      }
+    }
+  }
+  const turnPeers = useMemo(() => {
+    let attached: readonly PeerSessionSnapshot[] = []
+    if (isLive) {
+      attached = livePeers.filter((peer) => !peer.closed)
+    } else if (!isSuperseded) {
+      attached = livePeers.filter(
+        (peer) =>
+          !peer.closed ||
+          seenActivePeersRef.current.has(peer.sessionId.toLowerCase())
+      )
+    }
+    return collectTurnPeers(messages, attached)
+  }, [isLive, isSuperseded, livePeers, messages])
   const split =
     isLive || !foldFinishedTurns ? null : splitFinishedTurn(messages)
   const [open, setOpen] = useState(false)

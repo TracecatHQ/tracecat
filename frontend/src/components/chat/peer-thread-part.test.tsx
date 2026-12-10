@@ -620,4 +620,58 @@ describe("AgentTurn peer thread grouping", () => {
     ).not.toBeInTheDocument()
     act(() => store.dispose())
   })
+
+  it("does not display a finished recovering peer from turn 1 as running in an unrelated turn 2", async () => {
+    const store = new SubagentStreamStore()
+    // Simulate Turn 1's peer finishing while a Turn 1 card subscriber keeps its snapshot in store.
+    const unsub = store.subscribe(PEER_A, () => {})
+    for (const [index, chunk] of [
+      { type: "start", messageId: PEER_A },
+      { type: "text-start", id: "t1-fin" },
+      { type: "text-delta", id: "t1-fin", delta: "Turn 1 finished output" },
+    ].entries()) {
+      store.ingest({
+        session_id: PEER_A,
+        event_id: "ev-t1-fin",
+        index,
+        peer: "analyst",
+        chunk: chunk as never,
+      })
+    }
+    await store.complete()
+
+    const turn2Messages: UIMessage[] = [
+      {
+        id: "t2-unrelated",
+        role: "assistant",
+        parts: [{ type: "text", text: "Answering directly without peers." }],
+      },
+    ]
+
+    render(
+      <WorkspaceIdProvider workspaceId="workspace-1">
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status: "streaming" }}
+        >
+          <ChatVerbosityContext.Provider value="default">
+            <AgentTurn
+              messages={turn2Messages}
+              startedAt={null}
+              isLive
+              isSuperseded={false}
+              status="streaming"
+              lastMessageId="t2-unrelated"
+            />
+          </ChatVerbosityContext.Provider>
+        </SubagentStreamContext.Provider>
+      </WorkspaceIdProvider>
+    )
+
+    expect(screen.queryByTestId("peer-threads")).not.toBeInTheDocument()
+    expect(screen.queryByText("Turn 1 finished output")).not.toBeInTheDocument()
+    act(() => {
+      unsub()
+      store.dispose()
+    })
+  })
 })
