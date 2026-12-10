@@ -21,11 +21,13 @@ _SERIALIZED_HEADER_VALUE_PATTERN = re.compile(
     r"(?:Authorization|(?:Set-)?Cookie)\b(?P=key_quote)\s*:\s*)"
     r"(?P<value>\"(?:\\.|[^\"\\\r\n])*\"|'(?:\\.|[^'\\\r\n])*')"
 )
-_PEM_BLOCK_PATTERN = re.compile(
-    r"-----BEGIN (?P<label>[A-Z0-9][A-Z0-9 ._/-]{0,63})-----"
-    r".*?"
-    r"-----END (?P=label)-----",
-    re.IGNORECASE | re.DOTALL,
+_PEM_BEGIN_PATTERN = re.compile(
+    r"-----BEGIN (?P<label>[A-Z0-9][A-Z0-9 ._/-]{0,63})-----",
+    re.IGNORECASE,
+)
+_PEM_END_PATTERN = re.compile(
+    r"-----END (?P<label>[A-Z0-9][A-Z0-9 ._/-]{0,63})-----",
+    re.IGNORECASE,
 )
 _JWT_PATTERN = re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")
 _SENSITIVE_VALUE_PATTERN = re.compile(
@@ -83,7 +85,7 @@ def redact_sensitive_text(
     """
 
     sanitized = sanitize_urls_in_text(text)
-    sanitized = _PEM_BLOCK_PATTERN.sub("[redacted PEM block]", sanitized)
+    sanitized = _redact_pem_blocks(sanitized)
     for value in sensitive_values:
         if len(value) < 4:
             continue
@@ -108,6 +110,41 @@ def redact_sensitive_text(
     if redact_emails:
         sanitized = _EMAIL_PATTERN.sub("[redacted email]", sanitized)
     return sanitized
+
+
+def _redact_pem_blocks(text: str) -> str:
+    """Replace complete PEM blocks in O(n) time without regex backtracking."""
+    if "-----" not in text:
+        return text
+    ends_by_label: dict[str, list[tuple[int, int]]] = {}
+    for end_match in _PEM_END_PATTERN.finditer(text):
+        label = end_match.group("label").upper()
+        ends_by_label.setdefault(label, []).append(end_match.span())
+    if not ends_by_label:
+        return text
+    parts: list[str] = []
+    end_indices: dict[str, int] = {}
+    pos = 0
+    for begin_match in _PEM_BEGIN_PATTERN.finditer(text):
+        if begin_match.start() < pos:
+            continue
+        label = begin_match.group("label").upper()
+        ends = ends_by_label.get(label)
+        if not ends:
+            continue
+        i = end_indices.get(label, 0)
+        while i < len(ends) and ends[i][0] < begin_match.end():
+            i += 1
+        end_indices[label] = i
+        if i >= len(ends):
+            continue
+        parts.append(text[pos : begin_match.start()])
+        parts.append("[redacted PEM block]")
+        pos = ends[i][1]
+    if pos == 0:
+        return text
+    parts.append(text[pos:])
+    return "".join(parts)
 
 
 def _redact_basic_auth(match: re.Match[str]) -> str:

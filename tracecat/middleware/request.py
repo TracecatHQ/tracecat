@@ -159,7 +159,8 @@ _UNPRINTABLE_PATTERN = re.compile(r"[^\x20-\x7e]")
 # Scrub any token after Basic or Bearer in User-Agent logs, including opaque
 # tokens (e.g. `Basic sk-abc123`) that do not decode to RFC 7617 `user:pass`.
 _UA_AUTH_SCHEME_PATTERN = re.compile(
-    r"(?i)\b(?P<prefix>(?:Basic|Bearer)[ \t]+)(?!\[redacted\b)"
+    r"(?i)\b(?P<prefix>(?:Basic|Bearer)[ \t]+)"
+    r"(?!\[redacted(?: token)?\](?:$|[\s,;}\)\"']))"
     r'(?:"(?:\\.|[^"\\\r\n])*(?:"|\\?(?=[\r\n]|$))'
     r"|'(?:\\.|[^'\\\r\n])*(?:'|\\?(?=[\r\n]|$))"
     r"|[^\s,;}\)\"']+)"

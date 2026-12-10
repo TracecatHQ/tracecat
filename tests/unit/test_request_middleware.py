@@ -299,6 +299,7 @@ def test_request_log_context_scrubs_credentials_keeps_emails_and_caps_user_agent
         ("Scanner Basic ajpr", "ajpr"),
         ("Scanner Basic OnA=", "OnA="),
         ("Scanner Basic sk-abc123", "sk-abc123"),
+        ("Scanner Basic [redacted]sk-abc123", "sk-abc123"),
         ("Scanner secret=Basic sk-abc123", "sk-abc123"),
         (
             "Scanner Basic eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.synthetic_sig",

@@ -41,6 +41,27 @@ def test_create_token_dict_records_client_metadata() -> None:
     assert token_dict["last_seen_at"] is not None
 
 
+def test_create_token_dict_truncates_user_agent_to_column_limit() -> None:
+    strategy, _ = _strategy()
+    user = MagicMock(id=uuid.uuid4())
+    long_ua = "Mozilla/5.0 " + "x" * 1012
+    assert len(long_ua) == 1024
+    token = ctx_request_audit.set(
+        RequestAuditContext(
+            client_ip="203.0.113.7",
+            user_agent="browser/other",
+            raw_user_agent=long_ua,
+        )
+    )
+    try:
+        token_dict = strategy._create_access_token_dict(user)
+    finally:
+        ctx_request_audit.reset(token)
+
+    assert token_dict["user_agent"] == long_ua[:512]
+    assert len(token_dict["user_agent"]) == 512
+
+
 def test_create_token_dict_without_request_context() -> None:
     strategy, _ = _strategy()
     token_dict = strategy._create_access_token_dict(MagicMock(id=uuid.uuid4()))
