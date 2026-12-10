@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import orjson
 import pytest
-from aiohttp import ClientSSLError, SocketTimeoutError
+from aiohttp import ClientSSLError, ServerFingerprintMismatch, SocketTimeoutError
 from aiohttp.client_reqrep import ConnectionKey
 from botocore.exceptions import (
     ClientError,
@@ -165,6 +165,19 @@ def _ssl_error_with_aiohttp_context() -> SSLError:
         return exc
 
 
+def _endpoint_error_wrapping_fingerprint_mismatch() -> EndpointConnectionError:
+    """Build the aiobotocore chain when ServerFingerprintMismatch hits ClientConnectionError."""
+    try:
+        try:
+            raise ServerFingerprintMismatch(
+                b"expected", b"got", "s3.us-east-1.amazonaws.com", 443
+            )
+        except ServerFingerprintMismatch as cause:
+            raise EndpointConnectionError(endpoint_url=_ENDPOINT_URL) from cause
+    except EndpointConnectionError as exc:
+        return exc
+
+
 def _s3_client_error(
     status_code: int, code: str, operation: str = "GetObject"
 ) -> ClientError:
@@ -218,6 +231,10 @@ _NON_RETRYABLE_STORAGE_FAULTS: list[Any] = [
     pytest.param(
         _ssl_error_with_aiohttp_context,
         id="ssl-error-with-aiohttp-context",
+    ),
+    pytest.param(
+        _endpoint_error_wrapping_fingerprint_mismatch,
+        id="endpoint-error-wrapping-fingerprint-mismatch",
     ),
     pytest.param(
         lambda: _s3_client_error(403, "AccessDenied"),

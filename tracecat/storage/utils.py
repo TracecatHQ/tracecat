@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import math
+import ssl
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -52,7 +53,12 @@ _TRANSIENT_S3_ERROR_CODES = frozenset(
         "TooManyRequestsException",
     }
 )
-_NON_RETRYABLE_TLS_ERRORS = (SSLError, ClientSSLError, ServerFingerprintMismatch)
+_NON_RETRYABLE_TLS_ERRORS = (
+    SSLError,
+    ClientSSLError,
+    ServerFingerprintMismatch,
+    ssl.SSLError,
+)
 
 
 def _is_transient_s3_client_error(exc: ClientError) -> bool:
@@ -62,10 +68,65 @@ def _is_transient_s3_client_error(exc: ClientError) -> bool:
             status_code in _TRANSIENT_S3_STATUS_CODES
         ):
             return True
+        case {"ResponseMetadata": {"HTTPStatusCode": 501}}:
+            return False
         case {"Error": {"Code": str(code)}} if code in _TRANSIENT_S3_ERROR_CODES:
             return True
         case _:
             return False
+
+
+def _is_retryable_exception_node(exc: BaseException) -> bool:
+    if isinstance(
+        exc,
+        HTTPClientError
+        | BotoConnectionError
+        | IncompleteReadError
+        | ClientPayloadError
+        | ClientConnectionError,
+    ):
+        return True
+    return isinstance(exc, ClientError) and _is_transient_s3_client_error(exc)
+
+
+def _is_retryable_storage_error_chain(
+    exc: BaseException,
+    active_groups: frozenset[int] = frozenset(),
+) -> bool:
+    seen: set[int] = set()
+    stack: list[BaseException | None] = [exc]
+    groups: list[BaseExceptionGroup[BaseException]] = []
+    matched_retryable = False
+
+    while stack:
+        current = stack.pop()
+        if current is None:
+            continue
+        current_id = id(current)
+        if current_id in seen:
+            continue
+        seen.add(current_id)
+        if isinstance(current, _NON_RETRYABLE_TLS_ERRORS):
+            return False
+        if isinstance(current, BaseExceptionGroup):
+            if current_id not in active_groups:
+                groups.append(current)
+        elif _is_retryable_exception_node(current):
+            matched_retryable = True
+        stack.append(current.__cause__)
+        stack.append(current.__context__)
+
+    if matched_retryable:
+        return True
+
+    for group in groups:
+        next_active = active_groups | {id(group)}
+        if any(
+            _is_retryable_storage_error_chain(child, next_active)
+            for child in group.exceptions
+        ):
+            return True
+    return False
 
 
 def is_retryable_storage_transport_error(exc: BaseException) -> bool:
@@ -76,39 +137,14 @@ def is_retryable_storage_transport_error(exc: BaseException) -> bool:
     ConnectionClosedError, ProxyConnectionError, IncompleteReadError),
     aiohttp connection and payload errors (excluding TLS/fingerprint errors),
     and transient S3 5xx/timeout/throttling ClientErrors. Excludes TLS errors
-    (SSLError, ClientSSLError, ServerFingerprintMismatch), permanent 4xx/501
+    (SSLError, ClientSSLError, ServerFingerprintMismatch, ssl.SSLError)
+    anywhere in an exception's cause/context chain, permanent 4xx/501
     ClientErrors (AccessDenied, NoSuchKey, NoSuchBucket, NotImplemented),
     integrity failures, and validation/data errors. Walk the exception chain so
-    a wrapped transport error is still detected.
+    a wrapped transport error is still detected, and evaluate exception group
+    members independently.
     """
-    seen: set[int] = set()
-    stack: list[BaseException | None] = [exc]
-    while stack:
-        current = stack.pop()
-        if current is None:
-            continue
-        current_id = id(current)
-        if current_id in seen:
-            continue
-        seen.add(current_id)
-        if isinstance(current, _NON_RETRYABLE_TLS_ERRORS):
-            continue
-        if isinstance(
-            current,
-            HTTPClientError
-            | BotoConnectionError
-            | IncompleteReadError
-            | ClientPayloadError
-            | ClientConnectionError,
-        ):
-            return True
-        if isinstance(current, ClientError) and _is_transient_s3_client_error(current):
-            return True
-        if isinstance(current, BaseExceptionGroup):
-            stack.extend(current.exceptions)
-        stack.append(current.__cause__)
-        stack.append(current.__context__)
-    return False
+    return _is_retryable_storage_error_chain(exc)
 
 
 async def retry_storage_transport_error[T](

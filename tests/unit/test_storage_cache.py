@@ -2,6 +2,7 @@
 
 import asyncio
 import multiprocessing
+import ssl
 import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -77,6 +78,40 @@ def _ssl_error_with_aiohttp_context() -> SSLError:
         except ClientSSLError as cause:
             raise SSLError(endpoint_url=_S3_ENDPOINT, error=cause)  # noqa: B904
     except SSLError as exc:
+        return exc
+
+
+def _endpoint_error_wrapping_fingerprint_mismatch() -> EndpointConnectionError:
+    """Build the aiobotocore chain when ServerFingerprintMismatch hits ClientConnectionError."""
+    try:
+        try:
+            raise ServerFingerprintMismatch(
+                b"expected", b"got", "s3.us-east-1.amazonaws.com", 443
+            )
+        except ServerFingerprintMismatch as cause:
+            raise EndpointConnectionError(endpoint_url=_S3_ENDPOINT) from cause
+    except EndpointConnectionError as exc:
+        return exc
+
+
+def _streaming_error_wrapping_client_ssl() -> ResponseStreamingError:
+    """Build the aiobotocore chain when ClientSSLError occurs mid-stream."""
+    try:
+        try:
+            raise ClientSSLError(_CONN_KEY, OSError("tls renegotiation failed"))
+        except ClientSSLError as cause:
+            raise ResponseStreamingError(error=cause)  # noqa: B904
+    except ResponseStreamingError as exc:
+        return exc
+
+
+def _http_client_error_wrapping_stdlib_ssl() -> HTTPClientError:
+    try:
+        try:
+            raise ssl.SSLError("TLSV1_ALERT_UNKNOWN_CA")
+        except ssl.SSLError as cause:
+            raise HTTPClientError(error=cause)  # noqa: B904
+    except HTTPClientError as exc:
         return exc
 
 
@@ -405,6 +440,18 @@ class TestBlobStorageTransportRetries:
                 id="botocore-ssl-error-with-aiohttp-context",
             ),
             pytest.param(
+                _endpoint_error_wrapping_fingerprint_mismatch(),
+                id="endpoint-error-wrapping-fingerprint-mismatch",
+            ),
+            pytest.param(
+                _streaming_error_wrapping_client_ssl(),
+                id="streaming-error-wrapping-client-ssl",
+            ),
+            pytest.param(
+                _http_client_error_wrapping_stdlib_ssl(),
+                id="http-client-error-wrapping-stdlib-ssl",
+            ),
+            pytest.param(
                 ClientSSLError(_CONN_KEY, OSError("cert verify failed")),
                 id="aiohttp-client-ssl-error",
             ),
@@ -433,6 +480,10 @@ class TestBlobStorageTransportRetries:
             pytest.param(
                 _s3_client_error(status_code=501, code="NotImplemented"),
                 id="s3-501-not-implemented",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=501, code="InternalError"),
+                id="s3-501-overrides-transient-code",
             ),
             pytest.param(
                 _s3_client_error(),
