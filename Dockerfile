@@ -78,6 +78,12 @@ RUN python -m compileall -q -j0 --invalidation-mode checked-hash \
 # The legacy DuckDB CLI only installs its version's extensions and is then
 # removed; the CLI wrapper and init script stay on DUCKDB_VERSION. Its json
 # extension is skipped because the legacy Python package links json statically.
+#
+# The init script caps async_threads before loading httpfs. DuckDB 2.0 defaults
+# to 32 async I/O threads and httpfs starts them on load; with the worker pool
+# that overruns the run_python sandbox's 64-task RLIMIT_NPROC on hosts with 8
+# or more cores, and the CLI aborts. 4 matches what core.duckdb derives for a
+# 64-task cap; a script that needs more can SET async_threads itself.
 RUN set -eu; \
     arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
     case "${arch}" in \
@@ -131,6 +137,7 @@ RUN set -eu; \
     rm -rf /tmp/ddbext /tmp/duckdb-legacy; \
     printf '%s\n' \
         "SET extension_directories = ['/usr/local/lib/duckdb/extensions'];" \
+        "SET async_threads = 4;" \
         "LOAD httpfs;" \
         "LOAD inet;" \
         "LOAD fts;" \
@@ -142,7 +149,8 @@ RUN set -eu; \
     chmod 0755 /usr/local/bin/duckdb; \
     jq --version; \
     duckdb --version; \
-    test "$(duckdb -csv -noheader -c "SELECT count(*) FROM duckdb_extensions() WHERE extension_name IN ('json', 'httpfs', 'inet', 'fts') AND installed AND loaded;")" = "4"
+    test "$(duckdb -csv -noheader -c "SELECT count(*) FROM duckdb_extensions() WHERE extension_name IN ('json', 'httpfs', 'inet', 'fts') AND installed AND loaded;")" = "4"; \
+    test "$(duckdb -csv -noheader -c "SELECT current_setting('async_threads');")" = "4"
 
 # Offline static-analysis tools, also shared by run_python and agent sandboxes.
 # The Debian packages are pinned to exact versions, so a Bookworm point release
