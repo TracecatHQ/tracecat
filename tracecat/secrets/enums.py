@@ -73,11 +73,10 @@ class SecretResolutionErrorCode(StrEnum):
     CREDENTIAL_MISSING = "credential_missing"
 
 
-# Unmapped, new, or ambiguous codes (such as ASSUME_ROLE_FAILED, AUTH_FAILED,
-# and UNKNOWN, which mix permanent and transient provider causes) retry;
-# genuinely bad credentials remain cancellable and surface via retry telemetry,
-# while failing a run on a transient provider blip is the incident class
-# ENG-2878 addresses.
+# Used by agent preset preparation (`tracecat/agent/preset/activities.py`),
+# where unmapped, new, or ambiguous codes (such as ASSUME_ROLE_FAILED,
+# AUTH_FAILED, and UNKNOWN, which mix permanent and transient provider causes)
+# remain retryable under Temporal's bounded activity retry policy.
 PERMANENT_SECRET_RESOLUTION_ERROR_CODES: frozenset[SecretResolutionErrorCode] = (
     frozenset(
         {
@@ -100,9 +99,9 @@ PERMANENT_SECRET_RESOLUTION_ERROR_CODES: frozenset[SecretResolutionErrorCode] = 
 
 # Codes that unambiguously indicate a transient external-store outage or
 # rate-limit. Uncapped pre-start action re-dispatch (`NotStarted`) only
-# retries these codes so revoked/invalid tenant credentials (`AUTH_FAILED`,
-# `ASSUME_ROLE_FAILED`) and unclassified errors (`UNKNOWN`) fail immediately
-# instead of looping indefinitely or paging on-call as platform incidents.
+# retries codes listed here (so new transient codes must be added explicitly)
+# and fails immediately on revoked/invalid tenant credentials (`AUTH_FAILED`,
+# `ASSUME_ROLE_FAILED`) and unclassified errors (`UNKNOWN`).
 TRANSIENT_SECRET_RESOLUTION_ERROR_CODES: frozenset[SecretResolutionErrorCode] = (
     frozenset(
         {

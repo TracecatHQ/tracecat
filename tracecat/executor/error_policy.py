@@ -274,7 +274,7 @@ _PLATFORM_PREPARE_IO_EXCEPTIONS: tuple[type[Exception], ...] = (
     httpx.TimeoutException,
     httpx.NetworkError,
     httpx.ProxyError,
-    httpx.ProtocolError,
+    httpx.RemoteProtocolError,
     OSError,
     TimeoutError,
 )

@@ -269,6 +269,10 @@ def test_backend_initialization_error_is_retryable_platform_error() -> None:
             EndpointConnectionError(endpoint_url="https://sts.example.com"),
             id="botocore-endpoint",
         ),
+        pytest.param(
+            httpx.RemoteProtocolError("server disconnected"),
+            id="httpx-remote-protocol",
+        ),
     ],
 )
 def test_prepare_shared_context_classifies_platform_io_as_retryable(
@@ -388,6 +392,7 @@ def test_prepare_shared_context_leaves_user_and_deterministic_errors_unclassifie
         UnknownRegionError(region_name="mars-north-1", error_msg="unknown region"),
         ProfileNotFound(profile="custom"),
         httpx.UnsupportedProtocol("bad scheme"),
+        httpx.LocalProtocolError("malformed client request"),
         aiohttp.InvalidURL("not-a-url"),
     ]
     for error in non_platform_errors:
