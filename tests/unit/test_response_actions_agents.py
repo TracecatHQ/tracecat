@@ -19,8 +19,8 @@ from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
-from tracecat.cases.schemas import CaseCreate
-from tracecat.cases.service import CasesService
+from tracecat.cases.schemas import CaseCreate, CaseTaskCreate
+from tracecat.cases.service import CasesService, CaseTasksService
 from tracecat.db.models import (
     AgentPreset,
     AgentSession,
@@ -33,16 +33,22 @@ from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.pagination import PageParams
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.response_actions.check_runs import start_check_run
+from tracecat.response_actions.check_runs import (
+    build_run_inputs,
+    start_check_run,
+    start_run,
+)
 from tracecat.response_actions.enums import ResponseActionKind
 from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
     ResponseActionCall,
     ResponseActionCheckRunCreate,
     ResponseActionCreate,
+    ResponseActionRunCreate,
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
+from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
@@ -305,6 +311,64 @@ async def test_an_agent_runs_as_one_step_in_a_session_listed_under_the_case(
         )
     )
     assert linked.all() == [target.agent_session_id]
+
+
+async def test_a_run_from_a_case_task_starts_on_the_task_in_its_session(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    delete = await _delete_database(service)
+    case = await CasesService(session=session, role=svc_role).create_case(
+        CaseCreate(
+            summary="Database exposed",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.MEDIUM,
+        )
+    )
+    task = await CaseTasksService(session, svc_role).create_task(
+        case.id,
+        CaseTaskCreate(
+            title="Delete the database",
+            response_action_id=delete.id,
+            default_trigger_values={"db_instance_id": "db-1", "region": "us-east-1"},
+        ),
+    )
+    executions = _Executions()
+
+    payload, run_task = await build_run_inputs(
+        service,
+        delete,
+        ResponseActionRunCreate(
+            case_task_id=task.id, inputs={"db_instance_id": "db-2"}
+        ),
+    )
+    assert run_task is not None
+    response = await start_run(
+        service,
+        cast(WorkflowExecutionsService, executions),
+        delete,
+        payload,
+        task=run_task,
+    )
+
+    (started,) = executions.started
+    assert started["payload"] == {
+        "db_instance_id": "db-2",
+        "region": "us-east-1",
+        "case_id": str(case.id),
+        "task_id": str(task.id),
+    }
+    assert started["correlation_id"] == build_case_task_correlation_id(task.id)
+    agent_session_id = response["agent_session_id"]
+    runs = await service.agent_run_sessions([response["wf_exec_id"]])
+    assert runs[response["wf_exec_id"]].session_id == agent_session_id
+    linked = await session.scalars(
+        select(CaseAgentSessionInteraction.agent_session_id).where(
+            CaseAgentSessionInteraction.case_id == case.id
+        )
+    )
+    assert linked.all() == [agent_session_id]
 
 
 async def test_a_run_that_fails_to_start_leaves_no_agent_session(
