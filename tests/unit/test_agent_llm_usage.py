@@ -725,6 +725,37 @@ def test_messages_stream_without_usage_is_not_counted() -> None:
     assert usage is not None and usage.is_empty
 
 
+@pytest.mark.parametrize(
+    ("route_path", "events"),
+    [
+        pytest.param(
+            "/v1/messages",
+            b'data: {"type": "message_start", "message": {"usage": {"input_tokens": 7}}}\n\n'
+            b'data: {"type": "message_stop"}',
+            id="messages",
+        ),
+        pytest.param(
+            "/v1/chat/completions",
+            b'data: {"choices": [], "usage": {"prompt_tokens": 7}}',
+            id="chat-completions",
+        ),
+    ],
+)
+def test_stream_ending_without_a_blank_line_is_counted(
+    route_path: str, events: bytes
+) -> None:
+    meter = LLMUsageMeter.for_response(
+        method="POST",
+        route_path=route_path,
+        status_code=200,
+        content_type="text/event-stream",
+    )
+    assert meter is not None
+    meter.observe(events)
+    usage = meter.finish()
+    assert usage is not None and usage.input_tokens == 7
+
+
 @pytest.mark.anyio
 async def test_record_llm_usage_skips_calls_without_usage(
     monkeypatch: pytest.MonkeyPatch,

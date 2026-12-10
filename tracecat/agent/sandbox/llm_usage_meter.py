@@ -102,10 +102,7 @@ class LLMUsageMeter:
             return
         if self._streaming:
             for frame in self._frames.frames(chunk):
-                if not _METERED_FRAME.search(frame):
-                    continue
-                if (payload := sse_data(frame)) is not None:
-                    self._observe_event(payload)
+                self._observe_frame(frame)
             return
         self._json_body += chunk
         if len(self._json_body) > LLM_MAX_BODY_SIZE:
@@ -117,11 +114,20 @@ class LLMUsageMeter:
         """Return the call's usage after the upstream body ended cleanly."""
         if self._overflowed:
             return None
-        if not self._streaming:
+        if self._streaming:
+            # Upstream may close after the final event without its blank line.
+            self._observe_frame(self._frames.remainder())
+        else:
             self._observe_json_body()
         if not self._completed:
             return None
         return _USAGE_PARSERS[self._route_path](self._usage)
+
+    def _observe_frame(self, frame: bytes) -> None:
+        if not _METERED_FRAME.search(frame):
+            return
+        if (payload := sse_data(frame)) is not None:
+            self._observe_event(payload)
 
     def _observe_json_body(self) -> None:
         try:
