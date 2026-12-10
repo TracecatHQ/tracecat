@@ -4,10 +4,10 @@ from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
-from litellm.llms.anthropic.experimental_pass_through.adapters.transformation import (
+from litellm.llms.anthropic.messages.adapters.transformation import (
     LiteLLMAnthropicMessagesAdapter,
 )
-from litellm.llms.anthropic.experimental_pass_through.responses_adapters.transformation import (
+from litellm.llms.anthropic.messages.responses_adapters.transformation import (
     LiteLLMAnthropicToResponsesAPIAdapter,
 )
 from litellm.types.llms.anthropic import (
@@ -234,7 +234,7 @@ def test_tool_cap_rotates_deferred_window_by_recency_and_pins_tool_choice(
     )
 
     adapter = LiteLLMAnthropicToResponsesAPIAdapter()
-    translated = adapter.translate_request(request)
+    translated = cast(dict[str, Any], adapter.translate_request(request))
     kept_names = {tool["name"] for tool in translated["tools"]}
 
     assert len(translated["tools"]) == PROVIDER_MAX_TOOLS_PER_REQUEST
@@ -291,7 +291,7 @@ def test_oversized_single_tool_search_still_stays_within_cap(
     # Calling apply_patch a second time stays idempotent.
     apply_patch()
     adapter = LiteLLMAnthropicToResponsesAPIAdapter()
-    translated = adapter.translate_request(request)
+    translated = cast(dict[str, Any], adapter.translate_request(request))
     kept_names = [tool["name"] for tool in translated["tools"]]
     assert len(kept_names) == PROVIDER_MAX_TOOLS_PER_REQUEST
     assert "ToolSearch" in kept_names

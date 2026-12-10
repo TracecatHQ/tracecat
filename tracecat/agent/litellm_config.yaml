@@ -61,6 +61,8 @@ model_list:
 general_settings:
   custom_auth: tracecat.agent.gateway.user_api_key_auth
   database_url: null
+  # custom_auth authenticates every request; no master key is issued.
+  dangerously_permit_weak_or_unset_master_key: true
 
 router_settings:
   # Credentials are injected per request, so each caller's key becomes its own

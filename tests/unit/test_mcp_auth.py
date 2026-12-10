@@ -217,8 +217,6 @@ def test_metadata_advertises_private_key_jwt_and_public_client_auth(
     assert set(payload["token_endpoint_auth_methods_supported"]) == {
         "none",
         "private_key_jwt",
-        "client_secret_post",
-        "client_secret_basic",
     }
 
 
@@ -296,8 +294,13 @@ def test_create_mcp_auth_registration_defaults_scope_without_refresh_when_disabl
     assert registration["scope"] == "openid profile email"
 
 
+@pytest.mark.parametrize(
+    "requested_auth_method",
+    [None, "none", "client_secret_post", "client_secret_basic"],
+)
 def test_create_mcp_auth_metadata_matches_public_client_registration(
     monkeypatch: pytest.MonkeyPatch,
+    requested_auth_method: str | None,
 ) -> None:
     client = _build_test_client(monkeypatch)
 
@@ -305,16 +308,15 @@ def test_create_mcp_auth_metadata_matches_public_client_registration(
     assert metadata_response.status_code == 200
     metadata = metadata_response.json()
 
-    registration_response = client.post(
-        "/register",
-        json={
-            "client_name": "codex-test",
-            "redirect_uris": ["http://localhost:3333/callback"],
-            "grant_types": ["authorization_code", "refresh_token"],
-            "response_types": ["code"],
-            "token_endpoint_auth_method": "none",
-        },
-    )
+    request_body = {
+        "client_name": "codex-test",
+        "redirect_uris": ["http://localhost:3333/callback"],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+    }
+    if requested_auth_method is not None:
+        request_body["token_endpoint_auth_method"] = requested_auth_method
+    registration_response = client.post("/register", json=request_body)
 
     assert registration_response.status_code == 201
     registration = registration_response.json()

@@ -263,10 +263,9 @@ if sys.platform.startswith("linux") and os.path.isdir("/proc/self/fd"):
 # Simulate worker post_fork and verify worker-local handlers are rehydrated with guarded transport.
 app.cfg.post_fork(None, None)
 assert proxy_server._license_check.http_handler is not None
-assert proxy_server.jwt_handler.http_handler is not None
+assert proxy_server.jwt_http_handler.client is not None
 for handler in (
     litellm.vertex_fine_tuning_apis_instance.async_handler,
-    litellm.vertex_ai_files_instance.async_httpx_client,
     litellm.bedrock_files_instance.async_httpx_client,
     proxy_server.proxy_logging_obj.slack_alerting_instance.async_http_handler,
 ):

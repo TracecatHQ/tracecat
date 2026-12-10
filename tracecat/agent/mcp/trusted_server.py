@@ -29,7 +29,6 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.tools.base import Tool, ToolResult
 from fastmcp.utilities.versions import VersionSpec
-from mcp.types import CallToolRequest, CallToolResult, ServerResult, TextContent
 from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import select
@@ -280,25 +279,21 @@ class TokenScopedFastMCP(FastMCP[None]):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._tool_cache: OrderedDict[str, CachedToolCatalog] = OrderedDict()
-        handlers = self._mcp_server.request_handlers
-        call_tool = handlers[CallToolRequest]
 
-        async def refuse_deferred_then_call(req: CallToolRequest) -> ServerResult:
-            # On a tool cache miss the SDK's call handler runs tools/list
-            # first, which builds the token's catalog: that resolves user MCP
-            # credentials and runs remote discovery. Refuse before it.
-            try:
-                _refuse_deferred_call(req.params.name)
-            except ToolError as e:
-                return ServerResult(
-                    CallToolResult(
-                        content=[TextContent(type="text", text=str(e))],
-                        isError=True,
-                    )
-                )
-            return await call_tool(req)
-
-        handlers[CallToolRequest] = refuse_deferred_then_call
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        version: VersionSpec | None = None,
+        run_middleware: bool = True,
+    ) -> ToolResult:
+        # Tool lookup builds the token's catalog, which resolves user MCP
+        # credentials and runs remote discovery. Refuse before it.
+        _refuse_deferred_call(name)
+        return await super().call_tool(
+            name, arguments, version=version, run_middleware=run_middleware
+        )
 
     async def _catalog_from_request(
         self,
@@ -844,7 +839,7 @@ async def _call_stdio_mcp_tool(
     except StdioMCPCallUnsupportedError as e:
         raise ToolError(str(e)) from None
     text = flatten_mcp_content_blocks(result.content)
-    if result.isError:
+    if result.is_error:
         raise ToolError(text or f"User MCP tool '{tool_name}' failed")
     return text
 

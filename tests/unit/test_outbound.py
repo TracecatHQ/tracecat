@@ -114,6 +114,7 @@ def network(monkeypatch: pytest.MonkeyPatch) -> RecordingBackend:
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9999")
     backend = RecordingBackend()
     monkeypatch.setattr("tracecat.outbound.AnyIOBackend", lambda: backend)
+    monkeypatch.setattr("tracecat.outbound.HTTPCore2AnyIOBackend", lambda: backend)
     monkeypatch.setattr(config, "TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS", ())
     return backend
 
@@ -319,7 +320,8 @@ async def test_managed_custom_provider_uses_guarded_handler(
 ) -> None:
     handler = OutboundLLMHTTPHandler()
     try:
-        with pytest.raises(APIError) as exc_info:
+        # LiteLLM raises PermissionDeniedError for 403s since 1.112.
+        with pytest.raises(PermissionDeniedError) as exc_info:
             await litellm.acompletion(
                 model="vendor/synthetic-model",
                 custom_llm_provider="hosted_vllm",
@@ -443,7 +445,8 @@ async def test_gateway_hook_installs_guard_for_custom_provider(
         call_type="completion",
     )
     try:
-        with pytest.raises(APIError) as exc_info:
+        # LiteLLM raises PermissionDeniedError for 403s since 1.112.
+        with pytest.raises(PermissionDeniedError) as exc_info:
             await litellm.acompletion(
                 **data,
                 messages=[{"role": "user", "content": "hello"}],
@@ -554,18 +557,8 @@ async def test_gateway_credential_urls_use_guarded_transport(
     network: RecordingBackend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Neither the process switch nor a caller's request may pick native I/O.
     monkeypatch.setenv("LITELLM_RUST", "true")
-    # Make the native path available on every test platform, but never let a
-    # regression perform real I/O outside the recording socket backend.
-    monkeypatch.setattr(
-        "litellm.rust_bridge.chat_completions._load_rust_decline",
-        lambda: Mock(return_value=None),
-    )
-    native_request = AsyncMock(side_effect=AssertionError("Unguarded native request"))
-    monkeypatch.setattr(
-        "litellm.rust_bridge.chat_completions.load_rust_achat_completions",
-        lambda: native_request,
-    )
     resolver = AsyncMock(wraps=resolve_outbound_addresses)
     monkeypatch.setattr("tracecat.outbound.resolve_outbound_addresses", resolver)
     base = "http://127.0.0.1/v1" if private else "https://8.8.8.8/v1"
@@ -665,7 +658,6 @@ async def test_gateway_credential_urls_use_guarded_transport(
             assert isinstance(result, litellm.ModelResponse)
             assert result.choices[0].message.content == "hello"
             assert network.connections == [("8.8.8.8", 443)]
-        native_request.assert_not_awaited()
         resolver.assert_awaited()
     finally:
         if handler._outbound_http_handler is not None:
@@ -1130,3 +1122,62 @@ def test_outbound_ssl_context_cache_isolates_across_threads(
     assert worker_ctxs[0] is worker_ctxs[1]
     assert worker_ctxs[0] is not main_ctx
     _cached_default_ssl_context.cache_clear()
+
+
+def test_litellm_default_handlers_use_guarded_transport() -> None:
+    from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
+
+    from tracecat.agent.gateway_outbound import install_outbound_http_policy
+    from tracecat.outbound import OutboundHTTPTransport
+
+    install_outbound_http_policy()
+    client = AsyncHTTPHandler().client
+    assert isinstance(client._transport, OutboundHTTPTransport)
+    assert client._mounts == {}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("model", "extra"),
+    [
+        ("azure_ai/claude-sonnet-4-5", {"api_key": "synthetic"}),
+        (
+            "bedrock/anthropic.claude-sonnet-4-5-20250929-v1:0",
+            {
+                "aws_access_key_id": "synthetic",
+                "aws_secret_access_key": "synthetic",
+                "aws_region_name": "us-east-1",
+            },
+        ),
+    ],
+)
+async def test_native_claude_messages_cannot_bypass_guard(
+    model: str,
+    extra: dict[str, Any],
+    network: RecordingBackend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # LiteLLM serves Claude Messages natively on these providers.
+    resolver = AsyncMock(wraps=resolve_outbound_addresses)
+    monkeypatch.setattr("tracecat.outbound.resolve_outbound_addresses", resolver)
+    with pytest.raises(
+        (
+            APIError,
+            APIConnectionError,
+            InternalServerError,
+            PermissionDeniedError,
+            DisallowedUrlError,
+            BaseLLMException,
+        )
+    ):
+        await create_anthropic_message(
+            model=model,
+            api_base="http://127.0.0.1/v1",
+            num_retries=0,
+            max_retries=0,
+            messages=[{"role": "user", "content": "hello"}],
+            max_tokens=10,
+            **extra,
+        )
+    resolver.assert_awaited()
+    assert network.connections == []

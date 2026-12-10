@@ -4,21 +4,20 @@ import ipaddress
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from aiohttp import web
 from fastmcp import settings as fastmcp_settings
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
-from mcp import McpError
+from mcp import MCPError
 from mcp.types import (
     METHOD_NOT_FOUND,
     BlobResourceContents,
     ContentBlock,
     EmbeddedResource,
-    ErrorData,
     TextContent,
     TextResourceContents,
 )
-from pydantic import AnyUrl
 
 from tracecat import config
 from tracecat.agent.common.exceptions import (
@@ -252,7 +251,7 @@ def _http_status_error(status_code: int) -> httpx.HTTPStatusError:
             False,
         ),
         (
-            McpError(ErrorData(code=METHOD_NOT_FOUND, message="Method not found")),
+            MCPError(code=METHOD_NOT_FOUND, message="Method not found"),
             UserMCPDiscoveryUnavailableError,
             False,
         ),
@@ -371,7 +370,7 @@ WIZ_CLIENT_CREDENTIALS = {
 def _outbound_headers(
     configured: dict[str, str] | None,
     inbound: dict[str, str],
-) -> httpx.Headers:
+) -> httpx2.Headers:
     """Return the headers httpx receives after fastmcp's merge and our factory."""
     transport = _create_transport(
         url="https://mcp.example.com/mcp",
@@ -452,8 +451,8 @@ def test_flatten_emits_placeholder_for_blob_resource_without_leaking_base64() ->
         EmbeddedResource(
             type="resource",
             resource=BlobResourceContents(
-                uri=AnyUrl("https://example.test/repo/logo.png"),
-                mimeType="image/png",
+                uri="https://example.test/repo/logo.png",
+                mime_type="image/png",
                 blob=blob,
             ),
         ),
@@ -504,8 +503,8 @@ async def test_call_tool_returns_all_blocks(monkeypatch: pytest.MonkeyPatch) -> 
             EmbeddedResource(
                 type="resource",
                 resource=TextResourceContents(
-                    uri=AnyUrl("https://example.test/a.txt"),
-                    mimeType="text/plain",
+                    uri="https://example.test/a.txt",
+                    mime_type="text/plain",
                     text="the real file body",
                 ),
             ),

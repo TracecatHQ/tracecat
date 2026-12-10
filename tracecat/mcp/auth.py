@@ -731,6 +731,14 @@ def _create_oidc_auth() -> OIDCProxy:
                 }
             )
             await super().register_client(stored_client)
+            # The registration reply echoes client_info; report what was stored.
+            client_info.token_endpoint_auth_method = (
+                stored_client.token_endpoint_auth_method
+            )
+            client_info.client_secret = stored_client.client_secret
+            client_info.client_secret_expires_at = (
+                stored_client.client_secret_expires_at
+            )
 
         async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
             client = await super().get_client(client_id)
