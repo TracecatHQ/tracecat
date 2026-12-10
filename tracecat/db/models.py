@@ -6,7 +6,7 @@ import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from fastapi_users.db import (
@@ -464,6 +464,16 @@ def _to_dict(instance: RecordModel) -> dict[str, Any]:
 class OAuthAccount(SQLAlchemyBaseOAuthAccountTableUUID, Base):
     __tablename__ = "oauth_account"
     __table_args__ = (Index("ix_oauth_account_user_id", "user_id"),)
+
+    if TYPE_CHECKING:
+        id: Mapped[uuid.UUID]
+        user_id: Mapped[uuid.UUID]
+        oauth_name: Mapped[str]
+        access_token: Mapped[str]
+        expires_at: Mapped[int | None]
+        refresh_token: Mapped[str | None]
+        account_id: Mapped[str]
+        account_email: Mapped[str]
 
     user: Mapped[User] = relationship(back_populates="oauth_accounts")
 
@@ -971,6 +981,11 @@ class User(SQLAlchemyBaseUserTableUUID, Base):
 class AccessToken(SQLAlchemyBaseAccessTokenTableUUID, Base):
     __tablename__ = "access_token"
     __table_args__ = (Index("ix_access_token_user_id", "user_id"),)
+
+    if TYPE_CHECKING:
+        token: Mapped[str]
+        created_at: Mapped[datetime]
+        user_id: Mapped[uuid.UUID]
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, unique=True, default=uuid.uuid4)
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)

@@ -19,13 +19,13 @@ class PlatformRegistrySyncError(RegistryError):
     """Raised when platform registry sync fails."""
 
 
-@dataclass
-class PlatformSyncResult(BaseSyncResult[PlatformRegistryVersion]):  # ty: ignore[invalid-type-arguments]
+@dataclass(frozen=True, slots=True)
+class PlatformSyncResult(BaseSyncResult[PlatformRegistryVersion]):
     """Result of a platform registry sync operation."""
 
 
 class PlatformRegistrySyncService(
-    BaseRegistrySyncService[PlatformRegistryRepository, PlatformRegistryVersion]  # ty: ignore[invalid-type-arguments]
+    BaseRegistrySyncService[PlatformRegistryRepository, PlatformRegistryVersion]
 ):
     """Service for orchestrating platform registry sync operations.
 
@@ -36,7 +36,7 @@ class PlatformRegistrySyncService(
     service_name: ClassVar[str] = "platform_registry_sync"
 
     @classmethod
-    def _versions_service_cls(cls) -> type[PlatformRegistryVersionsService]:  # ty: ignore[incompatible-method-override]
+    def _versions_service_cls(cls) -> type[PlatformRegistryVersionsService]:
         return PlatformRegistryVersionsService
 
     @classmethod
