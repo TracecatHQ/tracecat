@@ -12,6 +12,8 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +36,7 @@ from tracecat.dsl.schemas import TriggerInputs
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers import dispatch, extensions
+from tracecat.triggers import start as trigger_start
 from tracecat.triggers.dispatch import TriggerOutboxDispatcher, find_outbox_handler
 from tracecat.triggers.dispatch_types import (
     ClaimedRow,
@@ -72,6 +75,24 @@ def _entry(name: str, obj: object) -> SimpleNamespace:
 def _install(monkeypatch: pytest.MonkeyPatch, *entries: SimpleNamespace) -> None:
     monkeypatch.setattr(extensions, "entry_points", Mock(return_value=list(entries)))
     load_trigger_extensions.cache_clear()
+
+
+def _read_skip_counts(reader: InMemoryMetricReader) -> dict[tuple[str, str], int]:
+    data = reader.get_metrics_data()
+    if data is None:
+        return {}
+    counts: dict[tuple[str, str], int] = {}
+    for resource_metrics in data.resource_metrics:
+        for scope_metrics in resource_metrics.scope_metrics:
+            for metric in scope_metrics.metrics:
+                if metric.name != "triggers.dispatch.extension_skips":
+                    continue
+                for point in metric.data.data_points:
+                    assert isinstance(point, NumberDataPoint)
+                    attrs = point.attributes or {}
+                    key = (str(attrs["reason"]), str(attrs["surface"]))
+                    counts[key] = int(point.value)
+    return counts
 
 
 class FakeOutboxHandler:
@@ -246,8 +267,9 @@ def test_no_extensions_installed_leaves_defaults_unchanged(
     assert find_outbox_handler("ext_custom") is None
     assert execute_scope_for(TriggerTargetType.WORKFLOW.value) == "workflow:execute"
     assert execute_scope_for(TriggerTargetType.AGENT.value) == "agent:execute"
-    # Unknown/uninstalled target types fail closed to trigger:update.
-    assert execute_scope_for("ext_sink") == "trigger:update"
+    # Unknown/uninstalled target types fail closed with ScopeDeniedError.
+    with pytest.raises(ScopeDeniedError):
+        execute_scope_for("ext_sink")
 
 
 def test_loader_registers_valid_extensions_and_exposes_scope(
@@ -274,23 +296,69 @@ def test_loader_registers_valid_extensions_and_exposes_scope(
 
 
 @pytest.mark.parametrize(
-    ("entries", "error"),
+    (
+        "entries",
+        "bad_extension",
+        "error_type",
+        "expected_handlers",
+        "expected_dispatchers",
+    ),
     [
-        ([_entry("Bad-Name", lambda: FakeTriggerExtension())], ValueError),
-        ([_entry("1starts_with_digit", lambda: FakeTriggerExtension())], ValueError),
-        ([_entry("a" * 51, lambda: FakeTriggerExtension())], ValueError),
+        (
+            [_entry("Bad-Name", lambda: FakeTriggerExtension())],
+            "Bad-Name",
+            "ValueError",
+            set(),
+            set(),
+        ),
+        (
+            [_entry("1starts_with_digit", lambda: FakeTriggerExtension())],
+            "1starts_with_digit",
+            "ValueError",
+            set(),
+            set(),
+        ),
+        (
+            [_entry("a" * 51, lambda: FakeTriggerExtension())],
+            "a" * 51,
+            "ValueError",
+            set(),
+            set(),
+        ),
         (
             [
-                _entry("dup", lambda: FakeTriggerExtension()),
-                _entry("dup", lambda: FakeTriggerExtension()),
+                _entry(
+                    "dup",
+                    lambda: FakeTriggerExtension(
+                        handlers=[FakeOutboxHandler("ext_first")]
+                    ),
+                ),
+                _entry(
+                    "dup",
+                    lambda: FakeTriggerExtension(
+                        handlers=[FakeOutboxHandler("ext_second")]
+                    ),
+                ),
             ],
-            ValueError,
+            "dup",
+            "ValueError",
+            {"ext_first"},
+            set(),
         ),
-        ([_entry("not_callable", object())], TypeError),
-        ([_entry("not_ext", lambda: object())], TypeError),
+        ([_entry("not_callable", object())], "not_callable", "TypeError", set(), set()),
+        (
+            [_entry("not_ext", lambda: object())],
+            "not_ext",
+            "TypeError",
+            set(),
+            set(),
+        ),
         (
             [_entry("bad_handler", lambda: FakeTriggerExtension(handlers=[object()]))],
-            TypeError,
+            "bad_handler",
+            "TypeError",
+            set(),
+            set(),
         ),
         (
             [
@@ -299,7 +367,10 @@ def test_loader_registers_valid_extensions_and_exposes_scope(
                     lambda: FakeTriggerExtension(dispatchers=[object()]),
                 )
             ],
-            TypeError,
+            "bad_disp",
+            "TypeError",
+            set(),
+            set(),
         ),
         # Collisions with built-in kinds and target types.
         (
@@ -311,7 +382,10 @@ def test_loader_registers_valid_extensions_and_exposes_scope(
                     ),
                 )
             ],
-            ValueError,
+            "collide_kind",
+            "ValueError",
+            set(),
+            set(),
         ),
         (
             [
@@ -324,9 +398,12 @@ def test_loader_registers_valid_extensions_and_exposes_scope(
                     ),
                 )
             ],
-            ValueError,
+            "collide_target",
+            "ValueError",
+            set(),
+            set(),
         ),
-        # Collisions between two extensions.
+        # Collisions between two extensions: first wins, second is skipped.
         (
             [
                 _entry(
@@ -342,7 +419,10 @@ def test_loader_registers_valid_extensions_and_exposes_scope(
                     ),
                 ),
             ],
-            ValueError,
+            "ext_b",
+            "ValueError",
+            {"ext_dup"},
+            set(),
         ),
         (
             [
@@ -359,7 +439,10 @@ def test_loader_registers_valid_extensions_and_exposes_scope(
                     ),
                 ),
             ],
-            ValueError,
+            "ext_b",
+            "ValueError",
+            set(),
+            {"ext_dup"},
         ),
         # Malformed kind and target_type identifiers.
         (
@@ -371,7 +454,10 @@ def test_loader_registers_valid_extensions_and_exposes_scope(
                     ),
                 )
             ],
-            ValueError,
+            "bad_kind_case",
+            "ValueError",
+            set(),
+            set(),
         ),
         (
             [
@@ -382,7 +468,10 @@ def test_loader_registers_valid_extensions_and_exposes_scope(
                     ),
                 )
             ],
-            ValueError,
+            "bad_kind_len",
+            "ValueError",
+            set(),
+            set(),
         ),
         (
             [
@@ -393,7 +482,10 @@ def test_loader_registers_valid_extensions_and_exposes_scope(
                     ),
                 )
             ],
-            ValueError,
+            "bad_target_hyphen",
+            "ValueError",
+            set(),
+            set(),
         ),
         (
             [
@@ -404,7 +496,46 @@ def test_loader_registers_valid_extensions_and_exposes_scope(
                     ),
                 )
             ],
-            ValueError,
+            "bad_target_len",
+            "ValueError",
+            set(),
+            set(),
+        ),
+        # Atomicity: a later bad dispatcher rejects the entire entry point.
+        (
+            [
+                _entry(
+                    "partial_bad",
+                    lambda: FakeTriggerExtension(
+                        handlers=[FakeOutboxHandler("ext_partial")],
+                        dispatchers=[
+                            FakeTargetDispatcher(TriggerTargetType.WORKFLOW.value)
+                        ],
+                    ),
+                )
+            ],
+            "partial_bad",
+            "ValueError",
+            set(),
+            set(),
+        ),
+        # Duplicate kind within a single entry point rejects the entry point atomically.
+        (
+            [
+                _entry(
+                    "self_dup",
+                    lambda: FakeTriggerExtension(
+                        handlers=[
+                            FakeOutboxHandler("ext_same"),
+                            FakeOutboxHandler("ext_same"),
+                        ]
+                    ),
+                )
+            ],
+            "self_dup",
+            "ValueError",
+            set(),
+            set(),
         ),
     ],
     ids=[
@@ -424,16 +555,81 @@ def test_loader_registers_valid_extensions_and_exposes_scope(
         "kind_too_long",
         "bad_target_chars",
         "target_too_long",
+        "atomic_partial_failure",
+        "self_duplicate_kind",
     ],
 )
-def test_loader_rejects_invalid_and_colliding_extensions(
+def test_loader_skips_invalid_and_colliding_extensions_with_warning(
     monkeypatch: pytest.MonkeyPatch,
     entries: list[SimpleNamespace],
-    error: type[Exception],
+    bad_extension: str,
+    error_type: str,
+    expected_handlers: set[str],
+    expected_dispatchers: set[str],
 ) -> None:
     _install(monkeypatch, *entries)
-    with pytest.raises(error):
-        load_trigger_extensions()
+    with patch.object(extensions, "logger") as log:
+        loaded = load_trigger_extensions()
+    assert set(loaded.handlers) == expected_handlers
+    assert set(loaded.dispatchers) == expected_dispatchers
+    assert log.warning.call_count == 1
+    assert log.warning.call_args.kwargs["extension"] == bad_extension
+    assert log.warning.call_args.kwargs["error_type"] == error_type
+
+
+def test_loader_isolates_broken_extension_and_caches_skips(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One broken extension does not block a good one and is logged only once."""
+    good_handler = FakeOutboxHandler("ext_good")
+    good_dispatcher = FakeTargetDispatcher("ext_sink", execute_scope="trigger:update")
+    broken_entry = SimpleNamespace(
+        name="broken_ext",
+        load=Mock(side_effect=ImportError("missing dependency")),
+    )
+    good_entry = _entry(
+        "good_ext",
+        lambda: FakeTriggerExtension(
+            handlers=[good_handler], dispatchers=[good_dispatcher]
+        ),
+    )
+    _install(monkeypatch, broken_entry, good_entry)
+
+    with patch.object(extensions, "logger") as log:
+        first = load_trigger_extensions()
+        second = load_trigger_extensions()
+
+    assert first is second
+    assert first.handlers["ext_good"] is good_handler
+    assert first.dispatchers["ext_sink"] is good_dispatcher
+    assert broken_entry.load.call_count == 1
+    assert log.warning.call_count == 1
+    assert log.warning.call_args.kwargs["extension"] == "broken_ext"
+    assert log.warning.call_args.kwargs["error_type"] == "ImportError"
+
+
+def test_loader_failed_entry_does_not_block_valid_same_named_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A broken entry point does not claim its name for later valid entries."""
+    good_handler = FakeOutboxHandler("ext_recovered")
+    broken_first = SimpleNamespace(
+        name="shared_name",
+        load=Mock(side_effect=ImportError("broken first")),
+    )
+    valid_second = _entry(
+        "shared_name",
+        lambda: FakeTriggerExtension(handlers=[good_handler]),
+    )
+    _install(monkeypatch, broken_first, valid_second)
+
+    with patch.object(extensions, "logger") as log:
+        loaded = load_trigger_extensions()
+
+    assert loaded.handlers["ext_recovered"] is good_handler
+    assert log.warning.call_count == 1
+    assert log.warning.call_args.kwargs["extension"] == "shared_name"
+    assert log.warning.call_args.kwargs["error_type"] == "ImportError"
 
 
 # ----- End-to-end DB dispatch, service, and webhook hand-off tests -----
@@ -994,8 +1190,8 @@ async def test_case_trigger_and_builtin_only_scope_checks_skip_extension_binding
     with pytest.raises(ScopeDeniedError):
         await trig_svc._check_can_run_bound([ct_trigger.id], builtin_targets_only=False)
 
-    # Uninstalled extension binding still fails closed to trigger:update on
-    # non-builtin-only triggers (e.g. webhooks).
+    # Uninstalled extension binding fails closed with ScopeDeniedError even for
+    # callers holding trigger:update (both webhooks and TriggersService).
     _install(monkeypatch)
     wh_trig = Trigger(
         workspace_id=ws,
@@ -1020,8 +1216,21 @@ async def test_case_trigger_and_builtin_only_scope_checks_skip_extension_binding
         ]
     )
     await outbox.commit()
+    trigger_updater_role = Role(
+        type="user",
+        workspace_id=ws,
+        organization_id=svc_workspace.organization_id,
+        user_id=uuid.uuid4(),
+        service_id="tracecat-api",
+        scopes=frozenset({"trigger:update", "workflow:update"}),
+    )
     with pytest.raises(ScopeDeniedError):
-        await webhook_service.authorize_webhook_reach(outbox, limited_role, wh)
+        await webhook_service.authorize_webhook_reach(outbox, trigger_updater_role, wh)
+    updater_trig_svc = TriggersService(session=outbox, role=trigger_updater_role)
+    with pytest.raises(ScopeDeniedError):
+        await updater_trig_svc._check_can_run_bound(
+            [wh_trig.id], builtin_targets_only=False
+        )
 
 
 @pytest.mark.usefixtures("db")
@@ -1223,3 +1432,374 @@ async def test_prepare_batch_and_match_are_workspace_rls_scoped_and_isolated(
     assert saved_b3 is not None
     assert saved_b3.last_error is not None
     assert "RuntimeError: match outage" in saved_b3.last_error
+
+
+@pytest.mark.usefixtures("db")
+@pytest.mark.anyio
+async def test_broken_extension_does_not_disrupt_good_extension_or_builtin_dispatch(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    patched_starts: _Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With one good and one broken extension installed, the good extension and
+    built-in dispatch + webhook delivery continue working and the broken entry
+    point is logged only once."""
+    good_handler = FakeOutboxHandler("ext_custom")
+    good_dispatcher = FakeTargetDispatcher("ext_sink")
+    broken_entry = SimpleNamespace(
+        name="broken_ext",
+        load=Mock(side_effect=RuntimeError("boom at import")),
+    )
+    _install(
+        monkeypatch,
+        broken_entry,
+        _entry(
+            "good_ext",
+            lambda: FakeTriggerExtension(
+                handlers=[good_handler], dispatchers=[good_dispatcher]
+            ),
+        ),
+    )
+
+    ws = svc_workspace.id
+    wf = await _add_published_workflow(outbox, ws)
+    tbl = Table(workspace_id=ws, name=f"alerts_{uuid.uuid4().hex[:8]}")
+    tbl_trigger = Trigger(workspace_id=ws, kind="table", name="Tbl", status="online")
+    ext_trigger = Trigger(
+        workspace_id=ws, kind="ext_custom", name="Ext src", status="online"
+    )
+    sink_trigger = Trigger(
+        workspace_id=ws, kind="ext_custom", name="Ext sink", status="online"
+    )
+    wh_trigger = Trigger(
+        workspace_id=ws,
+        kind=TriggerKind.WEBHOOK.value,
+        name="WH",
+        status=TriggerStatus.ONLINE.value,
+    )
+    outbox.add_all([tbl, tbl_trigger, ext_trigger, sink_trigger, wh_trigger])
+    await outbox.flush()
+    outbox.add_all(
+        [
+            Webhook(
+                workspace_id=ws,
+                workflow_id=wf.id,
+                trigger_id=wh_trigger.id,
+                awaitable=False,
+            ),
+            TableTrigger(
+                trigger_id=tbl_trigger.id,
+                workspace_id=ws,
+                table_id=tbl.id,
+                operations=["insert"],
+            ),
+            TriggerBinding(
+                workspace_id=ws,
+                trigger_id=tbl_trigger.id,
+                target_type=TriggerTargetType.WORKFLOW.value,
+                workflow_id=wf.id,
+            ),
+            TriggerBinding(
+                workspace_id=ws,
+                trigger_id=ext_trigger.id,
+                target_type="ext_sink",
+                target_trigger_id=sink_trigger.id,
+            ),
+            TriggerBinding(
+                workspace_id=ws,
+                trigger_id=wh_trigger.id,
+                target_type=TriggerTargetType.WORKFLOW.value,
+                workflow_id=wf.id,
+            ),
+            EventOutbox(
+                workspace_id=ws,
+                kind="table",
+                trigger_id=tbl_trigger.id,
+                occurrence_key=secrets.token_hex(16),
+                payload={"operation": "insert", "row": {"id": "1"}, "previous": None},
+            ),
+            EventOutbox(
+                workspace_id=ws,
+                kind="ext_custom",
+                trigger_id=ext_trigger.id,
+                occurrence_key=secrets.token_hex(16),
+                payload={"alert": "ok"},
+            ),
+        ]
+    )
+    await outbox.commit()
+
+    with patch.object(extensions, "logger") as ext_log:
+        dispatch_res = await TriggerOutboxDispatcher().dispatch_batch()
+        wh_res = await start_webhook_targets(
+            workspace_id=ws,
+            organization_id=svc_workspace.organization_id,
+            trigger_id=wh_trigger.id,
+            events=[WebhookEvent(body={"ping": 1})],
+        )
+
+    assert (dispatch_res.claimed, dispatch_res.delivered, dispatch_res.retrying) == (
+        2,
+        2,
+        0,
+    )
+    assert len(good_dispatcher.dispatch_calls) == 1
+    assert len(wh_res["runs"]) == 1
+    assert len(patched_starts.workflow.await_args_list) == 2
+    # Broken extension was logged once (cached across dispatcher + webhook calls).
+    assert ext_log.warning.call_count == 1
+    assert ext_log.warning.call_args.kwargs["extension"] == "broken_ext"
+    assert ext_log.warning.call_args.kwargs["error_type"] == "RuntimeError"
+
+
+@pytest.mark.usefixtures("db")
+@pytest.mark.anyio
+async def test_uninstalled_extension_rows_and_targets_log_warning_and_metric(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    patched_starts: _Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Skipping an extension-kind row without a handler, or an extension target
+    without a dispatcher in dispatch or webhook hand-off, logs a warning,
+    increments ``triggers.dispatch.extension_skips``, and still deletes rows."""
+    _install(monkeypatch)
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    counter = provider.get_meter("tracecat.triggers").create_counter(
+        "triggers.dispatch.extension_skips"
+    )
+    monkeypatch.setattr(trigger_start, "_EXTENSION_SKIPS", counter)
+
+    try:
+        ws = svc_workspace.id
+        wf = await _add_published_workflow(outbox, ws)
+        tbl = Table(workspace_id=ws, name=f"alerts_{uuid.uuid4().hex[:8]}")
+        tbl_trigger = Trigger(
+            workspace_id=ws, kind="table", name="Table src", status="online"
+        )
+        ext_trigger = Trigger(
+            workspace_id=ws, kind="ext_missing", name="Missing ext", status="online"
+        )
+        wh_trigger = Trigger(
+            workspace_id=ws,
+            kind=TriggerKind.WEBHOOK.value,
+            name="Webhook src",
+            status=TriggerStatus.ONLINE.value,
+        )
+        outbox.add_all([tbl, tbl_trigger, ext_trigger, wh_trigger])
+        await outbox.flush()
+
+        tbl_ext_binding = TriggerBinding(
+            workspace_id=ws,
+            trigger_id=tbl_trigger.id,
+            target_type="ext_missing_sink",
+            target_trigger_id=ext_trigger.id,
+        )
+        wh_ext_binding = TriggerBinding(
+            workspace_id=ws,
+            trigger_id=wh_trigger.id,
+            target_type="ext_missing_sink",
+            target_trigger_id=ext_trigger.id,
+        )
+        outbox.add_all(
+            [
+                Webhook(
+                    workspace_id=ws,
+                    workflow_id=wf.id,
+                    trigger_id=wh_trigger.id,
+                    awaitable=False,
+                ),
+                TableTrigger(
+                    trigger_id=tbl_trigger.id,
+                    workspace_id=ws,
+                    table_id=tbl.id,
+                    operations=["insert"],
+                ),
+                TriggerBinding(
+                    workspace_id=ws,
+                    trigger_id=tbl_trigger.id,
+                    target_type=TriggerTargetType.WORKFLOW.value,
+                    workflow_id=wf.id,
+                ),
+                tbl_ext_binding,
+                TriggerBinding(
+                    workspace_id=ws,
+                    trigger_id=wh_trigger.id,
+                    target_type=TriggerTargetType.WORKFLOW.value,
+                    workflow_id=wf.id,
+                ),
+                wh_ext_binding,
+            ]
+        )
+        ext_kind_row = EventOutbox(
+            workspace_id=ws,
+            kind="ext_missing",
+            trigger_id=ext_trigger.id,
+            occurrence_key=secrets.token_hex(16),
+            payload={"x": 1},
+        )
+        tbl_row = EventOutbox(
+            workspace_id=ws,
+            kind="table",
+            trigger_id=tbl_trigger.id,
+            occurrence_key=secrets.token_hex(16),
+            payload={"operation": "insert", "row": {"id": "1"}, "previous": None},
+        )
+        tbl_row_2 = EventOutbox(
+            workspace_id=ws,
+            kind="table",
+            trigger_id=tbl_trigger.id,
+            occurrence_key=secrets.token_hex(16),
+            payload={"operation": "insert", "row": {"id": "2"}, "previous": None},
+        )
+        outbox.add_all([ext_kind_row, tbl_row, tbl_row_2])
+        await outbox.commit()
+
+        with (
+            patch.object(dispatch, "logger") as dispatch_log,
+            patch.object(webhook_targets, "logger") as webhook_log,
+        ):
+            dispatch_res = await TriggerOutboxDispatcher().dispatch_batch()
+            wh_res = await start_webhook_targets(
+                workspace_id=ws,
+                organization_id=svc_workspace.organization_id,
+                trigger_id=wh_trigger.id,
+                events=[WebhookEvent(body={"a": 1}), WebhookEvent(body={"a": 2})],
+            )
+
+        # All outbox rows and both webhook rows are deleted (not retried forever).
+        assert (
+            dispatch_res.claimed,
+            dispatch_res.delivered,
+            dispatch_res.retrying,
+        ) == (
+            3,
+            3,
+            0,
+        )
+        assert len(wh_res["runs"]) == 2
+        assert len(patched_starts.workflow.await_args_list) == 4
+        assert list((await outbox.scalars(select(EventOutbox))).all()) == []
+
+        # Dispatch logged the uninstalled kind and aggregated the 2 table rows
+        # hitting the same uninstalled target into 1 warning with row_count=2.
+        dispatch_warnings = [
+            call.kwargs for call in dispatch_log.warning.call_args_list
+        ]
+        assert len(dispatch_warnings) == 2
+        assert any(
+            w.get("trigger_id") == str(ext_trigger.id)
+            and w.get("kind") == "ext_missing"
+            and w.get("reason") == "no_installed_handler"
+            for w in dispatch_warnings
+        )
+        assert any(
+            w.get("trigger_id") == str(tbl_trigger.id)
+            and w.get("binding_id") == str(tbl_ext_binding.id)
+            and w.get("target_type") == "ext_missing_sink"
+            and w.get("row_count") == 2
+            and w.get("reason") == "no_installed_dispatcher"
+            for w in dispatch_warnings
+        )
+
+        # Webhook hand_off=False path logged the uninstalled target once for the batch.
+        assert webhook_log.warning.call_count == 1
+        wh_warn = webhook_log.warning.call_args.kwargs
+        assert wh_warn["trigger_id"] == str(wh_trigger.id)
+        assert wh_warn["binding_id"] == str(wh_ext_binding.id)
+        assert wh_warn["target_type"] == "ext_missing_sink"
+        assert wh_warn["event_count"] == 2
+        assert wh_warn["reason"] == "no_installed_dispatcher"
+
+        assert _read_skip_counts(reader) == {
+            ("no_installed_handler", "dispatch"): 1,
+            ("no_installed_dispatcher", "dispatch"): 2,
+            ("no_installed_dispatcher", "webhook"): 2,
+        }
+    finally:
+        provider.shutdown()
+
+
+@pytest.mark.usefixtures("db")
+@pytest.mark.anyio
+async def test_cross_workspace_extension_target_logs_warning_and_skips(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    patched_starts: _Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An extension handler returning a target for another workspace is skipped
+    with a warning log and metric increment."""
+    del patched_starts
+    ws = svc_workspace.id
+    other_ws = uuid.uuid4()
+    src = Trigger(workspace_id=ws, kind="ext_custom", name="Src", status="online")
+    outbox.add(src)
+    await outbox.flush()
+    bad_binding_id = uuid.uuid4()
+
+    class CrossWorkspaceHandler(FakeOutboxHandler):
+        async def match_outbox_rows(
+            self, session: AsyncSession, row_ids: Sequence[int]
+        ) -> dict[int, list[Target]]:
+            del session
+            return {
+                row_id: [
+                    ExtensionTarget(
+                        binding_id=bad_binding_id,
+                        workspace_id=other_ws,
+                        target_type="ext_sink",
+                        target_trigger_id=uuid.uuid4(),
+                        trigger_name="Cross",
+                        trigger_id=src.id,
+                    )
+                ]
+                for row_id in row_ids
+            }
+
+    dispatcher = FakeTargetDispatcher("ext_sink")
+    _install(
+        monkeypatch,
+        _entry(
+            "sample_ext",
+            lambda: FakeTriggerExtension(
+                handlers=[CrossWorkspaceHandler("ext_custom")],
+                dispatchers=[dispatcher],
+            ),
+        ),
+    )
+
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    counter = provider.get_meter("tracecat.triggers").create_counter(
+        "triggers.dispatch.extension_skips"
+    )
+    monkeypatch.setattr(trigger_start, "_EXTENSION_SKIPS", counter)
+
+    try:
+        row = EventOutbox(
+            workspace_id=ws,
+            kind="ext_custom",
+            trigger_id=src.id,
+            occurrence_key=secrets.token_hex(16),
+            payload={},
+        )
+        outbox.add(row)
+        await outbox.commit()
+
+        with patch.object(dispatch, "logger") as dispatch_log:
+            res = await TriggerOutboxDispatcher().dispatch_batch()
+
+        assert (res.claimed, res.delivered, res.retrying) == (1, 1, 0)
+        assert dispatcher.dispatch_calls == []
+        assert dispatch_log.warning.call_count == 1
+        warn = dispatch_log.warning.call_args.kwargs
+        assert warn["trigger_id"] == str(src.id)
+        assert warn["binding_id"] == str(bad_binding_id)
+        assert warn["target_type"] == "ext_sink"
+        assert warn["reason"] == "workspace_mismatch"
+        assert _read_skip_counts(reader) == {("workspace_mismatch", "dispatch"): 1}
+    finally:
+        provider.shutdown()

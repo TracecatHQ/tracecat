@@ -72,6 +72,10 @@ TRIGGER_SERVICE_ID: InternalServiceID = "tracecat-triggers"
 type StartMetricOutcome = Literal[
     "started", "already_started", "failed", "deferred", "queued", "dropped"
 ]
+type ExtensionSkipReason = Literal[
+    "no_installed_handler", "no_installed_dispatcher", "workspace_mismatch"
+]
+type ExtensionSkipSurface = Literal["dispatch", "webhook"]
 
 _METER = metrics.get_meter("tracecat.triggers")
 _STARTS = _METER.create_counter(
@@ -79,6 +83,13 @@ _STARTS = _METER.create_counter(
     description=(
         "Target starts by target type and outcome: started, already_started, "
         "failed, deferred, queued or dropped (cannot start; not retried)."
+    ),
+)
+_EXTENSION_SKIPS = _METER.create_counter(
+    "triggers.dispatch.extension_skips",
+    description=(
+        "Outbox rows or extension targets skipped because no matching trigger "
+        "extension handler or dispatcher is installed (or workspace mismatched)."
     ),
 )
 
@@ -89,6 +100,17 @@ def record_trigger_start(target_type: str, outcome: StartMetricOutcome) -> None:
     ``target_type`` is a ``TriggerTargetType`` or a trigger extension's own.
     """
     _STARTS.add(1, {"target_type": str(target_type), "outcome": outcome})
+
+
+def record_extension_skip(
+    reason: ExtensionSkipReason,
+    surface: ExtensionSkipSurface,
+    *,
+    count: int = 1,
+) -> None:
+    """Record skipped trigger extension rows or targets."""
+    if count > 0:
+        _EXTENSION_SKIPS.add(count, {"reason": reason, "surface": surface})
 
 
 class WorkflowPublishState(StrEnum):
