@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
 from opentelemetry import metrics
@@ -39,6 +40,7 @@ from tracecat.admission.types import (
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import backfill_legacy_role_scopes
 from tracecat.contexts import ctx_logger, ctx_role, ctx_run
+from tracecat.dsl._converter import PydanticORJSONPayloadConverter
 from tracecat.dsl.action import materialize_context
 from tracecat.dsl.schemas import RunActionInput
 from tracecat.dsl.types import ActionErrorInfo
@@ -46,8 +48,13 @@ from tracecat.exceptions import ExecutionError, LoopExecutionError, RateLimitExc
 from tracecat.executor.backends import get_executor_backend
 from tracecat.executor.error_policy import (
     classify_execute_action_error,
+    deferred_result_persistence_error_classification,
     executor_backend_initialization_error_classification,
     result_persistence_error_classification,
+)
+from tracecat.executor.outcomes import (
+    PendingResultPersistence,
+    PersistActionResultInput,
 )
 from tracecat.executor.service import dispatch_action
 from tracecat.logger import logger
@@ -89,6 +96,14 @@ _ACTIONS = _METER.create_counter(
         "Temporal retries count again."
     ),
 )
+_INLINE_PERSIST_FALLBACK_SKIPPED = _METER.create_counter(
+    "executor.result_inline_persist_fallback.skipped",
+    description=(
+        "Transient result-storage failures where the inline persistence fallback "
+        "could not be used (for example, payload exceeded the inline cap)."
+    ),
+)
+_PAYLOAD_CONVERTER = PydanticORJSONPayloadConverter()
 
 LEASE_RENEW_INTERVAL_SECONDS: Final = 30
 """Longest gap between lease renewals; well under the 90 s lease expiry."""
@@ -110,6 +125,86 @@ RESULT_STORE_RETRY_MAX_DELAY_SECONDS: Final = 30.0
 
 RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS: Final = 60.0
 """Headroom reserved before the activity deadline for cleanup and non-cancellable work."""
+
+INLINE_RESULT_FALLBACK_MAX_BYTES: Final = 1 * 1024 * 1024
+"""Maximum Temporal JSON payload size returned inline for workflow-managed persistence.
+
+Stays safely below Temporal's 2 MiB hard payload limit even with compression
+disabled and envelope + AES-GCM encryption overhead.
+"""
+
+
+def _validate_workspace_storage_key(key: str, role: Role) -> None:
+    """Ensure a deferred persistence key stays scoped to the caller's workspace."""
+    if role.workspace_id is None:
+        raise ValueError("Deferred result persistence requires a workspace-scoped role")
+    expected_prefix = f"{role.workspace_id}/"
+    if (
+        not key.startswith(expected_prefix)
+        or key.startswith("/")
+        or "\\" in key
+        or ".." in PurePosixPath(key).parts
+    ):
+        raise ValueError("Deferred result persistence key is outside workspace scope")
+
+
+async def _build_inline_persist_fallback(
+    *,
+    key: str,
+    result: Any,
+    log: Logger,
+    error: Exception,
+) -> PendingResultPersistence | None:
+    """Build ``PendingResultPersistence`` if the wire payload fits under the cap."""
+    pending = PendingResultPersistence(
+        key=key,
+        data=result,
+        typename=type(result).__name__,
+    )
+    try:
+        payload = await asyncio.to_thread(_PAYLOAD_CONVERTER.to_payload, pending)
+    except Exception as encode_err:
+        _INLINE_PERSIST_FALLBACK_SKIPPED.add(1, {"reason": "unencodable"})
+        set_current_span_attributes(
+            {"tracecat.result_persistence.inline_fallback_skipped": "unencodable"}
+        )
+        log.warning(
+            "Action result could not be encoded for inline persistence fallback",
+            error_type=type(error).__name__,
+            encode_error_type=type(encode_err).__name__,
+        )
+        return None
+    if payload is None:
+        return None
+    payload_size = len(payload.data)
+    if payload_size <= INLINE_RESULT_FALLBACK_MAX_BYTES:
+        set_current_span_attributes(
+            {
+                "tracecat.result_persistence.inline_fallback": True,
+                "tracecat.result_persistence.size_bytes": payload_size,
+            }
+        )
+        log.warning(
+            "Returning action result inline for workflow-managed persistence",
+            size_bytes=payload_size,
+            error_type=type(error).__name__,
+        )
+        _ACTIONS.add(1, {"outcome": "deferred_persist"})
+        return pending
+    _INLINE_PERSIST_FALLBACK_SKIPPED.add(1, {"reason": "oversized"})
+    set_current_span_attributes(
+        {
+            "tracecat.result_persistence.inline_fallback_skipped": "oversized",
+            "tracecat.result_persistence.size_bytes": payload_size,
+        }
+    )
+    log.error(
+        "Action result too large for inline persistence fallback",
+        size_bytes=payload_size,
+        max_bytes=INLINE_RESULT_FALLBACK_MAX_BYTES,
+        error_type=type(error).__name__,
+    )
+    return None
 
 
 def _activity_deadline(info: activity.Info) -> datetime | None:
@@ -414,9 +509,44 @@ class ExecutorActivities:
 
     @staticmethod
     @activity.defn
+    async def persist_action_result_activity(
+        input: PersistActionResultInput,
+        role: Role,
+    ) -> StoredObject:
+        """Write-only persistence activity for an already-executed action result.
+
+        Safe to retry indefinitely on transient storage transport errors because
+        the action itself is never re-invoked.
+        """
+        role = backfill_legacy_role_scopes(role)
+        ctx_role.set(role)
+        act_info = activity.info()
+        set_current_span_attributes(
+            {
+                "tracecat.organization.id": role.organization_id,
+                "tracecat.workspace.id": role.workspace_id,
+                "tracecat.workflow.id": input.wf_id,
+                "tracecat.workflow.execution.id": input.wf_exec_id,
+                "tracecat.action.ref": input.task_ref,
+                "temporal.activity.attempt": act_info.attempt,
+                "temporal.task_queue": act_info.task_queue,
+            }
+        )
+        with platform_span("tracecat.action.persist_result"):
+            with activity_error_boundary(
+                deferred_result_persistence_error_classification
+            ):
+                _validate_workspace_storage_key(input.key, role)
+                stored = await get_object_storage().store(input.key, input.data)
+                if input.typename is not None and stored.typename != input.typename:
+                    stored = stored.model_copy(update={"typename": input.typename})
+                return stored
+
+    @staticmethod
+    @activity.defn
     async def execute_action_activity(
         input: RunActionInput, role: Role
-    ) -> StoredObject | NotAdmitted:
+    ) -> StoredObject | NotAdmitted | PendingResultPersistence:
         """Execute an action on the ExecutorWorker.
 
         This activity runs on 'shared-action-queue' and handles:
@@ -615,13 +745,29 @@ class ExecutorActivities:
             )
             with platform_span("tracecat.action.store_result"):
                 with activity_error_boundary(result_persistence_error_classification):
-                    stored = await _store_result_with_retry(
-                        get_object_storage(),
-                        key=key,
-                        result=result,
-                        deadline=_activity_deadline(act_info),
-                        log=log,
-                    )
+                    try:
+                        stored = await _store_result_with_retry(
+                            get_object_storage(),
+                            key=key,
+                            result=result,
+                            deadline=_activity_deadline(act_info),
+                            log=log,
+                        )
+                    except Exception as store_err:
+                        if (
+                            input.allow_inline_persist_fallback
+                            and not is_cancelled_exception(store_err)
+                            and is_retryable_storage_transport_error(store_err)
+                        ):
+                            pending = await _build_inline_persist_fallback(
+                                key=key,
+                                result=result,
+                                log=log,
+                                error=store_err,
+                            )
+                            if pending is not None:
+                                return pending
+                        raise
             _ACTIONS.add(1, {"outcome": "succeeded"})
             return stored
         except Exception as e:

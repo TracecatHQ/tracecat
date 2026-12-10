@@ -954,6 +954,21 @@ Payloads smaller than this are kept inline in workflow history.
 Default: 128 KB.
 """
 
+TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED = env_bool(
+    "TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED", default=False
+)
+"""Allow DSL workflows to rescue action results inline when S3 persistence fails.
+
+When enabled, ``execute_action_activity`` may return a masked result up to
+1 MiB inline (``PendingResultPersistence``) if in-activity storage retries
+exhaust on a transient transport error. The workflow then persists it via a
+dedicated write-only activity retried without re-running the action.
+
+Defaults to ``False`` for one rolling deploy so all DSL workers, executor
+workers, and history readers understand ``PendingResultPersistence`` before
+it is enabled.
+"""
+
 # === Collection Manifests Config === #
 TRACECAT__COLLECTION_MANIFESTS_ENABLED = env_bool(
     "TRACECAT__COLLECTION_MANIFESTS_ENABLED", default=False

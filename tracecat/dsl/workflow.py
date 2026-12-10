@@ -137,6 +137,11 @@ with workflow.unsafe.imports_passed_through():
         TracecatExpressionError,
         TracecatNotFoundError,
     )
+    from tracecat.executor.outcomes import (
+        PendingResultPersistence,
+        PersistActionResultInput,
+        parse_pending_result_persistence,
+    )
     from tracecat.expressions.eval import is_template_only
     from tracecat.identifiers.workflow import (
         WorkflowExecutionID,
@@ -2070,7 +2075,45 @@ class DSLWorkflow:
                 )
             raise
 
+        if (pending := parse_pending_result_persistence(stored)) is not None:
+            stored = await self._persist_deferred_action_result(task, arg, pending)
+
         return StoredObjectValidator.validate_python(stored)
+
+    async def _persist_deferred_action_result(
+        self,
+        task: ActionStatement,
+        arg: RunActionInput,
+        pending: PendingResultPersistence,
+    ) -> Any:
+        """Persist an inline action result via the write-only persistence activity."""
+        self.logger.warning(
+            "Action result deferred for persistence; scheduling write-only persist activity",
+            task_ref=task.ref,
+            storage_key=pending.key,
+        )
+        return await workflow.execute_activity(
+            "persist_action_result_activity",
+            args=(
+                PersistActionResultInput(
+                    key=pending.key,
+                    data=pending.data,
+                    typename=pending.typename,
+                    task_ref=task.ref,
+                    wf_id=str(arg.run_context.wf_id),
+                    wf_exec_id=arg.run_context.wf_exec_id,
+                    stream_id=str(arg.stream_id),
+                ),
+                self.role,
+            ),
+            task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+            start_to_close_timeout=timedelta(minutes=2),
+            retry_policy=RetryPolicy(
+                initial_interval=timedelta(seconds=2),
+                maximum_interval=timedelta(minutes=5),
+                maximum_attempts=0,
+            ),
+        )
 
     @staticmethod
     def _should_retry_interrupted_action(
@@ -2104,6 +2147,8 @@ class DSLWorkflow:
                 update["ack_admission"] = True
             if self._admission_wake_enabled:
                 update["wake_on_release"] = True
+            if config.TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED:
+                update["allow_inline_persist_fallback"] = True
             run_input = arg.model_copy(update=update) if update else arg
             # Dispatch to ExecutorWorker on shared-action-queue
             # Using string activity name since it's registered on a different worker
