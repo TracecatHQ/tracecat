@@ -1,18 +1,8 @@
 """Discover installed trigger extensions: extra trigger kinds and target types.
 
-A package registers a factory under the ``tracecat.trigger_handlers`` entry
-point group. The factory returns a ``TriggerExtension``, which can add:
-
-- trigger kinds (``OutboxHandler``): the outbox dispatcher matches and starts
-  ``event_outbox`` rows of the kind through the handler. The kind's settings
-  live in ``trigger_extension_config``; its API and validation are the
-  extension's own. Built-in services keep to the built-in kinds
-  (``KNOWN_TRIGGER_KINDS``), so they never list or change such triggers.
-- target types (``TargetDispatcher``): a binding of the type feeds another
-  trigger (``trigger_binding.target_trigger_id``), and the dispatcher hands
-  each matched event to the extension's dispatcher.
-
-With no extension installed nothing here changes what Tracecat does.
+Packages register factories under the ``tracecat.trigger_handlers`` entry point
+group returning a ``TriggerExtension`` with ``OutboxHandler``s and/or
+``TargetDispatcher``s. Without installed extensions, behavior is unchanged.
 """
 
 from __future__ import annotations
@@ -52,61 +42,47 @@ _TARGET_TYPE = re.compile(r"[a-z][a-z0-9_]{0,15}")
 
 @runtime_checkable
 class OutboxHandler(Protocol):
-    """What the outbox dispatcher needs of a trigger kind.
+    """Outbox dispatcher contract for a trigger kind.
 
-    Every ``TriggerHandler`` is one. A trigger extension registers one for
-    each kind it adds; see ``tracecat.triggers.handlers.base.TriggerHandler``
-    for what each member means.
+    ``match_outbox_rows`` runs per workspace inside a savepoint scoped to that
+    workspace's RLS context (``app.rls_bypass = off``).
     """
 
     @property
     def kind(self) -> str: ...
-
     @property
     def entitlement(self) -> Entitlement | None: ...
-
     @property
     def trigger_type(self) -> TriggerType: ...
-
     @property
     def agent_event_notice(self) -> str | None: ...
-
     async def match_outbox_rows(
         self, session: AsyncSession, row_ids: Sequence[int]
     ) -> dict[int, list[Target]]: ...
-
     def workflow_payload(
         self, payload: dict[str, Any], published: PublishedWorkflow
     ) -> TriggerInputs | None: ...
-
     def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]: ...
 
 
 @runtime_checkable
 class TargetDispatcher(Protocol):
-    """Starts what a binding of one extension target type feeds.
+    """Starts bindings of one extension target type.
 
-    The dispatcher calls ``prepare_batch`` once per batch, while it still holds
-    its database session (bypassing RLS), with every live target of the type,
-    and passes the result to each ``dispatch``. ``dispatch`` runs with no
-    session open. It must be idempotent per (``target.binding_id``,
-    ``row.occurrence_key``): a row is retried until every target of it
-    returns. Raise a ``RETRYABLE_START_ERRORS`` error (or any other) to retry
-    the row, a ``PERMANENT_START_ERRORS`` error to drop the target.
+    ``prepare_batch`` runs once per ``(workspace_id, target_type)`` inside a
+    savepoint with workspace RLS active (``app.rls_bypass = off``); errors are
+    isolated to that workspace's targets and classified like ``dispatch``.
+    ``dispatch`` runs without a session using ``trigger_service_role`` and must
+    be idempotent per ``(target.binding_id, row.occurrence_key)``.
     """
 
     @property
     def target_type(self) -> str: ...
-
     @property
-    def execute_scope(self) -> str | None:
-        """The scope a user needs to turn on a trigger that feeds this type."""
-        ...
-
+    def execute_scope(self) -> str | None: ...
     async def prepare_batch(
         self, session: AsyncSession, targets: Sequence[ExtensionTarget]
     ) -> object: ...
-
     async def dispatch(
         self,
         *,
@@ -120,14 +96,9 @@ class TargetDispatcher(Protocol):
 
 @runtime_checkable
 class TriggerExtension(Protocol):
-    """An installed package's trigger kinds and target types.
-
-    Factories run on first use, in API and worker processes alike, so they
-    must not do I/O.
-    """
+    """An installed package's trigger kinds and target types (no I/O in factories)."""
 
     def handlers(self) -> Sequence[OutboxHandler]: ...
-
     def target_dispatchers(self) -> Sequence[TargetDispatcher]: ...
 
 
@@ -201,13 +172,14 @@ def _check_name(
         raise ValueError(f"Trigger extension {extension}: {what} {value} is taken")
 
 
-def execute_scope_for(target_type: str) -> str | None:
-    """The scope a binding of ``target_type`` needs, if any.
+_UNKNOWN_TARGET_FALLBACK_SCOPE = "trigger:update"
 
-    None for a target type no installed extension provides: such bindings
-    start nothing.
-    """
+
+def execute_scope_for(target_type: str) -> str | None:
+    """Required execute scope for ``target_type``; unknown types fail closed."""
     if target_type in EXECUTE_SCOPE_BY_TARGET:
         return EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)]
     dispatcher = load_trigger_extensions().dispatchers.get(target_type)
-    return None if dispatcher is None else dispatcher.execute_scope
+    if dispatcher is None:
+        return _UNKNOWN_TARGET_FALLBACK_SCOPE
+    return dispatcher.execute_scope

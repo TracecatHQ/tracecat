@@ -2629,11 +2629,7 @@ class TriggerBinding(WorkspaceModel):
 
 
 class TriggerExtensionConfig(Base):
-    """Settings of a trigger whose kind an installed trigger extension defines.
-
-    One row per such trigger, deleted with it. Tracecat stores ``config``
-    as given; the extension named by ``extension_name`` validates and reads it.
-    """
+    """Per-trigger settings owned by an installed trigger extension."""
 
     __tablename__ = "trigger_extension_config"
     __table_args__ = (
@@ -2666,12 +2662,7 @@ class TriggerExtensionConfig(Base):
 
 
 class TriggerEmissionReceipt(Base):
-    """An emission a trigger extension has queued in ``event_outbox``.
-
-    The unique ``(trigger_id, emission_key)`` makes the relay idempotent: an
-    extension writes the receipt and the outbox row in one transaction, and a
-    repeated emission conflicts here instead of queueing the event twice.
-    """
+    """Idempotent receipt per ``(trigger_id, emission_key)`` queued by an extension."""
 
     __tablename__ = "trigger_emission_receipt"
     __table_args__ = (

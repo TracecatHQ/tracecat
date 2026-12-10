@@ -71,6 +71,7 @@ class ExtensionTarget:
     """
 
     binding_id: uuid.UUID
+    workspace_id: uuid.UUID
     target_type: str
     target_trigger_id: uuid.UUID
     trigger_name: str

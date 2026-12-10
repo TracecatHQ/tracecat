@@ -282,8 +282,8 @@ async def authorize_webhook_reach(
     Raises:
         ScopeDeniedError: Without ``workflow:execute``, ``agent:execute``, or
             an installed trigger extension's declared ``execute_scope`` for a
-            bound target of that type (extension target types with no declared
-            or installed scope require none).
+            bound target of that type (an unrecognized/uninstalled extension
+            target type fails closed to ``trigger:update``).
     """
     if lock:
         await session.refresh(webhook, with_for_update=True)

@@ -73,6 +73,7 @@ OUTBOX_TARGET_COLUMNS = (
     Trigger.name,
     Trigger.id,
     TriggerBinding.target_trigger_id,
+    TriggerBinding.workspace_id,
 )
 
 
@@ -421,6 +422,7 @@ def build_outbox_targets(
             str,
             uuid.UUID,
             uuid.UUID | None,
+            uuid.UUID,
         ]
     ],
 ) -> dict[int, list[Target]]:
@@ -436,6 +438,7 @@ def build_outbox_targets(
         name,
         trigger_id,
         target_trigger_id,
+        workspace_id,
     ) in rows:
         target: Target
         if target_type == TriggerTargetType.WORKFLOW and workflow_id is not None:
@@ -459,6 +462,7 @@ def build_outbox_targets(
         elif target_trigger_id is not None:
             target = ExtensionTarget(
                 binding_id=binding_id,
+                workspace_id=workspace_id,
                 target_type=target_type,
                 target_trigger_id=target_trigger_id,
                 trigger_name=name,

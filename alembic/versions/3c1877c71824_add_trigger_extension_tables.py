@@ -4,36 +4,12 @@ Revision ID: 3c1877c71824
 Revises: 18536cf3b5dd
 Create Date: 2026-12-10 12:00:00.000000
 
-Expand only. Nothing in Tracecat writes the new shapes; an installed trigger
-extension does.
-
-- ``trigger_extension_config``: the settings of a trigger whose kind an
-  extension defines, one row per trigger. Workspace RLS.
-- ``trigger_emission_receipt``: one row per emission an extension queued in
-  ``event_outbox``, unique per ``(trigger_id, emission_key)``. Workspace RLS.
-- ``trigger_binding.target_trigger_id``: nullable, a same-workspace key to
-  ``trigger`` (cascade), so a binding of an extension's target type can feed
-  another trigger. The ``target`` check is widened to allow that shape and
-  now also requires the built-in shapes to leave the column NULL.
-- ``event_outbox``: a partial unique index on ``(trigger_id, occurrence_key)``.
-  Webhook and table events use random occurrence keys, so existing rows hold.
-
-Three steps, each idempotent so a failed upgrade can be retried:
-
-1. A transaction of catalog changes only: the new tables, the column, and the
-   key and the widened check (as ``ck_trigger_binding_target_v2``) added NOT
-   VALID. Its locks are brief.
-2. Autocommit: validate the key and the check (SHARE UPDATE EXCLUSIVE), and
-   build the indexes concurrently, so ingest and the dispatcher keep writing.
-3. A transaction that drops the old check and renames the new one in its
-   place, so no moment passes without a check.
-
-The previous app version keeps working: it never reads the new tables or
-column, and its bindings (column left NULL) pass the widened check.
-
-Downgrade refuses to run once a binding feeds another trigger, since the
-previous check cannot hold it. Delete those bindings first, or restore the
-database from a backup taken before this revision.
+Expand-only, 3-step idempotent migration (catalog tx -> autocommit validate +
+concurrent indexes -> atomic check swap). Adds workspace-RLS tables
+``trigger_extension_config`` and ``trigger_emission_receipt``, nullable
+``trigger_binding.target_trigger_id`` with widened ``ck_trigger_binding_target``,
+and partial unique ``uq_event_outbox_trigger_id_occurrence_key``.
+Downgrade refuses while any binding has ``target_trigger_id IS NOT NULL``.
 """
 
 from collections.abc import Sequence
@@ -180,21 +156,11 @@ def _create_tables() -> None:
 
 
 def _add_binding_constraint_not_valid(name: str, definition: str) -> None:
-    """Add a constraint to ``trigger_binding`` unchecked, unless it exists."""
     op.execute(
-        f"""
-        DO $$
-        BEGIN
-            IF NOT EXISTS (
-                SELECT 1 FROM pg_constraint
-                WHERE conname = '{name}' AND conrelid = 'trigger_binding'::regclass
-            ) THEN
-                ALTER TABLE trigger_binding ADD CONSTRAINT "{name}"
-                    {definition} NOT VALID;
-            END IF;
-        END
-        $$
-        """
+        f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint"
+        f" WHERE conname = '{name}' AND conrelid = 'trigger_binding'::regclass) THEN"
+        f' ALTER TABLE trigger_binding ADD CONSTRAINT "{name}" {definition} NOT VALID;'
+        f" END IF; END $$"
     )
 
 
@@ -209,28 +175,20 @@ def upgrade() -> None:
         "FOREIGN KEY (target_trigger_id, workspace_id)"
         ' REFERENCES "trigger" (id, workspace_id) ON DELETE CASCADE',
     )
-    # A retry after step 3 renamed it finds no v2 and adds it again; step 3
-    # then swaps it in once more.
     _add_binding_constraint_not_valid(_NEW_CHECK, f"CHECK ({_NEW_CHECK_SQL})")
 
     with op.get_context().autocommit_block():
-        # SET LOCAL ended with the first transaction. A session timeout keeps
-        # a blocked step failing (and retryable) instead of waiting forever.
         op.execute("SET lock_timeout = '10s'")
         try:
             for name in (_BINDING_FK, _NEW_CHECK):
                 op.execute(f'ALTER TABLE trigger_binding VALIDATE CONSTRAINT "{name}"')
             bind = op.get_bind()
             for name, definition in _INDEXES:
-                # Inspect pg_index so a retry keeps valid unique indexes intact
-                # (no duplicate window) and rebuilds only an invalid leftover.
                 valid = bind.scalar(
                     sa.text(
-                        "SELECT i.indisvalid"
-                        " FROM pg_index i"
+                        "SELECT i.indisvalid FROM pg_index i"
                         " JOIN pg_class c ON c.oid = i.indexrelid"
-                        " WHERE c.relname = :name"
-                        " AND pg_table_is_visible(c.oid)"
+                        " WHERE c.relname = :name AND pg_table_is_visible(c.oid)"
                     ),
                     {"name": name},
                 )
@@ -244,21 +202,11 @@ def upgrade() -> None:
 
     op.execute("SET LOCAL lock_timeout = '10s'")
     op.execute(
-        f"""
-        DO $$
-        BEGIN
-            IF EXISTS (
-                SELECT 1 FROM pg_constraint
-                WHERE conname = '{_NEW_CHECK}'
-                AND conrelid = 'trigger_binding'::regclass
-            ) THEN
-                ALTER TABLE trigger_binding DROP CONSTRAINT IF EXISTS "{_CHECK}";
-                ALTER TABLE trigger_binding
-                    RENAME CONSTRAINT "{_NEW_CHECK}" TO "{_CHECK}";
-            END IF;
-        END
-        $$
-        """
+        f"DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_constraint"
+        f" WHERE conname = '{_NEW_CHECK}' AND conrelid = 'trigger_binding'::regclass)"
+        f' THEN ALTER TABLE trigger_binding DROP CONSTRAINT IF EXISTS "{_CHECK}";'
+        f' ALTER TABLE trigger_binding RENAME CONSTRAINT "{_NEW_CHECK}" TO "{_CHECK}";'
+        f" END IF; END $$"
     )
 
 
