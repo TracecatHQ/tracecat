@@ -5860,7 +5860,8 @@ class AgentUsage(Base):
     background job adds and drops them. The only foreign key is to the
     organization, so deleting it deletes its usage. Session, run, user, preset
     and catalog identifiers are copied at write time with no foreign key, so
-    the history outlives their deletes until retention drops it.
+    the history outlives their deletes until retention drops it. A session's
+    usage is the sum of its rows.
     """
 
     __tablename__ = "agent_usage"
@@ -5871,15 +5872,16 @@ class AgentUsage(Base):
             "organization_id",
             "created_at",
         ),
+        # Per-session sums.
+        Index("ix_agent_usage_session_id", "session_id"),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
-    # Leads the key, so the rollup cursor scans by write order on the PK index.
     seq: Mapped[int] = mapped_column(
         BigInteger,
         Identity(always=True),
         primary_key=True,
-        doc="Write order; the rollup cursor's position.",
+        doc="Write order; a stable key for paging the ledger.",
     )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), primary_key=True, server_default=func.now()
@@ -5926,33 +5928,6 @@ class AgentUsage(Base):
         Numeric(20, 10),
         nullable=True,
         doc="Null when the call had no reported cost and no catalog rate.",
-    )
-
-
-class AgentUsageRollupCursor(Base):
-    """The one row holding how far ``agent_usage`` is added to session totals.
-
-    The migration seeds it. The rollup locks it for each pass, so one pass
-    runs at a time across replicas. Retention keeps every row with a higher
-    ``seq`` until the rollup reaches it.
-    """
-
-    __tablename__ = "agent_usage_rollup_cursor"
-    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    last_seq: Mapped[int] = mapped_column(
-        BigInteger,
-        nullable=False,
-        default=0,
-        server_default="0",
-        doc="Highest agent_usage.seq added to session totals.",
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        onupdate=func.now(),
     )
 
 
@@ -6231,37 +6206,6 @@ class AgentSession(WorkspaceModel):
         String(255),
         nullable=True,
         doc="Native source identity captured at fork creation",
-    )
-    # Running LLM usage totals, maintained by the background rollup of agent_usage.
-    input_tokens: Mapped[int] = mapped_column(
-        BigInteger,
-        nullable=False,
-        default=0,
-        server_default="0",
-        doc="Input tokens billed at the input rate, excluding cache reads and writes",
-    )
-    output_tokens: Mapped[int] = mapped_column(
-        BigInteger, nullable=False, default=0, server_default="0"
-    )
-    cache_read_tokens: Mapped[int] = mapped_column(
-        BigInteger, nullable=False, default=0, server_default="0"
-    )
-    cache_write_tokens: Mapped[int] = mapped_column(
-        BigInteger, nullable=False, default=0, server_default="0"
-    )
-    cost_usd: Mapped[Decimal] = mapped_column(
-        Numeric(20, 10),
-        nullable=False,
-        default=Decimal(0),
-        server_default="0",
-        doc="Cost of priced LLM calls; a lower bound when unpriced_call_count > 0",
-    )
-    unpriced_call_count: Mapped[int] = mapped_column(
-        BigInteger,
-        nullable=False,
-        default=0,
-        server_default="0",
-        doc="LLM calls with no provider-reported cost and no catalog rate",
     )
 
     # Relationships

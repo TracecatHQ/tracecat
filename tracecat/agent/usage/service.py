@@ -110,7 +110,6 @@ async def record_llm_usage(
     )
     try:
         async with AgentUsageService.with_session(role=role) as service:
-            # The rollup's commit lag assumes this transaction ends within 30s.
             await service.session.execute(text("SET LOCAL statement_timeout = '10s'"))
             await service.add_llm_call(
                 attribution, service_id=service_id, target=target, usage=usage

@@ -966,9 +966,6 @@ async def test_gateway_ledger_row_carries_token_attribution(
         "service_id": "tracecat-llm-gateway",
         **expected,
     }
-    # Writers only append to the ledger; session totals are left alone.
-    await session.refresh(mock_agent_session)
-    assert mock_agent_session.input_tokens == 0
 
 
 @pytest.mark.anyio

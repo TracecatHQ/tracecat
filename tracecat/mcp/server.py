@@ -4357,8 +4357,8 @@ async def set_agent_catalog_customer_rates(
 ) -> AgentCatalogAdminRead:
     """Set or clear negotiated per-token USD rates on an organization model.
 
-    Agent session cost totals price this model's LLM calls with these rates
-    instead of the list rates, which do not reflect enterprise discounts
+    Agent usage prices this model's LLM calls with these rates instead of
+    the list rates, which do not reflect enterprise discounts
     or provisioned throughput. Model refreshes never overwrite them. Works on
     organization-scoped catalog rows (cloud, gateway, and custom-provider
     models), not platform models. Requires the `agent:update` and

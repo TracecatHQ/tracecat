@@ -937,10 +937,6 @@ SAFE_CREDENTIAL_NAMED_COLUMNS = {
     ("agent_custom_provider", "api_key_header"),  # a header name
     ("agent_custom_provider", "last_refreshed_at"),
     # LLM token counts.
-    ("agent_session", "cache_read_tokens"),
-    ("agent_session", "cache_write_tokens"),
-    ("agent_session", "input_tokens"),
-    ("agent_session", "output_tokens"),
     ("agent_usage", "cache_read_tokens"),
     ("agent_usage", "cache_write_tokens"),
     ("agent_usage", "input_tokens"),

@@ -5,11 +5,10 @@ a day, in a plain asyncio task. Each run calls
 ``maintain_agent_usage_partitions`` (a database function the migration
 installs), which creates the monthly partitions for this month and the next
 three, and drops months that ended more than
-``TRACECAT__AGENT_USAGE_RETENTION_DAYS`` ago. A month holding rows the rollup
-has yet to add to session totals is kept and logged until it has. A failed run
-is logged and tried again the next day; meanwhile the DEFAULT partition catches
-new rows. The function takes an advisory lock and skips partitions that exist,
-so several workers can run it at the same time.
+``TRACECAT__AGENT_USAGE_RETENTION_DAYS`` ago. A failed run is logged and tried
+again the next day; meanwhile the DEFAULT partition catches new rows. The
+function takes an advisory lock and skips partitions that exist, so several
+workers can run it at the same time.
 """
 
 import asyncio
@@ -29,19 +28,14 @@ MONTHS_AHEAD = 3
 _INTERVAL = timedelta(days=1)
 
 
-async def maintain_partitions(
-    session: AsyncSession, *, retention_days: int
-) -> list[str]:
+async def maintain_partitions(session: AsyncSession, *, retention_days: int) -> None:
     """Create the coming months' partitions and drop the expired ones.
 
     Args:
         session: Any session; the function runs as its owner.
         retention_days: Drop months that ended more than this many days ago.
-
-    Returns:
-        Expired partitions kept because they hold rows not yet rolled up.
     """
-    return await session.scalar(
+    await session.execute(
         sa.text("SELECT public.maintain_agent_usage_partitions(:months, :days)"),
         {"months": MONTHS_AHEAD, "days": retention_days},
     )
@@ -50,15 +44,10 @@ async def maintain_partitions(
 async def run_partition_maintenance() -> None:
     """Run the partition maintenance once, in its own transaction."""
     async with get_async_session_bypass_rls_context_manager() as session:
-        kept = await maintain_partitions(
+        await maintain_partitions(
             session, retention_days=config.TRACECAT__AGENT_USAGE_RETENTION_DAYS
         )
         await session.commit()
-    if kept:
-        logger.warning(
-            "Kept expired agent usage partitions holding rows not yet rolled up",
-            partitions=kept,
-        )
 
 
 async def _maintain_daily() -> None:

@@ -203,7 +203,6 @@ def _install_partitioned_table(
     migration_path: Path,
     enable_rls: Callable[[str], str],
     disable_rls: Callable[[str], str],
-    seed_sql_name: str | None = None,
 ) -> None:
     """Install the policy, partitions and partition function of a partitioned table.
 
@@ -211,8 +210,7 @@ def _install_partitioned_table(
     migration that defines the rest, as for the MCP token revoker below.
     Skipped once the partition function exists: rerunning the DDL takes
     exclusive locks that deadlock with tests writing rows in another process
-    against the same database. ``seed_sql_name`` names migration SQL that seeds
-    rows the table's code expects.
+    against the same database.
     """
     installed = conn.execute(
         text(
@@ -235,8 +233,6 @@ def _install_partitioned_table(
     conn.execute(text(migration.PARTITION_FUNCTION_SQL))
     conn.execute(text(migration.PARTITION_FUNCTION_PRIVILEGES_SQL))
     conn.execute(text(migration.CREATE_PARTITIONS_SQL))
-    if seed_sql_name is not None:
-        conn.execute(text(getattr(migration, seed_sql_name)))
 
 
 def _install_partitioned_tables(conn: Any) -> None:
@@ -253,7 +249,6 @@ def _install_partitioned_tables(conn: Any) -> None:
         migration_path=AGENT_USAGE_MIGRATION,
         enable_rls=enable_org_optional_workspace_table_rls,
         disable_rls=disable_org_optional_workspace_table_rls,
-        seed_sql_name="SEED_ROLLUP_CURSOR_SQL",
     )
 
 

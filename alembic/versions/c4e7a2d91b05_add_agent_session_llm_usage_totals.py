@@ -1,9 +1,7 @@
-"""Add running LLM usage totals to agent sessions, catalog pricing and the usage ledger.
+"""Add catalog pricing and the agent usage ledger.
 
-Expand-only: new NOT NULL columns on ``agent_session`` carry a server default of
-0, and ``agent_catalog_pricing``, ``agent_usage`` and
-``agent_usage_rollup_cursor`` are new tables, so the previous app version keeps
-reading and writing existing tables unchanged.
+Expand-only: ``agent_catalog_pricing`` and ``agent_usage`` are new tables, so
+the previous app version keeps reading and writing existing tables unchanged.
 
 ``agent_usage`` holds one row per completed LLM call. It is partitioned by
 month on ``created_at``, like ``table_row_change``: this revision creates a
@@ -13,9 +11,7 @@ to stay ahead and to drop months past retention. Each partition gets the
 parent's org-with-optional-workspace policy, so a query naming a partition
 directly cannot read around it. The only foreign key is to ``organization``
 with ON DELETE CASCADE; session, user and preset identifiers are copied without
-one so usage outlives their deletes. The background worker adds each row to
-its session's running totals once, tracking how far it got
-in the one-row ``agent_usage_rollup_cursor``.
+one so usage outlives their deletes.
 
 The maintenance function is SECURITY DEFINER because creating or dropping a
 partition needs to own the parent. Only the owner keyring and the app role
@@ -43,14 +39,6 @@ down_revision: str | None = "cf7e138f8f96"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-_COUNT_COLUMNS = (
-    "input_tokens",
-    "output_tokens",
-    "cache_read_tokens",
-    "cache_write_tokens",
-    "unpriced_call_count",
-)
-
 # tests/conftest.py installs the SQL below on the test schema, so keep it
 # standalone. The policy matches tenant_rls.enable_org_optional_workspace_table_rls.
 _POLICY_CHECK = (
@@ -66,7 +54,7 @@ PARTITION_FUNCTION_SQL = f"""
         months_ahead integer,
         retention_days integer
     )
-    RETURNS text[]
+    RETURNS void
     LANGUAGE plpgsql
     SECURITY DEFINER
     SET search_path = pg_catalog, pg_temp
@@ -81,9 +69,6 @@ PARTITION_FUNCTION_SQL = f"""
         partition_name text;
         cutoff timestamptz;
         stale text;
-        rolled_up_seq bigint;
-        pending boolean;
-        kept text[] := '{{}}';
     BEGIN
         -- Guard the arguments: a bad retention would drop recent usage.
         IF months_ahead IS NULL OR months_ahead < 0 OR months_ahead > 24 THEN
@@ -136,12 +121,9 @@ PARTITION_FUNCTION_SQL = f"""
         END LOOP;
 
         IF retention_days IS NULL THEN
-            RETURN kept;
+            RETURN;
         END IF;
         cutoff := now() - make_interval(days => retention_days);
-        -- Usage not yet added to session totals stays until the rollup adds it.
-        SELECT coalesce(max(rollup.last_seq), 0) INTO rolled_up_seq
-        FROM public.agent_usage_rollup_cursor AS rollup;
         -- Drop each month that ended before the cutoff. A busy partition is
         -- skipped quickly and dropped on a later run.
         PERFORM set_config('lock_timeout', '1s', true);
@@ -155,21 +137,12 @@ PARTITION_FUNCTION_SQL = f"""
                   AT TIME ZONE 'UTC' <= cutoff
         LOOP
             BEGIN
-                EXECUTE format(
-                    'SELECT EXISTS (SELECT 1 FROM public.%I WHERE seq > $1)', stale
-                ) INTO pending USING rolled_up_seq;
-                IF pending THEN
-                    kept := kept || stale;
-                    CONTINUE;
-                END IF;
                 EXECUTE format('DROP TABLE public.%I', stale);
             EXCEPTION WHEN lock_not_available THEN
                 RAISE WARNING 'agent_usage: % is busy, dropping it next time', stale;
             END;
         END LOOP;
-        DELETE FROM public.agent_usage_default
-        WHERE created_at < cutoff AND seq <= rolled_up_seq;
-        RETURN kept;
+        DELETE FROM public.agent_usage_default WHERE created_at < cutoff;
     END;
     $$;
 """
@@ -192,11 +165,6 @@ DEFAULT_PARTITION_SQL = f"""
 """
 
 CREATE_PARTITIONS_SQL = "SELECT public.maintain_agent_usage_partitions(3, NULL)"
-
-SEED_ROLLUP_CURSOR_SQL = """
-    INSERT INTO public.agent_usage_rollup_cursor (id) VALUES (1)
-    ON CONFLICT (id) DO NOTHING
-"""
 
 
 def _create_agent_usage() -> None:
@@ -249,47 +217,19 @@ def _create_agent_usage() -> None:
         "agent_usage",
         ["organization_id", "created_at"],
     )
+    # On the parent, so every partition gets it.
+    op.create_index("ix_agent_usage_session_id", "agent_usage", ["session_id"])
     op.execute(enable_org_optional_workspace_table_rls("agent_usage"))
     op.execute(DEFAULT_PARTITION_SQL)
     op.execute(PARTITION_FUNCTION_SQL)
     op.execute(PARTITION_FUNCTION_PRIVILEGES_SQL)
     op.execute(CREATE_PARTITIONS_SQL)
-    op.create_table(
-        "agent_usage_rollup_cursor",
-        sa.Column("id", sa.Integer(), autoincrement=False, nullable=False),
-        sa.Column("last_seq", sa.BigInteger(), server_default="0", nullable=False),
-        sa.Column(
-            "updated_at",
-            sa.TIMESTAMP(timezone=True),
-            server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.CheckConstraint(
-            "id = 1", name=op.f("ck_agent_usage_rollup_cursor_single_row")
-        ),
-        sa.PrimaryKeyConstraint("id", name=op.f("pk_agent_usage_rollup_cursor")),
-    )
-    op.execute(SEED_ROLLUP_CURSOR_SQL)
 
 
 def upgrade() -> None:
-    # Each ADD COLUMN takes a brief ACCESS EXCLUSIVE lock; fail fast rather
-    # than queue session reads behind a long-running transaction.
+    # The foreign keys lock organization and agent_catalog; fail fast rather
+    # than queue behind a long transaction.
     op.execute("SET LOCAL lock_timeout = '10s'")
-    for name in _COUNT_COLUMNS:
-        op.add_column(
-            "agent_session",
-            sa.Column(name, sa.BigInteger(), server_default="0", nullable=False),
-        )
-    op.add_column(
-        "agent_session",
-        sa.Column(
-            "cost_usd",
-            sa.Numeric(precision=20, scale=10),
-            server_default="0",
-            nullable=False,
-        ),
-    )
     op.create_table(
         "agent_catalog_pricing",
         sa.Column("id", sa.UUID(), nullable=False),
@@ -383,7 +323,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Destructive: deletes all recorded usage. Restore a backup to recover it.
-    op.drop_table("agent_usage_rollup_cursor")
     op.execute(
         "DROP FUNCTION IF EXISTS public.maintain_agent_usage_partitions(integer, integer)"
     )
@@ -400,6 +339,3 @@ def downgrade() -> None:
         table_name="agent_catalog_pricing",
     )
     op.drop_table("agent_catalog_pricing")
-    op.drop_column("agent_session", "cost_usd")
-    for name in reversed(_COUNT_COLUMNS):
-        op.drop_column("agent_session", name)

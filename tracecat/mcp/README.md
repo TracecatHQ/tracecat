@@ -126,8 +126,8 @@ Needs the `org:read` scope. There is no write tool: the platform sets limits.
 
 Sets or clears negotiated per-token USD rates on an organization catalog model
 (cloud, gateway, or custom-provider rows, not platform models) through the same
-catalog service method as the API. Agent session cost totals use a cost the
-provider reports first (OpenRouter), then these rates, then list rates. Model
+catalog service method as the API. Agent usage costs use a cost the provider
+reports first (OpenRouter), then these rates, then list rates. Model
 refreshes never overwrite them. Needs the `agent:update` and `org:update`
 scopes.
 

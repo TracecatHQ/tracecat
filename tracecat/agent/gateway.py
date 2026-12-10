@@ -884,8 +884,7 @@ class TracecatCallbackHandler(CustomLogger):
 
         LiteLLM fires this once per call, after a stream completes, with usage
         in the Chat Completions shape for every endpoint. Direct passthrough
-        calls never reach the gateway; the socket proxy records them. The
-        background rollup maintains session totals from the ledger.
+        calls never reach the gateway; the socket proxy records them.
         """
         del response_obj, start_time, end_time
         # The verified LLM token's metadata names the session and its tenant.

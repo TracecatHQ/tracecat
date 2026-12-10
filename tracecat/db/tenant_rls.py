@@ -276,7 +276,6 @@ PARENT_SCOPED_TABLES = frozenset(PARENT_SCOPED_TABLE_CONDITIONS)
 # Public tables that deliberately have no RLS, with the reason for each.
 GLOBAL_TABLES: dict[str, str] = {
     "alembic_version": "Migration bookkeeping; holds no tenant data.",
-    "agent_usage_rollup_cursor": "Platform rollup position over every tenant's usage.",
     "user": "Users can belong to several organizations.",
     # The next four hold credentials (session tokens, IdP tokens, MFA
     # factors). They are user-scoped, not org-scoped; isolating them needs a
