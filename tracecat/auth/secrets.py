@@ -11,18 +11,9 @@ from collections.abc import Sequence
 from typing import Any
 
 import jwt
-from opentelemetry import metrics
 
 from tracecat import config
 from tracecat.logger import logger
-
-_METER = metrics.get_meter("tracecat.auth")
-_PREVIOUS_SERVICE_KEY_VERIFICATIONS = _METER.create_counter(
-    "tracecat.auth.service_previous_key.verifications",
-    description=(
-        "Service header and JWT verifications matched by a previous service key."
-    ),
-)
 
 
 def get_user_auth_secret() -> str:
@@ -85,7 +76,6 @@ def verify_service_key(candidate: str) -> bool:
         else:
             matched_previous |= is_match
     if matched_previous and not matched_primary:
-        _PREVIOUS_SERVICE_KEY_VERIFICATIONS.add(1, {"surface": "header"})
         logger.warning("Verified service header using previous service key")
     return matched_primary or matched_previous
 
@@ -119,14 +109,6 @@ def decode_service_jwt(
                 raise
         else:
             if index > 0:
-                _PREVIOUS_SERVICE_KEY_VERIFICATIONS.add(
-                    1,
-                    {
-                        "surface": "jwt",
-                        "audience": audience,
-                        "issuer": issuer,
-                    },
-                )
                 logger.warning(
                     "Verified service JWT using previous service key",
                     audience=audience,

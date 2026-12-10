@@ -191,26 +191,18 @@ class TestServiceKeyAccessors:
     ) -> None:
         _set_keys(monkeypatch, primary=PRIMARY_KEY, previous=(PREVIOUS_KEY,))
         warnings: list[tuple[tuple[object, ...], dict[str, object]]] = []
-        counter_adds: list[tuple[int, dict[str, str]]] = []
         monkeypatch.setattr(
             auth_secrets.logger,
             "warning",
             lambda *args, **kwargs: warnings.append((args, kwargs)),
         )
-        monkeypatch.setattr(
-            auth_secrets._PREVIOUS_SERVICE_KEY_VERIFICATIONS,
-            "add",
-            lambda amount, attrs: counter_adds.append((amount, attrs)),
-        )
 
         assert verify_service_key(PRIMARY_KEY) is True
         assert verify_service_key(WRONG_KEY) is False
         assert warnings == []
-        assert counter_adds == []
 
         assert verify_service_key(PREVIOUS_KEY) is True
         assert len(warnings) == 1
-        assert counter_adds == [(1, {"surface": "header"})]
         logged = repr(warnings[0])
         assert PREVIOUS_KEY not in logged
         assert PRIMARY_KEY not in logged
@@ -358,16 +350,10 @@ class TestDecodeServiceJwt:
     ) -> None:
         _set_keys(monkeypatch, primary=PRIMARY_KEY, previous=(PREVIOUS_KEY,))
         warnings: list[tuple[tuple[object, ...], dict[str, object]]] = []
-        counter_adds: list[tuple[int, dict[str, str]]] = []
         monkeypatch.setattr(
             auth_secrets.logger,
             "warning",
             lambda *args, **kwargs: warnings.append((args, kwargs)),
-        )
-        monkeypatch.setattr(
-            auth_secrets._PREVIOUS_SERVICE_KEY_VERIFICATIONS,
-            "add",
-            lambda amount, attrs: counter_adds.append((amount, attrs)),
         )
 
         decode_service_jwt(
@@ -384,7 +370,6 @@ class TestDecodeServiceJwt:
                 required_claims=("iss", "aud", "iat", "exp", "sub"),
             )
         assert warnings == []
-        assert counter_adds == []
 
         decode_service_jwt(
             self._encode(PREVIOUS_KEY),
@@ -393,9 +378,6 @@ class TestDecodeServiceJwt:
             required_claims=("iss", "aud", "iat", "exp", "sub"),
         )
         assert len(warnings) == 1
-        assert counter_adds == [
-            (1, {"surface": "jwt", "audience": "test-aud", "issuer": "test-iss"})
-        ]
         logged = repr(warnings[0])
         assert PREVIOUS_KEY not in logged
         assert PRIMARY_KEY not in logged
