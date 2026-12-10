@@ -154,10 +154,12 @@ export function useSubagentTranscript({
   retryRecovery: () => void
 } {
   const context = useContext(SubagentStreamContext)
+  const store = context?.store
   const fallbackWorkspaceId = useOptionalWorkspaceId()
   const workspaceId = context?.workspaceId ?? fallbackWorkspaceId
   const [adoptedSessionId, setAdoptedSessionId] = useState<string | null>(null)
   const [dirtyGeneration, setDirtyGeneration] = useState<{
+    store: SubagentStreamStore
     sessionId: string
     generation: number
   } | null>(null)
@@ -172,39 +174,52 @@ export function useSubagentTranscript({
   // Only `ready` (or no live context) represents a settled parent turn;
   // `error` is a connection drop while the run may still be active.
   const parentSettled = !context || context.status === "ready"
-  // Track the exact store generation this card owns so an older card (even if
-  // still recovering from a delayed checkpoint) can never adopt or release a
-  // newer turn's live snapshot.
+  // Track the exact `(store, sessionId, generation)` this card owns so an older
+  // card (even if still recovering from a delayed checkpoint or across a
+  // reconnect that replaces `SubagentStreamStore` and restarts generation
+  // numbering at 1) can never adopt or release a newer turn's live snapshot.
   const ownedLiveRef = useRef<{
+    store: SubagentStreamStore
     sessionId: string
     generation: number
   } | null>(null)
-  // Remember the generation this card already transitioned through dirty-marking
-  // so reopening a settled card marks its attached generation dirty once without
-  // re-dirtying or re-adopting it after recovery clears.
+  // Remember the `(store, sessionId, generation)` this card already transitioned
+  // through dirty-marking so reopening a settled card marks its attached
+  // generation dirty once without re-dirtying or re-adopting after recovery.
   const markedDirtyRef = useRef<{
+    store: SubagentStreamStore
     sessionId: string
     generation: number
   } | null>(null)
   if (
+    ownedLiveRef.current &&
+    (ownedLiveRef.current.store !== store ||
+      ownedLiveRef.current.sessionId !== sessionId)
+  ) {
+    ownedLiveRef.current = null
+  }
+  if (
     markedDirtyRef.current &&
-    markedDirtyRef.current.sessionId !== sessionId
+    (markedDirtyRef.current.store !== store ||
+      markedDirtyRef.current.sessionId !== sessionId)
   ) {
     markedDirtyRef.current = null
   }
   const unobservedFloor =
-    peer && sessionId ? context?.store.getUnobservedFloor(sessionId) : undefined
+    peer && sessionId ? store?.getUnobservedFloor(sessionId) : undefined
   const unobservedSnapshot =
-    peer && sessionId
-      ? context?.store.getUnobservedSnapshot(sessionId)
-      : undefined
-  const isDirty = sessionId !== null && dirtyGeneration?.sessionId === sessionId
+    peer && sessionId ? store?.getUnobservedSnapshot(sessionId) : undefined
+  const isDirty =
+    sessionId !== null &&
+    store !== undefined &&
+    dirtyGeneration?.store === store &&
+    dirtyGeneration.sessionId === sessionId
   const canAdoptAttachedGeneration =
     peer &&
+    store !== undefined &&
     liveGeneration !== undefined &&
-    ownedLiveRef.current?.sessionId !== sessionId &&
-    (markedDirtyRef.current?.sessionId !== sessionId ||
-      markedDirtyRef.current.generation !== liveGeneration)
+    ownedLiveRef.current === null &&
+    markedDirtyRef.current?.generation !== liveGeneration
   const canUseLiveStore =
     !peer ||
     keepLiveOverlay ||
@@ -212,26 +227,25 @@ export function useSubagentTranscript({
     isDirty ||
     unobservedFloor !== undefined ||
     unobservedSnapshot !== undefined ||
-    (ownedLiveRef.current?.sessionId === sessionId && !parentSettled)
+    (ownedLiveRef.current !== null && !parentSettled)
   const currentGeneration =
-    canUseLiveStore && context?.store && sessionId
-      ? context.store.getGeneration(sessionId)
+    canUseLiveStore && store && sessionId
+      ? store.getGeneration(sessionId)
       : undefined
-  if (sessionId && currentGeneration !== undefined) {
+  if (store && sessionId && currentGeneration !== undefined) {
     if (
       !peer ||
       keepLiveOverlay ||
       (canAdoptAttachedGeneration && currentGeneration === liveGeneration)
     ) {
-      ownedLiveRef.current = { sessionId, generation: currentGeneration }
+      ownedLiveRef.current = {
+        store,
+        sessionId,
+        generation: currentGeneration,
+      }
     }
-  } else if (ownedLiveRef.current?.sessionId !== sessionId) {
-    ownedLiveRef.current = null
   }
-  const ownedGeneration =
-    ownedLiveRef.current?.sessionId === sessionId
-      ? ownedLiveRef.current.generation
-      : null
+  const ownedGeneration = ownedLiveRef.current?.generation ?? null
   const pinnedGeneration = !peer || keepLiveOverlay ? null : ownedGeneration
   const liveMessages = useSubagentLiveMessages(
     canUseLiveStore ? sessionId : null,
@@ -248,21 +262,13 @@ export function useSubagentTranscript({
     ownedGeneration !== null &&
     dirtyGeneration?.generation === ownedGeneration &&
     ownsLiveGeneration
-  // Clear stale dirty state if an archived generation was cleared without
-  // this card needing to recover further.
-  useEffect(() => {
-    if (isDirty && !isActiveDirty) {
-      ownedLiveRef.current = null
-      setDirtyGeneration(null)
-      setLiveBaseline(EMPTY_HISTORY_BASELINE)
-    }
-  }, [isActiveDirty, isDirty])
   const effectiveLiveMessages =
     !peer || keepLiveOverlay || ownsLiveGeneration
       ? liveMessages
       : EMPTY_LIVE_MESSAGES
   const hasEffectiveLive = effectiveLiveMessages.length > 0
   const needsDirtyMark =
+    store !== undefined &&
     sessionId !== null &&
     currentGeneration !== undefined &&
     hasEffectiveLive &&
@@ -271,10 +277,45 @@ export function useSubagentTranscript({
         liveGeneration !== undefined &&
         ownedGeneration === liveGeneration &&
         ownedGeneration === currentGeneration)) &&
-    (dirtyGeneration?.sessionId !== sessionId ||
+    (dirtyGeneration?.store !== store ||
+      dirtyGeneration.sessionId !== sessionId ||
       dirtyGeneration.generation !== currentGeneration) &&
-    (markedDirtyRef.current?.sessionId !== sessionId ||
+    (markedDirtyRef.current?.store !== store ||
+      markedDirtyRef.current.sessionId !== sessionId ||
       markedDirtyRef.current.generation !== currentGeneration)
+  // Clear stale dirty state if the store/session changed (e.g. reconnect) or
+  // if the archived generation this card owned was cleared without further
+  // recovery needed. Never wipe a pending transition to a newer owned
+  // generation.
+  useEffect(() => {
+    if (!dirtyGeneration || needsDirtyMark) return
+    const wrongScope =
+      dirtyGeneration.store !== store || dirtyGeneration.sessionId !== sessionId
+    const clearedOwnedArchive =
+      isDirty &&
+      dirtyGeneration.generation === ownedGeneration &&
+      !ownsLiveGeneration
+    if (wrongScope || clearedOwnedArchive) {
+      if (
+        ownedLiveRef.current &&
+        ownedLiveRef.current.store === dirtyGeneration.store &&
+        ownedLiveRef.current.sessionId === dirtyGeneration.sessionId &&
+        ownedLiveRef.current.generation === dirtyGeneration.generation
+      ) {
+        ownedLiveRef.current = null
+      }
+      setDirtyGeneration(null)
+      setLiveBaseline(EMPTY_HISTORY_BASELINE)
+    }
+  }, [
+    dirtyGeneration,
+    isDirty,
+    needsDirtyMark,
+    ownedGeneration,
+    ownsLiveGeneration,
+    sessionId,
+    store,
+  ])
   const effectiveDirty = isActiveDirty || needsDirtyMark
   const [pendingUnobservedRecovery, setPendingUnobservedRecovery] =
     useState(false)
@@ -418,19 +459,27 @@ export function useSubagentTranscript({
   // recorded by this card or `SubagentStreamStore` — never from mid-turn
   // reconnect fetches.
   useEffect(() => {
-    if (!needsDirtyMark || !sessionId || currentGeneration === undefined) {
+    if (
+      !needsDirtyMark ||
+      !store ||
+      !sessionId ||
+      currentGeneration === undefined
+    ) {
       return
     }
-    markedDirtyRef.current = { sessionId, generation: currentGeneration }
-    const storeBaseline =
-      context?.store.getBaseline(sessionId) ?? EMPTY_HISTORY_BASELINE
+    markedDirtyRef.current = {
+      store,
+      sessionId,
+      generation: currentGeneration,
+    }
+    const storeBaseline = store.getBaseline(sessionId)
     const settledBaseline =
       settledBaselineRef.current?.sessionId === sessionId
         ? settledBaselineRef.current.baseline
         : EMPTY_HISTORY_BASELINE
     setLiveBaseline(maxHistoryBaseline(storeBaseline, settledBaseline))
-    setDirtyGeneration({ sessionId, generation: currentGeneration })
-  }, [context?.store, currentGeneration, needsDirtyMark, sessionId])
+    setDirtyGeneration({ store, sessionId, generation: currentGeneration })
+  }, [currentGeneration, needsDirtyMark, sessionId, store])
   const liveMessagesRef = useRef(effectiveLiveMessages)
   liveMessagesRef.current = effectiveLiveMessages
   const liveBaselineRef = useRef(liveBaseline)

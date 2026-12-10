@@ -3434,4 +3434,153 @@ describe("persistent peer transcript overlay", () => {
       jest.useRealTimers()
     }
   })
+
+  it("resets peer generation ownership when SubagentStreamStore is replaced on reconnect", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValue({
+      id: CHILD_ID,
+      messages: [
+        {
+          id: "m0",
+          role: "assistant",
+          metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+          parts: [{ type: "text", text: "Earlier" }],
+        },
+      ],
+    } as unknown as AgentSessionsGetSessionVercelResponse)
+    let store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let status: ChatStatus = "streaming"
+    let turn1Live = true
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+
+    // Turn 1 streams Gen 1 on store1 and settles before checkpointing (stays recovering).
+    const turn1Card = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: !turn1Live,
+          isPeer: true,
+          keepLiveOverlay: turn1Live,
+        }),
+      { wrapper }
+    )
+    await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(1))
+    act(() => {
+      for (const [index, chunk] of [
+        { type: "start" as const, messageId: CHILD_ID },
+        { type: "text-start" as const, id: "recon-t1" },
+        { type: "text-delta" as const, id: "recon-t1", delta: "Turn 1 reply" },
+      ].entries()) {
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "recon-e1",
+          index,
+          peer: "analyst",
+          stream_time_ms: Date.parse("2025-12-10T00:00:10.000Z"),
+          chunk,
+        })
+      }
+    })
+    await waitFor(() =>
+      expect(
+        turn1Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Earlier", "Turn 1 reply"])
+    )
+    await act(async () => {
+      await store.complete()
+      status = "ready"
+      turn1Live = false
+      turn1Card.rerender()
+    })
+
+    // Reconnect / Retry disposes store1 and mounts a fresh store2 whose generation starts at 1 again.
+    const store1 = store
+    const store2 = new SubagentStreamStore()
+    act(() => {
+      store1.dispose()
+      store = store2
+      status = "streaming"
+      turn1Card.rerender()
+    })
+
+    // Turn 2 runs on store2 (generation 1) while Turn 1 card remains mounted without liveGeneration.
+    let turn2Live = true
+    const turn2Card = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: !turn2Live,
+          isPeer: true,
+          keepLiveOverlay: turn2Live,
+        }),
+      { wrapper }
+    )
+    act(() => {
+      for (const [index, chunk] of [
+        { type: "start" as const, messageId: CHILD_ID },
+        { type: "text-start" as const, id: "recon-t2" },
+        {
+          type: "text-delta" as const,
+          id: "recon-t2",
+          delta: "Turn 2 after retry",
+        },
+      ].entries()) {
+        store2.ingest({
+          session_id: CHILD_ID,
+          event_id: "recon-e2",
+          index,
+          peer: "analyst",
+          stream_time_ms: Date.parse("2025-12-10T00:00:20.000Z"),
+          chunk,
+        })
+      }
+    })
+    await waitFor(() =>
+      expect(
+        turn2Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Earlier", "Turn 2 after retry"])
+    )
+
+    // Turn 1 card must NOT attach to store2's generation 1 or display Turn 2's live reply.
+    expect(
+      turn1Card.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Earlier"])
+
+    // When Turn 2 settles before checkpointing, Turn 1 card must NOT release store2's snapshot.
+    await act(async () => {
+      await store2.complete()
+      status = "ready"
+      turn2Live = false
+      turn1Card.rerender()
+      turn2Card.rerender()
+    })
+    expect(store2.getMessage(CHILD_ID)).toBeDefined()
+    expect(
+      turn1Card.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Earlier"])
+
+    turn2Card.unmount()
+    turn1Card.unmount()
+    store2.dispose()
+    queryClient.clear()
+  })
 })
