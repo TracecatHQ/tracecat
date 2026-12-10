@@ -42,6 +42,15 @@ AUDITED_REWRITES: Mapping[str, tuple[tuple[bytes, bytes], ...]] = {
             b'down_revision: str | None = "e379e38b8495"\n',
         ),
     ),
+    # #4588 (cf7e138f8f96) and #4550 (c4d8e2a17f30) both revised 3c1877c71824
+    # and merged without a rebase. The turn fence runs after case durations.
+    "cf7e138f8f96": (
+        (b"Revises: 3c1877c71824\n", b"Revises: 1d4a8dc247e6\n"),
+        (
+            b'down_revision: str | None = "3c1877c71824"\n',
+            b'down_revision: str | None = "1d4a8dc247e6"\n',
+        ),
+    ),
     "9680c861644a": (
         (b"Revises: a7c3e9f1b2d4\n", b"Revises: bc3124ad3437\n"),
         (
