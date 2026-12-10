@@ -243,7 +243,7 @@ def _install_partitioned_tables(conn: Any) -> None:
     )
     _install_partitioned_table(
         conn,
-        table="agent_usage",
+        table="agent_usage_event",
         migration_path=AGENT_USAGE_MIGRATION,
         enable_rls=enable_org_optional_workspace_table_rls,
         disable_rls=disable_org_optional_workspace_table_rls,

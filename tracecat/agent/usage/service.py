@@ -18,7 +18,7 @@ from tracecat.db.models import (
     AgentCatalog,
     AgentSession,
     AgentSessionUsage,
-    AgentUsage,
+    AgentUsageEvent,
 )
 from tracecat.identifiers import InternalServiceID
 from tracecat.logger import logger
@@ -76,13 +76,13 @@ def _add_to_session_usage(ledger_insert: Insert) -> Insert:
     concurrently gets no totals.
     """
     call = ledger_insert.returning(
-        AgentUsage.session_id,
-        AgentUsage.workspace_id,
-        AgentUsage.input_tokens,
-        AgentUsage.output_tokens,
-        AgentUsage.cache_read_tokens,
-        AgentUsage.cache_write_tokens,
-        AgentUsage.cost_usd,
+        AgentUsageEvent.session_id,
+        AgentUsageEvent.workspace_id,
+        AgentUsageEvent.input_tokens,
+        AgentUsageEvent.output_tokens,
+        AgentUsageEvent.cache_read_tokens,
+        AgentUsageEvent.cache_write_tokens,
+        AgentUsageEvent.cost_usd,
     ).cte("call")
     totals = postgres_insert(AgentSessionUsage).from_select(
         ["session_id", "workspace_id", *_TOTAL_COLUMNS],
@@ -139,7 +139,7 @@ class AgentUsageService(BaseWorkspaceService):
             else await self._catalog_cost(target.catalog_id, usage)
         )
         preset = target.subagent_preset
-        ledger_insert = insert(AgentUsage).values(
+        ledger_insert = insert(AgentUsageEvent).values(
             organization_id=self.organization_id,
             workspace_id=self.workspace_id,
             session_id=attribution.session_id,

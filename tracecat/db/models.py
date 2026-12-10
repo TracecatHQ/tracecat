@@ -5770,7 +5770,7 @@ class AgentCatalog(Base, TimestampMixin):
     )
 
 
-class AgentUsage(Base):
+class AgentUsageEvent(Base):
     """One measured unit of agent usage: today, one completed LLM call.
 
     Immutable; each writer inserts one row per call. Partitioned by month on
@@ -5782,11 +5782,11 @@ class AgentUsage(Base):
     also adds the call to its session's ``agent_session_usage`` totals.
     """
 
-    __tablename__ = "agent_usage"
+    __tablename__ = "agent_usage_event"
     __table_args__ = (
         # Org-wide time series; leads with the organization for its cascade.
         Index(
-            "ix_agent_usage_organization_id_created_at",
+            "ix_agent_usage_event_organization_id_created_at",
             "organization_id",
             "created_at",
         ),
@@ -5845,7 +5845,7 @@ class AgentUsage(Base):
 
 
 class AgentSessionUsage(Base):
-    """A session's running LLM usage totals, updated with each ``agent_usage`` insert.
+    """A session's running LLM usage totals, updated with each ledger insert.
 
     They include rows that retention later drops. Deleted with the session.
     """

@@ -1,13 +1,13 @@
 """Add the agent usage ledger and session usage totals.
 
-Expand-only: ``agent_usage`` and ``agent_session_usage`` are new tables, so
-the previous app version keeps reading and writing existing tables unchanged.
+Expand-only: ``agent_usage_event`` and ``agent_session_usage`` are new tables,
+so the previous app version keeps reading and writing existing tables unchanged.
 
-``agent_usage`` holds one row per completed LLM call. It is partitioned by
-month on ``created_at``, like ``table_row_change``: this revision creates a
+``agent_usage_event`` holds one row per completed LLM call. It is partitioned
+by month on ``created_at``, like ``table_row_change``: this revision creates a
 DEFAULT partition and the partitions for the current month and the next three,
-and the background worker calls ``maintain_agent_usage_partitions`` once a day
-to stay ahead and to drop months past retention. Each partition gets the
+and the background worker calls ``maintain_agent_usage_event_partitions`` once
+a day to stay ahead and to drop months past retention. Each partition gets the
 parent's org-with-optional-workspace policy, so a query naming a partition
 directly cannot read around it. The only foreign key is to ``organization``
 with ON DELETE CASCADE; session, user and preset identifiers are copied without
@@ -55,7 +55,7 @@ _POLICY_CHECK = (
 )
 
 PARTITION_FUNCTION_SQL = f"""
-    CREATE OR REPLACE FUNCTION public.maintain_agent_usage_partitions(
+    CREATE OR REPLACE FUNCTION public.maintain_agent_usage_event_partitions(
         months_ahead integer,
         retention_days integer
     )
@@ -85,12 +85,12 @@ PARTITION_FUNCTION_SQL = f"""
 
         -- One maintainer at a time; the next finds the work done.
         PERFORM pg_advisory_xact_lock(
-            hashtextextended('tracecat.agent_usage_partitions', 0)
+            hashtextextended('tracecat.agent_usage_event_partitions', 0)
         );
 
         FOR i IN 0..months_ahead LOOP
             month_start := (this_month + make_interval(months => i))::date;
-            partition_name := 'agent_usage_p' || to_char(month_start, 'YYYYMM');
+            partition_name := 'agent_usage_event_p' || to_char(month_start, 'YYYYMM');
             CONTINUE WHEN to_regclass('public.' || partition_name) IS NOT NULL;
             lower_bound := month_start::timestamp AT TIME ZONE 'UTC';
             upper_bound := (month_start + interval '1 month') AT TIME ZONE 'UTC';
@@ -98,20 +98,20 @@ PARTITION_FUNCTION_SQL = f"""
             -- Rows the default partition caught for this month move into the
             -- new one, which is attached once the default holds none of them.
             -- The lock keeps new rows out of the default meanwhile.
-            LOCK TABLE public.agent_usage_default IN ACCESS EXCLUSIVE MODE;
+            LOCK TABLE public.agent_usage_event_default IN ACCESS EXCLUSIVE MODE;
             EXECUTE format(
-                'CREATE TABLE public.%I (LIKE public.agent_usage '
+                'CREATE TABLE public.%I (LIKE public.agent_usage_event '
                 'INCLUDING DEFAULTS INCLUDING CONSTRAINTS)',
                 partition_name
             );
             EXECUTE format(
-                'WITH moved AS (DELETE FROM public.agent_usage_default '
+                'WITH moved AS (DELETE FROM public.agent_usage_event_default '
                 'WHERE created_at >= $1 AND created_at < $2 RETURNING *) '
                 'INSERT INTO public.%I SELECT * FROM moved',
                 partition_name
             ) USING lower_bound, upper_bound;
             EXECUTE format(
-                'ALTER TABLE public.agent_usage ATTACH PARTITION public.%I '
+                'ALTER TABLE public.agent_usage_event ATTACH PARTITION public.%I '
                 'FOR VALUES FROM (%L) TO (%L)',
                 partition_name, lower_bound, upper_bound
             );
@@ -119,7 +119,7 @@ PARTITION_FUNCTION_SQL = f"""
                 'ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', partition_name
             );
             EXECUTE format(
-                'CREATE POLICY rls_policy_agent_usage ON public.%I '
+                'CREATE POLICY rls_policy_agent_usage_event ON public.%I '
                 'FOR ALL USING (%s) WITH CHECK (%s)',
                 partition_name, policy_check, policy_check
             );
@@ -136,45 +136,48 @@ PARTITION_FUNCTION_SQL = f"""
             SELECT child.relname
             FROM pg_catalog.pg_inherits AS link
             JOIN pg_catalog.pg_class AS child ON child.oid = link.inhrelid
-            WHERE link.inhparent = 'public.agent_usage'::regclass
-              AND child.relname ~ '^agent_usage_p[0-9]{{6}}$'
+            WHERE link.inhparent = 'public.agent_usage_event'::regclass
+              AND child.relname ~ '^agent_usage_event_p[0-9]{{6}}$'
               AND (to_date(right(child.relname, 6), 'YYYYMM') + interval '1 month')
                   AT TIME ZONE 'UTC' <= cutoff
         LOOP
             BEGIN
                 EXECUTE format('DROP TABLE public.%I', stale);
             EXCEPTION WHEN lock_not_available THEN
-                RAISE WARNING 'agent_usage: % is busy, dropping it next time', stale;
+                RAISE WARNING 'agent_usage_event: % is busy, dropping it next time',
+                    stale;
             END;
         END LOOP;
-        DELETE FROM public.agent_usage_default WHERE created_at < cutoff;
+        DELETE FROM public.agent_usage_event_default WHERE created_at < cutoff;
     END;
     $$;
 """
 
 PARTITION_FUNCTION_PRIVILEGES_SQL = """
-    REVOKE ALL ON FUNCTION public.maintain_agent_usage_partitions(integer, integer)
-        FROM PUBLIC;
-    COMMENT ON FUNCTION public.maintain_agent_usage_partitions(integer, integer) IS
-        'Runs as its owner to add and drop agent_usage partitions. Keep the '
+    REVOKE ALL ON FUNCTION
+        public.maintain_agent_usage_event_partitions(integer, integer) FROM PUBLIC;
+    COMMENT ON FUNCTION
+        public.maintain_agent_usage_event_partitions(integer, integer) IS
+        'Runs as its owner to add and drop agent_usage_event partitions. Keep the '
         'body limited to that.';
 """
 
 DEFAULT_PARTITION_SQL = f"""
-    CREATE TABLE IF NOT EXISTS public.agent_usage_default
-        PARTITION OF public.agent_usage DEFAULT;
-    ALTER TABLE public.agent_usage_default ENABLE ROW LEVEL SECURITY;
-    DROP POLICY IF EXISTS rls_policy_agent_usage ON public.agent_usage_default;
-    CREATE POLICY rls_policy_agent_usage ON public.agent_usage_default
+    CREATE TABLE IF NOT EXISTS public.agent_usage_event_default
+        PARTITION OF public.agent_usage_event DEFAULT;
+    ALTER TABLE public.agent_usage_event_default ENABLE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS rls_policy_agent_usage_event
+        ON public.agent_usage_event_default;
+    CREATE POLICY rls_policy_agent_usage_event ON public.agent_usage_event_default
         FOR ALL USING ({_POLICY_CHECK}) WITH CHECK ({_POLICY_CHECK});
 """
 
-CREATE_PARTITIONS_SQL = "SELECT public.maintain_agent_usage_partitions(3, NULL)"
+CREATE_PARTITIONS_SQL = "SELECT public.maintain_agent_usage_event_partitions(3, NULL)"
 
 
-def _create_agent_usage() -> None:
+def _create_agent_usage_event() -> None:
     op.create_table(
-        "agent_usage",
+        "agent_usage_event",
         sa.Column(
             "seq",
             sa.BigInteger(),
@@ -208,18 +211,18 @@ def _create_agent_usage() -> None:
         sa.ForeignKeyConstraint(
             ["organization_id"],
             ["organization.id"],
-            name=op.f("fk_agent_usage_organization_id_organization"),
+            name=op.f("fk_agent_usage_event_organization_id_organization"),
             ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("seq", "created_at", name=op.f("pk_agent_usage")),
+        sa.PrimaryKeyConstraint("seq", "created_at", name=op.f("pk_agent_usage_event")),
         postgresql_partition_by="RANGE (created_at)",
     )
     op.create_index(
-        "ix_agent_usage_organization_id_created_at",
-        "agent_usage",
+        "ix_agent_usage_event_organization_id_created_at",
+        "agent_usage_event",
         ["organization_id", "created_at"],
     )
-    op.execute(enable_org_optional_workspace_table_rls("agent_usage"))
+    op.execute(enable_org_optional_workspace_table_rls("agent_usage_event"))
     op.execute(DEFAULT_PARTITION_SQL)
     op.execute(PARTITION_FUNCTION_SQL)
     op.execute(PARTITION_FUNCTION_PRIVILEGES_SQL)
@@ -265,7 +268,7 @@ def upgrade() -> None:
     # The foreign keys lock organization and agent_session; fail fast rather
     # than queue behind a long transaction.
     op.execute("SET LOCAL lock_timeout = '10s'")
-    _create_agent_usage()
+    _create_agent_usage_event()
     _create_agent_session_usage()
 
 
@@ -274,8 +277,9 @@ def downgrade() -> None:
     op.execute(disable_workspace_table_rls("agent_session_usage"))
     op.drop_table("agent_session_usage")
     op.execute(
-        "DROP FUNCTION IF EXISTS public.maintain_agent_usage_partitions(integer, integer)"
+        "DROP FUNCTION IF EXISTS "
+        "public.maintain_agent_usage_event_partitions(integer, integer)"
     )
-    op.execute(disable_org_optional_workspace_table_rls("agent_usage"))
+    op.execute(disable_org_optional_workspace_table_rls("agent_usage_event"))
     # Drops every partition with it.
-    op.drop_table("agent_usage")
+    op.drop_table("agent_usage_event")

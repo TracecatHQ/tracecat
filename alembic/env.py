@@ -98,7 +98,7 @@ target_metadata = models.Base.metadata
 # ... etc.
 
 
-_AGENT_USAGE_PARTITION = re.compile(r"agent_usage_(default|p\d{6})")
+_AGENT_USAGE_EVENT_PARTITION = re.compile(r"agent_usage_event_(default|p\d{6})")
 
 
 def include_object(
@@ -108,7 +108,7 @@ def include_object(
     reflected: bool,
     _compare_to: object,
 ) -> bool:
-    """Leave out the partitions of ``table_row_change`` and ``agent_usage`` from autogenerate.
+    """Leave out the partitions of ``table_row_change`` and ``agent_usage_event``.
 
     They are created and dropped at runtime, so no model describes them.
     """
@@ -118,7 +118,7 @@ def include_object(
         and name is not None
         and (
             name.startswith("table_row_change_")
-            or _AGENT_USAGE_PARTITION.fullmatch(name) is not None
+            or _AGENT_USAGE_EVENT_PARTITION.fullmatch(name) is not None
         )
     )
 

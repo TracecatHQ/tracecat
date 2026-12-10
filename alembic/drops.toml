@@ -24,5 +24,5 @@
 
 [[drop]]
 revision = "c4e7a2d91b05"
-table = "agent_usage_pYYYYMM"
-reason = "maintain_agent_usage_partitions drops monthly agent_usage partitions past retention at runtime; never a live table."
+table = "agent_usage_event_pYYYYMM"
+reason = "maintain_agent_usage_event_partitions drops expired monthly partitions at runtime; never a live table."

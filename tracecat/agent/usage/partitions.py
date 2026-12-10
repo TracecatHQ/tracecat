@@ -1,8 +1,8 @@
-"""Keep ``agent_usage`` partitioned ahead of time and within retention.
+"""Keep ``agent_usage_event`` partitioned ahead of time and within retention.
 
 The background worker runs the maintenance once when it starts and then once
 a day, in a plain asyncio task. Each run calls
-``maintain_agent_usage_partitions`` (a database function the migration
+``maintain_agent_usage_event_partitions`` (a database function the migration
 installs), which creates the monthly partitions for this month and the next
 three, and drops months that ended more than
 ``TRACECAT__AGENT_USAGE_RETENTION_DAYS`` ago. A failed run is logged and tried
@@ -36,7 +36,7 @@ async def maintain_partitions(session: AsyncSession, *, retention_days: int) -> 
         retention_days: Drop months that ended more than this many days ago.
     """
     await session.execute(
-        sa.text("SELECT public.maintain_agent_usage_partitions(:months, :days)"),
+        sa.text("SELECT public.maintain_agent_usage_event_partitions(:months, :days)"),
         {"months": MONTHS_AHEAD, "days": retention_days},
     )
 
@@ -65,7 +65,7 @@ async def _maintain_daily() -> None:
 
 
 @asynccontextmanager
-async def agent_usage_partitions_lifespan() -> AsyncIterator[None]:
+async def agent_usage_event_partitions_lifespan() -> AsyncIterator[None]:
     """Maintain the partitions in the background while the worker runs."""
     task = asyncio.create_task(_maintain_daily())
     try:

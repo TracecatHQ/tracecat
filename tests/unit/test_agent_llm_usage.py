@@ -55,7 +55,7 @@ from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.db.models import (
     AgentCatalog,
     AgentSession,
-    AgentUsage,
+    AgentUsageEvent,
     Workspace,
 )
 
@@ -95,11 +95,13 @@ async def _catalog(
     return row
 
 
-async def _ledger(session: AsyncSession, session_id: uuid.UUID) -> list[AgentUsage]:
+async def _ledger(
+    session: AsyncSession, session_id: uuid.UUID
+) -> list[AgentUsageEvent]:
     rows = await session.scalars(
-        select(AgentUsage)
-        .where(AgentUsage.session_id == session_id)
-        .order_by(AgentUsage.created_at)
+        select(AgentUsageEvent)
+        .where(AgentUsageEvent.session_id == session_id)
+        .order_by(AgentUsageEvent.created_at)
     )
     return list(rows.all())
 
@@ -777,7 +779,7 @@ async def test_record_llm_usage_skips_calls_without_usage(
     assert opened == []
 
 
-def _identifiers(row: AgentUsage) -> dict[str, Any]:
+def _identifiers(row: AgentUsageEvent) -> dict[str, Any]:
     return {
         "organization_id": row.organization_id,
         "workspace_id": row.workspace_id,

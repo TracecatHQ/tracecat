@@ -27,7 +27,7 @@ from tracecat.db.models import (
     AgentCatalog,
     AgentSession,
     AgentSessionUsage,
-    AgentUsage,
+    AgentUsageEvent,
     Organization,
     Workspace,
 )
@@ -90,7 +90,7 @@ async def _record(
     """Insert one call: 10 input, 5 output, 2 cache read and 1 cache write tokens."""
     async with sessions() as session:
         session.add(
-            AgentUsage(
+            AgentUsageEvent(
                 created_at=created_at,
                 organization_id=_ORGANIZATION_ID,
                 workspace_id=_WORKSPACE_ID,
@@ -113,7 +113,7 @@ async def _partitions(session: AsyncSession) -> set[str]:
         sa.text(
             "SELECT child.relname FROM pg_inherits AS link "
             "JOIN pg_class AS child ON child.oid = link.inhrelid "
-            "WHERE link.inhparent = 'public.agent_usage'::regclass"
+            "WHERE link.inhparent = 'public.agent_usage_event'::regclass"
         )
     )
     return set(rows.scalars())
@@ -122,15 +122,16 @@ async def _partitions(session: AsyncSession) -> set[str]:
 async def _usage_count(session: AsyncSession) -> int | None:
     return await session.scalar(
         sa.select(sa.func.count())
-        .select_from(AgentUsage)
-        .where(AgentUsage.organization_id == _ORGANIZATION_ID)
+        .select_from(AgentUsageEvent)
+        .where(AgentUsageEvent.organization_id == _ORGANIZATION_ID)
     )
 
 
 async def _add_january_2000_partition(session: AsyncSession) -> None:
     await session.execute(
         sa.text(
-            "CREATE TABLE public.agent_usage_p200001 PARTITION OF public.agent_usage "
+            "CREATE TABLE public.agent_usage_event_p200001 "
+            "PARTITION OF public.agent_usage_event "
             "FOR VALUES FROM ('2000-01-01+00') TO ('2000-02-01+00')"
         )
     )
@@ -158,26 +159,29 @@ async def test_partition_maintenance_adds_months_and_drops_expired_ones(
         await maintain_partitions(session, retention_days=400)
         # Twelve months ahead reaches the row the default partition caught.
         await session.execute(
-            sa.text("SELECT public.maintain_agent_usage_partitions(12, 400)")
+            sa.text("SELECT public.maintain_agent_usage_event_partitions(12, 400)")
         )
         await session.commit()
 
         partitions = await _partitions(session)
-        assert "agent_usage_p200001" not in partitions
-        assert {f"agent_usage_p{now:%Y%m}", f"agent_usage_p{later:%Y%m}"} <= partitions
+        assert "agent_usage_event_p200001" not in partitions
+        assert {
+            f"agent_usage_event_p{now:%Y%m}",
+            f"agent_usage_event_p{later:%Y%m}",
+        } <= partitions
         # Expired rows are gone; the rest sit in their months' partitions.
         placed = (
             await session.execute(
                 sa.text(
-                    "SELECT tableoid::regclass::text FROM agent_usage "
+                    "SELECT tableoid::regclass::text FROM agent_usage_event "
                     "WHERE organization_id = :id ORDER BY created_at"
                 ),
                 {"id": _ORGANIZATION_ID},
             )
         ).all()
         assert placed == [
-            (f"agent_usage_p{now:%Y%m}",),
-            (f"agent_usage_p{later:%Y%m}",),
+            (f"agent_usage_event_p{now:%Y%m}",),
+            (f"agent_usage_event_p{later:%Y%m}",),
         ]
         # New partitions get the org policy, so they can't be read around it.
         secured = (
@@ -187,7 +191,7 @@ async def test_partition_maintenance_adds_months_and_drops_expired_ones(
                     "LEFT JOIN pg_policies AS p ON p.tablename = c.relname "
                     "WHERE c.relname = :name GROUP BY c.relrowsecurity"
                 ),
-                {"name": f"agent_usage_p{later:%Y%m}"},
+                {"name": f"agent_usage_event_p{later:%Y%m}"},
             )
         ).one()
         assert tuple(secured) == (True, 1)
@@ -206,7 +210,7 @@ async def test_partition_maintenance_rejects_unsafe_arguments(
     async with usage_db() as session:
         with pytest.raises(DBAPIError, match="must be"):
             await session.execute(
-                sa.text("SELECT public.maintain_agent_usage_partitions(:m, :d)"),
+                sa.text("SELECT public.maintain_agent_usage_event_partitions(:m, :d)"),
                 {"m": months_ahead, "d": retention_days},
             )
 
@@ -298,13 +302,13 @@ async def _ledger_sums(
     row = (
         await session.execute(
             sa.select(
-                sa.func.sum(AgentUsage.input_tokens),
-                sa.func.sum(AgentUsage.output_tokens),
-                sa.func.sum(AgentUsage.cache_read_tokens),
-                sa.func.sum(AgentUsage.cache_write_tokens),
-                sa.func.coalesce(sa.func.sum(AgentUsage.cost_usd), 0),
-                sa.func.count().filter(AgentUsage.cost_usd.is_(None)),
-            ).where(AgentUsage.session_id == session_id)
+                sa.func.sum(AgentUsageEvent.input_tokens),
+                sa.func.sum(AgentUsageEvent.output_tokens),
+                sa.func.sum(AgentUsageEvent.cache_read_tokens),
+                sa.func.sum(AgentUsageEvent.cache_write_tokens),
+                sa.func.coalesce(sa.func.sum(AgentUsageEvent.cost_usd), 0),
+                sa.func.count().filter(AgentUsageEvent.cost_usd.is_(None)),
+            ).where(AgentUsageEvent.session_id == session_id)
         )
     ).one()
     return tuple(row)
@@ -313,8 +317,8 @@ async def _ledger_sums(
 async def _ledger_count(session: AsyncSession, session_id: uuid.UUID) -> int | None:
     return await session.scalar(
         sa.select(sa.func.count())
-        .select_from(AgentUsage)
-        .where(AgentUsage.session_id == session_id)
+        .select_from(AgentUsageEvent)
+        .where(AgentUsageEvent.session_id == session_id)
     )
 
 

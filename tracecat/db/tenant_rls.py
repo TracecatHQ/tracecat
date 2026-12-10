@@ -162,7 +162,7 @@ POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
     "mcp_client_connection",
     "agent_model_access",
     "workspace_secret_store_authorization",
-    "agent_usage",
+    "agent_usage_event",
 )
 
 SPECIAL_TENANT_POLICY_TABLES = frozenset(
