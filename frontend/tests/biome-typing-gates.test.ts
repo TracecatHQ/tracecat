@@ -397,4 +397,42 @@ describe("frontend/lint/check-diff.mjs changed-line gate on baselined files", ()
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it("ignores user git diff.noprefix and color.ui settings and header-like added lines", () => {
+    const dir = initGitFixture({
+      [BASELINED_FILE]: [
+        "export const line1 = 1",
+        "export const anchor = 2",
+        "export const line3 = 3",
+        "",
+      ].join("\n"),
+    })
+    try {
+      git(dir, ["config", "diff.noprefix", "true"])
+      git(dir, ["config", "color.ui", "always"])
+
+      const target = path.join(dir, BASELINED_FILE)
+      fs.writeFileSync(
+        target,
+        [
+          "/*",
+          "++ /dev/null",
+          "++ b/src/lib/json.ts",
+          "*/",
+          "export const line1 = 1",
+          "export const anchor = 2",
+          "export const line3 = 3",
+          "export const sneak = 1 as unknown",
+          "",
+        ].join("\n"),
+        "utf8"
+      )
+
+      const worktreeResult = runCheckDiff(dir)
+      expect(worktreeResult.status).toBe(1)
+      expect(worktreeResult.stderr).toContain(`${BASELINED_FILE}:8`)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

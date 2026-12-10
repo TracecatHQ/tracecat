@@ -85,8 +85,27 @@ function loadBaselineData(biomeConfigPath) {
 function parseAddedLinesFromDiff(diffText) {
   const addedByFile = new Map()
   let currentFile = null
+  let oldRemaining = 0
+  let newRemaining = 0
 
   for (const line of diffText.split("\n")) {
+    if (oldRemaining > 0 || newRemaining > 0) {
+      if (line.startsWith("-")) {
+        oldRemaining -= 1
+      } else if (line.startsWith("+")) {
+        newRemaining -= 1
+      } else if (line.startsWith(" ")) {
+        oldRemaining -= 1
+        newRemaining -= 1
+      }
+      // `\ No newline at end of file` decrements neither counter.
+      continue
+    }
+
+    if (line.startsWith("diff --git ")) {
+      currentFile = null
+      continue
+    }
     if (line.startsWith("+++ b/")) {
       currentFile = line.slice("+++ b/".length)
       continue
@@ -96,10 +115,12 @@ function parseAddedLinesFromDiff(diffText) {
       continue
     }
     if (!currentFile || !line.startsWith("@@ ")) continue
-    const match = line.match(/@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/)
+    const match = line.match(/@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/)
     if (!match) continue
-    const start = Number.parseInt(match[1], 10)
-    const count = match[2] === undefined ? 1 : Number.parseInt(match[2], 10)
+    oldRemaining = match[2] === undefined ? 1 : Number.parseInt(match[2], 10)
+    const start = Number.parseInt(match[3], 10)
+    const count = match[4] === undefined ? 1 : Number.parseInt(match[4], 10)
+    newRemaining = count
     if (count === 0) continue
     let set = addedByFile.get(currentFile)
     if (!set) {
@@ -188,6 +209,9 @@ function getGitDiff(frontendDir, mode, diffRefs) {
     "core.quotepath=false",
     "diff",
     "-U0",
+    "--no-color",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
     "--diff-filter=AMCR",
     "--no-ext-diff",
     "--relative",

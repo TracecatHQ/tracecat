@@ -448,7 +448,7 @@
         "!**/*.esm.js",
         "!src/client/**",
         "!src/lib/json.ts",
-        "!lint/**",
+        "!lint/check-diff.mjs",
         "!tests/**",
         "!__tests__/**",
         "!**/*.test.*",
