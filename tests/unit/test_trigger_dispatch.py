@@ -62,11 +62,11 @@ from tracecat.triggers.dispatch import (
     MAX_ATTEMPTS,
     TriggerOutboxDispatcher,
     claim_rows,
-    classify_row_delivery_status,
     pick_ready_rows,
     read_backlog,
     retry_delay,
 )
+from tracecat.triggers.dispatch_outcomes import classify_row_delivery_status
 from tracecat.triggers.dispatch_types import (
     Backlog,
     BindingOutcomeStatus,
@@ -2516,3 +2516,146 @@ async def test_lease_expired_final_attempt_records_unrecorded_deferred_binding_a
     assert alert_calls[0].kwargs["reason"] == "lease_expired_at_cap"
     assert alert_calls[0].kwargs["started_binding_ids"] == [str(started_binding.id)]
     assert alert_calls[0].kwargs["dropped_binding_ids"] == [str(deferred_binding.id)]
+
+
+async def test_deferred_binding_removed_before_retry_promotes_to_dropped_and_alerts(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When binding A starts and binding B hits StartDeferred, B's identity is
+    persisted; disabling B before retry promotes B to dropped and fires a
+    partial terminal-drop alert instead of deleting the row as delivered."""
+    monkeypatch.setattr(dispatch, "MAX_CONCURRENT_STARTS", 1)
+    monkeypatch.setattr(dispatch, "BATCH_START_DEADLINE_SECONDS", 0.05)
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    first = await _bind_workflow(outbox, fx)
+    second = await _bind_workflow(outbox, fx)
+    row = await _enqueue(outbox, fx)
+    await outbox.commit()
+
+    started_wf_ids: list[str] = []
+
+    async def slow_first_start(**kwargs: Any) -> None:
+        started_wf_ids.append(str(kwargs["wf_exec_id"]))
+        await asyncio.sleep(0.1)
+
+    starts.workflow.side_effect = slow_first_start
+    r1 = await TriggerOutboxDispatcher().dispatch_batch()
+    assert (r1.deferred, r1.delivered) == (1, 0)
+    assert len(started_wf_ids) == 1
+
+    recorded_r1 = await _outcomes(outbox, row.id)
+    assert set(recorded_r1) == {first.id, second.id}
+    started_bid = next(
+        bid
+        for bid, rec in recorded_r1.items()
+        if rec.status == BindingOutcomeStatus.STARTED.value
+    )
+    deferred_bid = next(
+        bid
+        for bid, rec in recorded_r1.items()
+        if rec.status == BindingOutcomeStatus.RETRYABLE_FAILED.value
+    )
+
+    # Disable the deferred binding before the next attempt.
+    await outbox.execute(
+        update(TriggerBinding)
+        .where(TriggerBinding.id == deferred_bid)
+        .values(status="offline")
+    )
+    await outbox.commit()
+
+    monkeypatch.setattr(dispatch, "BATCH_START_DEADLINE_SECONDS", 300.0)
+    starts.workflow.side_effect = None
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        r2 = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (r2.delivered, r2.partial, r2.undelivered) == (1, 1, 0)
+    assert await _row(outbox, row.id) is None
+    recorded_r2 = await _outcomes(outbox, row.id)
+    assert recorded_r2[started_bid].status == BindingOutcomeStatus.STARTED.value
+    assert recorded_r2[deferred_bid].status == BindingOutcomeStatus.DROPPED.value
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {("partial",): 1}
+    assert _read_counter(
+        reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+    ) == {("permanent_drop", "partial"): 1}
+    alert_calls = [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 1
+    assert alert_calls[0].kwargs["delivery_status"] == "partial"
+    assert alert_calls[0].kwargs["started_binding_ids"] == [str(started_bid)]
+    assert alert_calls[0].kwargs["dropped_binding_ids"] == [str(deferred_bid)]
+
+
+async def test_missing_extension_dispatcher_records_dropped_outcome_partial_and_alerts(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An online extension binding whose dispatcher is not installed is skipped
+    for execution, recorded as dropped, classifies the row as partial alongside
+    a started workflow binding, and emits a terminal-drop alert."""
+    monkeypatch.setattr(extensions, "entry_points", Mock(return_value=[]))
+    load_trigger_extensions.cache_clear()
+    try:
+        fx = await _table_trigger(outbox, svc_workspace.id)
+        wf_binding = await _bind_workflow(outbox, fx)
+        sink_trigger = Trigger(
+            workspace_id=svc_workspace.id,
+            kind="table",
+            name="Uninstalled sink",
+            status="online",
+        )
+        outbox.add(sink_trigger)
+        await outbox.flush()
+        ext_binding = TriggerBinding(
+            workspace_id=svc_workspace.id,
+            trigger_id=fx.trigger.id,
+            target_type="ext_missing",
+            target_trigger_id=sink_trigger.id,
+        )
+        outbox.add(ext_binding)
+        row = await _enqueue_table_row(outbox, svc_workspace.id, fx.trigger.id)
+        await outbox.commit()
+
+        error_log = MagicMock()
+        monkeypatch.setattr(dispatch.logger, "error", error_log)
+        with _capture_outcome_metrics(monkeypatch) as reader:
+            result = await TriggerOutboxDispatcher().dispatch_batch()
+
+        assert (result.delivered, result.partial, result.undelivered) == (1, 1, 0)
+        assert await _row(outbox, row.id) is None
+        assert starts.workflow.await_count == 1
+        recorded = await _outcomes(outbox, row.id)
+        assert set(recorded) == {wf_binding.id, ext_binding.id}
+        assert recorded[wf_binding.id].status == BindingOutcomeStatus.STARTED.value
+        assert recorded[ext_binding.id].status == BindingOutcomeStatus.DROPPED.value
+        ext_err = recorded[ext_binding.id].last_error
+        assert ext_err is not None and "no dispatcher installed" in ext_err
+        assert _read_counter(
+            reader, "triggers.dispatch.delivery_outcomes", ("status",)
+        ) == {("partial",): 1}
+        assert _read_counter(
+            reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+        ) == {("permanent_drop", "partial"): 1}
+        alert_calls = [
+            c
+            for c in error_log.call_args_list
+            if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+        ]
+        assert len(alert_calls) == 1
+        assert alert_calls[0].kwargs["delivery_status"] == "partial"
+        assert alert_calls[0].kwargs["started_binding_ids"] == [str(wf_binding.id)]
+        assert alert_calls[0].kwargs["dropped_binding_ids"] == [str(ext_binding.id)]
+    finally:
+        load_trigger_extensions.cache_clear()
