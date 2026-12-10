@@ -16,18 +16,21 @@
         "max_output_tokens": 32000,
         "max_tokens": 32000,
         "output_cost_per_token": 7.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": true,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "tool_use_system_prompt_tokens": 159,
         "provider": "anthropic"
       }
     },
@@ -51,18 +54,22 @@
         "max_tokens": 64000,
         "output_cost_per_token": 1.5e-05,
         "output_cost_per_token_above_200k_tokens": 2.25e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": true,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tool_use_system_prompt_tokens": 159,
         "provider": "anthropic"
       }
     },
@@ -71,25 +78,35 @@
       "model_name": "claude-fable-5",
       "metadata": {
         "cache_creation_input_token_cost": 1.25e-05,
+        "cache_creation_input_token_cost_above_1hr": 2e-05,
         "cache_read_input_token_cost": 1e-06,
         "input_cost_per_token": 1e-05,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "provider_specific_entry": {
+          "us": 1.1
+        },
+        "supports_output_config": true,
         "provider": "anthropic"
       }
     },
@@ -98,25 +115,35 @@
       "model_name": "claude-fable-5-1",
       "metadata": {
         "cache_creation_input_token_cost": 1.25e-05,
+        "cache_creation_input_token_cost_above_1hr": 2e-05,
         "cache_read_input_token_cost": 2.5e-07,
         "input_cost_per_token": 1e-05,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "provider_specific_entry": {
+          "us": 1.1
+        },
+        "supports_output_config": true,
         "provider": "anthropic"
       }
     },
@@ -125,25 +152,41 @@
       "model_name": "claude-fable-5-2",
       "metadata": {
         "cache_creation_input_token_cost": 1e-05,
+        "cache_creation_input_token_cost_above_1hr": 1.6e-05,
         "cache_read_input_token_cost": 2e-07,
+        "cache_read_input_token_cost_batches": 1e-07,
         "input_cost_per_token": 8e-06,
+        "input_cost_per_token_batches": 4e-06,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 4e-05,
+        "output_cost_per_token_batches": 2e-05,
+        "provider_specific_entry": {
+          "us": 1.1,
+          "fast": 2
+        },
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
+        "supports_max_reasoning_effort": true,
+        "supports_output_config": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_web_search": true,
+        "supports_xhigh_reasoning_effort": true,
         "provider": "anthropic"
       }
     },
@@ -152,24 +195,22 @@
       "model_name": "claude-haiku-4-5",
       "metadata": {
         "cache_creation_input_token_cost": 1.25e-06,
+        "cache_creation_input_token_cost_above_1hr": 2e-06,
         "cache_read_input_token_cost": 1e-07,
         "input_cost_per_token": 1e-06,
         "max_input_tokens": 200000,
         "max_output_tokens": 64000,
         "max_tokens": 64000,
         "output_cost_per_token": 5e-06,
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
+        "supports_computer_use": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
         "provider": "anthropic"
       }
     },
@@ -178,24 +219,22 @@
       "model_name": "claude-haiku-4-5-20251001",
       "metadata": {
         "cache_creation_input_token_cost": 1.25e-06,
+        "cache_creation_input_token_cost_above_1hr": 2e-06,
         "cache_read_input_token_cost": 1e-07,
         "input_cost_per_token": 1e-06,
         "max_input_tokens": 200000,
         "max_output_tokens": 64000,
         "max_tokens": 64000,
         "output_cost_per_token": 5e-06,
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
+        "supports_computer_use": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
         "provider": "anthropic"
       }
     },
@@ -204,30 +243,40 @@
       "model_name": "claude-haiku-5-5",
       "metadata": {
         "cache_creation_input_token_cost": 1.25e-07,
+        "cache_creation_input_token_cost_above_1hr": 2e-07,
         "cache_read_input_token_cost": 1e-08,
         "input_cost_per_token": 1e-07,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 5e-07,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "provider_specific_entry": {
+          "us": 1.1
+        },
+        "supports_output_config": true,
         "input_cost_per_token_above_100k_tokens": 5e-07,
         "output_cost_per_token_above_100k_tokens": 2.5e-06,
         "cache_creation_input_token_cost_above_100k_tokens": 6.25e-07,
+        "cache_creation_input_token_cost_above_1hr_above_100k_tokens": 1e-06,
         "cache_read_input_token_cost_above_100k_tokens": 5e-08,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
         "provider": "anthropic"
       }
     },
@@ -236,25 +285,35 @@
       "model_name": "claude-mythos-5",
       "metadata": {
         "cache_creation_input_token_cost": 1.25e-05,
+        "cache_creation_input_token_cost_above_1hr": 2e-05,
         "cache_read_input_token_cost": 1e-06,
         "input_cost_per_token": 1e-05,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
+        "supports_max_reasoning_effort": true,
+        "supports_output_config": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
+        "provider_specific_entry": {
+          "us": 1.1
+        },
         "provider": "anthropic"
       }
     },
@@ -263,25 +322,35 @@
       "model_name": "claude-mythos-5-1",
       "metadata": {
         "cache_creation_input_token_cost": 1.25e-05,
+        "cache_creation_input_token_cost_above_1hr": 2e-05,
         "cache_read_input_token_cost": 2.5e-07,
         "input_cost_per_token": 1e-05,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "provider_specific_entry": {
+          "us": 1.1
+        },
+        "supports_output_config": true,
         "provider": "anthropic"
       }
     },
@@ -290,25 +359,40 @@
       "model_name": "claude-mythos-5-2",
       "metadata": {
         "cache_creation_input_token_cost": 1e-05,
+        "cache_creation_input_token_cost_above_1hr": 1.6e-05,
         "cache_read_input_token_cost": 2e-07,
+        "cache_read_input_token_cost_batches": 1e-07,
         "input_cost_per_token": 8e-06,
+        "input_cost_per_token_batches": 4e-06,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 4e-05,
+        "output_cost_per_token_batches": 2e-05,
+        "provider_specific_entry": {
+          "fast": 2,
+          "us": 1.1
+        },
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
+        "supports_max_reasoning_effort": true,
+        "supports_output_config": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
         "provider": "anthropic"
       }
     },
@@ -322,24 +406,28 @@
           "replacement": "claude-opus-4-8"
         },
         "cache_creation_input_token_cost": 1.875e-05,
+        "cache_creation_input_token_cost_above_1hr": 3e-05,
         "cache_read_input_token_cost": 1.5e-06,
         "input_cost_per_token": 1.5e-05,
         "max_input_tokens": 200000,
         "max_output_tokens": 32000,
         "max_tokens": 32000,
         "output_cost_per_token": 7.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": true,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "tool_use_system_prompt_tokens": 159,
         "provider": "anthropic"
       }
     },
@@ -348,24 +436,28 @@
       "model_name": "claude-opus-4-5",
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-06,
+        "cache_creation_input_token_cost_above_1hr": 1e-05,
         "cache_read_input_token_cost": 5e-07,
         "input_cost_per_token": 5e-06,
         "max_input_tokens": 200000,
         "max_output_tokens": 64000,
         "max_tokens": 64000,
         "output_cost_per_token": 2.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": true,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "tool_use_system_prompt_tokens": 159,
         "provider": "anthropic"
       }
     },
@@ -374,24 +466,28 @@
       "model_name": "claude-opus-4-5-20251101",
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-06,
+        "cache_creation_input_token_cost_above_1hr": 1e-05,
         "cache_read_input_token_cost": 5e-07,
         "input_cost_per_token": 5e-06,
         "max_input_tokens": 200000,
         "max_output_tokens": 64000,
         "max_tokens": 64000,
         "output_cost_per_token": 2.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": true,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "tool_use_system_prompt_tokens": 159,
         "provider": "anthropic"
       }
     },
@@ -400,25 +496,33 @@
       "model_name": "claude-opus-4-6",
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-06,
+        "cache_creation_input_token_cost_above_1hr": 1e-05,
         "cache_read_input_token_cost": 5e-07,
         "input_cost_per_token": 5e-06,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 2.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "max"
-        ],
+        "tool_use_system_prompt_tokens": 346,
+        "provider_specific_entry": {
+          "us": 1.1,
+          "fast": 6.0
+        },
+        "supports_max_reasoning_effort": true,
         "provider": "anthropic"
       }
     },
@@ -427,25 +531,33 @@
       "model_name": "claude-opus-4-6-20260205",
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-06,
+        "cache_creation_input_token_cost_above_1hr": 1e-05,
         "cache_read_input_token_cost": 5e-07,
         "input_cost_per_token": 5e-06,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 2.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "max"
-        ],
+        "tool_use_system_prompt_tokens": 346,
+        "provider_specific_entry": {
+          "us": 1.1,
+          "fast": 6.0
+        },
+        "supports_max_reasoning_effort": true,
         "provider": "anthropic"
       }
     },
@@ -454,26 +566,35 @@
       "model_name": "claude-opus-4-7",
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-06,
+        "cache_creation_input_token_cost_above_1hr": 1e-05,
         "cache_read_input_token_cost": 5e-07,
         "input_cost_per_token": 5e-06,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 2.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
+        "tool_use_system_prompt_tokens": 346,
+        "provider_specific_entry": {
+          "us": 1.1,
+          "fast": 6.0
+        },
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "anthropic"
       }
     },
@@ -482,26 +603,35 @@
       "model_name": "claude-opus-4-7-20260416",
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-06,
+        "cache_creation_input_token_cost_above_1hr": 1e-05,
         "cache_read_input_token_cost": 5e-07,
         "input_cost_per_token": 5e-06,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 2.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
+        "tool_use_system_prompt_tokens": 346,
+        "provider_specific_entry": {
+          "us": 1.1,
+          "fast": 6.0
+        },
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "anthropic"
       }
     },
@@ -510,26 +640,36 @@
       "model_name": "claude-opus-4-8",
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-06,
+        "cache_creation_input_token_cost_above_1hr": 1e-05,
         "cache_read_input_token_cost": 5e-07,
         "input_cost_per_token": 5e-06,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 2.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "provider_specific_entry": {
+          "us": 1.1,
+          "fast": 2.0
+        },
+        "supports_output_config": true,
         "provider": "anthropic"
       }
     },
@@ -538,26 +678,36 @@
       "model_name": "claude-opus-5",
       "metadata": {
         "cache_creation_input_token_cost": 6.25e-06,
+        "cache_creation_input_token_cost_above_1hr": 1e-05,
         "cache_read_input_token_cost": 5e-07,
         "input_cost_per_token": 5e-06,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 2.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "provider_specific_entry": {
+          "us": 1.1,
+          "fast": 2.0
+        },
+        "supports_output_config": true,
         "provider": "anthropic"
       }
     },
@@ -566,25 +716,35 @@
       "model_name": "claude-opus-5-5",
       "metadata": {
         "cache_creation_input_token_cost": 5e-06,
+        "cache_creation_input_token_cost_above_1hr": 8e-06,
         "cache_read_input_token_cost": 2e-07,
         "input_cost_per_token": 4e-06,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 2e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "provider_specific_entry": {
+          "fast": 2.0
+        },
+        "supports_output_config": true,
         "provider": "anthropic"
       }
     },
@@ -600,22 +760,29 @@
         "cache_creation_input_token_cost": 3.75e-06,
         "cache_read_input_token_cost": 3e-07,
         "input_cost_per_token": 3e-06,
+        "input_cost_per_token_above_200k_tokens": 6e-06,
+        "output_cost_per_token_above_200k_tokens": 2.25e-05,
+        "cache_creation_input_token_cost_above_200k_tokens": 7.5e-06,
+        "cache_read_input_token_cost_above_200k_tokens": 6e-07,
         "max_input_tokens": 200000,
         "max_output_tokens": 64000,
         "max_tokens": 64000,
         "output_cost_per_token": 1.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": true,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "tool_use_system_prompt_tokens": 346,
         "provider": "anthropic"
       }
     },
@@ -631,22 +798,30 @@
         "cache_creation_input_token_cost": 3.75e-06,
         "cache_read_input_token_cost": 3e-07,
         "input_cost_per_token": 3e-06,
+        "input_cost_per_token_above_200k_tokens": 6e-06,
+        "output_cost_per_token_above_200k_tokens": 2.25e-05,
+        "cache_creation_input_token_cost_above_200k_tokens": 7.5e-06,
+        "cache_read_input_token_cost_above_200k_tokens": 6e-07,
         "max_input_tokens": 200000,
         "max_output_tokens": 64000,
         "max_tokens": 64000,
         "output_cost_per_token": 1.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": true,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tool_use_system_prompt_tokens": 346,
         "provider": "anthropic"
       }
     },
@@ -658,22 +833,24 @@
         "cache_read_input_token_cost": 3e-07,
         "input_cost_per_token": 3e-06,
         "max_input_tokens": 1000000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
+        "max_output_tokens": 64000,
+        "max_tokens": 64000,
         "output_cost_per_token": 1.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_assistant_prefill": true,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "max"
-        ],
+        "tool_use_system_prompt_tokens": 346,
         "provider": "anthropic"
       }
     },
@@ -681,27 +858,36 @@
       "model_provider": "anthropic",
       "model_name": "claude-sonnet-5",
       "metadata": {
-        "cache_creation_input_token_cost": 2.5e-06,
-        "cache_read_input_token_cost": 2e-07,
-        "input_cost_per_token": 2e-06,
+        "cache_creation_input_token_cost": 3.75e-06,
+        "cache_creation_input_token_cost_above_1hr": 6e-06,
+        "cache_read_input_token_cost": 3e-07,
+        "input_cost_per_token": 3e-06,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
-        "output_cost_per_token": 1e-05,
+        "output_cost_per_token": 1.5e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "provider_specific_entry": {
+          "us": 1.1
+        },
+        "supports_output_config": true,
         "provider": "anthropic"
       }
     },
@@ -710,25 +896,35 @@
       "model_name": "claude-sonnet-5-5",
       "metadata": {
         "cache_creation_input_token_cost": 2.5e-06,
-        "cache_read_input_token_cost": 1e-07,
+        "cache_creation_input_token_cost_above_1hr": 4e-06,
+        "cache_read_input_token_cost": 2e-07,
         "input_cost_per_token": 2e-06,
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1e-05,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.01,
+          "search_context_size_low": 0.01,
+          "search_context_size_medium": 0.01
+        },
+        "supports_adaptive_thinking": true,
+        "supports_assistant_prefill": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "provider_specific_entry": {
+          "us": 1.1
+        },
+        "supports_output_config": true,
         "provider": "anthropic"
       }
     },
@@ -741,17 +937,31 @@
         },
         "input_cost_per_token": 1.25e-06,
         "input_cost_per_token_above_200k_tokens": 2.5e-06,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 128000,
         "max_output_tokens": 64000,
         "max_tokens": 64000,
         "output_cost_per_token": 1e-05,
         "output_cost_per_token_above_200k_tokens": 1.5e-05,
+        "rpm": 2000,
+        "source": "https://ai.google.dev/gemini-api/docs/computer-use",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_computer_use": true,
         "supports_function_calling": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off"
-        ],
+        "tpm": 800000,
         "provider": "gemini"
       }
     },
@@ -765,23 +975,49 @@
           "replacement": "gemini-3.5-flash-lite"
         },
         "cache_read_input_token_cost": 3e-08,
+        "input_cost_per_audio_token": 1e-06,
         "input_cost_per_token": 3e-07,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
-        "max_output_tokens": 65536,
-        "max_tokens": 65536,
+        "max_output_tokens": 65535,
+        "max_pdf_size_mb": 30,
+        "max_tokens": 65535,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
+        "output_cost_per_reasoning_token": 2.5e-06,
         "output_cost_per_token": 2.5e-06,
+        "rpm": 100000,
+        "source": "https://ai.google.dev/gemini-api/docs/models#gemini-2.5-flash-preview",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_output": false,
         "supports_function_calling": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tpm": 8000000,
+        "supports_service_tier": true,
         "provider": "gemini"
       }
     },
@@ -790,23 +1026,49 @@
       "model_name": "gemini-2.5-flash-lite",
       "metadata": {
         "cache_read_input_token_cost": 1e-08,
+        "input_cost_per_audio_token": 3e-07,
         "input_cost_per_token": 1e-07,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
-        "max_output_tokens": 65536,
-        "max_tokens": 65536,
+        "max_output_tokens": 65535,
+        "max_pdf_size_mb": 30,
+        "max_tokens": 65535,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
+        "output_cost_per_reasoning_token": 4e-07,
         "output_cost_per_token": 4e-07,
+        "rpm": 15,
+        "source": "https://ai.google.dev/gemini-api/docs/models#gemini-2.5-flash-lite",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_output": false,
         "supports_function_calling": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tpm": 250000,
+        "supports_service_tier": true,
         "provider": "gemini"
       }
     },
@@ -818,23 +1080,48 @@
           "retires_on": "2026-03-31"
         },
         "cache_read_input_token_cost": 1e-08,
+        "input_cost_per_audio_token": 3e-07,
         "input_cost_per_token": 1e-07,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
         "max_output_tokens": 65535,
+        "max_pdf_size_mb": 30,
         "max_tokens": 65535,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
+        "output_cost_per_reasoning_token": 4e-07,
         "output_cost_per_token": 4e-07,
+        "rpm": 15,
+        "source": "https://developers.googleblog.com/en/continuing-to-bring-you-our-latest-models-with-an-improved-gemini-2-5-flash-and-flash-lite-release/",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_output": false,
         "supports_function_calling": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tpm": 250000,
         "provider": "gemini"
       }
     },
@@ -846,23 +1133,48 @@
           "retires_on": "2026-02-17"
         },
         "cache_read_input_token_cost": 7.5e-08,
+        "input_cost_per_audio_token": 1e-06,
         "input_cost_per_token": 3e-07,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
         "max_output_tokens": 65535,
+        "max_pdf_size_mb": 30,
         "max_tokens": 65535,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
+        "output_cost_per_reasoning_token": 2.5e-06,
         "output_cost_per_token": 2.5e-06,
+        "rpm": 15,
+        "source": "https://developers.googleblog.com/en/continuing-to-bring-you-our-latest-models-with-an-improved-gemini-2-5-flash-and-flash-lite-release/",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_output": false,
         "supports_function_calling": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tpm": 250000,
         "provider": "gemini"
       }
     },
@@ -879,22 +1191,49 @@
         "cache_read_input_token_cost_above_200k_tokens": 2.5e-07,
         "input_cost_per_token": 1.25e-06,
         "input_cost_per_token_above_200k_tokens": 2.5e-06,
+        "input_cost_per_token_priority": 1.25e-06,
+        "input_cost_per_token_above_200k_tokens_priority": 2.5e-06,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
-        "max_output_tokens": 65536,
-        "max_tokens": 65536,
+        "max_output_tokens": 65535,
+        "max_pdf_size_mb": 30,
+        "max_tokens": 65535,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
         "output_cost_per_token": 1e-05,
         "output_cost_per_token_above_200k_tokens": 1.5e-05,
+        "output_cost_per_token_priority": 1e-05,
+        "output_cost_per_token_above_200k_tokens_priority": 1.5e-05,
+        "rpm": 2000,
+        "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+        "supports_service_tier": true,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_input": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_video_input": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tpm": 800000,
         "provider": "gemini"
       }
     },
@@ -903,22 +1242,54 @@
       "model_name": "gemini-3-flash-preview",
       "metadata": {
         "cache_read_input_token_cost": 5e-08,
+        "input_cost_per_audio_token": 1e-06,
         "input_cost_per_token": 5e-07,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
-        "max_output_tokens": 65536,
-        "max_tokens": 65536,
+        "max_output_tokens": 65535,
+        "max_pdf_size_mb": 30,
+        "max_tokens": 65535,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
+        "output_cost_per_reasoning_token": 3e-06,
         "output_cost_per_token": 3e-06,
+        "rpm": 2000,
+        "source": "https://ai.google.dev/pricing/gemini-3",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_output": false,
         "supports_function_calling": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_native_streaming": true,
+        "tpm": 800000,
+        "input_cost_per_token_priority": 9e-07,
+        "input_cost_per_audio_token_priority": 1.8e-06,
+        "output_cost_per_token_priority": 5.4e-06,
+        "cache_read_input_token_cost_priority": 9e-08,
+        "supports_service_tier": true,
         "provider": "gemini"
       }
     },
@@ -930,22 +1301,53 @@
           "retires_on": "2026-05-25"
         },
         "cache_read_input_token_cost": 2.5e-08,
+        "cache_read_input_token_cost_per_audio_token": 5e-08,
+        "input_cost_per_audio_token": 5e-07,
         "input_cost_per_token": 2.5e-07,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
         "max_output_tokens": 65536,
+        "max_pdf_size_mb": 30,
         "max_tokens": 65536,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
+        "output_cost_per_reasoning_token": 1.5e-06,
         "output_cost_per_token": 1.5e-06,
-        "supports_function_calling": true,
-        "supports_pdf_input": true,
-        "supports_tool_choice": true,
-        "supports_vision": true,
-        "supports_reasoning": true,
-        "supports_response_schema": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
+        "rpm": 15,
+        "source": "https://ai.google.dev/gemini-api/docs/models",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
         ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_input": true,
+        "supports_audio_output": false,
+        "supports_code_execution": true,
+        "supports_file_search": true,
+        "supports_function_calling": true,
+        "supports_parallel_function_calling": true,
+        "supports_pdf_input": true,
+        "supports_prompt_caching": true,
+        "supports_system_messages": true,
+        "supports_tool_choice": true,
+        "supports_url_context": true,
+        "supports_video_input": true,
+        "supports_vision": true,
+        "supports_web_search": true,
+        "supports_native_streaming": true,
+        "tpm": 250000,
+        "supports_service_tier": true,
         "provider": "gemini"
       }
     },
@@ -956,21 +1358,34 @@
         "lifecycle": {
           "retires_on": "2026-11-17"
         },
+        "input_cost_per_audio_token": 3e-06,
+        "input_cost_per_image_token": 1e-06,
         "input_cost_per_token": 7.5e-07,
+        "input_cost_per_video_per_second": 3.3333333333333335e-05,
         "max_input_tokens": 131072,
         "max_output_tokens": 65536,
         "max_tokens": 65536,
+        "output_cost_per_audio_token": 1.2e-05,
         "output_cost_per_token": 4.5e-06,
+        "source": "https://ai.google.dev/gemini-api/docs/pricing",
+        "supported_endpoints": [
+          "/v1/realtime"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text",
+          "audio"
+        ],
+        "supports_audio_input": true,
+        "supports_audio_output": true,
         "supports_function_calling": true,
         "supports_vision": true,
-        "supports_response_schema": false,
-        "supports_reasoning": true,
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
         "provider": "gemini"
       }
     },
@@ -982,22 +1397,58 @@
         "cache_read_input_token_cost_above_200k_tokens": 4e-07,
         "input_cost_per_token": 2e-06,
         "input_cost_per_token_above_200k_tokens": 4e-06,
+        "input_cost_per_token_batches": 1e-06,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
         "max_output_tokens": 65536,
+        "max_pdf_size_mb": 30,
         "max_tokens": 65536,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
         "output_cost_per_token": 1.2e-05,
         "output_cost_per_token_above_200k_tokens": 1.8e-05,
+        "output_cost_per_token_batches": 6e-06,
+        "rpm": 2000,
+        "source": "https://ai.google.dev/gemini-api/docs/models#gemini-3.1-pro-preview",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_input": true,
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_video_input": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_url_context": true,
+        "supports_native_streaming": true,
+        "tpm": 800000,
+        "input_cost_per_token_priority": 3.6e-06,
+        "input_cost_per_token_above_200k_tokens_priority": 7.2e-06,
+        "output_cost_per_token_priority": 2.16e-05,
+        "output_cost_per_token_above_200k_tokens_priority": 3.24e-05,
+        "cache_read_input_token_cost_priority": 3.6e-07,
+        "cache_read_input_token_cost_above_200k_tokens_priority": 7.2e-07,
+        "supports_service_tier": true,
         "provider": "gemini"
       }
     },
@@ -1009,22 +1460,56 @@
         "cache_read_input_token_cost_above_200k_tokens": 4e-07,
         "input_cost_per_token": 2e-06,
         "input_cost_per_token_above_200k_tokens": 4e-06,
+        "input_cost_per_token_batches": 1e-06,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
         "max_output_tokens": 65536,
+        "max_pdf_size_mb": 30,
         "max_tokens": 65536,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
         "output_cost_per_token": 1.2e-05,
         "output_cost_per_token_above_200k_tokens": 1.8e-05,
+        "output_cost_per_token_batches": 6e-06,
+        "rpm": 2000,
+        "source": "https://ai.google.dev/gemini-api/docs/models#gemini-3.1-pro-preview",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_input": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_video_input": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_url_context": true,
+        "supports_native_streaming": true,
+        "tpm": 800000,
+        "input_cost_per_token_priority": 3.6e-06,
+        "input_cost_per_token_above_200k_tokens_priority": 7.2e-06,
+        "output_cost_per_token_priority": 2.16e-05,
+        "output_cost_per_token_above_200k_tokens_priority": 3.24e-05,
+        "cache_read_input_token_cost_priority": 3.6e-07,
+        "cache_read_input_token_cost_above_200k_tokens_priority": 7.2e-07,
+        "supports_service_tier": true,
         "provider": "gemini"
       }
     },
@@ -1033,22 +1518,62 @@
       "model_name": "gemini-3.5-flash",
       "metadata": {
         "cache_read_input_token_cost": 1.5e-07,
+        "input_cost_per_audio_token": 1e-06,
         "input_cost_per_token": 1.5e-06,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
-        "max_output_tokens": 65536,
-        "max_tokens": 65536,
+        "max_output_tokens": 65535,
+        "max_pdf_size_mb": 30,
+        "max_tokens": 65535,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
+        "output_cost_per_reasoning_token": 9e-06,
         "output_cost_per_token": 9e-06,
+        "rpm": 2000,
+        "source": "https://ai.google.dev/pricing/gemini-3",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_output": false,
+        "supports_audio_input": true,
         "supports_function_calling": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
+        "supports_video_input": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_native_streaming": true,
+        "tpm": 800000,
+        "input_cost_per_token_priority": 2.7e-06,
+        "input_cost_per_audio_token_priority": 1.8e-06,
+        "output_cost_per_token_priority": 1.62e-05,
+        "cache_read_input_token_cost_priority": 2.7e-07,
+        "supports_service_tier": true,
+        "search_context_cost_per_query": {
+          "search_context_size_high": 0.014,
+          "search_context_size_low": 0.014,
+          "search_context_size_medium": 0.014
+        },
+        "web_search_billing_unit": "per_query",
         "provider": "gemini"
       }
     },
@@ -1057,22 +1582,62 @@
       "model_name": "gemini-3.5-flash-lite",
       "metadata": {
         "cache_read_input_token_cost": 3e-08,
+        "cache_read_input_token_cost_batches": 1.5e-08,
+        "cache_read_input_token_cost_flex": 2e-08,
+        "cache_read_input_token_cost_priority": 5e-08,
         "input_cost_per_token": 3e-07,
+        "input_cost_per_token_batches": 1.5e-07,
+        "input_cost_per_token_flex": 1.5e-07,
+        "input_cost_per_token_priority": 5.4e-07,
         "max_input_tokens": 1048576,
         "max_output_tokens": 65536,
         "max_tokens": 65536,
+        "output_cost_per_reasoning_token": 2.5e-06,
         "output_cost_per_token": 2.5e-06,
+        "output_cost_per_token_batches": 1.25e-06,
+        "output_cost_per_token_flex": 1.25e-06,
+        "output_cost_per_token_priority": 4.5e-06,
+        "rpm": 15,
+        "search_context_cost_per_query": {
+          "search_context_size_low": 0.014,
+          "search_context_size_medium": 0.014,
+          "search_context_size_high": 0.014
+        },
+        "source": "https://ai.google.dev/gemini-api/docs/pricing",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_input": true,
+        "supports_audio_output": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
+        "supports_minimal_reasoning_effort": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
+        "supports_video_input": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tpm": 250000,
+        "web_search_billing_unit": "per_query",
         "provider": "gemini"
       }
     },
@@ -1081,22 +1646,61 @@
       "model_name": "gemini-3.6-flash",
       "metadata": {
         "cache_read_input_token_cost": 7.5e-08,
+        "cache_read_input_token_cost_batches": 3.75e-08,
+        "cache_read_input_token_cost_flex": 3.75e-08,
+        "cache_read_input_token_cost_priority": 1.35e-07,
         "input_cost_per_token": 7.5e-07,
+        "input_cost_per_token_batches": 3.75e-07,
+        "input_cost_per_token_flex": 3.75e-07,
+        "input_cost_per_token_priority": 1.35e-06,
         "max_input_tokens": 1048576,
         "max_output_tokens": 65536,
         "max_tokens": 65536,
+        "output_cost_per_reasoning_token": 3.75e-06,
         "output_cost_per_token": 3.75e-06,
+        "output_cost_per_token_batches": 1.875e-06,
+        "output_cost_per_token_flex": 1.875e-06,
+        "output_cost_per_token_priority": 6.75e-06,
+        "rpm": 2000,
+        "search_context_cost_per_query": {
+          "search_context_size_low": 0.014,
+          "search_context_size_medium": 0.014,
+          "search_context_size_high": 0.014
+        },
+        "source": "https://ai.google.dev/gemini-api/docs/pricing",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_input": true,
+        "supports_audio_output": false,
         "supports_function_calling": true,
+        "supports_minimal_reasoning_effort": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
+        "supports_video_input": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tpm": 800000,
+        "web_search_billing_unit": "per_query",
         "provider": "gemini"
       }
     },
@@ -1105,22 +1709,62 @@
       "model_name": "gemini-3.8-flash",
       "metadata": {
         "cache_read_input_token_cost": 7.5e-08,
+        "cache_read_input_token_cost_batches": 3.75e-08,
+        "cache_read_input_token_cost_flex": 3.75e-08,
+        "cache_read_input_token_cost_priority": 1.35e-07,
         "input_cost_per_token": 7.5e-07,
+        "input_cost_per_token_batches": 3.75e-07,
+        "input_cost_per_token_flex": 3.75e-07,
+        "input_cost_per_token_priority": 1.35e-06,
         "max_input_tokens": 1048576,
         "max_output_tokens": 65536,
         "max_tokens": 65536,
+        "output_cost_per_reasoning_token": 3.75e-06,
         "output_cost_per_token": 3.75e-06,
+        "output_cost_per_token_batches": 1.875e-06,
+        "output_cost_per_token_flex": 1.875e-06,
+        "output_cost_per_token_priority": 6.75e-06,
+        "rpm": 2000,
+        "search_context_cost_per_query": {
+          "search_context_size_low": 0.014,
+          "search_context_size_medium": 0.014,
+          "search_context_size_high": 0.014
+        },
+        "source": "https://ai.google.dev/gemini-api/docs/pricing",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_input": true,
+        "supports_audio_output": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
+        "supports_minimal_reasoning_effort": false,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_sampling_params": false,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
+        "supports_video_input": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tpm": 800000,
+        "web_search_billing_unit": "per_query",
         "provider": "gemini"
       }
     },
@@ -1129,22 +1773,61 @@
       "model_name": "gemini-4-carbon",
       "metadata": {
         "cache_read_input_token_cost": 2e-07,
+        "cache_read_input_token_cost_batches": 1e-07,
+        "cache_read_input_token_cost_flex": 1e-07,
+        "cache_read_input_token_cost_priority": 3.6e-07,
         "input_cost_per_token": 4e-06,
+        "input_cost_per_token_batches": 2e-06,
+        "input_cost_per_token_flex": 2e-06,
+        "input_cost_per_token_priority": 7.2e-06,
         "max_input_tokens": 1048576,
         "max_output_tokens": 65536,
         "max_tokens": 65536,
+        "output_cost_per_reasoning_token": 2e-05,
         "output_cost_per_token": 2e-05,
+        "output_cost_per_token_batches": 1e-05,
+        "output_cost_per_token_flex": 1e-05,
+        "output_cost_per_token_priority": 3.6e-05,
+        "rpm": 2000,
+        "search_context_cost_per_query": {
+          "search_context_size_low": 0.014,
+          "search_context_size_medium": 0.014,
+          "search_context_size_high": 0.014
+        },
+        "source": "https://aistudio.google.com/docs/pricing#gemini-4-carbon",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_input": true,
+        "supports_audio_output": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
+        "supports_minimal_reasoning_effort": false,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
+        "supports_video_input": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_xhigh_reasoning_effort": false,
+        "tpm": 800000,
+        "web_search_billing_unit": "per_query",
         "provider": "gemini"
       }
     },
@@ -1153,22 +1836,61 @@
       "model_name": "gemini-4-hydrogen",
       "metadata": {
         "cache_read_input_token_cost": 7.5e-08,
+        "cache_read_input_token_cost_batches": 3.75e-08,
+        "cache_read_input_token_cost_flex": 3.75e-08,
+        "cache_read_input_token_cost_priority": 1.35e-07,
         "input_cost_per_token": 1.5e-06,
+        "input_cost_per_token_batches": 7.5e-07,
+        "input_cost_per_token_flex": 7.5e-07,
+        "input_cost_per_token_priority": 2.7e-06,
         "max_input_tokens": 1048576,
         "max_output_tokens": 65536,
         "max_tokens": 65536,
+        "output_cost_per_reasoning_token": 7.5e-06,
         "output_cost_per_token": 7.5e-06,
+        "output_cost_per_token_batches": 3.75e-06,
+        "output_cost_per_token_flex": 3.75e-06,
+        "output_cost_per_token_priority": 1.35e-05,
+        "rpm": 2000,
+        "search_context_cost_per_query": {
+          "search_context_size_low": 0.014,
+          "search_context_size_medium": 0.014,
+          "search_context_size_high": 0.014
+        },
+        "source": "https://aistudio.google.com/docs/pricing#gemini-4-hydrogen",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_input": true,
+        "supports_audio_output": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
+        "supports_minimal_reasoning_effort": false,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
+        "supports_video_input": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_xhigh_reasoning_effort": true,
+        "tpm": 800000,
+        "web_search_billing_unit": "per_query",
         "provider": "gemini"
       }
     },
@@ -1177,22 +1899,111 @@
       "model_name": "gemini-4-neon",
       "metadata": {
         "cache_read_input_token_cost": 1.5e-07,
+        "cache_read_input_token_cost_batches": 7.5e-08,
+        "cache_read_input_token_cost_flex": 7.5e-08,
+        "cache_read_input_token_cost_priority": 2.7e-07,
         "input_cost_per_token": 3e-06,
+        "input_cost_per_token_batches": 1.5e-06,
+        "input_cost_per_token_flex": 1.5e-06,
+        "input_cost_per_token_priority": 5.4e-06,
         "max_input_tokens": 1048576,
         "max_output_tokens": 65536,
         "max_tokens": 65536,
+        "output_cost_per_reasoning_token": 1.5e-05,
         "output_cost_per_token": 1.5e-05,
+        "output_cost_per_token_batches": 7.5e-06,
+        "output_cost_per_token_flex": 7.5e-06,
+        "output_cost_per_token_priority": 2.7e-05,
+        "rpm": 2000,
+        "search_context_cost_per_query": {
+          "search_context_size_low": 0.014,
+          "search_context_size_medium": 0.014,
+          "search_context_size_high": 0.014
+        },
+        "source": "https://aistudio.google.com/docs/pricing#gemini-4-neon",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_input": true,
+        "supports_audio_output": false,
+        "supports_computer_use": true,
         "supports_function_calling": true,
+        "supports_minimal_reasoning_effort": false,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
+        "supports_video_input": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
+        "supports_web_search": true,
+        "supports_xhigh_reasoning_effort": true,
+        "tpm": 800000,
+        "web_search_billing_unit": "per_query",
+        "provider": "gemini"
+      }
+    },
+    {
+      "model_provider": "gemini",
+      "model_name": "gemini-exp-1206",
+      "metadata": {
+        "cache_read_input_token_cost": 3e-08,
+        "input_cost_per_audio_token": 1e-06,
+        "input_cost_per_token": 3e-07,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
+        "max_input_tokens": 1048576,
+        "max_output_tokens": 65535,
+        "max_pdf_size_mb": 30,
+        "max_tokens": 65535,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
+        "output_cost_per_reasoning_token": 2.5e-06,
+        "output_cost_per_token": 2.5e-06,
+        "rpm": 100000,
+        "source": "https://ai.google.dev/gemini-api/docs/models#gemini-2.5-flash-preview",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
         ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_output": false,
+        "supports_function_calling": true,
+        "supports_parallel_function_calling": true,
+        "supports_pdf_input": true,
+        "supports_prompt_caching": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_system_messages": true,
+        "supports_tool_choice": true,
+        "supports_url_context": true,
+        "supports_vision": true,
+        "supports_web_search": true,
+        "tpm": 8000000,
         "provider": "gemini"
       }
     },
@@ -1201,22 +2012,48 @@
       "model_name": "gemini-flash-latest",
       "metadata": {
         "cache_read_input_token_cost": 7.5e-08,
-        "input_cost_per_token": 7.5e-07,
+        "input_cost_per_audio_token": 1e-06,
+        "input_cost_per_token": 3e-07,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
-        "max_output_tokens": 65536,
-        "max_tokens": 65536,
-        "output_cost_per_token": 3.75e-06,
+        "max_output_tokens": 65535,
+        "max_pdf_size_mb": 30,
+        "max_tokens": 65535,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
+        "output_cost_per_reasoning_token": 2.5e-06,
+        "output_cost_per_token": 2.5e-06,
+        "rpm": 15,
+        "source": "https://developers.googleblog.com/en/continuing-to-bring-you-our-latest-models-with-an-improved-gemini-2-5-flash-and-flash-lite-release/",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_output": false,
         "supports_function_calling": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tpm": 250000,
         "provider": "gemini"
       }
     },
@@ -1224,23 +2061,49 @@
       "model_provider": "gemini",
       "model_name": "gemini-flash-lite-latest",
       "metadata": {
-        "cache_read_input_token_cost": 3e-08,
-        "input_cost_per_token": 3e-07,
+        "cache_read_input_token_cost": 2.5e-08,
+        "input_cost_per_audio_token": 3e-07,
+        "input_cost_per_token": 1e-07,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
-        "max_output_tokens": 65536,
-        "max_tokens": 65536,
-        "output_cost_per_token": 2.5e-06,
+        "max_output_tokens": 65535,
+        "max_pdf_size_mb": 30,
+        "max_tokens": 65535,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
+        "output_cost_per_reasoning_token": 4e-07,
+        "output_cost_per_token": 4e-07,
+        "rpm": 15,
+        "source": "https://developers.googleblog.com/en/continuing-to-bring-you-our-latest-models-with-an-improved-gemini-2-5-flash-and-flash-lite-release/",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_output": false,
         "supports_function_calling": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_url_context": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tpm": 250000,
         "provider": "gemini"
       }
     },
@@ -1248,26 +2111,48 @@
       "model_provider": "gemini",
       "model_name": "gemini-pro-latest",
       "metadata": {
-        "cache_read_input_token_cost": 2e-07,
-        "cache_read_input_token_cost_above_200k_tokens": 4e-07,
-        "input_cost_per_token": 2e-06,
-        "input_cost_per_token_above_200k_tokens": 4e-06,
+        "cache_read_input_token_cost": 1.25e-07,
+        "cache_read_input_token_cost_above_200k_tokens": 2.5e-07,
+        "input_cost_per_token": 1.25e-06,
+        "input_cost_per_token_above_200k_tokens": 2.5e-06,
+        "max_audio_length_hours": 8.4,
+        "max_audio_per_prompt": 1,
+        "max_images_per_prompt": 3000,
         "max_input_tokens": 1048576,
-        "max_output_tokens": 65536,
-        "max_tokens": 65536,
-        "output_cost_per_token": 1.2e-05,
-        "output_cost_per_token_above_200k_tokens": 1.8e-05,
+        "max_output_tokens": 65535,
+        "max_pdf_size_mb": 30,
+        "max_tokens": 65535,
+        "max_video_length": 1,
+        "max_videos_per_prompt": 10,
+        "output_cost_per_token": 1e-05,
+        "output_cost_per_token_above_200k_tokens": 1.5e-05,
+        "rpm": 2000,
+        "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/completions"
+        ],
+        "supported_modalities": [
+          "text",
+          "image",
+          "audio",
+          "video"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_audio_input": true,
         "supports_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_video_input": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "tpm": 800000,
         "provider": "gemini"
       }
     },
@@ -1280,17 +2165,15 @@
           "retires_on": "2026-12-31"
         },
         "input_cost_per_token": 3e-07,
-        "max_input_tokens": 128000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
+        "max_input_tokens": 131072,
+        "max_output_tokens": 131072,
+        "max_tokens": 131072,
         "output_cost_per_token": 9e-07,
+        "source": "https://mistral.ai/news/codestral-25-08",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
-        "cache_read_input_token_cost": 3e-08,
-        "reasoning_levels": [
-          "off"
-        ],
         "provider": "mistral"
       }
     },
@@ -1303,17 +2186,15 @@
           "retires_on": "2026-12-31"
         },
         "input_cost_per_token": 3e-07,
-        "max_input_tokens": 128000,
-        "max_output_tokens": 128000,
-        "max_tokens": 128000,
+        "max_input_tokens": 131072,
+        "max_output_tokens": 131072,
+        "max_tokens": 131072,
         "output_cost_per_token": 9e-07,
+        "source": "https://mistral.ai/news/codestral-25-08",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
-        "cache_read_input_token_cost": 3e-08,
-        "reasoning_levels": [
-          "off"
-        ],
         "provider": "mistral"
       }
     },
@@ -1330,12 +2211,11 @@
         "max_output_tokens": 256000,
         "max_tokens": 256000,
         "output_cost_per_token": 2e-06,
+        "source": "https://mistral.ai/news/devstral-2-vibe-cli",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
-        "reasoning_levels": [
-          "off"
-        ],
         "provider": "mistral"
       }
     },
@@ -1352,13 +2232,99 @@
         "max_output_tokens": 256000,
         "max_tokens": 256000,
         "output_cost_per_token": 2e-06,
+        "source": "https://mistral.ai/news/devstral-2-vibe-cli",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
-        "cache_read_input_token_cost": 4e-08,
-        "reasoning_levels": [
-          "off"
-        ],
+        "provider": "mistral"
+      }
+    },
+    {
+      "model_provider": "mistral",
+      "model_name": "magistral-medium-1-2-2509",
+      "metadata": {
+        "lifecycle": {
+          "deprecated_on": "2026-05-22",
+          "retires_on": "2026-07-31"
+        },
+        "input_cost_per_token": 2e-06,
+        "max_input_tokens": 40000,
+        "max_output_tokens": 40000,
+        "max_tokens": 40000,
+        "output_cost_per_token": 5e-06,
+        "source": "https://mistral.ai/news/magistral",
+        "supports_assistant_prefill": true,
+        "supports_function_calling": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_tool_choice": true,
+        "provider": "mistral"
+      }
+    },
+    {
+      "model_provider": "mistral",
+      "model_name": "magistral-medium-latest",
+      "metadata": {
+        "lifecycle": {
+          "deprecated_on": "2026-05-22",
+          "retires_on": "2026-07-31"
+        },
+        "input_cost_per_token": 2e-06,
+        "max_input_tokens": 40000,
+        "max_output_tokens": 40000,
+        "max_tokens": 40000,
+        "output_cost_per_token": 5e-06,
+        "source": "https://mistral.ai/news/magistral",
+        "supports_assistant_prefill": true,
+        "supports_function_calling": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_tool_choice": true,
+        "provider": "mistral"
+      }
+    },
+    {
+      "model_provider": "mistral",
+      "model_name": "magistral-small-1-2-2509",
+      "metadata": {
+        "lifecycle": {
+          "deprecated_on": "2026-04-30",
+          "retires_on": "2026-07-31"
+        },
+        "input_cost_per_token": 5e-07,
+        "max_input_tokens": 40000,
+        "max_output_tokens": 40000,
+        "max_tokens": 40000,
+        "output_cost_per_token": 1.5e-06,
+        "source": "https://mistral.ai/pricing#api-pricing",
+        "supports_assistant_prefill": true,
+        "supports_function_calling": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_tool_choice": true,
+        "provider": "mistral"
+      }
+    },
+    {
+      "model_provider": "mistral",
+      "model_name": "magistral-small-latest",
+      "metadata": {
+        "lifecycle": {
+          "deprecated_on": "2026-04-30",
+          "retires_on": "2026-07-31"
+        },
+        "input_cost_per_token": 5e-07,
+        "max_input_tokens": 40000,
+        "max_output_tokens": 40000,
+        "max_tokens": 40000,
+        "output_cost_per_token": 1.5e-06,
+        "source": "https://mistral.ai/pricing#api-pricing",
+        "supports_assistant_prefill": true,
+        "supports_function_calling": true,
+        "supports_reasoning": true,
+        "supports_response_schema": true,
+        "supports_tool_choice": true,
         "provider": "mistral"
       }
     },
@@ -1371,14 +2337,12 @@
         "max_output_tokens": 262144,
         "max_tokens": 262144,
         "output_cost_per_token": 2e-07,
+        "source": "https://mistral.ai/pricing",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "cache_read_input_token_cost": 2e-08,
-        "reasoning_levels": [
-          "off"
-        ],
         "provider": "mistral"
       }
     },
@@ -1387,18 +2351,16 @@
       "model_name": "ministral-3-3b-2512",
       "metadata": {
         "input_cost_per_token": 1e-07,
-        "max_input_tokens": 131072,
-        "max_output_tokens": 131072,
-        "max_tokens": 131072,
+        "max_input_tokens": 262144,
+        "max_output_tokens": 262144,
+        "max_tokens": 262144,
         "output_cost_per_token": 1e-07,
+        "source": "https://mistral.ai/pricing",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "cache_read_input_token_cost": 1e-08,
-        "reasoning_levels": [
-          "off"
-        ],
         "provider": "mistral"
       }
     },
@@ -1411,14 +2373,12 @@
         "max_output_tokens": 262144,
         "max_tokens": 262144,
         "output_cost_per_token": 1.5e-07,
+        "source": "https://mistral.ai/pricing",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "cache_read_input_token_cost": 1.5e-08,
-        "reasoning_levels": [
-          "off"
-        ],
         "provider": "mistral"
       }
     },
@@ -1436,14 +2396,12 @@
         "max_output_tokens": 262144,
         "max_tokens": 262144,
         "output_cost_per_token": 1.5e-06,
+        "source": "https://docs.mistral.ai/models/mistral-large-3-25-12",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "cache_read_input_token_cost": 5e-08,
-        "reasoning_levels": [
-          "off"
-        ],
         "provider": "mistral"
       }
     },
@@ -1457,15 +2415,14 @@
         "max_output_tokens": 1048576,
         "max_tokens": 1048576,
         "output_cost_per_token": 2.1e-06,
+        "source": "https://docs.mistral.ai/models/mistral-large-4-0",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "high"
-        ],
         "provider": "mistral"
       }
     },
@@ -1478,14 +2435,12 @@
         "max_output_tokens": 262144,
         "max_tokens": 262144,
         "output_cost_per_token": 1.5e-06,
+        "source": "https://docs.mistral.ai/models/mistral-large-3-25-12",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "cache_read_input_token_cost": 5e-08,
-        "reasoning_levels": [
-          "off"
-        ],
         "provider": "mistral"
       }
     },
@@ -1502,13 +2457,12 @@
         "max_output_tokens": 131072,
         "max_tokens": 131072,
         "output_cost_per_token": 2e-06,
+        "source": "https://mistral.ai/news/mistral-medium-3",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off"
-        ],
         "provider": "mistral"
       }
     },
@@ -1521,21 +2475,20 @@
           "retires_on": "2027-04-30",
           "replacement": "mistral-large-4-0"
         },
+        "cache_read_input_token_cost": 1.5e-07,
         "input_cost_per_token": 1.5e-06,
         "max_input_tokens": 262144,
         "max_output_tokens": 262144,
         "max_tokens": 262144,
         "output_cost_per_token": 7.5e-06,
+        "source": "https://docs.mistral.ai/models/model-cards/mistral-medium-3-5-26-04",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "cache_read_input_token_cost": 1.5e-07,
-        "reasoning_levels": [
-          "off",
-          "high"
-        ],
         "provider": "mistral"
       }
     },
@@ -1549,15 +2502,13 @@
         "max_output_tokens": 262144,
         "max_tokens": 262144,
         "output_cost_per_token": 6e-07,
+        "source": "https://docs.mistral.ai/models/model-cards/mistral-small-4-0-26-03",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "high"
-        ],
         "provider": "mistral"
       }
     },
@@ -1574,13 +2525,12 @@
         "max_output_tokens": 131072,
         "max_tokens": 131072,
         "output_cost_per_token": 1.8e-07,
+        "source": "https://mistral.ai/pricing",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off"
-        ],
         "provider": "mistral"
       }
     },
@@ -1588,21 +2538,19 @@
       "model_provider": "mistral",
       "model_name": "mistral-small-latest",
       "metadata": {
+        "cache_read_input_token_cost": 1.5e-08,
         "input_cost_per_token": 1.5e-07,
         "max_input_tokens": 262144,
         "max_output_tokens": 262144,
         "max_tokens": 262144,
         "output_cost_per_token": 6e-07,
+        "source": "https://docs.mistral.ai/models/model-cards/mistral-small-4-0-26-03",
+        "supports_assistant_prefill": true,
         "supports_function_calling": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "cache_read_input_token_cost": 1.5e-08,
-        "reasoning_levels": [
-          "off",
-          "high"
-        ],
         "provider": "mistral"
       }
     },
@@ -1611,23 +2559,44 @@
       "model_name": "gpt-5",
       "metadata": {
         "cache_read_input_token_cost": 1.25e-07,
+        "cache_read_input_token_cost_flex": 6.25e-08,
+        "cache_read_input_token_cost_priority": 2.5e-07,
         "input_cost_per_token": 1.25e-06,
+        "input_cost_per_token_flex": 6.25e-07,
+        "input_cost_per_token_priority": 2.5e-06,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1e-05,
+        "output_cost_per_token_flex": 5e-06,
+        "output_cost_per_token_priority": 2e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1641,23 +2610,44 @@
           "replacement": "gpt-5.6-sol"
         },
         "cache_read_input_token_cost": 1.25e-07,
+        "cache_read_input_token_cost_flex": 6.25e-08,
+        "cache_read_input_token_cost_priority": 2.5e-07,
         "input_cost_per_token": 1.25e-06,
+        "input_cost_per_token_flex": 6.25e-07,
+        "input_cost_per_token_priority": 2.5e-06,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1e-05,
+        "output_cost_per_token_flex": 5e-06,
+        "output_cost_per_token_priority": 2e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1671,18 +2661,31 @@
         "max_output_tokens": 16384,
         "max_tokens": 16384,
         "output_cost_per_token": 1e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": false,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": false,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": false,
         "supports_vision": true,
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1701,17 +2704,31 @@
         "max_output_tokens": 16384,
         "max_tokens": 16384,
         "output_cost_per_token": 1e-05,
-        "supports_function_calling": true,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
+        "supports_function_calling": false,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": false,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
-        "supports_tool_choice": true,
+        "supports_system_messages": true,
+        "supports_tool_choice": false,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1730,17 +2747,30 @@
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1e-05,
+        "supported_endpoints": [
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1749,23 +2779,44 @@
       "model_name": "gpt-5-mini",
       "metadata": {
         "cache_read_input_token_cost": 2.5e-08,
+        "cache_read_input_token_cost_flex": 1.25e-08,
+        "cache_read_input_token_cost_priority": 4.5e-08,
         "input_cost_per_token": 2.5e-07,
+        "input_cost_per_token_flex": 1.25e-07,
+        "input_cost_per_token_priority": 4.5e-07,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 2e-06,
+        "output_cost_per_token_flex": 1e-06,
+        "output_cost_per_token_priority": 3.6e-06,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1779,23 +2830,44 @@
           "replacement": "gpt-5.6-terra"
         },
         "cache_read_input_token_cost": 2.5e-08,
+        "cache_read_input_token_cost_flex": 1.25e-08,
+        "cache_read_input_token_cost_priority": 4.5e-08,
         "input_cost_per_token": 2.5e-07,
+        "input_cost_per_token_flex": 1.25e-07,
+        "input_cost_per_token_priority": 4.5e-07,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 2e-06,
+        "output_cost_per_token_flex": 1e-06,
+        "output_cost_per_token_priority": 3.6e-06,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1804,23 +2876,41 @@
       "model_name": "gpt-5-nano",
       "metadata": {
         "cache_read_input_token_cost": 5e-09,
+        "cache_read_input_token_cost_flex": 2.5e-09,
         "input_cost_per_token": 5e-08,
+        "input_cost_per_token_flex": 2.5e-08,
+        "input_cost_per_token_priority": 2.5e-06,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 4e-07,
+        "output_cost_per_token_flex": 2e-07,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1834,23 +2924,40 @@
           "replacement": "gpt-5.6-luna"
         },
         "cache_read_input_token_cost": 5e-09,
+        "cache_read_input_token_cost_flex": 2.5e-09,
         "input_cost_per_token": 5e-08,
+        "input_cost_per_token_flex": 2.5e-08,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 4e-07,
+        "output_cost_per_token_flex": 2e-07,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "minimal",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1859,19 +2966,37 @@
       "model_name": "gpt-5-pro",
       "metadata": {
         "input_cost_per_token": 1.5e-05,
+        "input_cost_per_token_batches": 7.5e-06,
         "max_input_tokens": 128000,
         "max_output_tokens": 272000,
         "max_tokens": 272000,
         "output_cost_per_token": 0.00012,
+        "output_cost_per_token_batches": 6e-05,
+        "supported_endpoints": [
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": false,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1885,19 +3010,37 @@
           "replacement": "gpt-5.6-sol"
         },
         "input_cost_per_token": 1.5e-05,
+        "input_cost_per_token_batches": 7.5e-06,
         "max_input_tokens": 128000,
         "max_output_tokens": 272000,
         "max_tokens": 272000,
         "output_cost_per_token": 0.00012,
+        "output_cost_per_token_batches": 6e-05,
+        "supported_endpoints": [
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": false,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1911,23 +3054,41 @@
           "replacement": "gpt-6-sol"
         },
         "cache_read_input_token_cost": 1.25e-07,
+        "cache_read_input_token_cost_priority": 2.5e-07,
         "input_cost_per_token": 1.25e-06,
+        "input_cost_per_token_priority": 2.5e-06,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1e-05,
+        "output_cost_per_token_priority": 2e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text",
+          "image"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1936,23 +3097,41 @@
       "model_name": "gpt-5.1-2025-11-13",
       "metadata": {
         "cache_read_input_token_cost": 1.25e-07,
+        "cache_read_input_token_cost_priority": 2.5e-07,
         "input_cost_per_token": 1.25e-06,
+        "input_cost_per_token_priority": 2.5e-06,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1e-05,
+        "output_cost_per_token_priority": 2e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text",
+          "image"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1966,22 +3145,40 @@
           "replacement": "gpt-5.6-sol"
         },
         "cache_read_input_token_cost": 1.25e-07,
+        "cache_read_input_token_cost_priority": 2.5e-07,
         "input_cost_per_token": 1.25e-06,
+        "input_cost_per_token_priority": 2.5e-06,
         "max_input_tokens": 128000,
         "max_output_tokens": 16384,
         "max_tokens": 16384,
         "output_cost_per_token": 1e-05,
-        "supports_function_calling": true,
+        "output_cost_per_token_priority": 2e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text",
+          "image"
+        ],
+        "supports_function_calling": false,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": false,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
-        "supports_tool_choice": true,
+        "supports_system_messages": true,
+        "supports_tool_choice": false,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -1995,22 +3192,38 @@
           "replacement": "gpt-5.6-sol"
         },
         "cache_read_input_token_cost": 1.25e-07,
+        "cache_read_input_token_cost_priority": 2.5e-07,
         "input_cost_per_token": 1.25e-06,
-        "max_input_tokens": 400000,
+        "input_cost_per_token_priority": 2.5e-06,
+        "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1e-05,
+        "output_cost_per_token_priority": 2e-05,
+        "supported_endpoints": [
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2025,22 +3238,34 @@
         },
         "cache_read_input_token_cost": 1.25e-07,
         "input_cost_per_token": 1.25e-06,
-        "max_input_tokens": 400000,
+        "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1e-05,
+        "supported_endpoints": [
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2054,22 +3279,38 @@
           "replacement": "gpt-5.6-terra"
         },
         "cache_read_input_token_cost": 2.5e-08,
+        "cache_read_input_token_cost_priority": 4.5e-08,
         "input_cost_per_token": 2.5e-07,
-        "max_input_tokens": 400000,
+        "input_cost_per_token_priority": 4.5e-07,
+        "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 2e-06,
+        "output_cost_per_token_priority": 3.6e-06,
+        "supported_endpoints": [
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2078,24 +3319,42 @@
       "model_name": "gpt-5.2",
       "metadata": {
         "cache_read_input_token_cost": 1.75e-07,
+        "cache_read_input_token_cost_priority": 3.5e-07,
         "input_cost_per_token": 1.75e-06,
+        "input_cost_per_token_priority": 3.5e-06,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1.4e-05,
+        "output_cost_per_token_priority": 2.8e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text",
+          "image"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2104,24 +3363,42 @@
       "model_name": "gpt-5.2-2025-12-11",
       "metadata": {
         "cache_read_input_token_cost": 1.75e-07,
+        "cache_read_input_token_cost_priority": 3.5e-07,
         "input_cost_per_token": 1.75e-06,
+        "input_cost_per_token_priority": 3.5e-06,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1.4e-05,
+        "output_cost_per_token_priority": 2.8e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text",
+          "image"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2135,22 +3412,39 @@
           "replacement": "gpt-5.6-sol"
         },
         "cache_read_input_token_cost": 1.75e-07,
+        "cache_read_input_token_cost_priority": 3.5e-07,
         "input_cost_per_token": 1.75e-06,
+        "input_cost_per_token_priority": 3.5e-06,
         "max_input_tokens": 128000,
         "max_output_tokens": 16384,
         "max_tokens": 16384,
         "output_cost_per_token": 1.4e-05,
+        "output_cost_per_token_priority": 2.8e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2164,23 +3458,38 @@
           "replacement": "gpt-5.6-sol"
         },
         "cache_read_input_token_cost": 1.75e-07,
+        "cache_read_input_token_cost_priority": 3.5e-07,
         "input_cost_per_token": 1.75e-06,
+        "input_cost_per_token_priority": 3.5e-06,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1.4e-05,
+        "output_cost_per_token_priority": 2.8e-05,
+        "supported_endpoints": [
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2193,17 +3502,31 @@
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 0.000168,
+        "supported_endpoints": [
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2216,17 +3539,31 @@
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 0.000168,
+        "supported_endpoints": [
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2240,22 +3577,39 @@
           "replacement": "gpt-5.6-sol"
         },
         "cache_read_input_token_cost": 1.75e-07,
+        "cache_read_input_token_cost_priority": 3.5e-07,
         "input_cost_per_token": 1.75e-06,
+        "input_cost_per_token_priority": 3.5e-06,
         "max_input_tokens": 128000,
         "max_output_tokens": 16384,
         "max_tokens": 16384,
         "output_cost_per_token": 1.4e-05,
+        "output_cost_per_token_priority": 2.8e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2269,22 +3623,38 @@
           "replacement": "gpt-6-sol"
         },
         "cache_read_input_token_cost": 1.75e-07,
+        "cache_read_input_token_cost_priority": 3.5e-07,
         "input_cost_per_token": 1.75e-06,
+        "input_cost_per_token_priority": 3.5e-06,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1.4e-05,
+        "output_cost_per_token_priority": 2.8e-05,
+        "supported_endpoints": [
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": false,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": false,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2294,26 +3664,47 @@
       "metadata": {
         "cache_read_input_token_cost": 2.5e-07,
         "cache_read_input_token_cost_above_272k_tokens": 5e-07,
+        "cache_read_input_token_cost_flex": 1.3e-07,
+        "cache_read_input_token_cost_priority": 5e-07,
         "input_cost_per_token": 2.5e-06,
         "input_cost_per_token_above_272k_tokens": 5e-06,
+        "input_cost_per_token_flex": 1.25e-06,
+        "input_cost_per_token_batches": 1.25e-06,
+        "input_cost_per_token_priority": 5e-06,
         "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1.5e-05,
         "output_cost_per_token_above_272k_tokens": 2.25e-05,
+        "output_cost_per_token_flex": 7.5e-06,
+        "output_cost_per_token_batches": 7.5e-06,
+        "output_cost_per_token_priority": 3e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2323,26 +3714,44 @@
       "metadata": {
         "cache_read_input_token_cost": 2.5e-07,
         "cache_read_input_token_cost_above_272k_tokens": 5e-07,
+        "cache_read_input_token_cost_flex": 1.3e-07,
+        "cache_read_input_token_cost_priority": 5e-07,
         "input_cost_per_token": 2.5e-06,
         "input_cost_per_token_above_272k_tokens": 5e-06,
+        "input_cost_per_token_flex": 1.25e-06,
+        "input_cost_per_token_batches": 1.25e-06,
+        "input_cost_per_token_priority": 5e-06,
         "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1.5e-05,
         "output_cost_per_token_above_272k_tokens": 2.25e-05,
+        "output_cost_per_token_flex": 7.5e-06,
+        "output_cost_per_token_batches": 7.5e-06,
+        "output_cost_per_token_priority": 3e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
         "provider": "openai"
       }
     },
@@ -2351,24 +3760,47 @@
       "model_name": "gpt-5.4-mini",
       "metadata": {
         "cache_read_input_token_cost": 7.5e-08,
+        "cache_read_input_token_cost_flex": 3.75e-08,
+        "cache_read_input_token_cost_batches": 3.75e-08,
+        "cache_read_input_token_cost_priority": 1.5e-07,
         "input_cost_per_token": 7.5e-07,
+        "input_cost_per_token_flex": 3.75e-07,
+        "input_cost_per_token_batches": 3.75e-07,
+        "input_cost_per_token_priority": 1.5e-06,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 4.5e-06,
+        "output_cost_per_token_flex": 2.25e-06,
+        "output_cost_per_token_batches": 2.25e-06,
+        "output_cost_per_token_priority": 9e-06,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2382,24 +3814,44 @@
           "replacement": "gpt-6-luna"
         },
         "cache_read_input_token_cost": 2e-08,
+        "cache_read_input_token_cost_flex": 1e-08,
+        "cache_read_input_token_cost_batches": 1e-08,
         "input_cost_per_token": 2e-07,
+        "input_cost_per_token_flex": 1e-07,
+        "input_cost_per_token_batches": 1e-07,
         "max_input_tokens": 272000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1.25e-06,
+        "output_cost_per_token_flex": 6.25e-07,
+        "output_cost_per_token_batches": 6.25e-07,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2407,24 +3859,45 @@
       "model_provider": "openai",
       "model_name": "gpt-5.4-pro",
       "metadata": {
+        "cache_read_input_token_cost": 3e-06,
+        "cache_read_input_token_cost_above_272k_tokens": 6e-06,
         "input_cost_per_token": 3e-05,
         "input_cost_per_token_above_272k_tokens": 6e-05,
+        "input_cost_per_token_flex": 1.5e-05,
+        "input_cost_per_token_batches": 1.5e-05,
         "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 0.00018,
         "output_cost_per_token_above_272k_tokens": 0.00027,
+        "output_cost_per_token_flex": 9e-05,
+        "output_cost_per_token_batches": 9e-05,
+        "supported_endpoints": [
+          "/v1/responses",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": false,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2432,24 +3905,45 @@
       "model_provider": "openai",
       "model_name": "gpt-5.4-pro-2026-03-05",
       "metadata": {
+        "cache_read_input_token_cost": 3e-06,
+        "cache_read_input_token_cost_above_272k_tokens": 6e-06,
         "input_cost_per_token": 3e-05,
         "input_cost_per_token_above_272k_tokens": 6e-05,
+        "input_cost_per_token_flex": 1.5e-05,
+        "input_cost_per_token_batches": 1.5e-05,
         "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 0.00018,
         "output_cost_per_token_above_272k_tokens": 0.00027,
+        "output_cost_per_token_flex": 9e-05,
+        "output_cost_per_token_batches": 9e-05,
+        "supported_endpoints": [
+          "/v1/responses",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": false,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2459,26 +3953,48 @@
       "metadata": {
         "cache_read_input_token_cost": 5e-07,
         "cache_read_input_token_cost_above_272k_tokens": 1e-06,
+        "cache_read_input_token_cost_flex": 2.5e-07,
+        "cache_read_input_token_cost_priority": 1e-06,
         "input_cost_per_token": 5e-06,
         "input_cost_per_token_above_272k_tokens": 1e-05,
+        "input_cost_per_token_flex": 2.5e-06,
+        "input_cost_per_token_batches": 2.5e-06,
+        "input_cost_per_token_priority": 1e-05,
         "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 3e-05,
         "output_cost_per_token_above_272k_tokens": 4.5e-05,
+        "output_cost_per_token_flex": 1.5e-05,
+        "output_cost_per_token_batches": 1.5e-05,
+        "output_cost_per_token_priority": 6e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2488,26 +4004,48 @@
       "metadata": {
         "cache_read_input_token_cost": 5e-07,
         "cache_read_input_token_cost_above_272k_tokens": 1e-06,
+        "cache_read_input_token_cost_flex": 2.5e-07,
+        "cache_read_input_token_cost_priority": 1e-06,
         "input_cost_per_token": 5e-06,
         "input_cost_per_token_above_272k_tokens": 1e-05,
+        "input_cost_per_token_flex": 2.5e-06,
+        "input_cost_per_token_batches": 2.5e-06,
+        "input_cost_per_token_priority": 1e-05,
         "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 3e-05,
         "output_cost_per_token_above_272k_tokens": 4.5e-05,
+        "output_cost_per_token_flex": 1.5e-05,
+        "output_cost_per_token_batches": 1.5e-05,
+        "output_cost_per_token_priority": 6e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2515,24 +4053,45 @@
       "model_provider": "openai",
       "model_name": "gpt-5.5-pro",
       "metadata": {
-        "input_cost_per_token": 3e-05,
-        "input_cost_per_token_above_272k_tokens": 6e-05,
+        "cache_read_input_token_cost": 6e-06,
+        "cache_read_input_token_cost_above_272k_tokens": 1.2e-05,
+        "input_cost_per_token": 6e-05,
+        "input_cost_per_token_above_272k_tokens": 0.00012,
+        "input_cost_per_token_flex": 3e-05,
+        "input_cost_per_token_batches": 3e-05,
         "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
-        "output_cost_per_token": 0.00018,
-        "output_cost_per_token_above_272k_tokens": 0.00027,
+        "output_cost_per_token": 0.00036,
+        "output_cost_per_token_above_272k_tokens": 0.00054,
+        "output_cost_per_token_flex": 0.00018,
+        "output_cost_per_token_batches": 0.00018,
+        "supported_endpoints": [
+          "/v1/responses",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": false,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2540,24 +4099,45 @@
       "model_provider": "openai",
       "model_name": "gpt-5.5-pro-2026-04-23",
       "metadata": {
-        "input_cost_per_token": 3e-05,
-        "input_cost_per_token_above_272k_tokens": 6e-05,
+        "cache_read_input_token_cost": 6e-06,
+        "cache_read_input_token_cost_above_272k_tokens": 1.2e-05,
+        "input_cost_per_token": 6e-05,
+        "input_cost_per_token_above_272k_tokens": 0.00012,
+        "input_cost_per_token_flex": 3e-05,
+        "input_cost_per_token_batches": 3e-05,
         "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
-        "output_cost_per_token": 0.00018,
-        "output_cost_per_token_above_272k_tokens": 0.00027,
+        "output_cost_per_token": 0.00036,
+        "output_cost_per_token_above_272k_tokens": 0.00054,
+        "output_cost_per_token_flex": 0.00018,
+        "output_cost_per_token_batches": 0.00018,
+        "supported_endpoints": [
+          "/v1/responses",
+          "/v1/batch"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": false,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
+        "supports_service_tier": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": true,
         "provider": "openai"
       }
     },
@@ -2565,30 +4145,46 @@
       "model_provider": "openai",
       "model_name": "gpt-5.6",
       "metadata": {
-        "cache_creation_input_token_cost": 5e-06,
-        "cache_creation_input_token_cost_above_272k_tokens": 1e-05,
-        "cache_read_input_token_cost": 4e-07,
-        "cache_read_input_token_cost_above_272k_tokens": 8e-07,
-        "input_cost_per_token": 4e-06,
-        "input_cost_per_token_above_272k_tokens": 8e-06,
-        "max_input_tokens": 922000,
+        "cache_creation_input_token_cost": 6.25e-06,
+        "cache_creation_input_token_cost_above_272k_tokens": 1.25e-05,
+        "cache_read_input_token_cost": 5e-07,
+        "cache_read_input_token_cost_above_272k_tokens": 1e-06,
+        "input_cost_per_token": 5e-06,
+        "input_cost_per_token_above_272k_tokens": 1e-05,
+        "input_cost_per_token_batches": 2.5e-06,
+        "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
-        "output_cost_per_token": 2e-05,
-        "output_cost_per_token_above_272k_tokens": 3e-05,
+        "output_cost_per_token": 3e-05,
+        "output_cost_per_token_above_272k_tokens": 4.5e-05,
+        "output_cost_per_token_batches": 1.5e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2596,30 +4192,46 @@
       "model_provider": "openai",
       "model_name": "gpt-5.6-sol",
       "metadata": {
-        "cache_creation_input_token_cost": 5e-06,
-        "cache_creation_input_token_cost_above_272k_tokens": 1e-05,
-        "cache_read_input_token_cost": 4e-07,
-        "cache_read_input_token_cost_above_272k_tokens": 8e-07,
-        "input_cost_per_token": 4e-06,
-        "input_cost_per_token_above_272k_tokens": 8e-06,
-        "max_input_tokens": 922000,
+        "cache_creation_input_token_cost": 6.25e-06,
+        "cache_creation_input_token_cost_above_272k_tokens": 1.25e-05,
+        "cache_read_input_token_cost": 5e-07,
+        "cache_read_input_token_cost_above_272k_tokens": 1e-06,
+        "input_cost_per_token": 5e-06,
+        "input_cost_per_token_above_272k_tokens": 1e-05,
+        "input_cost_per_token_batches": 2.5e-06,
+        "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
-        "output_cost_per_token": 2e-05,
-        "output_cost_per_token_above_272k_tokens": 3e-05,
+        "output_cost_per_token": 3e-05,
+        "output_cost_per_token_above_272k_tokens": 4.5e-05,
+        "output_cost_per_token_batches": 1.5e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2627,30 +4239,46 @@
       "model_provider": "openai",
       "model_name": "gpt-5.6-terra",
       "metadata": {
-        "cache_creation_input_token_cost": 2.5e-06,
-        "cache_creation_input_token_cost_above_272k_tokens": 5e-06,
-        "cache_read_input_token_cost": 2e-07,
-        "cache_read_input_token_cost_above_272k_tokens": 4e-07,
-        "input_cost_per_token": 2e-06,
-        "input_cost_per_token_above_272k_tokens": 4e-06,
-        "max_input_tokens": 922000,
+        "cache_creation_input_token_cost": 3.125e-06,
+        "cache_creation_input_token_cost_above_272k_tokens": 6.25e-06,
+        "cache_read_input_token_cost": 2.5e-07,
+        "cache_read_input_token_cost_above_272k_tokens": 5e-07,
+        "input_cost_per_token": 2.5e-06,
+        "input_cost_per_token_above_272k_tokens": 5e-06,
+        "input_cost_per_token_batches": 1.25e-06,
+        "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
-        "output_cost_per_token": 1.2e-05,
-        "output_cost_per_token_above_272k_tokens": 1.8e-05,
+        "output_cost_per_token": 1.5e-05,
+        "output_cost_per_token_above_272k_tokens": 2.25e-05,
+        "output_cost_per_token_batches": 7.5e-06,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2658,30 +4286,46 @@
       "model_provider": "openai",
       "model_name": "gpt-5.6-luna",
       "metadata": {
-        "cache_creation_input_token_cost": 2.5e-07,
-        "cache_creation_input_token_cost_above_272k_tokens": 5e-07,
-        "cache_read_input_token_cost": 2e-08,
-        "cache_read_input_token_cost_above_272k_tokens": 4e-08,
-        "input_cost_per_token": 2e-07,
-        "input_cost_per_token_above_272k_tokens": 4e-07,
-        "max_input_tokens": 922000,
+        "cache_creation_input_token_cost": 1.25e-06,
+        "cache_creation_input_token_cost_above_272k_tokens": 2.5e-06,
+        "cache_read_input_token_cost": 1e-07,
+        "cache_read_input_token_cost_above_272k_tokens": 2e-07,
+        "input_cost_per_token": 1e-06,
+        "input_cost_per_token_above_272k_tokens": 2e-06,
+        "input_cost_per_token_batches": 5e-07,
+        "max_input_tokens": 1050000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
-        "output_cost_per_token": 1.2e-06,
-        "output_cost_per_token_above_272k_tokens": 1.8e-06,
+        "output_cost_per_token": 6e-06,
+        "output_cost_per_token_above_272k_tokens": 9e-06,
+        "output_cost_per_token_batches": 3e-06,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2696,17 +4340,27 @@
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 7.5e-05,
+        "supported_endpoints": [
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
         "provider": "openai"
       }
     },
@@ -2720,24 +4374,40 @@
         "cache_read_input_token_cost_above_272k_tokens": 2e-06,
         "input_cost_per_token": 1e-05,
         "input_cost_per_token_above_272k_tokens": 2e-05,
+        "input_cost_per_token_batches": 5e-06,
         "max_input_tokens": 922000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 5e-05,
         "output_cost_per_token_above_272k_tokens": 7.5e-05,
+        "output_cost_per_token_batches": 2.5e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2751,23 +4421,40 @@
         "cache_read_input_token_cost_above_272k_tokens": 2e-08,
         "input_cost_per_token": 1e-07,
         "input_cost_per_token_above_272k_tokens": 2e-07,
+        "input_cost_per_token_batches": 5e-08,
         "max_input_tokens": 922000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 5e-07,
         "output_cost_per_token_above_272k_tokens": 7.5e-07,
+        "output_cost_per_token_batches": 2.5e-07,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2781,23 +4468,40 @@
         "cache_read_input_token_cost_above_272k_tokens": 4e-07,
         "input_cost_per_token": 2e-06,
         "input_cost_per_token_above_272k_tokens": 4e-06,
+        "input_cost_per_token_batches": 1e-06,
         "max_input_tokens": 922000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1e-05,
         "output_cost_per_token_above_272k_tokens": 1.5e-05,
+        "output_cost_per_token_batches": 5e-06,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2816,16 +4520,25 @@
         "max_tokens": 128000,
         "output_cost_per_token": 0.0001,
         "output_cost_per_token_above_272k_tokens": 0.00015,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
         "provider": "openai"
       }
     },
@@ -2839,22 +4552,40 @@
         "cache_read_input_token_cost_above_272k_tokens": 2e-07,
         "input_cost_per_token": 2e-06,
         "input_cost_per_token_above_272k_tokens": 4e-06,
+        "input_cost_per_token_batches": 1e-06,
         "max_input_tokens": 922000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1e-05,
         "output_cost_per_token_above_272k_tokens": 1.5e-05,
+        "output_cost_per_token_batches": 5e-06,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2868,23 +4599,40 @@
         "cache_read_input_token_cost_above_272k_tokens": 1e-07,
         "input_cost_per_token": 1e-06,
         "input_cost_per_token_above_272k_tokens": 2e-06,
+        "input_cost_per_token_batches": 5e-07,
         "max_input_tokens": 922000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 5e-06,
         "output_cost_per_token_above_272k_tokens": 7.5e-06,
+        "output_cost_per_token_batches": 2.5e-06,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": true,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2898,22 +4646,40 @@
         "cache_read_input_token_cost_above_272k_tokens": 8e-07,
         "input_cost_per_token": 8e-06,
         "input_cost_per_token_above_272k_tokens": 1.6e-05,
+        "input_cost_per_token_batches": 4e-06,
         "max_input_tokens": 922000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 4e-05,
         "output_cost_per_token_above_272k_tokens": 6e-05,
+        "output_cost_per_token_batches": 2e-05,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     },
@@ -2927,66 +4693,43 @@
         "cache_read_input_token_cost_above_272k_tokens": 2e-07,
         "input_cost_per_token": 2e-06,
         "input_cost_per_token_above_272k_tokens": 4e-06,
+        "input_cost_per_token_batches": 1e-06,
         "max_input_tokens": 922000,
         "max_output_tokens": 128000,
         "max_tokens": 128000,
         "output_cost_per_token": 1e-05,
         "output_cost_per_token_above_272k_tokens": 1.5e-05,
+        "output_cost_per_token_batches": 5e-06,
+        "supported_endpoints": [
+          "/v1/chat/completions",
+          "/v1/batch",
+          "/v1/responses"
+        ],
+        "supported_modalities": [
+          "text",
+          "image"
+        ],
+        "supported_output_modalities": [
+          "text"
+        ],
         "supports_function_calling": true,
+        "supports_native_streaming": true,
+        "supports_parallel_function_calling": true,
         "supports_pdf_input": true,
+        "supports_prompt_caching": true,
         "supports_reasoning": true,
         "supports_response_schema": true,
+        "supports_system_messages": true,
         "supports_tool_choice": true,
         "supports_vision": true,
-        "reasoning_levels": [
-          "low",
-          "medium",
-          "high"
-        ],
+        "supports_web_search": true,
+        "supports_none_reasoning_effort": false,
+        "supports_xhigh_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "supports_minimal_reasoning_effort": false,
         "provider": "openai"
       }
     }
   ],
-  "retired": [
-    {
-      "model_provider": "gemini",
-      "model_name": "gemini-exp-1206",
-      "lifecycle": {
-        "retires_on": "2026-12-07",
-        "replacement": "gemini-3.8-flash"
-      }
-    },
-    {
-      "model_provider": "mistral",
-      "model_name": "magistral-medium-1-2-2509",
-      "lifecycle": {
-        "retires_on": "2026-07-31",
-        "replacement": "mistral-large-4-0"
-      }
-    },
-    {
-      "model_provider": "mistral",
-      "model_name": "magistral-medium-latest",
-      "lifecycle": {
-        "retires_on": "2026-07-31",
-        "replacement": "mistral-large-4-0"
-      }
-    },
-    {
-      "model_provider": "mistral",
-      "model_name": "magistral-small-1-2-2509",
-      "lifecycle": {
-        "retires_on": "2026-07-31",
-        "replacement": "mistral-small-latest"
-      }
-    },
-    {
-      "model_provider": "mistral",
-      "model_name": "magistral-small-latest",
-      "lifecycle": {
-        "retires_on": "2026-07-31",
-        "replacement": "mistral-small-latest"
-      }
-    }
-  ]
+  "retired": []
 }

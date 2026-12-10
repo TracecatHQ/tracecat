@@ -2,22 +2,10 @@
 
 import orjson
 import pytest
-from pydantic import ConfigDict, Field
 
 from tracecat.agent.catalog import bundled, loader
-from tracecat.agent.catalog.enums import ReasoningLevel
 from tracecat.agent.catalog.service import PlatformCatalogEntry
-from tracecat.agent.catalog.types import AgentCatalogTokenRates, ModelKey
-
-
-class ModelProfile(AgentCatalogTokenRates):
-    """Facts every first-party platform row's metadata must carry."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    max_input_tokens: int = Field(gt=0)
-    max_output_tokens: int = Field(gt=0)
-    reasoning_levels: tuple[ReasoningLevel, ...] = Field(min_length=1)
+from tracecat.agent.catalog.types import ModelKey
 
 
 class _CatalogResource:
@@ -94,17 +82,6 @@ def test_bundled_platform_catalog_loads() -> None:
     assert {entry.model_provider for entry in entries} >= {"openai", "anthropic"}
 
 
-def test_bundled_platform_rows_carry_a_profile_with_ordered_levels() -> None:
-    for entry in loader.get_platform_catalog_models():
-        levels = ModelProfile.model_validate(entry.metadata).reasoning_levels
-        ordered = [level for level in ReasoningLevel if level in levels]
-        assert list(levels) == ordered, entry.model_name
-        reasons = levels != (ReasoningLevel.OFF,)
-        assert entry.metadata.get("supports_reasoning", False) == reasons, (
-            entry.model_name
-        )
-
-
 def test_parse_retired_models_keeps_valid_entries_only() -> None:
     retired = bundled.parse_retired_models(
         {
@@ -146,6 +123,7 @@ def test_platform_catalog_includes_openai_cyber_models() -> None:
     assert gpt_5_6_cyber["output_cost_per_token"] == 7.5e-05
     assert gpt_5_6_cyber["cache_read_input_token_cost"] == 1.25e-06
     assert gpt_5_6_cyber["max_input_tokens"] == 272000
+    assert gpt_5_6_cyber["supported_endpoints"] == ["/v1/responses"]
 
 
 def test_platform_catalog_includes_gpt_6_2_astra_and_sol() -> None:
@@ -249,14 +227,7 @@ def test_platform_catalog_mistral_latest_aliases_track_current_models() -> None:
     for alias, snapshot in (
         ("codestral-latest", "codestral-2508"),
         ("devstral-latest", "devstral-2512"),
-    ):
-        assert entries[alias]["lifecycle"] == entries[snapshot]["lifecycle"], alias
-    retired = bundled.get_retired_platform_models()
-    for alias, snapshot in (
         ("magistral-medium-latest", "magistral-medium-1-2-2509"),
         ("magistral-small-latest", "magistral-small-1-2-2509"),
     ):
-        assert (
-            retired[ModelKey("mistral", alias)]
-            == retired[ModelKey("mistral", snapshot)]
-        ), alias
+        assert entries[alias]["lifecycle"] == entries[snapshot]["lifecycle"], alias
