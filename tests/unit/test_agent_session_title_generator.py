@@ -16,6 +16,10 @@ from tracecat.agent.llm import (
     resolve_default_model_target,
 )
 from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.schemas import DefaultModelSelection
 from tracecat.agent.session.title_generator import (
     TITLE_GEN_MAX_TOKENS,
@@ -316,7 +320,11 @@ async def test_resolve_default_model_target_and_complete_with_target() -> None:
 
     mgmt_svc = AsyncMock()
     mgmt_svc.get_default_model_selection = AsyncMock(return_value=selection)
-    mgmt_svc.get_catalog_credentials = AsyncMock(return_value={"api_key": "sk-secret"})
+    mgmt_svc.resolve_provider_credentials = AsyncMock(
+        return_value=ResolvedProviderCredentials(
+            source=ProviderCredentialSource.ORG_DEFAULT, values={"api_key": "sk-secret"}
+        )
+    )
     catalog_svc = AsyncMock()
     catalog_svc.resolve_model_replacement = AsyncMock(return_value=None)
 
@@ -396,7 +404,11 @@ async def test_resolve_default_model_target_applies_model_replacement() -> None:
 
     mgmt_svc = AsyncMock()
     mgmt_svc.get_default_model_selection = AsyncMock(return_value=selection)
-    mgmt_svc.get_catalog_credentials = AsyncMock(return_value={"api_key": "sk-new"})
+    mgmt_svc.resolve_provider_credentials = AsyncMock(
+        return_value=ResolvedProviderCredentials(
+            source=ProviderCredentialSource.ORG_DEFAULT, values={"api_key": "sk-new"}
+        )
+    )
     catalog_svc = AsyncMock()
     catalog_svc.resolve_model_replacement = AsyncMock(return_value=replacement)
 
@@ -410,7 +422,9 @@ async def test_resolve_default_model_target_applies_model_replacement() -> None:
     ):
         target = await resolve_default_model_target(session=AsyncMock(), role=role)
 
-    mgmt_svc.get_catalog_credentials.assert_awaited_once_with(replacement_catalog_id)
+    mgmt_svc.resolve_provider_credentials.assert_awaited_once_with(
+        "anthropic", preset_id=None, catalog_id=replacement_catalog_id
+    )
     assert target == ResolvedCompletionTarget(
         model_name="claude-haiku-4-5",
         model_provider="anthropic",

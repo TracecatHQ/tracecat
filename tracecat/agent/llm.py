@@ -81,16 +81,18 @@ async def resolve_default_model_target(
             update=replacement.selection_update()
         )
     try:
-        creds = await svc.get_catalog_credentials(model_selection.catalog_id)
+        resolved = await svc.resolve_provider_credentials(
+            model_selection.model_provider,
+            preset_id=None,
+            catalog_id=model_selection.catalog_id,
+        )
     except TracecatAuthorizationError as e:
         raise LLMCompletionError(
             f"Workspace does not have access to the default model: {e}"
         ) from e
-    if not creds:
-        raise TracecatNotFoundError("No credentials for default model")
 
     gateway_runtime = resolve_gateway_provider_config(
-        model_selection.model_provider, creds
+        model_selection.model_provider, resolved.values
     )
     if gateway_runtime is not None and gateway_runtime.passthrough:
         return ResolvedCompletionTarget(

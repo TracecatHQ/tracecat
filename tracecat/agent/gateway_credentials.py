@@ -13,26 +13,36 @@ import contextlib
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, TypeGuard
 from urllib.parse import urlparse
 
 import orjson
 import sqlalchemy as sa
+from cryptography.fernet import InvalidToken
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.access.effective import effective_catalog_ids
+from tracecat.agent.gateway_providers import CUSTOM_MODEL_PROVIDER_SLUG
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
+from tracecat.agent.provider_key.service import AgentProviderKeyService
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes
 from tracecat.db.models import AgentCatalog, AgentCustomProvider
 from tracecat.exceptions import (
     AgentModelNotEnabledError,
+    AgentProviderCredentialsNotFoundError,
+    AgentProviderCredentialsWorkspaceRequiredError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.integrations.aws_assume_role import build_workspace_external_id
 from tracecat.logger import logger
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
@@ -52,6 +62,10 @@ _GOOGLE_CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 _AZURE_COGNITIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 _AZURE_PERMANENT_AUTH_STATUS_CODES = frozenset({400, 401, 403})
 _LEGACY_CUSTOM_PROVIDER_PLACEHOLDER_MODEL_NAME = "custom"
+# The scopes provider credential resolution needs: bound keys and org secrets.
+PROVIDER_CREDENTIAL_SCOPES = frozenset({"agent:read", "org:secret:read"})
+# Decrypting a stored secret raises these when its ciphertext or shape is bad.
+_UNREADABLE_SECRET_ERRORS = (InvalidToken, ValueError)
 
 type CloudProviderSlug = Literal["bedrock", "azure_openai", "azure_ai", "vertex_ai"]
 type AzureTokenResolver = Callable[[dict[str, str]], Awaitable[dict[str, str]]]
@@ -369,6 +383,7 @@ async def augment_runtime_provider_credentials(
     credentials: dict[str, str],
     *,
     workspace_id: uuid.UUID | None,
+    source: ProviderCredentialSource,
     resolve_azure_ad_token_fn: AzureTokenResolver = resolve_azure_ad_token,
 ) -> dict[str, str]:
     """Augment provider credentials with runtime-only values when required."""
@@ -376,7 +391,11 @@ async def augment_runtime_provider_credentials(
         case "bedrock" if (
             "AWS_ROLE_ARN" in credentials
             and workspace_id is not None
-            and _AWS_ASSUME_ROLE_EXTERNAL_ID_SECRET_KEY not in credentials
+            and (
+                # Workspace members can edit the legacy secret, so its external ID never wins.
+                source is ProviderCredentialSource.WORKSPACE_SECRET
+                or _AWS_ASSUME_ROLE_EXTERNAL_ID_SECRET_KEY not in credentials
+            )
         ):
             runtime_credentials = credentials.copy()
             runtime_credentials[_AWS_ASSUME_ROLE_EXTERNAL_ID_SECRET_KEY] = (
@@ -522,144 +541,374 @@ async def get_workspace_provider_credentials(
     return {kv.key: kv.value.get_secret_value() for kv in decrypted_keys}
 
 
-async def get_workspace_runtime_provider_credentials(
+def provider_credentials_role(
+    *, workspace_id: WorkspaceID | None, organization_id: OrganizationID | None
+) -> Role:
+    """Return the LLM gateway's role, which resolves provider credentials.
+
+    Only for the gateway and trusted run preparation, which must resolve what the
+    gateway will. Carries only the scopes resolution needs.
+    """
+    return Role(
+        type="service",
+        user_id=None,
+        service_id="tracecat-llm-gateway",
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        scopes=PROVIDER_CREDENTIAL_SCOPES,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolutionContext:
+    """What one provider credential resolution reads with."""
+
+    session: AsyncSession
+    role: Role
+    secrets_service: SecretsService | None
+    is_catalog_enabled_fn: CatalogEnabledChecker | None
+    check_entitlement_fn: EntitlementChecker
+    resolve_azure_ad_token_fn: AzureTokenResolver
+
+
+async def resolve_provider_credentials(
     session: AsyncSession,
     *,
     role: Role,
     provider: str,
+    preset_id: uuid.UUID | None,
+    catalog_id: uuid.UUID | None = None,
+    augment_for_runtime: bool = True,
     secrets_service: SecretsService | None = None,
+    is_catalog_enabled_fn: CatalogEnabledChecker | None = None,
     check_entitlement_fn: EntitlementChecker = check_entitlement,
     resolve_azure_ad_token_fn: AzureTokenResolver = resolve_azure_ad_token,
-) -> dict[str, str] | None:
-    """Resolve and augment workspace-scoped credentials for runtime consumers."""
-    creds = await get_workspace_provider_credentials(
-        session,
+) -> ResolvedProviderCredentials:
+    """Return a provider's credentials, from its catalog row when given.
+
+    With a catalog row: the preset's bound key, the workspace's bound key,
+    then the organization's credentials or the row's config if the
+    workspace allows them. Without one: the preset's bound key, the
+    workspace's bound key, then the legacy workspace secret; never the
+    organization's. A custom provider row resolves its own config. A bound
+    key that cannot be used never falls back.
+
+    Args:
+        session: Database session.
+        role: Role to resolve for. Must carry a workspace.
+        provider: The provider to resolve. A catalog row must be a model of
+            it, unless it is empty or the row is a custom provider's.
+        preset_id: Preset whose bound key comes first.
+        catalog_id: Catalog row the run selected, checked for enablement.
+        augment_for_runtime: Add runtime-only values, such as cloud bearer
+            tokens. Checks that credentials exist can skip them.
+        secrets_service: Secrets service to read stored secrets with.
+        is_catalog_enabled_fn: Overrides the catalog enablement check.
+        check_entitlement_fn: Checks the external secret store entitlement.
+        resolve_azure_ad_token_fn: Exchanges Azure client credentials for a token.
+
+    Returns:
+        The credentials and their source.
+
+    Raises:
+        AgentModelNotEnabledError: The catalog row is missing, not enabled
+            for the workspace, or a model of another provider.
+        AgentProviderCredentialsNotFoundError: Nothing resolves, the bound
+            key or a stored secret cannot be read, or the workspace does
+            not allow the organization's credentials.
+        AgentProviderCredentialsWorkspaceRequiredError: The role has no workspace.
+        ValueError: Runtime-only values cannot be derived.
+    """
+    context = _ResolutionContext(
+        session=session,
         role=role,
-        provider=provider,
         secrets_service=secrets_service,
+        is_catalog_enabled_fn=is_catalog_enabled_fn,
         check_entitlement_fn=check_entitlement_fn,
-    )
-    if creds is None:
-        return None
-    return await augment_runtime_provider_credentials(
-        provider,
-        creds,
-        workspace_id=role.workspace_id,
         resolve_azure_ad_token_fn=resolve_azure_ad_token_fn,
     )
+    row: AgentCatalog | None = None
+    if catalog_id is not None:
+        row = await _catalog_row_for_provider(context, provider, catalog_id)
+        if row is None:
+            raise AgentModelNotEnabledError(
+                f"Catalog row {catalog_id!s} is not available to this workspace"
+            )
+        provider = row.model_provider
+    resolved = await _configured_provider_credentials(
+        context,
+        provider,
+        preset_id=preset_id,
+        catalog=row,
+        augment_for_runtime=augment_for_runtime,
+    )
+    if resolved is None:
+        raise AgentProviderCredentialsNotFoundError(
+            f"No credentials found for provider '{provider}'. An organization "
+            "admin can add them in organization settings under Agent > Configuration."
+        )
+    return resolved
 
 
-async def get_catalog_credentials(
+async def resolve_preset_provider_credentials(
     session: AsyncSession,
     *,
     role: Role,
-    catalog_id: uuid.UUID,
+    provider: str,
+    preset_id: uuid.UUID | None,
+    catalog_id: uuid.UUID | None,
+    augment_for_runtime: bool = True,
     secrets_service: SecretsService | None = None,
     is_catalog_enabled_fn: CatalogEnabledChecker | None = None,
+    check_entitlement_fn: EntitlementChecker = check_entitlement,
     resolve_azure_ad_token_fn: AzureTokenResolver = resolve_azure_ad_token,
-) -> dict[str, str] | None:
-    """Load runtime credentials for a catalog row.
+) -> tuple[ResolvedProviderCredentials, uuid.UUID | None]:
+    """Return a preset run's credentials and the catalog row the run keeps.
 
-    Dispatches on row shape:
+    Resolves like ``resolve_provider_credentials``. A catalog preset whose
+    row or organization credentials are missing resolves without the row
+    instead, which drops the row from the run.
 
-    - **Custom-model-provider rows** (``custom_provider_id`` set): read from
-      the linked ``AgentCustomProvider`` row. Plaintext columns win over blob
-      fallbacks; a real per-model row's ``model_name`` wins over a shared
-      legacy blob's model name (except the ``"custom"`` placeholder row).
-    - **Cloud rows** (Bedrock / Azure / Vertex): merge the live
-      ``agent-{provider}-credentials`` org secret (requiring ``agent:read`` and
-      ``org:secret:read``) with catalog target metadata (or migrated
-      ``encrypted_config`` target fallback).
-    - **Platform rows** (``encrypted_config is None``): read the live org
-      secret (requiring ``agent:read`` and ``org:secret:read``) and augment.
-    - **Direct rows with ``encrypted_config``**: decrypt the row blob and
-      augment for runtime consumers.
+    Raises:
+        The errors ``resolve_provider_credentials`` raises.
     """
-    organization_id = _require_organization_id(role)
-
-    stmt = select(AgentCatalog).where(
-        AgentCatalog.id == catalog_id,
-        sa.or_(
-            AgentCatalog.organization_id.is_(None),
-            AgentCatalog.organization_id == organization_id,
-        ),
+    context = _ResolutionContext(
+        session=session,
+        role=role,
+        secrets_service=secrets_service,
+        is_catalog_enabled_fn=is_catalog_enabled_fn,
+        check_entitlement_fn=check_entitlement_fn,
+        resolve_azure_ad_token_fn=resolve_azure_ad_token_fn,
     )
-    row = (await session.execute(stmt)).scalar_one_or_none()
+    if catalog_id is not None:
+        row = await _catalog_row_for_provider(context, provider, catalog_id)
+        if row is not None:
+            resolved = await _configured_provider_credentials(
+                context,
+                row.model_provider,
+                preset_id=preset_id,
+                catalog=row,
+                augment_for_runtime=augment_for_runtime,
+            )
+            if resolved is not None:
+                return resolved, catalog_id
+        # Kept from before named keys; the breaking cutover drops it (ENG-2918).
+        logger.info(
+            "Catalog preset credentials missing; resolving without the catalog row",
+            provider=provider,
+            catalog_id=str(catalog_id),
+        )
+    resolved = await resolve_provider_credentials(
+        session,
+        role=role,
+        provider=provider,
+        preset_id=preset_id,
+        augment_for_runtime=augment_for_runtime,
+        secrets_service=secrets_service,
+        is_catalog_enabled_fn=is_catalog_enabled_fn,
+        check_entitlement_fn=check_entitlement_fn,
+        resolve_azure_ad_token_fn=resolve_azure_ad_token_fn,
+    )
+    return resolved, None
+
+
+async def _enabled_catalog_row(
+    context: _ResolutionContext, catalog_id: uuid.UUID
+) -> AgentCatalog | None:
+    """Load a catalog row the workspace may use.
+
+    Raises:
+        AgentModelNotEnabledError: The row is not enabled for the workspace.
+    """
+    organization_id = _require_organization_id(context.role)
+    row = (
+        await context.session.execute(
+            select(AgentCatalog).where(
+                AgentCatalog.id == catalog_id,
+                sa.or_(
+                    AgentCatalog.organization_id.is_(None),
+                    AgentCatalog.organization_id == organization_id,
+                ),
+            )
+        )
+    ).scalar_one_or_none()
     if row is None:
         return None
-
-    if is_catalog_enabled_fn is not None:
-        enabled = await is_catalog_enabled_fn(catalog_id, role.workspace_id)
+    if context.is_catalog_enabled_fn is not None:
+        enabled = await context.is_catalog_enabled_fn(
+            catalog_id, context.role.workspace_id
+        )
     else:
         enabled = await is_catalog_enabled(
-            session,
+            context.session,
             organization_id=organization_id,
             catalog_id=catalog_id,
-            workspace_id=role.workspace_id,
+            workspace_id=context.role.workspace_id,
         )
     if not enabled:
         raise AgentModelNotEnabledError(
             f"Catalog row {catalog_id!s} is not enabled for this workspace"
         )
+    return row
 
-    if row.custom_provider_id is not None:
-        provider_row = (
-            await session.execute(
-                select(AgentCustomProvider).where(
-                    AgentCustomProvider.id == row.custom_provider_id,
-                    AgentCustomProvider.organization_id == organization_id,
-                )
-            )
-        ).scalar_one_or_none()
-        if provider_row is None:
-            return None
 
-        credentials = _decrypt_custom_provider_config(provider_row)
-        if provider_row.base_url:
-            credentials["CUSTOM_MODEL_PROVIDER_BASE_URL"] = provider_row.base_url
-        credentials["CUSTOM_MODEL_PROVIDER_PASSTHROUGH"] = (
-            "true" if provider_row.passthrough else "false"
+async def _catalog_row_for_provider(
+    context: _ResolutionContext, provider: str, catalog_id: uuid.UUID
+) -> AgentCatalog | None:
+    """Load an enabled catalog row, which must be a model of ``provider``.
+
+    Raises:
+        AgentModelNotEnabledError: The row is not enabled for the workspace,
+            or is a model of another provider.
+    """
+    row = await _enabled_catalog_row(context, catalog_id)
+    if (
+        row is not None
+        and provider
+        and row.custom_provider_id is None
+        and row.model_provider != provider
+    ):
+        raise AgentModelNotEnabledError(
+            f"Catalog row {catalog_id!s} is not a model of provider {provider}"
         )
-        if row.model_name != _LEGACY_CUSTOM_PROVIDER_PLACEHOLDER_MODEL_NAME:
-            credentials["CUSTOM_MODEL_PROVIDER_MODEL_NAME"] = row.model_name
-        return credentials or None
+    return row
 
-    if _is_cloud_provider(row.model_provider):
-        credentials = await get_org_provider_credentials(
-            session,
-            role=role,
-            provider=row.model_provider,
-            secrets_service=secrets_service,
-        )
-        if credentials is None:
+
+async def _configured_provider_credentials(
+    context: _ResolutionContext,
+    provider: str,
+    *,
+    preset_id: uuid.UUID | None,
+    catalog: AgentCatalog | None,
+    augment_for_runtime: bool,
+) -> ResolvedProviderCredentials | None:
+    """Return a provider's shaped credentials, or None when none are configured."""
+    if catalog is not None and catalog.custom_provider_id is not None:
+        values = await _custom_provider_credentials(context, catalog)
+        if values is None:
             return None
-        target_credentials = catalog_target_credentials(row)
+        resolved = ResolvedProviderCredentials(
+            source=ProviderCredentialSource.CUSTOM_PROVIDER, values=values
+        )
+        _log_resolved_credentials(context, resolved, provider, catalog.id)
+        return resolved
+
+    resolved = await _provider_credential_values(
+        context, provider, preset_id=preset_id, catalog=catalog
+    )
+    if resolved is None:
+        return None
+    values = resolved.values
+    if catalog is not None and _is_cloud_provider(provider):
+        target_credentials = catalog_target_credentials(catalog)
         if not target_credentials:
-            target_credentials = _catalog_encrypted_target_credentials(row)
-        runtime_credentials = credentials | target_credentials
-        return await augment_runtime_provider_credentials(
-            row.model_provider,
-            runtime_credentials,
-            workspace_id=role.workspace_id,
-            resolve_azure_ad_token_fn=resolve_azure_ad_token_fn,
+            target_credentials = _catalog_encrypted_target_credentials(catalog)
+        values = values | target_credentials
+    if augment_for_runtime:
+        values = await augment_runtime_provider_credentials(
+            provider,
+            values,
+            workspace_id=context.role.workspace_id,
+            source=resolved.source,
+            resolve_azure_ad_token_fn=context.resolve_azure_ad_token_fn,
         )
+    resolved = replace(resolved, values=values)
+    _log_resolved_credentials(
+        context, resolved, provider, catalog.id if catalog is not None else None
+    )
+    return resolved
 
+
+async def _provider_credential_values(
+    context: _ResolutionContext,
+    provider: str,
+    *,
+    preset_id: uuid.UUID | None,
+    catalog: AgentCatalog | None,
+) -> ResolvedProviderCredentials | None:
+    """Return a provider's credential values, before catalog row shaping.
+
+    Raises:
+        AgentProviderCredentialsWorkspaceRequiredError: The role has no workspace.
+    """
+    workspace_id = context.role.workspace_id
+    if workspace_id is None:
+        raise AgentProviderCredentialsWorkspaceRequiredError(
+            f"Credentials for {provider} resolve only for a workspace."
+        )
+    provider_keys = AgentProviderKeyService(context.session, role=context.role)
+    bound = await provider_keys.resolve_bound_credentials(
+        workspace_id=workspace_id, preset_id=preset_id, provider=provider
+    )
+    if bound is not None:
+        return bound
+    if catalog is None:
+        # Model access gates organization credentials, and only a catalog row carries it.
+        values = await _read_provider_secret(
+            provider,
+            get_workspace_provider_credentials(
+                context.session,
+                role=context.role,
+                provider=provider,
+                secrets_service=context.secrets_service,
+                check_entitlement_fn=context.check_entitlement_fn,
+            ),
+        )
+        return (
+            ResolvedProviderCredentials(
+                source=ProviderCredentialSource.WORKSPACE_SECRET, values=values
+            )
+            if values
+            else None
+        )
+    # Custom providers have no provider keys, so the fallback setting does not apply.
+    if (
+        provider != CUSTOM_MODEL_PROVIDER_SLUG
+        and not await provider_keys.allows_default_provider_credentials(workspace_id)
+    ):
+        raise AgentProviderCredentialsNotFoundError(
+            f"No key is bound for {provider} and this workspace does not "
+            "allow the organization's default credentials."
+        )
+    if catalog.encrypted_config is not None and not _is_cloud_provider(provider):
+        source = ProviderCredentialSource.CATALOG_CONFIG
+        values = _catalog_config_credentials(catalog)
+    else:
+        source = ProviderCredentialSource.ORG_DEFAULT
+        values = await _read_provider_secret(
+            provider,
+            get_org_provider_credentials(
+                context.session,
+                role=context.role,
+                provider=provider,
+                secrets_service=context.secrets_service,
+            ),
+        )
+    return ResolvedProviderCredentials(source=source, values=values) if values else None
+
+
+async def _read_provider_secret(
+    provider: str, read: Awaitable[dict[str, str] | None]
+) -> dict[str, str] | None:
+    """Read a stored provider secret, failing typed when it cannot be decrypted."""
+    try:
+        return await read
+    except _UNREADABLE_SECRET_ERRORS as e:
+        logger.warning(
+            "Failed to read stored provider credentials",
+            provider=provider,
+            error_type=type(e).__name__,
+        )
+        raise AgentProviderCredentialsNotFoundError(
+            f"The stored {provider} credentials cannot be read. "
+            "An admin can re-enter them."
+        ) from e
+
+
+def _catalog_config_credentials(row: AgentCatalog) -> dict[str, str] | None:
+    """Decrypt a migrated catalog row's provider config."""
     if row.encrypted_config is None:
-        credentials = await get_org_provider_credentials(
-            session,
-            role=role,
-            provider=row.model_provider,
-            secrets_service=secrets_service,
-        )
-        if credentials is None:
-            return None
-        return await augment_runtime_provider_credentials(
-            row.model_provider,
-            credentials,
-            workspace_id=role.workspace_id,
-            resolve_azure_ad_token_fn=resolve_azure_ad_token_fn,
-        )
-
+        return None
     try:
         decrypted = decrypt_keyvalues(
             row.encrypted_config,
@@ -672,11 +921,47 @@ async def get_catalog_credentials(
             model_provider=row.model_provider,
         )
         return None
+    return {kv.key: kv.value.get_secret_value() for kv in decrypted}
 
-    credentials = {kv.key: kv.value.get_secret_value() for kv in decrypted}
-    return await augment_runtime_provider_credentials(
-        row.model_provider,
-        credentials,
-        workspace_id=role.workspace_id,
-        resolve_azure_ad_token_fn=resolve_azure_ad_token_fn,
+
+async def _custom_provider_credentials(
+    context: _ResolutionContext, row: AgentCatalog
+) -> dict[str, str] | None:
+    """Project a custom-provider row's config; plaintext columns win."""
+    provider_row = (
+        await context.session.execute(
+            select(AgentCustomProvider).where(
+                AgentCustomProvider.id == row.custom_provider_id,
+                AgentCustomProvider.organization_id
+                == _require_organization_id(context.role),
+            )
+        )
+    ).scalar_one_or_none()
+    if provider_row is None:
+        return None
+    credentials = _decrypt_custom_provider_config(provider_row)
+    if provider_row.base_url:
+        credentials["CUSTOM_MODEL_PROVIDER_BASE_URL"] = provider_row.base_url
+    credentials["CUSTOM_MODEL_PROVIDER_PASSTHROUGH"] = (
+        "true" if provider_row.passthrough else "false"
+    )
+    # The legacy backfill row's "custom" placeholder is not a real model, so
+    # the blob's model name stays for it; real rows pin their own.
+    if row.model_name != _LEGACY_CUSTOM_PROVIDER_PLACEHOLDER_MODEL_NAME:
+        credentials["CUSTOM_MODEL_PROVIDER_MODEL_NAME"] = row.model_name
+    return credentials or None
+
+
+def _log_resolved_credentials(
+    context: _ResolutionContext,
+    resolved: ResolvedProviderCredentials,
+    provider: str,
+    catalog_id: uuid.UUID | None,
+) -> None:
+    logger.info(
+        "Resolved provider credentials",
+        provider=provider,
+        source=resolved.source.value,
+        catalog_id=str(catalog_id) if catalog_id is not None else None,
+        workspace_id=str(context.role.workspace_id),
     )

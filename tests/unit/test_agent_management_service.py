@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, Mock
@@ -16,11 +17,13 @@ from google.auth.exceptions import MalformedError, RefreshError
 from google.oauth2 import service_account as google_service_account
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.exceptions import ApplicationError
 from tracecat_ee.secrets import resolver
 from tracecat_registry._internal import secrets as registry_secrets
 
 import tracecat.agent.service as agent_service
 from tracecat import config as tracecat_config
+from tracecat.agent import gateway_credentials
 from tracecat.agent.bedrock import BedrockDiscoveredModel, BedrockError
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS
@@ -28,8 +31,16 @@ from tracecat.agent.exceptions import (
     ProviderKeyCheckError,
     ProviderKeyCheckErrorCode,
 )
-from tracecat.agent.preset.activities import _load_custom_model_provider_creds
+from tracecat.agent.preset.activities import (
+    CustomModelProviderConfigResult,
+    ProviderRuntimeConfig,
+    resolve_provider_runtime_config,
+)
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.schemas import ModelCredentialCreate, ModelCredentialUpdate
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.types import AgentConfig
@@ -45,16 +56,20 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.exceptions import (
+    AgentModelNotEnabledError,
     AgentProviderCredentialsNotFoundError,
+    TracecatException,
     TracecatNotFoundError,
     TracecatValidationError,
 )
 from tracecat.integrations.aws_assume_role import build_workspace_external_id
+from tracecat.runtime.errors import RuntimeErrorKind
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.encryption import encrypt_keyvalues
 from tracecat.secrets.enums import SecretSource, SecretType
 from tracecat.secrets.schemas import SecretKeyValue
 from tracecat.secrets.types import StoreContext
+from tracecat.temporal.errors import extract_error_classification
 
 
 @pytest.fixture
@@ -70,6 +85,7 @@ def role() -> Role:
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("no_bound_provider_keys")
 @pytest.mark.parametrize("source", ["local", "aws"])
 async def test_workspace_provider_credentials_resolve_source_and_preserve_fallback(
     role: Role, monkeypatch: pytest.MonkeyPatch, source: str
@@ -250,6 +266,16 @@ async def _custom_provider(
     return provider
 
 
+async def _catalog_credentials(
+    service: AgentManagementService, catalog_id: uuid.UUID
+) -> dict[str, str]:
+    # An empty provider takes the catalog row's.
+    resolved = await service.resolve_provider_credentials(
+        "", preset_id=None, catalog_id=catalog_id
+    )
+    return resolved.values
+
+
 def _db_service(
     session: AsyncSession, org: Organization, workspace: Workspace
 ) -> AgentManagementService:
@@ -312,8 +338,8 @@ async def test_get_catalog_credentials_respects_workspace_override_access(
     service = _db_service(session, svc_organization, svc_workspace)
 
     with pytest.raises(agent_service.TracecatAuthorizationError):
-        await service.get_catalog_credentials(inherited_catalog.id)
-    credentials = await service.get_catalog_credentials(workspace_catalog.id)
+        await _catalog_credentials(service, inherited_catalog.id)
+    credentials = await _catalog_credentials(service, workspace_catalog.id)
     assert credentials == {"ANTHROPIC_API_KEY": "live-anthropic"}
 
 
@@ -357,9 +383,8 @@ async def test_get_catalog_credentials_uses_live_cloud_secret_with_catalog_metad
 
     service = _db_service(session, svc_organization, svc_workspace)
 
-    credentials = await service.get_catalog_credentials(catalog.id)
+    credentials = await _catalog_credentials(service, catalog.id)
 
-    assert credentials is not None
     assert credentials["AWS_ACCESS_KEY_ID"] == "live-key"
     assert credentials["AWS_SECRET_ACCESS_KEY"] == "live-secret"
     assert credentials["AWS_INFERENCE_PROFILE_ID"] == "metadata-target"
@@ -407,9 +432,8 @@ async def test_get_catalog_credentials_uses_migrated_cloud_target_as_fallback(
 
     service = _db_service(session, svc_organization, svc_workspace)
 
-    credentials = await service.get_catalog_credentials(catalog.id)
+    credentials = await _catalog_credentials(service, catalog.id)
 
-    assert credentials is not None
     assert credentials["AWS_ACCESS_KEY_ID"] == "live-key"
     assert credentials["AWS_MODEL_ID"] == "anthropic.claude-3-haiku-20240307-v1:0"
 
@@ -451,7 +475,7 @@ async def test_get_catalog_credentials_preserves_migrated_custom_provider_base_u
 
     service = _db_service(session, svc_organization, svc_workspace)
 
-    credentials = await service.get_catalog_credentials(catalog.id)
+    credentials = await _catalog_credentials(service, catalog.id)
 
     # The selected catalog row's model_name wins over the shared provider-level
     # CUSTOM_MODEL_PROVIDER_MODEL_NAME baked into the migrated blob
@@ -467,9 +491,8 @@ async def test_get_catalog_credentials_preserves_migrated_custom_provider_base_u
     provider.base_url = "https://column.example.com/v1"
     await session.commit()
 
-    credentials = await service.get_catalog_credentials(catalog.id)
+    credentials = await _catalog_credentials(service, catalog.id)
 
-    assert credentials is not None
     assert credentials["CUSTOM_MODEL_PROVIDER_BASE_URL"] == (
         "https://column.example.com/v1"
     )
@@ -525,11 +548,9 @@ async def test_get_catalog_credentials_distinct_models_share_one_custom_provider
 
     service = _db_service(session, svc_organization, svc_workspace)
 
-    gemini_creds = await service.get_catalog_credentials(gemini.id)
-    opus_creds = await service.get_catalog_credentials(opus.id)
+    gemini_creds = await _catalog_credentials(service, gemini.id)
+    opus_creds = await _catalog_credentials(service, opus.id)
 
-    assert gemini_creds is not None
-    assert opus_creds is not None
     # The selected row's model_name wins; the shared "stale/opus-4-6" never leaks.
     assert gemini_creds["CUSTOM_MODEL_PROVIDER_MODEL_NAME"] == "custom-gemini"
     assert opus_creds["CUSTOM_MODEL_PROVIDER_MODEL_NAME"] == "custom-opus-4-8"
@@ -583,9 +604,8 @@ async def test_get_catalog_credentials_legacy_placeholder_row_keeps_blob_model_n
 
     service = _db_service(session, svc_organization, svc_workspace)
 
-    credentials = await service.get_catalog_credentials(catalog.id)
+    credentials = await _catalog_credentials(service, catalog.id)
 
-    assert credentials is not None
     # The placeholder must NOT overwrite the blob's real model name.
     assert (
         credentials["CUSTOM_MODEL_PROVIDER_MODEL_NAME"]
@@ -595,7 +615,7 @@ async def test_get_catalog_credentials_legacy_placeholder_row_keeps_blob_model_n
 
 @pytest.mark.anyio
 @pytest.mark.usefixtures("db")
-async def test_load_custom_model_provider_creds_requires_catalog_access(
+async def test_gateway_provider_preflight_requires_catalog_access(
     session: AsyncSession,
     svc_organization: Organization,
     svc_workspace: Workspace,
@@ -609,14 +629,22 @@ async def test_load_custom_model_provider_creds_requires_catalog_access(
         custom_provider_id=provider.id,
     )
     await session.commit()
+    role = _db_role(svc_organization, svc_workspace)
 
-    service = _db_service(session, svc_organization, svc_workspace)
-
-    with pytest.raises(agent_service.TracecatAuthorizationError):
-        await _load_custom_model_provider_creds(
-            service,
+    async def preflight() -> ProviderRuntimeConfig:
+        return await resolve_provider_runtime_config(
+            session,
+            role,
             catalog_id=catalog.id,
+            model_provider="custom-model-provider",
+            preset_id=None,
         )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await preflight()
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
 
     await _grant_access(
         session,
@@ -625,18 +653,16 @@ async def test_load_custom_model_provider_creds_requires_catalog_access(
     )
     await session.commit()
 
-    credentials = await _load_custom_model_provider_creds(
-        service,
+    # The selected row's model_name is pinned (it's a real, non-placeholder
+    # name) so the provider blob can't override the per-row selection.
+    assert await preflight() == ProviderRuntimeConfig(
         catalog_id=catalog.id,
+        endpoint=CustomModelProviderConfigResult(
+            base_url="https://llm.example.com/v1",
+            passthrough=True,
+            model_name="custom-model-provider",
+        ),
     )
-
-    assert credentials == {
-        "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://llm.example.com/v1",
-        "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "true",
-        # The selected row's model_name is pinned (it's a real, non-placeholder
-        # name) so the provider blob can't override the per-row selection.
-        "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "custom-model-provider",
-    }
 
 
 @pytest.mark.anyio
@@ -715,8 +741,11 @@ async def test_with_model_config_sets_registry_and_env_context(role: Role) -> No
     service._get_default_model_name_setting = AsyncMock(
         return_value="claude-opus-4-5-20251101"
     )
-    service.get_catalog_credentials = AsyncMock(
-        return_value={"ANTHROPIC_API_KEY": "test-key"}
+    service.resolve_provider_credentials = AsyncMock(
+        return_value=ResolvedProviderCredentials(
+            source=ProviderCredentialSource.ORG_DEFAULT,
+            values={"ANTHROPIC_API_KEY": "test-key"},
+        )
     )
 
     # ``with_model_config`` issues a follow-up ``SELECT`` against
@@ -746,9 +775,52 @@ async def test_with_model_config_sets_registry_and_env_context(role: Role) -> No
     assert secrets_manager.get("ANTHROPIC_API_KEY") is None
 
 
+@dataclass(frozen=True, slots=True)
+class _StoredSecrets:
+    """The legacy workspace secret and the org default each resolution reads."""
+
+    workspace: AsyncMock
+    org: AsyncMock
+
+
+@pytest.fixture
+def no_bound_provider_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No provider key is bound, and the workspace allows the org's credentials."""
+    monkeypatch.setattr(
+        gateway_credentials,
+        "AgentProviderKeyService",
+        lambda session, role: SimpleNamespace(
+            resolve_bound_credentials=AsyncMock(return_value=None),
+            allows_default_provider_credentials=AsyncMock(return_value=True),
+        ),
+    )
+
+
+@pytest.fixture
+def stored_secrets(
+    no_bound_provider_keys: None, monkeypatch: pytest.MonkeyPatch
+) -> _StoredSecrets:
+    """Stubs the legacy workspace secret and the org default reads."""
+    stored = _StoredSecrets(
+        workspace=AsyncMock(return_value=None), org=AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        gateway_credentials,
+        "get_workspace_provider_credentials",
+        lambda session, *, provider, **kwargs: stored.workspace(provider),
+    )
+    monkeypatch.setattr(
+        gateway_credentials,
+        "get_org_provider_credentials",
+        lambda session, *, provider, **kwargs: stored.org(provider),
+    )
+    return stored
+
+
 def _service_with_preset(
     role: Role,
     config: AgentConfig,
+    stored: _StoredSecrets,
     *,
     workspace_credentials: dict[str, str] | None,
     runtime_credentials: dict[str, str] | None = None,
@@ -758,12 +830,8 @@ def _service_with_preset(
         AgentPresetService,
         SimpleNamespace(resolve_agent_preset_config=AsyncMock(return_value=config)),
     )
-    service.get_workspace_provider_credentials = AsyncMock(
-        return_value=workspace_credentials
-    )
-    service.get_runtime_provider_credentials = AsyncMock(
-        return_value=runtime_credentials
-    )
+    stored.workspace.return_value = workspace_credentials
+    stored.org.return_value = runtime_credentials
     return service
 
 
@@ -773,86 +841,79 @@ _OPUS_CONFIG = AgentConfig(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    (
-        "config",
-        "workspace_creds",
-        "runtime_creds",
-        "catalog_creds",
-        "expected_key",
-        "expect_runtime_call",
-    ),
-    [
-        (
-            _OPUS_CONFIG,
-            {"ANTHROPIC_API_KEY": "workspace-key"},
-            {"ANTHROPIC_API_KEY": "org-key"},
-            None,
-            "workspace-key",
-            False,
-        ),
-        (
-            AgentConfig(
-                model_name="legacy-claude",
-                model_provider="anthropic",
-                catalog_id=uuid.uuid4(),
-            ),
-            {"ANTHROPIC_API_KEY": "workspace-key"},
-            {"ANTHROPIC_API_KEY": "org-key"},
-            None,
-            "workspace-key",
-            False,
-        ),
-        (_OPUS_CONFIG, None, {"ANTHROPIC_API_KEY": "org-key"}, None, "org-key", True),
-    ],
-)
-async def test_with_preset_config_credential_resolution_fallback(
-    role: Role,
-    config: AgentConfig,
-    workspace_creds: dict[str, str] | None,
-    runtime_creds: dict[str, str] | None,
-    catalog_creds: dict[str, str] | None,
-    expected_key: str,
-    expect_runtime_call: bool,
+async def test_with_preset_config_sets_registry_and_env_context(
+    role: Role, stored_secrets: _StoredSecrets
 ) -> None:
     service = _service_with_preset(
         role,
-        config,
-        workspace_credentials=workspace_creds,
-        runtime_credentials=runtime_creds,
+        _OPUS_CONFIG,
+        stored_secrets,
+        workspace_credentials={"ANTHROPIC_API_KEY": "workspace-key"},
+        runtime_credentials={"ANTHROPIC_API_KEY": "org-key"},
     )
-    if config.catalog_id is not None:
-        service.get_catalog_credentials = AsyncMock(return_value=catalog_creds)
 
     assert registry_secrets.get_or_default("ANTHROPIC_API_KEY") is None
     assert secrets_manager.get("ANTHROPIC_API_KEY") is None
 
-    async with service.with_preset_config(preset_id=uuid.uuid4()) as resolved:
-        assert resolved.catalog_id is None
-        assert registry_secrets.get("ANTHROPIC_API_KEY") == expected_key
-        assert secrets_manager.get("ANTHROPIC_API_KEY") == expected_key
+    async with service.with_preset_config(preset_id=uuid.uuid4()):
+        assert registry_secrets.get("ANTHROPIC_API_KEY") == "workspace-key"
+        assert secrets_manager.get("ANTHROPIC_API_KEY") == "workspace-key"
 
     assert registry_secrets.get_or_default("ANTHROPIC_API_KEY") is None
     assert secrets_manager.get("ANTHROPIC_API_KEY") is None
-    if expect_runtime_call:
-        cast(
-            AsyncMock, service.get_runtime_provider_credentials
-        ).assert_awaited_once_with("anthropic")
-    else:
-        cast(AsyncMock, service.get_runtime_provider_credentials).assert_not_awaited()
-    if config.catalog_id is not None:
-        cast(AsyncMock, service.get_catalog_credentials).assert_awaited_once_with(
-            config.catalog_id
+    stored_secrets.org.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_with_preset_config_catalog_falls_back_to_workspace_credentials(
+    role: Role,
+) -> None:
+    catalog_id, preset_id = uuid.uuid4(), uuid.uuid4()
+    service = _service_with_preset(
+        role,
+        AgentConfig(
+            model_name="legacy-claude",
+            model_provider="anthropic",
+            catalog_id=catalog_id,
+            preset_id=preset_id,
+        ),
+        _StoredSecrets(workspace=AsyncMock(), org=AsyncMock()),
+        workspace_credentials=None,
+    )
+    resolve = AsyncMock(
+        return_value=(
+            ResolvedProviderCredentials(
+                source=ProviderCredentialSource.WORKSPACE_SECRET,
+                values={"ANTHROPIC_API_KEY": "workspace-key"},
+            ),
+            None,
         )
+    )
+    service.resolve_preset_provider_credentials = resolve
+
+    async with service.with_preset_config(preset_id=preset_id) as config:
+        assert config.catalog_id is None
+        assert config.model_name == "legacy-claude"
+        assert config.model_provider == "anthropic"
+        assert registry_secrets.get("ANTHROPIC_API_KEY") == "workspace-key"
+        assert secrets_manager.get("ANTHROPIC_API_KEY") == "workspace-key"
+
+    resolve.assert_awaited_once_with(
+        "anthropic", preset_id=preset_id, catalog_id=catalog_id
+    )
 
 
 @pytest.mark.anyio
 async def test_with_preset_config_without_credentials_raises_credentials_error(
-    role: Role,
+    role: Role, stored_secrets: _StoredSecrets
 ) -> None:
     """Missing provider credentials get their own error so chat can show it."""
     service = _service_with_preset(
-        role, _OPUS_CONFIG, workspace_credentials=None, runtime_credentials=None
+        role,
+        _OPUS_CONFIG,
+        stored_secrets,
+        workspace_credentials=None,
+        runtime_credentials=None,
     )
 
     with pytest.raises(
@@ -865,7 +926,7 @@ async def test_with_preset_config_without_credentials_raises_credentials_error(
 
 @pytest.mark.anyio
 async def test_with_preset_config_loads_custom_passthrough_base_url_from_workspace_secret(
-    role: Role,
+    role: Role, stored_secrets: _StoredSecrets
 ) -> None:
     service = _service_with_preset(
         role,
@@ -874,6 +935,7 @@ async def test_with_preset_config_loads_custom_passthrough_base_url_from_workspa
             model_provider="custom-model-provider",
             base_url=None,
         ),
+        stored_secrets,
         workspace_credentials={
             "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://litellm.customer.example",
             "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "customer-routed-model",
@@ -887,28 +949,26 @@ async def test_with_preset_config_loads_custom_passthrough_base_url_from_workspa
         assert config.model_name == "customer-routed-model"
         assert config.passthrough is True
 
-    cast(
-        AsyncMock, service.get_workspace_provider_credentials
-    ).assert_awaited_once_with("custom-model-provider")
+    stored_secrets.workspace.assert_awaited_once_with("custom-model-provider")
 
 
 @pytest.mark.anyio
-async def test_get_runtime_provider_credentials_injects_bedrock_external_id(
+async def test_resolved_provider_credentials_inject_bedrock_external_id(
     role: Role,
+    stored_secrets: _StoredSecrets,
 ) -> None:
     service = AgentManagementService(AsyncMock(), role=role)
-    service.get_provider_credentials = AsyncMock(
-        return_value={
-            "AWS_ROLE_ARN": "arn:aws:iam::123456789012:role/customer-role",
-            "AWS_REGION": "us-east-1",
-            "AWS_INFERENCE_PROFILE_ID": "us.anthropic.claude-sonnet-4-20250514-v1:0",
-        }
-    )
+    stored_secrets.workspace.return_value = {
+        "AWS_ROLE_ARN": "arn:aws:iam::123456789012:role/customer-role",
+        "AWS_REGION": "us-east-1",
+        "AWS_INFERENCE_PROFILE_ID": "us.anthropic.claude-sonnet-4-20250514-v1:0",
+    }
     assert role.workspace_id is not None
 
-    credentials = await service.get_runtime_provider_credentials("bedrock")
+    credentials = (
+        await service.resolve_provider_credentials("bedrock", preset_id=None)
+    ).values
 
-    assert credentials is not None
     assert credentials["TRACECAT_AWS_EXTERNAL_ID"] == build_workspace_external_id(
         role.workspace_id
     )
@@ -919,19 +979,23 @@ async def test_get_runtime_provider_credentials_injects_bedrock_external_id(
 async def test_with_model_config_without_credentials_checks_catalog_row(
     role: Role, row_exists: bool
 ) -> None:
-    """Only a default model whose catalog row exists reports missing credentials."""
+    """Only a default model whose catalog row is gone reports a missing model."""
     service = AgentManagementService(AsyncMock(), role=role)
     catalog_id = uuid.uuid4()
     service._get_default_model_catalog_id_setting = AsyncMock(return_value=catalog_id)
-    service.get_catalog_credentials = AsyncMock(return_value=None)
+    service.resolve_provider_credentials = AsyncMock(
+        side_effect=AgentModelNotEnabledError("Synthetic unavailable row")
+    )
     service.session = AsyncMock()
     service.session.scalar = AsyncMock(return_value=catalog_id if row_exists else None)
 
-    with pytest.raises(TracecatNotFoundError) as exc_info:
+    with pytest.raises(TracecatException) as exc_info:
         async with service.with_model_config():
             pass
 
-    assert (type(exc_info.value) is AgentProviderCredentialsNotFoundError) is row_exists
+    assert type(exc_info.value) is (
+        AgentModelNotEnabledError if row_exists else TracecatNotFoundError
+    )
 
 
 @pytest.mark.anyio
@@ -944,13 +1008,18 @@ async def test_with_model_config_injects_bedrock_external_id(role: Role) -> None
     service._get_default_model_name_setting = AsyncMock(
         return_value="us.anthropic.claude-sonnet-4-20250514-v1:0"
     )
-    service.get_catalog_credentials = AsyncMock(
-        return_value={
-            "AWS_ROLE_ARN": "arn:aws:iam::123456789012:role/customer-role",
-            "AWS_REGION": "us-east-1",
-            "AWS_INFERENCE_PROFILE_ID": "us.anthropic.claude-sonnet-4-20250514-v1:0",
-            "TRACECAT_AWS_EXTERNAL_ID": external_id,
-        }
+    service.resolve_provider_credentials = AsyncMock(
+        return_value=ResolvedProviderCredentials(
+            source=ProviderCredentialSource.ORG_DEFAULT,
+            values={
+                "AWS_ROLE_ARN": "arn:aws:iam::123456789012:role/customer-role",
+                "AWS_REGION": "us-east-1",
+                "AWS_INFERENCE_PROFILE_ID": (
+                    "us.anthropic.claude-sonnet-4-20250514-v1:0"
+                ),
+                "TRACECAT_AWS_EXTERNAL_ID": external_id,
+            },
+        )
     )
     catalog_row = SimpleNamespace(
         id=catalog_id,
@@ -1008,21 +1077,20 @@ def test_catalog_target_credentials_serializes_bool_use_converse(
 
 
 @pytest.mark.anyio
-async def test_get_runtime_provider_credentials_resolves_azure_openai_client_credentials(
+async def test_resolved_provider_credentials_resolve_azure_openai_client_credentials(
     role: Role,
+    stored_secrets: _StoredSecrets,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     service = AgentManagementService(AsyncMock(), role=role)
-    service.get_provider_credentials = AsyncMock(
-        return_value={
-            "AZURE_API_BASE": "https://example.openai.azure.com",
-            "AZURE_API_VERSION": "2024-02-15-preview",
-            "AZURE_DEPLOYMENT_NAME": "gpt-4o",
-            "AZURE_TENANT_ID": "tenant-id",
-            "AZURE_CLIENT_ID": "client-id",
-            "AZURE_CLIENT_SECRET": "client-secret",
-        }
-    )
+    stored_secrets.workspace.return_value = {
+        "AZURE_API_BASE": "https://example.openai.azure.com",
+        "AZURE_API_VERSION": "2024-02-15-preview",
+        "AZURE_DEPLOYMENT_NAME": "gpt-4o",
+        "AZURE_TENANT_ID": "tenant-id",
+        "AZURE_CLIENT_ID": "client-id",
+        "AZURE_CLIENT_SECRET": "client-secret",
+    }
 
     async def mock_resolve_azure_ad_token(
         credentials: dict[str, str],
@@ -1035,32 +1103,32 @@ async def test_get_runtime_provider_credentials_resolves_azure_openai_client_cre
         mock_resolve_azure_ad_token,
     )
 
-    credentials = await service.get_runtime_provider_credentials("azure_openai")
+    credentials = (
+        await service.resolve_provider_credentials("azure_openai", preset_id=None)
+    ).values
 
-    assert credentials is not None
     assert credentials["AZURE_AD_TOKEN"] == "entra-token"
 
 
 @pytest.mark.anyio
-async def test_get_runtime_provider_credentials_rejects_incomplete_azure_client_credentials(
+async def test_resolved_provider_credentials_reject_incomplete_azure_client_credentials(
     role: Role,
+    stored_secrets: _StoredSecrets,
 ) -> None:
     service = AgentManagementService(AsyncMock(), role=role)
-    service.get_provider_credentials = AsyncMock(
-        return_value={
-            "AZURE_API_BASE": "https://example.services.ai.azure.com/anthropic",
-            "AZURE_AI_MODEL_NAME": "claude-sonnet-4-5",
-            "AZURE_TENANT_ID": "tenant-id",
-            "AZURE_CLIENT_ID": "client-id",
-        }
-    )
+    stored_secrets.workspace.return_value = {
+        "AZURE_API_BASE": "https://example.services.ai.azure.com/anthropic",
+        "AZURE_AI_MODEL_NAME": "claude-sonnet-4-5",
+        "AZURE_TENANT_ID": "tenant-id",
+        "AZURE_CLIENT_ID": "client-id",
+    }
 
     with pytest.raises(
         TracecatValidationError,
         match="Azure Entra client credentials require AZURE_TENANT_ID, "
         "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET",
     ):
-        await service.get_runtime_provider_credentials("azure_ai")
+        await service.resolve_provider_credentials("azure_ai", preset_id=None)
 
 
 @pytest.mark.parametrize("blob", ["not-json", "[]", "null", "123", "{}"])

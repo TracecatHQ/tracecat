@@ -69,6 +69,7 @@ from tracecat.agent.error_policy import (
 )
 from tracecat.agent.gateway_providers import (
     CUSTOM_MODEL_PROVIDER_SLUG,
+    GatewayProviderRuntimeConfig,
     resolve_gateway_provider_config,
 )
 from tracecat.agent.llm_routing import get_litellm_route_model
@@ -646,41 +647,55 @@ class LLMRoute:
         """
         return self.mode == "direct"
 
-    async def resolve_api_key(self, svc: AgentManagementService) -> str | None:
-        """Resolve the API key needed by this route.
+    @property
+    def resolves_provider_keys(self) -> bool:
+        """Return whether a preset's bound key can supply this direct route's credentials.
 
-        Managed routes use the sandbox's existing managed gateway token and do
-        not resolve a route-level credential. Direct routes resolve the
-        provider API key from their catalog entry or the legacy workspace
-        secret.
+        Custom model providers are configured per catalog row and have no provider keys.
+        """
+        return (
+            self.is_direct
+            and (self.model_provider or CUSTOM_MODEL_PROVIDER_SLUG)
+            != CUSTOM_MODEL_PROVIDER_SLUG
+        )
 
-        Args:
-            svc: Agent management service scoped to the execution role.
+    async def resolve_upstream(
+        self, svc: AgentManagementService, *, preset_id: uuid.UUID | None
+    ) -> GatewayProviderRuntimeConfig | None:
+        """Resolve this direct route's provider key and endpoint together.
+
+        Resolves as the managed gateway does: without a catalog row, never the
+        organization's credentials. A bound key never falls back.
 
         Returns:
-            API key for direct passthrough routes, or None when no route-level
-            key is needed or available.
+            None for a managed route or a provider without a gateway endpoint.
+
+        Raises:
+            AgentProviderCredentialsNotFoundError: The credentials do not resolve.
+            AgentSandboxValidationError: The model is not available to the
+                workspace, or organization credentials resolve without a
+                catalog row.
         """
         if not self.is_direct:
             return None
         provider = self.model_provider or CUSTOM_MODEL_PROVIDER_SLUG
-        if self.catalog_id is not None:
-            try:
-                creds = await svc.get_catalog_credentials(self.catalog_id)
-            except TracecatAuthorizationError as exc:
-                raise AgentSandboxValidationError(
-                    f"Model provider {provider} is not available for this workspace."
-                ) from exc
-        else:
-            creds = await svc.get_runtime_provider_credentials(provider)
-            if creds is None:
-                creds = await svc.get_workspace_provider_credentials(provider)
-        if creds is None:
-            return None
-        runtime = resolve_gateway_provider_config(provider, creds)
-        if runtime is None:
-            return None
-        return runtime.api_key
+        try:
+            resolved = await svc.resolve_provider_credentials(
+                provider,
+                preset_id=preset_id,
+                catalog_id=self.catalog_id,
+            )
+        except TracecatAuthorizationError as exc:
+            raise AgentSandboxValidationError(
+                f"Model provider {provider} is not available for this workspace."
+            ) from exc
+        if self.catalog_id is None and resolved.source.is_organization_credentials:
+            # Model access gates organization credentials, and only a catalog row carries it.
+            raise AgentSandboxValidationError(
+                f"Organization credentials for {provider} require a model "
+                "selected from the catalog."
+            )
+        return resolve_gateway_provider_config(provider, resolved.values)
 
     def forward_url(self, path: str) -> str:
         """Build the upstream URL for a sandbox request path.

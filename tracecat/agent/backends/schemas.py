@@ -76,6 +76,18 @@ class AgentWorkflowArgs(BaseModel):
         ),
     )
 
+    @property
+    def provider_key_preset_id(self) -> uuid.UUID | None:
+        """The preset whose bound provider keys the run's root agent resolves.
+
+        A preset run uses the session's preset; an inline config carries its own.
+        """
+        config = self.agent_args.config
+        if self.agent_args.preset_slug or config is None:
+            return self.agent_preset_id
+        # Configs built by an older release, or replayed from one, lack the preset id.
+        return config.preset_id or self.agent_preset_id
+
 
 class WorkflowApprovalSubmission(BaseModel):
     approvals: dict[str, bool | DeferredToolApprovalResult]

@@ -74,6 +74,7 @@ from tracecat.db.session_events import AfterCommitQueue
 from tracecat.db.soft_delete import with_deleted
 from tracecat.db.tenant_rls import RLS_BYPASS_ON, RLS_BYPASS_VAR
 from tracecat.exceptions import (
+    AgentProviderCredentialsNotFoundError,
     TracecatAuthorizationError,
     TracecatConflictError,
     TracecatNotFoundError,
@@ -291,10 +292,19 @@ class ContentPackService(BaseWorkspaceService):
         reason: ModelUnavailableReason | None = None
         if models.default_catalog_id is None:
             reason = ModelUnavailableReason.NOT_ENABLED
-        elif not await AgentManagementService(
-            self.session, role=self.role
-        ).get_catalog_credentials(models.default_catalog_id):
-            reason = ModelUnavailableReason.NO_CREDENTIALS
+        else:
+            try:
+                # The catalog row names the provider; builtin agents bind no preset key.
+                await AgentManagementService(
+                    self.session, role=self.role
+                ).resolve_provider_credentials(
+                    "",
+                    preset_id=None,
+                    catalog_id=models.default_catalog_id,
+                    augment_for_runtime=False,
+                )
+            except AgentProviderCredentialsNotFoundError:
+                reason = ModelUnavailableReason.NO_CREDENTIALS
         return ModelStatusRead(
             ready=reason is None,
             reason=reason,

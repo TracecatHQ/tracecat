@@ -61,6 +61,10 @@ from tracecat.agent.executor.loopback import (
     LoopbackResult,
 )
 from tracecat.agent.otel_config import ResolvedAgentOtelConfig
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.runtime.claude_code.broker import (
     ClaudeRuntimeBroker,
     ClaudeTurnRequest,
@@ -84,7 +88,10 @@ from tracecat.agent.skill.service import SkillService
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
-from tracecat.exceptions import TracecatAuthorizationError
+from tracecat.exceptions import (
+    AgentProviderCredentialsNotFoundError,
+    TracecatAuthorizationError,
+)
 from tracecat.executor.enums import ExecutorBackendType
 from tracecat.observability.types import PlatformErrorCapture
 from tracecat.runtime.errors import (
@@ -970,21 +977,32 @@ class _FakeCompressedMCPUnixSocketProxy:
         await writer.wait_closed()
 
 
+_CHILD_CATALOG_ID = uuid.uuid4()
+
+
 class _FakeAgentManagementService:
-    async def get_catalog_credentials(self, _catalog_id: uuid.UUID) -> dict[str, str]:
-        return {"CUSTOM_MODEL_PROVIDER_API_KEY": "sk-test"}
-
-    async def get_runtime_provider_credentials(
+    async def resolve_provider_credentials(
         self,
         _provider: str,
-    ) -> dict[str, str]:
-        return {"CUSTOM_MODEL_PROVIDER_API_KEY": "sk-test"}
-
-    async def get_workspace_provider_credentials(
-        self,
-        _provider: str,
-    ) -> dict[str, str]:
-        return {"CUSTOM_MODEL_PROVIDER_API_KEY": "sk-test"}
+        *,
+        catalog_id: uuid.UUID | None = None,
+        **kwargs: object,
+    ) -> ResolvedProviderCredentials:
+        del kwargs
+        # Each route's credentials configure the endpoint its preparation resolved.
+        base_url = (
+            "https://child-litellm.example/v1"
+            if catalog_id == _CHILD_CATALOG_ID
+            else "https://customer-litellm.example/v1"
+        )
+        return ResolvedProviderCredentials(
+            source=ProviderCredentialSource.CUSTOM_PROVIDER,
+            values={
+                "CUSTOM_MODEL_PROVIDER_API_KEY": "sk-test",
+                "CUSTOM_MODEL_PROVIDER_BASE_URL": base_url,
+                "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "true",
+            },
+        )
 
 
 def _patch_agent_management_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3241,28 +3259,43 @@ async def test_executor_classifies_passthrough_without_base_url_as_platform(
 
 
 @pytest.mark.anyio
-async def test_executor_classifies_revoked_passthrough_catalog_as_invalid_config(
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (
+            TracecatAuthorizationError("catalog access revoked"),
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            AgentProviderCredentialsNotFoundError("The bound key cannot be read."),
+            RuntimeErrorKind.AGENT_PROVIDER_CREDENTIALS_MISSING,
+        ),
+    ],
+)
+async def test_executor_classifies_passthrough_credential_failures(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    error: Exception,
+    kind: RuntimeErrorKind,
 ) -> None:
-    catalog_id = uuid.uuid4()
+    revoked_catalog_id = uuid.uuid4()
     valid_input = _make_passthrough_executor_input(enable_internet_access=False)
     executor_input = valid_input.model_copy(
-        update={"config": replace(valid_input.config, catalog_id=catalog_id)}
+        update={"config": replace(valid_input.config, catalog_id=revoked_catalog_id)}
     )
 
-    class _RevokedCatalogService(_FakeAgentManagementService):
-        async def get_catalog_credentials(
-            self, requested_catalog_id: uuid.UUID
-        ) -> dict[str, str]:  # ty: ignore[lost-keyword-for-regular-parameter]
-            assert requested_catalog_id == catalog_id
-            raise TracecatAuthorizationError("catalog access revoked")
+    class _FailingCredentialService:
+        async def resolve_provider_credentials(
+            self, _provider: str, **kwargs: object
+        ) -> dict[str, str]:
+            assert kwargs["catalog_id"] == revoked_catalog_id
+            raise error
 
     @contextlib.asynccontextmanager
     async def fake_agent_management_context(
         _role: Role,
-    ) -> AsyncIterator[_RevokedCatalogService]:
-        yield _RevokedCatalogService()
+    ) -> AsyncIterator[_FailingCredentialService]:
+        yield _FailingCredentialService()
 
     monkeypatch.setattr(
         AgentManagementService,
@@ -3279,7 +3312,7 @@ async def test_executor_classifies_revoked_passthrough_catalog_as_invalid_config
     assert result.success is False
     assert result.classification is not None
     assert result.classification.owner is RuntimeErrorOwner.USER
-    assert result.classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert result.classification.kind is kind
     assert result.classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert "catalog access revoked" not in result.classification.message
 
@@ -3354,6 +3387,7 @@ async def test_executor_routes_passthrough_subagent_by_its_own_model_config(
         config=SandboxAgentConfig(
             model_name="child-alias",
             model_provider="custom-model-provider",
+            catalog_id=_CHILD_CATALOG_ID,
             base_url="https://child-litellm.example/v1",
             passthrough=True,
         ),
@@ -3380,6 +3414,7 @@ async def test_executor_routes_passthrough_subagent_by_its_own_model_config(
             base_url="https://child-litellm.example",
             model_provider="custom-model-provider",
             upstream_model_name="child-alias",
+            catalog_id=_CHILD_CATALOG_ID,
             authorization="Bearer sk-test",
         ),
     }
