@@ -653,9 +653,10 @@ describe("Triggers UI extension slot integration", () => {
     expect(
       screen.queryByRole("tab", { name: /Webhook/i })
     ).not.toBeInTheDocument()
+    expect(mockTriggersListTriggers).toHaveBeenCalled()
     for (const call of mockTriggersListTriggers.mock.calls) {
-      const arg = call[0] as { query?: { kind?: string } } | undefined
-      expect(arg?.query?.kind).toBeUndefined()
+      const arg = call[0] as { kind?: string } | undefined
+      expect(arg?.kind).toBeUndefined()
     }
   })
 })

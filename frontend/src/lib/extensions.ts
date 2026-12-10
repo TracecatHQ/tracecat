@@ -154,7 +154,9 @@ export interface TriggerTargetTypeExtension {
   icon: LucideIcon
   /**
    * Optional scope required (in addition to `trigger:update`) to add this
-   * target type or put a trigger/binding using it online.
+   * target type or put a trigger/binding using it online. This UI check is
+   * advisory; the extension's backend must enforce the same scope on binding
+   * create and online updates.
    */
   executeScope?: string
   /** Optional href for linking to the target from a target row. */

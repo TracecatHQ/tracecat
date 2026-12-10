@@ -180,8 +180,9 @@ function TriggerDetailBody({
     )
   }
   const canRunTarget = useCanRunTarget()
-  // Putting the trigger online makes every online target live, so the API
-  // checks the execute scope of each target type.
+  // Putting the trigger online makes every online target live. The built-in
+  // API enforces execute scopes for built-in targets; extension target
+  // `executeScope` checks here mirror the extension backend's authorization.
   let onlineBlockedReason: string | undefined
   if (trigger.status === "offline") {
     for (const binding of trigger.bindings) {
