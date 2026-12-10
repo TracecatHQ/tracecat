@@ -950,11 +950,11 @@ def test_shipped_workflows_are_valid_and_lambdas_normalize_rows() -> None:
 def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
     from tracecat.content_pack.dependencies import (
         RegistryCatalog,
-        RegistryTemplateSummary,
         validate_content_pack_workflow_dependencies,
     )
     from tracecat.content_pack.types import (
         ContentPackWorkflow,
+        RegistryTemplateSummary,
         WaivedConnectionRequirement,
     )
     from tracecat.dsl.common import DSLEntrypoint, DSLInput
@@ -1500,13 +1500,14 @@ async def test_run_connection_test_classifies_ok_auth_failed_errors_and_ssrf(
         ConnectionTestOutcome,
         ConnectionTestRequest,
     )
+    from tracecat.content_pack.types import SavedCredentials
     from tracecat.outbound import OutboundRequestDenied
 
     manifest = load_manifest()
     okta_conn = _connection(manifest, "okta")
 
-    async def _empty_saved(*_args: Any, **_kwargs: Any) -> ct_module.SavedCredentials:
-        return ct_module.SavedCredentials()
+    async def _empty_saved(*_args: Any, **_kwargs: Any) -> SavedCredentials:
+        return SavedCredentials()
 
     monkeypatch.setattr(ct_module, "_load_saved_credentials", _empty_saved)
 
@@ -1646,9 +1647,11 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
 
         return httpx.AsyncClient(transport=httpx.MockTransport(_handler))
 
+    from tracecat.content_pack.types import SavedCredentials
+
     # 1. Saved secret MUST NOT be sent to a caller-overridden base_url origin.
-    async def _saved_okta(*_args: Any, **_kwargs: Any) -> ct_module.SavedCredentials:
-        return ct_module.SavedCredentials(
+    async def _saved_okta(*_args: Any, **_kwargs: Any) -> SavedCredentials:
+        return SavedCredentials(
             secrets={"OKTA_API_TOKEN": "saved-secret-token"},
             settings={"base_url": "https://saved.okta.com"},
         )
@@ -1668,10 +1671,8 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
     assert dispatched == []
 
     # 2. Saved OAuth token MUST NOT be sent to a caller-overridden base_url (even same-origin path change!).
-    async def _saved_jira_oauth(
-        *_args: Any, **_kwargs: Any
-    ) -> ct_module.SavedCredentials:
-        return ct_module.SavedCredentials(
+    async def _saved_jira_oauth(*_args: Any, **_kwargs: Any) -> SavedCredentials:
+        return SavedCredentials(
             settings={"base_url": "https://api.atlassian.com/ex/jira/saved-cloud"},
             oauth_token="saved-oauth-bearer-token",
         )
@@ -1724,10 +1725,8 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
     assert dispatched == []
 
     # 3b. Invalid saved base_url returns ERROR (not NOT_CONFIGURED).
-    async def _invalid_saved_okta(
-        *_args: Any, **_kwargs: Any
-    ) -> ct_module.SavedCredentials:
-        return ct_module.SavedCredentials(
+    async def _invalid_saved_okta(*_args: Any, **_kwargs: Any) -> SavedCredentials:
+        return SavedCredentials(
             secrets={"OKTA_API_TOKEN": "saved-secret-token"},
             settings={"base_url": "http://saved.okta.com"},
         )
@@ -1745,10 +1744,8 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
 
     # 4. External secret store reports explicit ERROR for SecretAuth,
     #    but does NOT mask NOT_CONFIGURED when Jira OAuth is explicitly tested.
-    async def _external_secret(
-        *_args: Any, **_kwargs: Any
-    ) -> ct_module.SavedCredentials:
-        return ct_module.SavedCredentials(
+    async def _external_secret(*_args: Any, **_kwargs: Any) -> SavedCredentials:
+        return SavedCredentials(
             settings={"base_url": "https://saved.okta.com"},
             has_external_secret=True,
         )
@@ -2340,11 +2337,13 @@ def test_shipped_workflows_have_linear_depends_on_chains_and_validator_rejects_n
 def test_dependency_report_exposes_structured_error_codes() -> None:
     from tracecat.content_pack.dependencies import (
         RegistryCatalog,
-        RegistryTemplateSummary,
-        WorkflowDependencyErrorCode,
         analyze_content_pack_workflows,
     )
-    from tracecat.content_pack.types import ContentPackWorkflow
+    from tracecat.content_pack.types import (
+        ContentPackWorkflow,
+        RegistryTemplateSummary,
+        WorkflowDependencyErrorCode,
+    )
     from tracecat.dsl.common import ActionStatement, DSLEntrypoint, DSLInput
     from tracecat.dsl.schemas import DSLConfig
     from tracecat.workspace_sync.schemas import WorkflowResourceSpec
@@ -2427,3 +2426,25 @@ def test_load_registry_catalog_accepts_null_secrets_and_extracts_udf_secrets(
     )
     # Optional secrets on core.http_request (mtls, ca_cert) must not become required.
     assert "core.http_request" not in catalog.action_secrets
+
+    # Non-optional OAuth secrets must not be treated as SecretAuth names.
+    from tracecat.content_pack.dependencies import _extract_udf_metadata
+
+    def _fake_udf() -> None:
+        return None
+
+    setattr(_fake_udf, "__tracecat_udf", True)
+    setattr(_fake_udf, "__tracecat_udf_key", "tools.example.oauth_action")
+    setattr(
+        _fake_udf,
+        "__tracecat_udf_kwargs",
+        {
+            "secrets": [
+                {"type": "oauth", "name": "slack_oauth", "optional": False},
+                {"type": "custom", "name": "custom_api", "optional": False},
+            ]
+        },
+    )
+    meta = _extract_udf_metadata(_fake_udf)
+    assert meta is not None
+    assert meta.secret_names == frozenset({"custom_api"})

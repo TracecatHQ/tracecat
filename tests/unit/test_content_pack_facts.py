@@ -12,11 +12,10 @@ import pytest
 from tracecat.content_pack import facts as facts_module
 from tracecat.content_pack.facts import (
     ContentPackFactsService,
-    OAuthIntegrationFingerprint,
     _fingerprint,
 )
 from tracecat.content_pack.manifest import load_manifest
-from tracecat.content_pack.types import OAuthAuth
+from tracecat.content_pack.types import OAuthAuth, OAuthIntegrationFingerprint
 from tracecat.integrations.enums import IntegrationStatus
 
 pytestmark = pytest.mark.usefixtures("fixture_content_pack_dir")

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 import orjson
@@ -16,6 +14,7 @@ from tracecat.content_pack.types import (
     Connection,
     ConnectionFacts,
     OAuthAuth,
+    OAuthIntegrationFingerprint,
     SecretAuth,
 )
 from tracecat.db.models import OAuthIntegration, Secret, WorkspaceVariable
@@ -23,16 +22,6 @@ from tracecat.integrations.enums import IntegrationStatus
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.secrets.service import SecretsService, is_external_reference
 from tracecat.service import BaseWorkspaceService
-
-
-@dataclass(frozen=True, slots=True)
-class OAuthIntegrationFingerprint:
-    """Digest inputs for one persisted OAuth integration row."""
-
-    integration_id: str
-    status: IntegrationStatus
-    expires_at: datetime | None
-    access_token_digest: bytes
 
 
 class ContentPackFactsService(BaseWorkspaceService):

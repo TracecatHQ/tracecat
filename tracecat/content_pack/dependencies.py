@@ -25,7 +25,6 @@ import pkgutil
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from enum import StrEnum
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -37,7 +36,10 @@ from tracecat.content_pack.manifest import load_workflow_spec
 from tracecat.content_pack.types import (
     ContentPackManifest,
     ContentPackWorkflow,
+    RegistryTemplateSummary,
     SecretAuth,
+    WorkflowDependencyDiagnostic,
+    WorkflowDependencyErrorCode,
 )
 from tracecat.dsl.common import DSLInput, edge_components_from_dep
 from tracecat.dsl.enums import PlatformAction
@@ -54,32 +56,6 @@ _PLATFORM_ACTION_NAMES: frozenset[str] = frozenset(
 )
 
 
-class WorkflowDependencyErrorCode(StrEnum):
-    """Machine-readable categories for content-pack workflow dependency diagnostics."""
-
-    UNKNOWN_ACTION = "unknown_action"
-    UNOWNED_SECRET = "unowned_secret"
-    AMBIGUOUS_SECRET = "ambiguous_secret"
-    INVALID_DEPENDS_ON = "invalid_depends_on"
-    DEPENDS_ON_CYCLE = "depends_on_cycle"
-    INVALID_EXPRESSION = "invalid_expression"
-    NON_UPSTREAM_REF = "non_upstream_ref"
-    MISSING_WORKFLOW_SPEC = "missing_workflow_spec"
-    FORBIDDEN_ENVIRONMENT = "forbidden_environment"
-    DYNAMIC_CHILD_OVERRIDE_REQUIRED = "dynamic_child_override_required"
-    CHILD_WORKFLOW_CYCLE = "child_workflow_cycle"
-    MISSING_CHILD_WORKFLOW = "missing_child_workflow"
-    CONDITIONAL_ONLY_CONNECTION = "conditional_only_connection"
-    STALE_WAIVER = "stale_waiver"
-    REDUNDANT_EXTRA = "redundant_extra"
-    UNDECLARED_EXTRA = "undeclared_extra"
-    INVALID_OPTIONAL_OVERRIDE = "invalid_optional_override"
-    UNDECLARED_CONNECTION = "undeclared_connection"
-    NOT_DERIVED_CONNECTION = "not_derived_connection"
-    REQUIRES_DRIFT = "requires_drift"
-    MULTIPLE_VENDOR_CONNECTIONS = "multiple_vendor_connections"
-
-
 _REQUIRES_MISMATCH_CODES = frozenset(
     {
         WorkflowDependencyErrorCode.UNDECLARED_CONNECTION,
@@ -89,28 +65,12 @@ _REQUIRES_MISMATCH_CODES = frozenset(
 )
 
 
-@dataclass(frozen=True, slots=True)
-class WorkflowDependencyDiagnostic:
-    """One structured workflow dependency diagnostic."""
-
-    code: WorkflowDependencyErrorCode
-    message: str
-
-
 def _record_error(
     diagnostics: list[WorkflowDependencyDiagnostic],
     code: WorkflowDependencyErrorCode,
     message: str,
 ) -> None:
     diagnostics.append(WorkflowDependencyDiagnostic(code=code, message=message))
-
-
-@dataclass(frozen=True, slots=True)
-class RegistryTemplateSummary:
-    """Dependency-relevant fields extracted from one registry YAML template."""
-
-    secrets: frozenset[str] = frozenset()
-    step_actions: tuple[str, ...] = ()
 
 
 class _TemplateDefinitionSpec(BaseModel):
@@ -166,7 +126,7 @@ def _extract_udf_metadata(obj: object) -> _UdfMetadata | None:
     if isinstance(raw_secrets, Sequence) and not isinstance(raw_secrets, str | bytes):
         for secret in raw_secrets:
             if isinstance(secret, Mapping):
-                if secret.get("optional"):
+                if secret.get("optional") or secret.get("type") == "oauth":
                     continue
                 secret_name = secret.get("name")
                 if isinstance(secret_name, str) and secret_name:

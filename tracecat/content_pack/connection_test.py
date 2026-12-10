@@ -34,7 +34,12 @@ from tracecat.content_pack.schemas import (
     ConnectionTestRead,
     ConnectionTestRequest,
 )
-from tracecat.content_pack.types import Connection, OAuthAuth, SecretAuth
+from tracecat.content_pack.types import (
+    Connection,
+    OAuthAuth,
+    SavedCredentials,
+    SecretAuth,
+)
 from tracecat.db.models import OAuthIntegration, Secret, WorkspaceVariable
 from tracecat.integrations.enums import IntegrationStatus
 from tracecat.network import DisallowedUrlError
@@ -57,16 +62,6 @@ class VendorProbe:
     headers: Mapping[str, str] = field(default_factory=dict)
     params: Mapping[str, str] = field(default_factory=dict)
     data: Mapping[str, str] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class SavedCredentials:
-    """Saved credentials and settings loaded for a content-pack connection test."""
-
-    secrets: Mapping[str, str] = field(default_factory=dict)
-    settings: Mapping[str, str] = field(default_factory=dict)
-    oauth_token: str | None = None
-    has_external_secret: bool = False
 
 
 def _parse_base_url(raw: str | None) -> tuple[str | None, str | None]:
