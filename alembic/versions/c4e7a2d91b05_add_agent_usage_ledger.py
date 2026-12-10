@@ -18,7 +18,7 @@ partition needs to own the parent. Only the owner keyring and the app role
 (granted by ``tracecat db roles``) may execute it, since it drops usage.
 
 Revision ID: c4e7a2d91b05
-Revises: cf7e138f8f96
+Revises: fcd8a5922bee
 Create Date: 2026-12-03 12:00:00.000000
 """
 
@@ -35,7 +35,7 @@ from tracecat.db.tenant_rls import (
 )
 
 revision: str = "c4e7a2d91b05"
-down_revision: str | None = "cf7e138f8f96"
+down_revision: str | None = "fcd8a5922bee"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
