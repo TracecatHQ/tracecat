@@ -198,6 +198,18 @@ async def test_bad_extensions_are_isolated_and_cannot_tamper_with_server(
         def extra_resource() -> str:
             return "nope"
 
+    async def async_ext(server: FastMCP) -> None:
+        @server.tool()
+        async def ext_never_awaited() -> str:
+            return "never"
+
+    def returning_ext(server: FastMCP) -> str:
+        @server.tool()
+        async def ext_returned_value() -> str:
+            return "should_not_load"
+
+        return "unexpected"
+
     class NotAFunction:
         pass
 
@@ -207,6 +219,8 @@ async def test_bad_extensions_are_isolated_and_cannot_tamper_with_server(
         _failing_entry("broken_import", ImportError("missing dep")),
         _entry("not_callable", object()),
         _entry("bare_class", NotAFunction),
+        _entry("async_registrar", async_ext),
+        _entry("returning_registrar", returning_ext),
         _entry("partial_crash", partial_crash_ext),
         _entry("shadow_builtin", shadow_builtin_ext),
         _entry("unsupported_resource", resource_ext),

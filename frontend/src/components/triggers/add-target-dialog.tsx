@@ -14,6 +14,7 @@ import { describeTriggerError } from "@/components/triggers/trigger-errors"
 import {
   RUN_ACTION_BY_TARGET,
   useCanRunTarget,
+  useHasScopes,
 } from "@/components/triggers/trigger-target-scopes"
 import { Button } from "@/components/ui/button"
 import {
@@ -73,6 +74,7 @@ export function AddTargetDialog({
   const canReadWorkflows = useScopeCheck("workflow:read")
   const canReadAgents = useScopeCheck("agent:read")
   const canRunTarget = useCanRunTarget()
+  const hasScopes = useHasScopes()
   const { createBinding } = useTriggerMutations(workspaceId)
   const extensionTargets = getExtensionTargetTypes().filter(
     (item) =>
@@ -91,6 +93,18 @@ export function AddTargetDialog({
     targetType === "workflow" || targetType === "agent"
       ? undefined
       : extensionTargets.find((item) => item.type === targetType)
+  // Fall back to a built-in type if the selected extension target is no longer attachable.
+  let effectiveTargetType: TargetType = "workflow"
+  if (activeExtensionTarget) {
+    effectiveTargetType = activeExtensionTarget.type
+  } else if (targetType === "agent") {
+    effectiveTargetType = "agent"
+  }
+  const builtinTargetType: BuiltinTargetType =
+    effectiveTargetType === "agent" ? "agent" : "workflow"
+  const extensionCanRun = activeExtensionTarget?.executeScope
+    ? hasScopes([activeExtensionTarget.executeScope])
+    : true
 
   const { workflows, workflowsLoading } = useWorkflowManager(undefined, {
     listEnabled: open && canReadWorkflows === true,
@@ -112,7 +126,7 @@ export function AddTargetDialog({
   let loading: boolean
   let canRead: boolean | undefined
   let canRun: boolean | undefined
-  if (targetType === "workflow") {
+  if (builtinTargetType === "workflow") {
     options = (workflows ?? []).map((workflow) => ({
       id: workflow.id,
       label: workflow.title,
@@ -147,7 +161,7 @@ export function AddTargetDialog({
   }
 
   function buildTarget(id: string): TriggerBindingCreate["target"] {
-    if (targetType === "workflow") {
+    if (builtinTargetType === "workflow") {
       return { type: "workflow", workflow_id: id }
     }
     return {
@@ -161,11 +175,11 @@ export function AddTargetDialog({
     event.preventDefault()
     if (!targetId) {
       setFormError(
-        targetType === "workflow" ? "Pick a workflow." : "Pick an agent."
+        builtinTargetType === "workflow" ? "Pick a workflow." : "Pick an agent."
       )
       return
     }
-    if (targetType === "agent" && !instruction.trim()) {
+    if (builtinTargetType === "agent" && !instruction.trim()) {
       setFormError("Tell the agent what to do with each event.")
       return
     }
@@ -214,7 +228,7 @@ export function AddTargetDialog({
             <ToggleTabs<TargetType>
               size="sm"
               disabled={pending}
-              value={targetType}
+              value={effectiveTargetType}
               onValueChange={(next) => {
                 setTargetType(next)
                 setTargetId(null)
@@ -254,13 +268,23 @@ export function AddTargetDialog({
               ]}
             />
             {activeExtensionTarget?.AddForm ? (
-              <activeExtensionTarget.AddForm
-                workspaceId={workspaceId}
-                trigger={trigger}
-                formId={ADD_TARGET_FORM_ID}
-                onPendingChange={setExtensionPending}
-                onAdded={handleExtensionAdded}
-              />
+              <div className="space-y-4">
+                {extensionCanRun === false &&
+                activeExtensionTarget.executeScope ? (
+                  <p className="text-xs text-destructive">
+                    You don&apos;t have permission (
+                    {activeExtensionTarget.executeScope}), so you can&apos;t add
+                    this target. Ask a workspace admin for access.
+                  </p>
+                ) : null}
+                <activeExtensionTarget.AddForm
+                  workspaceId={workspaceId}
+                  trigger={trigger}
+                  formId={ADD_TARGET_FORM_ID}
+                  onPendingChange={setExtensionPending}
+                  onAdded={handleExtensionAdded}
+                />
+              </div>
             ) : (
               <form
                 id={ADD_TARGET_FORM_ID}
@@ -270,20 +294,21 @@ export function AddTargetDialog({
                 {canRun === false ? (
                   <p className="text-xs text-destructive">
                     You don&apos;t have permission to{" "}
-                    {RUN_ACTION_BY_TARGET[targetType as BuiltinTargetType]}, so
-                    you can&apos;t add one as a target. Ask a workspace admin
-                    for access.
+                    {RUN_ACTION_BY_TARGET[builtinTargetType]}, so you can&apos;t
+                    add one as a target. Ask a workspace admin for access.
                   </p>
                 ) : null}
                 {canRead === false ? (
                   <p className="text-xs text-muted-foreground">
                     You can&apos;t list{" "}
-                    {targetType === "workflow" ? "workflows" : "agents"} in this
-                    workspace.
+                    {builtinTargetType === "workflow" ? "workflows" : "agents"}{" "}
+                    in this workspace.
                   </p>
                 ) : (
                   <TargetPicker
-                    label={targetType === "workflow" ? "Workflow" : "Agent"}
+                    label={
+                      builtinTargetType === "workflow" ? "Workflow" : "Agent"
+                    }
                     options={options}
                     loading={loading}
                     boundIds={boundIds}
@@ -295,7 +320,7 @@ export function AddTargetDialog({
                     }}
                   />
                 )}
-                {targetType === "workflow" &&
+                {builtinTargetType === "workflow" &&
                 options.find((option) => option.id === targetId)
                   ?.unpublished ? (
                   <div
@@ -312,7 +337,7 @@ export function AddTargetDialog({
                     </span>
                   </div>
                 ) : null}
-                {targetType === "agent" ? (
+                {builtinTargetType === "agent" ? (
                   <div className="space-y-2">
                     <Label
                       htmlFor="trigger-target-instruction"
@@ -349,7 +374,12 @@ export function AddTargetDialog({
             size="sm"
             type="submit"
             form={ADD_TARGET_FORM_ID}
-            disabled={pending || (!activeExtensionTarget && canRun === false)}
+            disabled={
+              pending ||
+              (activeExtensionTarget
+                ? extensionCanRun !== true
+                : canRun === false)
+            }
           >
             Add target
           </Button>

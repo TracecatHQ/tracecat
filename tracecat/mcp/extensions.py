@@ -14,9 +14,12 @@ Auth and scoping requirements for extension tools:
     server, so they automatically inherit the server's bearer-token auth
     (OAuth / MCP personal access tokens) and middleware pipeline (rate
     limiting, input size limits, audit context, timeouts, error handling, and
-    logging). Because each extension registers against an isolated staging
-    server before its tools are copied onto the live server, an extension
-    cannot replace built-in tools or alter the server's auth or middleware.
+    logging). Each extension registers against a dedicated staging ``FastMCP``
+    instance before its tools are copied onto the live server; for extensions
+    that register through the passed handle, this prevents accidental built-in
+    tool shadowing, partial registrations on failure, and handle-level auth or
+    middleware mutations. Installed extensions still run in-process as trusted
+    Python code.
 
     Per-tool workspace/organization authorization and RBAC scope checks cannot
     be enforced generically at registration time because each tool defines its
@@ -34,6 +37,7 @@ Auth and scoping requirements for extension tools:
 
 from __future__ import annotations
 
+import inspect
 import re
 from collections.abc import Callable
 from importlib.metadata import entry_points
@@ -104,19 +108,34 @@ def load_mcp_extensions(server: FastMCP) -> tuple[str, ...]:
             logger.exception("Failed to load MCP extension", extension=entry.name)
             continue
 
-        if not callable(registrar) or isinstance(registrar, type):
+        if (
+            not callable(registrar)
+            or isinstance(registrar, type)
+            or inspect.iscoroutinefunction(registrar)
+            or inspect.iscoroutinefunction(type(registrar).__call__)
+        ):
             logger.error(
-                "Skipping MCP extension that does not expose a registrar callable",
+                "Skipping MCP extension that does not expose a synchronous registrar callable",
                 extension=entry.name,
             )
             continue
 
         staging = FastMCP(f"tracecat-mcp-extension:{entry.name}", on_duplicate="error")
         try:
-            registrar(staging)
+            result = registrar(staging)
         except Exception:
             logger.exception(
                 "MCP extension failed during registration", extension=entry.name
+            )
+            continue
+
+        if result is not None:
+            if inspect.iscoroutine(result):
+                result.close()
+            logger.error(
+                "Skipping MCP extension registrar that returned a non-None value",
+                extension=entry.name,
+                return_type=type(result).__name__,
             )
             continue
 

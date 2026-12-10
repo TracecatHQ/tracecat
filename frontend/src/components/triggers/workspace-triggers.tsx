@@ -27,7 +27,6 @@ import {
   ExtensionBannersSlot,
   findExtensionTargetType,
   findExtensionTriggerKind,
-  getExtensionTriggerKinds,
   getWorkspaceTriggersViews,
 } from "@/components/extensions/extension-slots"
 import {
@@ -76,13 +75,12 @@ const SEARCH_DEBOUNCE_MS = 300
 /** `GET /triggers` refuses a longer `search`. */
 const TRIGGER_SEARCH_MAX_LENGTH = 255
 
-/** A kind tab: a built-in trigger kind, an extension trigger kind, or forms. */
-type BuiltinKindTab = ShownTriggerKind | "form"
-type KindTab = BuiltinKindTab | (string & {})
-type ListTab = KindTab | "all"
+/** A kind tab: a trigger kind, or forms, which come from the Forms list. */
+type KindTab = ShownTriggerKind | "form"
+type ListTab = KindTab | "all" | (string & {})
 
-/** Built-in tabs in display order; a kind shows only when the workspace has one. */
-const BUILTIN_KIND_TABS: readonly BuiltinKindTab[] = [
+/** Tabs in display order; a kind shows only when the workspace has one. */
+const KIND_TABS: readonly KindTab[] = [
   "schedule",
   "webhook",
   "case_trigger",
@@ -165,36 +163,16 @@ function sortForms(
 /** A Target filter value: `workflow:<short ID>` or `agent:<preset ID>`. */
 type TargetValue = `workflow:${string}` | `agent:${string}`
 
-function isKindTab(
-  value: string | null,
-  extensionKindNames: ReadonlySet<string>
-): value is KindTab {
-  if (value === null) {
-    return false
-  }
-  return (
-    (BUILTIN_KIND_TABS as readonly string[]).includes(value) ||
-    extensionKindNames.has(value)
-  )
+function isKindTab(value: string | null): value is KindTab {
+  return value !== null && (KIND_TABS as readonly string[]).includes(value)
 }
 
 function kindTabLabel(tab: KindTab): string {
-  if (tab === "form") {
-    return "Form"
-  }
-  if (isShownTriggerKind(tab)) {
-    return TRIGGER_KINDS[tab].label
-  }
-  return findExtensionTriggerKind(tab)?.label ?? tab
+  return tab === "form" ? "Form" : TRIGGER_KINDS[tab].label
 }
 
 function KindTabIcon({ tab, className }: { tab: KindTab; className: string }) {
-  if (tab === "form") {
-    return <ClipboardListIcon className={className} />
-  }
-  const Icon = isShownTriggerKind(tab)
-    ? TRIGGER_KINDS[tab].icon
-    : (findExtensionTriggerKind(tab)?.icon ?? ZapIcon)
+  const Icon = tab === "form" ? ClipboardListIcon : TRIGGER_KINDS[tab].icon
   return <Icon className={className} />
 }
 
@@ -206,17 +184,10 @@ function KindTabIcon({ tab, className }: { tab: KindTab; className: string }) {
 function visibleKindTabs(
   counts: TriggerKindCount[],
   formCount: number | null,
-  requested: KindTab | null,
-  extensionKindNames: readonly string[]
+  requested: KindTab | null
 ): { tab: KindTab; count?: number }[] {
-  const byKind = new Map<string, number>(
-    counts.map(({ kind, count }) => [kind, count])
-  )
-  const orderedTabs: readonly KindTab[] = [
-    ...BUILTIN_KIND_TABS,
-    ...extensionKindNames,
-  ]
-  return orderedTabs.flatMap((tab): { tab: KindTab; count?: number }[] => {
+  const byKind = new Map(counts.map(({ kind, count }) => [kind, count]))
+  return KIND_TABS.flatMap((tab): { tab: KindTab; count?: number }[] => {
     if (tab === "form" && formCount === null) {
       return requested === "form" ? [{ tab }] : []
     }
@@ -277,9 +248,6 @@ export function WorkspaceTriggers() {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const canCreate = useScopeCheck("trigger:create")
-  const extensionKinds = getExtensionTriggerKinds()
-  const extensionKindNames = extensionKinds.map((item) => item.kind)
-  const extensionKindSet = new Set(extensionKindNames)
   const extraViews = getWorkspaceTriggersViews({ workspaceId })
   const kindParam = searchParams?.get("kind") ?? null
   const activeExtraView =
@@ -287,9 +255,7 @@ export function WorkspaceTriggers() {
       ? extraViews.find((view) => view.id === kindParam)
       : undefined
   const requested =
-    activeExtraView === undefined && isKindTab(kindParam, extensionKindSet)
-      ? kindParam
-      : null
+    activeExtraView === undefined && isKindTab(kindParam) ? kindParam : null
   const listSort = parseSort(searchParams)
 
   const [searchInput, setSearchInput] = useState("")
@@ -304,9 +270,7 @@ export function WorkspaceTriggers() {
   const forms = useFormTriggers(workspaceId)
   // The Form tab lists forms only; it reads the list as All does, for counts.
   const queryKind =
-    requested !== null && requested !== "form"
-      ? (requested as ShownTriggerKind)
-      : undefined
+    requested !== null && requested !== "form" ? requested : undefined
   const {
     triggers,
     locked,
@@ -333,13 +297,15 @@ export function WorkspaceTriggers() {
   const kindTabs = visibleKindTabs(
     counts ?? [],
     forms.error ? null : forms.forms.length,
-    requested,
-    extensionKindNames
+    requested
   )
-  const showTabs = kindTabs.length >= 2 || extraViews.length > 0
+  const showKindTabs = kindTabs.length >= 2
+  const showTabs = showKindTabs || extraViews.length > 0
   const countsKnown = counts !== undefined && !forms.isLoading
   const requestedShown =
-    requested !== null && showTabs && kindTabs.some((t) => t.tab === requested)
+    requested !== null &&
+    showKindTabs &&
+    kindTabs.some((t) => t.tab === requested)
   // An unknown, empty or hidden kind opens All.
   const redirecting = requested !== null && countsKnown && !requestedShown
   let tab: ListTab = "all"
@@ -576,20 +542,22 @@ export function WorkspaceTriggers() {
             className="flex h-10 w-full shrink-0 items-stretch justify-start gap-0.5 overflow-x-auto overflow-y-hidden rounded-none border-b bg-transparent p-0 px-2"
           >
             <KindTab value="all" label="All" count={allCount} />
-            {kindTabs.map(({ tab: kindTab, count }) => (
-              <KindTab
-                key={kindTab}
-                value={kindTab}
-                label={kindTabLabel(kindTab)}
-                count={count}
-                icon={
-                  <KindTabIcon
-                    tab={kindTab}
-                    className="size-3.5 text-muted-foreground"
+            {showKindTabs
+              ? kindTabs.map(({ tab: kindTab, count }) => (
+                  <KindTab
+                    key={kindTab}
+                    value={kindTab}
+                    label={kindTabLabel(kindTab)}
+                    count={count}
+                    icon={
+                      <KindTabIcon
+                        tab={kindTab}
+                        className="size-3.5 text-muted-foreground"
+                      />
+                    }
                   />
-                }
-              />
-            ))}
+                ))
+              : null}
             {extraViews.map((view) => {
               const ViewIcon = view.icon
               return (
@@ -656,14 +624,8 @@ export function WorkspaceTriggers() {
   )
 }
 
-function sourceColumnOf(tab: KindTab): string {
-  if (tab === "form") {
-    return "Source"
-  }
-  if (isShownTriggerKind(tab)) {
-    return TRIGGER_KINDS[tab].sourceColumn
-  }
-  return findExtensionTriggerKind(tab)?.sourceColumn ?? "Source"
+function sourceColumnOf(tab: ListTab): string {
+  return isShownTriggerKind(tab) ? TRIGGER_KINDS[tab].sourceColumn : "Source"
 }
 
 /** The workspace's workflows and agents, for the Target filter. */

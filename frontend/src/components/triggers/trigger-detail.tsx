@@ -181,20 +181,33 @@ function TriggerDetailBody({
   }
   const canRunTarget = useCanRunTarget()
   // Putting the trigger online makes every online target live, so the API
-  // checks the execute scope of each built-in target type.
-  const blockedTarget =
-    trigger.status === "offline"
-      ? trigger.bindings.find(
-          (binding) =>
-            binding.status === "online" &&
-            (binding.target_type === "workflow" ||
-              binding.target_type === "agent") &&
-            canRunTarget(binding.target_type) !== true
-        )
-      : undefined
-  const onlineBlockedReason = blockedTarget
-    ? `You need permission to ${RUN_ACTION_BY_TARGET[blockedTarget.target_type]} to put this trigger online.`
-    : undefined
+  // checks the execute scope of each target type.
+  let onlineBlockedReason: string | undefined
+  if (trigger.status === "offline") {
+    for (const binding of trigger.bindings) {
+      if (binding.status !== "online") {
+        continue
+      }
+      if (
+        binding.target_type === "workflow" ||
+        binding.target_type === "agent"
+      ) {
+        if (canRunTarget(binding.target_type) !== true) {
+          onlineBlockedReason = `You need permission to ${RUN_ACTION_BY_TARGET[binding.target_type]} to put this trigger online.`
+          break
+        }
+      } else {
+        const extTarget = findExtensionTargetType(binding.target_type)
+        if (
+          extTarget?.executeScope &&
+          hasScopes([extTarget.executeScope]) !== true
+        ) {
+          onlineBlockedReason = `You need permission (${extTarget.executeScope}) to put this trigger online.`
+          break
+        }
+      }
+    }
+  }
 
   function selectTab(next: string) {
     const params = new URLSearchParams(searchParams?.toString())
@@ -519,6 +532,7 @@ function TargetRow({
 }) {
   const canUpdate = useScopeCheck("trigger:update")
   const canDelete = useScopeCheck("trigger:delete")
+  const hasScopes = useHasScopes()
   const { updateBinding, deleteBinding } = useTriggerMutations(workspaceId)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const canRunTarget = useCanRunTarget()
@@ -528,12 +542,17 @@ function TargetRow({
   const extensionTarget = isBuiltinTarget
     ? undefined
     : findExtensionTargetType(binding.target_type)
-  const onlineBlockedReason =
-    binding.status === "offline" &&
-    isBuiltinTarget &&
-    canRunTarget(binding.target_type) !== true
-      ? `You need permission to ${RUN_ACTION_BY_TARGET[binding.target_type]} to put this target online.`
-      : undefined
+  let onlineBlockedReason: string | undefined
+  if (binding.status === "offline") {
+    if (isBuiltinTarget && canRunTarget(binding.target_type) !== true) {
+      onlineBlockedReason = `You need permission to ${RUN_ACTION_BY_TARGET[binding.target_type]} to put this target online.`
+    } else if (
+      extensionTarget?.executeScope &&
+      hasScopes([extensionTarget.executeScope]) !== true
+    ) {
+      onlineBlockedReason = `You need permission (${extensionTarget.executeScope}) to put this target online.`
+    }
+  }
   let Icon = WorkflowIcon
   let targetLabel = "Workflow"
   if (isAgent) {

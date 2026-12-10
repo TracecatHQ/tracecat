@@ -46,7 +46,7 @@ async def test_no_hooks_returns_without_touching_session(
     await delete_hooks.run_workspace_delete_hooks(fake_session, uuid.uuid4())
 
     assert dict(delete_hooks.load_workspace_delete_hooks()) == {}
-    fake_session.assert_not_called()
+    assert fake_session.mock_calls == []
 
 
 @pytest.mark.anyio
@@ -75,6 +75,20 @@ async def test_hooks_load_sorted_and_accept_async_callable_objects(
     assert order == ["alpha", "beta"]
 
 
+async def _bad_zero_args() -> None:
+    return None
+
+
+async def _bad_one_arg(session: AsyncSession) -> None:
+    _ = session
+
+
+async def _bad_three_args(
+    session: AsyncSession, workspace_id: uuid.UUID, extra: str
+) -> None:
+    _ = (session, workspace_id, extra)
+
+
 @pytest.mark.parametrize(
     ("entries", "error"),
     [
@@ -83,8 +97,20 @@ async def test_hooks_load_sorted_and_accept_async_callable_objects(
         ([_entry("not_callable", object())], TypeError),
         ([_entry("sync_fn", lambda session, ws_id: None)], TypeError),
         ([_entry("bare_class", type("Bare", (), {}))], TypeError),
+        ([_entry("zero_args", _bad_zero_args)], TypeError),
+        ([_entry("one_arg", _bad_one_arg)], TypeError),
+        ([_entry("three_args", _bad_three_args)], TypeError),
     ],
-    ids=["invalid_name", "duplicate_name", "not_callable", "sync_fn", "bare_class"],
+    ids=[
+        "invalid_name",
+        "duplicate_name",
+        "not_callable",
+        "sync_fn",
+        "bare_class",
+        "zero_args",
+        "one_arg",
+        "three_args",
+    ],
 )
 def test_invalid_hooks_fail_closed(
     monkeypatch: pytest.MonkeyPatch,

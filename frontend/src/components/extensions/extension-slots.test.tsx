@@ -52,8 +52,22 @@ jest.mock("@/client", () => ({
   })),
 }))
 
+let mockGrantedScopes = new Set<string>(["trigger:create", "trigger:update"])
+
 jest.mock("@/components/auth/scope-guard", () => ({
-  useScopeCheck: () => true,
+  useScopeCheck: (scope: string) => mockGrantedScopes.has(scope),
+}))
+
+jest.mock("@/providers/scopes", () => ({
+  useOptionalScopes: () => ({
+    scopes: mockGrantedScopes,
+    isLoading: false,
+    error: null,
+    hasScope: (scope: string) => mockGrantedScopes.has(scope),
+    hasAnyScope: (list: string[]) => list.some((s) => mockGrantedScopes.has(s)),
+    hasAllScopes: (list: string[]) =>
+      list.every((s) => mockGrantedScopes.has(s)),
+  }),
 }))
 
 jest.mock("@/hooks/use-entitlements", () => ({
@@ -103,7 +117,11 @@ function renderWithClient(ui: ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
+  return render(ui, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  })
 }
 
 function makeExtensionTrigger(overrides?: Partial<TriggerRead>): TriggerRead {
@@ -131,6 +149,16 @@ function resetExtensions() {
 beforeEach(() => {
   jest.clearAllMocks()
   resetExtensions()
+  mockGrantedScopes = new Set<string>([
+    "trigger:create",
+    "trigger:read",
+    "trigger:update",
+    "trigger:delete",
+    "workflow:read",
+    "workflow:execute",
+    "agent:read",
+    "agent:execute",
+  ])
   mockSearchParams = new URLSearchParams()
   mockTriggersListTriggers.mockResolvedValue({
     items: [],
@@ -500,5 +528,134 @@ describe("Triggers UI extension slot integration", () => {
     expect(
       screen.getByText("Diagnostics panel for Custom intake")
     ).toBeInTheDocument()
+  })
+
+  it("gates extension trigger kinds and target types on arbitrary custom scopes", async () => {
+    const user = userEvent.setup()
+    const trigger = makeExtensionTrigger()
+
+    mockExtensions.triggerKinds = [
+      {
+        kind: "custom_stream",
+        label: "Custom stream",
+        description: "Needs custom scope.",
+        icon: RadioIcon,
+        scopes: { create: ["custom:stream:create"] },
+        CreateForm: ({ formId }) => <form id={formId} />,
+      },
+    ]
+    mockExtensions.triggerTargetTypes = [
+      {
+        type: "custom_target",
+        label: "Custom target",
+        icon: LayersIcon,
+        executeScope: "custom:target:execute",
+        AddForm: ({ formId }) => <form id={formId}>Custom form</form>,
+      },
+    ]
+
+    // Without custom scope, create kind option and add-target submit are disabled.
+    const { rerender: rerenderCreate } = renderWithClient(
+      <CreateTriggerDialog open={true} onOpenChange={jest.fn()} />
+    )
+    expect(
+      screen.getByRole("button", { name: /Custom stream/i })
+    ).toBeDisabled()
+
+    mockGrantedScopes.add("custom:stream:create")
+    rerenderCreate(<CreateTriggerDialog open={true} onOpenChange={jest.fn()} />)
+    expect(screen.getByRole("button", { name: /Custom stream/i })).toBeEnabled()
+
+    renderWithClient(
+      <AddTargetDialog
+        workspaceId="ws-1"
+        trigger={trigger}
+        open={true}
+        onOpenChange={jest.fn()}
+      />
+    )
+    await user.click(screen.getByRole("button", { name: "Custom target" }))
+    expect(screen.getByText(/custom:target:execute/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Add target" })).toBeDisabled()
+  })
+
+  it("falls back to workflow when an active extension target stops being attachable", async () => {
+    const user = userEvent.setup()
+    let attachable = true
+    const trigger = makeExtensionTrigger()
+
+    mockExtensions.triggerTargetTypes = [
+      {
+        type: "custom_target",
+        label: "Custom target",
+        icon: LayersIcon,
+        canAttachToTrigger: () => attachable,
+        AddForm: ({ formId }) => <form id={formId}>Custom form</form>,
+      },
+    ]
+
+    const { rerender } = renderWithClient(
+      <AddTargetDialog
+        workspaceId="ws-1"
+        trigger={trigger}
+        open={true}
+        onOpenChange={jest.fn()}
+      />
+    )
+    await user.click(screen.getByRole("button", { name: "Custom target" }))
+    expect(screen.getByText("Custom form")).toBeInTheDocument()
+
+    // Extension target becomes unattachable: dialog cleanly falls back to workflow.
+    attachable = false
+    rerender(
+      <AddTargetDialog
+        workspaceId="ws-1"
+        trigger={{ ...trigger }}
+        open={true}
+        onOpenChange={jest.fn()}
+      />
+    )
+    expect(screen.queryByText("Custom form")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Add target" }))
+    expect(screen.getByText("Pick a workflow.")).toBeInTheDocument()
+  })
+
+  it("does not forward extension kind params to GET /triggers and hides single kind tab beside extra views", async () => {
+    mockTriggersListTriggers.mockResolvedValue({
+      items: [],
+      counts: [{ kind: "webhook", count: 2 }],
+      locked: [],
+      has_more: false,
+    })
+    mockExtensions.triggerKinds = [
+      {
+        kind: "custom_stream",
+        label: "Custom stream",
+        description: "Collects signals.",
+        icon: RadioIcon,
+      },
+    ]
+    mockExtensions.extraViews = [
+      {
+        id: "extra-overview",
+        placement: "workspace-triggers",
+        label: "Extra view",
+        Component: () => <div>Extra view body</div>,
+      },
+    ]
+    mockSearchParams = new URLSearchParams("kind=custom_stream")
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(
+      await screen.findByRole("tab", { name: "Extra view" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("tab", { name: /Webhook/i })
+    ).not.toBeInTheDocument()
+    for (const call of mockTriggersListTriggers.mock.calls) {
+      const arg = call[0] as { query?: { kind?: string } } | undefined
+      expect(arg?.query?.kind).toBeUndefined()
+    }
   })
 })

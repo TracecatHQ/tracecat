@@ -80,6 +80,12 @@ def load_workspace_delete_hooks() -> Mapping[str, WorkspaceDeleteHook]:
             raise TypeError(
                 f"Workspace delete hook {entry.name} must be an async callable"
             )
+        try:
+            inspect.signature(hook).bind(None, None)
+        except (TypeError, ValueError) as exc:
+            raise TypeError(
+                f"Workspace delete hook {entry.name} must accept (session, workspace_id)"
+            ) from exc
         hooks[entry.name] = hook
     return MappingProxyType(hooks)
 

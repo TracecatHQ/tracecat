@@ -152,6 +152,11 @@ export interface TriggerTargetTypeExtension {
   label: string
   /** Icon shown in target tabs, rows, and chips. */
   icon: LucideIcon
+  /**
+   * Optional scope required (in addition to `trigger:update`) to add this
+   * target type or put a trigger/binding using it online.
+   */
+  executeScope?: string
   /** Optional href for linking to the target from a target row. */
   getHref?: (workspaceId: string, binding: TriggerBindingRead) => string
   /** Optional form rendered inside `AddTargetDialog` when this type is selected. */
@@ -162,7 +167,10 @@ export interface TriggerTargetTypeExtension {
 
 /** An extra tab/view contributed to `TriggerDetail`. */
 export interface TriggerDetailViewExtension {
-  /** Unique tab identifier used in the `?tab=` search param. */
+  /**
+   * Unique tab identifier used in the `?tab=` search param. Reserved built-in
+   * tab IDs (`overview`, `runs`, `stopped-events`) are ignored.
+   */
   id: string
   placement: "trigger-detail"
   label: string
@@ -174,7 +182,10 @@ export interface TriggerDetailViewExtension {
 
 /** An extra tab/view contributed to `WorkspaceTriggers`. */
 export interface WorkspaceTriggersViewExtension {
-  /** Unique view identifier used in the `?kind=` search param. */
+  /**
+   * Unique view identifier used in the `?kind=` search param. Reserved IDs
+   * (`all`, `form`, and built-in trigger kinds) are ignored.
+   */
   id: string
   placement: "workspace-triggers"
   label: string
