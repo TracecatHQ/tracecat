@@ -1,0 +1,32 @@
+"""Domain types for LLM usage and cost accounting."""
+
+import uuid
+from dataclasses import dataclass
+from decimal import Decimal
+
+from tracecat.identifiers import OrganizationID, WorkspaceID
+
+
+@dataclass(frozen=True, slots=True)
+class LLMUsage:
+    """Tokens and any response-reported cost of one LLM call.
+
+    ``input_tokens`` excludes cache reads and writes, so the four counts are
+    disjoint and each is billed at its own rate. ``reported_cost_usd`` is
+    trusted only for providers that report their billed amount.
+    """
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    reported_cost_usd: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LLMUsageAttribution:
+    """Agent session, and its tenant, that LLM call usage is recorded against."""
+
+    session_id: uuid.UUID
+    workspace_id: WorkspaceID
+    organization_id: OrganizationID

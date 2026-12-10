@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import orjson
 import pytest
+from pydantic import TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,12 +19,19 @@ from tracecat.agent.bedrock import (
     BedrockSubscription,
     BedrockSubscriptionStatus,
 )
+from tracecat.agent.catalog import router as catalog_router
 from tracecat.agent.catalog.schemas import (
+    AgentCatalogAdminListResponse,
+    AgentCatalogAdminRead,
+    AgentCatalogRead,
+    AgentCatalogTokenRates,
+    AgentCatalogUpdate,
     BedrockCatalogUpdate,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.catalog.types import ModelKey, ModelLifecycle, ModelReplacement
 from tracecat.auth.types import Role
+from tracecat.authz.scopes import EDITOR_SCOPES, ORG_ADMIN_SCOPES, VIEWER_SCOPES
 from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     AgentCatalog,
@@ -33,6 +41,7 @@ from tracecat.db.models import (
     OrganizationSetting,
 )
 from tracecat.exceptions import (
+    ScopeDeniedError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
@@ -55,19 +64,23 @@ def _enable(
     )
 
 
-def _user_role(organization_id: uuid.UUID) -> Role:
+def _user_role(
+    organization_id: uuid.UUID, *, scopes: frozenset[str] = frozenset({"*"})
+) -> Role:
     return Role(
         type="user",
         organization_id=organization_id,
         user_id=uuid.uuid4(),
         service_id="tracecat-api",
-        scopes=frozenset({"*"}),
+        scopes=scopes,
     )
 
 
 @contextmanager
-def _acting_as(organization_id: uuid.UUID) -> Iterator[None]:
-    token = ctx_role.set(_user_role(organization_id))
+def _acting_as(
+    organization_id: uuid.UUID, *, role: Role | None = None
+) -> Iterator[None]:
+    token = ctx_role.set(role or _user_role(organization_id))
     try:
         yield
     finally:
@@ -1162,3 +1175,195 @@ async def test_resolve_model_replacement_reads_only_what_the_status_needs(
 
     assert read_setting.called is reads_setting
     assert lookup.called is looks_up_replacement
+
+
+def _patch_body(model_provider: str, **fields: object) -> AgentCatalogUpdate:
+    return TypeAdapter(AgentCatalogUpdate).validate_python(
+        {"model_provider": model_provider, **fields}
+    )
+
+
+_RATES = {"input_cost_per_token": 1e-6, "output_cost_per_token": 4e-6}
+
+
+async def _row_with_rates(session: AsyncSession, org_id: uuid.UUID) -> AgentCatalog:
+    row = _catalog(org_id, "azure_openai", "gpt-4o-rates")
+    row.customer_rates = _RATES
+    session.add(row)
+    await session.commit()
+    return row
+
+
+@pytest.mark.anyio
+async def test_org_admin_reads_and_sets_customer_rates(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    org_id = svc_organization.id
+    role = _user_role(org_id, scopes=ORG_ADMIN_SCOPES)
+    row = await _row_with_rates(session, org_id)
+    new_rates = {
+        "input_cost_per_token": 2e-6,
+        "output_cost_per_token": 8e-6,
+        "cache_read_input_token_cost": None,
+        "cache_creation_input_token_cost": None,
+    }
+
+    async def patch(**fields: object) -> AgentCatalogAdminRead:
+        read = await catalog_router.update_catalog_entry(
+            catalog_id=row.id,
+            role=role,
+            session=session,
+            params=_patch_body("azure_openai", **fields),
+        )
+        assert isinstance(read, AgentCatalogAdminRead)
+        return read
+
+    with _acting_as(org_id, role=role):
+        listed = await catalog_router.list_catalog(
+            role=role,
+            session=session,
+            provider="azure_openai",
+            model_name="gpt-4o-rates",
+            cursor=None,
+            limit=50,
+        )
+        read = await catalog_router.get_catalog_entry(
+            catalog_id=row.id, role=role, session=session
+        )
+        updated = await patch(deployment_name="gpt-4o-v2", customer_rates=new_rates)
+        kept = await patch(deployment_name="gpt-4o-v3")
+        cleared = await patch(deployment_name="gpt-4o-v3", customer_rates=None)
+
+    assert isinstance(listed, AgentCatalogAdminListResponse)
+    [listed_row] = listed.items
+    assert listed_row.customer_rates is not None
+    assert isinstance(read, AgentCatalogAdminRead)
+    assert read.customer_rates is not None
+    assert read.customer_rates.model_dump(exclude_none=True) == _RATES
+    assert updated.customer_rates is not None
+    assert updated.customer_rates.model_dump() == new_rates
+    assert kept.customer_rates == updated.customer_rates
+    assert cleared.customer_rates is None
+    # Rates live in their own column, never in the metadata.
+    assert cleared.model_metadata == {"deployment_name": "gpt-4o-v3"}
+
+
+@pytest.mark.anyio
+async def test_org_wide_viewer_gets_no_customer_rates_and_cannot_set_them(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    org_id = svc_organization.id
+    role = _user_role(org_id, scopes=VIEWER_SCOPES)
+    row = await _row_with_rates(session, org_id)
+
+    listed = await catalog_router.list_catalog(
+        role=role,
+        session=session,
+        provider="azure_openai",
+        model_name="gpt-4o-rates",
+        cursor=None,
+        limit=50,
+    )
+    read = await catalog_router.get_catalog_entry(
+        catalog_id=row.id, role=role, session=session
+    )
+    with pytest.raises(ScopeDeniedError):
+        await catalog_router.update_catalog_entry(
+            catalog_id=row.id,
+            role=role,
+            session=session,
+            params=_patch_body(
+                "azure_openai", deployment_name="gpt-4o", customer_rates=None
+            ),
+        )
+
+    assert [type(item) for item in listed.items] == [AgentCatalogRead]
+    assert type(read) is AgentCatalogRead
+    assert "customer_rates" not in read.model_dump()
+    await session.refresh(row)
+    assert row.customer_rates == _RATES
+
+
+@pytest.mark.anyio
+async def test_org_wide_editor_patches_metadata_but_not_customer_rates(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    org_id = svc_organization.id
+    role = _user_role(org_id, scopes=EDITOR_SCOPES)
+    with _acting_as(org_id):
+        row = await AgentCatalogService(session=session).create_catalog_entry(
+            org_id=org_id,
+            model_provider="azure_openai",
+            model_name="gpt-4o-editor",
+            metadata={"deployment_name": "gpt-4o"},
+            customer_rates=AgentCatalogTokenRates.model_validate(_RATES),
+        )
+
+    with _acting_as(org_id, role=role):
+        with pytest.raises(ScopeDeniedError) as create_denied:
+            await AgentCatalogService(session=session).create_catalog_entry(
+                org_id=org_id,
+                model_provider="azure_openai",
+                model_name="gpt-4o-editor-rated",
+                metadata={"deployment_name": "gpt-4o"},
+                customer_rates=AgentCatalogTokenRates.model_validate(_RATES),
+            )
+        with pytest.raises(ScopeDeniedError) as denied:
+            await catalog_router.update_catalog_entry(
+                catalog_id=row.id,
+                role=role,
+                session=session,
+                params=_patch_body(
+                    "azure_openai", deployment_name="gpt-4o", customer_rates=None
+                ),
+            )
+        renamed = await catalog_router.update_catalog_entry(
+            catalog_id=row.id,
+            role=role,
+            session=session,
+            params=_patch_body("azure_openai", deployment_name="gpt-4o-v2"),
+        )
+
+    assert create_denied.value.missing_scopes == ["org:update"]
+    assert denied.value.missing_scopes == ["org:update"]
+    assert type(renamed) is AgentCatalogRead
+    assert renamed.model_metadata == {"deployment_name": "gpt-4o-v2"}
+    assert row.customer_rates is not None
+    assert row.customer_rates.items() >= _RATES.items()
+
+
+@pytest.mark.anyio
+async def test_retargeting_a_bedrock_row_clears_written_back_list_rates(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    org_id = svc_organization.id
+    service = AgentCatalogService(session=session)
+    metadata = {"model_id": "anthropic.claude-sonnet-4-5-20250929-v1:0"}
+    list_rates = {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}
+    with _acting_as(org_id):
+        row = await service.create_catalog_entry(
+            org_id=org_id,
+            model_provider="bedrock",
+            model_name="retarget-bedrock",
+            metadata={**metadata, **list_rates},
+        )
+        same_model = await service.update_catalog_entry(
+            row,
+            org_id=org_id,
+            expected_provider="bedrock",
+            metadata={**metadata, "display_name": "Renamed"},
+        )
+        assert (same_model.model_metadata or {}).items() >= list_rates.items()
+
+        retargeted = await service.update_catalog_entry(
+            row,
+            org_id=org_id,
+            expected_provider="bedrock",
+            metadata={"model_id": "anthropic.claude-haiku-4-5-20251001-v1:0"},
+        )
+
+    assert not set(list_rates) & set(retargeted.model_metadata or {})

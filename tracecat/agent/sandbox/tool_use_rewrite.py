@@ -13,6 +13,7 @@ from typing import Any
 import orjson
 
 from tracecat.agent.common.tool_inputs import READ_TOOL_NAME, sanitize_read_tool_input
+from tracecat.agent.sandbox.sse import SSEFrameBuffer, sse_data
 
 MESSAGES_PATH = "/v1/messages"
 
@@ -102,7 +103,7 @@ class ToolUseStreamRewriter:
     ) -> None:
         self._rewrite_read = rewrite_read
         self._held_error_types = held_error_types
-        self._buffer = b""
+        self._frames = SSEFrameBuffer()
         self._pending: dict[int, _PendingToolUse] = {}
         self.error: dict[str, Any] | None = None
         self.held_error: dict[str, Any] | None = None
@@ -116,28 +117,20 @@ class ToolUseStreamRewriter:
 
     def feed(self, chunk: bytes) -> bytes:
         """Consume upstream bytes and return the bytes ready to forward."""
-        self._buffer += chunk
-        out: list[bytes] = []
-        while True:
-            end = self._buffer.find(b"\n\n")
-            if end == -1:
-                break
-            event = self._buffer[: end + 2]
-            self._buffer = self._buffer[end + 2 :]
-            out.append(self._handle_event(event))
-        return b"".join(out)
+        return b"".join(
+            self._handle_event(event) for event in self._frames.frames(chunk)
+        )
 
     def flush(self) -> bytes:
         """Return anything still buffered once the upstream stream ends."""
         out = [event for pending in self._pending.values() for event in pending.events]
         self._pending.clear()
-        out.append(self._buffer)
-        self._buffer = b""
+        out.append(self._frames.remainder())
         return b"".join(out)
 
     def _handle_event(self, event: bytes) -> bytes:
         self.event_count += 1
-        payload = _sse_data(event)
+        payload = sse_data(event)
         if payload is None:
             # Comments and pings carry no block index; forward them as-is.
             return event
@@ -236,20 +229,6 @@ class ToolUseStreamRewriter:
             stop_event,
         ]
         return b"".join(events)
-
-
-def _sse_data(event: bytes) -> dict[str, Any] | None:
-    """Parse the JSON ``data:`` payload of one SSE frame, if it has one."""
-    data_lines = [
-        line[5:].strip() for line in event.split(b"\n") if line.startswith(b"data:")
-    ]
-    if not data_lines:
-        return None
-    try:
-        payload = orjson.loads(b"\n".join(data_lines))
-    except orjson.JSONDecodeError:
-        return None
-    return payload if isinstance(payload, dict) else None
 
 
 def _sse_event(event_type: str, payload: dict[str, Any]) -> bytes:

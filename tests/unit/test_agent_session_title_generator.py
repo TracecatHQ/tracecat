@@ -11,7 +11,7 @@ from tracecat.agent.llm import (
     LLMCompletionError,
     ResolvedCompletionTarget,
     _call_litellm,
-    _extract_chat_completion_content,
+    _read_chat_completion,
     complete_with_target,
     resolve_default_model_target,
 )
@@ -59,6 +59,7 @@ async def test_generate_session_title_returns_sanitized_output() -> None:
             user_prompt="The worker API keeps failing",
             session=AsyncMock(),
             role=AsyncMock(),
+            agent_session_id=uuid.uuid4(),
         )
 
     assert title == "Investigate API errors in worker"
@@ -79,6 +80,7 @@ async def test_generate_session_title_raises_on_llm_error() -> None:
                 user_prompt="Find root cause",
                 session=AsyncMock(),
                 role=AsyncMock(),
+                agent_session_id=uuid.uuid4(),
             )
 
 
@@ -91,6 +93,7 @@ async def test_generate_session_title_skips_empty_prompt() -> None:
                 user_prompt="   ",
                 session=AsyncMock(),
                 role=AsyncMock(),
+                agent_session_id=uuid.uuid4(),
             )
             is None
         )
@@ -108,6 +111,7 @@ async def test_generate_session_title_returns_none_for_empty_sanitized_output() 
                 user_prompt="Find root cause",
                 session=AsyncMock(),
                 role=AsyncMock(),
+                agent_session_id=uuid.uuid4(),
             )
             is None
         )
@@ -199,9 +203,7 @@ def test_extract_chat_completion_content_handles_reasoning_model_responses() -> 
             ]
         },
     )
-    assert (
-        _extract_chat_completion_content(with_content) == "Triage high severity alert"
-    )
+    assert _read_chat_completion(with_content)[0] == "Triage high severity alert"
 
     empty_content = httpx.Response(
         200,
@@ -218,7 +220,7 @@ def test_extract_chat_completion_content_handles_reasoning_model_responses() -> 
             ]
         },
     )
-    assert _extract_chat_completion_content(empty_content) == ""
+    assert _read_chat_completion(empty_content)[0] == ""
 
     null_content = httpx.Response(
         200,
@@ -235,7 +237,7 @@ def test_extract_chat_completion_content_handles_reasoning_model_responses() -> 
             ]
         },
     )
-    assert _extract_chat_completion_content(null_content) == ""
+    assert _read_chat_completion(null_content)[0] == ""
 
 
 def test_extract_chat_completion_content_rejects_non_text_or_malformed() -> None:
@@ -244,11 +246,11 @@ def test_extract_chat_completion_content_rejects_non_text_or_malformed() -> None
         json={"choices": [{"message": {"role": "assistant", "content": 123}}]},
     )
     with pytest.raises(LLMCompletionError, match="not text"):
-        _extract_chat_completion_content(non_text)
+        _read_chat_completion(non_text)[0]
 
     malformed = httpx.Response(200, json={"choices": []})
     with pytest.raises(LLMCompletionError, match="malformed"):
-        _extract_chat_completion_content(malformed)
+        _read_chat_completion(malformed)[0]
 
 
 @pytest.mark.anyio
@@ -334,6 +336,7 @@ async def test_resolve_default_model_target_and_complete_with_target() -> None:
     )
 
     call_litellm = AsyncMock(return_value=' "Triage login failures" ')
+    agent_session_id = uuid.uuid4()
     with (
         patch("tracecat.agent.llm.mint_llm_token", return_value="jwt-token") as mint,
         patch("tracecat.agent.llm._call_litellm", call_litellm),
@@ -342,6 +345,7 @@ async def test_resolve_default_model_target_and_complete_with_target() -> None:
             user_prompt="Users cannot sign in",
             target=target,
             role=role,
+            agent_session_id=agent_session_id,
         )
 
     assert title == "Triage login failures"
@@ -349,6 +353,7 @@ async def test_resolve_default_model_target_and_complete_with_target() -> None:
     assert mint.call_args is not None
     assert mint.call_args.kwargs["workspace_id"] == role.workspace_id
     assert mint.call_args.kwargs["organization_id"] == role.organization_id
+    assert mint.call_args.kwargs["session_id"] == agent_session_id
     assert mint.call_args.kwargs["model"] == get_litellm_route_model(
         model_name="gpt-4o-mini",
         model_provider="openai",
@@ -429,13 +434,14 @@ async def test_resolved_target_hides_api_key_in_repr_and_routes_passthrough() ->
     )
     assert "sk-super-secret" not in repr(target)
 
-    call_passthrough = AsyncMock(return_value="Passthrough title")
+    call_passthrough = AsyncMock(return_value=("Passthrough title", None))
     with patch("tracecat.agent.llm._call_passthrough", call_passthrough):
         result = await complete_with_target(
             target=target,
             prompt="Check alert",
             system_prompt="Summarize",
             role=role,
+            agent_session_id=uuid.uuid4(),
             max_tokens=TITLE_GEN_MAX_TOKENS,
             timeout_seconds=12.5,
         )

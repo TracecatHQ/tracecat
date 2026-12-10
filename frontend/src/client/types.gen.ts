@@ -448,6 +448,33 @@ export type AgentCancelControl = {
 }
 
 /**
+ * Org-settings catalog entries, with negotiated rates, and pagination.
+ */
+export type AgentCatalogAdminListResponse = {
+  items: Array<AgentCatalogAdminRead>
+  next_cursor?: string | null
+}
+
+/**
+ * Catalog entry with the negotiated rates only org admins may read.
+ */
+export type AgentCatalogAdminRead = {
+  id: string
+  custom_provider_id: string | null
+  organization_id: string | null
+  model_provider: string
+  model_name: string
+  model_metadata: {
+    [key: string]: unknown
+  } | null
+  customer_rates?: AgentCatalogTokenRates | null
+  /**
+   * Deprecation of a platform model; ``None`` while it is current.
+   */
+  readonly lifecycle: ModelLifecycleRead | null
+}
+
+/**
  * List catalog entries with pagination.
  */
 export type AgentCatalogListResponse = {
@@ -471,6 +498,16 @@ export type AgentCatalogRead = {
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+}
+
+/**
+ * USD per-token rates.
+ */
+export type AgentCatalogTokenRates = {
+  input_cost_per_token: number
+  output_cost_per_token: number
+  cache_read_input_token_cost?: number | null
+  cache_creation_input_token_cost?: number | null
 }
 
 /**
@@ -2622,6 +2659,10 @@ export type AwsSnsSourceConfig = {
  */
 export type AzureAICatalogCreate = {
   display_name?: string | null
+  /**
+   * Rates to store; on update, null clears them.
+   */
+  customer_rates?: AgentCatalogTokenRates | null
   model_provider: "azure_ai"
   model_name: string
   azure_ai_model_name: string
@@ -2629,6 +2670,10 @@ export type AzureAICatalogCreate = {
 
 export type AzureAICatalogUpdate = {
   display_name?: string | null
+  /**
+   * Rates to store; on update, null clears them.
+   */
+  customer_rates?: AgentCatalogTokenRates | null
   model_provider: "azure_ai"
   azure_ai_model_name: string
 }
@@ -2671,6 +2716,10 @@ export type AzureKeyVaultStoreUpdate = {
  */
 export type AzureOpenAICatalogCreate = {
   display_name?: string | null
+  /**
+   * Rates to store; on update, null clears them.
+   */
+  customer_rates?: AgentCatalogTokenRates | null
   model_provider: "azure_openai"
   model_name: string
   deployment_name: string
@@ -2678,6 +2727,10 @@ export type AzureOpenAICatalogCreate = {
 
 export type AzureOpenAICatalogUpdate = {
   display_name?: string | null
+  /**
+   * Rates to store; on update, null clears them.
+   */
+  customer_rates?: AgentCatalogTokenRates | null
   model_provider: "azure_openai"
   deployment_name: string
 }
@@ -2695,6 +2748,10 @@ export type BatchPositionUpdate = {
  */
 export type BedrockCatalogCreate = {
   display_name?: string | null
+  /**
+   * Rates to store; on update, null clears them.
+   */
+  customer_rates?: AgentCatalogTokenRates | null
   model_provider: "bedrock"
   model_name: string
   inference_profile_id?: string | null
@@ -2704,6 +2761,10 @@ export type BedrockCatalogCreate = {
 
 export type BedrockCatalogUpdate = {
   display_name?: string | null
+  /**
+   * Rates to store; on update, null clears them.
+   */
+  customer_rates?: AgentCatalogTokenRates | null
   model_provider: "bedrock"
   inference_profile_id?: string | null
   model_id?: string | null
@@ -17920,6 +17981,10 @@ export type VersionDiff = {
  */
 export type VertexAICatalogCreate = {
   display_name?: string | null
+  /**
+   * Rates to store; on update, null clears them.
+   */
+  customer_rates?: AgentCatalogTokenRates | null
   model_provider: "vertex_ai"
   model_name: string
   vertex_model: string
@@ -17927,6 +17992,10 @@ export type VertexAICatalogCreate = {
 
 export type VertexAICatalogUpdate = {
   display_name?: string | null
+  /**
+   * Rates to store; on update, null clears them.
+   */
+  customer_rates?: AgentCatalogTokenRates | null
   model_provider: "vertex_ai"
   vertex_model: string
 }
@@ -20710,7 +20779,9 @@ export type ListCatalogData = {
   provider?: string | null
 }
 
-export type ListCatalogResponse = AgentCatalogListResponse
+export type ListCatalogResponse =
+  | AgentCatalogAdminListResponse
+  | AgentCatalogListResponse
 
 export type CreateCatalogEntryData = {
   requestBody:
@@ -20720,13 +20791,15 @@ export type CreateCatalogEntryData = {
     | VertexAICatalogCreate
 }
 
-export type CreateCatalogEntryResponse = AgentCatalogRead
+export type CreateCatalogEntryResponse =
+  | AgentCatalogAdminRead
+  | AgentCatalogRead
 
 export type GetCatalogEntryData = {
   catalogId: string
 }
 
-export type GetCatalogEntryResponse = AgentCatalogRead
+export type GetCatalogEntryResponse = AgentCatalogAdminRead | AgentCatalogRead
 
 export type UpdateCatalogEntryData = {
   catalogId: string
@@ -20737,7 +20810,9 @@ export type UpdateCatalogEntryData = {
     | VertexAICatalogUpdate
 }
 
-export type UpdateCatalogEntryResponse = AgentCatalogRead
+export type UpdateCatalogEntryResponse =
+  | AgentCatalogAdminRead
+  | AgentCatalogRead
 
 export type DeleteCatalogEntryData = {
   catalogId: string
@@ -27696,7 +27771,7 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        200: AgentCatalogListResponse
+        200: AgentCatalogAdminListResponse | AgentCatalogListResponse
         /**
          * Validation Error
          */
@@ -27709,7 +27784,7 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        201: AgentCatalogRead
+        201: AgentCatalogAdminRead | AgentCatalogRead
         /**
          * Validation Error
          */
@@ -27724,7 +27799,7 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        200: AgentCatalogRead
+        200: AgentCatalogAdminRead | AgentCatalogRead
         /**
          * Validation Error
          */
@@ -27737,7 +27812,7 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        200: AgentCatalogRead
+        200: AgentCatalogAdminRead | AgentCatalogRead
         /**
          * Validation Error
          */

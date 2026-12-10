@@ -307,6 +307,7 @@ async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
             user_prompt=plan.prompt,
             target=plan.target,
             role=plan.service_role,
+            agent_session_id=plan.session_id,
         )
     except AUTO_TITLE_EXPECTED_ERRORS as e:
         log.warning(
@@ -2218,6 +2219,7 @@ class AgentSessionService(BaseWorkspaceService):
                 user_prompt=prompt,
                 session=self.session,
                 role=service_role,
+                agent_session_id=session_id,
             )
         except AUTO_TITLE_EXPECTED_ERRORS as e:
             logger.warning(

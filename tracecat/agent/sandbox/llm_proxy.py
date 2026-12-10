@@ -74,6 +74,10 @@ from tracecat.agent.gateway_providers import (
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
+from tracecat.agent.sandbox.llm_usage_meter import (
+    LLMUsageRecorder,
+    prepare_metered_request,
+)
 from tracecat.agent.sandbox.shim_entrypoint import HTTPRequestError, read_http_request
 from tracecat.agent.sandbox.tool_use_rewrite import (
     MESSAGES_PATH,
@@ -82,6 +86,7 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
 )
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig
+from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.logger import logger
 from tracecat.network import DisallowedUrlError
@@ -269,6 +274,8 @@ def _log_read_timeout(
 class ParsedRequest(TypedDict):
     method: str
     path: str
+    # ``path`` without its query string, for route matching.
+    route_path: str
     headers: dict[str, str]
     body: bytes
 
@@ -1200,7 +1207,7 @@ class _UpstreamTrace:
 def _upstream_span(
     *,
     method: str,
-    path: str,
+    route_path: str,
     route_is_direct: bool,
     trace_request_id: str,
     attempt: int,
@@ -1219,7 +1226,7 @@ def _upstream_span(
         kind=SpanKind.CLIENT,
         attributes={
             "http.request.method": method,
-            "http.route": path.split("?", 1)[0],
+            "http.route": route_path,
             "tracecat.agent.llm_proxy.route": "direct"
             if route_is_direct
             else "managed",
@@ -1244,10 +1251,9 @@ def _upstream_span(
             )
 
 
-def _is_non_critical_request(method: str | None, path: str) -> bool:
-    path_without_query = path.split("?", 1)[0]
-    return path_without_query in _NON_CRITICAL_PATHS or (
-        method == "GET" and path_without_query in _GET_PATH_ALLOWLIST
+def _is_non_critical_request(method: str | None, route_path: str) -> bool:
+    return route_path in _NON_CRITICAL_PATHS or (
+        method == "GET" and route_path in _GET_PATH_ALLOWLIST
     )
 
 
@@ -1531,6 +1537,7 @@ class LLMSocketProxy:
         managed_client: httpx.AsyncClient | None = None,
         direct_client: httpx.AsyncClient | None = None,
         max_concurrent_requests: int | None = None,
+        usage_attribution: LLMUsageAttribution | None = None,
     ):
         """Initialize the LLM socket proxy.
 
@@ -1558,6 +1565,9 @@ class LLMSocketProxy:
                 (unbounded) in all cases; callers sharing a pod-wide pool should
                 size ``httpx.Limits`` on the shared clients and only set this
                 when they want an explicit per-proxy HTTP 429 limit.
+            usage_attribution: Agent session that direct calls' token usage is
+                recorded against. Unset records nothing; the gateway records
+                managed calls.
         """
         if managed_client is not None:
             _validate_shared_client(managed_client, is_direct=False)
@@ -1584,6 +1594,9 @@ class LLMSocketProxy:
         self._error_emitted = False  # Only call callback once
         # Consecutive mid-stream drops ended cleanly for runtime recovery.
         self._stream_recoveries = 0
+        self._usage_recorder = (
+            LLMUsageRecorder(usage_attribution) if usage_attribution else None
+        )
 
     async def start(self) -> None:
         """Start the Unix socket server.
@@ -1665,6 +1678,9 @@ class LLMSocketProxy:
         if self._server:
             await self._server.wait_closed()
             self._server = None
+
+        if self._usage_recorder is not None:
+            await self._usage_recorder.drain()
 
         if self._client is not None:
             if self._owns_client:
@@ -1877,6 +1893,7 @@ class LLMSocketProxy:
         return {
             "method": method,
             "path": path,
+            "route_path": path.split("?", 1)[0],
             "headers": headers,
             "body": body,
         }
@@ -1911,11 +1928,11 @@ class LLMSocketProxy:
                 )
                 return
 
-            path_without_query = request["path"].split("?", 1)[0]
+            route_path = request["route_path"]
             allowed_paths = (
                 _GET_PATH_ALLOWLIST if method == "GET" else _POST_PATH_ALLOWLIST
             )
-            if path_without_query not in allowed_paths:
+            if route_path not in allowed_paths:
                 await self._write_error_response(
                     writer,
                     status_code=404,
@@ -1925,7 +1942,7 @@ class LLMSocketProxy:
                 )
                 return
 
-            if path_without_query == "/api/event_logging/batch":
+            if route_path == "/api/event_logging/batch":
                 await self._write_response(
                     writer,
                     status_code=204,
@@ -1993,7 +2010,7 @@ class LLMSocketProxy:
                 request_counter=request_counter,
                 trace_request_id=trace_request_id,
             )
-            if not _is_non_critical_request(request["method"], request["path"]):
+            if not _is_non_critical_request(request["method"], request["route_path"]):
                 self._emit_error(
                     "LLM proxy not initialized",
                     agent_executor_unclassified(detail="LLM proxy not initialized"),
@@ -2001,6 +2018,7 @@ class LLMSocketProxy:
             return
 
         path = request["path"]
+        route_path = request["route_path"]
         method = request["method"]
         headers = request["headers"]
         body = request["body"]
@@ -2016,6 +2034,18 @@ class LLMSocketProxy:
 
         request_model = data.get("model") if data is not None else None
         route = self.routing_plan.resolve(request_model)
+        # The gateway records managed calls; the proxy meters direct ones.
+        recorder = self._usage_recorder if route.is_direct else None
+        if recorder and data is not None:
+            metered_data = prepare_metered_request(route_path, data)
+            if metered_data is not data:
+                # Route rewrites compare against ``data``, so re-encode the body.
+                data, body = metered_data, orjson.dumps(metered_data)
+                headers = {
+                    key: value
+                    for key, value in headers.items()
+                    if key.lower() != "content-length"
+                }
         upstream_request = route.prepare_forward_request(
             path=path,
             headers=headers,
@@ -2106,7 +2136,7 @@ class LLMSocketProxy:
                     attempt,
                     _upstream_span(
                         method=method,
-                        path=path,
+                        route_path=route_path,
                         route_is_direct=route.is_direct,
                         trace_request_id=trace_request_id,
                         attempt=attempt_number,
@@ -2130,7 +2160,7 @@ class LLMSocketProxy:
                             stream_rewriter: ToolUseStreamRewriter | None = None
                             if (
                                 response.status_code >= 400
-                                and not _is_non_critical_request(method, path)
+                                and not _is_non_critical_request(method, route_path)
                             ):
                                 response_phase = "error_body"
                                 error_body = await response.aread()
@@ -2194,8 +2224,17 @@ class LLMSocketProxy:
                                     response_headers,
                                     stream_rewriter,
                                 ) = await self._rewrite_tool_use(
-                                    response, method=method, path=path
+                                    response, method=method, route_path=route_path
                                 )
+                                if recorder:
+                                    body_chunks = recorder.metered(
+                                        body_chunks,
+                                        response,
+                                        method=method,
+                                        route_path=route_path,
+                                        model_provider=route.model_provider,
+                                        catalog_id=route.catalog_id,
+                                    )
 
                             await self._write_response(
                                 writer,
@@ -2207,7 +2246,7 @@ class LLMSocketProxy:
                                 started_at=started_at,
                                 request_counter=request_counter,
                                 method=method,
-                                path=path,
+                                route_path=route_path,
                                 route_is_direct=route.is_direct,
                                 diagnostic_factory=diagnostic,
                                 stream_rewriter=stream_rewriter,
@@ -2259,7 +2298,7 @@ class LLMSocketProxy:
                 request_counter=request_counter,
                 trace_request_id=trace_request_id,
             )
-            if not _is_non_critical_request(method, path):
+            if not _is_non_critical_request(method, route_path):
                 self._emit_proxy_error(
                     _transport_proxy_error(
                         exc,
@@ -2282,9 +2321,9 @@ class LLMSocketProxy:
         response: httpx.Response,
         *,
         method: str,
-        path: str,
+        route_path: str,
     ) -> tuple[
-        AsyncIterable[bytes] | list[bytes],
+        AsyncIterable[bytes],
         dict[str, str],
         ToolUseStreamRewriter | None,
     ]:
@@ -2304,7 +2343,7 @@ class LLMSocketProxy:
         headers = dict(response.headers)
         if (
             method != "POST"
-            or path.split("?", 1)[0] != MESSAGES_PATH
+            or route_path != MESSAGES_PATH
             or response.status_code >= 300
         ):
             return response.aiter_bytes(), headers, None
@@ -2339,7 +2378,7 @@ class LLMSocketProxy:
         started_at: float | None = None,
         request_counter: int | None = None,
         method: str | None = None,
-        path: str | None = None,
+        route_path: str | None = None,
         route_is_direct: bool = False,
         diagnostic_factory: Callable[[], LLMErrorDiagnostics] | None = None,
         stream_rewriter: ToolUseStreamRewriter | None = None,
@@ -2425,7 +2464,7 @@ class LLMSocketProxy:
                             "LLM proxy first response chunk",
                             request_counter=request_counter,
                             method=method,
-                            path=path,
+                            path=route_path,
                             trace_request_id=trace_request_id,
                             ttft_ms=ttft_ms,
                         )
@@ -2456,11 +2495,7 @@ class LLMSocketProxy:
                     upstream.stream_ended(progress)
                 if progress["saw_message_stop"]:
                     self._stream_recoveries = 0
-            elif (
-                status_code < 300
-                and path is not None
-                and path.split("?", 1)[0] == MESSAGES_PATH
-            ):
+            elif status_code < 300 and route_path == MESSAGES_PATH:
                 # A completed non-streaming model call also ends the run of drops.
                 self._stream_recoveries = 0
         except Exception as exc:
@@ -2551,7 +2586,9 @@ class LLMSocketProxy:
                 )
                 if upstream is not None:
                     upstream.stream_ended(progress)
-                if path is not None and not _is_non_critical_request(method, path):
+                if route_path is not None and not _is_non_critical_request(
+                    method, route_path
+                ):
                     classification = (
                         _stream_transport_error_classification(
                             exc, route_is_direct=route_is_direct
@@ -2606,7 +2643,9 @@ class LLMSocketProxy:
                     error_type=type(exc).__name__,
                     trace_request_id=trace_request_id,
                 )
-                if path is not None and not _is_non_critical_request(method, path):
+                if route_path is not None and not _is_non_critical_request(
+                    method, route_path
+                ):
                     self._emit_proxy_error(
                         _transport_proxy_error(
                             exc,

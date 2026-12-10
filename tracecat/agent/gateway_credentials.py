@@ -13,8 +13,7 @@ import contextlib
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
-from typing import Literal, TypeGuard
+from typing import TypeGuard
 from urllib.parse import urlparse
 
 import orjson
@@ -23,6 +22,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.access.effective import effective_catalog_ids
+from tracecat.agent.catalog.types import CLOUD_PROVIDER_TARGET_KEYS, CloudProviderSlug
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes
@@ -53,28 +53,10 @@ _AZURE_COGNITIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 _AZURE_PERMANENT_AUTH_STATUS_CODES = frozenset({400, 401, 403})
 _LEGACY_CUSTOM_PROVIDER_PLACEHOLDER_MODEL_NAME = "custom"
 
-type CloudProviderSlug = Literal["bedrock", "azure_openai", "azure_ai", "vertex_ai"]
 type AzureTokenResolver = Callable[[dict[str, str]], Awaitable[dict[str, str]]]
 type EntitlementChecker = Callable[..., Awaitable[None]]
 type CatalogEnabledChecker = Callable[[uuid.UUID, uuid.UUID | None], Awaitable[bool]]
 
-
-@dataclass(frozen=True, slots=True)
-class _CloudTargetKey:
-    metadata_key: str
-    credential_key: str
-
-
-_CLOUD_PROVIDER_TARGET_KEYS: dict[CloudProviderSlug, tuple[_CloudTargetKey, ...]] = {
-    "bedrock": (
-        _CloudTargetKey("inference_profile_id", "AWS_INFERENCE_PROFILE_ID"),
-        _CloudTargetKey("model_id", "AWS_MODEL_ID"),
-        _CloudTargetKey("use_converse", "AWS_BEDROCK_USE_CONVERSE"),
-    ),
-    "azure_openai": (_CloudTargetKey("deployment_name", "AZURE_DEPLOYMENT_NAME"),),
-    "azure_ai": (_CloudTargetKey("azure_ai_model_name", "AZURE_AI_MODEL_NAME"),),
-    "vertex_ai": (_CloudTargetKey("vertex_model", "VERTEX_AI_MODEL"),),
-}
 
 _LEGACY_CUSTOM_PROVIDER_CONFIG_KEYS = frozenset(
     {
@@ -87,7 +69,7 @@ _LEGACY_CUSTOM_PROVIDER_CONFIG_KEYS = frozenset(
 
 
 def _is_cloud_provider(slug: str) -> TypeGuard[CloudProviderSlug]:
-    return slug in _CLOUD_PROVIDER_TARGET_KEYS
+    return slug in CLOUD_PROVIDER_TARGET_KEYS
 
 
 def _require_organization_id(role: Role) -> uuid.UUID:
@@ -397,7 +379,7 @@ def catalog_target_credentials(row: AgentCatalog) -> dict[str, str]:
     """Project cloud catalog target metadata into runtime credential keys."""
     if not _is_cloud_provider(row.model_provider):
         return {}
-    target_keys = _CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
+    target_keys = CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
     metadata = row.model_metadata if isinstance(row.model_metadata, dict) else {}
     credentials: dict[str, str] = {}
     for spec in target_keys:
@@ -413,7 +395,7 @@ def _catalog_encrypted_target_credentials(row: AgentCatalog) -> dict[str, str]:
     """Decrypt migrated catalog config for cloud target keys only."""
     if not _is_cloud_provider(row.model_provider) or row.encrypted_config is None:
         return {}
-    target_keys = _CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
+    target_keys = CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
     allowed_keys = {spec.credential_key for spec in target_keys}
     try:
         decrypted = decrypt_keyvalues(

@@ -26,6 +26,10 @@ from litellm.exceptions import (
     ServiceUnavailableError,
 )
 from litellm.integrations.custom_logger import CustomLogger
+from litellm.litellm_core_utils.core_helpers import (
+    get_litellm_metadata_from_kwargs,
+    get_metadata_variable_name_from_kwargs,
+)
 from litellm.proxy._types import LitellmUserRoles, ProxyException, UserAPIKeyAuth
 from litellm.types.router import RouterRateLimitError
 from litellm.types.utils import CallTypesLiteral
@@ -59,6 +63,9 @@ from tracecat.agent.gateway_providers import (
 from tracecat.agent.litellm_compat import apply_patch
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.tokens import verify_llm_token
+from tracecat.agent.usage.parsers import usage_from_chat_completions
+from tracecat.agent.usage.service import record_llm_usage
+from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.contexts import ctx_role
@@ -91,6 +98,25 @@ class LLMRouteMetadata(TypedDict):
     base_url: str | None
     model_settings: dict[str, Any]
     use_workspace_credentials: bool
+
+
+class LLMUsageRoute(TypedDict):
+    """Route-dependent fields of an LLM call's usage, stashed for its success log."""
+
+    provider: str
+    catalog_id: str | None
+
+
+_USAGE_ROUTE_METADATA_KEY = "tracecat_usage_route"
+
+
+def _attach_usage_route(data: dict[str, Any], usage_route: LLMUsageRoute) -> None:
+    # LiteLLM seeds litellm_metadata for /v1/messages and /v1/responses, apart
+    # from the provider-forwarded ``metadata`` body field.
+    key = get_metadata_variable_name_from_kwargs(data)
+    request_metadata = data.setdefault(key, {})
+    if isinstance(request_metadata, dict):
+        request_metadata[_USAGE_ROUTE_METADATA_KEY] = usage_route
 
 
 class LLMTokenAuthMetadata(TypedDict):
@@ -833,6 +859,14 @@ class TracecatCallbackHandler(CustomLogger):
         if provider == "bedrock":
             _strip_bedrock_unsupported_params(data)
 
+        _attach_usage_route(
+            data,
+            LLMUsageRoute(
+                provider=provider,
+                catalog_id=str(catalog_id) if catalog_id else None,
+            ),
+        )
+
         logger.info(
             "Injected credentials for LiteLLM call",
             workspace_id=str(workspace_id),
@@ -841,6 +875,52 @@ class TracecatCallbackHandler(CustomLogger):
             trace_request_id=_trace_request_id(data),
         )
         return data
+
+    async def async_log_success_event(
+        self,
+        kwargs: dict[str, Any],
+        response_obj: object,
+        start_time: object,
+        end_time: object,
+    ) -> None:
+        """Add a completed managed call's usage to its session's totals.
+
+        LiteLLM fires this once per call, after a stream completes, with usage
+        in the Chat Completions shape for every endpoint. Direct passthrough
+        calls never reach the gateway; the socket proxy records them.
+        """
+        del response_obj, start_time, end_time
+        # The verified LLM token's metadata names the session and its tenant.
+        logging_metadata = get_litellm_metadata_from_kwargs(kwargs)
+        match (
+            logging_metadata.get("user_api_key_metadata"),
+            logging_metadata.get(_USAGE_ROUTE_METADATA_KEY),
+            kwargs.get("standard_logging_object"),
+        ):
+            case (
+                {
+                    "session_id": str(session_id),
+                    "workspace_id": str(workspace_id),
+                    "organization_id": str(organization_id),
+                },
+                {"provider": str(provider), "catalog_id": str() | None as catalog_id},
+                {"metadata": {"usage_object": dict() as usage_object}},
+            ):
+                pass
+            case _:
+                return
+        # The token verifier and the pre-call hook stringified these UUIDs.
+        await record_llm_usage(
+            LLMUsageAttribution(
+                session_id=uuid.UUID(session_id),
+                workspace_id=WorkspaceID(workspace_id),
+                organization_id=OrganizationID(organization_id),
+            ),
+            service_id="tracecat-llm-gateway",
+            model_provider=provider,
+            catalog_id=uuid.UUID(catalog_id) if catalog_id else None,
+            usage=usage_from_chat_completions(usage_object),
+        )
 
     async def async_post_call_response_headers_hook(
         self,

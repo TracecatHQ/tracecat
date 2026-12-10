@@ -54,6 +54,7 @@ from tracecat.agent.sandbox.llm_proxy import (
 )
 from tracecat.agent.sandbox.llm_routing import materialize_routing_plan
 from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
+from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.observability.otel import (
     get_platform_tracing,
     initialize_platform_tracing,
@@ -143,6 +144,7 @@ def _direct_plan(
     model_provider: str = "custom-model-provider",
     authorization: str | None = None,
     upstream_model_name: str | None = None,
+    catalog_id: uuid.UUID | None = None,
 ) -> LLMRoutingPlan:
     return _routing_plan(
         direct_routes={
@@ -150,6 +152,7 @@ def _direct_plan(
                 base_url=base_url,
                 model_provider=model_provider,
                 upstream_model_name=upstream_model_name,
+                catalog_id=catalog_id,
             )
         },
         direct_authorizations={alias: authorization} if authorization else None,
@@ -175,6 +178,7 @@ def _request(
         {
             "method": method,
             "path": path,
+            "route_path": path.split("?", 1)[0],
             "headers": {"Content-Type": "application/json"}
             if headers is None
             else headers,
@@ -201,6 +205,7 @@ async def _forward(
     *,
     routing_plan: LLMRoutingPlan | None = None,
     rewrite_tool_use: bool = True,
+    usage_attribution: LLMUsageAttribution | None = None,
 ) -> tuple[str, list[LLMProxyError]]:
     errors: list[LLMProxyError] = []
     socket_proxy = LLMSocketProxy(
@@ -208,12 +213,15 @@ async def _forward(
         routing_plan=routing_plan or _routing_plan(),
         on_error=errors.append,
         rewrite_tool_use=rewrite_tool_use,
+        usage_attribution=usage_attribution,
     )
     writer = _FakeWriter()
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         socket_proxy._client = client
         socket_proxy._direct_client = client
         await socket_proxy._forward_request(request, cast(asyncio.StreamWriter, writer))
+    if socket_proxy._usage_recorder is not None:
+        await socket_proxy._usage_recorder.drain()
     return writer.buffer.decode("utf-8"), errors
 
 
@@ -546,7 +554,7 @@ async def test_write_stream_response_emits_error_after_headers_sent(
         headers={"Content-Type": "text/event-stream"},
         body_chunks=broken_stream(),
         trace_request_id="trace-test-456",
-        path="/v1/messages",
+        route_path="/v1/messages",
     )
 
     response_text = writer.buffer.decode("utf-8")
@@ -619,7 +627,7 @@ async def test_write_stream_response_classifies_typed_upstream_error_event(
             upstream(), llm_proxy._sse_rewriter()
         ),
         trace_request_id="trace-test-upstream-error",
-        path="/v1/messages",
+        route_path="/v1/messages",
     )
 
     assert writer.buffer.count(b"event: error") == 1
@@ -659,7 +667,7 @@ async def test_write_stream_response_forwards_untyped_upstream_error_event(
             upstream(), llm_proxy._sse_rewriter()
         ),
         trace_request_id="trace-test-overloaded",
-        path="/v1/messages",
+        route_path="/v1/messages",
     )
 
     assert writer.buffer.endswith(error_event)
@@ -694,7 +702,7 @@ async def test_write_stream_response_surfaces_friendly_read_timeout(
         headers={"Content-Type": "text/event-stream"},
         body_chunks=timed_out_stream(),
         trace_request_id="trace-test-timeout",
-        path="/v1/messages",
+        route_path="/v1/messages",
     )
 
     expected_message = (
@@ -738,7 +746,7 @@ async def test_write_stream_response_keeps_direct_transport_failure_retryable(
         headers={"Content-Type": "text/event-stream"},
         body_chunks=broken_stream(),
         trace_request_id="trace-test-direct-transport",
-        path="/v1/messages",
+        route_path="/v1/messages",
         route_is_direct=True,
     )
 
@@ -779,7 +787,7 @@ async def test_write_response_ignores_transport_failure_after_client_disconnect(
         headers={"Content-Type": content_type},
         body_chunks=disconnected_stream(),
         trace_request_id="trace-test-client-disconnect",
-        path="/v1/messages",
+        route_path="/v1/messages",
     )
 
     assert writer.buffer.count(b"HTTP/1.1") == 1
@@ -1050,6 +1058,7 @@ async def test_forward_request_short_circuits_event_logging_batch(
         {
             "method": "POST",
             "path": "/api/event_logging/batch",
+            "route_path": "/api/event_logging/batch",
             "headers": {"Content-Type": "application/json"},
             "body": b"{}",
         },
@@ -1252,7 +1261,7 @@ async def test_read_timeout_records_safe_body_timing(
         headers={"Content-Type": content_type},
         body_chunks=stalled_body(),
         started_at=10.0,
-        path="/v1/messages",
+        route_path="/v1/messages",
         route_is_direct=direct,
     )
 
@@ -1584,12 +1593,24 @@ async def test_failed_discovery_does_not_consume_generation_failure_callback(
         proxy._client = client
         proxy._direct_client = client
         await proxy._forward_request(
-            {"method": "GET", "path": path, "headers": {}, "body": b""},
+            {
+                "method": "GET",
+                "path": path,
+                "route_path": path.split("?", 1)[0],
+                "headers": {},
+                "body": b"",
+            },
             cast(asyncio.StreamWriter, _FakeWriter()),
         )
         assert errors == []
         await proxy._forward_request(
-            {"method": "POST", "path": "/v1/messages", "headers": {}, "body": b"{}"},
+            {
+                "method": "POST",
+                "path": "/v1/messages",
+                "route_path": "/v1/messages",
+                "headers": {},
+                "body": b"{}",
+            },
             cast(asyncio.StreamWriter, _FakeWriter()),
         )
     assert len(errors) == 1
@@ -2059,7 +2080,7 @@ async def test_restart_reports_active_stream_failure(short_socket_path: Path) ->
                 body_chunks=_FailingResponseStream(
                     httpx.Request("POST", "http://example.com"), httpx.ReadTimeout
                 ),
-                path="/v1/messages",
+                route_path="/v1/messages",
             )
             assert b"event: error" in writer.buffer
         finally:
@@ -2757,7 +2778,7 @@ async def _write_managed_stream(
         headers={"Content-Type": "text/event-stream"},
         body_chunks=llm_proxy._rewrite_sse_stream(upstream(), rewriter),
         trace_request_id="trace-test-stream-drop",
-        path="/v1/messages",
+        route_path="/v1/messages",
         stream_rewriter=rewriter,
     )
     return bytes(writer.buffer)
@@ -2847,7 +2868,7 @@ async def test_completed_json_response_resets_stream_recoveries(
         headers={"Content-Type": "application/json"},
         body_chunks=[b'{"type":"message","content":[]}'],
         method="POST",
-        path="/v1/messages",
+        route_path="/v1/messages",
     )
     body = await _write_managed_stream(
         socket_proxy, [_SSE_MESSAGE_START, _PROVIDER_DROP_EVENT]
