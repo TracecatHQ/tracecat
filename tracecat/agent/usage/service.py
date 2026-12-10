@@ -18,7 +18,7 @@ from tracecat.identifiers import InternalServiceID
 from tracecat.logger import logger
 from tracecat.service import BaseWorkspaceService
 
-# Bounds the hot-path waits on the session totals row lock and the session key-share lock.
+# Bounds hot-path waits on the totals row lock and the session key-share lock.
 _STATEMENT_TIMEOUT = text("SET LOCAL statement_timeout = '10s'")
 _TOTAL_COLUMNS = (
     "input_tokens",
@@ -89,7 +89,7 @@ class AgentUsageService(BaseWorkspaceService):
         target: LLMCallTarget,
         usage: LLMUsage,
     ) -> None:
-        """Insert one ledger row for a completed call and add it to its session's totals.
+        """Insert a completed call's ledger row and add it to its session's totals.
 
         Cost is the reported cost for providers that report their bill, else
         the catalog row's rates. With neither, ``cost_usd`` is null.
