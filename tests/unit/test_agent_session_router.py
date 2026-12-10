@@ -16,6 +16,7 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette import status
+from starlette.requests import Request as StarletteRequest
 
 from tracecat.agent.adapter.vercel import UIMessage
 from tracecat.agent.backends import registry
@@ -1408,7 +1409,15 @@ async def test_send_message_refuses_a_revoked_backend_with_403_and_no_stream() -
     stream_new_mock.assert_not_awaited()
     fake_svc.run_turn.assert_not_awaited()
     response = entitlement_exception_handler(
-        cast(Any, SimpleNamespace(url=SimpleNamespace(path="/agent/sessions"))),
+        StarletteRequest(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/agent/sessions",
+                "headers": [],
+                "client": None,
+            }
+        ),
         exc_info.value,
     )
     assert response.status_code == status.HTTP_403_FORBIDDEN
