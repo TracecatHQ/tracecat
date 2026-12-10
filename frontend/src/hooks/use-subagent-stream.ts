@@ -141,7 +141,8 @@ export function useSubagentTranscript({
   /**
    * Store generation explicitly attached to this turn's peer card.
    * Lets only the current turn's card adopt its buffered generation when
-   * reopened during a transient disconnect (`status === "error"`).
+   * reopened during a disconnect (`status === "error"`) or after settlement
+   * (`status === "ready"`), without letting historical cards claim it.
    */
   liveGeneration?: number
 }): {
@@ -171,7 +172,6 @@ export function useSubagentTranscript({
   // Only `ready` (or no live context) represents a settled parent turn;
   // `error` is a connection drop while the run may still be active.
   const parentSettled = !context || context.status === "ready"
-  const parentDisconnected = context?.status === "error"
   // Track the exact store generation this card owns so an older card (even if
   // still recovering from a delayed checkpoint) can never adopt or release a
   // newer turn's live snapshot.
@@ -179,6 +179,19 @@ export function useSubagentTranscript({
     sessionId: string
     generation: number
   } | null>(null)
+  // Remember the generation this card already transitioned through dirty-marking
+  // so reopening a settled card marks its attached generation dirty once without
+  // re-dirtying or re-adopting it after recovery clears.
+  const markedDirtyRef = useRef<{
+    sessionId: string
+    generation: number
+  } | null>(null)
+  if (
+    markedDirtyRef.current &&
+    markedDirtyRef.current.sessionId !== sessionId
+  ) {
+    markedDirtyRef.current = null
+  }
   const unobservedFloor =
     peer && sessionId ? context?.store.getUnobservedFloor(sessionId) : undefined
   const unobservedSnapshot =
@@ -186,15 +199,16 @@ export function useSubagentTranscript({
       ? context?.store.getUnobservedSnapshot(sessionId)
       : undefined
   const isDirty = sessionId !== null && dirtyGeneration?.sessionId === sessionId
-  const canAdoptDisconnectedGeneration =
+  const canAdoptAttachedGeneration =
     peer &&
-    parentDisconnected &&
     liveGeneration !== undefined &&
-    ownedLiveRef.current?.sessionId !== sessionId
+    ownedLiveRef.current?.sessionId !== sessionId &&
+    (markedDirtyRef.current?.sessionId !== sessionId ||
+      markedDirtyRef.current.generation !== liveGeneration)
   const canUseLiveStore =
     !peer ||
     keepLiveOverlay ||
-    canAdoptDisconnectedGeneration ||
+    canAdoptAttachedGeneration ||
     isDirty ||
     unobservedFloor !== undefined ||
     unobservedSnapshot !== undefined ||
@@ -207,7 +221,7 @@ export function useSubagentTranscript({
     if (
       !peer ||
       keepLiveOverlay ||
-      (canAdoptDisconnectedGeneration && currentGeneration === liveGeneration)
+      (canAdoptAttachedGeneration && currentGeneration === liveGeneration)
     ) {
       ownedLiveRef.current = { sessionId, generation: currentGeneration }
     }
@@ -248,11 +262,25 @@ export function useSubagentTranscript({
       ? liveMessages
       : EMPTY_LIVE_MESSAGES
   const hasEffectiveLive = effectiveLiveMessages.length > 0
+  const needsDirtyMark =
+    sessionId !== null &&
+    currentGeneration !== undefined &&
+    hasEffectiveLive &&
+    (keepLiveOverlay ||
+      (peer &&
+        liveGeneration !== undefined &&
+        ownedGeneration === liveGeneration &&
+        ownedGeneration === currentGeneration)) &&
+    (dirtyGeneration?.sessionId !== sessionId ||
+      dirtyGeneration.generation !== currentGeneration) &&
+    (markedDirtyRef.current?.sessionId !== sessionId ||
+      markedDirtyRef.current.generation !== currentGeneration)
+  const effectiveDirty = isActiveDirty || needsDirtyMark
   const [pendingUnobservedRecovery, setPendingUnobservedRecovery] =
     useState(false)
   const recovering =
     (adoptedSessionId !== sessionId && (finished || !parentStreaming)) ||
-    (isActiveDirty && parentSettled) ||
+    (effectiveDirty && parentSettled) ||
     (pendingUnobservedRecovery && parentSettled)
   useEffect(() => {
     setRecoveryPaused(false)
@@ -347,7 +375,7 @@ export function useSubagentTranscript({
       peer &&
       parentSettled &&
       persistedSessionId &&
-      !isActiveDirty &&
+      !effectiveDirty &&
       ownedGeneration === null &&
       !hasUnrecoveredUnobserved &&
       chat !== undefined &&
@@ -376,8 +404,8 @@ export function useSubagentTranscript({
     chat,
     chatError,
     context?.store,
+    effectiveDirty,
     hasUnrecoveredUnobserved,
-    isActiveDirty,
     ownedGeneration,
     parentSettled,
     peer,
@@ -390,40 +418,19 @@ export function useSubagentTranscript({
   // recorded by this card or `SubagentStreamStore` — never from mid-turn
   // reconnect fetches.
   useEffect(() => {
-    if (
-      (keepLiveOverlay ||
-        (peer &&
-          parentDisconnected &&
-          liveGeneration !== undefined &&
-          ownedGeneration === liveGeneration &&
-          ownedGeneration === currentGeneration)) &&
-      hasEffectiveLive &&
-      sessionId &&
-      currentGeneration !== undefined &&
-      (dirtyGeneration?.sessionId !== sessionId ||
-        dirtyGeneration.generation !== currentGeneration)
-    ) {
-      const storeBaseline =
-        context?.store.getBaseline(sessionId) ?? EMPTY_HISTORY_BASELINE
-      const settledBaseline =
-        settledBaselineRef.current?.sessionId === sessionId
-          ? settledBaselineRef.current.baseline
-          : EMPTY_HISTORY_BASELINE
-      setLiveBaseline(maxHistoryBaseline(storeBaseline, settledBaseline))
-      setDirtyGeneration({ sessionId, generation: currentGeneration })
+    if (!needsDirtyMark || !sessionId || currentGeneration === undefined) {
+      return
     }
-  }, [
-    context?.store,
-    currentGeneration,
-    dirtyGeneration,
-    hasEffectiveLive,
-    keepLiveOverlay,
-    liveGeneration,
-    ownedGeneration,
-    parentDisconnected,
-    peer,
-    sessionId,
-  ])
+    markedDirtyRef.current = { sessionId, generation: currentGeneration }
+    const storeBaseline =
+      context?.store.getBaseline(sessionId) ?? EMPTY_HISTORY_BASELINE
+    const settledBaseline =
+      settledBaselineRef.current?.sessionId === sessionId
+        ? settledBaselineRef.current.baseline
+        : EMPTY_HISTORY_BASELINE
+    setLiveBaseline(maxHistoryBaseline(storeBaseline, settledBaseline))
+    setDirtyGeneration({ sessionId, generation: currentGeneration })
+  }, [context?.store, currentGeneration, needsDirtyMark, sessionId])
   const liveMessagesRef = useRef(effectiveLiveMessages)
   liveMessagesRef.current = effectiveLiveMessages
   const liveBaselineRef = useRef(liveBaseline)
@@ -536,7 +543,7 @@ export function useSubagentTranscript({
     if (
       hasPersistedHistory &&
       persistedSessionId &&
-      !isActiveDirty &&
+      !effectiveDirty &&
       !hasUnrecoveredUnobserved
     ) {
       setAdoptedSessionId(persistedSessionId)
@@ -562,9 +569,9 @@ export function useSubagentTranscript({
     }
   }, [
     context?.store,
+    effectiveDirty,
     hasPersistedHistory,
     hasUnrecoveredUnobserved,
-    isActiveDirty,
     ownedGeneration,
     parentSettled,
     peer,
@@ -575,8 +582,14 @@ export function useSubagentTranscript({
   const shouldOverlayLive =
     hasEffectiveLive &&
     ((keepLiveOverlay && parentStreaming) ||
-      isActiveDirty ||
+      effectiveDirty ||
       (peer && ownsLiveGeneration && !parentSettled))
+  let activeLiveBaseline = liveBaseline
+  if (!isActiveDirty) {
+    activeLiveBaseline = sessionId
+      ? (context?.store.getBaseline(sessionId) ?? EMPTY_HISTORY_BASELINE)
+      : EMPTY_HISTORY_BASELINE
+  }
   const messages = useMemo(() => {
     if (!hasLoadedPersistedHistory && hasEffectiveLive) {
       return transformMessages([...effectiveLiveMessages])
@@ -598,7 +611,7 @@ export function useSubagentTranscript({
       return mergePersistedAndLiveMessages(
         persistedMessages,
         transformedLive,
-        liveBaseline,
+        activeLiveBaseline,
         liveStartedAtMs
       )
     }
@@ -616,11 +629,11 @@ export function useSubagentTranscript({
     }
     return persistedMessages
   }, [
+    activeLiveBaseline,
     chat,
     effectiveLiveMessages,
     hasEffectiveLive,
     hasUnrecoveredUnobserved,
-    liveBaseline,
     liveStartedAtMs,
     hasLoadedPersistedHistory,
     persistedMessages,

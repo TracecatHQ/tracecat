@@ -3253,4 +3253,185 @@ describe("persistent peer transcript overlay", () => {
     store.dispose()
     queryClient.clear()
   })
+
+  it("adopts buffered live output when reopening a collapsed settled card while an older card is still recovering", async () => {
+    jest.useFakeTimers()
+    try {
+      const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m0",
+            role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+            parts: [{ type: "text", text: "Earlier" }],
+          },
+        ],
+      } as unknown as AgentSessionsGetSessionVercelResponse)
+      const store = new SubagentStreamStore()
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      let status: ChatStatus = "streaming"
+      let turn1Live = true
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <SubagentStreamContext.Provider
+            value={{ store, workspaceId: "workspace-1", status }}
+          >
+            {children}
+          </SubagentStreamContext.Provider>
+        </QueryClientProvider>
+      )
+
+      // Turn 1 streams and settles before checkpointing, keeping a store subscriber alive.
+      const turn1Card = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: !turn1Live,
+            isPeer: true,
+            keepLiveOverlay: turn1Live,
+          }),
+        { wrapper }
+      )
+      await waitFor(() => expect(fetchHistory).toHaveBeenCalledTimes(1))
+      act(() => {
+        for (const [index, chunk] of [
+          { type: "start" as const, messageId: CHILD_ID },
+          { type: "text-start" as const, id: "reopen-s-t1" },
+          {
+            type: "text-delta" as const,
+            id: "reopen-s-t1",
+            delta: "First response",
+          },
+        ].entries()) {
+          store.ingest({
+            session_id: CHILD_ID,
+            event_id: "reopen-s-e1",
+            index,
+            peer: "analyst",
+            stream_time_ms: Date.parse("2025-12-10T00:00:10.000Z"),
+            chunk,
+          })
+        }
+      })
+      await waitFor(() =>
+        expect(
+          turn1Card.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Earlier", "First response"])
+      )
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turn1Live = false
+        turn1Card.rerender()
+      })
+
+      // Turn 2 runs while Turn 2's card is collapsed (unmounted) and settles before checkpointing.
+      // Server still only has "Earlier", so Turn 1's active subscriber remains attached and prevents
+      // `store.complete()` from converting Gen 2 into an unobserved snapshot.
+      status = "streaming"
+      turn1Card.rerender()
+      act(() => {
+        for (const [index, chunk] of [
+          { type: "start" as const, messageId: CHILD_ID },
+          { type: "text-start" as const, id: "reopen-s-t2" },
+          {
+            type: "text-delta" as const,
+            id: "reopen-s-t2",
+            delta: "Second response",
+          },
+        ].entries()) {
+          store.ingest({
+            session_id: CHILD_ID,
+            event_id: "reopen-s-e2",
+            index,
+            peer: "analyst",
+            stream_time_ms: Date.parse("2025-12-10T00:00:20.000Z"),
+            chunk,
+          })
+        }
+      })
+      await act(async () => {
+        await store.complete()
+        status = "ready"
+        turn1Card.rerender()
+      })
+
+      const turn2Gen = store.getGeneration(CHILD_ID)
+      expect(turn2Gen).toBeDefined()
+      expect(store.getUnobservedSnapshot(CHILD_ID)).toBeUndefined()
+
+      // User expands Turn 2's card while settled (`status === "ready"`): it must adopt
+      // its matching liveGeneration, show "Second response", and keep recovering until saved.
+      const turn2Card = renderHook(
+        () =>
+          useSubagentTranscript({
+            sessionId: CHILD_ID,
+            finished: true,
+            isPeer: true,
+            keepLiveOverlay: false,
+            liveGeneration: turn2Gen,
+          }),
+        { wrapper }
+      )
+
+      await waitFor(() =>
+        expect(
+          turn2Card.result.current.messages.flatMap((m) =>
+            m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          )
+        ).toEqual(["Earlier", "First response", "Second response"])
+      )
+      expect(turn2Card.result.current.isLoading).toBe(true)
+      expect(store.getMessage(CHILD_ID)).toBeDefined()
+
+      // Once Turn 2 checkpoints on the server, the 3 s recovery poll adopts and releases Gen 2.
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m0",
+            role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+            parts: [{ type: "text", text: "Earlier" }],
+          },
+          {
+            id: "m1",
+            role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:11.000Z" },
+            parts: [{ type: "text", text: "First response" }],
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:21.000Z" },
+            parts: [{ type: "text", text: "Second response" }],
+          },
+        ],
+      } as unknown as AgentSessionsGetSessionVercelResponse)
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200)
+      })
+      await waitFor(() => expect(store.getMessage(CHILD_ID)).toBeUndefined())
+      expect(turn2Card.result.current.isLoading).toBe(false)
+      expect(
+        turn2Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Earlier", "First response", "Second response"])
+
+      turn2Card.unmount()
+      turn1Card.unmount()
+      store.dispose()
+      queryClient.clear()
+    } finally {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    }
+  })
 })
