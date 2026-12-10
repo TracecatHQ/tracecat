@@ -41,11 +41,13 @@ import {
   getCategoryPermissionLevel,
   LEVEL_LABELS,
   type PermissionLevel,
+  type ResourceCategory,
+  type ResourceCategoryKey,
   summarizeNames,
 } from "@/lib/rbac"
 
 /** Icons for permission categories, matching the sidebar entries. */
-const CATEGORY_ICONS: Record<string, LucideIcon> = {
+const CATEGORY_ICONS: Record<ResourceCategoryKey, LucideIcon> = {
   workflows: WorkflowIcon,
   forms: ClipboardListIcon,
   cases: LayersIcon,
@@ -56,6 +58,7 @@ const CATEGORY_ICONS: Record<string, LucideIcon> = {
   gitSync: GitBranchIcon,
   workspace: Settings2Icon,
   organization: Building2Icon,
+  actions: BoxIcon,
 }
 
 /** Icons for permission levels. */
@@ -145,7 +148,10 @@ export function AccessMenu<T extends string>({
       >
         <DropdownMenuRadioGroup
           value={value}
-          onValueChange={(next) => onValueChange(next as T)}
+          onValueChange={(next) => {
+            const matched = options.find((option) => option.value === next)
+            if (matched) onValueChange(matched.value)
+          }}
         >
           {options.map((option) => {
             const OptionIcon = option.icon
@@ -169,15 +175,18 @@ export function AccessMenu<T extends string>({
 
 /** Props for one permission category row. */
 interface ScopeCategoryRowProps {
-  categoryKey: string
-  category: { label: string; description: string; resources: string[] }
+  categoryKey: ResourceCategoryKey
+  category: ResourceCategory
   /** The category's own scopes, from `getCategoryScopes`. */
   categoryScopes: ScopeRead[]
   selectedScopeIds: Set<string>
   /** Show the scope grid regardless of the row's own toggle, e.g. while filtering. */
   forceExpanded?: boolean
   onScopeToggle: (scopeId: string, checked: boolean) => void
-  onLevelChange: (categoryKey: string, level: AssignableLevel) => void
+  onLevelChange: (
+    categoryKey: ResourceCategoryKey,
+    level: AssignableLevel
+  ) => void
 }
 
 /** A permission category: level menu, scope summary, and a scope grid on expand. */
@@ -259,7 +268,7 @@ export const ScopeCategoryRow = memo(function ScopeCategoryRow({
             )}
           </button>
         }
-        icon={CATEGORY_ICONS[categoryKey] ?? BoxIcon}
+        icon={CATEGORY_ICONS[categoryKey]}
         label={category.label}
         description={category.description}
         summary={

@@ -1,3 +1,4 @@
+import type { EnabledModelOption } from "@/components/agents/agent-model-combobox"
 import {
   AGENT_PRESET_PUBLISHING_FIELDS,
   buildAgentPresetUpdatePayload,
@@ -286,11 +287,25 @@ describe("canOfferWorkspaceDefaultModel", () => {
 })
 
 describe("isInheritedDefaultModelReady", () => {
+  const defaultModelOption: EnabledModelOption = {
+    catalogId: "default",
+    sourceId: null,
+    modelName: "gpt-5",
+    modelProvider: "openai",
+    iconId: "openai",
+    displayName: "GPT-5",
+    label: "GPT-5",
+    metadata: "openai",
+    sourceName: "OpenAI",
+    sourceType: "catalog",
+    lifecycle: null,
+  }
+
   it("waits for model options to load", () => {
     expect(
       isInheritedDefaultModelReady({
         enabledModelsLoaded: false,
-        defaultModelOption: { catalogId: "default" },
+        defaultModelOption,
       })
     ).toBe(false)
   })
@@ -300,7 +315,7 @@ describe("isInheritedDefaultModelReady", () => {
       isInheritedDefaultModelReady({
         enabledModelsLoaded: true,
         enabledModelsError: new Error("failed"),
-        defaultModelOption: { catalogId: "default" },
+        defaultModelOption,
       })
     ).toBe(false)
     expect(
@@ -315,7 +330,7 @@ describe("isInheritedDefaultModelReady", () => {
     expect(
       isInheritedDefaultModelReady({
         enabledModelsLoaded: true,
-        defaultModelOption: { catalogId: "default" },
+        defaultModelOption,
       })
     ).toBe(true)
   })

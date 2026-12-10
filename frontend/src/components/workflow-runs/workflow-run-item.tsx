@@ -14,6 +14,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useState } from "react"
 import type {
+  TriggerType,
   WorkflowExecutionReadMinimal,
   WorkflowRunReadMinimal,
 } from "@/client"
@@ -65,7 +66,7 @@ export function normalizeRunColumns(
 }
 
 /** Display labels for run trigger types. */
-export const TRIGGER_LABELS: Record<string, string> = {
+export const TRIGGER_LABELS: Partial<Record<TriggerType, string>> = {
   manual: "Manual",
   scheduled: "Schedule",
   webhook: "Webhook",

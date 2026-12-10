@@ -6,6 +6,7 @@ import type {
   ApiError,
   ResponseActionCall,
   ResponseActionCallRead,
+  ResponseActionKind,
   ResponseActionRead,
 } from "@/client"
 import { CodeEditor } from "@/components/editor/codemirror/code-editor"
@@ -44,7 +45,18 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 /** A call a response action makes besides its own run. */
 export type ResponseActionCallKind = "revert" | "check"
 
-type TargetKind = "none" | "workflow" | "action" | "agent"
+type TargetKind = "none" | ResponseActionKind
+
+const TARGET_KINDS: readonly TargetKind[] = [
+  "none",
+  "workflow",
+  "action",
+  "agent",
+]
+
+function isTargetKind(value: string): value is TargetKind {
+  return TARGET_KINDS.some((kind) => kind === value)
+}
 
 const COPY: Record<
   ResponseActionCallKind,
@@ -76,7 +88,9 @@ const COPY: Record<
   },
 }
 
-function targetKindOf(call: ResponseActionCallRead | null | undefined) {
+function targetKindOf(
+  call: ResponseActionCallRead | null | undefined
+): TargetKind {
   if (call?.workflow_id) return "workflow"
   if (call?.action_name) return "action"
   if (call?.agent) return "agent"
@@ -187,7 +201,11 @@ export function ResponseActionCallDialog({
               </Label>
               <Select
                 value={targetKind}
-                onValueChange={(value) => setTargetKind(value as TargetKind)}
+                onValueChange={(value) => {
+                  if (isTargetKind(value)) {
+                    setTargetKind(value)
+                  }
+                }}
               >
                 <SelectTrigger
                   id="response-action-call-kind"
