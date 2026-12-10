@@ -2099,9 +2099,7 @@ class DSLWorkflow:
         raw_base = config.TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS
         raw_cap = config.TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS
         base = raw_base if math.isfinite(raw_base) and raw_base > 0 else 2.0
-        cap = (
-            raw_cap if math.isfinite(raw_cap) and raw_cap >= base else max(base, 300.0)
-        )
+        cap = max(base, raw_cap if math.isfinite(raw_cap) and raw_cap > 0 else 300.0)
         exponential = base * (2 ** min(step, 10))
         capped = min(exponential, cap)
         return timedelta(seconds=capped * workflow.random().uniform(0.8, 1.0))
