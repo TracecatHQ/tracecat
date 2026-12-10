@@ -424,6 +424,7 @@ async def start_agent_target(
         request_id=occurrence_key,
         origin=UserMessageOrigin.TRACECAT,
         trigger_id=target.trigger_id,
+        trigger_chain=trigger_chain,
     )
     return "started"
 

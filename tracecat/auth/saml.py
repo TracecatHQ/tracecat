@@ -45,15 +45,11 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
 from fastapi_users.exceptions import UserAlreadyExists
 from pydantic import BaseModel
-from saml2 import BINDING_HTTP_POST
-from saml2.client import Saml2Client
-from saml2.config import Config as Saml2Config
-from saml2.saml import Assertion
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -101,6 +97,11 @@ from tracecat.logger import logger
 from tracecat.organization.domains import normalize_domain
 from tracecat.settings.service import get_setting
 
+if TYPE_CHECKING:
+    from saml2.client import Saml2Client
+    from saml2.config import Config as Saml2Config
+    from saml2.saml import Assertion
+
 router = APIRouter(prefix="/auth/saml", tags=["auth"])
 
 # Request timeout in seconds
@@ -122,7 +123,7 @@ class SAMLAttribute:
 class SAMLParser:
     """Read attributes only from the assertion validated by pysaml2."""
 
-    def __init__(self, assertion: Assertion | None):
+    def __init__(self, assertion: "Assertion | None"):
         self.assertion = assertion
         self.attributes = None
 
@@ -472,9 +473,20 @@ def should_allow_saml_org_access(
     )
 
 
+def _load_saml2() -> "tuple[str, type[Saml2Client], type[Saml2Config]]":
+    # Lazy: keeps pysaml2 and xmlschema out of API pods that do not serve SAML logins.
+    from saml2 import BINDING_HTTP_POST
+    from saml2.client import Saml2Client
+    from saml2.config import Config as Saml2Config
+
+    return BINDING_HTTP_POST, Saml2Client, Saml2Config
+
+
 async def create_saml_client(
     saml_idp_metadata_url: str,
-) -> Saml2Client:
+) -> "Saml2Client":
+    binding_http_post, Saml2Client, Saml2Config = _load_saml2()
+
     # Handle SSL certificate configuration for self-signed certificates
     saml_settings = {
         "strict": True,
@@ -490,7 +502,7 @@ async def create_saml_client(
                     "assertion_consumer_service": [
                         (
                             SAML_PUBLIC_ACS_URL,
-                            BINDING_HTTP_POST,
+                            binding_http_post,
                         ),
                     ],
                 },
@@ -730,10 +742,12 @@ async def sso_acs(
     for expired_request in expired_requests:
         await db_session.delete(expired_request)
 
+    binding_http_post, _, _ = _load_saml2()
+
     try:
         authn_response = client.parse_authn_request_response(
             saml_response,
-            BINDING_HTTP_POST,
+            binding_http_post,
             outstanding=outstanding_queries,
         )
     except Exception as e:

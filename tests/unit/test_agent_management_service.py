@@ -6,9 +6,14 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, Mock
 
+import azure.identity.aio as azure_identity_aio
+import orjson
 import pytest
 import sqlalchemy as sa
+from azure.core.exceptions import ClientAuthenticationError
 from cryptography.fernet import Fernet
+from google.auth.exceptions import MalformedError, RefreshError
+from google.oauth2 import service_account as google_service_account
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.secrets import resolver
@@ -1063,8 +1068,220 @@ def test_refresh_vertex_token_rejects_malformed_credentials_json(blob: str) -> N
     with pytest.raises(
         TracecatValidationError,
         match="Invalid Vertex AI service account credentials JSON",
-    ):
+    ) as exc_info:
         agent_service._refresh_vertex_token(blob)
+    assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    "token_uri",
+    [
+        "not-a-url",
+        "",
+        None,
+        123,
+        "http://oauth2.googleapis.com/token",
+        "http://169.254.169.254/latest/meta-data/",
+        "https://127.0.0.1/token",
+        "https://attacker.example/token",
+        "https://oauth2.googleapis.com.attacker.example/token",
+        "https://oauth2.googleapis.com@attacker.example/token",
+        "https://oauth2.googleapis.com:8443/token",
+        "https://oauth2.googleapis.com:invalid/token",
+        "https://oauth2.googleapis.com:99999/token",
+        "https://[::1/token",
+        "https://attacker.example\\foo.googleapis.com/token",
+        "https://.googleapis.com/token",
+        "https://oauth2.googleapis.com./token",
+        "https://oauth2.googleapis.com/token\n",
+    ],
+)
+def test_refresh_vertex_token_rejects_invalid_or_non_google_token_uri(
+    token_uri: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    called = False
+
+    def _fail_if_called(*_args: object, **_kwargs: object) -> object:
+        nonlocal called
+        called = True
+        raise AssertionError("from_service_account_info must not be called")
+
+    monkeypatch.setattr(
+        google_service_account.Credentials,
+        "from_service_account_info",
+        _fail_if_called,
+    )
+    blob = orjson.dumps({"type": "service_account", "token_uri": token_uri}).decode()
+    with pytest.raises(
+        TracecatValidationError,
+        match="Invalid Vertex AI service account credentials JSON",
+    ) as exc_info:
+        agent_service._refresh_vertex_token(blob)
+    if isinstance(token_uri, str) and token_uri:
+        assert token_uri not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
+    assert called is False
+
+
+def test_refresh_vertex_token_rejects_malformed_error_and_allows_google_token_uris(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeCreds:
+        def __init__(self, exc: Exception | None = None) -> None:
+            self._exc = exc
+            self.token = "vertex-access-token"
+
+        def refresh(self, _request: object) -> None:
+            if self._exc is not None:
+                raise self._exc
+
+    for valid_uri in (
+        "https://oauth2.googleapis.com/token",
+        "https://accounts.google.com/o/oauth2/token",
+        "https://oauth2.us-central1.googleapis.com/token",
+    ):
+        monkeypatch.setattr(
+            google_service_account.Credentials,
+            "from_service_account_info",
+            lambda _info, scopes: _FakeCreds(),
+        )
+        blob = orjson.dumps(
+            {"type": "service_account", "token_uri": valid_uri}
+        ).decode()
+        assert agent_service._refresh_vertex_token(blob) == "vertex-access-token"
+
+    monkeypatch.setattr(
+        google_service_account.Credentials,
+        "from_service_account_info",
+        lambda _info, scopes: _FakeCreds(MalformedError("missing access_token")),
+    )
+    blob = orjson.dumps(
+        {
+            "type": "service_account",
+            "token_uri": "https://oauth2.googleapis.com/token",
+        }
+    ).decode()
+    with pytest.raises(
+        TracecatValidationError,
+        match="Invalid Vertex AI service account credentials JSON",
+    ) as exc_info:
+        agent_service._refresh_vertex_token(blob)
+    assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
+
+
+def test_refresh_vertex_token_rejects_permanent_refresh_error_and_retries_transient(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeCreds:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+            self.token = ""
+
+        def refresh(self, _request: object) -> None:
+            raise self._exc
+
+    monkeypatch.setattr(
+        google_service_account.Credentials,
+        "from_service_account_info",
+        lambda _info, scopes: _FakeCreds(
+            RefreshError("invalid_grant", retryable=False)
+        ),
+    )
+    with pytest.raises(
+        TracecatValidationError,
+        match="Vertex AI service account credentials were rejected",
+    ) as exc_info:
+        agent_service._refresh_vertex_token('{"type": "service_account"}')
+    assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
+
+    monkeypatch.setattr(
+        google_service_account.Credentials,
+        "from_service_account_info",
+        lambda _info, scopes: _FakeCreds(RefreshError("upstream 503", retryable=True)),
+    )
+    with pytest.raises(RefreshError):
+        agent_service._refresh_vertex_token('{"type": "service_account"}')
+
+
+@pytest.mark.anyio
+async def test_resolve_azure_ad_token_rejects_malformed_tenant_id() -> None:
+    with pytest.raises(
+        TracecatValidationError,
+        match="Invalid Azure Entra client credentials configuration",
+    ) as exc_info:
+        await agent_service._resolve_azure_ad_token(
+            {
+                "AZURE_TENANT_ID": "invalid tenant",
+                "AZURE_CLIENT_ID": "client-id",
+                "AZURE_CLIENT_SECRET": "client-secret",
+            }
+        )
+    assert exc_info.value.__cause__ is None and exc_info.value.__context__ is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status_code", [400, 401, 403])
+async def test_resolve_azure_ad_token_rejects_permanent_auth_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+    status_code: int,
+) -> None:
+    class _FakeCredential:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def get_token(self, _scope: str) -> object:
+            exc = ClientAuthenticationError("invalid_client")
+            exc.status_code = status_code
+            raise exc
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(azure_identity_aio, "ClientSecretCredential", _FakeCredential)
+    with pytest.raises(
+        TracecatValidationError,
+        match="Azure Entra rejected the configured client credentials",
+    ):
+        await agent_service._resolve_azure_ad_token(
+            {
+                "AZURE_TENANT_ID": "tenant-id",
+                "AZURE_CLIENT_ID": "client-id",
+                "AZURE_CLIENT_SECRET": "bad-secret",
+            }
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status_code", [429, 500, 503, None])
+async def test_resolve_azure_ad_token_keeps_transient_failures_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+    status_code: int | None,
+) -> None:
+    class _FakeCredential:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def get_token(self, _scope: str) -> object:
+            exc = ClientAuthenticationError("transient outage")
+            exc.status_code = status_code
+            raise exc
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(azure_identity_aio, "ClientSecretCredential", _FakeCredential)
+    with pytest.raises(
+        ValueError,
+        match="Failed to acquire Azure Entra token from client credentials",
+    ):
+        await agent_service._resolve_azure_ad_token(
+            {
+                "AZURE_TENANT_ID": "tenant-id",
+                "AZURE_CLIENT_ID": "client-id",
+                "AZURE_CLIENT_SECRET": "client-secret",
+            }
+        )
 
 
 @pytest.mark.anyio

@@ -3724,7 +3724,7 @@ async def test_agent_workflow_batch_prep_6_scope_gateway_event_history_and_repla
                     id=AgentWorkflowID(session_id),
                     task_queue=queue,
                     retry_policy=RETRY_POLICIES["workflow:fail_fast"],
-                    execution_timeout=timedelta(seconds=30),
+                    execution_timeout=timedelta(minutes=3),
                 )
                 result = await handle.result()
                 assert result.output == {"ok": True}
@@ -3766,7 +3766,8 @@ async def test_agent_workflow_batch_prep_6_scope_gateway_event_history_and_repla
     assert post_wfts < local_wfts
 
     # Batched prep is a regular ActivityTaskScheduled on the same task queue
-    # as the workflow's old prep path, with the rollout retry policy.
+    # as the workflow's old prep path, with platform_retry + 2m deadline for
+    # direct interactive chat.
     scheduled_attrs = {
         event.activity_task_scheduled_event_attributes.activity_type.name: (
             event.activity_task_scheduled_event_attributes
@@ -3788,18 +3789,19 @@ async def test_agent_workflow_batch_prep_6_scope_gateway_event_history_and_repla
     )
     batched_attrs = scheduled_attrs["prepare_agent_run_activity"]
     assert batched_attrs.task_queue.name == post_queue
-    rollout_policy = RETRY_POLICIES["activity:retry_rollout"]
+    platform_policy = RETRY_POLICIES["activity:platform_retry"]
     assert (
-        batched_attrs.retry_policy.maximum_attempts == rollout_policy.maximum_attempts
+        batched_attrs.retry_policy.maximum_attempts == platform_policy.maximum_attempts
     )
     assert (
         batched_attrs.retry_policy.initial_interval.ToTimedelta()
-        == rollout_policy.initial_interval
+        == platform_policy.initial_interval
     )
     assert (
         batched_attrs.retry_policy.maximum_interval.ToTimedelta()
-        == rollout_policy.maximum_interval
+        == platform_policy.maximum_interval
     )
+    assert batched_attrs.schedule_to_close_timeout.ToTimedelta() == timedelta(minutes=2)
 
     pre_resolve_patch_ids = await recorded_patch_ids(
         temporal_client, pre_resolve_history

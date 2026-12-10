@@ -35,9 +35,3 @@ export function useFeatureFlag(): {
     hasFeatureData,
   }
 }
-
-export async function isFeatureEnabledSS(flag: FeatureFlag): Promise<boolean> {
-  // Runs server-side
-  const response = await featureFlagsGetFeatureFlags()
-  return response.enabled_features.includes(flag)
-}
