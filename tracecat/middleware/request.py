@@ -2,13 +2,20 @@ from __future__ import annotations
 
 import re
 from ipaddress import ip_address
+from typing import Literal, TypedDict
 
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from tracecat import config
-from tracecat.contexts import RequestAuditContext, ctx_request_audit
+from tracecat.contexts import (
+    RequestAuditContext,
+    ctx_request_audit,
+    ctx_request_user_id,
+    ctx_role,
+)
 from tracecat.logger.redaction import redact_query_string, redact_url_secrets
+from tracecat.sanitization import redact_sensitive_text
 
 # === Client IP resolution === #
 
@@ -99,7 +106,7 @@ _AUDIT_SAFARI_VERSION_PATTERN = re.compile(
 )
 
 
-def _normalize_audit_user_agent(value: str | None) -> str | None:
+def normalize_user_agent(value: str | None) -> str | None:
     """Return a bounded client family/version without forwarding raw metadata."""
     if not value:
         return None
@@ -131,7 +138,7 @@ def build_request_audit_context(request: Request) -> RequestAuditContext:
     """
     client_ip = resolve_client_ip(request)
     raw_user_agent = request.headers.get("User-Agent")
-    user_agent = _normalize_audit_user_agent(raw_user_agent)
+    user_agent = normalize_user_agent(raw_user_agent)
     redacted_path = redact_url_secrets(request.url.path)
     return RequestAuditContext(
         client_ip=client_ip,
@@ -144,12 +151,111 @@ def build_request_audit_context(request: Request) -> RequestAuditContext:
     )
 
 
+# === Request log attribution === #
+
+LOG_USER_AGENT_MAX_LENGTH = 256
+_UNPRINTABLE_PATTERN = re.compile(r"[^\x20-\x7e]")
+# The ALB adds X-Amzn-Trace-Id and writes the same Root to its access log.
+_AWS_TRACE_ROOT_PATTERN = re.compile(
+    r"(?:^|;)Root=(?P<root>1-[0-9a-f]{8}-[0-9a-f]{24})(?:;|$)"
+)
+# Cloudflare's per-request ID, also written to its HTTP request logs.
+_CF_RAY_PATTERN = re.compile(r"[0-9a-f]{16}(?:-[A-Z]{3})?")
+
+type PresentedCredential = Literal[
+    "bearer", "basic", "authorization", "cookie", "service_key"
+]
+
+
+class RequestLogContext(TypedDict):
+    """Who sent a request and from where, for security-relevant API logs."""
+
+    client_ip: str | None
+    user_agent: str | None
+    """Normalized client family/version."""
+    user_agent_raw: str | None
+    """Bounded User-Agent header with recognized credentials redacted."""
+    aws_trace_id: str | None
+    """ALB trace root, the join key to load balancer and WAF records."""
+    cf_ray: str | None
+    """Cloudflare Ray ID, the join key to Cloudflare request logs."""
+    credentials: list[PresentedCredential]
+    """Credential kinds the request presented; never their values."""
+    user_id: str | None
+    service_account_id: str | None
+
+
+def _log_safe_user_agent(value: str | None) -> str | None:
+    if not value:
+        return None
+    printable = _UNPRINTABLE_PATTERN.sub("?", value[:RAW_USER_AGENT_MAX_LENGTH])
+    return redact_sensitive_text(printable)[:LOG_USER_AGENT_MAX_LENGTH]
+
+
+def _aws_trace_root(value: str | None) -> str | None:
+    if not value or len(value) > 512:
+        return None
+    if match := _AWS_TRACE_ROOT_PATTERN.search(value):
+        return match.group("root")
+    return None
+
+
+def _cf_ray(value: str | None) -> str | None:
+    if value and _CF_RAY_PATTERN.fullmatch(value):
+        return value
+    return None
+
+
+def _presented_credentials(request: Request) -> list[PresentedCredential]:
+    credentials: list[PresentedCredential] = []
+    if authorization := request.headers.get("Authorization"):
+        match authorization.split(" ", 1)[0].lower():
+            case "bearer":
+                credentials.append("bearer")
+            case "basic":
+                credentials.append("basic")
+            case _:
+                credentials.append("authorization")
+    if request.headers.get("Cookie"):
+        credentials.append("cookie")
+    if request.headers.get("x-tracecat-service-key"):
+        credentials.append("service_key")
+    return credentials
+
+
+def build_request_log_context(request: Request) -> RequestLogContext:
+    """Attribute a request for warning and error logs.
+
+    The client IP and user agent are client-reported attribution, not proof of
+    identity. The user is known once a session resolves, even when a later
+    membership or scope check denies the request.
+    """
+    audit = ctx_request_audit.get() or build_request_audit_context(request)
+    role = ctx_role.get()
+    user_id = role.user_id if role is not None else None
+    user_id = user_id or ctx_request_user_id.get()
+    service_account_id = role.service_account_id if role is not None else None
+    return RequestLogContext(
+        client_ip=audit.client_ip,
+        user_agent=audit.user_agent,
+        user_agent_raw=_log_safe_user_agent(audit.raw_user_agent),
+        aws_trace_id=_aws_trace_root(request.headers.get("X-Amzn-Trace-Id")),
+        cf_ray=_cf_ray(request.headers.get("CF-Ray")),
+        credentials=_presented_credentials(request),
+        user_id=str(user_id) if user_id is not None else None,
+        service_account_id=(
+            str(service_account_id) if service_account_id is not None else None
+        ),
+    )
+
+
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         audit_context = build_request_audit_context(request)
         client_ip = audit_context.client_ip
 
         audit_token = ctx_request_audit.set(audit_context)
+        user_token = ctx_request_user_id.set(None)
 
         try:
             request_logger = request.app.state.logger
@@ -166,4 +272,5 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
             return await call_next(request)
         finally:
+            ctx_request_user_id.reset(user_token)
             ctx_request_audit.reset(audit_token)

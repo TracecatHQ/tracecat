@@ -1,12 +1,17 @@
+import uuid
 from ipaddress import ip_network
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from tracecat import config
-from tracecat.contexts import ctx_request_audit
-from tracecat.middleware.request import RequestLoggingMiddleware
+from tracecat.contexts import ctx_request_audit, ctx_request_user_id
+from tracecat.middleware.request import (
+    RequestLogContext,
+    RequestLoggingMiddleware,
+    build_request_log_context,
+)
 
 
 def _read_audit_context() -> dict[str, str | None]:
@@ -183,3 +188,85 @@ def test_no_forwarded_header_and_invalid_socket_peer_yields_none() -> None:
         response = client.get("/")
 
     assert response.json() == {"client_ip": None}
+
+
+def _log_context_app() -> FastAPI:
+    app = FastAPI()
+    app.add_middleware(RequestLoggingMiddleware)
+
+    async def read_log_context(request: Request) -> RequestLogContext:
+        return build_request_log_context(request)
+
+    app.add_api_route("/", read_log_context)
+    app.state.logger = type("Logger", (), {"debug": lambda *_args, **_kwargs: None})()
+    return app
+
+
+def test_request_log_context_attributes_an_unauthenticated_probe() -> None:
+    with TestClient(_log_context_app(), client=("10.0.2.118", 50000)) as client:
+        response = client.get(
+            "/",
+            headers={
+                "X-Forwarded-For": "203.0.113.7",
+                "User-Agent": "Mozilla/5.0 (synthetic-recon)",
+                "X-Amzn-Trace-Id": (
+                    "Self=1-67891234-12456789abcdef012345678;"
+                    "Root=1-67891233-abcdef012345678912345678"
+                ),
+                "CF-Ray": "8f1a2b3c4d5e6f70-SJC",
+            },
+        )
+
+    assert response.json() == {
+        "client_ip": "203.0.113.7",
+        "user_agent": "browser/other",
+        "user_agent_raw": "Mozilla/5.0 (synthetic-recon)",
+        "aws_trace_id": "1-67891233-abcdef012345678912345678",
+        "cf_ray": "8f1a2b3c4d5e6f70-SJC",
+        "credentials": [],
+        "user_id": None,
+        "service_account_id": None,
+    }
+
+
+def test_request_log_context_redacts_credentials_and_bounds_user_agent() -> None:
+    user_agent = "UnknownClient Authorization: Bearer synthetic-token\x01 " + "x" * 600
+    with TestClient(_log_context_app()) as client:
+        response = client.get(
+            "/",
+            headers={
+                "User-Agent": user_agent,
+                "Authorization": "Bearer synthetic-session-token",
+                "Cookie": "session=synthetic-cookie",
+                "x-tracecat-service-key": "synthetic-service-key",
+                "X-Amzn-Trace-Id": "Root=not-a-trace-id",
+                "CF-Ray": "not a ray id",
+            },
+        )
+
+    context = response.json()
+    assert "synthetic-token" not in response.text
+    assert "synthetic-session-token" not in response.text
+    assert "synthetic-cookie" not in response.text
+    assert "synthetic-service-key" not in response.text
+    assert context["user_agent_raw"].startswith("UnknownClient Authorization:")
+    assert "\x01" not in context["user_agent_raw"]
+    assert len(context["user_agent_raw"]) <= 256
+    assert context["aws_trace_id"] is None
+    assert context["cf_ray"] is None
+    assert context["credentials"] == ["bearer", "cookie", "service_key"]
+
+
+def test_request_log_context_names_the_session_user_before_a_role() -> None:
+    user_id = uuid.uuid4()
+    app = FastAPI()
+
+    async def read_log_context(request: Request) -> RequestLogContext:
+        ctx_request_user_id.set(user_id)
+        return build_request_log_context(request)
+
+    app.add_api_route("/", read_log_context)
+    with TestClient(app) as client:
+        response = client.get("/")
+
+    assert response.json()["user_id"] == str(user_id)

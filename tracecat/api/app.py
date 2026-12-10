@@ -244,6 +244,7 @@ from tracecat.middleware import (
     RequestLoggingMiddleware,
 )
 from tracecat.middleware.disconnect import CancelOnDisconnectMiddleware
+from tracecat.middleware.request import build_request_log_context
 from tracecat.middleware.security import SecurityHeadersMiddleware
 from tracecat.middleware.url_secret_errors import URLSecretErrorMiddleware
 from tracecat.observability.otel import (
@@ -560,6 +561,7 @@ def validation_exception_handler(request: Request, exc: Exception) -> Response:
         method=request.method,
         path=redact_url_secrets(request.url.path),
         errors=without_inputs(ser_errors),
+        **build_request_log_context(request),
     )
     return response
 
@@ -572,6 +574,7 @@ def fastapi_users_auth_exception_handler(request: Request, exc: Exception) -> Re
         role=ctx_role.get(),
         params=redact_query_string(str(request.query_params)),
         path=redact_url_secrets(request.url.path),
+        **build_request_log_context(request),
     )
     match exc:
         case InvalidEmailException():
@@ -622,6 +625,7 @@ def authorization_exception_handler(request: Request, exc: Exception) -> Respons
         role=ctx_role.get(),
         exception_type=type(exc).__name__,
         detail=exc.detail if isinstance(exc, TracecatException) else None,
+        **build_request_log_context(request),
     )
     return ORJSONResponse(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -701,6 +705,7 @@ def scope_denied_exception_handler(request: Request, exc: Exception) -> Response
         missing_scopes=exc.missing_scopes,
         path=redact_url_secrets(request.url.path),
         role=ctx_role.get(),
+        **build_request_log_context(request),
     )
     return ORJSONResponse(
         status_code=status.HTTP_403_FORBIDDEN,
