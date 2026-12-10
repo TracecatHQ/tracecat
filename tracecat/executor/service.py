@@ -4,7 +4,6 @@ import asyncio
 import itertools
 import math
 from collections.abc import Iterator, Mapping, MutableMapping
-from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -26,7 +25,6 @@ from tracecat.auth.executor_tokens import ExecutionOrigin, mint_executor_token
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_action_scope
 from tracecat.contexts import (
-    ctx_activity_capture_attempt,
     ctx_logical_time,
     ctx_role,
     ctx_secret_masks,
@@ -195,11 +193,12 @@ def _mint_action_executor_token(input: RunActionInput, role: Role) -> str:
 class DispatchActionContext:
     role: Role
     invocations_started: int = 0
+    not_started_round: int | None = None
 
-
-_ctx_dispatch_action: ContextVar[DispatchActionContext | None] = ContextVar(
-    "_ctx_dispatch_action", default=None
-)
+    @property
+    def capture_attempt(self) -> int | None:
+        """Milestone Sentry attempt before any invocation starts, else None."""
+        return self.not_started_round if self.invocations_started == 0 else None
 
 
 class _PreparePlatformError(TracecatRuntimeError):
@@ -219,43 +218,28 @@ class _PreparePlatformError(TracecatRuntimeError):
         self.sentry_capture = sentry_capture
 
 
-def _capture_dispatch_failure(
+def _wrap_prepare_io_error(
     error: Exception,
-    classification: RuntimeErrorClassification,
     dispatch_ctx: DispatchActionContext | None = None,
-) -> PlatformErrorCapture | None:
-    """Capture a platform failure, ignoring pre-start attempt override once started.
-
-    Once any invocation in the activity attempt has started (including an
-    earlier or concurrent ``for_each`` item), failures can no longer return
-    ``NotStarted`` and must be tagged with Temporal's ``info.attempt`` rather
-    than any pre-start round override carried in the task's contextvars.
-    """
-    active_ctx = (
-        dispatch_ctx if dispatch_ctx is not None else _ctx_dispatch_action.get()
-    )
-    if active_ctx is not None and active_ctx.invocations_started > 0:
-        token = ctx_activity_capture_attempt.set(None)
-        try:
-            return capture_activity_failure(error, classification)
-        finally:
-            ctx_activity_capture_attempt.reset(token)
-    return capture_activity_failure(error, classification)
-
-
-def _wrap_prepare_io_error(error: Exception) -> _PreparePlatformError | None:
+) -> _PreparePlatformError | None:
     """Classify a prepare-stage platform I/O failure while its traceback is intact."""
     classification = classify_prepare_shared_context_error(error)
     if classification is None:
         return None
-    return _PreparePlatformError(
-        classification,
-        sentry_capture=_capture_dispatch_failure(error, classification),
+    attempt = dispatch_ctx.capture_attempt if dispatch_ctx is not None else None
+    sentry_capture = (
+        capture_activity_failure(error, classification, attempt=attempt)
+        if attempt is not None
+        else capture_activity_failure(error, classification)
     )
+    return _PreparePlatformError(classification, sentry_capture=sentry_capture)
 
 
 async def _prefetch_lock_with_boundary(
-    lock: RegistryLock, organization_id: OrganizationID
+    lock: RegistryLock,
+    organization_id: OrganizationID,
+    *,
+    dispatch_ctx: DispatchActionContext | None = None,
 ) -> None:
     """Prefetch registry lock manifests, classifying platform I/O failures."""
     platform_error: _PreparePlatformError | None = None
@@ -265,7 +249,7 @@ async def _prefetch_lock_with_boundary(
     except Exception as e:
         if is_cancelled_exception(e):
             raise
-        if (platform_error := _wrap_prepare_io_error(e)) is None:
+        if (platform_error := _wrap_prepare_io_error(e, dispatch_ctx)) is None:
             raise
     raise platform_error
 
@@ -276,6 +260,7 @@ async def _project_secret_env_with_boundary(
     role: Role,
     run_context: RunContext,
     masks: set[str],
+    dispatch_ctx: DispatchActionContext | None = None,
 ) -> SecretEnvProjection:
     """Project secret env, classifying platform I/O failures without leaking secrets.
 
@@ -294,7 +279,7 @@ async def _project_secret_env_with_boundary(
     except Exception as e:
         if is_cancelled_exception(e):
             raise
-        if (platform_error := _wrap_prepare_io_error(e)) is None:
+        if (platform_error := _wrap_prepare_io_error(e, dispatch_ctx)) is None:
             masked_error = mask_exception(e, masks)
     if platform_error is not None:
         raise platform_error
@@ -913,6 +898,8 @@ class SharedActionContext:
 async def resolve_shared_action_context(
     input: RunActionInput,
     role: Role,
+    *,
+    dispatch_ctx: DispatchActionContext | None = None,
 ) -> SharedActionContext:
     """Resolve everything an action needs that does not depend on its arguments.
 
@@ -980,6 +967,7 @@ async def resolve_shared_action_context(
         role=role,
         run_context=input.run_context,
         masks=early_mask_values,
+        dispatch_ctx=dispatch_ctx,
     )
 
     # Build root-level masks from the runtime projection so host-side credential
@@ -1127,15 +1115,19 @@ def bind_action_context(
 async def _resolve_shared_action_context_with_boundary(
     input: RunActionInput,
     role: Role,
+    *,
+    dispatch_ctx: DispatchActionContext | None = None,
 ) -> SharedActionContext:
     """Resolve shared action context, classifying platform I/O failures."""
     platform_error: _PreparePlatformError | None = None
     try:
-        return await resolve_shared_action_context(input, role)
+        return await resolve_shared_action_context(
+            input, role, dispatch_ctx=dispatch_ctx
+        )
     except Exception as e:
         if is_cancelled_exception(e):
             raise
-        if (platform_error := _wrap_prepare_io_error(e)) is None:
+        if (platform_error := _wrap_prepare_io_error(e, dispatch_ctx)) is None:
             raise
     raise platform_error
 
@@ -1143,6 +1135,8 @@ async def _resolve_shared_action_context_with_boundary(
 async def prepare_resolved_context(
     input: RunActionInput,
     role: Role,
+    *,
+    dispatch_ctx: DispatchActionContext | None = None,
 ) -> PreparedContext:
     """Prepare all context needed for action execution.
 
@@ -1153,7 +1147,9 @@ async def prepare_resolved_context(
     Returns:
         PreparedContext containing ResolvedContext and mask_values for post-processing.
     """
-    shared = await _resolve_shared_action_context_with_boundary(input, role)
+    shared = await _resolve_shared_action_context_with_boundary(
+        input, role, dispatch_ctx=dispatch_ctx
+    )
     return bind_action_context(shared, input, role)
 
 
@@ -1169,6 +1165,7 @@ class LoopActionContext:
     """
 
     role: Role
+    dispatch_ctx: DispatchActionContext | None = None
     _shared: SharedActionContext | None = field(default=None, repr=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _unshareable: bool = False
@@ -1192,7 +1189,7 @@ class LoopActionContext:
         """Resolve a fresh context and cache it if later items can reuse it."""
         try:
             shared = await _resolve_shared_action_context_with_boundary(
-                input, self.role
+                input, self.role, dispatch_ctx=self.dispatch_ctx
             )
         except Exception:
             self._unshareable = True
@@ -1233,8 +1230,6 @@ async def invoke_once(
 
     masks = SecretMaskCollector()
     masks_token = ctx_secret_masks.set(masks)
-    dispatch_token = _ctx_dispatch_action.set(ctx)
-    started_attempt_token: Token[int | None] | None = None
     try:
         # Prefetch registry lock manifests into cache for O(1) resolution.
         # Keep this inside the error wrapper so entitlement failures are
@@ -1242,14 +1237,14 @@ async def invoke_once(
         # boundaries.
         with platform_span("tracecat.action.prepare_context"):
             await _prefetch_lock_with_boundary(
-                input.registry_lock, role.organization_id
+                input.registry_lock, role.organization_id, dispatch_ctx=ctx
             )
 
             # Prepare resolved context (secrets, variables, action impl, evaluated args)
             # This is done once here and passed to all backends
             # For templates, secrets are fetched recursively for all steps
             if loop_context is None:
-                prepared = await prepare_resolved_context(input, role)
+                prepared = await prepare_resolved_context(input, role, dispatch_ctx=ctx)
             else:
                 prepared = await loop_context.prepare(input)
         resolved_context = prepared.resolved_context
@@ -1269,11 +1264,8 @@ async def invoke_once(
             timeout if resolved_context.action_impl.type == "template" else None
         )
         # Mark that an invocation is starting before entering _invoke_step so
-        # any failure from this point on cannot return NotStarted. Clear any
-        # pre-start Sentry attempt override for the rest of this invocation
-        # (including the outer except handler) so started failures use info.attempt.
+        # any failure from this point on cannot return NotStarted.
         ctx.invocations_started += 1
-        started_attempt_token = ctx_activity_capture_attempt.set(None)
         try:
             async with template_scope:
                 # Delegate execution to _invoke_step (shared logic for template/udf)
@@ -1328,15 +1320,16 @@ async def invoke_once(
         # Drop the cause AND the context even with no masks: secret-derived
         # ACTIONS/var inputs mean the original can carry plaintext, and a
         # chained __cause__/__context__ is re-serialized downstream.
-        sentry_capture = (
-            e.sentry_capture
-            if isinstance(e, _PreparePlatformError)
-            else (
-                _capture_dispatch_failure(e, classification, ctx)
-                if classification is not None
-                else None
+        if isinstance(e, _PreparePlatformError):
+            sentry_capture = e.sentry_capture
+        elif classification is None:
+            sentry_capture = None
+        elif (attempt := ctx.capture_attempt) is not None:
+            sentry_capture = capture_activity_failure(
+                e, classification, attempt=attempt
             )
-        )
+        else:
+            sentry_capture = capture_activity_failure(e, classification)
         safe_error = ExecutionError(
             info=exec_result,
             classification=classification,
@@ -1357,9 +1350,6 @@ async def invoke_once(
             )
         return action_result
     finally:
-        if started_attempt_token is not None:
-            ctx_activity_capture_attempt.reset(started_attempt_token)
-        _ctx_dispatch_action.reset(dispatch_token)
         ctx_secret_masks.reset(masks_token)
     # Raise outside the handlers so the plaintext original is not attached.
     raise safe_error
@@ -1424,7 +1414,7 @@ async def dispatch_action(
 
     # Items share secrets, variables and credentials; only argument evaluation,
     # token minting and masking run per item.
-    loop_context = LoopActionContext(role=role)
+    loop_context = LoopActionContext(role=role, dispatch_ctx=ctx)
     loop_width = max(1, config.TRACECAT__EXECUTOR_FOR_EACH_MAX_CONCURRENCY)
     if max_concurrency is not None:
         # Never run wider than the concurrency lease reserved.

@@ -34,7 +34,6 @@ __all__ = [
     "ctx_executor_provenance",
     "ctx_trigger_chain",
     "ctx_logical_time",
-    "ctx_activity_capture_attempt",
     "get_env",
     "RequestAuditContext",
 ]
@@ -109,11 +108,6 @@ Read it through ``tracecat.triggers.chain_context.current_trigger_chain``."""
 
 ctx_logical_time: ContextVar[datetime | None] = ContextVar("logical-time", default=None)
 """Current logical time = time_anchor + elapsed workflow time. Used by FN.now()."""
-
-ctx_activity_capture_attempt: ContextVar[int | None] = ContextVar(
-    "activity-capture-attempt", default=None
-)
-"""Effective retry attempt override for milestone Sentry capture across workflow-level re-dispatches."""
 
 
 @asynccontextmanager

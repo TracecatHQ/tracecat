@@ -13,10 +13,11 @@ from temporalio import activity
 from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 
 from tracecat import config
 from tracecat.auth.types import Role
+from tracecat.dsl import workflow as workflow_module
 from tracecat.dsl._converter import get_data_converter
 from tracecat.dsl.action import DSLActivities
 from tracecat.dsl.common import DSLEntrypoint, DSLInput, DSLRunArgs
@@ -176,10 +177,8 @@ async def test_not_started_on_attempt_2_consumes_one_user_attempt(
         config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
     )
     monkeypatch.setattr(object_module, "_object_storage", None)
-    monkeypatch.setattr(
-        config, "TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS", 0.05
-    )
-    monkeypatch.setattr(config, "TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS", 0.1)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_BASE_SECONDS", 0.05)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_MAX_SECONDS", 0.1)
 
     observed: list[tuple[int, int]] = []
 
@@ -249,6 +248,14 @@ async def test_not_started_on_attempt_2_consumes_one_user_attempt(
     # NotStarted(2), leaving remaining=2 for dispatch 2.
     assert scheduled_max_attempts == [3, 2]
 
+    replay_result = await Replayer(
+        workflows=[DSLWorkflow],
+        workflow_runner=new_sandbox_runner(),
+        data_converter=temporal_env.client.data_converter,
+        interceptors=[RuntimeErrorAttributionInterceptor()],
+    ).replay_workflow(history, raise_on_replay_failure=False)
+    assert replay_result.replay_failure is None
+
 
 @pytest.mark.anyio
 async def test_not_started_on_attempt_2_enforces_remaining_2_budget(
@@ -260,10 +267,8 @@ async def test_not_started_on_attempt_2_enforces_remaining_2_budget(
         config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
     )
     monkeypatch.setattr(object_module, "_object_storage", None)
-    monkeypatch.setattr(
-        config, "TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS", 0.05
-    )
-    monkeypatch.setattr(config, "TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS", 0.1)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_BASE_SECONDS", 0.05)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_MAX_SECONDS", 0.1)
 
     user_failures = 0
 
@@ -332,10 +337,8 @@ async def test_sibling_action_runs_while_not_started_backs_off(
         config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
     )
     monkeypatch.setattr(object_module, "_object_storage", None)
-    monkeypatch.setattr(
-        config, "TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS", 1.5
-    )
-    monkeypatch.setattr(config, "TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS", 1.5)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_BASE_SECONDS", 1.5)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_MAX_SECONDS", 1.5)
 
     events: list[str] = []
 
@@ -405,10 +408,8 @@ async def test_real_executor_activity_recovers_after_backend_init_failure(
         config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
     )
     monkeypatch.setattr(object_module, "_object_storage", None)
-    monkeypatch.setattr(
-        config, "TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS", 0.05
-    )
-    monkeypatch.setattr(config, "TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS", 0.1)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_BASE_SECONDS", 0.05)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_MAX_SECONDS", 0.1)
 
     backend_calls = 0
 

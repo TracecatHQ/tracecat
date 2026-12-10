@@ -300,6 +300,19 @@ _PLATFORM_PREPARE_IO_EXCEPTIONS: tuple[type[Exception], ...] = (
 )
 
 
+def _is_retryable_prepare_io_error(error: Exception) -> bool:
+    """Return True for allowlisted transient prepare-stage platform I/O failures."""
+    if isinstance(error, SecretResolutionError):
+        return error.code in TRANSIENT_SECRET_RESOLUTION_ERROR_CODES
+    if isinstance(error, TunnelRouteError):
+        return isinstance(error.__cause__, OSError)
+    if isinstance(error, asyncpg.ClientConfigurationError):
+        return False
+    if isinstance(error, DBAPIError) and error.connection_invalidated:
+        return True
+    return isinstance(error, _PLATFORM_PREPARE_IO_EXCEPTIONS)
+
+
 def classify_prepare_shared_context_error(
     error: Exception,
 ) -> RuntimeErrorClassification | None:
@@ -315,41 +328,14 @@ def classify_prepare_shared_context_error(
     """
     if chained_error_classification(error) is not None:
         return None
-    if isinstance(error, SecretResolutionError):
-        if error.code in TRANSIENT_SECRET_RESOLUTION_ERROR_CODES:
-            return RuntimeErrorClassification.platform(
-                kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
-                message="Tracecat could not prepare the action context",
-                retry_disposition=RetryDisposition.RETRYABLE,
-                cause=error,
-            )
+    if not _is_retryable_prepare_io_error(error):
         return None
-    if isinstance(error, TunnelRouteError):
-        if isinstance(error.__cause__, OSError):
-            return RuntimeErrorClassification.platform(
-                kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
-                message="Tracecat could not prepare the action context",
-                retry_disposition=RetryDisposition.RETRYABLE,
-                cause=error,
-            )
-        return None
-    if isinstance(error, asyncpg.ClientConfigurationError):
-        return None
-    if isinstance(error, DBAPIError) and error.connection_invalidated:
-        return RuntimeErrorClassification.platform(
-            kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
-            message="Tracecat could not prepare the action context",
-            retry_disposition=RetryDisposition.RETRYABLE,
-            cause=error,
-        )
-    if isinstance(error, _PLATFORM_PREPARE_IO_EXCEPTIONS):
-        return RuntimeErrorClassification.platform(
-            kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
-            message="Tracecat could not prepare the action context",
-            retry_disposition=RetryDisposition.RETRYABLE,
-            cause=error,
-        )
-    return None
+    return RuntimeErrorClassification.platform(
+        kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
+        message="Tracecat could not prepare the action context",
+        retry_disposition=RetryDisposition.RETRYABLE,
+        cause=error,
+    )
 
 
 def executor_backend_initialization_error_classification(

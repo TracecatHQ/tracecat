@@ -13,6 +13,7 @@ from botocore.exceptions import HTTPClientError
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType
 from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
+from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
@@ -44,7 +45,6 @@ from tracecat.dsl.schemas import (
 from tracecat.dsl.types import ActionErrorInfo, TaskExceptionInfo
 from tracecat.dsl.worker import new_sandbox_runner
 from tracecat.dsl.workflow import DSLWorkflow
-from tracecat.executor.outcomes import NotStarted
 from tracecat.expressions.expectations import ExpectedField
 from tracecat.identifiers import OrganizationID
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
@@ -1052,10 +1052,76 @@ async def test_dsl_workflow_replays_10s_normalize_timeout_history_under_60s_time
     assert fresh_normalize.start_to_close_timeout.ToTimedelta() == timedelta(seconds=60)
 
 
-def _not_started_replay_run_args() -> DSLRunArgs:
-    """Minimal single-action workflow for NotStarted replay tests."""
+@workflow.defn(name="DSLWorkflow", sandboxed=False)
+class _LegacyPreNotStartedWorkflow(DSLWorkflow):
+    """Capture a pre-deploy history recorded before NotStarted retry existed."""
+
+    @workflow.run
+    async def run(self, args: DSLRunArgs) -> StoredObject:
+        return await super().run(args)
+
+    async def _execute_action_activity_once(
+        self, task: ActionStatement, arg: RunActionInput
+    ) -> Any:
+        async def dispatch(max_attempts: int, probe_id: str | None) -> Any:
+            update: dict[str, bool] = {}
+            if probe_id is not None:
+                update["ack_admission"] = True
+            if self._admission_wake_enabled:
+                update["wake_on_release"] = True
+            run_input = arg.model_copy(update=update) if update else arg
+            return await workflow.execute_activity(
+                "execute_action_activity",
+                args=(run_input, self.role),
+                activity_id=probe_id,
+                task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                start_to_close_timeout=timedelta(
+                    seconds=task.retry_policy.timeout
+                    + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
+                ),
+                heartbeat_timeout=timedelta(
+                    seconds=config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT
+                )
+                if config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT > 0
+                else None,
+                retry_policy=RetryPolicy(maximum_attempts=max_attempts),
+            )
+
+        if self._run_throttle is None:
+            return await self._action_admission.execute(
+                dispatch, max_attempts=task.retry_policy.max_attempts
+            )
+        async with self._run_throttle:
+            return await self._action_admission.execute(
+                dispatch, max_attempts=task.retry_policy.max_attempts
+            )
+
+
+@pytest.mark.anyio
+async def test_dsl_workflow_replays_pre_not_started_retry_history(
+    replay_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-deploy histories (without return_not_started) replay cleanly on DSLWorkflow."""
+    temporal_client = replay_env.client
+    monkeypatch.setattr(
+        config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
+    )
+    monkeypatch.setattr(object_module, "_object_storage", None)
+
+    seen_opt_in: list[bool] = []
+
+    @activity.defn(name="execute_action_activity")
+    async def _recording_action_activity(
+        input: RunActionInput,
+        _role: Role,
+    ) -> StoredObject:
+        seen_opt_in.append(input.return_not_started)
+        return InlineObject(data={"ok": True})
+
+    task_queue = f"dsl-pre-not-started-replay-{uuid.uuid4()}"
     wf_id = WorkflowUUID.new_uuid4()
-    return DSLRunArgs(
+    run_args = DSLRunArgs(
         role=Role(
             type="service",
             service_id="tracecat-runner",
@@ -1066,7 +1132,7 @@ def _not_started_replay_run_args() -> DSLRunArgs:
         wf_id=wf_id,
         dsl=DSLInput(
             title="NotStarted replay probe",
-            description="Verify pre-patch and NotStarted replay determinism",
+            description="Verify pre-deploy histories replay cleanly",
             entrypoint=DSLEntrypoint(ref="step_a"),
             actions=[
                 ActionStatement(
@@ -1086,124 +1152,6 @@ def _not_started_replay_run_args() -> DSLRunArgs:
         time_anchor=datetime(2026, 1, 1, tzinfo=UTC),
     )
 
-
-@pytest.mark.anyio
-async def test_dsl_workflow_replays_pre_not_started_retry_history(
-    replay_env: WorkflowEnvironment,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Pre-patch histories without ACTION_NOT_STARTED_RETRY replay cleanly."""
-    temporal_client = replay_env.client
-    monkeypatch.setattr(
-        config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
-    )
-    monkeypatch.setattr(object_module, "_object_storage", None)
-
-    seen_opt_in: list[bool] = []
-
-    @activity.defn(name="execute_action_activity")
-    async def _recording_action_activity(
-        input: RunActionInput,
-        _role: Role,
-    ) -> StoredObject:
-        seen_opt_in.append(input.return_not_started)
-        return InlineObject(data={"ok": True})
-
-    task_queue = f"dsl-pre-not-started-replay-{uuid.uuid4()}"
-    run_args = _not_started_replay_run_args()
-    real_patched = workflow_module.workflow.patched
-
-    with (
-        monkeypatch.context() as pre_patch,
-        ThreadPoolExecutor(max_workers=4) as executor,
-    ):
-        pre_patch.setattr(
-            workflow_module.workflow,
-            "patched",
-            lambda patch_id: (
-                False
-                if patch_id == WorkflowPatch.ACTION_NOT_STARTED_RETRY
-                else real_patched(patch_id)
-            ),
-        )
-        async with (
-            Worker(
-                client=temporal_client,
-                task_queue=task_queue,
-                activities=[
-                    _disable_workflow_concurrency_limits,
-                    _unlimited_run_limits,
-                    DSLActivities.compile_dsl_dependencies_activity,
-                    DSLActivities.normalize_trigger_inputs_activity,
-                    DSLActivities.evaluate_single_expression_activity,
-                    DSLActivities.evaluate_templated_object_activity,
-                    DSLActivities.resolve_return_expression_activity,
-                ],
-                workflows=[DSLWorkflow],
-                workflow_runner=new_sandbox_runner(),
-                interceptors=[RuntimeErrorAttributionInterceptor()],
-                activity_executor=executor,
-            ),
-            Worker(
-                client=temporal_client,
-                task_queue=config.TRACECAT__EXECUTOR_QUEUE,
-                activities=[_recording_action_activity],
-            ),
-        ):
-            handle = await temporal_client.start_workflow(
-                DSLWorkflow.run,
-                run_args,
-                id=generate_exec_id(run_args.wf_id),
-                task_queue=task_queue,
-                execution_timeout=timedelta(seconds=60),
-            )
-            await handle.result()
-            pre_patch_history = await handle.fetch_history()
-
-    assert seen_opt_in == [False]
-    assert WorkflowPatch.ACTION_NOT_STARTED_RETRY.value not in (
-        await recorded_patch_ids(temporal_client, pre_patch_history)
-    )
-
-    replay_result = await Replayer(
-        workflows=[DSLWorkflow],
-        workflow_runner=new_sandbox_runner(),
-        data_converter=temporal_client.data_converter,
-        interceptors=[RuntimeErrorAttributionInterceptor()],
-    ).replay_workflow(pre_patch_history, raise_on_replay_failure=False)
-    assert replay_result.replay_failure is None
-
-
-@pytest.mark.anyio
-async def test_dsl_workflow_replays_not_started_retry_history(
-    replay_env: WorkflowEnvironment,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """New-path histories with a NotStarted round and backoff timer replay cleanly."""
-    temporal_client = replay_env.client
-    monkeypatch.setattr(
-        config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
-    )
-    monkeypatch.setattr(object_module, "_object_storage", None)
-    monkeypatch.setattr(
-        config, "TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS", 0.05
-    )
-    monkeypatch.setattr(config, "TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS", 0.1)
-
-    dispatches: list[tuple[bool, int]] = []
-
-    @activity.defn(name="execute_action_activity")
-    async def _not_started_once_activity(
-        input: RunActionInput,
-        _role: Role,
-    ) -> StoredObject | NotStarted:
-        dispatches.append((input.return_not_started, input.not_started_attempts))
-        if len(dispatches) == 1:
-            return NotStarted(attempt=1)
-        return InlineObject(data={"recovered": True})
-
-    task_queue = f"dsl-not-started-replay-{uuid.uuid4()}"
-    run_args = _not_started_replay_run_args()
     with ThreadPoolExecutor(max_workers=4) as executor:
         async with (
             Worker(
@@ -1218,7 +1166,7 @@ async def test_dsl_workflow_replays_not_started_retry_history(
                     DSLActivities.evaluate_templated_object_activity,
                     DSLActivities.resolve_return_expression_activity,
                 ],
-                workflows=[DSLWorkflow],
+                workflows=[_LegacyPreNotStartedWorkflow],
                 workflow_runner=new_sandbox_runner(),
                 interceptors=[RuntimeErrorAttributionInterceptor()],
                 activity_executor=executor,
@@ -1226,31 +1174,24 @@ async def test_dsl_workflow_replays_not_started_retry_history(
             Worker(
                 client=temporal_client,
                 task_queue=config.TRACECAT__EXECUTOR_QUEUE,
-                activities=[_not_started_once_activity],
+                activities=[_recording_action_activity],
             ),
         ):
             handle = await temporal_client.start_workflow(
-                DSLWorkflow.run,
+                "DSLWorkflow",
                 run_args,
                 id=generate_exec_id(run_args.wf_id),
                 task_queue=task_queue,
                 execution_timeout=timedelta(seconds=60),
             )
             await handle.result()
-            history = await handle.fetch_history()
+            pre_deploy_history = await handle.fetch_history()
 
-    assert dispatches == [(True, 0), (True, 1)]
-    assert WorkflowPatch.ACTION_NOT_STARTED_RETRY.value in (
-        await recorded_patch_ids(temporal_client, history)
-    )
-    assert any(
-        ev.event_type is EventType.EVENT_TYPE_TIMER_STARTED for ev in history.events
-    )
-
+    assert seen_opt_in == [False]
     replay_result = await Replayer(
         workflows=[DSLWorkflow],
         workflow_runner=new_sandbox_runner(),
         data_converter=temporal_client.data_converter,
         interceptors=[RuntimeErrorAttributionInterceptor()],
-    ).replay_workflow(history, raise_on_replay_failure=False)
+    ).replay_workflow(pre_deploy_history, raise_on_replay_failure=False)
     assert replay_result.replay_failure is None

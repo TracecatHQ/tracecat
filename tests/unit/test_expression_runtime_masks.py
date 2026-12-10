@@ -305,7 +305,7 @@ async def test_invocations_isolate_masks_and_restore_parent(
     arrived = 0
     secrets = ("first-private-token", "second-private-token")
 
-    async def prepare(action_input, role):
+    async def prepare(action_input, role, **_kwargs):
         own = action_input.task.args["own"]
         collector = ctx_secret_masks.get()
         assert collector is not None
@@ -372,7 +372,7 @@ async def test_invocations_isolate_masks_and_restore_parent(
 async def test_invocation_preserves_derived_masks_on_failure(
     monkeypatch: pytest.MonkeyPatch, failure_site: str
 ) -> None:
-    async def prepare(action_input, role):
+    async def prepare(action_input, role, **_kwargs):
         expression = "FN.to_base64(SECRETS.api.TOKEN)"
         if failure_site == "prepare":
             expression = f"int({expression})"

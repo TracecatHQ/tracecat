@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from botocore.exceptions import HTTPClientError
-from temporalio import workflow
+from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType
 from temporalio.client import (
     WorkflowFailureError,
@@ -25,6 +25,7 @@ from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.dsl import action as action_module
 from tracecat.dsl import init_activities as init_activities_module
+from tracecat.dsl import workflow as workflow_module
 from tracecat.dsl._converter import get_data_converter
 from tracecat.dsl.common import (
     DSLEntrypoint,
@@ -64,7 +65,6 @@ from tracecat.registry.lock.types import RegistryLock
 from tracecat.runtime.errors import RuntimeErrorKind
 from tracecat.storage.object import ExternalObject, InlineObject, ObjectRef
 from tracecat.temporal.errors import extract_error_classifications
-from tracecat.temporal.patches import WorkflowPatch
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 from tracecat.workflow.management.management import WorkflowsManagementService
 
@@ -502,6 +502,18 @@ def fanout_run_args(
     )
 
 
+@activity.defn(name="execute_action_activity")
+async def _execute_action_activity_without_not_started(
+    input: RunActionInput,
+    role: Role,
+) -> Any:
+    """Exercise the non-opted-in executor path so retries exhaust max_attempts."""
+    return await ExecutorActivities.execute_action_activity(
+        input.model_copy(update={"return_not_started": False}),
+        role,
+    )
+
+
 async def run_retryable_materialization_failure_sets_platform_owner(
     env: WorkflowEnvironment,
     test_worker_factory,
@@ -514,18 +526,6 @@ async def run_retryable_materialization_failure_sets_platform_owner(
         failures=2,
     )
     monkeypatch.setattr(action_module, "retrieve_stored_object", fault.retrieve)
-    # Exercise the non-opted-in path so a retryable pre-start failure exhausts
-    # max_attempts rather than returning NotStarted.
-    real_patched = workflow.patched
-    monkeypatch.setattr(
-        workflow,
-        "patched",
-        lambda patch_id: (
-            False
-            if patch_id == WorkflowPatch.ACTION_NOT_STARTED_RETRY
-            else real_patched(patch_id)
-        ),
-    )
     dsl_queue = f"runtime-error-attribution-{uuid.uuid4()}"
     run_args = _run_args(max_attempts=2)
 
@@ -542,7 +542,7 @@ async def run_retryable_materialization_failure_sets_platform_owner(
         ),
         test_worker_factory(
             env.client,
-            activities=[ExecutorActivities.execute_action_activity],
+            activities=[_execute_action_activity_without_not_started],
             task_queue=config.TRACECAT__EXECUTOR_QUEUE,
         ),
     ):
@@ -574,10 +574,8 @@ async def run_non_retryable_materialization_failure_does_not_retry(
         failures=3,
     )
     monkeypatch.setattr(action_module, "retrieve_stored_object", fault.retrieve)
-    monkeypatch.setattr(
-        config, "TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS", 0.05
-    )
-    monkeypatch.setattr(config, "TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS", 0.1)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_BASE_SECONDS", 0.05)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_MAX_SECONDS", 0.1)
     dsl_queue = f"runtime-error-attribution-{uuid.uuid4()}"
     run_args = _run_args(max_attempts=3)
 
@@ -626,10 +624,8 @@ async def run_successful_materialization_retry_does_not_set_terminal_owner(
         failures=2,
     )
     monkeypatch.setattr(action_module, "retrieve_stored_object", fault.retrieve)
-    monkeypatch.setattr(
-        config, "TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS", 0.05
-    )
-    monkeypatch.setattr(config, "TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS", 0.1)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_BASE_SECONDS", 0.05)
+    monkeypatch.setattr(workflow_module, "NOT_STARTED_BACKOFF_MAX_SECONDS", 0.1)
     dsl_queue = f"runtime-error-attribution-{uuid.uuid4()}"
     run_args = _run_args(max_attempts=3)
 
@@ -793,7 +789,11 @@ async def run_executor_boundary_failure_sets_owner(
     run_args = _inline_run_args(max_attempts=3)
     storage = _Storage()
 
-    real_patched = workflow.patched
+    executor_activity = (
+        _execute_action_activity_without_not_started
+        if fault_point == "backend_initialization"
+        else ExecutorActivities.execute_action_activity
+    )
     with (
         patch(
             "tracecat.executor.activities.get_executor_backend",
@@ -811,16 +811,6 @@ async def run_executor_boundary_failure_sets_owner(
             "tracecat.executor.activities.RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS",
             config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT + 60.0,
         ),
-        patch.object(
-            workflow,
-            "patched",
-            side_effect=lambda patch_id: (
-                False
-                if fault_point == "backend_initialization"
-                and patch_id == WorkflowPatch.ACTION_NOT_STARTED_RETRY
-                else real_patched(patch_id)
-            ),
-        ),
     ):
         async with (
             test_worker_factory(
@@ -835,7 +825,7 @@ async def run_executor_boundary_failure_sets_owner(
             ),
             test_worker_factory(
                 env.client,
-                activities=[ExecutorActivities.execute_action_activity],
+                activities=[executor_activity],
                 task_queue=config.TRACECAT__EXECUTOR_QUEUE,
             ),
         ):

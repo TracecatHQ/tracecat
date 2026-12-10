@@ -2116,7 +2116,7 @@ class TestExecuteActionNotStarted:
         resolve_calls = 0
 
         async def resolve_shared(
-            inp: RunActionInput, role: Role
+            inp: RunActionInput, role: Role, **_kwargs: object
         ) -> executor_service.SharedActionContext:
             nonlocal resolve_calls
             resolve_calls += 1

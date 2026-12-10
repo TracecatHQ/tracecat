@@ -718,9 +718,7 @@ async def test_fetch_rechecks_that_a_self_hosted_server_is_public(
     outcomes = await bw.fetch_with_child(private, TOKEN, [WHOLE_A])
 
     assert outcomes == {
-        WHOLE_A: Failure(
-            SecretResolutionErrorCode.STORE_NOT_AUTHORIZED, "server_not_public"
-        )
+        WHOLE_A: Failure(SecretResolutionErrorCode.UNAVAILABLE, "server_not_public")
     }
     run_child.assert_not_awaited()
 

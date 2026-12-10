@@ -1,7 +1,9 @@
 """Privacy-bounded Sentry configuration for Tracecat services."""
 
 import os
-from collections.abc import Callable, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import partial
@@ -23,7 +25,6 @@ from temporalio.exceptions import TimeoutError as TemporalTimeoutError
 from tracecat import __version__ as APP_VERSION
 from tracecat import config
 from tracecat.agent.diagnostics import LLMErrorDiagnostics
-from tracecat.contexts import ctx_activity_capture_attempt
 from tracecat.db.exceptions import AuthPoolExhaustedError
 from tracecat.logger import logger
 from tracecat.observability.types import (
@@ -201,6 +202,24 @@ def _platform_alert_priority(
     return AlertPriority.URGENT
 
 
+_ctx_activity_capture_attempt: ContextVar[int | None] = ContextVar(
+    "_ctx_activity_capture_attempt", default=None
+)
+
+
+@contextmanager
+def activity_capture_attempt(attempt: int | None) -> Iterator[None]:
+    """Override the milestone Sentry attempt for nested boundary captures."""
+    if attempt is None:
+        yield
+        return
+    token = _ctx_activity_capture_attempt.set(attempt)
+    try:
+        yield
+    finally:
+        _ctx_activity_capture_attempt.reset(token)
+
+
 def capture_activity_failure(
     error: BaseException,
     classification: RuntimeErrorClassification,
@@ -240,7 +259,7 @@ def capture_activity_failure(
             if attempt is not None
             else (
                 ctx_attempt
-                if (ctx_attempt := ctx_activity_capture_attempt.get()) is not None
+                if (ctx_attempt := _ctx_activity_capture_attempt.get()) is not None
                 else info.attempt
             )
         )

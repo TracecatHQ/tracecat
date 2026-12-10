@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import UTC, datetime, timedelta
-from typing import Any, Never
+from typing import Any, Final, Never
 
 from temporalio import workflow
 from temporalio.common import (
@@ -201,6 +200,8 @@ with workflow.unsafe.imports_passed_through():
 
 _CHILD_RUN_ARG_PREP_YIELD_EVERY = 8
 AGENT_INTERFACE_ACTIONS_PATCH = "dsl-agent-interface-actions-v1"
+NOT_STARTED_BACKOFF_BASE_SECONDS: Final = 2.0
+NOT_STARTED_BACKOFF_MAX_SECONDS: Final = 300.0
 
 
 def _raise_workflow_application_error(
@@ -2096,12 +2097,8 @@ class DSLWorkflow:
     @staticmethod
     def _not_started_backoff(step: int) -> timedelta:
         """Compute bounded exponential backoff with deterministic jitter for NotStarted retries."""
-        raw_base = config.TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS
-        raw_cap = config.TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS
-        base = raw_base if math.isfinite(raw_base) and raw_base > 0 else 2.0
-        cap = max(base, raw_cap if math.isfinite(raw_cap) and raw_cap > 0 else 300.0)
-        exponential = base * (2 ** min(step, 10))
-        capped = min(exponential, cap)
+        exponential = NOT_STARTED_BACKOFF_BASE_SECONDS * (2 ** min(step, 10))
+        capped = min(exponential, NOT_STARTED_BACKOFF_MAX_SECONDS)
         return timedelta(seconds=capped * workflow.random().uniform(0.8, 1.0))
 
     async def _execute_action_activity_once(
@@ -2109,48 +2106,11 @@ class DSLWorkflow:
     ) -> Any:
         """Dispatch to the executor, waiting durably while the org is at its limit.
 
-        On patched runs, re-dispatches when the executor returns ``NotStarted``
-        (a retryable platform failure provably before any invocation started)
-        with bounded exponential backoff outside admission waits and the run
-        throttle so sibling actions are never blocked.
+        Re-dispatches when the executor returns ``NotStarted`` (a retryable
+        platform failure provably before any invocation started) with bounded
+        exponential backoff outside admission waits and the run throttle so
+        sibling actions are never blocked.
         """
-        if not workflow.patched(WorkflowPatch.ACTION_NOT_STARTED_RETRY):
-
-            async def legacy_dispatch(max_attempts: int, probe_id: str | None) -> Any:
-                # A probe asks the executor to signal its admission, and a run that
-                # handles the wake asks to be queued if refused (see RunAdmission).
-                update: dict[str, bool] = {}
-                if probe_id is not None:
-                    update["ack_admission"] = True
-                if self._admission_wake_enabled:
-                    update["wake_on_release"] = True
-                run_input = arg.model_copy(update=update) if update else arg
-                return await workflow.execute_activity(
-                    "execute_action_activity",
-                    args=(run_input, self.role),
-                    activity_id=probe_id,
-                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
-                    start_to_close_timeout=timedelta(
-                        seconds=task.retry_policy.timeout
-                        + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
-                    ),
-                    heartbeat_timeout=timedelta(
-                        seconds=config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT
-                    )
-                    if config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT > 0
-                    else None,
-                    retry_policy=RetryPolicy(maximum_attempts=max_attempts),
-                )
-
-            if self._run_throttle is None:
-                return await self._action_admission.execute(
-                    legacy_dispatch, max_attempts=task.retry_policy.max_attempts
-                )
-            async with self._run_throttle:
-                return await self._action_admission.execute(
-                    legacy_dispatch, max_attempts=task.retry_policy.max_attempts
-                )
-
         remaining = task.retry_policy.max_attempts
         not_started_attempts = 0
         while True:

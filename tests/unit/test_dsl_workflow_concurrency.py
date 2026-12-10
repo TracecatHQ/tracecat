@@ -789,12 +789,9 @@ async def test_run_throttle_keeps_a_fan_out_at_the_org_limit_without_bounces() -
     task = ActionStatement(ref="item", action="core.transform.reshape")
     arg = cast(RunActionInput, MagicMock())
 
-    with (
-        patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
-        patch(
-            "tracecat.dsl.workflow.workflow.execute_activity",
-            new=executor.execute_activity,
-        ),
+    with patch(
+        "tracecat.dsl.workflow.workflow.execute_activity",
+        new=executor.execute_activity,
     ):
         results = await asyncio.gather(
             *(workflow._execute_action_activity_once(task, arg) for _ in range(200))
@@ -857,21 +854,19 @@ async def test_only_a_waking_run_asks_to_be_queued(wake_enabled: bool) -> None:
     execute_activity = AsyncMock(return_value={"ok": True})
     task = ActionStatement(ref="item", action="core.transform.reshape")
 
-    with (
-        patch("tracecat.dsl.workflow.workflow.patched", return_value=False),
-        patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity),
-    ):
+    with patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity):
         await workflow._execute_action_activity_once(task, cast(RunActionInput, arg))
 
     sent_call = execute_activity.await_args
     assert sent_call is not None
     run_input = sent_call.kwargs["args"][0]
     if wake_enabled:
-        arg.model_copy.assert_called_once_with(update={"wake_on_release": True})
-        assert run_input is sent
+        arg.model_copy.assert_called_once_with(
+            update={"return_not_started": True, "wake_on_release": True}
+        )
     else:
-        arg.model_copy.assert_not_called()
-        assert run_input is arg
+        arg.model_copy.assert_called_once_with(update={"return_not_started": True})
+    assert run_input is sent
 
 
 def test_wake_signal_for_a_run_without_the_wake_is_ignored() -> None:

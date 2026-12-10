@@ -145,7 +145,6 @@ async def test_action_does_not_retry_other_failures(failure: ActivityError) -> N
 
     with (
         patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity),
-        patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
         pytest.raises(ActivityError) as raised,
     ):
         await dsl_workflow._execute_action_activity(_task(), _action_input())
@@ -162,7 +161,6 @@ async def test_action_with_configured_retries_has_no_extra_heartbeat_retry() -> 
 
     with (
         patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity),
-        patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
         pytest.raises(ActivityError) as raised,
     ):
         await dsl_workflow._execute_action_activity(
@@ -184,9 +182,7 @@ async def test_action_preserves_legacy_path_without_retry_patch_marker() -> None
         patch("tracecat.dsl.workflow.workflow.patched", return_value=False),
         pytest.raises(ActivityError) as raised,
     ):
-        await dsl_workflow._execute_action_activity(
-            _task(), cast(RunActionInput, object())
-        )
+        await dsl_workflow._execute_action_activity(_task(), _action_input())
 
     assert raised.value is heartbeat_timeout
     assert execute_activity.await_count == 1
@@ -208,9 +204,7 @@ async def test_action_retries_once_after_worker_shutdown() -> None:
 
     assert result == InlineObject(data={"ok": True})
     assert execute_activity.await_count == 2
-    assert [call.args[0] for call in patched.call_args_list].count(
-        WorkflowPatch.ACTION_WORKER_SHUTDOWN_RETRY
-    ) == 1
+    patched.assert_called_once_with(WorkflowPatch.ACTION_WORKER_SHUTDOWN_RETRY)
     cast(Any, dsl_workflow.logger.warning).assert_called_once_with(
         "Retrying action after executor interruption",
         task_ref="test_action",
@@ -259,43 +253,3 @@ async def test_worker_shutdown_without_patch_marker_keeps_legacy_failure() -> No
 
     assert raised.value is worker_shutdown
     assert execute_activity.await_count == 1
-
-
-def test_not_started_backoff_honors_configured_cap_below_base(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        "tracecat.dsl.workflow.config.TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS",
-        5.0,
-    )
-    monkeypatch.setattr(
-        "tracecat.dsl.workflow.config.TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS",
-        2.0,
-    )
-    fake_rng = Mock()
-    fake_rng.uniform.return_value = 1.0
-    with patch("tracecat.dsl.workflow.workflow.random", return_value=fake_rng):
-        delay = DSLWorkflow._not_started_backoff(4)
-
-    assert delay.total_seconds() == 5.0
-
-
-def test_not_started_backoff_falls_back_on_non_finite_values(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        "tracecat.dsl.workflow.config.TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS",
-        float("nan"),
-    )
-    monkeypatch.setattr(
-        "tracecat.dsl.workflow.config.TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS",
-        float("inf"),
-    )
-    fake_rng = Mock()
-    fake_rng.uniform.return_value = 1.0
-    with patch("tracecat.dsl.workflow.workflow.random", return_value=fake_rng):
-        first = DSLWorkflow._not_started_backoff(0)
-        capped = DSLWorkflow._not_started_backoff(10)
-
-    assert first.total_seconds() == 2.0
-    assert capped.total_seconds() == 300.0

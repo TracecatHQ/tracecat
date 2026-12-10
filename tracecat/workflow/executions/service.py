@@ -912,28 +912,22 @@ class WorkflowExecutionsService:
                         raw_result = await get_result(event, detect_not_admitted=True)
                     else:
                         raw_result = await get_result(event)
-                    if isinstance(raw_result, NotAdmitted):
+                    if isinstance(raw_result, (NotAdmitted, NotStarted)):
                         if raw_result.attempt == 1:
-                            # The executor was at the org's limit and this
-                            # activity ran nothing; the workflow dispatches again.
+                            # The executor ran nothing in this activity;
+                            # the workflow dispatches again.
                             del id2event[source_id]
                             continue
                         # Earlier attempts of this activity ran and failed; the
-                        # last one was not admitted. Show it as failed, never as
-                        # an older success.
+                        # last one was not admitted or did not start. Show it
+                        # as failed, never as an older success.
                         source.status = WorkflowExecutionEventStatus.FAILED
                         source.close_time = event.event_time.ToDatetime(datetime.UTC)
-                        source.action_error = _not_admitted_failure(raw_result)
-                        continue
-                    if isinstance(raw_result, NotStarted):
-                        if raw_result.attempt == 1:
-                            # The executor failed before starting any invocation;
-                            # the workflow re-dispatches after backoff.
-                            del id2event[source_id]
-                            continue
-                        source.status = WorkflowExecutionEventStatus.FAILED
-                        source.close_time = event.event_time.ToDatetime(datetime.UTC)
-                        source.action_error = _not_started_failure(raw_result)
+                        source.action_error = (
+                            _not_admitted_failure(raw_result)
+                            if isinstance(raw_result, NotAdmitted)
+                            else _not_started_failure(raw_result)
+                        )
                         continue
                     source.close_time = event.event_time.ToDatetime(datetime.UTC)
                     source.action_result = _sanitize_action_result(
@@ -1204,22 +1198,14 @@ class WorkflowExecutionsService:
                 if entry is None or entry[0] != source_id:
                     continue
                 if source_id in executor_scheduled and (
-                    not_admitted := await get_not_admitted(event)
+                    non_exec := await get_not_admitted(event)
+                    or await get_not_started(event)
                 ):
-                    # The executor was at the org's limit. If this was the
-                    # activity's first attempt it ran nothing, so the execution
+                    # The executor ran nothing on attempt 1, so the execution
                     # before it still decides the outcome. A later attempt
                     # means earlier attempts of this activity ran and failed:
                     # keep it as the latest, with nothing to reuse.
-                    if not_admitted.attempt == 1 and (
-                        previous := superseded.get(source_id)
-                    ):
-                        latest[source.action_ref] = previous
-                    continue
-                if source_id in executor_scheduled and (
-                    not_started := await get_not_started(event)
-                ):
-                    if not_started.attempt == 1 and (
+                    if non_exec.attempt == 1 and (
                         previous := superseded.get(source_id)
                     ):
                         latest[source.action_ref] = previous
@@ -1672,37 +1658,34 @@ class WorkflowExecutionsService:
                     )
                     if (
                         gparent_event_id in executor_scheduled
-                        and (not_admitted := parse_not_admitted(raw_result)) is not None
-                        and not_admitted.attempt == 1
-                    ):
-                        # The executor ran nothing in this activity; hide it.
-                        # Later attempts keep their events: earlier ones ran.
-                        not_admitted_event_ids.add(gparent_event_id)
-                        not_admitted_event_ids.add(
-                            event.activity_task_completed_event_attributes.started_event_id
+                        and (
+                            non_exec := parse_not_admitted(raw_result)
+                            or parse_not_started(raw_result)
                         )
-                        continue
-                    if (
-                        gparent_event_id in executor_scheduled
-                        and (not_started := parse_not_started(raw_result)) is not None
+                        is not None
                     ):
-                        if not_started.attempt == 1:
+                        if non_exec.attempt == 1:
+                            # The executor ran nothing in this activity; hide it.
+                            # Later attempts keep their events: earlier ones ran.
                             not_admitted_event_ids.add(gparent_event_id)
                             not_admitted_event_ids.add(
                                 event.activity_task_completed_event_attributes.started_event_id
                             )
                             continue
-                        events.append(
-                            WorkflowExecutionEvent(
-                                event_id=event.event_id,
-                                event_time=event.event_time.ToDatetime(datetime.UTC),
-                                event_type=WorkflowEventType.ACTIVITY_TASK_FAILED,
-                                task_id=event.task_id,
-                                event_group=group,
-                                failure=_not_started_failure(not_started),
+                        if isinstance(non_exec, NotStarted):
+                            events.append(
+                                WorkflowExecutionEvent(
+                                    event_id=event.event_id,
+                                    event_time=event.event_time.ToDatetime(
+                                        datetime.UTC
+                                    ),
+                                    event_type=WorkflowEventType.ACTIVITY_TASK_FAILED,
+                                    task_id=event.task_id,
+                                    event_group=group,
+                                    failure=_not_started_failure(non_exec),
+                                )
                             )
-                        )
-                        continue
+                            continue
                     result = _sanitize_action_result(
                         group.should_mask_output,
                         raw_result,

@@ -39,7 +39,6 @@ from tracecat.admission.types import (
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import backfill_legacy_role_scopes
 from tracecat.contexts import (
-    ctx_activity_capture_attempt,
     ctx_logger,
     ctx_role,
     ctx_run,
@@ -58,7 +57,10 @@ from tracecat.executor.outcomes import NotStarted
 from tracecat.executor.service import DispatchActionContext, dispatch_action
 from tracecat.logger import logger
 from tracecat.observability.otel import platform_span, set_current_span_attributes
-from tracecat.observability.sentry import capture_activity_failure
+from tracecat.observability.sentry import (
+    activity_capture_attempt,
+    capture_activity_failure,
+)
 from tracecat.observability.types import PlatformErrorCapture
 from tracecat.runtime.errors import (
     RetryDisposition,
@@ -407,37 +409,31 @@ def _source_capture(
     return extract_error_capture(error, classification)
 
 
-def _should_return_not_started(
+def _maybe_not_started(
+    error: Exception,
     *,
     input: RunActionInput,
     dispatch_ctx: DispatchActionContext,
-    classification: RuntimeErrorClassification,
-) -> bool:
-    """Return True when a failure provably happened before any invocation started."""
-    return (
-        input.return_not_started
-        and dispatch_ctx.invocations_started == 0
-        and classification.owner is RuntimeErrorOwner.PLATFORM
-        and classification.retry_disposition is RetryDisposition.RETRYABLE
-    )
-
-
-def _record_and_build_not_started(
-    error: Exception,
-    *,
     classification: RuntimeErrorClassification,
     action_name: str,
     act_attempt: int,
     not_started_round: int,
     log: Any,
-) -> NotStarted:
-    """Emit explicit retry telemetry and build a host-owned ``NotStarted`` result.
+) -> NotStarted | None:
+    """Return a host-owned ``NotStarted`` with explicit retry telemetry when pre-start.
 
     Returning a typed result skips Temporal's activity-failure counter and the
     raise-time Sentry capture path, so we emit the retry metric and milestone
     Sentry event (attempts 1, 5, 20; ``tracecat.retry.sustained``) before
     returning.
     """
+    if not (
+        input.return_not_started
+        and dispatch_ctx.invocations_started == 0
+        and classification.owner is RuntimeErrorOwner.PLATFORM
+        and classification.retry_disposition is RetryDisposition.RETRYABLE
+    ):
+        return None
     _ACTIONS.add(1, {"outcome": "not_started"})
     _NOT_STARTED_RETRIES.add(1, {"error_kind": classification.kind.value})
     log.bind(
@@ -609,19 +605,21 @@ class ExecutorActivities:
                 )
             )
 
-        dispatch_ctx = DispatchActionContext(role=role)
         not_started_round = input.not_started_attempts + 1
-        attempt_token = (
-            ctx_activity_capture_attempt.set(not_started_round)
-            if input.return_not_started
-            else None
+        pre_start_attempt = not_started_round if input.return_not_started else None
+        dispatch_ctx = DispatchActionContext(
+            role=role,
+            not_started_round=pre_start_attempt,
         )
 
         try:
             try:
                 if input.ack_admission:
                     await _ack_admission(act_info)
-                with platform_span("tracecat.action.materialize_inputs"):
+                with (
+                    activity_capture_attempt(pre_start_attempt),
+                    platform_span("tracecat.action.materialize_inputs"),
+                ):
                     materialized_input = input.model_copy(
                         update={
                             "exec_context": await materialize_context(
@@ -632,30 +630,31 @@ class ExecutorActivities:
             except Exception as e:
                 if is_cancelled_exception(e):
                     raise
-                if input.return_not_started:
-                    classification = classify_execute_action_error(
-                        e, action_name=action_name
-                    )
-                    if _should_return_not_started(
+                if (
+                    not_started := _maybe_not_started(
+                        e,
                         input=input,
                         dispatch_ctx=dispatch_ctx,
-                        classification=classification,
-                    ):
-                        return _record_and_build_not_started(
-                            e,
-                            classification=classification,
-                            action_name=action_name,
-                            act_attempt=act_attempt,
-                            not_started_round=not_started_round,
-                            log=log,
-                        )
+                        classification=classify_execute_action_error(
+                            e, action_name=action_name
+                        ),
+                        action_name=action_name,
+                        act_attempt=act_attempt,
+                        not_started_round=not_started_round,
+                        log=log,
+                    )
+                ) is not None:
+                    return not_started
                 # Already classified at the materialization boundary; only count it.
                 _ACTIONS.add(1, {"outcome": "failed"})
                 raise
 
             try:
-                with activity_error_boundary(
-                    executor_backend_initialization_error_classification
+                with (
+                    activity_capture_attempt(pre_start_attempt),
+                    activity_error_boundary(
+                        executor_backend_initialization_error_classification
+                    ),
                 ):
                     backend = get_executor_backend()
 
@@ -722,19 +721,19 @@ class ExecutorActivities:
                 classification = classify_execute_action_error(
                     e, action_name=action_name
                 )
-                if _should_return_not_started(
-                    input=input,
-                    dispatch_ctx=dispatch_ctx,
-                    classification=classification,
-                ):
-                    return _record_and_build_not_started(
+                if (
+                    not_started := _maybe_not_started(
                         e,
+                        input=input,
+                        dispatch_ctx=dispatch_ctx,
                         classification=classification,
                         action_name=action_name,
                         act_attempt=act_attempt,
                         not_started_round=not_started_round,
                         log=log,
                     )
+                ) is not None:
+                    return not_started
                 _ACTIONS.add(1, {"outcome": "failed"})
                 log.bind(
                     error_owner=classification.owner,
@@ -766,8 +765,6 @@ class ExecutorActivities:
                     attempt=act_attempt,
                     stream_id=input.stream_id,
                 )
-                if attempt_token is not None and dispatch_ctx.invocations_started > 0:
-                    ctx_activity_capture_attempt.set(None)
                 raise_application_error_from_classification(
                     classification,
                     build_error_transport_detail(classification, err_info),
@@ -784,6 +781,4 @@ class ExecutorActivities:
                     ),
                 )
         finally:
-            if attempt_token is not None:
-                ctx_activity_capture_attempt.reset(attempt_token)
             await _stop_heartbeat_and_release(heartbeat_task, lease)

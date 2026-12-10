@@ -8,7 +8,6 @@ class WorkflowPatch(StrEnum):
     """Patch IDs recorded in Temporal workflow histories."""
 
     ACTION_HEARTBEAT_TIMEOUT_RETRY = "dsl-action-heartbeat-timeout-retry-v1"
-    ACTION_NOT_STARTED_RETRY = "dsl-action-not-started-retry-v1"
     ACTION_WORKER_SHUTDOWN_RETRY = "dsl-action-worker-shutdown-retry-v1"
     COMPILE_DSL_DEPENDENCIES = "dsl-compile-dependencies-v1"
     ERROR_OWNER_SEARCH_ATTRIBUTE = "dsl-error-owner-search-attribute-v1"

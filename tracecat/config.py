@@ -1,7 +1,6 @@
 import base64
 import binascii
 import logging
-import math
 import os
 import re
 import uuid
@@ -46,12 +45,9 @@ def _coerce_env_numeric[T: int | float](*, var: str, value: str, default: T) -> 
         except ValueError as e:
             raise ValueError(f"{var} must be an integer (got {value!r})") from e
     try:
-        parsed = float(value)
+        return cast(T, float(value))
     except ValueError as e:
         raise ValueError(f"{var} must be a float (got {value!r})") from e
-    if not math.isfinite(parsed):
-        raise ValueError(f"{var} must be a finite float (got {value!r})")
-    return cast(T, parsed)
 
 
 def bound_env[T: int | float](
@@ -250,20 +246,6 @@ TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL = int(
 """Interval in seconds between heartbeat signals sent by executor activities.
 
 Should be less than TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT (recommended: half)."""
-
-TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS = bound_env(
-    "TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS",
-    2.0,
-    lower=0.1,
-)
-"""Initial backoff (seconds) before re-dispatching an action that returned NotStarted."""
-
-TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS = bound_env(
-    "TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS",
-    300.0,
-    lower=1.0,
-)
-"""Maximum backoff (seconds) before re-dispatching an action that returned NotStarted (5 minutes)."""
 
 TRACECAT__EXECUTOR_REGISTRY_CACHE_DIR = os.environ.get(
     "TRACECAT__EXECUTOR_REGISTRY_CACHE_DIR", "/tmp/tracecat/registry-cache"
