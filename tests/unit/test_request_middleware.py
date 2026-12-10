@@ -2,7 +2,7 @@ import uuid
 from ipaddress import ip_network
 
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.testclient import TestClient
 
 from tracecat import config
@@ -226,7 +226,6 @@ def test_request_log_context_attributes_an_unauthenticated_probe() -> None:
     assert response.json() == {
         "client_ip": "203.0.113.7",
         "user_agent": "browser/other",
-        "user_agent_raw": "Mozilla/5.0 (synthetic-recon)",
         "aws_trace_id": "1-67891233-abcdef012345678912345678",
         "cf_ray": "8f1a2b3c4d5e6f70-SJC",
         "credentials": [],
@@ -235,16 +234,11 @@ def test_request_log_context_attributes_an_unauthenticated_probe() -> None:
     }
 
 
-def test_request_log_context_redacts_credentials_and_bounds_user_agent() -> None:
+def test_request_log_context_omits_raw_user_agent_and_credential_values() -> None:
     user_agent = (
         "UnknownClient (+ops@example.com) session=synthetic-ua-session "
-        "Basic\tdXNlcjpzZWNyZXQ= Basic dTpw tc_org_sk_synthetic_key_value "
-        "x-tracecat-service-key: synthetic-ua-service-key "
-        "https://example.test/webhooks/wf_synthetic/synthetic-webhook-secret "
-        "https://example.test/agent/channel-links/synthetic-link-tok/sign-in "
-        "Authorization: Bearer synthetic-token\x01 " + "x" * 120
+        "Basic dXNlcjpzZWNyZXQ= Authorization: Bearer synthetic-token\x01 " + "x" * 120
     )
-    assert len(user_agent) < 512
     with TestClient(_log_context_app()) as client:
         response = client.get(
             "/",
@@ -260,61 +254,19 @@ def test_request_log_context_redacts_credentials_and_bounds_user_agent() -> None
         )
 
     context = response.json()
+    assert context["user_agent"] == "other"
+    assert "user_agent_raw" not in context
+    assert "ops@example.com" not in response.text
     assert "synthetic-ua-session" not in response.text
     assert "dXNlcjpzZWNyZXQ=" not in response.text
-    assert "dTpw" not in response.text
-    assert "tc_org_sk_synthetic_key_value" not in response.text
-    assert "synthetic-ua-service-key" not in response.text
-    assert "synthetic-webhook-secret" not in response.text
-    assert "synthetic-link-tok" not in response.text
     assert "synthetic-token" not in response.text
     assert "synthetic-session-token" not in response.text
     assert "synthetic-cookie" not in response.text
     assert "synthetic-service-key" not in response.text
     assert "synthetic-webhook-key" not in response.text
-    assert context["user_agent_raw"].startswith(
-        "UnknownClient (+ops@example.com) session=[redacted] Basic\\x09[redacted] Basic [redacted]"
-    )
-    assert "\x01" not in context["user_agent_raw"]
-    assert len(context["user_agent_raw"]) <= 256
     assert context["aws_trace_id"] is None
     assert context["cf_ray"] is None
     assert context["credentials"] == ["bearer", "cookie", "service_key", "api_key"]
-
-
-def test_request_log_context_suppresses_oversized_raw_user_agent() -> None:
-    # An oversized header could split a quoted credential across a truncation
-    # boundary, so user_agent_raw is suppressed while user_agent stays normalized.
-    oversized = 'curl/8.23.0 session="' + "synthetic-session-" * 40 + '"'
-    with TestClient(_log_context_app()) as client:
-        response = client.get("/", headers={"User-Agent": oversized})
-
-    context = response.json()
-    assert context["user_agent"] == "curl/8.23.0"
-    assert context["user_agent_raw"] is None
-    assert "synthetic-session-" not in response.text
-
-
-@pytest.mark.parametrize(
-    ("raw_ua", "leaked_secret"),
-    [
-        ("Scanner Basic Yjph", "Yjph"),
-        ("Scanner Basic ajpr", "ajpr"),
-        ("Scanner (Basic dXNlcjpzZWNyZXQ=.)", "dXNlcjpzZWNyZXQ="),
-        ('Scanner session="synthetic-dangling-escape\\', "synthetic-dangling-escape"),
-        ('Scanner token="synthetic-dangling-token\\', "synthetic-dangling-token"),
-    ],
-)
-def test_request_log_context_redacts_short_basic_and_dangling_escapes(
-    raw_ua: str,
-    leaked_secret: str,
-) -> None:
-    with TestClient(_log_context_app()) as client:
-        response = client.get("/", headers={"User-Agent": raw_ua})
-
-    context = response.json()
-    assert context["user_agent_raw"] is not None
-    assert leaked_secret not in context["user_agent_raw"]
 
 
 def test_request_log_context_classifies_auth_schemes_and_ignores_blank_headers() -> (
@@ -338,31 +290,55 @@ def test_request_log_context_classifies_auth_schemes_and_ignores_blank_headers()
     assert blank.json()["credentials"] == []
 
 
-def test_request_log_context_names_pre_role_caller_and_middleware_resets_it() -> None:
-    user_id = uuid.uuid4()
-    service_account_id = uuid.uuid4()
+@pytest.mark.anyio
+async def test_request_log_context_names_pre_role_caller_and_middleware_resets_it() -> (
+    None
+):
+    stale_user_id = uuid.uuid4()
+    stale_service_account_id = uuid.uuid4()
+    request_user_id = uuid.uuid4()
+    request_service_account_id = uuid.uuid4()
     app = FastAPI()
-    app.add_middleware(RequestLoggingMiddleware)
     app.state.logger = type("Logger", (), {"debug": lambda *_args, **_kwargs: None})()
+    middleware = RequestLoggingMiddleware(app)
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [],
+            "query_string": b"",
+            "app": app,
+        }
+    )
 
-    async def set_and_read(request: Request) -> RequestLogContext:
-        ctx_request_user_id.set(user_id)
-        ctx_request_service_account_id.set(service_account_id)
-        return build_request_log_context(request)
+    observed_before_set: dict[str, uuid.UUID | None] = {}
+    observed_context: RequestLogContext | None = None
 
-    async def read_only(request: Request) -> RequestLogContext:
-        return build_request_log_context(request)
+    async def call_next(req: Request) -> Response:
+        nonlocal observed_context
+        observed_before_set["user_id"] = ctx_request_user_id.get()
+        observed_before_set["service_account_id"] = ctx_request_service_account_id.get()
+        ctx_request_user_id.set(request_user_id)
+        ctx_request_service_account_id.set(request_service_account_id)
+        observed_context = build_request_log_context(req)
+        return Response(status_code=200)
 
-    app.add_api_route("/set", set_and_read)
-    app.add_api_route("/read", read_only)
-    with TestClient(app) as client:
-        first = client.get("/set").json()
-        second = client.get("/read").json()
-
-    assert first["user_id"] == str(user_id)
-    assert first["service_account_id"] == str(service_account_id)
-    assert second["user_id"] is None
-    assert second["service_account_id"] is None
+    user_token = ctx_request_user_id.set(stale_user_id)
+    sa_token = ctx_request_service_account_id.set(stale_service_account_id)
+    try:
+        await middleware.dispatch(request, call_next)
+        # Dispatch clears pre-role vars before call_next and restores prior
+        # context values in finally.
+        assert observed_before_set == {"user_id": None, "service_account_id": None}
+        assert observed_context is not None
+        assert observed_context["user_id"] == str(request_user_id)
+        assert observed_context["service_account_id"] == str(request_service_account_id)
+        assert ctx_request_user_id.get() == stale_user_id
+        assert ctx_request_service_account_id.get() == stale_service_account_id
+    finally:
+        ctx_request_service_account_id.reset(sa_token)
+        ctx_request_user_id.reset(user_token)
 
 
 def test_request_log_context_prefers_established_role_over_pre_role_caller() -> None:
