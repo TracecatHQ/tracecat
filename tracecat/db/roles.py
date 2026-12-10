@@ -622,6 +622,16 @@ def owner_statements(roles: RoleNames = DEFAULT_ROLES) -> list[str]:
             f"{quote_literal(roles.app)});\n"
             "  END IF;"
         ),
+        # Same for agent_usage partitions.
+        _do(
+            "  IF pg_catalog.to_regprocedure("
+            "'public.maintain_agent_usage_partitions(integer, integer)') "
+            "IS NOT NULL THEN\n"
+            "    EXECUTE format('GRANT EXECUTE ON FUNCTION "
+            "public.maintain_agent_usage_partitions(integer, integer) TO %I', "
+            f"{quote_literal(roles.app)});\n"
+            "  END IF;"
+        ),
         f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {ro};",
         _hide_readonly_columns(roles.readonly),
         # custom_fields_*.case_fields has an FK to case; app inherits this.

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import uuid
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping
 from typing import Any
 
@@ -20,7 +19,7 @@ from tracecat.agent.usage.parsers import (
     usage_from_responses,
 )
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
+from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.logger import logger
 
 RESPONSES_PATH = "/v1/responses"
@@ -187,8 +186,7 @@ class LLMUsageRecorder:
         *,
         method: str,
         route_path: str,
-        model_provider: str,
-        catalog_id: uuid.UUID | None,
+        target: LLMCallTarget,
     ) -> AsyncIterable[bytes]:
         """Relay a direct response's body, metering it when it is inference."""
         meter = LLMUsageMeter.for_response(
@@ -199,17 +197,14 @@ class LLMUsageRecorder:
         )
         if meter is None:
             return chunks
-        return self._relay(
-            chunks, meter, model_provider=model_provider, catalog_id=catalog_id
-        )
+        return self._relay(chunks, meter, target=target)
 
     async def _relay(
         self,
         chunks: AsyncIterable[bytes],
         meter: LLMUsageMeter,
         *,
-        model_provider: str,
-        catalog_id: uuid.UUID | None,
+        target: LLMCallTarget,
     ) -> AsyncIterator[bytes]:
         async for chunk in chunks:
             meter.observe(chunk)
@@ -220,8 +215,7 @@ class LLMUsageRecorder:
             record_llm_usage(
                 self._attribution,
                 service_id="tracecat-agent-executor",
-                model_provider=model_provider,
-                catalog_id=catalog_id,
+                target=target,
                 usage=usage,
             )
         )

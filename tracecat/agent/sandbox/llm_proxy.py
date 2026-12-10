@@ -16,7 +16,7 @@ import re
 import ssl
 import time
 import uuid
-from collections.abc import AsyncIterable, Callable, Iterator, Sequence
+from collections.abc import AsyncIterable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
@@ -86,7 +86,11 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
 )
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig
-from tracecat.agent.usage.types import LLMUsageAttribution
+from tracecat.agent.usage.types import (
+    AgentPresetVersionRef,
+    LLMCallTarget,
+    LLMUsageAttribution,
+)
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.logger import logger
 from tracecat.network import DisallowedUrlError
@@ -619,6 +623,8 @@ class LLMRoute:
             provider-specific body cleanup before forwarding. Shared managed
             routes defer that cleanup to the gateway, which selects the
             request's provider from the signed token.
+        subagent_preset: A subagent's preset, which direct calls' usage is
+            recorded against.
     """
 
     base_url: str
@@ -628,6 +634,7 @@ class LLMRoute:
     catalog_id: uuid.UUID | None = None
     authorization: str | None = field(default=None, repr=False)
     local_provider_cleanup: bool = True
+    subagent_preset: AgentPresetVersionRef | None = None
 
     @property
     def error_diagnostics(self) -> LLMErrorDiagnostics:
@@ -904,12 +911,14 @@ def _normalize_direct_route(route: LLMRoute) -> LLMRoute:
         catalog_id=route.catalog_id,
         authorization=route.authorization,
         local_provider_cleanup=route.local_provider_cleanup,
+        subagent_preset=route.subagent_preset,
     )
 
 
 def build_llm_routing_plan(
     config: AgentConfig | SandboxAgentConfig,
     subagents: Sequence[SandboxSubagentConfig] = (),
+    subagent_presets: Mapping[str, AgentPresetVersionRef] | None = None,
 ) -> LLMRoutingPlan:
     """Build the socket proxy routing table from each agent's model config.
 
@@ -922,6 +931,7 @@ def build_llm_routing_plan(
     Args:
         config: Root agent model config.
         subagents: Subagents that share the root agent's proxy.
+        subagent_presets: Each subagent's preset, by alias.
 
     Returns:
         Routing plan for the host-side LLM socket proxy.
@@ -940,13 +950,16 @@ def build_llm_routing_plan(
             # the proxy should let LiteLLM do provider-specific body cleanup.
             local_provider_cleanup=not subagents,
         ),
-        direct_routes=_direct_passthrough_routes(config, subagents),
+        direct_routes=_direct_passthrough_routes(
+            config, subagents, subagent_presets or {}
+        ),
     )
 
 
 def _direct_passthrough_routes(
     config: AgentConfig | SandboxAgentConfig,
     subagents: Sequence[SandboxSubagentConfig],
+    subagent_presets: Mapping[str, AgentPresetVersionRef],
 ) -> dict[str, LLMRoute]:
     """Build direct passthrough routes from each agent's own model config.
 
@@ -989,6 +1002,7 @@ def _direct_passthrough_routes(
             model_provider=subagent_config.model_provider,
             catalog_id=subagent_config.catalog_id,
             upstream_model_name=subagent_config.model_name,
+            subagent_preset=subagent_presets.get(subagent.alias),
         )
     return routes
 
@@ -999,6 +1013,7 @@ def _direct_passthrough_route(
     model_provider: str,
     catalog_id: uuid.UUID | None,
     upstream_model_name: str | None = None,
+    subagent_preset: AgentPresetVersionRef | None = None,
 ) -> LLMRoute:
     """Create one direct passthrough route.
 
@@ -1007,6 +1022,7 @@ def _direct_passthrough_route(
         model_provider: Provider behind the direct route.
         catalog_id: Optional provider catalog row for credentials.
         upstream_model_name: Optional model name to send to the upstream.
+        subagent_preset: The subagent's preset, for its usage.
 
     Returns:
         Direct route for the model config.
@@ -1024,6 +1040,7 @@ def _direct_passthrough_route(
         model_provider=model_provider,
         catalog_id=catalog_id,
         upstream_model_name=upstream_model_name,
+        subagent_preset=subagent_preset,
     )
 
 
@@ -2226,8 +2243,14 @@ class LLMSocketProxy:
                                         response,
                                         method=method,
                                         route_path=route_path,
-                                        model_provider=route.model_provider,
-                                        catalog_id=route.catalog_id,
+                                        target=LLMCallTarget(
+                                            model_provider=route.model_provider,
+                                            # Direct routes match the exact request model.
+                                            model_name=route.upstream_model_name
+                                            or str(request_model),
+                                            catalog_id=route.catalog_id,
+                                            subagent_preset=route.subagent_preset,
+                                        ),
                                     )
 
                             await self._write_response(

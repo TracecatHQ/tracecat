@@ -1,67 +1,81 @@
-"""Add LLM call usage to agent session running totals."""
+"""Record LLM calls in the agent usage ledger."""
 
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import update
+from opentelemetry import metrics
+from sqlalchemy import insert
 
 from tracecat.agent.catalog.pricing import price_usage
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.gateway_providers import reports_billed_cost
-from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
+from tracecat.agent.usage.enums import AgentUsageKind
+from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
-from tracecat.db.models import AgentSession
+from tracecat.db.models import AgentUsage
 from tracecat.identifiers import InternalServiceID
 from tracecat.logger import logger
 from tracecat.service import BaseWorkspaceService
 
+_RECORD_FAILURES = metrics.get_meter("tracecat.agent.usage").create_counter(
+    "agent.usage.record_failures",
+    description="LLM calls whose usage could not be recorded, by recording service.",
+)
 
-class AgentSessionUsageService(BaseWorkspaceService):
-    """Increment a session's LLM usage totals."""
 
-    service_name = "agent_session_usage"
+class AgentUsageService(BaseWorkspaceService):
+    """Append LLM calls to the agent usage ledger."""
+
+    service_name = "agent_usage"
 
     async def add_llm_call(
         self,
+        attribution: LLMUsageAttribution,
         *,
-        session_id: uuid.UUID,
-        model_provider: str,
-        catalog_id: uuid.UUID | None,
+        service_id: InternalServiceID,
+        target: LLMCallTarget,
         usage: LLMUsage,
     ) -> None:
-        """Add one call's tokens and cost in a single atomic UPDATE.
+        """Insert one ledger row for a completed call.
 
         Cost is the reported cost for providers that report their bill, else
-        the catalog row's rates. With neither, the call only counts toward
-        ``unpriced_call_count``.
+        the catalog row's rates. With neither, ``cost_usd`` is null.
         """
-        cost = usage.reported_cost_usd if reports_billed_cost(model_provider) else None
-        if cost is None and catalog_id is not None:
-            cost = await self._catalog_cost(catalog_id, usage)
-        priced_total = (
-            {"unpriced_call_count": AgentSession.unpriced_call_count + 1}
-            if cost is None
-            else {"cost_usd": AgentSession.cost_usd + cost}
+        cost = (
+            usage.reported_cost_usd
+            if reports_billed_cost(target.model_provider)
+            else None
         )
+        if cost is None and target.catalog_id is not None:
+            cost = await self._catalog_cost(target.catalog_id, usage)
+        preset = target.subagent_preset
         await self.session.execute(
-            update(AgentSession)
-            .where(
-                AgentSession.id == session_id,
-                AgentSession.workspace_id == self.workspace_id,
+            insert(AgentUsage).values(
+                kind=AgentUsageKind.LLM_CALL,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
+                session_id=attribution.session_id,
+                run_id=attribution.run_id,
+                user_id=attribution.user_id,
+                agent_preset_id=preset.preset_id
+                if preset
+                else attribution.agent_preset_id,
+                agent_preset_version_id=preset.preset_version_id
+                if preset
+                else attribution.agent_preset_version_id,
+                entity_type=attribution.entity_type,
+                entity_id=attribution.entity_id,
+                model_provider=target.model_provider,
+                model_name=target.model_name,
+                catalog_id=target.catalog_id,
+                service_id=service_id,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                cache_read_tokens=usage.cache_read_tokens,
+                cache_write_tokens=usage.cache_write_tokens,
+                cost_usd=cost,
             )
-            .values(
-                input_tokens=AgentSession.input_tokens + usage.input_tokens,
-                output_tokens=AgentSession.output_tokens + usage.output_tokens,
-                cache_read_tokens=AgentSession.cache_read_tokens
-                + usage.cache_read_tokens,
-                cache_write_tokens=AgentSession.cache_write_tokens
-                + usage.cache_write_tokens,
-                # Usage is not session activity; keep the onupdate timestamp.
-                updated_at=AgentSession.updated_at,
-                **priced_total,
-            )
-            .execution_options(synchronize_session=False)
         )
 
     async def _catalog_cost(
@@ -84,11 +98,10 @@ async def record_llm_usage(
     attribution: LLMUsageAttribution,
     *,
     service_id: InternalServiceID,
-    model_provider: str,
-    catalog_id: uuid.UUID | None,
+    target: LLMCallTarget,
     usage: LLMUsage,
 ) -> None:
-    """Record one LLM call against its session; failures are logged, never raised."""
+    """Record one LLM call in the usage ledger; failures are logged, never raised."""
     if usage.is_empty:
         # A call that reported no usage is not counted.
         return
@@ -101,19 +114,18 @@ async def record_llm_usage(
         scopes=SERVICE_PRINCIPAL_SCOPES[service_id],
     )
     try:
-        async with AgentSessionUsageService.with_session(role=role) as service:
+        async with AgentUsageService.with_session(role=role) as service:
             await service.add_llm_call(
-                session_id=attribution.session_id,
-                model_provider=model_provider,
-                catalog_id=catalog_id,
-                usage=usage,
+                attribution, service_id=service_id, target=target, usage=usage
             )
             await service.session.commit()
     except Exception as exc:
+        _RECORD_FAILURES.add(1, {"service_id": service_id})
         logger.warning(
             "Failed to record LLM usage",
             session_id=str(attribution.session_id),
-            catalog_id=str(catalog_id) if catalog_id else None,
+            catalog_id=str(target.catalog_id) if target.catalog_id else None,
             workspace_id=str(attribution.workspace_id),
+            service_id=service_id,
             error_type=type(exc).__name__,
         )

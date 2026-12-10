@@ -755,6 +755,8 @@ async def test_user_api_key_auth_applies_anthropic_beta_metadata_by_route(
                 base_url=None,
                 model_settings={},
                 use_workspace_credentials=False,
+                agent_preset_id=None,
+                agent_preset_version_id=None,
             )
         }
         if route_key
@@ -773,6 +775,7 @@ async def test_user_api_key_auth_applies_anthropic_beta_metadata_by_route(
             base_url=None,
             model_settings={},
             routes=routes,
+            usage=None,
         ),
     )
     request = _make_request(
@@ -808,6 +811,7 @@ async def test_user_api_key_auth_preserves_legacy_workspace_credentials_claim(
             provider="openai",
             base_url=None,
             model_settings={},
+            usage=None,
         ),
     )
 

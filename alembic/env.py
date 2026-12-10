@@ -104,7 +104,7 @@ def include_object(
     reflected: bool,
     _compare_to: object,
 ) -> bool:
-    """Leave out the partitions of ``table_row_change`` from autogenerate.
+    """Leave out the partitions of ``table_row_change`` and ``agent_usage`` from autogenerate.
 
     They are created and dropped at runtime, so no model describes them.
     """
@@ -112,7 +112,7 @@ def include_object(
         type_ == "table"
         and reflected
         and name is not None
-        and name.startswith("table_row_change_")
+        and name.startswith(("table_row_change_", "agent_usage_"))
     )
 
 

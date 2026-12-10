@@ -21,10 +21,10 @@ from tracecat.agent.common.config import TRACECAT__LITELLM_BASE_URL
 from tracecat.agent.gateway_providers import resolve_gateway_provider_config
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.service import AgentManagementService
-from tracecat.agent.tokens import mint_llm_token
+from tracecat.agent.tokens import LLMUsageClaim, mint_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
+from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.exceptions import (
     TracecatAuthorizationError,
@@ -161,6 +161,9 @@ async def complete_with_target(
                     ),
                     provider=target.model_provider,
                     catalog_id=target.catalog_id,
+                    usage=LLMUsageClaim(
+                        user_id=role.user_id, model_name=target.model_name
+                    ),
                 )
                 usage = None
                 resp = await _call_litellm(
@@ -190,10 +193,14 @@ async def complete_with_target(
                 session_id=agent_session_id,
                 workspace_id=role.workspace_id,
                 organization_id=role.organization_id,
+                user_id=role.user_id,
             ),
             service_id=role.service_id,
-            model_provider=target.model_provider,
-            catalog_id=target.catalog_id,
+            target=LLMCallTarget(
+                model_provider=target.model_provider,
+                model_name=target.model_name,
+                catalog_id=target.catalog_id,
+            ),
             usage=usage,
         )
     return resp

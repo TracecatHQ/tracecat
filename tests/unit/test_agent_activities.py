@@ -5277,6 +5277,16 @@ async def test_llm_socket_proxy_gets_session_usage_attribution(
     tmp_path: Path,
     has_organization: bool,
 ) -> None:
+    executor_input = executor_input.model_copy(
+        update={
+            "curr_run_id": uuid.uuid4(),
+            "author_id": uuid.uuid4(),
+            "entity_type": AgentSessionEntity.CASE,
+            "entity_id": uuid.uuid4(),
+            "agent_preset_id": uuid.uuid4(),
+            "agent_preset_version_id": uuid.uuid4(),
+        }
+    )
     if not has_organization:
         executor_input = executor_input.model_copy(
             update={
@@ -5311,5 +5321,11 @@ async def test_llm_socket_proxy_gets_session_usage_attribution(
             session_id=executor_input.session_id,
             workspace_id=executor_input.workspace_id,
             organization_id=organization_id,
+            run_id=executor_input.curr_run_id,
+            user_id=executor_input.author_id,
+            agent_preset_id=executor_input.agent_preset_id,
+            agent_preset_version_id=executor_input.agent_preset_version_id,
+            entity_type=AgentSessionEntity.CASE,
+            entity_id=executor_input.entity_id,
         )
     )

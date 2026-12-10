@@ -133,7 +133,7 @@ from tracecat.agent.skill.builtin.staging import (
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
-from tracecat.agent.usage.types import LLMUsageAttribution
+from tracecat.agent.usage.types import AgentPresetVersionRef, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
 from tracecat.concurrency import (
@@ -290,6 +290,12 @@ class AgentExecutorInput(BaseModel):
     # session's surface. Turn metrics only; None on legacy inputs skips them.
     turn_started_at: datetime | None = None
     entity_type: AgentSessionEntity | None = None
+    # Usage ledger attribution; None on inputs from before these fields.
+    entity_id: uuid.UUID | None = None
+    agent_preset_id: uuid.UUID | None = None
+    agent_preset_version_id: uuid.UUID | None = None
+    subagent_presets: dict[str, AgentPresetVersionRef] = Field(default_factory=dict)
+    """Each subagent's preset, by alias."""
 
 
 class AgentExecutorResult(BaseModel):
@@ -359,13 +365,29 @@ def prompt_author_id(input: AgentExecutorInput) -> uuid.UUID | None:
     Nor does a peer agent's message: no person wrote it, and authorship would
     grant the role's user participation in the session.
     """
+    return resolve_prompt_author_id(
+        author_id=input.author_id,
+        origin=input.origin,
+        from_session_id=input.from_session_id,
+        role=input.role,
+    )
+
+
+def resolve_prompt_author_id(
+    *,
+    author_id: uuid.UUID | None,
+    origin: UserMessageOrigin | None,
+    from_session_id: uuid.UUID | None,
+    role: Role,
+) -> uuid.UUID | None:
+    """The prompt's author from its parts; see ``prompt_author_id``."""
     if (
-        input.author_id is not None
-        or input.origin == UserMessageOrigin.CHANNEL
-        or input.from_session_id is not None
+        author_id is not None
+        or origin == UserMessageOrigin.CHANNEL
+        or from_session_id is not None
     ):
-        return input.author_id
-    return input.role.user_id if input.role.type == "user" else None
+        return author_id
+    return role.user_id if role.type == "user" else None
 
 
 def _agent_correlation_attributes(input: AgentExecutorInput) -> dict[str, str]:
@@ -597,7 +619,9 @@ class SandboxedAgentExecutor:
             self._fatal_error = error
             self._fatal_error_event.set()
 
-        routing_plan = build_llm_routing_plan(self.input.config, self.input.subagents)
+        routing_plan = build_llm_routing_plan(
+            self.input.config, self.input.subagents, self.input.subagent_presets
+        )
         runtime_routing_plan = await materialize_routing_plan(
             routing_plan, self.input.role
         )
@@ -618,6 +642,12 @@ class SandboxedAgentExecutor:
                 session_id=self.input.session_id,
                 workspace_id=self.input.workspace_id,
                 organization_id=organization_id,
+                run_id=self.input.curr_run_id,
+                user_id=prompt_author_id(self.input),
+                agent_preset_id=self.input.agent_preset_id,
+                agent_preset_version_id=self.input.agent_preset_version_id,
+                entity_type=self.input.entity_type,
+                entity_id=self.input.entity_id,
             )
         return LLMSocketProxy(
             socket_path=socket_path,

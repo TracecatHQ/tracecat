@@ -66,7 +66,9 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.db.tenant_rls import (
+    disable_org_optional_workspace_table_rls,
     disable_workspace_table_rls,
+    enable_org_optional_workspace_table_rls,
     enable_workspace_table_rls,
 )
 from tracecat.dsl.action import DSLActivities, shutdown_run_sync_loop
@@ -189,10 +191,20 @@ def _trigger_installed(conn: Any, trigger_name: str, table_name: str) -> bool:
 
 
 TABLE_ROW_CHANGES_MIGRATION = _MIGRATIONS / "ac95f89a8d1d_add_table_row_changes.py"
+AGENT_USAGE_MIGRATION = (
+    _MIGRATIONS / "c4e7a2d91b05_add_agent_session_llm_usage_totals.py"
+)
 
 
-def _install_table_row_changes(conn: Any) -> None:
-    """Install the workspace policy, partitions and partition function of ``table_row_change``.
+def _install_partitioned_table(
+    conn: Any,
+    *,
+    table: str,
+    migration_path: Path,
+    enable_rls: Callable[[str], str],
+    disable_rls: Callable[[str], str],
+) -> None:
+    """Install the policy, partitions and partition function of a partitioned table.
 
     ``create_all`` makes the partitioned parent; the SQL comes from the
     migration that defines the rest, as for the MCP token revoker below.
@@ -202,28 +214,42 @@ def _install_table_row_changes(conn: Any) -> None:
     """
     installed = conn.execute(
         text(
-            "SELECT to_regprocedure("
-            "'public.maintain_table_row_change_partitions(integer, integer)')"
-            " IS NOT NULL"
+            f"SELECT to_regprocedure("
+            f"'public.maintain_{table}_partitions(integer, integer)') IS NOT NULL"
         )
     ).scalar_one()
     if installed:
         return
-    spec = importlib.util.spec_from_file_location(
-        TABLE_ROW_CHANGES_MIGRATION.stem, TABLE_ROW_CHANGES_MIGRATION
-    )
+    spec = importlib.util.spec_from_file_location(migration_path.stem, migration_path)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"Unable to load {TABLE_ROW_CHANGES_MIGRATION}")
+        raise RuntimeError(f"Unable to load {migration_path}")
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
     # The parent's policy, as the migration installs it; dropped first in case
     # an earlier setup stopped partway.
-    conn.execute(text(disable_workspace_table_rls("table_row_change")))
-    conn.execute(text(enable_workspace_table_rls("table_row_change")))
+    conn.execute(text(disable_rls(table)))
+    conn.execute(text(enable_rls(table)))
     conn.execute(text(migration.DEFAULT_PARTITION_SQL))
     conn.execute(text(migration.PARTITION_FUNCTION_SQL))
     conn.execute(text(migration.PARTITION_FUNCTION_PRIVILEGES_SQL))
     conn.execute(text(migration.CREATE_PARTITIONS_SQL))
+
+
+def _install_partitioned_tables(conn: Any) -> None:
+    _install_partitioned_table(
+        conn,
+        table="table_row_change",
+        migration_path=TABLE_ROW_CHANGES_MIGRATION,
+        enable_rls=enable_workspace_table_rls,
+        disable_rls=disable_workspace_table_rls,
+    )
+    _install_partitioned_table(
+        conn,
+        table="agent_usage",
+        migration_path=AGENT_USAGE_MIGRATION,
+        enable_rls=enable_org_optional_workspace_table_rls,
+        disable_rls=disable_org_optional_workspace_table_rls,
+    )
 
 
 def _install_trigger_sync(conn: Any) -> None:
@@ -610,7 +636,7 @@ def db() -> Iterator[None]:
             _install_case_number_allocator(conn)
             _install_membership_token_revoker(conn)
             _install_trigger_sync(conn)
-            _install_table_row_changes(conn)
+            _install_partitioned_tables(conn)
         yield
     finally:
         if test_engine is not None:
@@ -648,7 +674,7 @@ def default_org(db: None, env_sandbox: None) -> Iterator[None]:
             _install_case_number_allocator(conn)
             _install_membership_token_revoker(conn)
             _install_trigger_sync(conn)
-            _install_table_row_changes(conn)
+            _install_partitioned_tables(conn)
 
         with Session(sync_engine) as session:
             base_org_slug = f"test-org-{TEST_ORG_ID.hex[:8]}"

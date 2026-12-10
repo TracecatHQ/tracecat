@@ -74,6 +74,7 @@ from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.enums import ResourceAccess
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.skill.types import StoredSkillResources
+from tracecat.agent.usage.enums import AgentUsageKind
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.secrets import get_signing_secret
 from tracecat.authz.enums import ScimConnectionStatus, ScopeSource
@@ -5848,6 +5849,87 @@ class AgentCatalogPricing(Base, TimestampMixin):
     cache_creation_input_token_cost: Mapped[Decimal | None] = mapped_column(
         Numeric(20, 12),
         nullable=True,
+    )
+
+
+class AgentUsage(Base):
+    """One measured unit of agent usage: today, one completed LLM call.
+
+    Immutable; each writer inserts one row per call. Partitioned by month on
+    ``created_at``: the migration creates the first partitions and a daily
+    background job adds and drops them. The only foreign key is to the
+    organization, so deleting it deletes its usage. Session, run, user, preset
+    and catalog identifiers are copied at write time with no foreign key, so
+    the history outlives their deletes until retention drops it.
+    """
+
+    __tablename__ = "agent_usage"
+    __table_args__ = (
+        # Org-wide time series; leads with the organization for its cascade.
+        Index(
+            "ix_agent_usage_organization_id_created_at",
+            "organization_id",
+            "created_at",
+        ),
+        # The rollup cursor scans by write order.
+        Index("ix_agent_usage_seq", "seq"),
+        {"postgresql_partition_by": "RANGE (created_at)"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), primary_key=True, server_default=func.now()
+    )
+    seq: Mapped[int] = mapped_column(
+        BigInteger,
+        Identity(always=True),
+        nullable=False,
+        doc="Write order; the rollup cursor's position.",
+    )
+    kind: Mapped[AgentUsageKind] = mapped_column(
+        String(32), nullable=False, server_default=AgentUsageKind.LLM_CALL.value
+    )
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[WorkspaceID] = mapped_column(UUID, nullable=False)
+    session_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True, doc="The agent run (turn) that made the call."
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True, doc="Author of the prompt the call answered."
+    )
+    agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True, doc="Preset of the agent, root or subagent, that called."
+    )
+    agent_preset_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True
+    )
+    entity_type: Mapped[str | None] = mapped_column(
+        String, nullable=True, doc="Surface the session belongs to."
+    )
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    model_provider: Mapped[str] = mapped_column(String, nullable=False)
+    model_name: Mapped[str] = mapped_column(String, nullable=False)
+    catalog_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    service_id: Mapped[str] = mapped_column(
+        String(64), nullable=False, doc="The internal service that recorded the call."
+    )
+    input_tokens: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        doc="Input tokens billed at the input rate, excluding cache reads and writes",
+    )
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cache_write_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cost_usd: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 10),
+        nullable=True,
+        doc="Null when the call had no reported cost and no catalog rate.",
     )
 
 

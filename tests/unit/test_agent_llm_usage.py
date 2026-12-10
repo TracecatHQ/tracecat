@@ -1,4 +1,4 @@
-"""LLM usage lands on its agent session exactly once, from the gateway or the proxy."""
+"""Each LLM call lands in the usage ledger exactly once, from the gateway, the proxy or llm.py."""
 
 from __future__ import annotations
 
@@ -14,10 +14,18 @@ import orjson
 import pytest
 from litellm.caching.dual_cache import DualCache
 from litellm.proxy._types import UserAPIKeyAuth
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.unit.test_agent_llm_proxy import _direct_plan, _forward, _request
+from tests.unit.test_agent_llm_proxy import (
+    _direct_plan,
+    _forward,
+    _request,
+    _routing_plan,
+)
+from tracecat.agent import llm as llm_module
 from tracecat.agent.catalog import pricing_service as pricing_service_module
 from tracecat.agent.catalog.enums import PricingSource
 from tracecat.agent.catalog.pricing import (
@@ -28,21 +36,33 @@ from tracecat.agent.catalog.pricing import (
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.catalog.types import AgentCatalogTokenRates
 from tracecat.agent.gateway import TracecatCallbackHandler
+from tracecat.agent.sandbox.llm_proxy import LLMRoute
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageMeter,
     prepare_metered_request,
 )
+from tracecat.agent.session.auto_title import AUTO_TITLE_SERVICE_ID
+from tracecat.agent.tokens import LLMUsageClaim, verify_llm_token
 from tracecat.agent.usage import service as usage_service
+from tracecat.agent.usage.enums import AgentUsageKind
 from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
     usage_from_messages,
 )
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
+from tracecat.agent.usage.types import (
+    AgentPresetVersionRef,
+    LLMCallTarget,
+    LLMUsage,
+    LLMUsageAttribution,
+)
+from tracecat.auth.types import Role
+from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.db.models import (
     AgentCatalog,
     AgentCatalogPricing,
     AgentSession,
+    AgentUsage,
     Workspace,
 )
 
@@ -112,20 +132,26 @@ async def _stored_list_rates(
     )
 
 
-async def _totals(session: AsyncSession, session_id: uuid.UUID) -> tuple[Any, ...]:
-    result = await session.execute(
-        select(
-            AgentSession.input_tokens,
-            AgentSession.output_tokens,
-            AgentSession.cache_read_tokens,
-            AgentSession.cache_write_tokens,
-            AgentSession.cost_usd,
-            AgentSession.unpriced_call_count,
-        )
-        .where(AgentSession.id == session_id)
-        .execution_options(populate_existing=True)
+async def _ledger(session: AsyncSession, session_id: uuid.UUID) -> list[AgentUsage]:
+    rows = await session.scalars(
+        select(AgentUsage)
+        .where(AgentUsage.session_id == session_id)
+        .order_by(AgentUsage.created_at)
     )
-    return tuple(result.one())
+    return list(rows.all())
+
+
+async def _totals(session: AsyncSession, session_id: uuid.UUID) -> tuple[Any, ...]:
+    """Sum a session's ledger rows into its tokens, cost and unpriced call count."""
+    rows = await _ledger(session, session_id)
+    return (
+        sum(row.input_tokens for row in rows),
+        sum(row.output_tokens for row in rows),
+        sum(row.cache_read_tokens for row in rows),
+        sum(row.cache_write_tokens for row in rows),
+        sum((row.cost_usd for row in rows if row.cost_usd is not None), Decimal(0)),
+        sum(row.cost_usd is None for row in rows),
+    )
 
 
 async def _gateway_call(
@@ -136,6 +162,8 @@ async def _gateway_call(
     provider: str,
     catalog_id: uuid.UUID,
     usage_object: dict[str, Any],
+    token_metadata: dict[str, Any] | None = None,
+    request_model: str = "route-model",
 ) -> None:
     """Run a managed call through the pre-call and success hooks."""
 
@@ -153,6 +181,7 @@ async def _gateway_call(
         "model": "upstream-model",
         "provider": provider,
         "catalog_id": str(catalog_id),
+        **(token_metadata or {}),
     }
     handler = TracecatCallbackHandler()
     # LiteLLM copies the verified key's metadata into the request metadata.
@@ -160,7 +189,7 @@ async def _gateway_call(
         user_api_key_dict=UserAPIKeyAuth(api_key="llm-token", metadata=token_metadata),
         cache=cast(DualCache, object()),
         data={
-            "model": "route-model",
+            "model": request_model,
             "metadata": {"user_api_key_metadata": token_metadata},
         },
         call_type="completion",
@@ -278,8 +307,11 @@ async def test_first_priced_call_writes_list_rates_back_to_cloud_row(
     await record_llm_usage(
         _attribution(svc_workspace, mock_agent_session.id),
         service_id="tracecat-agent-executor",
-        model_provider="bedrock",
-        catalog_id=catalog.id,
+        target=LLMCallTarget(
+            model_provider="bedrock",
+            model_name=_BEDROCK_MODEL_ID,
+            catalog_id=catalog.id,
+        ),
         usage=LLMUsage(input_tokens=1000),
     )
 
@@ -327,8 +359,11 @@ async def test_list_rate_write_back_skips_row_retargeted_mid_call(
     await record_llm_usage(
         _attribution(svc_workspace, mock_agent_session.id),
         service_id="tracecat-agent-executor",
-        model_provider="bedrock",
-        catalog_id=catalog.id,
+        target=LLMCallTarget(
+            model_provider="bedrock",
+            model_name=_BEDROCK_MODEL_ID,
+            catalog_id=catalog.id,
+        ),
         usage=LLMUsage(input_tokens=1000),
     )
 
@@ -679,7 +714,14 @@ async def test_record_llm_usage_swallows_failures(
     async def fail(*_: object, **__: object) -> None:
         raise RuntimeError("database unavailable")
 
-    monkeypatch.setattr(usage_service.AgentSessionUsageService, "add_llm_call", fail)
+    reader = InMemoryMetricReader()
+    counter = (
+        MeterProvider(metric_readers=[reader])
+        .get_meter("tracecat.agent.usage")
+        .create_counter("agent.usage.record_failures")
+    )
+    monkeypatch.setattr(usage_service, "_RECORD_FAILURES", counter)
+    monkeypatch.setattr(usage_service.AgentUsageService, "add_llm_call", fail)
     await record_llm_usage(
         LLMUsageAttribution(
             session_id=uuid.uuid4(),
@@ -687,10 +729,22 @@ async def test_record_llm_usage_swallows_failures(
             organization_id=uuid.uuid4(),
         ),
         service_id="tracecat-agent-executor",
-        model_provider="openai",
-        catalog_id=None,
+        target=LLMCallTarget(model_provider="openai", model_name="gpt-test"),
         usage=LLMUsage(input_tokens=1),
     )
+
+    metrics_data = reader.get_metrics_data()
+    assert metrics_data is not None
+    [point] = [
+        point
+        for resource in metrics_data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "agent.usage.record_failures"
+        for point in metric.data.data_points
+    ]
+    assert isinstance(point, NumberDataPoint) and point.value == 1
+    assert dict(point.attributes or {}) == {"service_id": "tracecat-agent-executor"}
 
 
 def test_chat_completions_parser_reads_openrouter_cache_writes() -> None:
@@ -762,7 +816,7 @@ async def test_record_llm_usage_skips_calls_without_usage(
 ) -> None:
     opened: list[object] = []
     monkeypatch.setattr(
-        usage_service.AgentSessionUsageService,
+        usage_service.AgentUsageService,
         "with_session",
         lambda **kwargs: opened.append(kwargs),
     )
@@ -773,8 +827,266 @@ async def test_record_llm_usage_skips_calls_without_usage(
             organization_id=uuid.uuid4(),
         ),
         service_id="tracecat-llm-gateway",
-        model_provider="openai",
-        catalog_id=None,
+        target=LLMCallTarget(model_provider="openai", model_name="gpt-test"),
         usage=LLMUsage(),
     )
     assert opened == []
+
+
+def _identifiers(row: AgentUsage) -> dict[str, Any]:
+    return {
+        "kind": row.kind,
+        "organization_id": row.organization_id,
+        "workspace_id": row.workspace_id,
+        "run_id": row.run_id,
+        "user_id": row.user_id,
+        "agent_preset_id": row.agent_preset_id,
+        "agent_preset_version_id": row.agent_preset_version_id,
+        "entity_type": row.entity_type,
+        "entity_id": row.entity_id,
+        "model_provider": row.model_provider,
+        "model_name": row.model_name,
+        "catalog_id": row.catalog_id,
+        "service_id": row.service_id,
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("token", ["root", "subagent", "legacy"])
+async def test_gateway_ledger_row_carries_token_attribution(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+    monkeypatch: pytest.MonkeyPatch,
+    token: str,
+) -> None:
+    catalog = await _catalog(session, _LIST)
+    claim = LLMUsageClaim(
+        run_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        agent_preset_id=uuid.uuid4(),
+        agent_preset_version_id=uuid.uuid4(),
+        entity_type="case",
+        entity_id=uuid.uuid4(),
+        model_name="catalog-model",
+    )
+    subagent_preset = AgentPresetVersionRef(
+        preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
+    )
+    token_metadata: dict[str, Any] = {}
+    if token != "legacy":
+        token_metadata["usage"] = claim.model_dump(mode="json")
+    if token == "subagent":
+        token_metadata["routes"] = {
+            "subagent-route": {
+                "model": "subagent-model",
+                "provider": "openai",
+                "catalog_id": str(catalog.id),
+                "base_url": None,
+                "model_settings": {},
+                "use_workspace_credentials": False,
+                "agent_preset_id": str(subagent_preset.preset_id),
+                "agent_preset_version_id": str(subagent_preset.preset_version_id),
+            }
+        }
+
+    await _gateway_call(
+        monkeypatch,
+        workspace=svc_workspace,
+        session_id=mock_agent_session.id,
+        provider="openai",
+        catalog_id=catalog.id,
+        usage_object=_CHAT_USAGE_OBJECT,
+        token_metadata=token_metadata,
+        request_model="subagent-route" if token == "subagent" else "route-model",
+    )
+
+    [row] = await _ledger(session, mock_agent_session.id)
+    legacy = token == "legacy"
+    preset_id, preset_version_id = (
+        (subagent_preset.preset_id, subagent_preset.preset_version_id)
+        if token == "subagent"
+        else (claim.agent_preset_id, claim.agent_preset_version_id)
+    )
+    assert _identifiers(row) == {
+        "kind": AgentUsageKind.LLM_CALL,
+        "organization_id": svc_workspace.organization_id,
+        "workspace_id": svc_workspace.id,
+        "run_id": None if legacy else claim.run_id,
+        "user_id": None if legacy else claim.user_id,
+        "agent_preset_id": None if legacy else preset_id,
+        "agent_preset_version_id": None if legacy else preset_version_id,
+        "entity_type": None if legacy else "case",
+        "entity_id": None if legacy else claim.entity_id,
+        "model_provider": "openai",
+        "model_name": {
+            "root": "catalog-model",
+            "subagent": "subagent-model",
+            "legacy": "upstream-model",
+        }[token],
+        "catalog_id": catalog.id,
+        "service_id": "tracecat-llm-gateway",
+    }
+    # Writers only append to the ledger; session totals are left alone.
+    await session.refresh(mock_agent_session)
+    assert mock_agent_session.input_tokens == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("subagent", [False, True], ids=["root", "subagent"])
+async def test_proxy_ledger_row_carries_attribution_and_subagent_preset(
+    tmp_path: Path,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+    subagent: bool,
+) -> None:
+    catalog = await _catalog(session, _LIST)
+    subagent_preset = AgentPresetVersionRef(
+        preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
+    )
+    attribution = LLMUsageAttribution(
+        session_id=mock_agent_session.id,
+        workspace_id=svc_workspace.id,
+        organization_id=svc_workspace.organization_id,
+        run_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        agent_preset_id=uuid.uuid4(),
+        agent_preset_version_id=uuid.uuid4(),
+        entity_type="workflow",
+        entity_id=uuid.uuid4(),
+    )
+    plan = _routing_plan(
+        direct_routes={
+            "direct-model": LLMRoute(
+                base_url="https://provider.example",
+                model_provider="openai",
+                catalog_id=catalog.id,
+                upstream_model_name="subagent-model" if subagent else None,
+                subagent_preset=subagent_preset if subagent else None,
+            )
+        }
+    )
+
+    await _forward(
+        tmp_path,
+        lambda _: httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=_MESSAGES_STREAM
+        ),
+        _request({"model": "direct-model", "stream": True}),
+        routing_plan=plan,
+        usage_attribution=attribution,
+    )
+
+    [row] = await _ledger(session, mock_agent_session.id)
+    assert _identifiers(row) == {
+        "kind": AgentUsageKind.LLM_CALL,
+        "organization_id": svc_workspace.organization_id,
+        "workspace_id": svc_workspace.id,
+        "run_id": attribution.run_id,
+        "user_id": attribution.user_id,
+        "agent_preset_id": subagent_preset.preset_id
+        if subagent
+        else attribution.agent_preset_id,
+        "agent_preset_version_id": subagent_preset.preset_version_id
+        if subagent
+        else attribution.agent_preset_version_id,
+        "entity_type": "workflow",
+        "entity_id": attribution.entity_id,
+        "model_provider": "openai",
+        "model_name": "subagent-model" if subagent else "direct-model",
+        "catalog_id": catalog.id,
+        "service_id": "tracecat-agent-executor",
+    }
+
+
+def _auto_title_role(workspace: Workspace, user_id: uuid.UUID) -> Role:
+    return Role(
+        type="service",
+        user_id=user_id,
+        service_id=AUTO_TITLE_SERVICE_ID,
+        workspace_id=workspace.id,
+        organization_id=workspace.organization_id,
+        scopes=SERVICE_PRINCIPAL_SCOPES[AUTO_TITLE_SERVICE_ID],
+    )
+
+
+@pytest.mark.anyio
+async def test_direct_completion_ledger_row_carries_role_user(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog = await _catalog(session, _LIST)
+    user_id = uuid.uuid4()
+
+    async def passthrough(**_: object) -> tuple[str, LLMUsage]:
+        return "title", LLMUsage(input_tokens=5, output_tokens=2)
+
+    monkeypatch.setattr(llm_module, "_call_passthrough", passthrough)
+    await llm_module.complete_with_target(
+        target=llm_module.ResolvedCompletionTarget(
+            model_name="direct-model",
+            model_provider="openai",
+            catalog_id=catalog.id,
+            passthrough=True,
+            base_url="https://provider.example/v1",
+        ),
+        prompt="hi",
+        system_prompt="title it",
+        role=_auto_title_role(svc_workspace, user_id),
+        agent_session_id=mock_agent_session.id,
+    )
+
+    [row] = await _ledger(session, mock_agent_session.id)
+    assert _identifiers(row) == {
+        "kind": AgentUsageKind.LLM_CALL,
+        "organization_id": svc_workspace.organization_id,
+        "workspace_id": svc_workspace.id,
+        "run_id": None,
+        "user_id": user_id,
+        "agent_preset_id": None,
+        "agent_preset_version_id": None,
+        "entity_type": None,
+        "entity_id": None,
+        "model_provider": "openai",
+        "model_name": "direct-model",
+        "catalog_id": catalog.id,
+        "service_id": AUTO_TITLE_SERVICE_ID,
+    }
+
+
+@pytest.mark.anyio
+async def test_managed_completion_token_names_role_user_and_catalog_model(
+    svc_workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tokens: list[str] = []
+
+    async def call_litellm(*, token: str, **_: object) -> str:
+        tokens.append(token)
+        return "title"
+
+    monkeypatch.setattr(llm_module, "_call_litellm", call_litellm)
+    user_id = uuid.uuid4()
+    await llm_module.complete_with_target(
+        target=llm_module.ResolvedCompletionTarget(
+            model_name="claude-test",
+            model_provider="anthropic",
+            catalog_id=None,
+            passthrough=False,
+        ),
+        prompt="hi",
+        system_prompt="title it",
+        role=_auto_title_role(svc_workspace, user_id),
+        agent_session_id=uuid.uuid4(),
+    )
+
+    [token] = tokens
+    claims = verify_llm_token(token)
+    # The token's model is the LiteLLM route key; usage keeps the catalog name.
+    assert claims.model != "claude-test"
+    assert claims.usage == LLMUsageClaim(user_id=user_id, model_name="claude-test")

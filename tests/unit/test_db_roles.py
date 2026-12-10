@@ -251,6 +251,27 @@ def test_app_has_dml_but_no_ownership_in_public(topology: Topology) -> None:
             conn.execute("CREATE TABLE public.not_allowed (id int)")
 
 
+@pytest.mark.parametrize(
+    "function",
+    ["maintain_table_row_change_partitions", "maintain_agent_usage_partitions"],
+)
+def test_only_app_may_run_partition_maintenance(
+    topology: Topology, function: str
+) -> None:
+    roles = topology.roles
+    signature = f"public.{function}(integer, integer)"
+    with psycopg.connect(topology.url(topology.admin)) as conn:
+        row = conn.execute(
+            "SELECT has_function_privilege(%s, %s, 'EXECUTE'), "
+            "has_function_privilege(%s, %s, 'EXECUTE')",
+            (roles.app, signature, roles.readonly, signature),
+        ).fetchone()
+    assert row == (True, False)
+    # Runs as the owner keyring, which the app login is not.
+    with psycopg.connect(topology.url(roles.app)) as conn:
+        _run(conn, f"SELECT public.{function}(3, 400)")
+
+
 def test_readonly_keyring_can_only_select(topology: Topology) -> None:
     roles = topology.roles
     with psycopg.connect(topology.url(topology.admin)) as conn:
@@ -920,6 +941,10 @@ SAFE_CREDENTIAL_NAMED_COLUMNS = {
     ("agent_session", "cache_write_tokens"),
     ("agent_session", "input_tokens"),
     ("agent_session", "output_tokens"),
+    ("agent_usage", "cache_read_tokens"),
+    ("agent_usage", "cache_write_tokens"),
+    ("agent_usage", "input_tokens"),
+    ("agent_usage", "output_tokens"),
     ("agent_session_command", "payload_hash"),
     # Identifies which MCP token or OAuth client connected; never the secret.
     ("mcp_client_connection", "credential_id"),
