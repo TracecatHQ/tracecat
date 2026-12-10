@@ -411,3 +411,93 @@ describe("filtersToViewQuery hierarchy", () => {
     expect(query.hierarchy).toBeUndefined()
   })
 })
+
+describe("exclude filters and time-of-day round-trip", () => {
+  it("round-trips exclude tags, assignees, dropdowns, and time-of-day", () => {
+    const query = filtersToViewQuery({
+      ...DEFAULT_CASES_FILTERS,
+      tagFilter: ["noisy"],
+      tagMode: "exclude",
+      assigneeFilter: ["unassigned"],
+      assigneeMode: "exclude",
+      dropdownFilters: {
+        verdict: {
+          values: ["false_positive"],
+          mode: "exclude",
+          sortDirection: null,
+        },
+      },
+      createdTimeOfDay: {
+        start: "09:00",
+        end: "17:00",
+        timezone: "America/New_York",
+      },
+    })
+
+    expect(query.exclude_tags).toEqual(["noisy"])
+    expect(query.tags).toBeUndefined()
+    expect(query.exclude_assignee_id).toEqual(["unassigned"])
+    expect(query.assignee_id).toBeUndefined()
+    expect(query.exclude_dropdown).toEqual(["verdict:false_positive"])
+    expect(query.dropdown).toBeUndefined()
+    expect(query.created_time_of_day).toEqual({
+      start: "09:00",
+      end: "17:00",
+      timezone: "America/New_York",
+    })
+
+    const { filters, extraQuery } = viewToFilters(
+      makeView({
+        query: {
+          ...query,
+          created_time_of_day: {
+            start: "09:00:00",
+            end: "17:00:00",
+            timezone: "America/New_York",
+          },
+        },
+      })
+    )
+    expect(extraQuery).toEqual({})
+    expect(filters.tagFilter).toEqual(["noisy"])
+    expect(filters.tagMode).toBe("exclude")
+    expect(filters.assigneeFilter).toEqual(["unassigned"])
+    expect(filters.assigneeMode).toBe("exclude")
+    expect(filters.dropdownFilters.verdict).toEqual({
+      values: ["false_positive"],
+      mode: "exclude",
+      sortDirection: null,
+    })
+    expect(filters.createdTimeOfDay).toEqual({
+      start: "09:00",
+      end: "17:00",
+      timezone: "America/New_York",
+    })
+    expect(
+      viewQueriesEqual(filtersToViewQuery(filters), {
+        ...query,
+        created_time_of_day: {
+          start: "09:00:00",
+          end: "17:00:00",
+          timezone: "America/New_York",
+        },
+      })
+    ).toBe(true)
+  })
+
+  it("keeps exclude_tags in extraQuery when a view also has include tags", () => {
+    const { filters, extraQuery, extraLabels } = viewToFilters(
+      makeView({
+        query: {
+          tags: ["phishing"],
+          exclude_tags: ["noisy"],
+        },
+      })
+    )
+
+    expect(filters.tagFilter).toEqual(["phishing"])
+    expect(filters.tagMode).toBe("include")
+    expect(extraQuery).toEqual({ exclude_tags: ["noisy"] })
+    expect(extraLabels).toContain("Excluding tags")
+  })
+})

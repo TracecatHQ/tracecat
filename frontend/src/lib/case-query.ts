@@ -63,6 +63,35 @@ export type CaseDateFilterValue =
   | { type: "preset"; value: CaseDatePreset }
   | { type: "range"; value: DateRange }
 
+/** Daily wall-clock time-of-day filter on case creation timestamps. */
+export interface CaseTimeOfDayFilter {
+  /** Local start time in 24-hour HH:MM format. */
+  start: string
+  /** Local end time in 24-hour HH:MM format; wraps overnight when earlier than start. */
+  end: string
+  /** IANA timezone name (for example "America/New_York" or "UTC"). */
+  timezone: string
+}
+
+const TIME_HHMM_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/
+
+/** Normalize an HH:MM or HH:MM:SS time string to HH:MM, or null if invalid. */
+export function normalizeTimeHHMM(value: unknown): string | null {
+  if (typeof value !== "string") return null
+  const match = TIME_HHMM_PATTERN.exec(value.trim())
+  if (!match) return null
+  return `${match[1]}:${match[2]}`
+}
+
+/** Return the browser's current IANA timezone, falling back to UTC. */
+export function getBrowserTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+  } catch {
+    return "UTC"
+  }
+}
+
 export interface DropdownFilterState {
   values: string[]
   mode: FilterMode
@@ -108,6 +137,7 @@ export interface UseCasesFilters {
   dropdownFilters: Record<string, DropdownFilterState>
   updatedAfter: CaseDateFilterValue
   createdAfter: CaseDateFilterValue
+  createdTimeOfDay: CaseTimeOfDayFilter | null
   includeSubCases: boolean
 }
 
@@ -172,6 +202,7 @@ export const DEFAULT_CASES_FILTERS: UseCasesFilters = {
   dropdownFilters: {},
   updatedAfter: DEFAULT_DATE_FILTER,
   createdAfter: DEFAULT_CREATED_FILTER,
+  createdTimeOfDay: null,
   includeSubCases: false,
 }
 

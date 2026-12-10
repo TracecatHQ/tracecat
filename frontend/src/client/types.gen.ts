@@ -3252,17 +3252,35 @@ export type CaseCriteria_Input = {
    */
   assignee_id?: Array<string | "unassigned" | "__UNASSIGNED__" | "me"> | null
   /**
+   * User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.
+   */
+  exclude_assignee_id?: Array<
+    string | "unassigned" | "__UNASSIGNED__" | "me"
+  > | null
+  /**
    * Users who created the case, or "me" for the requesting user. A case a workflow or agent created on a user's behalf counts as that user's. Scheduled, webhook, and other runs with no user record no creator, so their cases never match.
    */
   created_by?: Array<string | "me"> | null
   tags?: Array<string> | null
+  /**
+   * Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.
+   */
+  exclude_tags?: Array<string> | null
   dropdown?: Array<string> | null
+  /**
+   * Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.
+   */
+  exclude_dropdown?: Array<string> | null
   start_time?: string | null
   end_time?: string | null
   /**
    * Created within this window, ending at the time the query runs.
    */
   created_within?: RelativeTimeWindow | null
+  /**
+   * Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.
+   */
+  created_time_of_day?: TimeOfDayWindow | null
   updated_after?: string | null
   updated_before?: string | null
   /**
@@ -3311,17 +3329,35 @@ export type CaseCriteria_Output = {
    */
   assignee_id?: Array<string | "unassigned" | "__UNASSIGNED__" | "me"> | null
   /**
+   * User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.
+   */
+  exclude_assignee_id?: Array<
+    string | "unassigned" | "__UNASSIGNED__" | "me"
+  > | null
+  /**
    * Users who created the case, or "me" for the requesting user. A case a workflow or agent created on a user's behalf counts as that user's. Scheduled, webhook, and other runs with no user record no creator, so their cases never match.
    */
   created_by?: Array<string | "me"> | null
   tags?: Array<string> | null
+  /**
+   * Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.
+   */
+  exclude_tags?: Array<string> | null
   dropdown?: Array<string> | null
+  /**
+   * Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.
+   */
+  exclude_dropdown?: Array<string> | null
   start_time?: string | null
   end_time?: string | null
   /**
    * Created within this window, ending at the time the query runs.
    */
   created_within?: RelativeTimeWindow | null
+  /**
+   * Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.
+   */
+  created_time_of_day?: TimeOfDayWindow | null
   updated_after?: string | null
   updated_before?: string | null
   /**
@@ -4154,17 +4190,35 @@ export type CaseQuery = {
    */
   assignee_id?: Array<string | "unassigned" | "__UNASSIGNED__" | "me"> | null
   /**
+   * User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.
+   */
+  exclude_assignee_id?: Array<
+    string | "unassigned" | "__UNASSIGNED__" | "me"
+  > | null
+  /**
    * Users who created the case, or "me" for the requesting user. A case a workflow or agent created on a user's behalf counts as that user's. Scheduled, webhook, and other runs with no user record no creator, so their cases never match.
    */
   created_by?: Array<string | "me"> | null
   tags?: Array<string> | null
+  /**
+   * Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.
+   */
+  exclude_tags?: Array<string> | null
   dropdown?: Array<string> | null
+  /**
+   * Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.
+   */
+  exclude_dropdown?: Array<string> | null
   start_time?: string | null
   end_time?: string | null
   /**
    * Created within this window, ending at the time the query runs.
    */
   created_within?: RelativeTimeWindow | null
+  /**
+   * Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.
+   */
+  created_time_of_day?: TimeOfDayWindow | null
   updated_after?: string | null
   updated_before?: string | null
   /**
@@ -4349,17 +4403,35 @@ export type CaseSearchRequest = {
    */
   assignee_id?: Array<string | "unassigned" | "__UNASSIGNED__" | "me"> | null
   /**
+   * User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.
+   */
+  exclude_assignee_id?: Array<
+    string | "unassigned" | "__UNASSIGNED__" | "me"
+  > | null
+  /**
    * Users who created the case, or "me" for the requesting user. A case a workflow or agent created on a user's behalf counts as that user's. Scheduled, webhook, and other runs with no user record no creator, so their cases never match.
    */
   created_by?: Array<string | "me"> | null
   tags?: Array<string> | null
+  /**
+   * Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.
+   */
+  exclude_tags?: Array<string> | null
   dropdown?: Array<string> | null
+  /**
+   * Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.
+   */
+  exclude_dropdown?: Array<string> | null
   start_time?: string | null
   end_time?: string | null
   /**
    * Created within this window, ending at the time the query runs.
    */
   created_within?: RelativeTimeWindow | null
+  /**
+   * Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.
+   */
+  created_time_of_day?: TimeOfDayWindow | null
   updated_after?: string | null
   updated_before?: string | null
   /**
@@ -16863,6 +16935,29 @@ export type TierUpdate = {
   is_default?: boolean | null
   sort_order?: number | null
   is_active?: boolean | null
+}
+
+/**
+ * A daily wall-clock time range, such as business hours (09:00–17:00).
+ *
+ * Converts each timestamp to local wall-clock time in ``timezone`` (applying
+ * the date's DST offset automatically) and matches ``[start, end)``. When
+ * ``start > end`` (for example ``17:00`` to ``09:00``), the window wraps
+ * across midnight and matches ``local_time >= start OR local_time < end``.
+ */
+export type TimeOfDayWindow = {
+  /**
+   * Inclusive local start time of day (HH:MM or HH:MM:SS).
+   */
+  start: string
+  /**
+   * Exclusive local end time of day (HH:MM or HH:MM:SS). When earlier than start, the window wraps across midnight.
+   */
+  end: string
+  /**
+   * IANA timezone name used to convert timestamps to local wall-clock time (for example 'America/New_York' or 'UTC').
+   */
+  timezone?: string
 }
 
 export type Toggle = {

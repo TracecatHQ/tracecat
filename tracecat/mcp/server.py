@@ -8204,10 +8204,14 @@ async def search_cases(
     hierarchy: Literal["all", "top_level"] = "all",
     parent_id: uuid.UUID | None = None,
     tags: list[str] | None = None,
+    exclude_tags: list[str] | None = None,
     dropdown: list[str] | None = None,
+    exclude_dropdown: list[str] | None = None,
     assignee_id: list[str] | None = None,
+    exclude_assignee_id: list[str] | None = None,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
+    created_time_of_day: dict[str, Any] | None = None,
     updated_after: datetime | None = None,
     updated_before: datetime | None = None,
     created_by: list[str] | None = None,
@@ -8266,10 +8270,22 @@ async def search_cases(
         hierarchy: Return all cases or top-level cases.
         parent_id: Return sub-cases of this parent UUID.
         tags: Legacy tag IDs or refs with any-tag semantics.
+        exclude_tags: Exclude cases carrying any of these tag IDs or refs.
+            Untagged cases still match.
         dropdown: Legacy definition_ref:option_ref selections.
-        assignee_id: User UUIDs or unassigned.
+        exclude_dropdown: Exclude cases matching any of these
+            definition_ref:option_ref selections. Cases without the dropdown
+            still match.
+        assignee_id: User UUIDs, "me", or "unassigned".
+        exclude_assignee_id: Exclude cases assigned to these user UUIDs, "me",
+            or "unassigned". Excluding users keeps unassigned cases unless
+            "unassigned" is also excluded.
         start_time: Inclusive creation lower bound.
         end_time: Inclusive creation upper bound.
+        created_time_of_day: Daily local wall-clock time-of-day window on
+            created_at, e.g. {"start": "09:00", "end": "17:00",
+            "timezone": "America/New_York"}. Matches [start, end); when
+            start > end, wraps across midnight.
         updated_after: Inclusive update lower bound.
         updated_before: Inclusive update upper bound.
         created_by: User IDs who created the case, or "me" for you.
@@ -8337,10 +8353,14 @@ async def search_cases(
                 "hierarchy": hierarchy,
                 "parent_id": parent_id,
                 "tags": tags,
+                "exclude_tags": exclude_tags,
                 "dropdown": dropdown,
+                "exclude_dropdown": exclude_dropdown,
                 "assignee_id": assignee_id,
+                "exclude_assignee_id": exclude_assignee_id,
                 "start_time": start_time,
                 "end_time": end_time,
+                "created_time_of_day": created_time_of_day,
                 "updated_after": updated_after,
                 "updated_before": updated_before,
                 "created_by": created_by,
