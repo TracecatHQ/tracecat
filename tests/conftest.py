@@ -191,9 +191,7 @@ def _trigger_installed(conn: Any, trigger_name: str, table_name: str) -> bool:
 
 
 TABLE_ROW_CHANGES_MIGRATION = _MIGRATIONS / "ac95f89a8d1d_add_table_row_changes.py"
-AGENT_USAGE_MIGRATION = (
-    _MIGRATIONS / "c4e7a2d91b05_add_agent_session_llm_usage_totals.py"
-)
+AGENT_USAGE_MIGRATION = _MIGRATIONS / "c4e7a2d91b05_add_agent_usage_ledger.py"
 
 
 def _install_partitioned_table(
