@@ -1,7 +1,6 @@
 """Record LLM calls in the agent usage ledger and their sessions' totals."""
 
 import asyncio
-import math
 import uuid
 from collections.abc import Mapping
 from decimal import Decimal
@@ -11,6 +10,7 @@ from sqlalchemy import Insert, and_, case, func, insert, literal, or_, select, t
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
 from tracecat.agent.metrics import record_usage_record_failure
+from tracecat.agent.usage.parsers import _finite_number
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -39,10 +39,8 @@ _TOTAL_COLUMNS = (
 
 
 def _rate(metadata: Mapping[str, Any], key: str) -> Decimal | None:
-    value = metadata.get(key)
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    return Decimal(str(value)) if math.isfinite(value) and value >= 0 else None
+    number = _finite_number(metadata.get(key))
+    return Decimal(str(number)) if number is not None and number >= 0 else None
 
 
 def cost_at_catalog_rates(
@@ -133,22 +131,21 @@ class AgentUsageService(BaseWorkspaceService):
         Cost is priced at the catalog row's list rates; without them, or
         without a catalog row, ``cost_usd`` is null.
         """
-        cost = (
-            None
-            if target.catalog_id is None
-            else await self._catalog_cost(target.catalog_id, usage)
-        )
+        cost = await self._catalog_cost(target.catalog_id, usage)
         preset = target.subagent_preset
+        preset_id, preset_version_id = (
+            (preset.preset_id, preset.preset_version_id)
+            if preset
+            else (attribution.agent_preset_id, attribution.agent_preset_version_id)
+        )
         ledger_insert = insert(AgentUsageEvent).values(
             organization_id=self.organization_id,
             workspace_id=self.workspace_id,
             session_id=attribution.session_id,
             run_id=attribution.run_id,
             user_id=attribution.user_id,
-            agent_preset_id=preset.preset_id if preset else attribution.agent_preset_id,
-            agent_preset_version_id=preset.preset_version_id
-            if preset
-            else attribution.agent_preset_version_id,
+            agent_preset_id=preset_id,
+            agent_preset_version_id=preset_version_id,
             entity_type=attribution.entity_type,
             entity_id=attribution.entity_id,
             model_provider=target.model_provider,
@@ -164,9 +161,11 @@ class AgentUsageService(BaseWorkspaceService):
         await self.session.execute(_add_to_session_usage(ledger_insert))
 
     async def _catalog_cost(
-        self, catalog_id: uuid.UUID, usage: LLMUsage
+        self, catalog_id: uuid.UUID | None, usage: LLMUsage
     ) -> Decimal | None:
         """Price ``usage`` at a visible catalog row's list rates."""
+        if catalog_id is None:
+            return None
         metadata = await self.session.scalar(
             select(AgentCatalog.model_metadata).where(
                 AgentCatalog.id == catalog_id,
