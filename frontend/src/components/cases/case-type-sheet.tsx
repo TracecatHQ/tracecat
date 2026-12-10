@@ -17,9 +17,11 @@ import {
 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
-  type ApiError,
+  ApiError,
+  type CaseTypeDefinition_Input,
   type CaseTypeProblem,
   caseTypesCreateCaseTypePreview,
+  type ValidationError,
 } from "@/client"
 import { CaseTypeBadge } from "@/components/cases/case-type-badge"
 import {
@@ -228,9 +230,10 @@ function CaseTypeLoader({
   )
 }
 
-interface LocatedError {
-  msg: string
-  loc: (string | number)[]
+type LocatedError = Pick<ValidationError, "msg" | "loc">
+
+function isLocationSegment(value: unknown): value is string | number {
+  return typeof value === "string" || typeof value === "number"
 }
 
 function isLocatedError(item: unknown): item is LocatedError {
@@ -240,18 +243,21 @@ function isLocatedError(item: unknown): item is LocatedError {
     "msg" in item &&
     typeof item.msg === "string" &&
     "loc" in item &&
-    Array.isArray(item.loc)
+    Array.isArray(item.loc) &&
+    item.loc.every(isLocationSegment)
   )
 }
 
 /** Server problems from a 422: each pydantic error located by its `loc`. */
-function problemsFromError(error: unknown): CaseTypeProblem[] | null {
-  const body = (error as Partial<ApiError> | null)?.body as
-    | { detail?: unknown }
-    | undefined
-  const detail = body?.detail
-  if (Array.isArray(detail)) {
-    const located = detail.filter(isLocatedError).map((item) => {
+export function problemsFromError(error: unknown): CaseTypeProblem[] | null {
+  if (
+    error instanceof ApiError &&
+    typeof error.body === "object" &&
+    error.body !== null &&
+    "detail" in error.body &&
+    Array.isArray(error.body.detail)
+  ) {
+    const located = error.body.detail.filter(isLocatedError).map((item) => {
       const start = item.loc.indexOf("definition")
       return {
         message: item.msg,
@@ -343,20 +349,38 @@ function CaseTypeYamlEditor({
     }
   }, [mode, rawDraft])
 
-  const definitionKey = parsed.draft
-    ? JSON.stringify(parsed.draft.definition)
+  const currentDefinition = parsed.draft?.definition ?? null
+  const definitionKey = currentDefinition
+    ? JSON.stringify(currentDefinition)
     : ""
-  const [settledKey] = useDebounce(definitionKey, CHECK_DEBOUNCE_MS)
+  // Keep one object identity per serialized definition so editing top-level
+  // metadata (name, description, icon) does not reset the preview debounce.
+  const latestCheckRef = useRef<{
+    key: string
+    definition: CaseTypeDefinition_Input | null
+  }>({ key: definitionKey, definition: currentDefinition })
+  if (latestCheckRef.current.key !== definitionKey) {
+    latestCheckRef.current = {
+      key: definitionKey,
+      definition: currentDefinition,
+    }
+  }
+  const [settledCheck] = useDebounce(latestCheckRef.current, CHECK_DEBOUNCE_MS)
+  const settledKey = settledCheck.key
+  const settledDefinition = settledCheck.definition
 
   // The server checks what the text cannot: expressions, and whether the
   // fields, tables and response actions exist.
   const check = useQuery<CaseTypeProblem[], ApiError>({
     queryKey: ["case-type-check", workspaceId, settledKey],
     queryFn: async () => {
+      if (settledDefinition === null) {
+        return []
+      }
       try {
         const preview = await caseTypesCreateCaseTypePreview({
           workspaceId,
-          requestBody: { definition: JSON.parse(String(settledKey)) },
+          requestBody: { definition: settledDefinition },
         })
         return preview.problems
       } catch (error) {
@@ -367,7 +391,7 @@ function CaseTypeYamlEditor({
         return problems
       }
     },
-    enabled: settledKey !== "",
+    enabled: settledDefinition !== null,
     retry: false,
     staleTime: 0,
   })

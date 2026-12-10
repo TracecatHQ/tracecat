@@ -19,9 +19,19 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 export const RUN_PROMPT_PLACEHOLDER =
   "Isolate host ${{ TRIGGER.host_id }} and report what you did."
 
+function getPromptMaxLength(): number {
+  for (const branch of $ResponseActionCall.properties.prompt.anyOf) {
+    if ("maxLength" in branch) {
+      return branch.maxLength
+    }
+  }
+  throw new Error(
+    "Generated $ResponseActionCall.properties.prompt schema is missing maxLength"
+  )
+}
+
 /** Longest prompt the API accepts. */
-export const RESPONSE_ACTION_PROMPT_MAX_LENGTH =
-  $ResponseActionCall.properties.prompt.anyOf[0].maxLength
+export const RESPONSE_ACTION_PROMPT_MAX_LENGTH = getPromptMaxLength()
 
 /**
  * Submit a form on Cmd+Enter or Ctrl+Enter.

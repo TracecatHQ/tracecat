@@ -199,4 +199,43 @@ describe("CaseTypeForm", () => {
     expect(screen.getByText("Must be a list of tasks")).toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
   })
+
+  it("rejects task YAML lists containing invalid task entries", () => {
+    const onChange = jest.fn<void, [CaseTypeDraft]>()
+    render(
+      <ControlledCaseTypeForm
+        initialDraft={createDraft()}
+        onChange={onChange}
+      />
+    )
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Tasks YAML" }), {
+      target: { value: "- title: Notify owner\n  priority: urgent" },
+    })
+
+    expect(screen.getByText("Must be a list of tasks")).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("rejects task group YAML lists containing invalid group entries", () => {
+    const onChange = jest.fn<void, [CaseTypeDraft]>()
+    render(
+      <ControlledCaseTypeForm
+        initialDraft={createDraft()}
+        onChange={onChange}
+      />
+    )
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Task groups YAML" }),
+      {
+        target: { value: "- title: Triage\n  tasks:\n    - 123" },
+      }
+    )
+
+    expect(
+      screen.getByText("Must be a list of task groups")
+    ).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+  })
 })

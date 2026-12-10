@@ -4187,7 +4187,7 @@ export function useCreateCase(workspaceId: string) {
 }
 
 /** Readable message for a parent close blocked by a sub-case's empty required fields. */
-function subCaseClosureMessage(error: TracecatApiError): string | null {
+export function subCaseClosureMessage(error: TracecatApiError): string | null {
   const detail = error.body?.detail
   if (typeof detail !== "string") {
     return null
@@ -4198,8 +4198,12 @@ function subCaseClosureMessage(error: TracecatApiError): string | null {
       typeof parsed === "object" &&
       parsed !== null &&
       "case_short_id" in parsed &&
+      typeof parsed.case_short_id === "string" &&
       "missing_fields" in parsed &&
-      Array.isArray(parsed.missing_fields)
+      Array.isArray(parsed.missing_fields) &&
+      parsed.missing_fields.every(
+        (field): field is string => typeof field === "string"
+      )
     ) {
       return `Sub-case ${parsed.case_short_id} is missing required fields: ${parsed.missing_fields.join(", ")}`
     }

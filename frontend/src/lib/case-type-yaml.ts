@@ -5,11 +5,18 @@ import {
   isNode,
   isScalar,
   type Pair,
-  type ParsedNode,
   parseDocument,
   visit,
 } from "yaml"
-import type { CaseTypeDefinition_Input, CaseTypeRead } from "@/client"
+import { z } from "zod"
+import {
+  $CasePriority,
+  type CasePriority,
+  type CaseTypeDefinition_Input,
+  type CaseTypeRead,
+  type CaseTypeTask,
+  type CaseTypeTaskGroup_Input,
+} from "@/client"
 import { isValidIconName } from "@/components/dynamic-lucide-icon"
 
 /** Longest case type name the API accepts. */
@@ -27,6 +34,97 @@ const KEYS: readonly string[] = [
   "icon_color",
   ...DEFINITION_KEYS,
 ]
+
+interface SerializedCaseTypeDocument {
+  ref: string
+  name: string
+  description?: string
+  icon?: string
+  icon_color?: string
+  fields: string[]
+  tables: string[]
+  task_groups: CaseTypeTaskGroup_Input[]
+  tasks: CaseTypeTask[]
+}
+
+type PathErrorReporter = (
+  path: readonly (string | number)[],
+  message: string
+) => void
+
+const [FIRST_PRIORITY, ...OTHER_PRIORITIES] = $CasePriority.enum
+const CasePrioritySchema: z.ZodType<CasePriority> = z.enum([
+  FIRST_PRIORITY,
+  ...OTHER_PRIORITIES,
+])
+
+const CaseTypeTaskSchema: z.ZodType<CaseTypeTask> = z
+  .object({
+    title: z.string(),
+    description: z.string().nullable().optional(),
+    priority: CasePrioritySchema.optional(),
+    response_action: z.string().nullable().optional(),
+    args: z.record(z.unknown()).nullable().optional(),
+  })
+  .strict()
+
+const CaseTypeTaskGroupSchema: z.ZodType<CaseTypeTaskGroup_Input> = z
+  .object({
+    title: z.string(),
+    tasks: z.array(CaseTypeTaskSchema).optional(),
+  })
+  .strict()
+
+const CaseTypeStringListSchema = z.array(z.string())
+const CaseTypeTaskListSchema = z.array(CaseTypeTaskSchema)
+const CaseTypeTaskGroupListSchema = z.array(CaseTypeTaskGroupSchema)
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function parseDefinitionList<T>(
+  value: unknown,
+  key: (typeof DEFINITION_KEYS)[number],
+  schema: z.ZodType<T[]>,
+  onError?: PathErrorReporter
+): T[] | null {
+  if (value === undefined || value === null) {
+    return []
+  }
+  if (!Array.isArray(value)) {
+    onError?.([key], `${key} must be a list.`)
+    return null
+  }
+  const parsed = schema.safeParse(value)
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      onError?.([key, ...issue.path], issue.message)
+    }
+    return null
+  }
+  return parsed.data
+}
+
+/** Parse an unknown YAML value as a list of case type tasks. */
+export function parseCaseTypeTasks(value: unknown): CaseTypeTask[] | null {
+  if (!Array.isArray(value)) {
+    return null
+  }
+  const parsed = CaseTypeTaskListSchema.safeParse(value)
+  return parsed.success ? parsed.data : null
+}
+
+/** Parse an unknown YAML value as a list of case type task groups. */
+export function parseCaseTypeTaskGroups(
+  value: unknown
+): CaseTypeTaskGroup_Input[] | null {
+  if (!Array.isArray(value)) {
+    return null
+  }
+  const parsed = CaseTypeTaskGroupListSchema.safeParse(value)
+  return parsed.success ? parsed.data : null
+}
 
 /** A case type as the YAML editor reads it. */
 export interface CaseTypeDraft {
@@ -55,27 +153,36 @@ tasks: []
 `
 
 /** Remove empty optional values from a task while preserving key order. */
-export function compactCaseTypeTask<T extends object>(task: T): T {
-  const entries = Object.entries(task as Record<string, unknown>).filter(
-    ([key, value]) => {
-      if (key === "title") {
-        return true
-      }
-      if (value === null || value === undefined || value === "") {
-        return false
-      }
-      if (key === "priority" && value === "unknown") {
-        return false
-      }
-      return !(
-        key === "args" &&
-        typeof value === "object" &&
-        !Array.isArray(value) &&
-        Object.keys(value).length === 0
-      )
+export function compactCaseTypeTask(task: CaseTypeTask): CaseTypeTask {
+  const compacted: Partial<CaseTypeTask> = {}
+  for (const key of Object.keys(task)) {
+    switch (key) {
+      case "title":
+        compacted.title = task.title
+        break
+      case "description":
+        if (task.description) {
+          compacted.description = task.description
+        }
+        break
+      case "priority":
+        if (task.priority && task.priority !== "unknown") {
+          compacted.priority = task.priority
+        }
+        break
+      case "response_action":
+        if (task.response_action) {
+          compacted.response_action = task.response_action
+        }
+        break
+      case "args":
+        if (task.args && Object.keys(task.args).length > 0) {
+          compacted.args = task.args
+        }
+        break
     }
-  )
-  return Object.fromEntries(entries) as T
+  }
+  return { ...compacted, title: task.title }
 }
 
 /** Add inline comments to response action references found in a YAML document. */
@@ -120,23 +227,17 @@ export function caseTypeDraftToYaml(
     }
     return { ...group, tasks: group.tasks.map(compactCaseTypeTask) }
   })
-  const document: Record<string, unknown> = {
+  const document: SerializedCaseTypeDocument = {
     ref: draft.ref,
     name: draft.name,
+    ...(draft.description ? { description: draft.description } : {}),
+    ...(draft.icon ? { icon: draft.icon } : {}),
+    ...(draft.icon_color ? { icon_color: draft.icon_color } : {}),
+    fields: fields ?? [],
+    tables: tables ?? [],
+    task_groups: compactTaskGroups,
+    tasks: (tasks ?? []).map(compactCaseTypeTask),
   }
-  if (draft.description) {
-    document.description = draft.description
-  }
-  if (draft.icon) {
-    document.icon = draft.icon
-  }
-  if (draft.icon_color) {
-    document.icon_color = draft.icon_color
-  }
-  document.fields = fields ?? []
-  document.tables = tables ?? []
-  document.task_groups = compactTaskGroups
-  document.tasks = (tasks ?? []).map(compactCaseTypeTask)
   const doc = new Document(document)
   if (actionTitles) {
     commentResponseActions(doc, actionTitles)
@@ -157,14 +258,41 @@ export function readCaseTypeYamlDraft(text: string): CaseTypeDraft | null {
   } catch {
     return null
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return null
   }
-  const data = value as Record<string, unknown>
   for (const key of DEFINITION_KEYS) {
-    if (Object.hasOwn(data, key) && !Array.isArray(data[key])) {
+    if (Object.hasOwn(value, key) && !Array.isArray(value[key])) {
       return null
     }
+  }
+  const fields = parseDefinitionList(
+    value.fields,
+    "fields",
+    CaseTypeStringListSchema
+  )
+  const tables = parseDefinitionList(
+    value.tables,
+    "tables",
+    CaseTypeStringListSchema
+  )
+  const taskGroups = parseDefinitionList(
+    value.task_groups,
+    "task_groups",
+    CaseTypeTaskGroupListSchema
+  )
+  const tasks = parseDefinitionList(
+    value.tasks,
+    "tasks",
+    CaseTypeTaskListSchema
+  )
+  if (
+    fields === null ||
+    tables === null ||
+    taskGroups === null ||
+    tasks === null
+  ) {
+    return null
   }
 
   function textValue(key: "ref" | "name"): string {
@@ -172,7 +300,7 @@ export function readCaseTypeYamlDraft(text: string): CaseTypeDraft | null {
     return isScalar(node) && node.value != null ? String(node.value) : ""
   }
 
-  const { description, icon, icon_color: iconColor } = data
+  const { description, icon, icon_color: iconColor } = value
   return {
     ref: textValue("ref"),
     name: textValue("name"),
@@ -180,11 +308,10 @@ export function readCaseTypeYamlDraft(text: string): CaseTypeDraft | null {
     icon: typeof icon === "string" ? icon : null,
     icon_color: typeof iconColor === "string" ? iconColor : null,
     definition: {
-      fields: (data.fields ?? []) as CaseTypeDefinition_Input["fields"],
-      tables: (data.tables ?? []) as CaseTypeDefinition_Input["tables"],
-      task_groups: (data.task_groups ??
-        []) as CaseTypeDefinition_Input["task_groups"],
-      tasks: (data.tasks ?? []) as CaseTypeDefinition_Input["tasks"],
+      fields,
+      tables,
+      task_groups: taskGroups,
+      tasks,
     },
   }
 }
@@ -253,12 +380,7 @@ export function parseCaseTypeYaml(
     }
   }
   const root = document.contents
-  if (
-    !isMap(root) ||
-    typeof value !== "object" ||
-    value === null ||
-    Array.isArray(value)
-  ) {
+  if (!isMap(root) || !isRecord(value)) {
     return {
       draft: null,
       problems: [
@@ -270,34 +392,47 @@ export function parseCaseTypeYaml(
       ],
     }
   }
-  const data = value as Record<string, unknown>
   const pairs = root.items
   const problems: Diagnostic[] = []
   function report(key: string | null, message: string) {
     const pair = pairs.find(
       (item) => isScalar(item.key) && String(item.key.value) === key
     )
-    if (!pair) {
+    if (!pair || !isNode(pair.key) || !pair.key.range) {
       problems.push({ severity: "error", message, ...firstLine })
       return
     }
-    const from = (pair.key as ParsedNode).range[0]
-    const node = pair.value as ParsedNode | null
+    const from = pair.key.range[0]
+    const to =
+      isNode(pair.value) && pair.value.range
+        ? pair.value.range[1]
+        : lineEnd(text, from)
     problems.push({
       severity: "error",
       message,
       from,
-      to: node ? node.range[1] : lineEnd(text, from),
+      to,
+    })
+  }
+  function reportPath(path: readonly (string | number)[], message: string) {
+    if (path.length === 1 && typeof path[0] === "string") {
+      report(path[0], message)
+      return
+    }
+    problems.push({
+      severity: "error",
+      message,
+      ...documentRangeForPath(document, text, path),
     })
   }
 
-  for (const key of Object.keys(data)) {
+  for (const key of Object.keys(value)) {
     if (!KEYS.includes(key)) {
       report(key, `Unknown key "${key}". Use ${KEYS.join(", ")}.`)
     }
   }
 
-  const { ref, name, description, icon, icon_color: iconColor } = data
+  const { ref, name, description, icon, icon_color: iconColor } = value
   if (typeof ref !== "string" || !REF_PATTERN.test(ref)) {
     report(
       "ref",
@@ -333,7 +468,7 @@ export function parseCaseTypeYaml(
   }
   // An unquoted `#ef4444` is a YAML comment, so the key reads as empty.
   if (
-    "icon_color" in data &&
+    "icon_color" in value &&
     (typeof iconColor !== "string" || !ICON_COLOR_PATTERN.test(iconColor))
   ) {
     report(
@@ -341,32 +476,73 @@ export function parseCaseTypeYaml(
       'icon_color must be a quoted six-digit hex color, such as "#ef4444".'
     )
   }
-  for (const key of DEFINITION_KEYS) {
-    if (data[key] != null && !Array.isArray(data[key])) {
-      report(key, `${key} must be a list.`)
-    }
-  }
-  if (problems.length > 0) {
+  const fields = parseDefinitionList(
+    value.fields,
+    "fields",
+    CaseTypeStringListSchema,
+    reportPath
+  )
+  const tables = parseDefinitionList(
+    value.tables,
+    "tables",
+    CaseTypeStringListSchema,
+    reportPath
+  )
+  const taskGroups = parseDefinitionList(
+    value.task_groups,
+    "task_groups",
+    CaseTypeTaskGroupListSchema,
+    reportPath
+  )
+  const tasks = parseDefinitionList(
+    value.tasks,
+    "tasks",
+    CaseTypeTaskListSchema,
+    reportPath
+  )
+  if (
+    problems.length > 0 ||
+    typeof ref !== "string" ||
+    typeof name !== "string" ||
+    fields === null ||
+    tables === null ||
+    taskGroups === null ||
+    tasks === null
+  ) {
     return { draft: null, problems }
   }
   return {
     draft: {
-      ref: ref as string,
-      name: (name as string).trim(),
+      ref,
+      name: name.trim(),
       description:
         typeof description === "string" ? description.trim() || null : null,
       icon: typeof icon === "string" ? icon : null,
       icon_color: typeof iconColor === "string" ? iconColor : null,
       definition: {
-        fields: (data.fields ?? []) as CaseTypeDefinition_Input["fields"],
-        tables: (data.tables ?? []) as CaseTypeDefinition_Input["tables"],
-        task_groups: (data.task_groups ??
-          []) as CaseTypeDefinition_Input["task_groups"],
-        tasks: (data.tasks ?? []) as CaseTypeDefinition_Input["tasks"],
+        fields,
+        tables,
+        task_groups: taskGroups,
+        tasks,
       },
     },
     problems: [],
   }
+}
+
+function documentRangeForPath(
+  document: Document,
+  text: string,
+  path: readonly (string | number)[]
+): { from: number; to: number } {
+  for (let depth = path.length; depth > 0; depth--) {
+    const node = document.getIn(path.slice(0, depth), true)
+    if (isNode(node) && node.range) {
+      const [from, to] = node.range
+      return { from, to: Math.max(to, from + 1) }
+    }
+  }
+  return { from: 0, to: lineEnd(text, 0) }
 }
 
 /**
@@ -377,15 +553,7 @@ export function caseTypeYamlRange(
   text: string,
   path: readonly (string | number)[]
 ): { from: number; to: number } {
-  const document = parseDocument(text)
-  for (let depth = path.length; depth > 0; depth--) {
-    const node = document.getIn(path.slice(0, depth), true)
-    if (isNode(node) && node.range) {
-      const [from, to] = node.range
-      return { from, to: Math.max(to, from + 1) }
-    }
-  }
-  return { from: 0, to: lineEnd(text, 0) }
+  return documentRangeForPath(parseDocument(text), text, path)
 }
 
 const COPY_SUFFIX = " (copy)"
