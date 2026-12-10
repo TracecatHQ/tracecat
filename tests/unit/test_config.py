@@ -927,7 +927,7 @@ def test_managed_sns_max_sources_rejects_invalid_values(
 
 
 def test_ui_does_not_receive_service_key_in_deployments() -> None:
-    """The UI no longer needs TRACECAT__SERVICE_KEY in Compose or Fargate."""
+    """The UI must not receive TRACECAT__SERVICE_KEY in Compose, and Fargate forwards the legacy flag."""
     for path in SANDBOX_POLICY_COMPOSE_ENV_FILES:
         match = re.search(
             r"(?ms)^  ui:\n(?P<body>.*?)(?=^  [a-z][a-z0-9_-]*:\n|\Z)",
@@ -938,13 +938,15 @@ def test_ui_does_not_receive_service_key_in_deployments() -> None:
             f"{path.name}: ui must not receive TRACECAT__SERVICE_KEY"
         )
 
+    # Rendered Fargate ECS task definitions and IAM grants are tested in
+    # deployments/fargate/modules/ecs/tests/ui_service_key.tftest.hcl.
+    # Here we verify the root module forwards the toggle to the ecs submodule.
     fargate = REPO_ROOT / "deployments/fargate"
-    for rel in (
-        "variables.tf",
-        "main.tf",
-        "modules/ecs/variables.tf",
-        "modules/ecs/secrets.tf",
-        "modules/ecs/ecs-ui.tf",
-        "modules/ecs/iam.tf",
-    ):
-        assert "ui_legacy_service_key_enabled" in (fargate / rel).read_text(), rel
+    assert re.search(
+        r"ui_legacy_service_key_enabled\s*=\s*var\.ui_legacy_service_key_enabled",
+        (fargate / "main.tf").read_text(),
+    )
+    assert re.search(
+        r'variable "ui_legacy_service_key_enabled" \{[^}]*default\s*=\s*true',
+        (fargate / "variables.tf").read_text(),
+    )

@@ -71,7 +71,14 @@ describe("authentication callback attribution", () => {
     const response = await samlCallback(request)
 
     expect(response.status).toBe(303)
-    const headers = new Headers(fetchMock.mock.calls[1][1]?.headers)
+    const fetchInit = fetchMock.mock.calls[1][1]
+    const body = fetchInit?.body
+    expect(body).toBeInstanceOf(FormData)
+    if (body instanceof FormData) {
+      expect(body.get("SAMLResponse")).toBe("synthetic-response")
+      expect(body.get("RelayState")).toBe("synthetic-relay-state")
+    }
+    const headers = new Headers(fetchInit?.headers)
     expect(headers.get("user-agent")).toBe("SyntheticBrowser/1.0")
     expect(headers.get("x-forwarded-for")).toBe("198.51.100.20")
     expect(headers.get("x-tracecat-role-type")).toBeNull()

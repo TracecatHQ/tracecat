@@ -65,9 +65,13 @@ run "default_retains_legacy_ui_service_key" {
     condition = (
       length(aws_iam_policy.ui_secrets_access) == 1 &&
       length(aws_iam_role_policy_attachment.ui_execution_secrets) == 1 &&
-      [for s in jsondecode(aws_ecs_task_definition.ui_task_definition.container_definitions)[0].secrets : s.name] == ["TRACECAT__SERVICE_KEY"]
+      [for s in jsondecode(aws_ecs_task_definition.ui_task_definition.container_definitions)[0].secrets : s.name] == ["TRACECAT__SERVICE_KEY"] &&
+      length(jsondecode(aws_iam_policy.ui_secrets_access[0].policy).Statement) == 1 &&
+      jsondecode(aws_iam_policy.ui_secrets_access[0].policy).Statement[0].Effect == "Allow" &&
+      jsondecode(aws_iam_policy.ui_secrets_access[0].policy).Statement[0].Action == ["secretsmanager:GetSecretValue"] &&
+      jsondecode(aws_iam_policy.ui_secrets_access[0].policy).Statement[0].Resource == [var.tracecat_service_key_arn]
     )
-    error_message = "Default Fargate UI task must retain TRACECAT__SERVICE_KEY and its Secrets Manager IAM policy."
+    error_message = "Default Fargate UI task must retain TRACECAT__SERVICE_KEY and a scoped Secrets Manager IAM policy."
   }
 }
 
