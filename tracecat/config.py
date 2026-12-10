@@ -1,6 +1,7 @@
 import base64
 import binascii
 import logging
+import math
 import os
 import re
 import uuid
@@ -45,9 +46,12 @@ def _coerce_env_numeric[T: int | float](*, var: str, value: str, default: T) -> 
         except ValueError as e:
             raise ValueError(f"{var} must be an integer (got {value!r})") from e
     try:
-        return cast(T, float(value))
+        parsed = float(value)
     except ValueError as e:
         raise ValueError(f"{var} must be a float (got {value!r})") from e
+    if not math.isfinite(parsed):
+        raise ValueError(f"{var} must be a finite float (got {value!r})")
+    return cast(T, parsed)
 
 
 def bound_env[T: int | float](

@@ -31,7 +31,7 @@ from tracecat.dsl.schemas import ActionRetryPolicy, ActionStatement, RunActionIn
 from tracecat.dsl.worker import new_sandbox_runner
 from tracecat.dsl.workflow import DSLWorkflow
 from tracecat.executor.activities import ExecutorActivities
-from tracecat.executor.types import NotStarted
+from tracecat.executor.outcomes import NotStarted
 from tracecat.identifiers import OrganizationID
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.registry.lock.types import RegistryLock

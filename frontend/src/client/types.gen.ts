@@ -13400,6 +13400,11 @@ export type RunActionInput = {
   tool_call_id?: string | null
   ack_admission?: boolean
   wake_on_release?: boolean
+  return_not_started?: boolean
+  /**
+   * Number of prior ``NotStarted`` rounds for this action dispatch; used for milestone Sentry telemetry across workflow-level re-dispatches.
+   */
+  not_started_attempts?: number
   registry_lock: RegistryLock
 }
 
@@ -13514,6 +13519,7 @@ export type RuntimeErrorKind =
   | "executor.activity.timed_out"
   | "executor.worker.shutdown"
   | "executor.backend.initialization_failed"
+  | "executor.preparation.failed"
   | "executor.registry.lease_contention"
   | "executor.registry.capacity_exhausted"
   | "executor.registry.extraction_failed"

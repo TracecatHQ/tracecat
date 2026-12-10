@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
-from cryptography.fernet import InvalidToken
-from pydantic import ValidationError
+import aiohttp
+import asyncpg
+import httpx
+from botocore.exceptions import BotoCoreError, ClientError
+from sqlalchemy.exc import SQLAlchemyError
 from temporalio.exceptions import ApplicationError
 from tracecat_ee.secrets.errors import SecretResolutionError
 from tracecat_ee.tunnels.routing import TunnelRouteError
 
 from tracecat import config
-from tracecat.db.exceptions import DatabasePoolAcquisitionOrderError
+from tracecat.db.exceptions import (
+    AuthPoolExhaustedError,
+    DatabaseCredentialUnavailableError,
+    TenantBusyError,
+)
 from tracecat.exceptions import (
     EntitlementRequired,
     ExecutionError,
     LoopExecutionError,
     ScopeDeniedError,
-    TracecatException,
     TracecatExpressionError,
 )
 from tracecat.executor.registry_artifacts import (
@@ -36,7 +42,7 @@ from tracecat.sandbox.exceptions import (
     sandbox_resource_limit_message,
 )
 from tracecat.sandbox.types import SandboxErrorCode
-from tracecat.secrets.enums import SecretResolutionErrorCode
+from tracecat.secrets.enums import PERMANENT_SECRET_RESOLUTION_ERROR_CODES
 from tracecat.storage.utils import is_retryable_storage_transport_error
 from tracecat.temporal.errors import (
     extract_error_classification,
@@ -237,37 +243,24 @@ def classify_execute_action_error(
     )
 
 
-# Explicit permanent external-secret failure codes (mirrors agent prep policy).
-# Unmapped, new, or ambiguous codes (e.g. ASSUME_ROLE_FAILED, AUTH_FAILED,
-# UNKNOWN) are treated as retryable platform I/O failures.
-_PERMANENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
-    {
-        SecretResolutionErrorCode.STORE_DISABLED,
-        SecretResolutionErrorCode.STORE_NOT_AUTHORIZED,
-        SecretResolutionErrorCode.ACCESS_DENIED,
-        SecretResolutionErrorCode.NOT_FOUND,
-        SecretResolutionErrorCode.DECRYPTION_FAILED,
-        SecretResolutionErrorCode.BINARY_VALUE,
-        SecretResolutionErrorCode.MALFORMED_JSON,
-        SecretResolutionErrorCode.MISSING_FIELD,
-        SecretResolutionErrorCode.NON_STRING_FIELD,
-        SecretResolutionErrorCode.INVALID_MAPPING,
-        SecretResolutionErrorCode.REGION_MISMATCH,
-        SecretResolutionErrorCode.INVALID_REFERENCE,
-        SecretResolutionErrorCode.CREDENTIAL_MISSING,
-    }
-)
-
-_NON_PLATFORM_PREPARE_EXCEPTIONS: tuple[type[Exception], ...] = (
-    TracecatException,
-    ValidationError,
-    InvalidToken,
-    ValueError,
-    TypeError,
-    KeyError,
-    AttributeError,
-    LookupError,
-    DatabasePoolAcquisitionOrderError,
+# Explicit platform I/O exception types that may escape prefetch_lock or
+# resolve_shared_action_context during a transient dependency outage (DB,
+# pool, cloud IAM token, network/HTTP/STS transport). Deterministic prepare
+# bugs (e.g. RuntimeError, TypeError, ValueError, ValidationError) fall
+# through to None so they fail as today instead of looping forever.
+_PLATFORM_PREPARE_IO_EXCEPTIONS: tuple[type[Exception], ...] = (
+    SQLAlchemyError,
+    asyncpg.PostgresError,
+    asyncpg.InterfaceError,
+    asyncpg.InternalClientError,
+    AuthPoolExhaustedError,
+    DatabaseCredentialUnavailableError,
+    TenantBusyError,
+    BotoCoreError,
+    aiohttp.ClientError,
+    httpx.TransportError,
+    OSError,
+    TimeoutError,
 )
 
 
@@ -276,15 +269,16 @@ def classify_prepare_shared_context_error(
 ) -> RuntimeErrorClassification | None:
     """Classify platform I/O failures during action context preparation.
 
-    Returns a retryable platform classification for transient I/O faults (DB,
-    pool, network, external secret store transport, AWS STS transport, or tunnel
-    gateway DNS lookup), and ``None`` for user, configuration, validation, or
-    already-classified errors so they keep their existing failure behavior.
+    Returns a retryable platform classification only for explicit transient I/O
+    types (DB/pool, external secret store transient/ambiguous codes, AWS STS
+    transport, HTTP/network/timeout, or tunnel gateway DNS lookup). All other
+    exceptions (user/config errors, deterministic bugs, already-classified
+    errors) return ``None`` so they fail as today and never loop forever.
     """
     if chained_error_classification(error) is not None:
         return None
     if isinstance(error, SecretResolutionError):
-        if error.code in _PERMANENT_SECRET_RESOLUTION_ERROR_CODES:
+        if error.code in PERMANENT_SECRET_RESOLUTION_ERROR_CODES:
             return None
         return RuntimeErrorClassification.platform(
             kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
@@ -301,14 +295,16 @@ def classify_prepare_shared_context_error(
                 cause=error,
             )
         return None
-    if isinstance(error, _NON_PLATFORM_PREPARE_EXCEPTIONS):
+    if isinstance(error, ClientError):
         return None
-    return RuntimeErrorClassification.platform(
-        kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
-        message="Tracecat could not prepare the action context",
-        retry_disposition=RetryDisposition.RETRYABLE,
-        cause=error,
-    )
+    if isinstance(error, _PLATFORM_PREPARE_IO_EXCEPTIONS):
+        return RuntimeErrorClassification.platform(
+            kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
+            message="Tracecat could not prepare the action context",
+            retry_disposition=RetryDisposition.RETRYABLE,
+            cause=error,
+        )
+    return None
 
 
 def executor_backend_initialization_error_classification(

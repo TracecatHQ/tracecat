@@ -4,6 +4,7 @@ import asyncio
 import itertools
 import math
 from collections.abc import Iterator, Mapping, MutableMapping
+from contextvars import Token
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -1203,6 +1204,7 @@ async def invoke_once(
 
     masks = SecretMaskCollector()
     masks_token = ctx_secret_masks.set(masks)
+    started_attempt_token: Token[int | None] | None = None
     try:
         # Prefetch registry lock manifests into cache for O(1) resolution.
         # Keep this inside the error wrapper so entitlement failures are
@@ -1238,7 +1240,8 @@ async def invoke_once(
         )
         # Mark that an invocation is starting before entering _invoke_step so
         # any failure from this point on cannot return NotStarted. Clear any
-        # pre-start Sentry attempt override so started failures use info.attempt.
+        # pre-start Sentry attempt override for the rest of this invocation
+        # (including the outer except handler) so started failures use info.attempt.
         ctx.invocations_started += 1
         started_attempt_token = ctx_activity_capture_attempt.set(None)
         try:
@@ -1258,8 +1261,6 @@ async def invoke_once(
             if template_scope.expired():
                 raise ActionTimeoutError(_timeout_message(timeout)) from None
             raise
-        finally:
-            ctx_activity_capture_attempt.reset(started_attempt_token)
         # Synchronous work after the last await can cross the deadline before
         # the scope fires. A template that finishes late is still a timeout.
         deadline = template_scope.when()
@@ -1326,6 +1327,8 @@ async def invoke_once(
             )
         return action_result
     finally:
+        if started_attempt_token is not None:
+            ctx_activity_capture_attempt.reset(started_attempt_token)
         ctx_secret_masks.reset(masks_token)
     # Raise outside the handlers so the plaintext original is not attached.
     raise safe_error

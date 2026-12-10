@@ -42347,6 +42347,19 @@ export const $RunActionInput = {
       title: "Wake On Release",
       default: false,
     },
+    return_not_started: {
+      type: "boolean",
+      title: "Return Not Started",
+      default: false,
+    },
+    not_started_attempts: {
+      type: "integer",
+      minimum: 0,
+      title: "Not Started Attempts",
+      description:
+        "Number of prior ``NotStarted`` rounds for this action dispatch; used for milestone Sentry telemetry across workflow-level re-dispatches.",
+      default: 0,
+    },
     registry_lock: {
       $ref: "#/components/schemas/RegistryLock",
     },
@@ -42611,6 +42624,7 @@ export const $RuntimeErrorKind = {
     "executor.activity.timed_out",
     "executor.worker.shutdown",
     "executor.backend.initialization_failed",
+    "executor.preparation.failed",
     "executor.registry.lease_contention",
     "executor.registry.capacity_exhausted",
     "executor.registry.extraction_failed",

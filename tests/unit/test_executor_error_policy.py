@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from botocore.exceptions import EndpointConnectionError
+from botocore.exceptions import ClientError, EndpointConnectionError
 from cryptography.fernet import InvalidToken
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import OperationalError
@@ -372,6 +372,10 @@ def test_prepare_shared_context_leaves_user_and_deterministic_errors_unclassifie
         TypeError("unexpected type"),
         KeyError("missing"),
         DatabasePoolAcquisitionOrderError("wrong pool order"),
+        RuntimeError("deterministic prepare bug"),
+        AssertionError("unexpected invariant bug"),
+        ZeroDivisionError("division by zero"),
+        ClientError({"Error": {"Code": "AccessDenied"}}, "AssumeRole"),
     ]
     for error in non_platform_errors:
         assert classify_prepare_shared_context_error(error) is None, type(

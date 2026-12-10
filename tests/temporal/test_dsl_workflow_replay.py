@@ -44,7 +44,7 @@ from tracecat.dsl.schemas import (
 from tracecat.dsl.types import ActionErrorInfo, TaskExceptionInfo
 from tracecat.dsl.worker import new_sandbox_runner
 from tracecat.dsl.workflow import DSLWorkflow
-from tracecat.executor.types import NotStarted
+from tracecat.executor.outcomes import NotStarted
 from tracecat.expressions.expectations import ExpectedField
 from tracecat.identifiers import OrganizationID
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id

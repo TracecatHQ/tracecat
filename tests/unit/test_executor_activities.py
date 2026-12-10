@@ -73,6 +73,7 @@ from tracecat.exceptions import (
 from tracecat.executor import activities as executor_activities
 from tracecat.executor import service as executor_service
 from tracecat.executor.activities import ExecutorActivities
+from tracecat.executor.outcomes import NotStarted, parse_not_started
 from tracecat.executor.registry_artifacts import (
     RegistryArtifactExtractionError,
 )
@@ -81,7 +82,6 @@ from tracecat.executor.schemas import (
     ExecutorActionErrorInfo,
     ExecutorResultSuccess,
 )
-from tracecat.executor.types import NotStarted, parse_not_started
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.observability.otel import (
@@ -2462,3 +2462,96 @@ class TestExecuteActionNotStarted:
             data={"type": "tracecat.executor.not_started", "attempt": 1}
         ).model_dump(mode="json")
         assert parse_not_started(spoofed_action_output) is None
+
+    @pytest.mark.anyio
+    async def test_started_failure_after_not_started_rounds_uses_temporal_attempt_not_round(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A failure inside _invoke_step uses info.attempt, not prior not_started_attempts."""
+        from tracecat.sandbox.exceptions import SandboxInfrastructureError
+
+        transport = _CapturingSentryTransport()
+        initialize_worker_sentry(
+            dsn="https://public@example.com/1",
+            environment="test",
+            release="0.0.0-test",
+            transport=transport,
+        )
+        try:
+            mock_activity = MagicMock()
+            mock_activity.in_activity.return_value = True
+            mock_activity.info.return_value = MagicMock(
+                attempt=1,
+                activity_type="execute_action_activity",
+                workflow_type="DSLWorkflow",
+                task_queue="shared-action-queue",
+                start_to_close_timeout=None,
+                schedule_to_close_timeout=None,
+            )
+            monkeypatch.setattr(executor_activities, "activity", mock_activity)
+            monkeypatch.setattr("tracecat.observability.sentry.activity", mock_activity)
+            monkeypatch.setattr(
+                executor_service.registry_resolver, "prefetch_lock", AsyncMock()
+            )
+            monkeypatch.setattr(
+                executor_service,
+                "resolve_shared_action_context",
+                AsyncMock(
+                    return_value=executor_service.SharedActionContext(
+                        action_impl=ActionImplementation(
+                            type="udf", action_name="core.http_request"
+                        ),
+                        argument_plan=executor_service.ActionArgumentPlan.build(
+                            "core.http_request", mock_run_action_input.task.args
+                        ),
+                        provenance=None,
+                        secrets={},
+                        variables={},
+                        secret_projection=executor_service.SecretEnvProjection(
+                            env={}, mask_values=set()
+                        ),
+                        mask_values=None,
+                        tunnel_target=None,
+                        refresh_at=datetime(2099, 1, 1, tzinfo=UTC),
+                    )
+                ),
+            )
+            monkeypatch.setattr(
+                executor_service,
+                "_mint_action_executor_token",
+                MagicMock(return_value="tok"),
+            )
+            backend = MagicMock(
+                execute=AsyncMock(
+                    side_effect=SandboxInfrastructureError("sandbox failed after start")
+                )
+            )
+            monkeypatch.setattr(
+                executor_activities,
+                "get_executor_backend",
+                MagicMock(return_value=backend),
+            )
+
+            # Simulate round 5 (not_started_attempts=4), where prepare succeeds and
+            # _invoke_step fails on Temporal attempt 1 -> must capture attempt=1 / sustained=false.
+            opted_in = mock_run_action_input.model_copy(
+                update={"return_not_started": True, "not_started_attempts": 4}
+            )
+            with pytest.raises(ApplicationError):
+                await ExecutorActivities.execute_action_activity(opted_in, mock_role)
+        finally:
+            sentry_sdk.flush()
+            sentry_sdk.init(
+                dsn=None,
+                default_integrations=False,
+                auto_enabling_integrations=False,
+            )
+
+        assert len(transport.events) == 1
+        tags = transport.events[0].get("tags")
+        assert isinstance(tags, dict)
+        assert tags[SentryTag.ACTIVITY_ATTEMPT.value] == "1"
+        assert tags[SentryTag.RETRY_SUSTAINED.value] == "false"

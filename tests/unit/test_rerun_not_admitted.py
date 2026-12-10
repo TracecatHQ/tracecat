@@ -22,7 +22,7 @@ from tracecat.dsl.schemas import (
     RunActionInput,
     RunContext,
 )
-from tracecat.executor.types import NotStarted
+from tracecat.executor.outcomes import NotStarted
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.storage.object import InlineObject
@@ -366,5 +366,8 @@ async def test_later_attempt_not_started_shows_failed_and_offers_no_stale_result
     events = await _not_started_detailed(2)
     assert [e.event_type for e in events] == [
         WorkflowEventType.ACTIVITY_TASK_SCHEDULED,
-        WorkflowEventType.ACTIVITY_TASK_COMPLETED,
+        WorkflowEventType.ACTIVITY_TASK_FAILED,
     ]
+    assert events[1].result is None
+    assert events[1].failure is not None
+    assert "Attempt 2 did not start" in events[1].failure.message

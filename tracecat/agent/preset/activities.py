@@ -54,39 +54,17 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
-from tracecat.secrets.enums import SecretResolutionErrorCode
+from tracecat.secrets.enums import PERMANENT_SECRET_RESOLUTION_ERROR_CODES
 from tracecat.temporal.errors import (
     activity_error_boundary,
     raise_application_error_from_classification,
     raise_wrapped_application_error,
 )
 
-# Unmapped, new, or ambiguous codes (such as ASSUME_ROLE_FAILED and AUTH_FAILED,
-# which mix permanent and transient provider causes) retry; a genuinely bad
-# credential is cancellable and fires the prep failure-rate alert, while failing
-# a run on a platform blip is the incident class this goal fixes.
-_PERMANENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
-    {
-        SecretResolutionErrorCode.STORE_DISABLED,
-        SecretResolutionErrorCode.STORE_NOT_AUTHORIZED,
-        SecretResolutionErrorCode.ACCESS_DENIED,
-        SecretResolutionErrorCode.NOT_FOUND,
-        SecretResolutionErrorCode.DECRYPTION_FAILED,
-        SecretResolutionErrorCode.BINARY_VALUE,
-        SecretResolutionErrorCode.MALFORMED_JSON,
-        SecretResolutionErrorCode.MISSING_FIELD,
-        SecretResolutionErrorCode.NON_STRING_FIELD,
-        SecretResolutionErrorCode.INVALID_MAPPING,
-        SecretResolutionErrorCode.REGION_MISMATCH,
-        SecretResolutionErrorCode.INVALID_REFERENCE,
-        SecretResolutionErrorCode.CREDENTIAL_MISSING,
-    }
-)
-
 
 def _raise_secret_resolution_error(exc: SecretResolutionError) -> NoReturn:
     """Classify external secret resolution errors by their typed error code."""
-    if exc.code in _PERMANENT_SECRET_RESOLUTION_ERROR_CODES:
+    if exc.code in PERMANENT_SECRET_RESOLUTION_ERROR_CODES:
         raise_application_error_from_classification(invalid_agent_configuration(exc))
     raise_application_error_from_classification(
         agent_preparation_failed(exc, retryable=True)

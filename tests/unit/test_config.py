@@ -102,6 +102,16 @@ def test_bound_env_returns_default_when_unset(monkeypatch: pytest.MonkeyPatch) -
     assert result == 16
 
 
+@pytest.mark.parametrize("raw_value", ["nan", "NaN", "inf", "-inf", "Infinity"])
+def test_bound_env_rejects_non_finite_floats(
+    monkeypatch: pytest.MonkeyPatch, raw_value: str
+) -> None:
+    monkeypatch.setenv("TEST_BOUND_ENV_FLOAT", raw_value)
+
+    with pytest.raises(ValueError, match="must be a finite float"):
+        bound_env("TEST_BOUND_ENV_FLOAT", 2.0, lower=0.1)
+
+
 @pytest.mark.parametrize("default", [False, True])
 def test_env_bool_returns_default_when_unset(
     monkeypatch: pytest.MonkeyPatch, default: bool

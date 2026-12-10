@@ -54,7 +54,7 @@ from tracecat.dsl.schemas import (
 )
 from tracecat.dsl.types import Task
 from tracecat.dsl.workflow import DSLWorkflow
-from tracecat.executor.types import NotStarted, parse_not_started
+from tracecat.executor.outcomes import NotStarted, parse_not_started
 from tracecat.identifiers import ScheduleUUID, UserID, WorkspaceID
 from tracecat.identifiers.workflow import (
     WorkflowExecutionID,
@@ -1670,21 +1670,37 @@ class WorkflowExecutionsService:
                     raw_result = await extract_first(
                         event.activity_task_completed_event_attributes.result
                     )
-                    if gparent_event_id in executor_scheduled and (
-                        (
-                            (not_admitted := parse_not_admitted(raw_result)) is not None
-                            and not_admitted.attempt == 1
-                        )
-                        or (
-                            (not_started := parse_not_started(raw_result)) is not None
-                            and not_started.attempt == 1
-                        )
+                    if (
+                        gparent_event_id in executor_scheduled
+                        and (not_admitted := parse_not_admitted(raw_result)) is not None
+                        and not_admitted.attempt == 1
                     ):
                         # The executor ran nothing in this activity; hide it.
                         # Later attempts keep their events: earlier ones ran.
                         not_admitted_event_ids.add(gparent_event_id)
                         not_admitted_event_ids.add(
                             event.activity_task_completed_event_attributes.started_event_id
+                        )
+                        continue
+                    if (
+                        gparent_event_id in executor_scheduled
+                        and (not_started := parse_not_started(raw_result)) is not None
+                    ):
+                        if not_started.attempt == 1:
+                            not_admitted_event_ids.add(gparent_event_id)
+                            not_admitted_event_ids.add(
+                                event.activity_task_completed_event_attributes.started_event_id
+                            )
+                            continue
+                        events.append(
+                            WorkflowExecutionEvent(
+                                event_id=event.event_id,
+                                event_time=event.event_time.ToDatetime(datetime.UTC),
+                                event_type=WorkflowEventType.ACTIVITY_TASK_FAILED,
+                                task_id=event.task_id,
+                                event_group=group,
+                                failure=_not_started_failure(not_started),
+                            )
                         )
                         continue
                     result = _sanitize_action_result(

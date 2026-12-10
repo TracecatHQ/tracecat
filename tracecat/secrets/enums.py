@@ -71,3 +71,29 @@ class SecretResolutionErrorCode(StrEnum):
     UNAVAILABLE = "unavailable"
     INVALID_REFERENCE = "invalid_reference"
     CREDENTIAL_MISSING = "credential_missing"
+
+
+# Unmapped, new, or ambiguous codes (such as ASSUME_ROLE_FAILED, AUTH_FAILED,
+# and UNKNOWN, which mix permanent and transient provider causes) retry;
+# genuinely bad credentials remain cancellable and surface via retry telemetry,
+# while failing a run on a transient provider blip is the incident class
+# ENG-2878 addresses.
+PERMANENT_SECRET_RESOLUTION_ERROR_CODES: frozenset[SecretResolutionErrorCode] = (
+    frozenset(
+        {
+            SecretResolutionErrorCode.STORE_DISABLED,
+            SecretResolutionErrorCode.STORE_NOT_AUTHORIZED,
+            SecretResolutionErrorCode.ACCESS_DENIED,
+            SecretResolutionErrorCode.NOT_FOUND,
+            SecretResolutionErrorCode.DECRYPTION_FAILED,
+            SecretResolutionErrorCode.BINARY_VALUE,
+            SecretResolutionErrorCode.MALFORMED_JSON,
+            SecretResolutionErrorCode.MISSING_FIELD,
+            SecretResolutionErrorCode.NON_STRING_FIELD,
+            SecretResolutionErrorCode.INVALID_MAPPING,
+            SecretResolutionErrorCode.REGION_MISMATCH,
+            SecretResolutionErrorCode.INVALID_REFERENCE,
+            SecretResolutionErrorCode.CREDENTIAL_MISSING,
+        }
+    )
+)

@@ -12,7 +12,7 @@ from temporalio.api.history.v1 import HistoryEvent
 from tracecat.admission.types import NotAdmitted, parse_not_admitted
 from tracecat.dsl.action import DSLActivities
 from tracecat.executor.activities import ExecutorActivities
-from tracecat.executor.types import NotStarted, parse_not_started
+from tracecat.executor.outcomes import NotStarted, parse_not_started
 from tracecat.identifiers import ScheduleUUID, UserID, WorkflowID, WorkspaceID
 from tracecat.logger import logger
 from tracecat.storage.object import (

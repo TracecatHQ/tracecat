@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
@@ -137,7 +138,7 @@ with workflow.unsafe.imports_passed_through():
         TracecatExpressionError,
         TracecatNotFoundError,
     )
-    from tracecat.executor.types import parse_not_started
+    from tracecat.executor.outcomes import parse_not_started
     from tracecat.expressions.eval import is_template_only
     from tracecat.identifiers.workflow import (
         WorkflowExecutionID,
@@ -2095,8 +2096,12 @@ class DSLWorkflow:
     @staticmethod
     def _not_started_backoff(step: int) -> timedelta:
         """Compute bounded exponential backoff with deterministic jitter for NotStarted retries."""
-        base = max(0.0, config.TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS)
-        cap = max(base, config.TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS)
+        raw_base = config.TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS
+        raw_cap = config.TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS
+        base = raw_base if math.isfinite(raw_base) and raw_base > 0 else 2.0
+        cap = (
+            raw_cap if math.isfinite(raw_cap) and raw_cap >= base else max(base, 300.0)
+        )
         exponential = base * (2 ** min(step, 10))
         capped = min(exponential, cap)
         return timedelta(seconds=capped * workflow.random().uniform(0.8, 1.0))

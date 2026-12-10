@@ -54,8 +54,8 @@ from tracecat.executor.error_policy import (
     executor_backend_initialization_error_classification,
     result_persistence_error_classification,
 )
+from tracecat.executor.outcomes import NotStarted
 from tracecat.executor.service import DispatchActionContext, dispatch_action
-from tracecat.executor.types import NotStarted
 from tracecat.logger import logger
 from tracecat.observability.otel import platform_span, set_current_span_attributes
 from tracecat.observability.sentry import capture_activity_failure
@@ -763,7 +763,7 @@ class ExecutorActivities:
                     attempt=act_attempt,
                     stream_id=input.stream_id,
                 )
-                if attempt_token is not None:
+                if attempt_token is not None and dispatch_ctx.invocations_started > 0:
                     ctx_activity_capture_attempt.set(None)
                 raise_application_error_from_classification(
                     classification,
