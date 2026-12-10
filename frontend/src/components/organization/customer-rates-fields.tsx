@@ -1,6 +1,6 @@
 "use client"
 
-import { useFormContext } from "react-hook-form"
+import { useFormContext, useWatch } from "react-hook-form"
 import { z } from "zod"
 import type { AgentCatalogTokenRates } from "@/client"
 import {
@@ -18,23 +18,26 @@ const TOKENS_PER_RATE_UNIT = 1_000_000
 type RateKey = keyof AgentCatalogTokenRates
 
 const CUSTOMER_RATE_FIELDS = [
-  { key: "input_cost_per_token", label: "Input", placeholder: "List price" },
-  { key: "output_cost_per_token", label: "Output", placeholder: "List price" },
-  {
-    key: "cache_read_input_token_cost",
-    label: "Cache read",
-    placeholder: "Default",
-  },
+  { key: "input_cost_per_token", label: "Input", required: true },
+  { key: "output_cost_per_token", label: "Output", required: true },
+  { key: "cache_read_input_token_cost", label: "Cache read", required: false },
   {
     key: "cache_creation_input_token_cost",
     label: "Cache write",
-    placeholder: "Default",
+    required: false,
   },
 ] as const satisfies readonly {
   key: RateKey
   label: string
-  placeholder: string
+  required: boolean
 }[]
+
+function ratePlaceholder(required: boolean, anyRateFilled: boolean): string {
+  if (!required) {
+    return "Default"
+  }
+  return anyRateFilled ? "Required" : "List price"
+}
 
 function mapRateFields<T>(fn: (key: RateKey) => T): Record<RateKey, T> {
   return {
@@ -114,6 +117,8 @@ export function CustomerRatesFields() {
   const { control } = useFormContext<{
     customer_rates: CustomerRatesFormValues
   }>()
+  const rates = useWatch({ control, name: "customer_rates" })
+  const anyRateFilled = Object.values(rates).some((rate) => rate.trim() !== "")
   return (
     <div className="space-y-2">
       <div className="space-y-1">
@@ -125,7 +130,7 @@ export function CustomerRatesFields() {
         </p>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        {CUSTOMER_RATE_FIELDS.map(({ key, label, placeholder }) => (
+        {CUSTOMER_RATE_FIELDS.map(({ key, label, required }) => (
           <FormField
             key={key}
             control={control}
@@ -138,7 +143,7 @@ export function CustomerRatesFields() {
                     {...field}
                     value={field.value ?? ""}
                     inputMode="decimal"
-                    placeholder={placeholder}
+                    placeholder={ratePlaceholder(required, anyRateFilled)}
                   />
                 </FormControl>
                 <FormMessage />
