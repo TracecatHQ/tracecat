@@ -2431,6 +2431,23 @@ class EventSource(SoftDeleteMixin, WorkspaceModel):
     )
 
 
+TRIGGER_BINDING_TARGET_CHECK = (
+    "(target_type = 'workflow' AND workflow_id IS NOT NULL"
+    " AND agent_preset_id IS NULL AND instruction IS NULL"
+    " AND target_trigger_id IS NULL)"
+    " OR (target_type = 'agent' AND agent_preset_id IS NOT NULL"
+    " AND workflow_id IS NULL AND instruction IS NOT NULL"
+    " AND target_trigger_id IS NULL)"
+    " OR (target_type NOT IN ('workflow', 'agent')"
+    " AND target_type ~ '^[a-z][a-z0-9_]{0,15}$'"
+    " AND target_trigger_id IS NOT NULL AND target_trigger_id <> trigger_id"
+    " AND workflow_id IS NULL AND agent_preset_id IS NULL AND instruction IS NULL)"
+)
+"""``trigger_binding``'s target shape. A built-in target names a workflow or
+an agent preset; any other target type names another trigger in the
+workspace, which an installed trigger extension dispatches."""
+
+
 class Trigger(WorkspaceModel):
     """A rule over events. v1 fires once per matching event.
 
@@ -2542,7 +2559,8 @@ class TableTrigger(Base):
 
 
 class TriggerBinding(WorkspaceModel):
-    """Links a trigger to one target: a workflow or an agent preset.
+    """Links a trigger to one target: a workflow, an agent preset, or (for a
+    trigger extension's target type) another trigger.
 
     The target's version is read when a run starts: the workflow's published
     definition, or the preset's current version. An agent binding carries the
@@ -2567,18 +2585,29 @@ class TriggerBinding(WorkspaceModel):
             ["agent_preset.id", "agent_preset.workspace_id"],
             ondelete="CASCADE",
         ),
-        CheckConstraint(
-            "(target_type = 'workflow' AND workflow_id IS NOT NULL"
-            " AND agent_preset_id IS NULL AND instruction IS NULL)"
-            " OR (target_type = 'agent' AND agent_preset_id IS NOT NULL"
-            " AND workflow_id IS NULL AND instruction IS NOT NULL)",
-            name="target",
+        # A binding to another trigger (a trigger extension's target type).
+        ForeignKeyConstraint(
+            ["target_trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
         ),
+        CheckConstraint(TRIGGER_BINDING_TARGET_CHECK, name="target"),
         # A second binding to the same target would start it twice per event.
         UniqueConstraint("trigger_id", "workflow_id"),
         UniqueConstraint("trigger_id", "agent_preset_id"),
+        Index(
+            "uq_trigger_binding_trigger_id_target_trigger_id",
+            "trigger_id",
+            "target_trigger_id",
+            unique=True,
+        ),
         Index("ix_trigger_binding_workflow_id", "workflow_id"),
         Index("ix_trigger_binding_agent_preset_id", "agent_preset_id"),
+        Index(
+            "ix_trigger_binding_target_trigger_id",
+            "target_trigger_id",
+            postgresql_where=text("target_trigger_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -2589,8 +2618,79 @@ class TriggerBinding(WorkspaceModel):
     workflow_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
     agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
     instruction: Mapped[str | None] = mapped_column(Text, nullable=True)
+    target_trigger_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="The trigger this binding feeds, for a trigger extension's target type",
+    )
     status: Mapped[str] = mapped_column(
         String(16), default=TriggerStatus.ONLINE.value, nullable=False
+    )
+
+
+class TriggerExtensionConfig(Base):
+    """Per-trigger settings owned by an installed trigger extension."""
+
+    __tablename__ = "trigger_extension_config"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        Index("ix_trigger_extension_config_workspace_id_kind", "workspace_id", "kind"),
+    )
+
+    trigger_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    extension_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    config: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+class TriggerEmissionReceipt(Base):
+    """Idempotent receipt per ``(trigger_id, emission_key)`` queued by an extension."""
+
+    __tablename__ = "trigger_emission_receipt"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("trigger_id", "emission_key"),
+        Index(
+            "ix_trigger_emission_receipt_workspace_id_created_at",
+            "workspace_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    trigger_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    emission_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    fingerprint: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    generation: Mapped[int] = mapped_column(
+        BigInteger, default=0, server_default="0", nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
 
 
@@ -2641,6 +2741,14 @@ class EventOutbox(Base):
         Index(
             "ix_event_outbox_trigger_id",
             "trigger_id",
+            postgresql_where=text("trigger_id IS NOT NULL"),
+        ),
+        # An event queued for a trigger is queued once per occurrence.
+        Index(
+            "uq_event_outbox_trigger_id_occurrence_key",
+            "trigger_id",
+            "occurrence_key",
+            unique=True,
             postgresql_where=text("trigger_id IS NOT NULL"),
         ),
     )

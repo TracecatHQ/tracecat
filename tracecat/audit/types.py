@@ -49,12 +49,15 @@ AuditAction = Literal[
     "detach",
     "preview",
     "apply",
+    # Security enforcement
+    "deny",
 ]
 AuditResourceType = Literal[
     "user",
     "security_key",
     "organization",
     "auth",
+    "ip_allowlist",
     "workspace",
     "workflow",
     "workflow_execution",

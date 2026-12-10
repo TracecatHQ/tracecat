@@ -146,6 +146,23 @@ def test_platform_catalog_includes_gpt_6_2_astra_and_sol() -> None:
     assert sol["max_output_tokens"] == 128000
 
 
+def test_platform_catalog_includes_gpt_6_1_terra() -> None:
+    entries = {
+        entry.model_name: entry
+        for entry in loader.get_platform_catalog_models()
+        if entry.model_provider == "openai"
+    }
+
+    assert "gpt-6.1-terra" in entries
+    terra = entries["gpt-6.1-terra"].metadata
+    assert terra["input_cost_per_token"] == 1e-06
+    assert terra["output_cost_per_token"] == 5e-06
+    assert terra["cache_read_input_token_cost"] == 5e-08
+    assert terra["max_input_tokens"] == 922000
+    assert terra["max_output_tokens"] == 128000
+    assert terra["supports_function_calling"] is True
+
+
 def test_platform_catalog_includes_current_anthropic_gemini_mistral_models() -> None:
     entries = {
         (entry.model_provider, entry.model_name): entry.metadata
@@ -192,3 +209,25 @@ def test_platform_catalog_marks_redirected_models_deprecated() -> None:
         lifecycle = entries[key]["lifecycle"]
         assert lifecycle["retires_on"] == retires_on, key
         assert lifecycle.get("replacement") == replacement, key
+
+
+def test_platform_catalog_mistral_latest_aliases_track_current_models() -> None:
+    entries = {
+        entry.model_name: entry.metadata
+        for entry in loader.get_platform_catalog_models()
+        if entry.model_provider == "mistral"
+    }
+
+    small = entries["mistral-small-latest"]
+    assert small == entries["mistral-small-2603"]
+    medium = entries["mistral-medium-latest"]
+    assert medium["input_cost_per_token"] == 1.5e-06
+    assert medium["max_input_tokens"] == 262144
+    assert medium["lifecycle"]["replacement"] == "mistral-large-4-0"
+    for alias, snapshot in (
+        ("codestral-latest", "codestral-2508"),
+        ("devstral-latest", "devstral-2512"),
+        ("magistral-medium-latest", "magistral-medium-1-2-2509"),
+        ("magistral-small-latest", "magistral-small-1-2-2509"),
+    ):
+        assert entries[alias]["lifecycle"] == entries[snapshot]["lifecycle"], alias

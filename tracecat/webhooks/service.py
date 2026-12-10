@@ -46,7 +46,7 @@ from tracecat.managed_resources.guard import (
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
-from tracecat.triggers.types import EXECUTE_SCOPE_BY_TARGET
+from tracecat.triggers.extensions import execute_scope_for
 from tracecat.webhooks.schemas import (
     WebhookCreate,
     WebhookTriggerUpdate,
@@ -280,8 +280,10 @@ async def authorize_webhook_reach(
             turning it on checks again.
 
     Raises:
-        ScopeDeniedError: Without ``workflow:execute`` or ``agent:execute``
-            for a bound target of that type.
+        ScopeDeniedError: Without ``workflow:execute``, ``agent:execute``, or
+            an installed trigger extension's declared ``execute_scope`` for a
+            bound target of that type (an unrecognized/uninstalled extension
+            target type fails closed to ``trigger:update``).
     """
     if lock:
         await session.refresh(webhook, with_for_update=True)
@@ -303,7 +305,8 @@ async def authorize_webhook_reach(
         .distinct()
     )
     for target_type in target_types:
-        check_scopes(role, EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)])
+        if (scope := execute_scope_for(target_type)) is not None:
+            check_scopes(role, scope)
 
 
 async def lock_trigger_webhook(

@@ -1,0 +1,185 @@
+"""Discover installed trigger extensions: extra trigger kinds and target types.
+
+Packages register factories under the ``tracecat.trigger_handlers`` entry point
+group returning a ``TriggerExtension`` with ``OutboxHandler``s and/or
+``TargetDispatcher``s. Without installed extensions, behavior is unchanged.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from functools import lru_cache
+from importlib.metadata import entry_points
+from types import MappingProxyType
+from typing import Any, Protocol, runtime_checkable
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tracecat.auth.types import Role
+from tracecat.dsl.schemas import TriggerInputs
+from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.dispatch_types import (
+    ClaimedRow,
+    ExtensionTarget,
+    PublishedWorkflow,
+    StartOutcome,
+    Target,
+)
+from tracecat.triggers.enums import TriggerKind, TriggerTargetType
+from tracecat.triggers.types import EXECUTE_SCOPE_BY_TARGET
+from tracecat.workflow.executions.enums import TriggerType
+
+TRIGGER_EXTENSION_ENTRY_POINT_GROUP = "tracecat.trigger_handlers"
+
+_EXTENSION_NAME = re.compile(r"[a-z][a-z0-9_]{0,49}")
+# ``trigger.kind`` is VARCHAR(32); ``trigger_binding.target_type`` VARCHAR(16).
+_KIND = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_TARGET_TYPE = re.compile(r"[a-z][a-z0-9_]{0,15}")
+
+
+@runtime_checkable
+class OutboxHandler(Protocol):
+    """Outbox dispatcher contract for a trigger kind.
+
+    ``match_outbox_rows`` runs per workspace inside a savepoint scoped to that
+    workspace's RLS context (``app.rls_bypass = off``).
+    """
+
+    @property
+    def kind(self) -> str: ...
+    @property
+    def entitlement(self) -> Entitlement | None: ...
+    @property
+    def trigger_type(self) -> TriggerType: ...
+    @property
+    def agent_event_notice(self) -> str | None: ...
+    async def match_outbox_rows(
+        self, session: AsyncSession, row_ids: Sequence[int]
+    ) -> dict[int, list[Target]]: ...
+    def workflow_payload(
+        self, payload: dict[str, Any], published: PublishedWorkflow
+    ) -> TriggerInputs | None: ...
+    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class TargetDispatcher(Protocol):
+    """Starts bindings of one extension target type.
+
+    ``prepare_batch`` runs once per ``(workspace_id, target_type)`` inside a
+    savepoint with workspace RLS active (``app.rls_bypass = off``); errors are
+    isolated to that workspace's targets and classified like ``dispatch``.
+    ``dispatch`` runs without a session using ``trigger_service_role`` and must
+    be idempotent per ``(target.binding_id, row.occurrence_key)``.
+    """
+
+    @property
+    def target_type(self) -> str: ...
+    @property
+    def execute_scope(self) -> str | None: ...
+    async def prepare_batch(
+        self, session: AsyncSession, targets: Sequence[ExtensionTarget]
+    ) -> object: ...
+    async def dispatch(
+        self,
+        *,
+        row: ClaimedRow,
+        target: ExtensionTarget,
+        role: Role,
+        trigger_chain: Sequence[uuid.UUID],
+        prepared: object,
+    ) -> StartOutcome: ...
+
+
+@runtime_checkable
+class TriggerExtension(Protocol):
+    """An installed package's trigger kinds and target types (no I/O in factories)."""
+
+    def handlers(self) -> Sequence[OutboxHandler]: ...
+    def target_dispatchers(self) -> Sequence[TargetDispatcher]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TriggerExtensions:
+    """Every installed extension's kinds and target types, by name."""
+
+    handlers: Mapping[str, OutboxHandler]
+    dispatchers: Mapping[str, TargetDispatcher]
+
+
+@lru_cache(maxsize=1)
+def load_trigger_extensions() -> TriggerExtensions:
+    """Load installed factories once; a broken or clashing one fails loudly."""
+    handlers: dict[str, OutboxHandler] = {}
+    dispatchers: dict[str, TargetDispatcher] = {}
+    names: set[str] = set()
+    installed = sorted(
+        entry_points(group=TRIGGER_EXTENSION_ENTRY_POINT_GROUP),
+        key=lambda ep: ep.name,
+    )
+    for entry in installed:
+        if not _EXTENSION_NAME.fullmatch(entry.name):
+            raise ValueError(f"Invalid trigger extension identifier: {entry.name}")
+        if entry.name in names:
+            raise ValueError(f"Duplicate trigger extension: {entry.name}")
+        names.add(entry.name)
+        factory = entry.load()
+        if not callable(factory):
+            raise TypeError(f"Trigger extension {entry.name} must expose a factory")
+        extension = factory()
+        if not isinstance(extension, TriggerExtension):
+            raise TypeError(f"Invalid trigger extension contract: {entry.name}")
+        for handler in extension.handlers():
+            if not isinstance(handler, OutboxHandler):
+                raise TypeError(f"Trigger extension {entry.name}: invalid handler")
+            _check_name(entry.name, "kind", handler.kind, _KIND, TriggerKind, handlers)
+            handlers[handler.kind] = handler
+        for dispatcher in extension.target_dispatchers():
+            if not isinstance(dispatcher, TargetDispatcher):
+                raise TypeError(
+                    f"Trigger extension {entry.name}: invalid target dispatcher"
+                )
+            _check_name(
+                entry.name,
+                "target type",
+                dispatcher.target_type,
+                _TARGET_TYPE,
+                TriggerTargetType,
+                dispatchers,
+            )
+            dispatchers[dispatcher.target_type] = dispatcher
+    return TriggerExtensions(
+        handlers=MappingProxyType(handlers),
+        dispatchers=MappingProxyType(dispatchers),
+    )
+
+
+def _check_name(
+    extension: str,
+    what: str,
+    value: object,
+    pattern: re.Pattern[str],
+    builtins: type[TriggerKind] | type[TriggerTargetType],
+    taken: Mapping[str, object],
+) -> None:
+    """Refuse a malformed name, a built-in one, or one another extension has."""
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ValueError(f"Trigger extension {extension}: invalid {what} {value!r}")
+    if value in {member.value for member in builtins} or value in taken:
+        raise ValueError(f"Trigger extension {extension}: {what} {value} is taken")
+
+
+_UNKNOWN_TARGET_FALLBACK_SCOPE = "trigger:update"
+
+
+def execute_scope_for(target_type: str) -> str | None:
+    """Required execute scope for ``target_type``; unknown types fail closed."""
+    if target_type in EXECUTE_SCOPE_BY_TARGET:
+        return EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)]
+    dispatcher = load_trigger_extensions().dispatchers.get(target_type)
+    if dispatcher is None:
+        return _UNKNOWN_TARGET_FALLBACK_SCOPE
+    return dispatcher.execute_scope

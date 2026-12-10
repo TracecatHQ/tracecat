@@ -15,6 +15,11 @@ target of its trigger, Workflows and Agents alike (decision 3c):
    retry derives the same run IDs, so a target that did start is not started
    twice.
 
+A trigger extension's targets are never started here. A row with one is
+handed to the trigger dispatcher once the request's own starts landed
+(``_finish``), and the dispatcher starts the extension's targets; the run IDs
+make its repeat of the others a no-op.
+
 A request carries no identity of its own: a sender that sends it again makes a
 new event with a new occurrence key, and its targets run again, as today.
 """
@@ -51,12 +56,13 @@ from tracecat.triggers.dispatch import (
 )
 from tracecat.triggers.dispatch_types import (
     AgentTarget,
+    ExtensionTarget,
     PublishedWorkflow,
     StartOutcome,
-    Target,
     WorkflowTarget,
 )
 from tracecat.triggers.enums import TriggerKind, TriggerTargetType
+from tracecat.triggers.extensions import load_trigger_extensions
 from tracecat.triggers.handlers.webhook import (
     AGENT_WEBHOOK_NOTICE,
     WebhookEvent,
@@ -116,11 +122,16 @@ class _RecordedEvent:
     """The ``next_attempt_at`` the insert set; it fences this request's finish."""
 
 
+type _InlineTarget = WorkflowTarget | AgentTarget
+
+
 @dataclass(slots=True)
 class _Context:
     """What the starts need, read once."""
 
-    targets: dict[int, list[Target]]
+    targets: dict[int, list[_InlineTarget]]
+    hand_off: bool
+    """Whether the trigger also feeds an installed extension's target type."""
     workflows: dict[uuid.UUID, PublishedWorkflow]
     live_presets: set[uuid.UUID]
     executions: WorkflowExecutionsService
@@ -142,9 +153,11 @@ async def start_webhook_targets(
     (``WebhookTriggerHandler.match_outbox_rows``), so a retry sees the same.
 
     Returns:
-        One entry per (event, target): ``started``, ``queued`` (the dispatcher
-        retries it) or ``dropped`` (it can never start, such as a workflow
-        that was never published).
+        One entry per (event, built-in target) started inline: ``started``,
+        ``queued`` (the dispatcher retries it) or ``dropped`` (it can never
+        start, such as a workflow that was never published). Installed trigger
+        extension targets are handed off to the outbox dispatcher and omitted
+        from ``runs``.
 
     Raises:
         WebhookEventsTooLargeError: The events exceed the request limits
@@ -199,7 +212,7 @@ async def start_webhook_targets(
         runs.append(_run_entry(event, target, status))
 
     async with get_async_session_bypass_rls_context_manager() as session:
-        await _finish(session, recorded, errors)
+        await _finish(session, recorded, errors, hand_off=context.hand_off)
     return WebhookTargetsResponse(
         message="Webhook targets started",
         runs=runs,
@@ -320,11 +333,15 @@ async def _load_context(
     workspace_id = role.workspace_id
     if workspace_id is None:
         raise ValueError("A webhook start needs a workspace role")
-    all_targets = await _HANDLER.match_trigger_targets(
-        session, workspace_id, trigger_id
-    )
+    matched = await _HANDLER.match_trigger_targets(session, workspace_id, trigger_id)
+    all_targets = [t for t in matched if not isinstance(t, ExtensionTarget)]
+    dispatchers = load_trigger_extensions().dispatchers
     return _Context(
         targets={event.id: all_targets for event in recorded},
+        hand_off=any(
+            isinstance(t, ExtensionTarget) and t.target_type in dispatchers
+            for t in matched
+        ),
         workflows=await published_workflows(
             session,
             {t.workflow_id for t in all_targets if isinstance(t, WorkflowTarget)},
@@ -342,7 +359,7 @@ async def _load_context(
 
 async def _start(
     event: _RecordedEvent,
-    target: Target,
+    target: _InlineTarget,
     context: _Context,
     slots: asyncio.Semaphore,
     deadline: float,
@@ -428,16 +445,28 @@ async def _finish(
     session: AsyncSession,
     recorded: Sequence[_RecordedEvent],
     errors: dict[int, list[str]],
+    *,
+    hand_off: bool,
 ) -> None:
     """Delete the rows whose starts all landed; leave the rest to the dispatcher.
 
-    Fenced on this request's lease, like the dispatcher's finish: a row the
-    dispatcher claimed since (only after the lease ran out) is its now.
+    With ``hand_off``, a row whose starts all landed is not deleted but made
+    ready now, with its attempt given back, for the dispatcher to start the
+    extension targets. Fenced on this request's lease, like the dispatcher's
+    finish: a row the dispatcher claimed since (only after the lease ran out)
+    is its now.
     """
     delivered = [
         (event.id, event.lease_until) for event in recorded if event.id not in errors
     ]
-    if delivered:
+    if delivered and hand_off:
+        await session.execute(
+            update(EventOutbox)
+            .where(tuple_(EventOutbox.id, EventOutbox.next_attempt_at).in_(delivered))
+            .values(attempts=EventOutbox.attempts - 1, next_attempt_at=func.now())
+            .execution_options(synchronize_session=False)
+        )
+    elif delivered:
         await session.execute(
             delete(EventOutbox)
             .where(tuple_(EventOutbox.id, EventOutbox.next_attempt_at).in_(delivered))
@@ -461,7 +490,7 @@ async def _finish(
 
 
 def _run_entry(
-    event: _RecordedEvent, target: Target, status: WebhookTargetRunStatus
+    event: _RecordedEvent, target: _InlineTarget, status: WebhookTargetRunStatus
 ) -> WebhookTargetRun:
     """The response entry for one target: its fixed run ID and how it went.
 
