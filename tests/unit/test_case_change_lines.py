@@ -1095,3 +1095,41 @@ async def test_table_delete_follows_a_rename_its_object_missed(
     unlinked = (await _events(session, case.id))[-1]
     assert unlinked.data["table_name"] == new_name
     assert await session.scalar(sa.select(Table.id).where(Table.id == table_id)) is None
+
+
+def test_closure_requirements_detail_wire_json_shape() -> None:
+    import orjson
+
+    from tracecat.cases.enums import CaseErrorCode
+    from tracecat.cases.schemas import (
+        ClosureRequirementsDetail,
+        SubCaseClosureRequirementsDetail,
+    )
+
+    parent_payload = orjson.loads(
+        ClosureRequirementsDetail(
+            missing_fields=["root_cause"], missing_dropdowns=["resolution"]
+        ).model_dump_json()
+    )
+    assert parent_payload == {
+        "code": CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET.value,
+        "missing_fields": ["root_cause"],
+        "missing_dropdowns": ["resolution"],
+    }
+
+    sub_json = SubCaseClosureRequirementsDetail(
+        case_id="case-uuid",
+        case_short_id="CASE-42",
+        missing_fields=["remediation"],
+        missing_dropdowns=[],
+    ).model_dump_json()
+    expected_sub_json = orjson.dumps(
+        {
+            "code": CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET.value,
+            "case_id": "case-uuid",
+            "case_short_id": "CASE-42",
+            "missing_fields": ["remediation"],
+            "missing_dropdowns": [],
+        }
+    ).decode()
+    assert sub_json == expected_sub_json
