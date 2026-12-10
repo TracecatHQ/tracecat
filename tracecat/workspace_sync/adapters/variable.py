@@ -162,7 +162,7 @@ class VariableAdapter(EnvironmentScopedManifestAdapter):
             target_scopes={
                 source_id: spec.environment for source_id, spec in variables.items()
             },
-            model=WorkspaceVariable,  # ty: ignore[invalid-argument-type]
+            model=WorkspaceVariable,
             name_column=WorkspaceVariable.name,
             scope_column=WorkspaceVariable.environment,
             noun="name",
@@ -214,7 +214,7 @@ class VariableAdapter(EnvironmentScopedManifestAdapter):
         *,
         source_id: str,
         spec: VariableResourceSpec,
-        swap: NameSwapPlan[WorkspaceVariable],  # ty: ignore[invalid-type-arguments]
+        swap: NameSwapPlan[WorkspaceVariable],
     ) -> WorkspaceVariable | None:
         """Resolve the variable a spec should update, by mapping then by name/environment.
 
@@ -252,7 +252,7 @@ class VariableAdapter(EnvironmentScopedManifestAdapter):
         return await self._row_by_source_id(
             workspace_service,
             source_id=source_id,
-            model=WorkspaceVariable,  # ty: ignore[invalid-argument-type]
+            model=WorkspaceVariable,
         )
 
 

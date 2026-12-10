@@ -20,7 +20,7 @@ from typing import Any, ClassVar, Literal, NamedTuple, Protocol, cast
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute, Mapped
+from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.base import ExecutableOption
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -186,28 +186,49 @@ class _SourceIdAssigner:
 class _WorkspaceRow(Protocol):
     """A workspace-scoped database row addressable by its public ``id``.
 
-    The bound for :meth:`ResourceAdapter._row_by_source_id`, satisfied by every
-    ``WorkspaceModel`` carrying a UUID ``id`` column (tables, variables, agent
-    presets, etc.). Declared structurally because ``id`` lives on each concrete
-    model rather than the shared base.
+    The bound for :class:`NameSwapPlan` and :meth:`ResourceAdapter._row_by_source_id`,
+    satisfied by every ``WorkspaceModel`` instance carrying a UUID ``id`` column
+    (tables, variables, agent presets, etc.). Declared structurally because ``id``
+    lives on each concrete model rather than the shared base.
     """
 
-    id: Mapped[uuid.UUID]
-    workspace_id: Mapped[uuid.UUID]
+    @property
+    def id(self) -> uuid.UUID: ...
+
+    @property
+    def workspace_id(self) -> uuid.UUID: ...
 
 
-class _WorkspaceRefRow(_WorkspaceRow, Protocol):
-    """A workspace row whose ``ref`` is the name its source id is minted from.
+class _WorkspaceModel[ModelT: _WorkspaceRow](Protocol):
+    """A SQLAlchemy model class whose rows satisfy :class:`_WorkspaceRow`.
 
-    The bound for :meth:`ResourceAdapter._sync_names` (case tags and case
-    dropdowns).
+    Models class-level ``InstrumentedAttribute`` column descriptors separately
+    from instance-level row attributes so concrete declarative models satisfy
+    the protocol under ``ty`` without suppressions.
     """
 
-    ref: Mapped[str]
+    @property
+    def id(self) -> InstrumentedAttribute[uuid.UUID]: ...
+
+    @property
+    def workspace_id(self) -> InstrumentedAttribute[uuid.UUID]: ...
+
+    def __call__(self, *args: Any, **kwargs: Any) -> ModelT: ...
 
 
-def ref_order[ModelT: _WorkspaceRefRow](
-    model: type[ModelT],
+class _WorkspaceRefModel[ModelT: _WorkspaceRow](_WorkspaceModel[ModelT], Protocol):
+    """A workspace model class whose ``ref`` column mints its source id.
+
+    The contract for :func:`ref_order` and :meth:`ResourceAdapter._sync_names`
+    (case tags and case dropdowns).
+    """
+
+    @property
+    def ref(self) -> InstrumentedAttribute[str]: ...
+
+
+def ref_order[ModelT: _WorkspaceRow](
+    model: _WorkspaceRefModel[ModelT],
 ) -> tuple[ColumnElement[Any], ...]:
     """The order source ids are assigned to ``model``'s rows in: ref, then id.
 
@@ -351,7 +372,7 @@ class NameSwapPlan[ModelT: _WorkspaceRow]:
     collision check and parking are confined to that scope column.
     """
 
-    model: type[ModelT]
+    model: _WorkspaceModel[ModelT]
     """Workspace-scoped model whose synced name column is reconciled."""
     name_attr: str
     """Attribute on ``model`` holding the synced name (e.g. ``"slug"``)."""
@@ -806,7 +827,7 @@ class ResourceAdapter(ABC):
         workspace_service: SyncMappingService,
         *,
         source_id: str,
-        model: type[ModelT],
+        model: _WorkspaceModel[ModelT],
         options: Sequence[ExecutableOption] = (),
         row_predicates: Sequence[ColumnElement[bool]] = (),
     ) -> ModelT | None:
@@ -819,7 +840,10 @@ class ResourceAdapter(ABC):
         local_id = await self.local_id_for_source_id(workspace_service, source_id)
         if local_id is None:
             return None
-        stmt = select(model).where(
+        # SQLAlchemy's ``select()`` overload expects ``type[ModelT]``, while
+        # ``_WorkspaceModel[ModelT]`` models the class-level column descriptors
+        # that cannot be expressed on ``type[Protocol]`` under ``ty``.
+        stmt = select(cast(type[ModelT], model)).where(
             model.workspace_id == workspace_service.workspace_id,
             model.id == local_id,
             *row_predicates,
@@ -828,10 +852,10 @@ class ResourceAdapter(ABC):
             stmt = stmt.options(*options)
         return await workspace_service.session.scalar(stmt)
 
-    async def _sync_names[ModelT: _WorkspaceRefRow](
+    async def _sync_names[ModelT: _WorkspaceRow](
         self,
         workspace_service: SyncMappingService,
-        model: type[ModelT],
+        model: _WorkspaceRefModel[ModelT],
     ) -> SyncNames:
         """Name every ``model`` row both ways: by source id and by local id.
 
@@ -877,7 +901,7 @@ class ResourceAdapter(ABC):
         workspace_service: SyncMappingService,
         *,
         targets: Mapping[str, str],
-        model: type[ModelT],
+        model: _WorkspaceModel[ModelT],
         name_column: InstrumentedAttribute[str | None],
         noun: str,
         kind_label: str,

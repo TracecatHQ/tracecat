@@ -49,7 +49,7 @@ class CaseDropdownAdapter(FlatManifestAdapter):
                 CaseDropdownDefinition.workspace_id == workspace_service.workspace_id
             )
             .options(selectinload(CaseDropdownDefinition.options))
-            .order_by(*ref_order(CaseDropdownDefinition))  # ty: ignore[invalid-argument-type]
+            .order_by(*ref_order(CaseDropdownDefinition))
         )
         dropdowns = (await workspace_service.session.scalars(stmt)).all()
         assigner = await self.source_id_assigner(workspace_service)
@@ -106,7 +106,7 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         """
         return await self._sync_names(
             workspace_service,
-            CaseDropdownDefinition,  # ty: ignore[invalid-argument-type]
+            CaseDropdownDefinition,
         )
 
     async def import_specs(
@@ -122,7 +122,7 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: source_id for source_id in dropdowns},
-            model=CaseDropdownDefinition,  # ty: ignore[invalid-argument-type]
+            model=CaseDropdownDefinition,
             name_column=CaseDropdownDefinition.ref,
             noun="ref",
             kind_label="Case dropdown",
@@ -198,7 +198,7 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         workspace_service: SyncMappingService,
         *,
         source_id: str,
-        swap: NameSwapPlan[CaseDropdownDefinition],  # ty: ignore[invalid-type-arguments]
+        swap: NameSwapPlan[CaseDropdownDefinition],
     ) -> CaseDropdownDefinition | None:
         """Resolve the existing dropdown a spec maps to, by source id then ref.
 
@@ -261,6 +261,6 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         return await self._row_by_source_id(
             workspace_service,
             source_id=source_id,
-            model=CaseDropdownDefinition,  # ty: ignore[invalid-argument-type]
+            model=CaseDropdownDefinition,
             options=(selectinload(CaseDropdownDefinition.options),),
         )
