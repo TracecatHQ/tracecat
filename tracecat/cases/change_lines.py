@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, TypedDict, assert_never
+from typing import Any, TypeGuard, assert_never
 
 from tracecat.cases.enums import CasePriority, CaseSeverity
 from tracecat.cases.event_schemas import (
@@ -57,12 +57,13 @@ from tracecat.cases.event_schemas import (
     UpdatedEvent,
     VerdictChangedEvent,
 )
+from tracecat.cases.types import CaseSnapshotDict, FixedFieldLineKey
 from tracecat.change_sets.values import cap_jsonable
 
 CASE_KEY = "case"
 """The key of the whole-case snapshot line: ``new`` on create, ``old`` on delete."""
 
-FIXED_FIELDS: dict[str, str] = {
+FIXED_FIELDS: dict[FixedFieldLineKey, str] = {
     "status": "status",
     "priority": "priority",
     "severity": "severity",
@@ -80,38 +81,34 @@ SNAPSHOT_PREFIXES = ("field:", "tag:", "dropdown:")
 field, tag or dropdown. With ``FIXED_FIELDS``, the lines ``apply_line`` sets."""
 
 
-class CaseSnapshotTagDict(TypedDict):
-    """JSON representation of a tag entry inside a stored case snapshot."""
-
-    id: str
-    ref: str
+def _is_fixed_field(field_key: str) -> TypeGuard[FixedFieldLineKey]:
+    return field_key in FIXED_FIELDS
 
 
-class CaseSnapshotDropdownDict(TypedDict):
-    """JSON representation of a dropdown entry inside a stored case snapshot."""
-
-    ref: str
-    option_id: Any
-
-
-class CaseSnapshotDict(TypedDict, total=False):
-    """Mutable JSON snapshot dictionary replayed from change lines."""
-
-    id: Any
-    case_number: int | None
-    status: Any
-    priority: Any
-    severity: Any
-    verdict: Any
-    assignee_id: Any
-    parent_id: Any
-    case_type_version_id: Any
-    summary: Any
-    description: Any
-    payload: Any
-    fields: dict[str, Any]
-    tags: list[CaseSnapshotTagDict]
-    dropdowns: dict[str, CaseSnapshotDropdownDict]
+def _set_fixed_field(
+    snapshot: CaseSnapshotDict, field_key: FixedFieldLineKey, value: Any
+) -> None:
+    match field_key:
+        case "status":
+            snapshot["status"] = value
+        case "priority":
+            snapshot["priority"] = value
+        case "severity":
+            snapshot["severity"] = value
+        case "verdict":
+            snapshot["verdict"] = value
+        case "assignee":
+            snapshot["assignee_id"] = value
+        case "summary":
+            snapshot["summary"] = value
+        case "description":
+            snapshot["description"] = value
+        case "payload":
+            snapshot["payload"] = value
+        case "parent":
+            snapshot["parent_id"] = value
+        case _:
+            assert_never(field_key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,36 +200,9 @@ def apply_line(
         value: The line's new value.
         ref: For a tag or dropdown line, the ref its event recorded.
     """
-    match field_key:
-        case "status":
-            snapshot["status"] = value
-            return
-        case "priority":
-            snapshot["priority"] = value
-            return
-        case "severity":
-            snapshot["severity"] = value
-            return
-        case "verdict":
-            snapshot["verdict"] = value
-            return
-        case "assignee":
-            snapshot["assignee_id"] = value
-            return
-        case "summary":
-            snapshot["summary"] = value
-            return
-        case "description":
-            snapshot["description"] = value
-            return
-        case "payload":
-            snapshot["payload"] = value
-            return
-        case "parent":
-            snapshot["parent_id"] = value
-            return
-        case _:
-            pass
+    if _is_fixed_field(field_key):
+        _set_fixed_field(snapshot, field_key, value)
+        return
     prefix, _, key = field_key.partition(":")
     match prefix:
         case "field":

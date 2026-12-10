@@ -3,8 +3,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import asynccontextmanager
-from datetime import datetime
-from typing import Any, TypedDict
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy import and_, select, update
@@ -82,6 +81,7 @@ from tracecat.response_actions.schemas import (
 from tracecat.response_actions.types import (
     AgentRunSession,
     AgentSummary,
+    ResponseActionCommonFields,
     ResponseActionRunTarget,
     ResponseActionTarget,
     RunKey,
@@ -93,22 +93,6 @@ from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 
 ACTION_RUN_REF = "run"
-
-
-class _ResponseActionCommonFields(TypedDict):
-    id: uuid.UUID
-    ref: str
-    kind: ResponseActionKind
-    args: dict[str, Any] | None
-    icon: str | None
-    icon_color: str | None
-    classification: ResponseActionClassificationRead
-    revert: ResponseActionCallRead | None
-    check: ResponseActionCallRead | None
-    revertible: bool
-    task_count: int
-    created_at: datetime
-    updated_at: datetime
 
 
 def _name_expr() -> sa.ColumnElement[str]:
@@ -211,8 +195,13 @@ def _merge_classification(
 
 def _classification_to_dict(
     classification: StoredClassification,
+    *,
+    saved: Mapping[str, list[str]],
 ) -> dict[str, list[str]]:
-    return {"defend": classification["defend"]} if "defend" in classification else {}
+    merged = {key: list(values) for key, values in saved.items() if key != "defend"}
+    if "defend" in classification:
+        merged["defend"] = classification["defend"]
+    return merged
 
 
 class ResponseActionsService(BaseWorkspaceService):
@@ -380,7 +369,7 @@ class ResponseActionsService(BaseWorkspaceService):
 
         items: list[ResponseActionRead] = []
         for response_action in response_actions:
-            common: _ResponseActionCommonFields = {
+            common: ResponseActionCommonFields = {
                 "id": response_action.id,
                 "ref": response_action.ref,
                 "kind": ResponseActionKind(response_action.kind),
@@ -702,8 +691,12 @@ class ResponseActionsService(BaseWorkspaceService):
             "workspace_id": self.workspace_id,
             "title": params.title,
             "description": params.description or None,
-            "classification": _classification_to_dict(
-                _merge_classification(params.classification, saved={})
+            "classification": (
+                {}
+                if params.classification is None
+                else _classification_to_dict(
+                    _merge_classification(params.classification, saved={}), saved={}
+                )
             ),
         }
         if params.workflow_id is not None:
@@ -835,9 +828,14 @@ class ResponseActionsService(BaseWorkspaceService):
                 validate_prompt(params.prompt)
                 response_action.prompt = params.prompt
         if "classification" in fields:
-            response_action.classification = _classification_to_dict(
-                _merge_classification(
-                    params.classification, saved=response_action.classification
+            response_action.classification = (
+                {}
+                if params.classification is None
+                else _classification_to_dict(
+                    _merge_classification(
+                        params.classification, saved=response_action.classification
+                    ),
+                    saved=response_action.classification,
                 )
             )
         if "revert" in fields:

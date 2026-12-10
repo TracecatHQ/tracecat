@@ -117,7 +117,6 @@ from tracecat.tables.row_changes import RowAudit, wrap_row_write
 from tracecat.tables.schema_events import TableSchemaEventsService, changed
 from tracecat.tables.schemas import (
     AggregateResponse,
-    ColumnSettings,
     ColumnSnapshot,
     TableAggregateRequest,
     TableColumnCreate,
@@ -126,7 +125,6 @@ from tracecat.tables.schemas import (
     TableCreate,
     TableRead,
     TableRowInsert,
-    TableSettings,
     TableSnapshot,
     TableUpdate,
 )
@@ -137,6 +135,7 @@ from tracecat.tables.triggers import (
     lock_rows,
     plan_table_triggers,
 )
+from tracecat.tables.types import ColumnSettings, TableSettings
 from tracecat.triggers.enums import TableTriggerOperation
 from tracecat.workspace_sync.enums import SyncResourceType
 

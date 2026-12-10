@@ -170,7 +170,7 @@ def _append_response_outcome(
     finished_at: datetime | None = None,
 ) -> None:
     event = _RESPONSE_ACTIVITY_ADAPTER.validate_python(
-        {"type": dispatch.type, **dispatch.data}
+        {**dispatch.data, "type": dispatch.type}
     )
     updated = event.model_copy(
         update={
@@ -185,7 +185,10 @@ def _append_response_outcome(
             workspace_id=dispatch.workspace_id,
             case_id=dispatch.case_id,
             type=dispatch.type,
-            data=updated.model_dump(mode="json", exclude={"type"}),
+            data={
+                **dispatch.data,
+                **updated.model_dump(mode="json", exclude={"type"}),
+            },
             user_id=dispatch.user_id,
             change_set_id=dispatch.change_set_id,
             created_at=max(dispatch.created_at, finished_at or observed_at),

@@ -1,7 +1,7 @@
 import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Self, TypedDict
+from typing import Any, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -344,23 +344,6 @@ class ColumnSnapshot(Schema):
     """A column's definition, as column created and deleted events record it."""
 
     column: TableColumnRead
-
-
-class TableSettings(TypedDict, total=False):
-    """Mutable settings recorded in table update schema events."""
-
-    name: str
-    audit_enabled: bool
-
-
-class ColumnSettings(TypedDict):
-    """A column's settings by name, for diffing an update into schema events."""
-
-    name: str
-    type: str
-    nullable: bool
-    default: Any
-    options: list[str] | None
 
 
 class TableSchemaChange(Schema):

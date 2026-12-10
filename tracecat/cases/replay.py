@@ -25,10 +25,10 @@ from tracecat.cases.change_lines import (
     CASE_KEY,
     FIXED_FIELDS,
     SNAPSHOT_PREFIXES,
-    CaseSnapshotDict,
     apply_line,
 )
 from tracecat.cases.event_schemas import CaseState, CaseStateRead
+from tracecat.cases.types import CaseSnapshotDict
 from tracecat.change_sets.service import as_of
 from tracecat.change_sets.values import TruncatedValue
 from tracecat.db.models import Case, CaseEvent, CaseEventChange
@@ -185,7 +185,11 @@ _SNAPSHOT_DICT_ADAPTER: TypeAdapter[CaseSnapshotDict] = TypeAdapter(CaseSnapshot
 
 def _is_truncated_value(value: Mapping[str, object]) -> TypeGuard[TruncatedValue]:
     """Return True when ``value`` is a ``cap_value`` truncation stub."""
-    return value.get("truncated") is True
+    return (
+        value.get("truncated") is True
+        and isinstance(value.get("sha256"), str)
+        and type(value.get("bytes")) is int
+    )
 
 
 def _snapshot(case_id: uuid.UUID, value: object) -> CaseSnapshotDict:

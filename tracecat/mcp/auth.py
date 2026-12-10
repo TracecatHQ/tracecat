@@ -10,7 +10,7 @@ import uuid
 from base64 import urlsafe_b64decode
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any, TypedDict, cast
+from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 import httpx
@@ -78,6 +78,7 @@ from tracecat.mcp.personal_access_tokens.constants import (
     MCP_PAT_PREFIX,
 )
 from tracecat.mcp.personal_access_tokens.service import verify_mcp_personal_access_token
+from tracecat.mcp.types import WorkspaceListItem
 from tracecat.redis.auth import create_redis_client
 from tracecat.redis.client import resolve_redis_url
 
@@ -1176,15 +1177,6 @@ async def resolve_role(email: str, workspace_id: WorkspaceID) -> Role:
     # (e.g. SecretsService.with_session()) can resolve the role automatically.
     ctx_role.set(role)
     return role
-
-
-class WorkspaceListItem(TypedDict):
-    """Workspace metadata returned by MCP workspace-listing helpers."""
-
-    id: str
-    name: str
-    org_id: str
-    org_slug: str
 
 
 async def list_user_workspaces(
