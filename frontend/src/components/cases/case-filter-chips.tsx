@@ -3,10 +3,14 @@
 import { format } from "date-fns"
 import {
   ArrowLeftIcon,
+  BriefcaseIcon,
   CalendarIcon,
   Check,
   ListFilterIcon,
+  MoonIcon,
   PlusIcon,
+  SunIcon,
+  SunriseIcon,
   XIcon,
 } from "lucide-react"
 import { type ReactNode, useMemo, useState } from "react"
@@ -65,11 +69,17 @@ export const TIME_OF_DAY_PRESETS: Array<{
   label: string
   start: string
   end: string
+  icon: typeof SunIcon
 }> = [
-  { label: "Business hours", start: "09:00", end: "17:00" },
-  { label: "After hours", start: "17:00", end: "09:00" },
-  { label: "Morning", start: "06:00", end: "12:00" },
-  { label: "Afternoon", start: "12:00", end: "18:00" },
+  {
+    label: "Business hours",
+    start: "09:00",
+    end: "17:00",
+    icon: BriefcaseIcon,
+  },
+  { label: "After hours", start: "17:00", end: "09:00", icon: MoonIcon },
+  { label: "Morning", start: "06:00", end: "12:00", icon: SunriseIcon },
+  { label: "Afternoon", start: "12:00", end: "18:00", icon: SunIcon },
 ]
 
 const FALLBACK_TIMEZONES = [
@@ -610,6 +620,7 @@ export function TimeOfDayFilterOptions({
     <div className="w-64">
       <div className="space-y-0.5 p-1">
         {TIME_OF_DAY_PRESETS.map((preset) => {
+          const PresetIcon = preset.icon
           const isSelected =
             value?.start === preset.start &&
             value?.end === preset.end &&
@@ -625,7 +636,17 @@ export function TimeOfDayFilterOptions({
                 isSelected && "bg-accent font-medium text-accent-foreground"
               )}
             >
-              <span className="truncate">{preset.label}</span>
+              <span className="flex min-w-0 items-center gap-2">
+                <PresetIcon
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    isSelected
+                      ? "text-accent-foreground"
+                      : "text-muted-foreground"
+                  )}
+                />
+                <span className="truncate">{preset.label}</span>
+              </span>
               <span
                 className={cn(
                   "shrink-0 tabular-nums",
