@@ -556,6 +556,22 @@ FROM production-app AS production
 # registry startup can update the DB without rediscovering actions on the hot path.
 COPY --from=registry-manifest --chown=apiuser:apiuser /app/.registry-artifacts /app/.registry-artifacts
 
+# Prebuild the OpenAPI schema so production API pods serve /openapi.json from disk
+# without running FastAPI's in-process schema builder (eliminating permanent RSS
+# growth and event-loop stalls on the first hit).
+# IMPORTANT: This RUN must stay after the last COPY of application code (and before
+# build-metadata ARGs) so /app/openapi.json always matches the code baked into the
+# image and only rebuilds when application code changes. Dummy auth env stays inline
+# so no placeholder secrets enter the runtime image environment.
+RUN --network=none \
+    TRACECAT__APP_ENV=production \
+    TRACECAT__AUTH_TYPES=basic,oidc \
+    OIDC_ISSUER=https://issuer.example.com \
+    OIDC_CLIENT_ID=openapi-client \
+    OIDC_CLIENT_SECRET=openapi-client-secret \
+    USER_AUTH_SECRET=openapi-stub-secret \
+    /app/.venv/bin/python -m tracecat.api.openapi_spec /app/openapi.json
+
 # Verification
 RUN nsjail --help > /dev/null 2>&1 && echo "nsjail available"
 
