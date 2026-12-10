@@ -403,17 +403,12 @@ async def test_create_session_same_run_retry_returns_recorded_success(
     assert row.curr_run_id == run_id
 
 
-@pytest.mark.parametrize(
-    "same_curr_run_id",
-    [False, True],
-    ids=["different-run-id", "same-run-id-different-workflow-run"],
-)
 async def test_create_session_active_claim_blocks_competitor_without_clobbering(
     seeded: SeededFence,
-    *,
-    same_curr_run_id: bool,
 ) -> None:
-    """A competing execution fails non-retryably and does not clobber the active claim."""
+    """A competing turn with a different curr_run_id (e.g., DSL turn while a chat
+    turn holds the session) fails non-retryably as AGENT_SESSION_BUSY without
+    clobbering the active claim."""
     winner_run = uuid.uuid4()
     winner_wf_run = f"wf-winner-{uuid.uuid4()}"
     winner_chain = [uuid.uuid4()]
@@ -427,7 +422,7 @@ async def test_create_session_active_claim_blocks_competitor_without_clobbering(
         ),
     )
 
-    loser_run = winner_run if same_curr_run_id else uuid.uuid4()
+    loser_run = uuid.uuid4()
     loser_wf_run = f"wf-loser-{uuid.uuid4()}"
     with pytest.raises(ApplicationError) as exc_info:
         await _activity_env(loser_wf_run).run(
@@ -441,10 +436,11 @@ async def test_create_session_active_claim_blocks_competitor_without_clobbering(
         )
 
     assert exc_info.value.non_retryable is True
+    assert exc_info.value.message == "Agent session already has an active turn"
     classification = extract_error_classification(exc_info.value)
     assert classification is not None
     assert classification.owner is RuntimeErrorOwner.USER
-    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert classification.kind is RuntimeErrorKind.AGENT_SESSION_BUSY
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
 
     row = await _fetch_session(seeded, seeded.session_id)
@@ -452,6 +448,81 @@ async def test_create_session_active_claim_blocks_competitor_without_clobbering(
     assert row.turn_claim_run_id == winner_wf_run
     assert row.trigger_chain == winner_chain
     assert row.source_wf_exec_id == "exec-winner"
+
+
+async def test_dsl_turn_takes_over_after_dead_run_and_late_finalizer_cannot_clear_it(
+    seeded: SeededFence,
+) -> None:
+    """DSL turns continuing a session reuse the same workflow-id curr_run_id token.
+    If an earlier run is terminated/timed out without running finally, the next
+    DSL run carrying the same curr_run_id takes over turn_claim_run_id cleanly,
+    and a late finalize_turn_activity from the dead run cannot clear the new claim."""
+    dsl_token = seeded.session_id
+    dead_wf_run = f"wf-dsl-r1-{uuid.uuid4()}"
+    next_wf_run = f"wf-dsl-r2-{uuid.uuid4()}"
+    next_chain = [uuid.uuid4()]
+
+    # Run 1 claims the session and then terminates without finalizing.
+    first = await _activity_env(dead_wf_run).run(
+        create_session_activity,
+        _create_input(
+            seeded,
+            curr_run_id=dsl_token,
+            require_existing=True,
+            trigger_chain=[uuid.uuid4()],
+            source_wf_exec_id="exec-dead-r1",
+        ),
+    )
+    assert first.success is True
+    after_r1 = await _fetch_session(seeded, seeded.session_id)
+    assert after_r1.curr_run_id == dsl_token
+    assert after_r1.turn_claim_run_id == dead_wf_run
+
+    # Next DSL run on the same session carries the same curr_run_id token and takes over.
+    second = await _activity_env(next_wf_run).run(
+        create_session_activity,
+        _create_input(
+            seeded,
+            curr_run_id=dsl_token,
+            require_existing=True,
+            trigger_chain=next_chain,
+            source_wf_exec_id="exec-live-r2",
+        ),
+    )
+    assert second.success is True
+    after_r2 = await _fetch_session(seeded, seeded.session_id)
+    assert after_r2.curr_run_id == dsl_token
+    assert after_r2.turn_claim_run_id == next_wf_run
+    assert after_r2.trigger_chain == next_chain
+    assert after_r2.source_wf_exec_id == "exec-live-r2"
+
+    # A late finalizer from the dead run cannot clear r2's claim.
+    await _activity_env(dead_wf_run).run(
+        finalize_turn_activity,
+        FinalizeTurnInput(
+            role=seeded.role,
+            session_id=seeded.session_id,
+            run_id=dsl_token,
+            emit_terminal_done=True,
+        ),
+    )
+    still_owned = await _fetch_session(seeded, seeded.session_id)
+    assert still_owned.curr_run_id == dsl_token
+    assert still_owned.turn_claim_run_id == next_wf_run
+
+    # r2's own finalizer releases the session cleanly.
+    await _activity_env(next_wf_run).run(
+        finalize_turn_activity,
+        FinalizeTurnInput(
+            role=seeded.role,
+            session_id=seeded.session_id,
+            run_id=dsl_token,
+            emit_terminal_done=True,
+        ),
+    )
+    released = await _fetch_session(seeded, seeded.session_id)
+    assert released.curr_run_id is None
+    assert released.turn_claim_run_id is None
 
 
 async def test_concurrent_claims_leave_single_winner_and_loser_clear_cannot_clear_winner(
@@ -486,6 +557,9 @@ async def test_concurrent_claims_leave_single_winner_and_loser_clear_cannot_clea
     assert winner_result.success is True
     assert isinstance(loser_exc, ApplicationError)
     assert loser_exc.non_retryable is True
+    loser_classification = extract_error_classification(loser_exc)
+    assert loser_classification is not None
+    assert loser_classification.kind is RuntimeErrorKind.AGENT_SESSION_BUSY
 
     row = await _fetch_session(seeded, seeded.session_id)
     assert row.curr_run_id == winner_run
@@ -682,7 +756,7 @@ async def test_every_clearer_nulls_turn_claim_run_id_and_blocks_reclaim_once_tak
     assert exc_info.value.non_retryable is True
     classification = extract_error_classification(exc_info.value)
     assert classification is not None
-    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert classification.kind is RuntimeErrorKind.AGENT_SESSION_BUSY
 
 
 async def test_clear_turn_pointers_fences_on_turn_claim_run_id_when_set(
@@ -928,6 +1002,9 @@ async def test_stale_claim_does_not_commit_agents_binding_backfill(
         )
 
     assert exc_info.value.non_retryable is True
+    stale_classification = extract_error_classification(exc_info.value)
+    assert stale_classification is not None
+    assert stale_classification.kind is RuntimeErrorKind.AGENT_SESSION_BUSY
     after_stale = await _fetch_session(seeded, seeded.session_id)
     assert after_stale.agents_binding is None
     assert after_stale.curr_run_id == holder_run_id

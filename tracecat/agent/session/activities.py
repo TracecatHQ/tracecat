@@ -12,7 +12,7 @@ from collections.abc import Awaitable
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import or_, update
 from sqlalchemy.exc import IntegrityError
 from temporalio import activity
 
@@ -27,6 +27,7 @@ from tracecat.agent.channel_notifier import (
 from tracecat.agent.common.stream_types import HarnessType, UnifiedStreamEvent
 from tracecat.agent.error_policy import (
     agent_preparation_failed,
+    agent_session_busy,
     agent_session_initialization_failed,
     invalid_agent_configuration,
 )
@@ -264,10 +265,7 @@ async def _claim_turn(
             AgentSession.workspace_id == service.workspace_id,
             or_(
                 AgentSession.curr_run_id.is_(None),
-                and_(
-                    AgentSession.curr_run_id == curr_run_id,
-                    AgentSession.turn_claim_run_id.is_(None),
-                ),
+                AgentSession.curr_run_id == curr_run_id,
             ),
         )
         .values(**claim_values)
@@ -278,27 +276,7 @@ async def _claim_turn(
     if claimed_row is not None:
         return (claimed_row.workspace_id, claimed_row.active_stream_id)
 
-    current_row = (
-        await service.session.execute(
-            select(
-                AgentSession.curr_run_id,
-                AgentSession.turn_claim_run_id,
-                AgentSession.workspace_id,
-                AgentSession.active_stream_id,
-            ).where(
-                AgentSession.id == input.session_id,
-                AgentSession.workspace_id == service.workspace_id,
-            )
-        )
-    ).one_or_none()
-    if (
-        current_row is not None
-        and current_row.curr_run_id == curr_run_id
-        and current_row.turn_claim_run_id == claim_run_id
-    ):
-        return (current_row.workspace_id, current_row.active_stream_id)
-
-    raise_application_error_from_classification(invalid_agent_configuration())
+    raise_application_error_from_classification(agent_session_busy())
 
 
 @activity.defn
@@ -369,19 +347,19 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                             raise
                         await service.session.rollback()
                         existing = await service.get_session(input.session_id)
-                        if (
-                            existing is None
-                            or existing.curr_run_id != input.curr_run_id
-                            or existing.turn_claim_run_id != initial_claim_run_id
-                        ):
+                        if existing is None:
                             raise
                         agent_session = existing
                         created = False
-                        claimed_at_create = True
-                        started = (
-                            existing.workspace_id,
-                            existing.active_stream_id,
-                        )
+                        if (
+                            existing.curr_run_id == input.curr_run_id
+                            and existing.turn_claim_run_id == initial_claim_run_id
+                        ):
+                            claimed_at_create = True
+                            started = (
+                                existing.workspace_id,
+                                existing.active_stream_id,
+                            )
                     if created and initial_claim_run_id is not None:
                         claimed_at_create = True
                         started = (

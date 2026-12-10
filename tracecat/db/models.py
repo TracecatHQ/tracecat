@@ -5871,9 +5871,9 @@ class AgentSession(WorkspaceModel):
         doc="When reserved_run_id was reserved - recovery waits out its start deadline",
     )
     # Temporal workflow_run_id recorded when create_session_activity claims
-    # ownership of the active turn. Lets same-run retries after an ambiguous
-    # commit succeed idempotently while preventing competing runs from claiming
-    # an active turn and fencing clear_turn_pointers when claim_run_id is set.
+    # ownership of the active turn. Fences clear_turn_pointers when
+    # claim_run_id is set so a late finalizer from a closed execution cannot
+    # clear a newer execution's claim on the same curr_run_id token.
     turn_claim_run_id: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
