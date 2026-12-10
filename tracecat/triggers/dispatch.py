@@ -67,6 +67,7 @@ from tracecat.triggers.handlers.base import KNOWN_TRIGGER_KINDS
 from tracecat.triggers.start import (
     PERMANENT_START_ERRORS,
     RETRYABLE_START_ERRORS,
+    ExtensionSkipReason,
     build_agent_message,
     live_presets,
     published_workflows,
@@ -379,6 +380,17 @@ async def _matching_targets(
             for handler in (*TRIGGER_HANDLERS.values(), *extensions.handlers.values())
         ]
     targets: dict[int, list[Target]] = {}
+    skipped_targets: dict[
+        tuple[
+            uuid.UUID,
+            uuid.UUID | None,
+            uuid.UUID,
+            uuid.UUID,
+            str,
+            ExtensionSkipReason,
+        ],
+        tuple[int, int],
+    ] = {}
     for handler, kind_row_ids, scope_ws in queries:
         if scope_ws is not None:
             try:
@@ -405,33 +417,64 @@ async def _matching_targets(
                     startable.append(t)
                     continue
                 if row_ws is not None and t.workspace_id != row_ws:
-                    logger.warning(
-                        "Skipping extension trigger target; workspace mismatch",
-                        outbox_id=row_id,
-                        workspace_id=str(row_ws),
-                        target_workspace_id=str(t.workspace_id),
-                        trigger_id=str(t.trigger_id),
-                        binding_id=str(t.binding_id),
-                        target_type=t.target_type,
-                        reason="workspace_mismatch",
+                    skip_key = (
+                        row_ws,
+                        t.workspace_id,
+                        t.trigger_id,
+                        t.binding_id,
+                        t.target_type,
+                        "workspace_mismatch",
                     )
-                    record_extension_skip("workspace_mismatch", "dispatch")
-                    continue
-                if t.target_type not in extensions.dispatchers:
-                    logger.warning(
-                        "Skipping extension trigger target; no dispatcher installed",
-                        outbox_id=row_id,
-                        workspace_id=str(t.workspace_id),
-                        trigger_id=str(t.trigger_id),
-                        binding_id=str(t.binding_id),
-                        target_type=t.target_type,
-                        reason="no_installed_dispatcher",
+                elif t.target_type not in extensions.dispatchers:
+                    skip_key = (
+                        t.workspace_id,
+                        None,
+                        t.trigger_id,
+                        t.binding_id,
+                        t.target_type,
+                        "no_installed_dispatcher",
                     )
-                    record_extension_skip("no_installed_dispatcher", "dispatch")
+                else:
+                    startable.append(t)
                     continue
-                startable.append(t)
+                prev = skipped_targets.get(skip_key)
+                skipped_targets[skip_key] = (
+                    (row_id, 1) if prev is None else (prev[0], prev[1] + 1)
+                )
             if startable:
                 targets.setdefault(row_id, []).extend(startable)
+    for (
+        ws_id,
+        target_ws_id,
+        trigger_id,
+        binding_id,
+        target_type,
+        reason,
+    ), (sample_outbox_id, row_count) in skipped_targets.items():
+        if reason == "workspace_mismatch":
+            logger.warning(
+                "Skipping extension trigger target; workspace mismatch",
+                sample_outbox_id=sample_outbox_id,
+                row_count=row_count,
+                workspace_id=str(ws_id),
+                target_workspace_id=str(target_ws_id),
+                trigger_id=str(trigger_id),
+                binding_id=str(binding_id),
+                target_type=target_type,
+                reason=reason,
+            )
+        else:
+            logger.warning(
+                "Skipping extension trigger target; no dispatcher installed",
+                sample_outbox_id=sample_outbox_id,
+                row_count=row_count,
+                workspace_id=str(ws_id),
+                trigger_id=str(trigger_id),
+                binding_id=str(binding_id),
+                target_type=target_type,
+                reason=reason,
+            )
+        record_extension_skip(reason, "dispatch", count=row_count)
     return targets
 
 

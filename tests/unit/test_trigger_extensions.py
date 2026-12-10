@@ -267,8 +267,9 @@ def test_no_extensions_installed_leaves_defaults_unchanged(
     assert find_outbox_handler("ext_custom") is None
     assert execute_scope_for(TriggerTargetType.WORKFLOW.value) == "workflow:execute"
     assert execute_scope_for(TriggerTargetType.AGENT.value) == "agent:execute"
-    # Unknown/uninstalled target types fail closed to trigger:update.
-    assert execute_scope_for("ext_sink") == "trigger:update"
+    # Unknown/uninstalled target types fail closed with ScopeDeniedError.
+    with pytest.raises(ScopeDeniedError):
+        execute_scope_for("ext_sink")
 
 
 def test_loader_registers_valid_extensions_and_exposes_scope(
@@ -604,6 +605,30 @@ def test_loader_isolates_broken_extension_and_caches_skips(
     assert broken_entry.load.call_count == 1
     assert log.warning.call_count == 1
     assert log.warning.call_args.kwargs["extension"] == "broken_ext"
+    assert log.warning.call_args.kwargs["error_type"] == "ImportError"
+
+
+def test_loader_failed_entry_does_not_block_valid_same_named_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A broken entry point does not claim its name for later valid entries."""
+    good_handler = FakeOutboxHandler("ext_recovered")
+    broken_first = SimpleNamespace(
+        name="shared_name",
+        load=Mock(side_effect=ImportError("broken first")),
+    )
+    valid_second = _entry(
+        "shared_name",
+        lambda: FakeTriggerExtension(handlers=[good_handler]),
+    )
+    _install(monkeypatch, broken_first, valid_second)
+
+    with patch.object(extensions, "logger") as log:
+        loaded = load_trigger_extensions()
+
+    assert loaded.handlers["ext_recovered"] is good_handler
+    assert log.warning.call_count == 1
+    assert log.warning.call_args.kwargs["extension"] == "shared_name"
     assert log.warning.call_args.kwargs["error_type"] == "ImportError"
 
 
@@ -1165,8 +1190,8 @@ async def test_case_trigger_and_builtin_only_scope_checks_skip_extension_binding
     with pytest.raises(ScopeDeniedError):
         await trig_svc._check_can_run_bound([ct_trigger.id], builtin_targets_only=False)
 
-    # Uninstalled extension binding still fails closed to trigger:update on
-    # non-builtin-only triggers (e.g. webhooks).
+    # Uninstalled extension binding fails closed with ScopeDeniedError even for
+    # callers holding trigger:update (both webhooks and TriggersService).
     _install(monkeypatch)
     wh_trig = Trigger(
         workspace_id=ws,
@@ -1191,8 +1216,21 @@ async def test_case_trigger_and_builtin_only_scope_checks_skip_extension_binding
         ]
     )
     await outbox.commit()
+    trigger_updater_role = Role(
+        type="user",
+        workspace_id=ws,
+        organization_id=svc_workspace.organization_id,
+        user_id=uuid.uuid4(),
+        service_id="tracecat-api",
+        scopes=frozenset({"trigger:update", "workflow:update"}),
+    )
     with pytest.raises(ScopeDeniedError):
-        await webhook_service.authorize_webhook_reach(outbox, limited_role, wh)
+        await webhook_service.authorize_webhook_reach(outbox, trigger_updater_role, wh)
+    updater_trig_svc = TriggersService(session=outbox, role=trigger_updater_role)
+    with pytest.raises(ScopeDeniedError):
+        await updater_trig_svc._check_can_run_bound(
+            [wh_trig.id], builtin_targets_only=False
+        )
 
 
 @pytest.mark.usefixtures("db")
@@ -1609,7 +1647,14 @@ async def test_uninstalled_extension_rows_and_targets_log_warning_and_metric(
             occurrence_key=secrets.token_hex(16),
             payload={"operation": "insert", "row": {"id": "1"}, "previous": None},
         )
-        outbox.add_all([ext_kind_row, tbl_row])
+        tbl_row_2 = EventOutbox(
+            workspace_id=ws,
+            kind="table",
+            trigger_id=tbl_trigger.id,
+            occurrence_key=secrets.token_hex(16),
+            payload={"operation": "insert", "row": {"id": "2"}, "previous": None},
+        )
+        outbox.add_all([ext_kind_row, tbl_row, tbl_row_2])
         await outbox.commit()
 
         with (
@@ -1624,24 +1669,26 @@ async def test_uninstalled_extension_rows_and_targets_log_warning_and_metric(
                 events=[WebhookEvent(body={"a": 1}), WebhookEvent(body={"a": 2})],
             )
 
-        # Both outbox rows and both webhook rows are deleted (not retried forever).
+        # All outbox rows and both webhook rows are deleted (not retried forever).
         assert (
             dispatch_res.claimed,
             dispatch_res.delivered,
             dispatch_res.retrying,
         ) == (
-            2,
-            2,
+            3,
+            3,
             0,
         )
         assert len(wh_res["runs"]) == 2
-        assert len(patched_starts.workflow.await_args_list) == 3
+        assert len(patched_starts.workflow.await_args_list) == 4
         assert list((await outbox.scalars(select(EventOutbox))).all()) == []
 
-        # Dispatch logged both the uninstalled kind and the uninstalled target.
+        # Dispatch logged the uninstalled kind and aggregated the 2 table rows
+        # hitting the same uninstalled target into 1 warning with row_count=2.
         dispatch_warnings = [
             call.kwargs for call in dispatch_log.warning.call_args_list
         ]
+        assert len(dispatch_warnings) == 2
         assert any(
             w.get("trigger_id") == str(ext_trigger.id)
             and w.get("kind") == "ext_missing"
@@ -1652,6 +1699,7 @@ async def test_uninstalled_extension_rows_and_targets_log_warning_and_metric(
             w.get("trigger_id") == str(tbl_trigger.id)
             and w.get("binding_id") == str(tbl_ext_binding.id)
             and w.get("target_type") == "ext_missing_sink"
+            and w.get("row_count") == 2
             and w.get("reason") == "no_installed_dispatcher"
             for w in dispatch_warnings
         )
@@ -1667,7 +1715,7 @@ async def test_uninstalled_extension_rows_and_targets_log_warning_and_metric(
 
         assert _read_skip_counts(reader) == {
             ("no_installed_handler", "dispatch"): 1,
-            ("no_installed_dispatcher", "dispatch"): 1,
+            ("no_installed_dispatcher", "dispatch"): 2,
             ("no_installed_dispatcher", "webhook"): 2,
         }
     finally:

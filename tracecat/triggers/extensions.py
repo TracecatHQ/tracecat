@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.dsl.schemas import TriggerInputs
+from tracecat.exceptions import ScopeDeniedError
 from tracecat.logger import logger
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.enums import Entitlement
@@ -138,6 +139,7 @@ def load_trigger_extensions() -> TriggerExtensions:
                 error=redact_sensitive_text(str(exc)),
             )
             continue
+        names.add(entry.name)
         handlers.update(ext_handlers)
         dispatchers.update(ext_dispatchers)
     return TriggerExtensions(
@@ -158,7 +160,6 @@ def _load_entry_point(
         raise ValueError(f"Invalid trigger extension identifier: {entry.name}")
     if entry.name in seen_names:
         raise ValueError(f"Duplicate trigger extension: {entry.name}")
-    seen_names.add(entry.name)
     factory = entry.load()
     if not callable(factory):
         raise TypeError(f"Trigger extension {entry.name} must expose a factory")
@@ -215,14 +216,23 @@ def _check_name(
         raise ValueError(f"Trigger extension {extension}: {what} {value} is taken")
 
 
-_UNKNOWN_TARGET_FALLBACK_SCOPE = "trigger:update"
-
-
 def execute_scope_for(target_type: str) -> str | None:
-    """Required execute scope for ``target_type``; unknown types fail closed."""
+    """Required execute scope for ``target_type``; unknown types fail closed.
+
+    Raises:
+        ScopeDeniedError: If ``target_type`` is not a built-in target type and
+            no loaded trigger extension registers a dispatcher for it.
+    """
     if target_type in EXECUTE_SCOPE_BY_TARGET:
         return EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)]
     dispatcher = load_trigger_extensions().dispatchers.get(target_type)
     if dispatcher is None:
-        return _UNKNOWN_TARGET_FALLBACK_SCOPE
+        raise ScopeDeniedError(
+            required_scopes=[],
+            missing_scopes=[],
+            message=(
+                f"Cannot verify execute scope for trigger target type "
+                f"{target_type!r}: no dispatcher installed"
+            ),
+        )
     return dispatcher.execute_scope
