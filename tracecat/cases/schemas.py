@@ -763,8 +763,13 @@ class ClosureRequirementsDetail(Schema):
     missing_dropdowns: list[str] = Field(default_factory=list)
 
 
-class SubCaseClosureRequirementsDetail(ClosureRequirementsDetail):
+class SubCaseClosureRequirementsDetail(Schema):
     """Structured detail when a sub-case lacks fields required to close with its parent."""
 
+    code: Literal[CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET] = Field(
+        default=CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET
+    )
     case_id: str
     case_short_id: str
+    missing_fields: list[str] = Field(default_factory=list)
+    missing_dropdowns: list[str] = Field(default_factory=list)

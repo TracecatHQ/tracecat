@@ -964,3 +964,47 @@ def test_build_call_payload_returns_typed_agent_prompt() -> None:
         == "Verify ${{ TRIGGER.inputs.host }} with ${{ TRIGGER.result.ticket }}"
     )
     assert built.payload == {"inputs": {"host": "db-1"}, "result": {"ticket": "INC-9"}}
+
+
+def test_append_response_outcome_preserves_isoformat_timestamps() -> None:
+    from datetime import UTC, datetime
+    from unittest.mock import MagicMock
+
+    from tracecat.cases.enums import CaseEventType, ResponseActivityOutcome
+    from tracecat.db.models import CaseEvent
+    from tracecat.response_actions.case_events import _append_response_outcome
+
+    action_id = uuid.uuid4()
+    started = datetime(2026, 4, 1, 12, 0, 0, tzinfo=UTC)
+    finished = datetime(2026, 4, 1, 12, 5, 0, tzinfo=UTC)
+    dispatch = CaseEvent(
+        workspace_id=uuid.uuid4(),
+        case_id=uuid.uuid4(),
+        type=CaseEventType.RESPONSE_ACTION_RUN,
+        data={
+            "response_action_id": str(action_id),
+            "execution_id": "wf-exec-1",
+            "extra_context": "keep-me",
+        },
+        created_at=started,
+    )
+    session = MagicMock()
+    _append_response_outcome(
+        session,
+        dispatch,
+        outcome=ResponseActivityOutcome.SUCCEEDED,
+        observed_at=finished,
+        run_id="run-1",
+        started_at=started,
+        finished_at=finished,
+    )
+    added: CaseEvent = session.add.call_args.args[0]
+    assert added.data == {
+        "response_action_id": str(action_id),
+        "execution_id": "wf-exec-1",
+        "extra_context": "keep-me",
+        "run_id": "run-1",
+        "outcome": "succeeded",
+        "started_at": "2026-04-01T12:00:00+00:00",
+        "finished_at": "2026-04-01T12:05:00+00:00",
+    }

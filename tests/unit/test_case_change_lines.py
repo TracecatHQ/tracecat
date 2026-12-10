@@ -1160,18 +1160,19 @@ def test_closure_requirements_detail_wire_json_shape() -> None:
         "missing_dropdowns": ["resolution"],
     }
 
-    sub_payload = orjson.loads(
-        SubCaseClosureRequirementsDetail(
-            case_id="case-uuid",
-            case_short_id="CASE-42",
-            missing_fields=["remediation"],
-            missing_dropdowns=[],
-        ).model_dump_json()
-    )
-    assert sub_payload == {
-        "code": CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET.value,
-        "case_id": "case-uuid",
-        "case_short_id": "CASE-42",
-        "missing_fields": ["remediation"],
-        "missing_dropdowns": [],
-    }
+    sub_json = SubCaseClosureRequirementsDetail(
+        case_id="case-uuid",
+        case_short_id="CASE-42",
+        missing_fields=["remediation"],
+        missing_dropdowns=[],
+    ).model_dump_json()
+    expected_sub_json = orjson.dumps(
+        {
+            "code": CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET.value,
+            "case_id": "case-uuid",
+            "case_short_id": "CASE-42",
+            "missing_fields": ["remediation"],
+            "missing_dropdowns": [],
+        }
+    ).decode()
+    assert sub_json == expected_sub_json

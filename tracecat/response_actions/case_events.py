@@ -187,7 +187,13 @@ def _append_response_outcome(
             type=dispatch.type,
             data={
                 **dispatch.data,
-                **updated.model_dump(mode="json", exclude={"type"}),
+                **updated.model_dump(mode="json", include={"run_id", "outcome"}),
+                "started_at": updated.started_at.isoformat()
+                if updated.started_at is not None
+                else None,
+                "finished_at": updated.finished_at.isoformat()
+                if updated.finished_at is not None
+                else None,
             },
             user_id=dispatch.user_id,
             change_set_id=dispatch.change_set_id,
