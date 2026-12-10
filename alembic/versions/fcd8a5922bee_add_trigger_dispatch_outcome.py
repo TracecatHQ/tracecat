@@ -93,11 +93,6 @@ def upgrade() -> None:
             postgresql_where=sa.text("binding_id IS NULL"),
         )
         op.create_index(
-            op.f(f"ix_{_TABLE}_workspace_id_occurrence_key"),
-            _TABLE,
-            ["workspace_id", "occurrence_key"],
-        )
-        op.create_index(
             op.f(f"ix_{_TABLE}_workspace_id_created_at"),
             _TABLE,
             ["workspace_id", "created_at"],

@@ -1717,3 +1717,38 @@ async def test_handed_off_webhook_persists_inline_drop_and_classifies_partial(
     finally:
         extensions.load_trigger_extensions.cache_clear()
         provider.shutdown()
+
+
+async def test_clean_inline_webhook_delivery_writes_zero_outcome_rows(
+    outbox: AsyncSession,
+    triggers: TriggersService,
+    svc_workspace: Workspace,
+    plan: Plan,
+    starts: Starts,
+) -> None:
+    """A clean inline webhook delivery where all targets start deletes the
+    outbox row and writes zero rows to trigger_dispatch_outcome."""
+    setup = await _webhook_with_targets(outbox, triggers, plan)
+    response = await start_webhook_targets(
+        workspace_id=svc_workspace.id,
+        organization_id=svc_workspace.organization_id,
+        trigger_id=setup.trigger_id,
+        events=[WebhookEvent(body={"alert": "ok"})],
+    )
+
+    assert {_target(run): run["status"] for run in response["runs"]} == {
+        _wf(setup.own): "started",
+        _wf(setup.other): "started",
+        "agent": "started",
+    }
+    assert await _outbox_rows(outbox) == []
+    outcomes = list(
+        (
+            await outbox.scalars(
+                select(TriggerDispatchOutcome).where(
+                    TriggerDispatchOutcome.workspace_id == svc_workspace.id
+                )
+            )
+        ).all()
+    )
+    assert outcomes == []

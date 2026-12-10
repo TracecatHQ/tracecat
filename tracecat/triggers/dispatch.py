@@ -53,10 +53,8 @@ from tracecat.triggers.dispatch_outcomes import (
     NO_ONLINE_BINDINGS_ERROR,
     TERMINAL_BINDING_STATUSES,
     RowFinalization,
-    build_lease_expired_finalization,
     build_row_finalization,
     load_prior_outcomes,
-    payload_sensitive_values,
     persist_finalizations,
     target_type_name,
 )
@@ -167,6 +165,11 @@ class _FinishSummary:
     undelivered: int
 
 
+_WARNING_DROP_REASONS: frozenset[TerminalDropReason] = frozenset(
+    {"no_online_bindings", "entitlement_missing"}
+)
+
+
 def _emit_terminal_drop_alert(
     *,
     outbox_id: int,
@@ -180,12 +183,13 @@ def _emit_terminal_drop_alert(
     dropped_binding_ids: Sequence[uuid.UUID],
     started_binding_ids: Sequence[uuid.UUID],
     error: str | None = None,
-    sensitive_values: Sequence[str] = (),
 ) -> None:
     """Emit structured owner-alert log and metric for a terminal drop or stop.
 
-    The trigger dispatcher has no external owner-notification channel; alerts
-    are routed via structured error logs and ``triggers.dispatch.terminal_drops``.
+    The trigger dispatcher has no external owner-notification channel; expected
+    configuration states (paused trigger / no online bindings, missing
+    entitlement) log at warning level while real start/cap failures log at
+    error level, and all increment ``triggers.dispatch.terminal_drops``.
     """
     _TERMINAL_DROPS.add(
         1,
@@ -196,7 +200,8 @@ def _emit_terminal_drop_alert(
         if reason == "attempt_cap_reached"
         else "Trigger event delivery suffered a terminal drop"
     )
-    logger.error(
+    log_fn = logger.warning if reason in _WARNING_DROP_REASONS else logger.error
+    log_fn(
         message,
         alert_type="trigger_dispatch_terminal_drop",
         outbox_id=outbox_id,
@@ -209,9 +214,7 @@ def _emit_terminal_drop_alert(
         attempts=attempts,
         dropped_binding_ids=sorted(str(b) for b in dropped_binding_ids),
         started_binding_ids=sorted(str(b) for b in started_binding_ids),
-        error=redact_sensitive_text(error, sensitive_values=sensitive_values)[
-            :LAST_ERROR_MAX_LENGTH
-        ]
+        error=redact_sensitive_text(error)[:LAST_ERROR_MAX_LENGTH]
         if error is not None
         else None,
     )
@@ -246,7 +249,6 @@ def report_finalizations(
                 dropped_binding_ids=fin.alert_dropped_ids,
                 started_binding_ids=fin.alert_started_ids,
                 error=fin.alert_error,
-                sensitive_values=payload_sensitive_values(fin.row.payload),
             )
     return partial, undelivered
 
@@ -364,18 +366,12 @@ def retry_delay(attempts: int) -> timedelta:
     return min(RETRY_BASE_DELAY * 2 ** max(attempts - 1, 0), RETRY_MAX_DELAY)
 
 
-def _error_text(
-    error: BaseException, *, payload: dict[str, object] | None = None
-) -> str:
-    """An error for logs and ``last_error``, with credentials and payload values redacted.
+def _error_text(error: BaseException) -> str:
+    """An error for logs and ``last_error``, with credentials redacted.
 
-    Provider and HTTP errors can echo part of an API key, a signed URL, or
-    untrusted event payload values.
+    Provider and HTTP errors can echo part of an API key or a signed URL.
     """
-    sensitive = payload_sensitive_values(payload) if payload is not None else ()
-    return redact_sensitive_text(
-        f"{type(error).__name__}: {error}", sensitive_values=sensitive
-    )
+    return redact_sensitive_text(f"{type(error).__name__}: {error}")
 
 
 async def _prefix_excluded_object_storage_rows(
@@ -518,18 +514,54 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
             )
             matched_stopped = {}
             stopped_skipped = {}
-        stopped_finalizations = [
-            build_lease_expired_finalization(
-                stub,
-                stopped_prior.get(stub.id, {}),
-                matched_targets=matched_stopped.get(stub.id, ()),
-                skipped_outcomes=stopped_skipped.get(stub.id, ()),
-                last_error=stopped_row[8],
-                lease_expired_error=LEASE_EXPIRED_ERROR,
-                max_error_length=LAST_ERROR_MAX_LENGTH,
+        stopped_finalizations = []
+        for stub, stopped_row in zip(stopped_stubs, stopped_rows, strict=True):
+            prior_map = stopped_prior.get(stub.id, {})
+            last_error = stopped_row[8]
+            fallback_error = (last_error or LEASE_EXPIRED_ERROR)[:LAST_ERROR_MAX_LENGTH]
+            seen_ids = set(prior_map)
+            lease_outcomes: list[BindingOutcome] = []
+            for target in matched_stopped.get(stub.id, ()):
+                if target.binding_id in seen_ids:
+                    continue
+                seen_ids.add(target.binding_id)
+                lease_outcomes.append(
+                    BindingOutcome(
+                        binding_id=target.binding_id,
+                        trigger_id=target.trigger_id,
+                        target_type=target_type_name(target),
+                        status=BindingOutcomeStatus.DROPPED,
+                        error=fallback_error,
+                    )
+                )
+            for bo in stopped_skipped.get(stub.id, ()):
+                if bo.binding_id in seen_ids:
+                    continue
+                seen_ids.add(bo.binding_id)
+                lease_outcomes.append(
+                    BindingOutcome(
+                        binding_id=bo.binding_id,
+                        trigger_id=bo.trigger_id,
+                        target_type=bo.target_type,
+                        status=BindingOutcomeStatus.DROPPED,
+                        error=(bo.error or fallback_error)[:LAST_ERROR_MAX_LENGTH],
+                    )
+                )
+            stopped_finalizations.append(
+                build_row_finalization(
+                    stub,
+                    RowOutcome(
+                        error=last_error,
+                        binding_outcomes=tuple(lease_outcomes),
+                        terminal_drop_reason="lease_expired_at_cap",
+                        terminal_drop_error=fallback_error,
+                    ),
+                    prior_map,
+                    is_deleted=False,
+                    is_stopped=True,
+                    promote_error=LEASE_EXPIRED_ERROR,
+                )
             )
-            for stub, stopped_row in zip(stopped_stubs, stopped_rows, strict=True)
-        ]
         await persist_finalizations(session, stopped_finalizations)
     result = await session.execute(
         update(EventOutbox)
@@ -955,7 +987,7 @@ class TriggerOutboxDispatcher:
     ) -> RowOutcome:
         """Start every target of one row and say how it went."""
         if (match_error := context.match_errors.get(row.id)) is not None:
-            err = _error_text(match_error, payload=row.payload)
+            err = _error_text(match_error)
             if not isinstance(match_error, RETRYABLE_START_ERRORS) and isinstance(
                 match_error, PERMANENT_START_ERRORS
             ):
@@ -989,6 +1021,7 @@ class TriggerOutboxDispatcher:
         ]
         targets = context.targets.get(row.id, [])
         if not targets:
+            drop_reason: TerminalDropReason
             if find_outbox_handler(row.kind) is None:
                 logger.warning(
                     "Dropping trigger event; no handler installed for extension kind",
@@ -1001,15 +1034,17 @@ class TriggerOutboxDispatcher:
                     reason="no_installed_handler",
                 )
                 record_extension_skip("no_installed_handler", "dispatch")
+                drop_reason = "permanent_drop"
                 drop_error = f"No handler installed for trigger kind {row.kind!r}"
             else:
+                drop_reason = "no_online_bindings"
                 drop_error = NO_ONLINE_BINDINGS_ERROR
             if skipped:
                 return RowOutcome(binding_outcomes=tuple(skipped))
             if row.id in context.prefix_excluded_rows:
                 return RowOutcome()
             return RowOutcome(
-                terminal_drop_reason="no_online_bindings",
+                terminal_drop_reason=drop_reason,
                 terminal_drop_error=drop_error,
             )
         pending_targets = [
@@ -1039,7 +1074,9 @@ class TriggerOutboxDispatcher:
                         )
                         for target in pending_targets
                     ),
-                )
+                ),
+                terminal_drop_reason="entitlement_missing",
+                terminal_drop_error=ENTITLEMENT_MISSING_ERROR,
             )
         results = await asyncio.gather(
             *(self._start(row, target, context, slots) for target in pending_targets),
@@ -1057,7 +1094,7 @@ class TriggerOutboxDispatcher:
                 if not isinstance(result, Exception):
                     raise result
                 record_trigger_start(target_type, "failed")
-                err = _error_text(result, payload=row.payload)
+                err = _error_text(result)
                 logger.warning(
                     "Trigger target failed to start; the row will retry",
                     outbox_id=row.id,
@@ -1161,7 +1198,7 @@ class TriggerOutboxDispatcher:
             except RETRYABLE_START_ERRORS:
                 raise
             except PERMANENT_START_ERRORS as e:
-                err = _error_text(e, payload=row.payload)
+                err = _error_text(e)
                 log.error(
                     "Dropping trigger target that cannot start",
                     error=err,

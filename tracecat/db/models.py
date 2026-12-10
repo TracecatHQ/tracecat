@@ -2715,10 +2715,13 @@ class TriggerDispatchOutcome(Base):
     bindings, or permanent matcher failure) persist a ``dropped`` record with
     ``binding_id IS NULL``.
 
-    Growth & retention: writes one row per matched ``(outbox_id, binding_id)``
-    (or one row-level drop row when no bindings matched). Rows are reclaimed on
-    workspace deletion via ``workspace_id`` ``ON DELETE CASCADE`` and indexed
-    by ``(workspace_id, created_at)`` for a follow-up scheduled retention/pruning
+    Growth & retention: clean first-attempt deliveries where every binding
+    starts and no prior outcome rows exist write zero rows here. Only retried
+    rows, partial/undelivered dispatches, and terminal drops hit this table
+    (one row per matched ``(outbox_id, binding_id)`` or one row-level drop row
+    when no bindings matched). Rows are reclaimed on workspace deletion via
+    ``workspace_id`` ``ON DELETE CASCADE`` and indexed by
+    ``(workspace_id, created_at)`` for a follow-up scheduled retention/pruning
     job.
     """
 
@@ -2741,11 +2744,6 @@ class TriggerDispatchOutcome(Base):
             "outbox_id",
             unique=True,
             postgresql_where=text("binding_id IS NULL"),
-        ),
-        Index(
-            "ix_trigger_dispatch_outcome_workspace_id_occurrence_key",
-            "workspace_id",
-            "occurrence_key",
         ),
         Index(
             "ix_trigger_dispatch_outcome_workspace_id_created_at",

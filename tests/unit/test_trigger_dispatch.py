@@ -1990,9 +1990,8 @@ async def test_retry_after_crash_before_finish_reuses_temporal_id_without_double
     assert (result.delivered, result.partial, result.undelivered) == (1, 0, 0)
     assert await _row(outbox, row_id) is None
     assert started_in_temporal == {first_id, second_id}
-    recorded = await _outcomes(outbox, row_id)
-    assert recorded[first_binding_id].status == BindingOutcomeStatus.STARTED.value
-    assert recorded[second_binding_id].status == BindingOutcomeStatus.STARTED.value
+    # Clean recovery with no prior outcome rows skips writing started outcomes.
+    assert await _all_outcomes(outbox, row_id) == []
 
 
 async def test_lease_expired_final_attempt_promotes_outcomes_and_alerts(
@@ -2381,21 +2380,21 @@ async def test_permanent_rematch_error_after_partial_start_classifies_partial_an
         load_trigger_extensions.cache_clear()
 
 
-async def test_outcome_last_error_and_alert_redact_payload_values(
+async def test_outcome_last_error_and_alert_redact_credentials(
     outbox: AsyncSession,
     svc_workspace: Workspace,
     starts: Starts,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Untrusted event payload string values echoed in permanent errors are
-    redacted from both trigger_dispatch_outcome.last_error and owner alerts."""
+    """Credentials echoed in permanent start errors are redacted from both
+    trigger_dispatch_outcome.last_error and owner alerts."""
     fx = await _source_and_trigger(outbox, svc_workspace.id)
     binding = await _bind_workflow(outbox, fx)
-    sensitive_key = "in/sensitive-payload-marker-98765.csv"
-    row = await _enqueue(outbox, fx, sensitive_key)
+    row = await _enqueue(outbox, fx)
     await outbox.commit()
 
-    starts.workflow.side_effect = ValueError(f"rejected object {sensitive_key}")
+    secret = "sk-live-secret-token-98765"
+    starts.workflow.side_effect = ValueError(f"Authorization: Bearer {secret}")
     error_log = MagicMock()
     monkeypatch.setattr(dispatch.logger, "error", error_log)
 
@@ -2404,14 +2403,14 @@ async def test_outcome_last_error_and_alert_redact_payload_values(
     recorded = await _outcomes(outbox, row.id)
     last_error = recorded[binding.id].last_error
     assert last_error is not None
-    assert sensitive_key not in last_error
+    assert secret not in last_error
     alert_calls = [
         c
         for c in error_log.call_args_list
         if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
     ]
     assert len(alert_calls) == 1
-    assert sensitive_key not in (alert_calls[0].kwargs["error"] or "")
+    assert secret not in (alert_calls[0].kwargs["error"] or "")
 
 
 async def test_entitlement_drop_records_dropped_outcomes_undelivered_and_alerts(
@@ -2422,15 +2421,17 @@ async def test_entitlement_drop_records_dropped_outcomes_undelivered_and_alerts(
 ) -> None:
     """When an organization lacks the entitlement for a row with matched
     bindings, every pending binding is recorded as dropped, the row classifies
-    as undelivered (or partial if a sibling started earlier), and an owner alert
-    is emitted."""
+    as undelivered (or partial if a sibling started earlier), and a warning
+    alert (not error) is emitted."""
     fx = await _source_and_trigger(outbox, svc_workspace.id)
     first = await _bind_workflow(outbox, fx)
     second = await _bind_workflow(outbox, fx)
     row = await _enqueue(outbox, fx)
     await outbox.commit()
 
+    warning_log = MagicMock()
     error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "warning", warning_log)
     monkeypatch.setattr(dispatch.logger, "error", error_log)
     with (
         patch.object(dispatch, "is_org_entitled", AsyncMock(return_value=False)),
@@ -2454,18 +2455,19 @@ async def test_entitlement_drop_records_dropped_outcomes_undelivered_and_alerts(
     ) == {("undelivered",): 1}
     assert _read_counter(
         reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
-    ) == {("permanent_drop", "undelivered"): 1}
+    ) == {("entitlement_missing", "undelivered"): 1}
     alert_calls = [
         c
-        for c in error_log.call_args_list
+        for c in warning_log.call_args_list
         if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
     ]
     assert len(alert_calls) == 1
     assert alert_calls[0].kwargs["delivery_status"] == "undelivered"
-    assert alert_calls[0].kwargs["reason"] == "permanent_drop"
+    assert alert_calls[0].kwargs["reason"] == "entitlement_missing"
     assert alert_calls[0].kwargs["dropped_binding_ids"] == sorted(
         [str(first.id), str(second.id)]
     )
+    error_log.assert_not_called()
 
 
 async def test_lease_expired_final_attempt_records_unrecorded_deferred_binding_as_dropped(
@@ -2700,7 +2702,9 @@ async def test_paused_trigger_and_no_bindings_record_undelivered_and_alert(
     empty_row = await _enqueue_table_row(outbox, svc_workspace.id, empty_fx.trigger.id)
     await outbox.commit()
 
+    warning_log = MagicMock()
     error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "warning", warning_log)
     monkeypatch.setattr(dispatch.logger, "error", error_log)
     with _capture_outcome_metrics(monkeypatch) as reader:
         result = await TriggerOutboxDispatcher().dispatch_batch()
@@ -2729,12 +2733,13 @@ async def test_paused_trigger_and_no_bindings_record_undelivered_and_alert(
     ) == {("no_online_bindings", "undelivered"): 2}
     alert_calls = [
         c
-        for c in error_log.call_args_list
+        for c in warning_log.call_args_list
         if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
     ]
     assert len(alert_calls) == 2
     assert all(c.kwargs["reason"] == "no_online_bindings" for c in alert_calls)
     assert all(c.kwargs["delivery_status"] == "undelivered" for c in alert_calls)
+    error_log.assert_not_called()
 
 
 async def test_permanent_start_errors_chain_cap_and_oversize_record_dropped_and_alert(
@@ -2909,7 +2914,9 @@ async def test_object_storage_prefix_exclusion_does_not_alert_while_offline_matc
     paused_row = await _enqueue(outbox, paused_fx, "alerts/incident.json")
     await outbox.commit()
 
+    warning_log = MagicMock()
     error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "warning", warning_log)
     monkeypatch.setattr(dispatch.logger, "error", error_log)
     with _capture_outcome_metrics(monkeypatch) as reader:
         result = await TriggerOutboxDispatcher().dispatch_batch()
@@ -2939,10 +2946,38 @@ async def test_object_storage_prefix_exclusion_does_not_alert_while_offline_matc
     ) == {("no_online_bindings", "undelivered"): 1}
     alert_calls = [
         c
-        for c in error_log.call_args_list
+        for c in warning_log.call_args_list
         if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
     ]
     assert len(alert_calls) == 1
     assert alert_calls[0].kwargs["outbox_id"] == paused_row.id
     assert alert_calls[0].kwargs["reason"] == "no_online_bindings"
     assert alert_calls[0].kwargs["delivery_status"] == "undelivered"
+    error_log.assert_not_called()
+
+
+async def test_clean_delivery_writes_zero_outcome_rows(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A clean first-attempt delivery where every binding starts writes zero
+    rows to trigger_dispatch_outcome so only retries and drops hit the table."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    await _bind_agent(outbox, fx)
+    row = await _enqueue(outbox, fx)
+    await outbox.commit()
+
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.delivered, result.partial, result.undelivered) == (1, 0, 0)
+    assert await _row(outbox, row.id) is None
+    assert starts.workflow.await_count == 1
+    assert starts.agent.await_count == 1
+    assert await _all_outcomes(outbox, row.id) == []
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {("delivered",): 1}

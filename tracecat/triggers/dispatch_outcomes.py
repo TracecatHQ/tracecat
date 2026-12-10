@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat.db.models import TriggerDispatchOutcome
 from tracecat.triggers.dispatch_types import (
     AgentTarget,
-    BindingOutcome,
     BindingOutcomeStatus,
     ClaimedRow,
     ExtensionTarget,
@@ -41,7 +40,6 @@ FINAL_ATTEMPT_DEADLINE_ERROR = "Batch start deadline passed on final attempt"
 ENTITLEMENT_MISSING_ERROR = "Organization lacks the required entitlement"
 NO_ONLINE_BINDINGS_ERROR = "No matching online bindings or trigger is offline"
 ROW_LEVEL_TARGET_TYPE = "none"
-_MAX_SENSITIVE_PAYLOAD_VALUES = 64
 
 
 class OutcomeRowValues(TypedDict):
@@ -86,15 +84,29 @@ def target_type_name(target: Target) -> str:
             return target_type
 
 
-def payload_sensitive_values(payload: dict[str, object]) -> tuple[str, ...]:
-    """Top-level string values from an event payload for error-text redaction."""
-    values: list[str] = []
-    for value in payload.values():
-        if isinstance(value, str) and len(value) >= 4:
-            values.append(value)
-            if len(values) >= _MAX_SENSITIVE_PAYLOAD_VALUES:
-                break
-    return tuple(values)
+def _outcome_row(
+    row: ClaimedRow,
+    *,
+    trigger_id: uuid.UUID | None,
+    binding_id: uuid.UUID | None,
+    target_type: str,
+    status: BindingOutcomeStatus,
+    last_error: str | None,
+    attempts: int = 1,
+) -> OutcomeRowValues:
+    """Build one ``trigger_dispatch_outcome`` upsert payload for ``row``."""
+    return OutcomeRowValues(
+        workspace_id=row.workspace_id,
+        outbox_id=row.id,
+        trigger_id=trigger_id,
+        binding_id=binding_id,
+        occurrence_key=row.occurrence_key,
+        kind=row.kind,
+        target_type=target_type,
+        status=status.value,
+        attempts=attempts,
+        last_error=last_error,
+    )
 
 
 def classify_row_delivery_status(
@@ -123,8 +135,16 @@ def build_row_finalization(
     *,
     is_deleted: bool,
     is_stopped: bool,
+    promote_error: str | None = None,
 ) -> RowFinalization:
-    """Compute one fenced row's persistence writes, delivery status, and alert."""
+    """Compute one fenced row's persistence writes, delivery status, and alert.
+
+    Handles finished (``is_deleted``), stopped (``is_stopped``, including
+    final-attempt lease expiry via ``terminal_drop_reason="lease_expired_at_cap"``),
+    and retrying/handed-off rows. Clean first-attempt deliveries (deleted, every
+    binding started, no prior outcome rows) skip persistence entirely so only
+    retries and drops write to ``trigger_dispatch_outcome``.
+    """
     combined: dict[uuid.UUID, BindingOutcomeStatus] = dict(prior)
     upsert_rows: list[OutcomeRowValues] = []
     newly_dropped_ids: list[uuid.UUID] = []
@@ -137,16 +157,12 @@ def build_row_finalization(
             else bo.status
         )
         upsert_rows.append(
-            OutcomeRowValues(
-                workspace_id=row.workspace_id,
-                outbox_id=row.id,
+            _outcome_row(
+                row,
                 trigger_id=bo.trigger_id,
                 binding_id=bo.binding_id,
-                occurrence_key=row.occurrence_key,
-                kind=row.kind,
                 target_type=bo.target_type,
-                status=final_status.value,
-                attempts=1,
+                status=final_status,
                 last_error=bo.error,
             )
         )
@@ -170,16 +186,12 @@ def build_row_finalization(
     )
     for target in outcome.deferred_targets:
         upsert_rows.append(
-            OutcomeRowValues(
-                workspace_id=row.workspace_id,
-                outbox_id=row.id,
+            _outcome_row(
+                row,
                 trigger_id=target.trigger_id,
                 binding_id=target.binding_id,
-                occurrence_key=row.occurrence_key,
-                kind=row.kind,
                 target_type=target_type_name(target),
-                status=deferred_status.value,
-                attempts=1,
+                status=deferred_status,
                 last_error=deferred_error,
             )
         )
@@ -201,7 +213,9 @@ def build_row_finalization(
         ]
         if leftover_failed:
             promote_retryable = True
-            if is_deleted:
+            if promote_error is not None:
+                promote_retryable_error = promote_error
+            elif is_deleted:
                 promote_retryable_error = (
                     outcome.terminal_drop_error or REMOVED_BINDING_ERROR
                 )
@@ -241,15 +255,12 @@ def build_row_finalization(
             alert_error = outcome.terminal_drop_error
             if not all_dropped_ids:
                 upsert_rows.append(
-                    OutcomeRowValues(
-                        workspace_id=row.workspace_id,
-                        outbox_id=row.id,
+                    _outcome_row(
+                        row,
                         trigger_id=row.trigger_id,
                         binding_id=None,
-                        occurrence_key=row.occurrence_key,
-                        kind=row.kind,
                         target_type=ROW_LEVEL_TARGET_TYPE,
-                        status=BindingOutcomeStatus.DROPPED.value,
+                        status=BindingOutcomeStatus.DROPPED,
                         attempts=max(row.attempts, 1),
                         last_error=outcome.terminal_drop_error,
                     )
@@ -262,29 +273,37 @@ def build_row_finalization(
                 alert_error = (
                     "; ".join(newly_dropped_errors) if newly_dropped_errors else None
                 )
+            elif not prior and delivery_status is RowDeliveryStatus.DELIVERED:
+                # Clean first-attempt delivery: skip writing outcome rows.
+                upsert_rows.clear()
     elif is_stopped:
         is_terminal = True
-        delivery_status = (
-            classify_row_delivery_status(list(combined.values()))
-            if combined
-            else RowDeliveryStatus.UNDELIVERED
-        )
-        alert_reason = "attempt_cap_reached"
+        alert_reason = outcome.terminal_drop_reason or "attempt_cap_reached"
+        if alert_reason == "lease_expired_at_cap":
+            # Final-attempt lease expiry never finished delivering all bindings.
+            delivery_status = (
+                RowDeliveryStatus.PARTIAL
+                if started_ids
+                else RowDeliveryStatus.UNDELIVERED
+            )
+        else:
+            delivery_status = (
+                classify_row_delivery_status(list(combined.values()))
+                if combined
+                else RowDeliveryStatus.UNDELIVERED
+            )
         alert_dropped_ids = all_dropped_ids
         alert_error = outcome.error
         if not all_dropped_ids:
             upsert_rows.append(
-                OutcomeRowValues(
-                    workspace_id=row.workspace_id,
-                    outbox_id=row.id,
+                _outcome_row(
+                    row,
                     trigger_id=row.trigger_id,
                     binding_id=None,
-                    occurrence_key=row.occurrence_key,
-                    kind=row.kind,
                     target_type=ROW_LEVEL_TARGET_TYPE,
-                    status=BindingOutcomeStatus.DROPPED.value,
+                    status=BindingOutcomeStatus.DROPPED,
                     attempts=max(row.attempts, 1),
-                    last_error=outcome.error,
+                    last_error=outcome.terminal_drop_error or outcome.error,
                 )
             )
     else:
@@ -308,109 +327,6 @@ def build_row_finalization(
         alert_dropped_ids=alert_dropped_ids,
         alert_started_ids=started_ids,
         alert_error=alert_error,
-    )
-
-
-def build_lease_expired_finalization(
-    row: ClaimedRow,
-    prior: dict[uuid.UUID, BindingOutcomeStatus],
-    *,
-    matched_targets: Sequence[Target],
-    skipped_outcomes: Sequence[BindingOutcome],
-    last_error: str | None,
-    lease_expired_error: str,
-    max_error_length: int,
-) -> RowFinalization:
-    """Compute finalization for a row stopped in ``claim_rows`` after lease expiry."""
-    combined: dict[uuid.UUID, BindingOutcomeStatus] = dict(prior)
-    upsert_rows: list[OutcomeRowValues] = []
-    fallback_error = (last_error or lease_expired_error)[:max_error_length]
-
-    promote_retryable = False
-    for bid, status in list(combined.items()):
-        if status is BindingOutcomeStatus.RETRYABLE_FAILED:
-            promote_retryable = True
-            combined[bid] = BindingOutcomeStatus.DROPPED
-
-    for target in matched_targets:
-        if target.binding_id in combined:
-            continue
-        combined[target.binding_id] = BindingOutcomeStatus.DROPPED
-        upsert_rows.append(
-            OutcomeRowValues(
-                workspace_id=row.workspace_id,
-                outbox_id=row.id,
-                trigger_id=target.trigger_id,
-                binding_id=target.binding_id,
-                occurrence_key=row.occurrence_key,
-                kind=row.kind,
-                target_type=target_type_name(target),
-                status=BindingOutcomeStatus.DROPPED.value,
-                attempts=1,
-                last_error=fallback_error,
-            )
-        )
-
-    for bo in skipped_outcomes:
-        if bo.binding_id in combined:
-            continue
-        combined[bo.binding_id] = BindingOutcomeStatus.DROPPED
-        upsert_rows.append(
-            OutcomeRowValues(
-                workspace_id=row.workspace_id,
-                outbox_id=row.id,
-                trigger_id=bo.trigger_id,
-                binding_id=bo.binding_id,
-                occurrence_key=row.occurrence_key,
-                kind=row.kind,
-                target_type=bo.target_type,
-                status=BindingOutcomeStatus.DROPPED.value,
-                attempts=1,
-                last_error=(bo.error or fallback_error)[:max_error_length],
-            )
-        )
-
-    started_ids = tuple(
-        bid
-        for bid, status in combined.items()
-        if status is BindingOutcomeStatus.STARTED
-    )
-    dropped_ids = tuple(
-        bid
-        for bid, status in combined.items()
-        if status is BindingOutcomeStatus.DROPPED
-    )
-    if not dropped_ids:
-        upsert_rows.append(
-            OutcomeRowValues(
-                workspace_id=row.workspace_id,
-                outbox_id=row.id,
-                trigger_id=row.trigger_id,
-                binding_id=None,
-                occurrence_key=row.occurrence_key,
-                kind=row.kind,
-                target_type=ROW_LEVEL_TARGET_TYPE,
-                status=BindingOutcomeStatus.DROPPED.value,
-                attempts=max(row.attempts, 1),
-                last_error=fallback_error,
-            )
-        )
-    # A row stopped by final-attempt lease expiry never finished delivering all
-    # bindings, so it is partial if any binding started, else undelivered.
-    delivery_status = (
-        RowDeliveryStatus.PARTIAL if started_ids else RowDeliveryStatus.UNDELIVERED
-    )
-    return RowFinalization(
-        row=row,
-        upsert_rows=tuple(upsert_rows),
-        promote_retryable=promote_retryable,
-        promote_retryable_error=lease_expired_error if promote_retryable else None,
-        is_terminal=True,
-        delivery_status=delivery_status,
-        alert_reason="lease_expired_at_cap",
-        alert_dropped_ids=dropped_ids,
-        alert_started_ids=started_ids,
-        alert_error=last_error,
     )
 
 

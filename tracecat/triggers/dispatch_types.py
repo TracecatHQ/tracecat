@@ -18,6 +18,7 @@ type TerminalDropReason = Literal[
     "lease_expired_at_cap",
     "permanent_match_error",
     "no_online_bindings",
+    "entitlement_missing",
 ]
 
 
