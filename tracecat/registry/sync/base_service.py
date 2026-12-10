@@ -253,7 +253,7 @@ class BaseRegistrySyncService[
     def _generate_collision_version(self, base_version: str) -> str:
         """Append a unique local collision label without changing the release."""
         suffix = datetime.now(UTC).strftime("%Y%m%d%H%M%S%f")
-        tiebreaker = cast(int, uuid.uuid4().int) % 1_000_000
+        tiebreaker = uuid.uuid4().int % 1_000_000
         collision_label = f"collision.{suffix}.{tiebreaker:06d}"
         separator = "." if "+" in base_version else "+"
         return f"{base_version}{separator}{collision_label}"

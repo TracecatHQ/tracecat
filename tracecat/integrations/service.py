@@ -2914,7 +2914,7 @@ class IntegrationService(BaseWorkspaceService):
         is_mcp_provider = issubclass(provider_impl, MCPAuthProvider)
         if not is_mcp_provider:
             return
-        mcp_provider_impl = cast(type[MCPAuthProvider], provider_impl)
+        mcp_provider_impl = provider_impl
 
         catalog_entry = get_platform_mcp_catalog_entry_by_provider_id(
             mcp_provider_impl.id,
