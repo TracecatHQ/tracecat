@@ -77,6 +77,7 @@ from tracecat.agent.common.types import (
     MCPServerToolSummary,
     MCPStdioServerConfig,
     MCPToolDefinition,
+    SandboxAgentConfig,
     SessionLine,
     requires_sandbox_internet_access,
 )
@@ -85,7 +86,10 @@ from tracecat.agent.error_policy import (
     agent_runtime_failure,
 )
 from tracecat.agent.gateway_providers import is_gateway_provider
-from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.llm_routing import (
+    get_agent_request_model,
+    get_subagent_request_model,
+)
 from tracecat.agent.mcp.metadata import (
     PROXY_TOOL_CALL_ID_KEY,
     PROXY_TOOL_METADATA_KEY,
@@ -404,8 +408,11 @@ TRUSTED_MCP_BRIDGE_URL = f"http://127.0.0.1:{TRACECAT__AGENT_MCP_BRIDGE_PORT}/mc
 # Increase the SDK's stdout/stderr capture buffer above its default 1 MiB so
 # larger tool responses do not truncate during agent execution.
 CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES = 5 * 1024 * 1024
-CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW = "128000"
-
+# Fallback compact window for gateway models whose catalog row has no window.
+CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW = 128_000
+# The CLI's window and max_tokens per request for a model it does not know.
+CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW = 200_000
+CLAUDE_CODE_DEFAULT_MAX_OUTPUT_TOKENS = 32_000
 # Cap on how many times the CLI may re-invoke the model to satisfy a Stop hook
 # (e.g. structured-output schema validation). Without a cap the CLI can death-loop
 # when the model keeps emitting output that fails validation.
@@ -1619,14 +1626,7 @@ class ClaudeAgentRuntime:
             definitions[subagent.alias] = AgentDefinition(
                 description=subagent.description,
                 prompt=subagent_prompt,
-                model=(
-                    subagent.model_route
-                    or get_litellm_route_model(
-                        model_provider=subagent.config.model_provider,
-                        model_name=subagent.config.model_name,
-                        passthrough=subagent.config.passthrough,
-                    )
-                ),
+                model=get_subagent_request_model(subagent),
                 tools=allowed_tools,
                 mcpServers=mcp_server_configs or None,
                 disallowedTools=disallowed_tools,
@@ -1742,15 +1742,52 @@ class ClaudeAgentRuntime:
         return sandbox_settings
 
     @staticmethod
+    def _token_limit_env(
+        root_config: SandboxAgentConfig,
+        subagent_configs: Sequence[SandboxAgentConfig],
+    ) -> dict[str, str]:
+        """Size the CLI from catalog token limits for the smallest agent model.
+
+        Subagents share the CLI's process env. The CLI applies the context
+        size only to models it does not know and clamps the compact window to
+        what it knows for its own.
+        """
+
+        def context_window(config: SandboxAgentConfig) -> int:
+            if config.max_input_tokens:
+                return config.max_input_tokens
+            if is_gateway_provider(config.model_provider):
+                return CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW
+            return CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW
+
+        configs = [root_config, *subagent_configs]
+        env: dict[str, str] = {}
+        smallest_window = str(min(map(context_window, configs)))
+        if any(config.max_input_tokens for config in configs):
+            env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = smallest_window
+            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = smallest_window
+        elif any(is_gateway_provider(config.model_provider) for config in configs):
+            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = smallest_window
+        # Lower max_tokens only for models that cannot emit the CLI default.
+        smallest_output_cap = min(
+            (c.max_output_tokens for c in configs if c.max_output_tokens), default=None
+        )
+        if (
+            smallest_output_cap is not None
+            and smallest_output_cap < CLAUDE_CODE_DEFAULT_MAX_OUTPUT_TOKENS
+        ):
+            env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(smallest_output_cap)
+        return env
+
+    @staticmethod
     def _sdk_env(payload: RuntimeInitPayload) -> dict[str, str]:
         """Return child-process environment overrides for the Claude SDK."""
         env = {"ANTHROPIC_AUTH_TOKEN": payload.llm_gateway_auth_token}
-        # Gateway providers serve models the CLI cannot size, so pin a
-        # conservative auto-compact window instead of the Claude default.
-        if is_gateway_provider(payload.config.model_provider):
-            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = (
-                CUSTOM_MODEL_PROVIDER_AUTO_COMPACT_WINDOW
+        env.update(
+            ClaudeAgentRuntime._token_limit_env(
+                payload.config, [agent.config for agent in payload.subagents]
             )
+        )
         # Claude Code adds an attribution block (x-anthropic-billing-header) with
         # a per-request hash to the system prompt. That breaks prompt caching on
         # non-Anthropic providers, so turn it off there.
@@ -1820,11 +1857,7 @@ class ClaudeAgentRuntime:
             ),
             setting_sources=["user"],
             env=self._sdk_env(payload),
-            model=get_litellm_route_model(
-                model_provider=payload.config.model_provider,
-                model_name=payload.config.model_name,
-                passthrough=payload.config.passthrough,
-            ),
+            model=get_agent_request_model(payload.config),
             system_prompt=system_prompt,
             mcp_servers=mcp_servers,
             allowed_tools=self._root_allowed_tools(

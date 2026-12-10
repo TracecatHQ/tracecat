@@ -19,6 +19,7 @@ from litellm.exceptions import (
     APIConnectionError,
     AuthenticationError,
     BadGatewayError,
+    ContextWindowExceededError,
     InternalServerError,
     MidStreamFallbackError,
     PermissionDeniedError,
@@ -522,6 +523,12 @@ class _GatewayUnavailableHTTPException(HTTPException):
     type = "tracecat_llm_deployment_unavailable"
 
 
+class _ContextWindowExceededHTTPException(HTTPException):
+    """Type a prompt the provider rejected as larger than the model's context window."""
+
+    type = "tracecat_llm_context_window_exceeded"
+
+
 class _ProviderUnavailableHTTPException(HTTPException):
     """Attribute an upstream provider 5xx or connection failure to the provider."""
 
@@ -722,6 +729,12 @@ class TracecatCallbackHandler(CustomLogger):
                     else 502
                 ),
                 detail="The LLM provider is temporarily unavailable; retry later",
+            )
+        elif isinstance(original_exception, ContextWindowExceededError):
+            replacement = _ContextWindowExceededHTTPException(
+                status_code=400,
+                # Runtimes detect overflow by these phrases; keep both.
+                detail="Prompt is too long: the request exceeds the model's context window",
             )
         else:
             return None

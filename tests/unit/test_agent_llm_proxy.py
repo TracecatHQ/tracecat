@@ -3299,6 +3299,153 @@ async def test_routing_plan_invalid_diagnostic_token_does_not_block_forwarding(
     assert len(errors) == 1
 
 
+def test_routing_plan_keys_context_windows_by_request_model() -> None:
+    plan = build_llm_routing_plan(
+        SandboxAgentConfig(
+            model_name="synthetic-root", model_provider="openai", max_input_tokens=1000
+        ),
+        [
+            SandboxSubagentConfig(
+                alias="scoped",
+                description="Scoped.",
+                prompt="Scoped.",
+                config=SandboxAgentConfig(
+                    model_name="synthetic-child",
+                    model_provider="openai",
+                    max_input_tokens=2000,
+                ),
+                mcp_auth_token="synthetic-token",
+                model_route="synthetic-child-route",
+            ),
+            SandboxSubagentConfig(
+                alias="unsized",
+                description="Unsized.",
+                prompt="Unsized.",
+                config=SandboxAgentConfig(
+                    model_name="synthetic-unsized", model_provider="openai"
+                ),
+                mcp_auth_token="synthetic-token",
+            ),
+        ],
+    )
+
+    assert plan.max_input_tokens_by_model == {
+        get_litellm_route_model(
+            model_provider="openai", model_name="synthetic-root"
+        ): 1000,
+        "synthetic-child-route": 2000,
+    }
+
+
+def test_routing_plan_keeps_the_smallest_window_of_agents_sharing_a_route() -> None:
+    def subagent(alias: str, max_input_tokens: int | None) -> SandboxSubagentConfig:
+        return SandboxSubagentConfig(
+            alias=alias,
+            description="Shared.",
+            prompt="Shared.",
+            config=SandboxAgentConfig(
+                model_name="synthetic-shared",
+                model_provider="openai",
+                max_input_tokens=max_input_tokens,
+            ),
+            mcp_auth_token="synthetic-token",
+        )
+
+    plan = build_llm_routing_plan(
+        SandboxAgentConfig(
+            model_name="synthetic-shared",
+            model_provider="openai",
+            max_input_tokens=5000,
+        ),
+        [subagent("small", 1000), subagent("unsized", None), subagent("large", 9000)],
+    )
+
+    assert plan.max_input_tokens_by_model == {
+        get_litellm_route_model(
+            model_provider="openai", model_name="synthetic-shared"
+        ): 1000,
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("max_input_tokens", "message"),
+    [
+        pytest.param(
+            200_000,
+            "The prompt exceeds the context window of 200,000 tokens for model "
+            "synthetic-model; start a new session or reduce the input",
+            id="catalog-window",
+        ),
+        pytest.param(
+            None,
+            "The prompt exceeds the context window for model synthetic-model; "
+            "start a new session or reduce the input",
+            id="no-catalog-window",
+        ),
+    ],
+)
+async def test_context_window_overflow_names_the_model_limit(
+    tmp_path: Path, max_input_tokens: int | None, message: str
+) -> None:
+    plan = await materialize_routing_plan(
+        build_llm_routing_plan(
+            SandboxAgentConfig(
+                model_name="synthetic-model",
+                # No LiteLLM route prefix, so the request model is the route key.
+                model_provider="synthetic-provider",
+                max_input_tokens=max_input_tokens,
+            )
+        ),
+        None,
+    )
+
+    response_text, errors = await _forward(
+        tmp_path,
+        lambda request: httpx.Response(
+            400, json={"error": {"type": "tracecat_llm_context_window_exceeded"}}
+        ),
+        _request(b'{"model":"synthetic-model"}'),
+        routing_plan=plan,
+    )
+
+    assert response_text.startswith("HTTP/1.1 400")
+    assert len(errors) == 1
+    classification = errors[0].classification
+    assert classification.kind is RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.message == message
+
+
+@pytest.mark.parametrize(
+    ("direct", "error"),
+    [
+        pytest.param(
+            False, {"type": "tracecat_llm_context_window_exceeded"}, id="managed"
+        ),
+        pytest.param(
+            True,
+            {"type": "invalid_request_error", "code": "context_length_exceeded"},
+            id="direct-openai-code",
+        ),
+    ],
+)
+def test_context_window_overflow_classification(
+    direct: bool, error: dict[str, str]
+) -> None:
+    classification = _http_error_classification(
+        400,
+        route_is_direct=direct,
+        body=orjson.dumps({"error": error}),
+        model="synthetic-model",
+        max_input_tokens=32_768,
+    )
+
+    assert classification.kind is RuntimeErrorKind.AGENT_LLM_CONTEXT_WINDOW_EXCEEDED
+    assert "32,768 tokens" in classification.message
+
+
 @pytest.fixture
 def span_exporter(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemorySpanExporter]:
     # Initialization replaces the process-global propagator; restore it after.

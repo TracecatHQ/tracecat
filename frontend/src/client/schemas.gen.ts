@@ -43032,6 +43032,7 @@ export const $RuntimeErrorKind = {
     "agent.llm.gateway_auth_failed",
     "agent.llm.provider_auth_failed",
     "agent.llm.budget_exceeded",
+    "agent.llm.context_window_exceeded",
     "agent.llm.rate_limited",
     "agent.llm.read_timeout",
     "agent.llm.stream_interrupted",
