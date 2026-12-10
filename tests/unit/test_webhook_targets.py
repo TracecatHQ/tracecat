@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import FastAPI, Request
@@ -31,6 +31,7 @@ from tracecat.db.models import (
     AgentPreset,
     EventOutbox,
     TriggerBinding,
+    TriggerDispatchOutcome,
     Webhook,
     Workflow,
     WorkflowDefinition,
@@ -1264,3 +1265,104 @@ async def test_webhook_targets_record_dispatch_starts_metric(
         ("agent", "queued"): 1,
     }
     provider.shutdown()
+
+
+async def test_inline_webhook_drop_persists_outcomes_and_emits_terminal_drop_alert(
+    outbox: AsyncSession,
+    triggers: TriggersService,
+    svc_workspace: Workspace,
+    plan: Plan,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An inline webhook request that starts two workflows and permanently drops
+    an oversized agent message persists per-binding outcomes, classifies the row
+    as partial, and emits a terminal-drop owner alert."""
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    meter = provider.get_meter("tracecat.triggers")
+    monkeypatch.setattr(
+        dispatch,
+        "_DELIVERY_OUTCOMES",
+        meter.create_counter("triggers.dispatch.delivery_outcomes"),
+    )
+    monkeypatch.setattr(
+        dispatch,
+        "_TERMINAL_DROPS",
+        meter.create_counter("triggers.dispatch.terminal_drops"),
+    )
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+
+    try:
+        setup = await _webhook_with_targets(outbox, triggers, plan)
+        response = await start_webhook_targets(
+            workspace_id=svc_workspace.id,
+            organization_id=svc_workspace.organization_id,
+            trigger_id=setup.trigger_id,
+            events=[WebhookEvent(body={"text": "<" * 200_000})],
+        )
+
+        assert {_target(run): run["status"] for run in response["runs"]} == {
+            _wf(setup.own): "started",
+            _wf(setup.other): "started",
+            "agent": "dropped",
+        }
+        assert await _outbox_rows(outbox) == []
+
+        outcomes = list(
+            (
+                await outbox.scalars(
+                    select(TriggerDispatchOutcome).where(
+                        TriggerDispatchOutcome.workspace_id == svc_workspace.id,
+                        TriggerDispatchOutcome.trigger_id == setup.trigger_id,
+                    )
+                )
+            ).all()
+        )
+        by_binding = {row.binding_id: row for row in outcomes}
+        assert set(by_binding) == {
+            setup.own_binding,
+            setup.other_binding,
+            setup.agent_binding,
+        }
+        assert by_binding[setup.own_binding].status == "started"
+        assert by_binding[setup.other_binding].status == "started"
+        assert by_binding[setup.agent_binding].status == "dropped"
+        assert by_binding[setup.agent_binding].last_error is not None
+
+        alert_calls = [
+            call
+            for call in error_log.call_args_list
+            if call.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+        ]
+        assert len(alert_calls) == 1
+        assert alert_calls[0].kwargs["delivery_status"] == "partial"
+        assert alert_calls[0].kwargs["reason"] == "permanent_drop"
+        assert alert_calls[0].kwargs["dropped_binding_ids"] == [
+            str(setup.agent_binding)
+        ]
+        assert alert_calls[0].kwargs["started_binding_ids"] == sorted(
+            [str(setup.own_binding), str(setup.other_binding)]
+        )
+
+        data = reader.get_metrics_data()
+        assert data is not None
+        terminal_counts: dict[tuple[str, str], int] = {}
+        delivery_counts: dict[str, int] = {}
+        for resource_metrics in data.resource_metrics:
+            for scope_metrics in resource_metrics.scope_metrics:
+                for metric in scope_metrics.metrics:
+                    for point in metric.data.data_points:
+                        assert isinstance(point, NumberDataPoint)
+                        attrs = point.attributes or {}
+                        if metric.name == "triggers.dispatch.terminal_drops":
+                            terminal_counts[
+                                (str(attrs["reason"]), str(attrs["delivery_status"]))
+                            ] = int(point.value)
+                        elif metric.name == "triggers.dispatch.delivery_outcomes":
+                            delivery_counts[str(attrs["status"])] = int(point.value)
+        assert delivery_counts == {"partial": 1}
+        assert terminal_counts == {("permanent_drop", "partial"): 1}
+    finally:
+        provider.shutdown()

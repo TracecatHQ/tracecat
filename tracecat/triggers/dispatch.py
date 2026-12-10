@@ -217,7 +217,7 @@ def _emit_terminal_drop_alert(
     )
 
 
-def _report_finalizations(
+def report_finalizations(
     finalizations: Sequence[RowFinalization],
 ) -> tuple[int, int]:
     """Emit delivery outcome metrics and terminal-drop alerts after commit.
@@ -559,7 +559,7 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
     }
     await session.commit()
     if stopped_finalizations:
-        _report_finalizations(stopped_finalizations)
+        report_finalizations(stopped_finalizations)
     # Keep the pick's order, so starts queue in workspace turns.
     return [claimed[row_id] for row_id in ids if row_id in claimed]
 
@@ -1318,7 +1318,7 @@ class TriggerOutboxDispatcher:
         await persist_finalizations(session, finalizations)
         await session.commit()
 
-        partial, undelivered = _report_finalizations(finalizations)
+        partial, undelivered = report_finalizations(finalizations)
         return _FinishSummary(
             stopped=len(fenced_stopped),
             partial=partial,
