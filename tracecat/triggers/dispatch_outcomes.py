@@ -39,6 +39,8 @@ REMOVED_BINDING_ERROR = "Binding was disabled or removed before retry"
 DEFERRED_DEADLINE_ERROR = "Deferred: batch start deadline passed"
 FINAL_ATTEMPT_DEADLINE_ERROR = "Batch start deadline passed on final attempt"
 ENTITLEMENT_MISSING_ERROR = "Organization lacks the required entitlement"
+NO_ONLINE_BINDINGS_ERROR = "No matching online bindings or trigger is offline"
+ROW_LEVEL_TARGET_TYPE = "none"
 _MAX_SENSITIVE_PAYLOAD_VALUES = 64
 
 
@@ -47,8 +49,8 @@ class OutcomeRowValues(TypedDict):
 
     workspace_id: uuid.UUID
     outbox_id: int
-    trigger_id: uuid.UUID
-    binding_id: uuid.UUID
+    trigger_id: uuid.UUID | None
+    binding_id: uuid.UUID | None
     occurrence_key: str
     kind: str
     target_type: str
@@ -228,15 +230,30 @@ def build_row_finalization(
 
     if is_deleted:
         is_terminal = True
-        if outcome.terminal_drop_error is not None:
+        if outcome.terminal_drop_reason is not None:
             delivery_status = (
                 RowDeliveryStatus.PARTIAL
                 if started_ids
                 else RowDeliveryStatus.UNDELIVERED
             )
-            alert_reason = "permanent_match_error"
+            alert_reason = outcome.terminal_drop_reason
             alert_dropped_ids = all_dropped_ids
             alert_error = outcome.terminal_drop_error
+            if not all_dropped_ids:
+                upsert_rows.append(
+                    OutcomeRowValues(
+                        workspace_id=row.workspace_id,
+                        outbox_id=row.id,
+                        trigger_id=row.trigger_id,
+                        binding_id=None,
+                        occurrence_key=row.occurrence_key,
+                        kind=row.kind,
+                        target_type=ROW_LEVEL_TARGET_TYPE,
+                        status=BindingOutcomeStatus.DROPPED.value,
+                        attempts=max(row.attempts, 1),
+                        last_error=outcome.terminal_drop_error,
+                    )
+                )
         else:
             delivery_status = classify_row_delivery_status(list(combined.values()))
             if newly_dropped_ids:
@@ -255,6 +272,21 @@ def build_row_finalization(
         alert_reason = "attempt_cap_reached"
         alert_dropped_ids = all_dropped_ids
         alert_error = outcome.error
+        if not all_dropped_ids:
+            upsert_rows.append(
+                OutcomeRowValues(
+                    workspace_id=row.workspace_id,
+                    outbox_id=row.id,
+                    trigger_id=row.trigger_id,
+                    binding_id=None,
+                    occurrence_key=row.occurrence_key,
+                    kind=row.kind,
+                    target_type=ROW_LEVEL_TARGET_TYPE,
+                    status=BindingOutcomeStatus.DROPPED.value,
+                    attempts=max(row.attempts, 1),
+                    last_error=outcome.error,
+                )
+            )
     else:
         is_terminal = False
         delivery_status = classify_row_delivery_status(list(combined.values()))
@@ -348,6 +380,21 @@ def build_lease_expired_finalization(
         for bid, status in combined.items()
         if status is BindingOutcomeStatus.DROPPED
     )
+    if not dropped_ids:
+        upsert_rows.append(
+            OutcomeRowValues(
+                workspace_id=row.workspace_id,
+                outbox_id=row.id,
+                trigger_id=row.trigger_id,
+                binding_id=None,
+                occurrence_key=row.occurrence_key,
+                kind=row.kind,
+                target_type=ROW_LEVEL_TARGET_TYPE,
+                status=BindingOutcomeStatus.DROPPED.value,
+                attempts=max(row.attempts, 1),
+                last_error=fallback_error,
+            )
+        )
     # A row stopped by final-attempt lease expiry never finished delivering all
     # bindings, so it is partial if any binding started, else undelivered.
     delivery_status = (
@@ -378,34 +425,45 @@ async def load_prior_outcomes(
             TriggerDispatchOutcome.outbox_id,
             TriggerDispatchOutcome.binding_id,
             TriggerDispatchOutcome.status,
-        ).where(TriggerDispatchOutcome.outbox_id.in_(outbox_ids))
+        ).where(
+            TriggerDispatchOutcome.outbox_id.in_(outbox_ids),
+            TriggerDispatchOutcome.binding_id.is_not(None),
+        )
     )
     prior: dict[int, dict[uuid.UUID, BindingOutcomeStatus]] = {}
     for outbox_id, binding_id, status in rows.tuples():
-        prior.setdefault(outbox_id, {})[binding_id] = BindingOutcomeStatus(status)
+        if binding_id is not None:
+            prior.setdefault(outbox_id, {})[binding_id] = BindingOutcomeStatus(status)
     return prior
 
 
 async def upsert_binding_outcomes(
     session: AsyncSession, values: Sequence[OutcomeRowValues]
 ) -> None:
-    """Upsert per-binding outcomes monotonically inside the caller's tx."""
+    """Upsert per-binding and row-level outcomes monotonically inside one tx."""
     if not values:
         return
-    # Deduplicate by (outbox_id, binding_id) so ON CONFLICT DO UPDATE never
-    # sees the same key twice in one statement.
-    deduped: dict[tuple[int, uuid.UUID], OutcomeRowValues] = {}
+    # Deduplicate by key so ON CONFLICT DO UPDATE never sees a key twice in one
+    # statement; split per-binding rows from row-level (binding_id IS NULL) rows.
+    deduped_bindings: dict[tuple[int, uuid.UUID], OutcomeRowValues] = {}
+    deduped_row_level: dict[int, OutcomeRowValues] = {}
     for item in values:
-        deduped[(item["outbox_id"], item["binding_id"])] = item
-    rows_list = list(deduped.values())
-    for start in range(0, len(rows_list), OUTCOME_UPSERT_CHUNK_SIZE):
-        chunk = rows_list[start : start + OUTCOME_UPSERT_CHUNK_SIZE]
+        binding_id = item["binding_id"]
+        if binding_id is not None:
+            deduped_bindings[(item["outbox_id"], binding_id)] = item
+        else:
+            deduped_row_level[item["outbox_id"]] = item
+
+    binding_list = list(deduped_bindings.values())
+    for start in range(0, len(binding_list), OUTCOME_UPSERT_CHUNK_SIZE):
+        chunk = binding_list[start : start + OUTCOME_UPSERT_CHUNK_SIZE]
         stmt = pg_insert(TriggerDispatchOutcome).values(chunk)
         stmt = stmt.on_conflict_do_update(
             index_elements=[
                 TriggerDispatchOutcome.outbox_id,
                 TriggerDispatchOutcome.binding_id,
             ],
+            index_where=TriggerDispatchOutcome.binding_id.is_not(None),
             set_={
                 "status": stmt.excluded.status,
                 "attempts": TriggerDispatchOutcome.attempts + 1,
@@ -414,6 +472,16 @@ async def upsert_binding_outcomes(
             },
             where=TriggerDispatchOutcome.status
             == BindingOutcomeStatus.RETRYABLE_FAILED.value,
+        )
+        await session.execute(stmt)
+
+    row_level_list = list(deduped_row_level.values())
+    for start in range(0, len(row_level_list), OUTCOME_UPSERT_CHUNK_SIZE):
+        chunk = row_level_list[start : start + OUTCOME_UPSERT_CHUNK_SIZE]
+        stmt = pg_insert(TriggerDispatchOutcome).values(chunk)
+        stmt = stmt.on_conflict_do_nothing(
+            index_elements=[TriggerDispatchOutcome.outbox_id],
+            index_where=TriggerDispatchOutcome.binding_id.is_(None),
         )
         await session.execute(stmt)
 

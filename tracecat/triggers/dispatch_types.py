@@ -17,6 +17,7 @@ type TerminalDropReason = Literal[
     "attempt_cap_reached",
     "lease_expired_at_cap",
     "permanent_match_error",
+    "no_online_bindings",
 ]
 
 
@@ -55,6 +56,7 @@ class RowOutcome:
     deferred: bool = False
     binding_outcomes: tuple[BindingOutcome, ...] = ()
     deferred_targets: tuple[Target, ...] = ()
+    terminal_drop_reason: TerminalDropReason | None = None
     terminal_drop_error: str | None = None
 
 

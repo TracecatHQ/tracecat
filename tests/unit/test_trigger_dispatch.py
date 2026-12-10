@@ -1587,11 +1587,28 @@ async def _outcomes(
     rows = (
         await session.scalars(
             select(TriggerDispatchOutcome)
-            .where(TriggerDispatchOutcome.outbox_id == outbox_id)
+            .where(
+                TriggerDispatchOutcome.outbox_id == outbox_id,
+                TriggerDispatchOutcome.binding_id.is_not(None),
+            )
             .execution_options(populate_existing=True)
         )
     ).all()
-    return {row.binding_id: row for row in rows}
+    return {row.binding_id: row for row in rows if row.binding_id is not None}
+
+
+async def _all_outcomes(
+    session: AsyncSession, outbox_id: int
+) -> list[TriggerDispatchOutcome]:
+    return list(
+        (
+            await session.scalars(
+                select(TriggerDispatchOutcome)
+                .where(TriggerDispatchOutcome.outbox_id == outbox_id)
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+    )
 
 
 def _read_counter(
@@ -2659,3 +2676,108 @@ async def test_missing_extension_dispatcher_records_dropped_outcome_partial_and_
         assert alert_calls[0].kwargs["dropped_binding_ids"] == [str(ext_binding.id)]
     finally:
         load_trigger_extensions.cache_clear()
+
+
+async def test_paused_trigger_and_no_bindings_record_undelivered_and_alert(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row whose trigger is paused or has no online bindings records a durable
+    row-level dropped outcome (binding_id IS NULL), classifies as undelivered,
+    and routes through the terminal-drop owner alert."""
+    paused_fx = await _table_trigger(outbox, svc_workspace.id, status="offline")
+    await _bind_workflow(outbox, paused_fx)
+    paused_row = await _enqueue_table_row(
+        outbox, svc_workspace.id, paused_fx.trigger.id
+    )
+
+    empty_fx = await _table_trigger(outbox, svc_workspace.id, status="online")
+    empty_row = await _enqueue_table_row(outbox, svc_workspace.id, empty_fx.trigger.id)
+    await outbox.commit()
+
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.delivered, result.partial, result.undelivered) == (2, 0, 2)
+    assert await _row(outbox, paused_row.id) is None
+    assert await _row(outbox, empty_row.id) is None
+    starts.workflow.assert_not_awaited()
+
+    for row_obj, trigger_id in (
+        (paused_row, paused_fx.trigger.id),
+        (empty_row, empty_fx.trigger.id),
+    ):
+        (rec,) = await _all_outcomes(outbox, row_obj.id)
+        assert rec.binding_id is None
+        assert rec.trigger_id == trigger_id
+        assert rec.target_type == "none"
+        assert rec.status == BindingOutcomeStatus.DROPPED.value
+        assert rec.last_error == "No matching online bindings or trigger is offline"
+
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {("undelivered",): 2}
+    assert _read_counter(
+        reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+    ) == {("no_online_bindings", "undelivered"): 2}
+    alert_calls = [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 2
+    assert all(c.kwargs["reason"] == "no_online_bindings" for c in alert_calls)
+    assert all(c.kwargs["delivery_status"] == "undelivered" for c in alert_calls)
+
+
+async def test_permanent_start_errors_chain_cap_and_oversize_record_dropped_and_alert(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Permanent start errors (full trigger chain and oversize payload ValueError)
+    persist dropped binding outcomes, classify undelivered, and emit owner alerts."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    binding = await _bind_workflow(outbox, fx)
+    full_chain = [uuid.uuid4() for _ in range(TRIGGER_CHAIN_MAX_LENGTH)]
+    chain_row = await _enqueue(outbox, fx, "in/chain-cap", chain=full_chain)
+    oversize_row = await _enqueue(outbox, fx, "in/oversize")
+    await outbox.commit()
+
+    starts.workflow.side_effect = ValueError("agent payload exceeds size limit")
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.delivered, result.partial, result.undelivered) == (2, 0, 2)
+    assert await _row(outbox, chain_row.id) is None
+    assert await _row(outbox, oversize_row.id) is None
+
+    chain_rec = (await _outcomes(outbox, chain_row.id))[binding.id]
+    assert chain_rec.status == BindingOutcomeStatus.DROPPED.value
+    assert chain_rec.last_error is not None and "TriggerChain" in chain_rec.last_error
+
+    oversize_rec = (await _outcomes(outbox, oversize_row.id))[binding.id]
+    assert oversize_rec.status == BindingOutcomeStatus.DROPPED.value
+    assert (
+        oversize_rec.last_error is not None
+        and "ValueError: agent payload exceeds size limit" in oversize_rec.last_error
+    )
+
+    assert _read_counter(
+        reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+    ) == {("permanent_drop", "undelivered"): 2}
+    alert_calls = [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 2
+    assert all(c.kwargs["reason"] == "permanent_drop" for c in alert_calls)
+    assert all(c.kwargs["delivery_status"] == "undelivered" for c in alert_calls)

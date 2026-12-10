@@ -2697,24 +2697,45 @@ class TriggerEmissionReceipt(Base):
 TRIGGER_DISPATCH_OUTCOME_STATUS_CHECK = (
     "status IN ('started', 'retryable_failed', 'dropped')"
 )
+TRIGGER_DISPATCH_OUTCOME_ROW_LEVEL_CHECK = (
+    "binding_id IS NOT NULL OR status = 'dropped'"
+)
 
 
 class TriggerDispatchOutcome(Base):
-    """Per-binding dispatch outcome for one ``event_outbox`` row.
+    """Per-binding (or row-level) dispatch outcome for one ``event_outbox`` row.
 
     Written in the same transaction that finishes, retries, or stops the
     outbox row. Survives deletion of the delivered ``event_outbox`` row so
     partial and undelivered dispatches leave a durable record instead of
-    vanishing silently. Retries read terminal rows here (``started`` and
-    ``dropped``) so only bindings that still need delivery are re-attempted,
-    using the original ``occurrence_key``.
+    vanishing silently. Retries read terminal per-binding rows here
+    (``started`` and ``dropped``) so only bindings that still need delivery
+    are re-attempted, using the original ``occurrence_key``. Row-level
+    terminal drops with no matched bindings (paused trigger, no online
+    bindings, or permanent matcher failure) persist a ``dropped`` record with
+    ``binding_id IS NULL``.
     """
 
     __tablename__ = "trigger_dispatch_outcome"
     __table_args__ = (
         CheckConstraint(TRIGGER_DISPATCH_OUTCOME_STATUS_CHECK, name="status"),
+        CheckConstraint(
+            TRIGGER_DISPATCH_OUTCOME_ROW_LEVEL_CHECK, name="row_level_drop"
+        ),
         CheckConstraint("attempts >= 1", name="attempts_positive"),
-        UniqueConstraint("outbox_id", "binding_id"),
+        Index(
+            "uq_trigger_dispatch_outcome_outbox_id_binding_id",
+            "outbox_id",
+            "binding_id",
+            unique=True,
+            postgresql_where=text("binding_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_trigger_dispatch_outcome_outbox_id_row_level",
+            "outbox_id",
+            unique=True,
+            postgresql_where=text("binding_id IS NULL"),
+        ),
         Index(
             "ix_trigger_dispatch_outcome_workspace_id_occurrence_key",
             "workspace_id",
@@ -2732,8 +2753,8 @@ class TriggerDispatchOutcome(Base):
         UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
     )
     outbox_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    trigger_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
-    binding_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    trigger_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    binding_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
     occurrence_key: Mapped[str] = mapped_column(String(64), nullable=False)
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     target_type: Mapped[str] = mapped_column(String(32), nullable=False)

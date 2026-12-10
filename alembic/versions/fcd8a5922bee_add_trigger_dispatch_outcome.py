@@ -26,6 +26,7 @@ depends_on: str | Sequence[str] | None = None
 
 _TABLE = "trigger_dispatch_outcome"
 _STATUS_CHECK_SQL = "status IN ('started', 'retryable_failed', 'dropped')"
+_ROW_LEVEL_CHECK_SQL = "binding_id IS NOT NULL OR status = 'dropped'"
 
 
 def _timestamp(name: str) -> sa.Column:
@@ -47,8 +48,8 @@ def upgrade() -> None:
             sa.Column("id", sa.BigInteger(), sa.Identity(always=True), nullable=False),
             sa.Column("workspace_id", sa.UUID(), nullable=False),
             sa.Column("outbox_id", sa.BigInteger(), nullable=False),
-            sa.Column("trigger_id", sa.UUID(), nullable=False),
-            sa.Column("binding_id", sa.UUID(), nullable=False),
+            sa.Column("trigger_id", sa.UUID(), nullable=True),
+            sa.Column("binding_id", sa.UUID(), nullable=True),
             sa.Column("occurrence_key", sa.String(length=64), nullable=False),
             sa.Column("kind", sa.String(length=32), nullable=False),
             sa.Column("target_type", sa.String(length=32), nullable=False),
@@ -68,15 +69,28 @@ def upgrade() -> None:
                 name=op.f(f"ck_{_TABLE}_status"),
             ),
             sa.CheckConstraint(
+                _ROW_LEVEL_CHECK_SQL,
+                name=op.f(f"ck_{_TABLE}_row_level_drop"),
+            ),
+            sa.CheckConstraint(
                 "attempts >= 1",
                 name=op.f(f"ck_{_TABLE}_attempts_positive"),
             ),
             sa.PrimaryKeyConstraint("id", name=op.f(f"pk_{_TABLE}")),
-            sa.UniqueConstraint(
-                "outbox_id",
-                "binding_id",
-                name=op.f(f"uq_{_TABLE}_outbox_id_binding_id"),
-            ),
+        )
+        op.create_index(
+            op.f(f"uq_{_TABLE}_outbox_id_binding_id"),
+            _TABLE,
+            ["outbox_id", "binding_id"],
+            unique=True,
+            postgresql_where=sa.text("binding_id IS NOT NULL"),
+        )
+        op.create_index(
+            op.f(f"uq_{_TABLE}_outbox_id_row_level"),
+            _TABLE,
+            ["outbox_id"],
+            unique=True,
+            postgresql_where=sa.text("binding_id IS NULL"),
         )
         op.create_index(
             op.f(f"ix_{_TABLE}_workspace_id_occurrence_key"),

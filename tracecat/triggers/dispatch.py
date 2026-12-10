@@ -50,6 +50,7 @@ from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.chain import extend_trigger_chain
 from tracecat.triggers.dispatch_outcomes import (
     ENTITLEMENT_MISSING_ERROR,
+    NO_ONLINE_BINDINGS_ERROR,
     TERMINAL_BINDING_STATUSES,
     RowFinalization,
     build_lease_expired_finalization,
@@ -897,9 +898,10 @@ class TriggerOutboxDispatcher:
                     error=err,
                 )
                 return RowOutcome(
+                    terminal_drop_reason="permanent_match_error",
                     terminal_drop_error=f"match {row.kind}: {err}"[
                         :LAST_ERROR_MAX_LENGTH
-                    ]
+                    ],
                 )
             logger.warning(
                 "Trigger handler failed to match row; the row will retry",
@@ -930,7 +932,15 @@ class TriggerOutboxDispatcher:
                     reason="no_installed_handler",
                 )
                 record_extension_skip("no_installed_handler", "dispatch")
-            return RowOutcome(binding_outcomes=tuple(skipped))
+                drop_error = f"No handler installed for trigger kind {row.kind!r}"
+            else:
+                drop_error = NO_ONLINE_BINDINGS_ERROR
+            if skipped:
+                return RowOutcome(binding_outcomes=tuple(skipped))
+            return RowOutcome(
+                terminal_drop_reason="no_online_bindings",
+                terminal_drop_error=drop_error,
+            )
         pending_targets = [
             target
             for target in targets

@@ -261,6 +261,32 @@ def test_constraints_enforce_status_attempts_uniqueness_and_workspace_cascade(
         db.flush()
     assert _violated(exc) == "ck_trigger_dispatch_outcome_attempts_positive"
 
+    # Row-level outcome (binding_id IS NULL) requires status='dropped' and is
+    # unique per outbox_id.
+    with pytest.raises(IntegrityError) as exc, Session(engine) as db, db.begin():
+        row = _outcome(ws_a, outbox_id=206, status="started")
+        row.binding_id = None
+        row.trigger_id = None
+        db.add(row)
+        db.flush()
+    assert _violated(exc) == "ck_trigger_dispatch_outcome_row_level_drop"
+
+    with Session(engine) as db, db.begin():
+        row = _outcome(ws_a, outbox_id=206, status="dropped")
+        row.binding_id = None
+        row.trigger_id = None
+        row.target_type = "none"
+        db.add(row)
+
+    with pytest.raises(IntegrityError) as exc, Session(engine) as db, db.begin():
+        dup = _outcome(ws_a, outbox_id=206, status="dropped")
+        dup.binding_id = None
+        dup.trigger_id = None
+        dup.target_type = "none"
+        db.add(dup)
+        db.flush()
+    assert _violated(exc) == "uq_trigger_dispatch_outcome_outbox_id_row_level"
+
     # Deleting workspace cascades to outcomes.
     with Session(engine) as db, db.begin():
         db.execute(delete(Workspace).where(Workspace.id == ws_a))
