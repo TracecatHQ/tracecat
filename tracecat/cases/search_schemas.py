@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, time
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 from uuid import UUID
@@ -18,6 +18,7 @@ from tracecat.cases.constants import (
 )
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.pagination import CursorPaginationParams
+from tracecat.query.aggregations import IANA_TIMEZONES
 from tracecat.query.filters import (
     MAX_FILTER_CONDITIONS,
     MAX_FILTER_DEPTH,
@@ -95,6 +96,62 @@ class RelativeTimeWindow(BaseModel):
 
     amount: int = Field(ge=1, le=MAX_RELATIVE_WINDOW_AMOUNT)
     unit: RelativeTimeUnit
+
+
+class TimeOfDayWindow(BaseModel):
+    """A daily wall-clock time range, such as business hours (09:00–17:00).
+
+    Converts each timestamp to local wall-clock time in ``timezone`` (applying
+    the date's DST offset automatically) and matches ``[start, end)``. When
+    ``start > end`` (for example ``17:00`` to ``09:00``), the window wraps
+    across midnight and matches ``local_time >= start OR local_time < end``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    start: time = Field(
+        description="Inclusive local start time of day (HH:MM or HH:MM:SS)."
+    )
+    end: time = Field(
+        description=(
+            "Exclusive local end time of day (HH:MM or HH:MM:SS). When earlier "
+            "than start, the window wraps across midnight."
+        )
+    )
+    timezone: str = Field(
+        default="UTC",
+        min_length=1,
+        description=(
+            "IANA timezone name used to convert timestamps to local wall-clock "
+            "time (for example 'America/New_York' or 'UTC')."
+        ),
+    )
+
+    @field_validator("start", "end")
+    @classmethod
+    def reject_time_tzinfo(cls, value: time) -> time:
+        """Require naive wall-clock times; timezone is given once as an IANA name."""
+        if value.tzinfo is not None:
+            raise ValueError(
+                "Time-of-day bounds must not include a timezone offset; "
+                "use the timezone field instead"
+            )
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str) -> str:
+        """Accept only valid IANA timezone names."""
+        if "\x00" in value or value not in IANA_TIMEZONES:
+            raise ValueError(f"unknown IANA timezone {value!r}")
+        return value
+
+    @model_validator(mode="after")
+    def validate_non_empty_window(self) -> Self:
+        """Reject zero-width windows where start equals end."""
+        if self.start == self.end:
+            raise ValueError("start and end must differ")
+        return self
 
 
 def check_relevance_order(
@@ -177,6 +234,15 @@ class CaseCriteria(BaseModel):
             description='User IDs, "unassigned", or "me" for the requesting user.',
         )
     )
+    exclude_assignee_id: (
+        list[UUID | Literal["unassigned", "__UNASSIGNED__", "me"]] | None
+    ) = Field(
+        default=None,
+        description=(
+            'User IDs, "unassigned", or "me" to exclude. Excluding users keeps '
+            'unassigned cases unless "unassigned" is also excluded.'
+        ),
+    )
     created_by: list[UUID | Literal["me"]] | None = Field(
         default=None,
         max_length=MAX_FILTER_VALUES,
@@ -188,12 +254,35 @@ class CaseCriteria(BaseModel):
         ),
     )
     tags: list[str] | None = Field(default=None, max_length=1000)
+    exclude_tags: list[str] | None = Field(
+        default=None,
+        max_length=1000,
+        description=(
+            "Tag IDs, refs, or names to exclude. Matches cases that have none "
+            "of the specified tags, including untagged cases."
+        ),
+    )
     dropdown: list[str] | None = Field(default=None, max_length=50)
+    exclude_dropdown: list[str] | None = Field(
+        default=None,
+        max_length=50,
+        description=(
+            "Dropdown definition_ref:option_ref selections to exclude. Matches "
+            "cases with a different option or without the dropdown set."
+        ),
+    )
     start_time: datetime | None = Field(default=None)
     end_time: datetime | None = Field(default=None)
     created_within: RelativeTimeWindow | None = Field(
         default=None,
         description="Created within this window, ending at the time the query runs.",
+    )
+    created_time_of_day: TimeOfDayWindow | None = Field(
+        default=None,
+        description=(
+            "Filter by daily wall-clock creation time in an IANA timezone "
+            "(for example business hours 09:00–17:00). Combines with date filters."
+        ),
     )
     updated_after: datetime | None = Field(default=None)
     updated_before: datetime | None = Field(default=None)

@@ -11370,6 +11370,31 @@ export const $CaseCriteria_Input = {
       title: "Assignee Id",
       description: 'User IDs, "unassigned", or "me" for the requesting user.',
     },
+    exclude_assignee_id: {
+      anyOf: [
+        {
+          items: {
+            anyOf: [
+              {
+                type: "string",
+                format: "uuid",
+              },
+              {
+                type: "string",
+                enum: ["unassigned", "__UNASSIGNED__", "me"],
+              },
+            ],
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Assignee Id",
+      description:
+        'User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.',
+    },
     created_by: {
       anyOf: [
         {
@@ -11410,6 +11435,23 @@ export const $CaseCriteria_Input = {
       ],
       title: "Tags",
     },
+    exclude_tags: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Tags",
+      description:
+        "Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.",
+    },
     dropdown: {
       anyOf: [
         {
@@ -11424,6 +11466,23 @@ export const $CaseCriteria_Input = {
         },
       ],
       title: "Dropdown",
+    },
+    exclude_dropdown: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Dropdown",
+      description:
+        "Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.",
     },
     start_time: {
       anyOf: [
@@ -11460,6 +11519,18 @@ export const $CaseCriteria_Input = {
       ],
       description:
         "Created within this window, ending at the time the query runs.",
+    },
+    created_time_of_day: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TimeOfDayWindow",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.",
     },
     updated_after: {
       anyOf: [
@@ -11679,6 +11750,31 @@ export const $CaseCriteria_Output = {
       title: "Assignee Id",
       description: 'User IDs, "unassigned", or "me" for the requesting user.',
     },
+    exclude_assignee_id: {
+      anyOf: [
+        {
+          items: {
+            anyOf: [
+              {
+                type: "string",
+                format: "uuid",
+              },
+              {
+                type: "string",
+                enum: ["unassigned", "__UNASSIGNED__", "me"],
+              },
+            ],
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Assignee Id",
+      description:
+        'User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.',
+    },
     created_by: {
       anyOf: [
         {
@@ -11719,6 +11815,23 @@ export const $CaseCriteria_Output = {
       ],
       title: "Tags",
     },
+    exclude_tags: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Tags",
+      description:
+        "Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.",
+    },
     dropdown: {
       anyOf: [
         {
@@ -11733,6 +11846,23 @@ export const $CaseCriteria_Output = {
         },
       ],
       title: "Dropdown",
+    },
+    exclude_dropdown: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Dropdown",
+      description:
+        "Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.",
     },
     start_time: {
       anyOf: [
@@ -11769,6 +11899,18 @@ export const $CaseCriteria_Output = {
       ],
       description:
         "Created within this window, ending at the time the query runs.",
+    },
+    created_time_of_day: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TimeOfDayWindow",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.",
     },
     updated_after: {
       anyOf: [
@@ -14193,6 +14335,31 @@ export const $CaseQuery = {
       title: "Assignee Id",
       description: 'User IDs, "unassigned", or "me" for the requesting user.',
     },
+    exclude_assignee_id: {
+      anyOf: [
+        {
+          items: {
+            anyOf: [
+              {
+                type: "string",
+                format: "uuid",
+              },
+              {
+                type: "string",
+                enum: ["unassigned", "__UNASSIGNED__", "me"],
+              },
+            ],
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Assignee Id",
+      description:
+        'User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.',
+    },
     created_by: {
       anyOf: [
         {
@@ -14233,6 +14400,23 @@ export const $CaseQuery = {
       ],
       title: "Tags",
     },
+    exclude_tags: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Tags",
+      description:
+        "Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.",
+    },
     dropdown: {
       anyOf: [
         {
@@ -14247,6 +14431,23 @@ export const $CaseQuery = {
         },
       ],
       title: "Dropdown",
+    },
+    exclude_dropdown: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Dropdown",
+      description:
+        "Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.",
     },
     start_time: {
       anyOf: [
@@ -14283,6 +14484,18 @@ export const $CaseQuery = {
       ],
       description:
         "Created within this window, ending at the time the query runs.",
+    },
+    created_time_of_day: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TimeOfDayWindow",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.",
     },
     updated_after: {
       anyOf: [
@@ -15013,6 +15226,31 @@ export const $CaseSearchRequest = {
       title: "Assignee Id",
       description: 'User IDs, "unassigned", or "me" for the requesting user.',
     },
+    exclude_assignee_id: {
+      anyOf: [
+        {
+          items: {
+            anyOf: [
+              {
+                type: "string",
+                format: "uuid",
+              },
+              {
+                type: "string",
+                enum: ["unassigned", "__UNASSIGNED__", "me"],
+              },
+            ],
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Assignee Id",
+      description:
+        'User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.',
+    },
     created_by: {
       anyOf: [
         {
@@ -15053,6 +15291,23 @@ export const $CaseSearchRequest = {
       ],
       title: "Tags",
     },
+    exclude_tags: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 1000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Tags",
+      description:
+        "Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.",
+    },
     dropdown: {
       anyOf: [
         {
@@ -15067,6 +15322,23 @@ export const $CaseSearchRequest = {
         },
       ],
       title: "Dropdown",
+    },
+    exclude_dropdown: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Exclude Dropdown",
+      description:
+        "Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.",
     },
     start_time: {
       anyOf: [
@@ -15103,6 +15375,18 @@ export const $CaseSearchRequest = {
       ],
       description:
         "Created within this window, ending at the time the query runs.",
+    },
+    created_time_of_day: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TimeOfDayWindow",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.",
     },
     updated_after: {
       anyOf: [
@@ -53137,6 +53421,42 @@ export const $TierUpdate = {
   type: "object",
   title: "TierUpdate",
   description: "Update tier request.",
+} as const
+
+export const $TimeOfDayWindow = {
+  properties: {
+    start: {
+      type: "string",
+      format: "time",
+      title: "Start",
+      description: "Inclusive local start time of day (HH:MM or HH:MM:SS).",
+    },
+    end: {
+      type: "string",
+      format: "time",
+      title: "End",
+      description:
+        "Exclusive local end time of day (HH:MM or HH:MM:SS). When earlier than start, the window wraps across midnight.",
+    },
+    timezone: {
+      type: "string",
+      minLength: 1,
+      title: "Timezone",
+      description:
+        "IANA timezone name used to convert timestamps to local wall-clock time (for example 'America/New_York' or 'UTC').",
+      default: "UTC",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["start", "end"],
+  title: "TimeOfDayWindow",
+  description: `A daily wall-clock time range, such as business hours (09:00–17:00).
+
+Converts each timestamp to local wall-clock time in \`\`timezone\`\` (applying
+the date's DST offset automatically) and matches \`\`[start, end)\`\`. When
+\`\`start > end\`\` (for example \`\`17:00\`\` to \`\`09:00\`\`), the window wraps
+across midnight and matches \`\`local_time >= start OR local_time < end\`\`.`,
 } as const
 
 export const $Toggle = {

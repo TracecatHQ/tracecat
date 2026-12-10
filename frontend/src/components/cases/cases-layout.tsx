@@ -47,7 +47,11 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { useToast } from "@/components/ui/use-toast"
-import type { CaseDateFilterValue, UseCasesFilters } from "@/lib/case-query"
+import type {
+  CaseDateFilterValue,
+  CaseTimeOfDayFilter,
+  UseCasesFilters,
+} from "@/lib/case-query"
 import { runChunkedCaseBatch } from "@/lib/cases/batch"
 import { invalidateCaseListAndDetails } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
@@ -89,6 +93,7 @@ interface CasesLayoutProps {
   onTagSortDirectionChange: (direction: SortDirection) => void
   onUpdatedAfterChange: (value: CaseDateFilterValue) => void
   onCreatedAfterChange: (value: CaseDateFilterValue) => void
+  onCreatedTimeOfDayChange?: (value: CaseTimeOfDayFilter | null) => void
   onIncludeSubCasesChange?: (value: boolean) => void
   dropdownDefinitions?: CaseDropdownDefinitionRead[]
   fieldDefinitions?: CaseFieldReadMinimal[]
@@ -145,6 +150,7 @@ export function CasesLayout({
   onTagSortDirectionChange,
   onUpdatedAfterChange,
   onCreatedAfterChange,
+  onCreatedTimeOfDayChange,
   onIncludeSubCasesChange,
   dropdownDefinitions,
   fieldDefinitions,
@@ -463,6 +469,8 @@ export function CasesLayout({
     onUpdatedAfterChange,
     createdAfter: filters.createdAfter,
     onCreatedAfterChange,
+    createdTimeOfDay: filters.createdTimeOfDay,
+    onCreatedTimeOfDayChange,
     includeSubCases: filters.includeSubCases,
     onIncludeSubCasesChange,
     members,
