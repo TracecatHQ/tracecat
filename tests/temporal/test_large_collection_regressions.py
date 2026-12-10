@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 import pytest
 from botocore.exceptions import ClientError
 

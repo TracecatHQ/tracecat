@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Final, Literal
 from uuid import UUID
 
-import orjson
+import meteorjson as orjson
 from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,

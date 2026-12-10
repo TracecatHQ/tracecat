@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 
 QA_VERIFIED_STDIO_SOURCE_PINS = {
     "rapid7-mcp": "3c5ecc1b6bfad8014e815f632dd302d2759dddb5",

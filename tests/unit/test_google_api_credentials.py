@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from typing import Any
 from unittest.mock import patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 from google.oauth2.credentials import Credentials as OAuthCredentials
 from googleapiclient.http import MediaIoBaseUpload

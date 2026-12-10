@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import orjson
+import meteorjson as orjson
 import pytest
 
 from tracecat.agent.common.tool_inputs import sanitize_read_tool_input

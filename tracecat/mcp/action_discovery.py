@@ -9,7 +9,7 @@ from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from typing import Literal
 
-import orjson
+import meteorjson as orjson
 
 from tracecat.registry.actions.service import (
     RegistryActionsService,

@@ -6,7 +6,7 @@ import uuid
 from unittest.mock import AsyncMock, patch
 
 import httpx
-import orjson
+import meteorjson as orjson
 import pytest
 import respx
 from pydantic import SecretStr

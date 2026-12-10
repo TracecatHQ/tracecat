@@ -21,7 +21,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from typing import Any, Literal, Protocol, cast
 
-import orjson
+import meteorjson as orjson
 from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 from sqlalchemy import delete, select

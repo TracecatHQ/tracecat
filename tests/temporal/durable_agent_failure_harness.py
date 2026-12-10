@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import httpx
-import orjson
+import meteorjson as orjson
 import pytest
 import tracecat_ee.agent.workflows.durable as durable_workflow_module
 from temporalio import activity

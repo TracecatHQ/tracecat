@@ -1,6 +1,6 @@
 import random
 
-import orjson
+import meteorjson as orjson
 import pytest
 
 from tracecat.agent.channels.enums import ChannelBotProvider

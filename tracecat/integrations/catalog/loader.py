@@ -27,7 +27,7 @@ from copy import deepcopy
 from functools import lru_cache
 from typing import Any, assert_never
 
-import orjson
+import meteorjson as orjson
 from pydantic import ValidationError
 
 from tracecat.integrations.catalog.types import (

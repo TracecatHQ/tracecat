@@ -7,7 +7,7 @@ import re
 from enum import StrEnum
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 from pydantic import BaseModel, ValidationError
 
 from tracecat.agent.channels.enums import ChannelBotProvider

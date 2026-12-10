@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, urlencode
 
 import boto3
 import httpx
-import orjson
+import meteorjson as orjson
 from aiocache import Cache
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 from fastapi import HTTPException, Request

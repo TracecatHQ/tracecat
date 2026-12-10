@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import orjson
+import meteorjson as orjson
 from httpx_oauth.oauth2 import BaseOAuth2
 
 _DEFAULT_GENERATION_ENV: dict[str, str] = {

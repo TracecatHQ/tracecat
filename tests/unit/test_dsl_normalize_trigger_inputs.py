@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 from pydantic import ValidationError
 

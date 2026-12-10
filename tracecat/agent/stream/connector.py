@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from time import monotonic, time
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 from pydantic_core import to_jsonable_python
 
 from tracecat.agent.common.stream_types import parse_vercel_frame_cursor

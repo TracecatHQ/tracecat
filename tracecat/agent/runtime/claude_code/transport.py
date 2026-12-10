@@ -14,7 +14,7 @@ from time import perf_counter
 from typing import Any, TypedDict, cast
 
 import claude_agent_sdk
-import orjson
+import meteorjson as orjson
 from claude_agent_sdk import ClaudeAgentOptions, Transport
 from claude_agent_sdk._errors import (
     CLIConnectionError,

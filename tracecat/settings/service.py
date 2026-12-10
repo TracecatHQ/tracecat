@@ -3,7 +3,7 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 from async_lru import alru_cache
 from cryptography.fernet import InvalidToken
 from pydantic import BaseModel, SecretStr

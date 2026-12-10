@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 from fastapi.testclient import TestClient
 

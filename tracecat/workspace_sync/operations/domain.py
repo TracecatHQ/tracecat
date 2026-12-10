@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import replace
 
-import orjson
+import meteorjson as orjson
 from pydantic import JsonValue, TypeAdapter
 from sqlalchemy import String, Uuid, column, func, select, update, values
 from sqlalchemy.dialects.postgresql import insert

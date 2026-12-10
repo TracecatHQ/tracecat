@@ -5,7 +5,7 @@ import hashlib
 from uuid import UUID
 
 import httpx
-import orjson
+import meteorjson as orjson
 
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope

@@ -18,7 +18,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
-import orjson
+import meteorjson as orjson
 import pytest
 from pydantic import BaseModel, field_serializer
 
@@ -1369,7 +1369,7 @@ def test_sandbox_runner_lazy_import_hook_sdk_parity(
     (tmp_path / "synthetic_sdk_action.py").write_text(action_templates[import_mode])
 
     probe = (
-        "import importlib.util, orjson, sys\n"
+        "import importlib.util, meteorjson as orjson, sys\n"
         f"sys.path.insert(0, {str(tmp_path)!r})\n"
         f"spec = importlib.util.spec_from_file_location('mr', {minimal_runner.__file__!r})\n"
         "mr = importlib.util.module_from_spec(spec); spec.loader.exec_module(mr)\n"

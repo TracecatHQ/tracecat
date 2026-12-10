@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import orjson
+import meteorjson as orjson
 import pytest
 
 from tracecat.sanitization import redact_sensitive_text

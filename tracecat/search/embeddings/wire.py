@@ -4,7 +4,7 @@ This module owns payloads, authentication and response parsing. It does not make
 HTTP calls, select providers, access the database or validate vector contents.
 """
 
-import orjson
+import meteorjson as orjson
 from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.search.embeddings.bedrock import request_headers

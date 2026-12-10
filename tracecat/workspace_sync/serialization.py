@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 import yaml
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python

@@ -12,7 +12,7 @@ import textwrap
 from contextlib import suppress
 from pathlib import Path
 
-import orjson
+import meteorjson as orjson
 
 from tracecat import config
 from tracecat.agent.mcp.stdio_probe_types import (

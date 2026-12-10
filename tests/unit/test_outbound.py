@@ -18,7 +18,7 @@ import anyio
 import certifi
 import httpcore
 import litellm
-import orjson
+import meteorjson as orjson
 import pytest
 from cryptography.fernet import Fernet
 from litellm.anthropic_interface import acreate as create_anthropic_message

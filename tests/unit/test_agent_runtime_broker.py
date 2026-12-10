@@ -8,7 +8,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
-import orjson
+import meteorjson as orjson
 import pytest
 from claude_agent_sdk import ClaudeAgentOptions
 from claude_agent_sdk._errors import CLIConnectionError, ProcessError

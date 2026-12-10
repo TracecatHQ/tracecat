@@ -2,7 +2,7 @@ import json
 from datetime import datetime
 from typing import Any, TypeAliasType
 
-import orjson
+import meteorjson as orjson
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 from temporalio.api.common.v1 import Payload

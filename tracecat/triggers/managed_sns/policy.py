@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 
 from tracecat import config
 from tracecat.logger.redaction import redact_url_secrets

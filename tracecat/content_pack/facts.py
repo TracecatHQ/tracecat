@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 from sqlalchemy import select
 
 from tracecat.content_pack.manifest import load_manifest

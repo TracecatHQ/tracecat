@@ -3,7 +3,7 @@
 import uuid
 from typing import Literal
 
-import orjson
+import meteorjson as orjson
 import pytest
 from alembic.config import Config
 from alembic.migration import MigrationContext

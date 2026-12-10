@@ -1,6 +1,6 @@
 """Tests for platform catalog loading resilience."""
 
-import orjson
+import meteorjson as orjson
 import pytest
 
 from tracecat.agent.catalog import bundled, loader

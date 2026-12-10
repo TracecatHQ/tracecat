@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 from typing import Literal
 
-import orjson
+import meteorjson as orjson
 import pytest
 import pytest_mock
 

@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 
 from tracecat.registry.repository import Repository
 

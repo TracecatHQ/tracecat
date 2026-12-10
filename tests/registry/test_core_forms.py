@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-import orjson
+import meteorjson as orjson
 import pytest
 from tracecat_registry.context import RegistryContext, clear_context, set_context
 from tracecat_registry.core import forms as core_forms

@@ -17,7 +17,7 @@ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
 from typing import Any, Literal, ParamSpec, TypeVar
 from uuid import uuid4
 
-import orjson
+import meteorjson as orjson
 import regex
 import yaml
 from slugify import slugify

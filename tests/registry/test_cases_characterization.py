@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, cast, get_args
 
 import httpx
-import orjson
+import meteorjson as orjson
 import pytest
 import sqlalchemy as sa
 from httpx import ASGITransport

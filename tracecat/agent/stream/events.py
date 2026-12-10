@@ -4,7 +4,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
-import orjson
+import meteorjson as orjson
 from pydantic import Discriminator, TypeAdapter
 
 from tracecat.agent.common.stream_types import UnifiedStreamEvent

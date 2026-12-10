@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 from botocore import UNSIGNED
 from botocore.exceptions import ClientError

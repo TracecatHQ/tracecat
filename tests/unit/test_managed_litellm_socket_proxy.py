@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import orjson
+import meteorjson as orjson
 
 from tracecat.agent.sandbox.llm_proxy import (
     LLMRoute,

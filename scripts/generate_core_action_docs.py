@@ -5,7 +5,7 @@ import inspect
 from pathlib import Path
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 import yaml
 
 from tracecat.registry.repository import Repository

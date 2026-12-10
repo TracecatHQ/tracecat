@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from unittest.mock import AsyncMock
 
-import orjson
+import meteorjson as orjson
 import pytest
 import sqlalchemy as sa
 from dotenv import dotenv_values

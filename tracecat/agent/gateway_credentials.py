@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Literal, TypeGuard
 from urllib.parse import urlparse
 
-import orjson
+import meteorjson as orjson
 import sqlalchemy as sa
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession

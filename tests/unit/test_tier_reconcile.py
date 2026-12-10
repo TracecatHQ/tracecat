@@ -7,7 +7,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
-import orjson
+import meteorjson as orjson
 import pytest
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import litellm
-import orjson
+import meteorjson as orjson
 import pytest
 from fastapi import Response
 from litellm.exceptions import (

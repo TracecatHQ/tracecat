@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 from sqlalchemy import delete, func, insert, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 

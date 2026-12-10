@@ -3,7 +3,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any, Literal, TypeGuard
 
-import orjson
+import meteorjson as orjson
 import temporalio.api.common.v1
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from temporalio.api.enums.v1 import EventType

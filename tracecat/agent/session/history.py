@@ -6,7 +6,7 @@ import base64
 from dataclasses import dataclass
 from typing import Any, cast
 
-import orjson
+import meteorjson as orjson
 
 _ENCODED_JSONB_KEY_PREFIX = "__tracecat_encoded_key_v1__:"
 

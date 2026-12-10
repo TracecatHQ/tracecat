@@ -17,7 +17,7 @@ import uuid
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock, patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 from pydantic import BaseModel
 from sqlalchemy import event

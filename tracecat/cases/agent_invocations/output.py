@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import orjson
+import meteorjson as orjson
 from pydantic import BaseModel
 
 from tracecat.cases.schemas import CASE_COMMENT_MAX_LENGTH, CaseCommentCreate

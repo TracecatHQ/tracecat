@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import Literal
 
-import orjson
+import meteorjson as orjson
 import pytest
 
 from tracecat.executor import minimal_runner

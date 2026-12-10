@@ -8,7 +8,7 @@ in-process for a short TTL so the hot path is an in-memory CIDR membership test.
 
 from __future__ import annotations
 
-import orjson
+import meteorjson as orjson
 from async_lru import alru_cache
 from fastapi import HTTPException, status
 from sqlalchemy import select

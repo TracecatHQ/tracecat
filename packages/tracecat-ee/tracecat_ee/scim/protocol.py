@@ -17,7 +17,7 @@ import re
 from typing import Any
 from uuid import UUID
 
-import orjson
+import meteorjson as orjson
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import ORJSONResponse

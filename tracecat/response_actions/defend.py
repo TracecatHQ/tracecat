@@ -10,7 +10,7 @@ import importlib.resources as resources
 from collections.abc import Iterable
 from functools import cache
 
-import orjson
+import meteorjson as orjson
 
 from tracecat.exceptions import TracecatValidationError
 from tracecat.response_actions.enums import DefendTactic

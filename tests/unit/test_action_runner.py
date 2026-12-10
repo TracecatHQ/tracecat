@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 
 from tracecat import config
@@ -273,7 +273,7 @@ class TestActionRunner:
         base_dir = temp_cache_dir / "base"
         base_dir.mkdir()
 
-        import orjson
+        import meteorjson as orjson
 
         error_response = orjson.dumps(
             {
@@ -326,7 +326,7 @@ class TestActionRunner:
         base_dir = temp_cache_dir / "base"
         base_dir.mkdir()
 
-        import orjson
+        import meteorjson as orjson
 
         success_response = orjson.dumps({"success": True, "result": {"data": "test"}})
         captured_env: dict[str, str] = {}
@@ -794,7 +794,7 @@ class TestActionRunner:
         base_dir = temp_cache_dir / "base"
         base_dir.mkdir()
 
-        import orjson
+        import meteorjson as orjson
 
         success_response = orjson.dumps({"success": True, "result": {"data": "test"}})
         captured_args: list[str] = []

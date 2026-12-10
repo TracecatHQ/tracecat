@@ -8,7 +8,7 @@ import uuid
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 from cryptography.fernet import Fernet
 from litellm.proxy._types import ProxyException

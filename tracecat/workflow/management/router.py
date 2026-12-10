@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Literal
 
-import orjson
+import meteorjson as orjson
 import yaml
 from fastapi import (
     APIRouter,

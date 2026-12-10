@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
-import orjson
+import meteorjson as orjson
 
 from tracecat import config
 from tracecat.auth.mfa.constants import CHALLENGE_TIMEOUT_MS, CHALLENGE_TTL_SECONDS

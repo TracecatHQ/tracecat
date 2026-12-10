@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 
 MAX_TABLE_ROWS = 20
 """Rows of a linked table rendered into a description."""

@@ -16,7 +16,7 @@ from datetime import timedelta
 from typing import Any, Literal
 from unittest.mock import AsyncMock, MagicMock
 
-import orjson
+import meteorjson as orjson
 import pytest
 import tracecat_ee.agent.workflows.durable as durable_workflow_module
 

@@ -26,7 +26,7 @@ from uuid import uuid4
 
 import httpcore
 import httpx
-import orjson
+import meteorjson as orjson
 from fastapi import HTTPException
 from opentelemetry.trace import INVALID_SPAN, Span, SpanKind, StatusCode
 from tenacity import (

@@ -21,7 +21,7 @@ from itertools import pairwise
 from typing import Any, Self, TypeVar, cast, overload
 from uuid import UUID
 
-import orjson
+import meteorjson as orjson
 import sqlalchemy as sa
 from pydantic import (
     BaseModel,

@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from time import perf_counter
 from typing import Any, Literal, NotRequired, TypedDict, cast
 
-import orjson
+import meteorjson as orjson
 from sqlalchemy import select
 
 from tracecat.agent.common.protocol import RuntimeEventEnvelope

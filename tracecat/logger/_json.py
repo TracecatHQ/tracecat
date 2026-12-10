@@ -8,7 +8,7 @@ from datetime import UTC
 from enum import Enum
 from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict
 
-import orjson
+import meteorjson as orjson
 
 if TYPE_CHECKING:
     from loguru import Record

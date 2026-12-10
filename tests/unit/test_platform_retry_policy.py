@@ -433,7 +433,7 @@ async def test_execute_prep_direct_chat_cancels_before_start_if_cancel_already_r
 async def test_prepare_agent_run_activity_classifies_malformed_vertex_token_uri_non_retryable(
     token_uri: str,
 ) -> None:
-    import orjson
+    import meteorjson as orjson
 
     from tracecat.agent.gateway_credentials import _refresh_vertex_token
     from tracecat.agent.preset.activities import AgentPresetRef

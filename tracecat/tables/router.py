@@ -3,7 +3,7 @@ from io import StringIO
 from typing import Any, Literal, cast
 from uuid import UUID
 
-import orjson
+import meteorjson as orjson
 from asyncpg import DuplicateColumnError, DuplicateTableError
 from fastapi import (
     APIRouter,

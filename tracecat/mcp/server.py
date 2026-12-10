@@ -36,7 +36,7 @@ from typing import (
     get_args,
 )
 
-import orjson
+import meteorjson as orjson
 import yaml
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError

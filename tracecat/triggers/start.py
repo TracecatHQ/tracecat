@@ -23,7 +23,7 @@ from enum import StrEnum
 from html import escape
 from typing import Any, Literal
 
-import orjson
+import meteorjson as orjson
 from opentelemetry import metrics
 from pydantic import ValidationError
 from sqlalchemy import and_, select

@@ -8,7 +8,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
-import orjson
+import meteorjson as orjson
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import event

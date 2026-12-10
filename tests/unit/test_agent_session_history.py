@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-import orjson
+import meteorjson as orjson
 import pytest
 
 from tracecat.agent.session.history import (

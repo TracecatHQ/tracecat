@@ -7,7 +7,7 @@ import uuid
 from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, Mock
 
-import orjson
+import meteorjson as orjson
 import pytest
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession

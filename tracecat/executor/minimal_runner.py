@@ -37,9 +37,20 @@ if TYPE_CHECKING:
     from importlib.machinery import ModuleSpec
 
 # Only import what we absolutely need - no tracecat imports!
-# Prefer orjson for performance (4-12x faster), fall back to stdlib json
+# Registry artifacts are mounted on PYTHONPATH rather than site-packages, so
+# Python's site module does not run .pth startup hooks inside the nsjail
+# sandbox. Activate meteorjson's orjson import alias explicitly so third-party
+# and custom-integration `import orjson` calls still resolve to meteorjson.
 try:
-    import orjson
+    import _meteorjson_orjson
+
+    _meteorjson_orjson.install()
+except ImportError:
+    pass
+
+# Prefer meteorjson for performance (4-12x faster), fall back to stdlib json
+try:
+    import meteorjson as orjson
 
     def json_loads(data: bytes | str) -> dict:
         if isinstance(data, str):

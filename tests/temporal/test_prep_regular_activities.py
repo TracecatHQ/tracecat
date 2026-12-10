@@ -17,7 +17,7 @@ from collections.abc import AsyncGenerator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
-import orjson
+import meteorjson as orjson
 import pytest
 from temporalio import activity
 from temporalio.api.history.v1 import ActivityTaskScheduledEventAttributes

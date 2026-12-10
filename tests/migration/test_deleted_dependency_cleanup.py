@@ -4,7 +4,7 @@ import importlib.util
 import uuid
 from pathlib import Path
 
-import orjson
+import meteorjson as orjson
 import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext

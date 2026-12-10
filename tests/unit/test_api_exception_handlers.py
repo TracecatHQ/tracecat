@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import Mock
 
-import orjson
+import meteorjson as orjson
 import pytest
 from asyncpg import (
     CharacterNotInRepertoireError,

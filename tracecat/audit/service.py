@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Self
 
 import httpx
-import orjson
+import meteorjson as orjson
 from async_lru import alru_cache
 from cryptography.fernet import InvalidToken
 from sqlalchemy import select

@@ -10,7 +10,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import meteorjson as orjson
 from aiohttp import ClientPayloadError
 from botocore.exceptions import HTTPClientError
 from cachetools import TTLCache

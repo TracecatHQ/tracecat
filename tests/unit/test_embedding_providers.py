@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import httpx
-import orjson
+import meteorjson as orjson
 import pytest
 from botocore.exceptions import (
     ClientError,

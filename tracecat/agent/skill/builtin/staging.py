@@ -6,7 +6,7 @@ import threading
 from collections.abc import Sequence
 from pathlib import Path
 
-import orjson
+import meteorjson as orjson
 import yaml
 
 from tracecat.agent.skill.builtin import PLATFORM_SKILL_PLUGIN_NAME, PLATFORM_SKILLS

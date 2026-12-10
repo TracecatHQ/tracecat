@@ -3,7 +3,7 @@ import uuid
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 
-import orjson
+import meteorjson as orjson
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError

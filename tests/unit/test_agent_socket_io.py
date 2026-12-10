@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import orjson
+import meteorjson as orjson
 import pytest
 
 from tracecat.agent.common.protocol import RuntimeEventEnvelope, RuntimeInitPayload

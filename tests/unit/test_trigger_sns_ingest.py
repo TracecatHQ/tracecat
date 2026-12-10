@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
-import orjson
+import meteorjson as orjson
 import pytest
 import respx
 from botocore import UNSIGNED
