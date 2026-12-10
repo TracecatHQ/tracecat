@@ -354,3 +354,42 @@ async def test_list_messages_ignores_unreadable_spawning_ancestor() -> None:
         )
     )
     assert str(other_root_id) not in approval_sql
+
+
+@pytest.mark.anyio
+async def test_list_messages_falls_back_to_entry_created_at_when_line_has_no_timestamp() -> (
+    None
+):
+    service, workspace_id = _build_service()
+    agent_session = _make_session(workspace_id)
+    row_time = datetime(2026, 12, 10, 0, 0, 5, tzinfo=UTC)
+    entries = [
+        SimpleNamespace(
+            id=uuid.uuid4(),
+            kind=MessageKind.CHAT_MESSAGE.value,
+            author_id=None,
+            origin=None,
+            created_at=row_time,
+            content={
+                "type": "assistant",
+                "message": {
+                    "role": "assistant",
+                    "model": "claude-sonnet-4-5",
+                    "content": [{"type": "text", "text": "Done"}],
+                },
+            },
+        ),
+    ]
+
+    service.get_session = AsyncMock(return_value=agent_session)
+    service.session.execute = AsyncMock(
+        side_effect=[
+            _mock_scalar_result([]),
+            _mock_scalar_result(entries),
+        ]
+    )
+
+    messages = await service.list_messages(agent_session.id)
+
+    assert len(messages) == 1
+    assert messages[0].created_at == row_time

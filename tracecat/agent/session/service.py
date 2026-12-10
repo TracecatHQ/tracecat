@@ -564,6 +564,14 @@ def _session_line_time(content: Mapping[str, Any]) -> datetime | None:
             return None
 
 
+def _history_entry_time(content: Mapping[str, Any], entry: Any) -> datetime | None:
+    """Return the runtime line timestamp, falling back to the DB row timestamp."""
+    if (line_time := _session_line_time(content)) is not None:
+        return line_time
+    created = getattr(entry, "created_at", None)
+    return created if isinstance(created, datetime) else None
+
+
 # How long a backend's post-delete cleanup may run; it should only start work.
 SESSION_CLEANUP_TIMEOUT_SECONDS = 10
 
@@ -4735,7 +4743,7 @@ class AgentSessionService(BaseWorkspaceService):
                                 else None,
                                 text=text,
                             ),
-                            created_at=_session_line_time(content),
+                            created_at=_history_entry_time(content, entry),
                         )
                     )
                 continue
@@ -4776,7 +4784,7 @@ class AgentSessionService(BaseWorkspaceService):
                             else None,
                             reason=raw_reason if isinstance(raw_reason, str) else None,
                         ),
-                        created_at=_session_line_time(content),
+                        created_at=_history_entry_time(content, entry),
                     )
                 )
                 continue
@@ -4794,7 +4802,7 @@ class AgentSessionService(BaseWorkspaceService):
                 ChatMessage(
                     id=str(entry.id),
                     message=message,
-                    created_at=_session_line_time(content),
+                    created_at=_history_entry_time(content, entry),
                     channel_message=_channel_message_of(message)
                     if entry.origin == UserMessageOrigin.CHANNEL
                     else None,

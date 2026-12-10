@@ -2123,11 +2123,28 @@ describe("persistent peer transcript overlay", () => {
     }
   })
 
-  it("locks baseline from first persisted read when pre-turn capture marked baseline unknown", async () => {
+  it("uses server stream_time_ms to preserve repeated replies after multi-message prior turns without pre-turn capture", async () => {
     jest.useFakeTimers()
     try {
       const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
-      fetchHistory.mockResolvedValue(savedHistory("Done"))
+      const priorTwoMessages = {
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m1",
+            role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+            parts: [{ type: "text", text: "Earlier reply" }],
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:02.000Z" },
+            parts: [{ type: "text", text: "Done" }],
+          },
+        ],
+      } as unknown as AgentSessionsGetSessionVercelResponse
+      fetchHistory.mockResolvedValue(priorTwoMessages)
       const store = new SubagentStreamStore()
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
@@ -2144,9 +2161,7 @@ describe("persistent peer transcript overlay", () => {
         </QueryClientProvider>
       )
 
-      // Pre-turn baseline capture failed on a known prior-turn peer.
-      store.markBaselineUnknown(CHILD_ID)
-
+      const turn2StartMs = Date.parse("2025-12-10T00:00:10.000Z")
       const view = renderHook(
         () =>
           useSubagentTranscript({
@@ -2160,14 +2175,15 @@ describe("persistent peer transcript overlay", () => {
       act(() => {
         for (const [index, chunk] of [
           { type: "start" as const, messageId: CHILD_ID },
-          { type: "text-start" as const, id: "unk-t2" },
-          { type: "text-delta" as const, id: "unk-t2", delta: "Done" },
+          { type: "text-start" as const, id: "ts-t2" },
+          { type: "text-delta" as const, id: "ts-t2", delta: "Done" },
         ].entries()) {
           store.ingest({
             session_id: CHILD_ID,
-            event_id: "unk-t2-e1",
+            event_id: "ts-t2-e1",
             index,
             peer: "analyst",
+            stream_time_ms: turn2StartMs,
             chunk,
           })
         }
@@ -2177,7 +2193,7 @@ describe("persistent peer transcript overlay", () => {
           view.result.current.messages.flatMap((m) =>
             m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
           )
-        ).toEqual(["Done", "Done"])
+        ).toEqual(["Earlier reply", "Done", "Done"])
       )
 
       // Settle before Turn 2 checkpoints: old "Done" must NOT release live snapshot.
@@ -2195,24 +2211,21 @@ describe("persistent peer transcript overlay", () => {
         view.result.current.messages.flatMap((m) =>
           m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
         )
-      ).toEqual(["Done", "Done"])
+      ).toEqual(["Earlier reply", "Done", "Done"])
 
-      // Once Turn 2 checkpoints on the server, the 3 s poll adopts and releases.
+      // Once Turn 2 checkpoints on the server (>= turn2StartMs), the 3 s poll adopts and releases.
       fetchHistory.mockResolvedValue({
         id: CHILD_ID,
         messages: [
+          ...(priorTwoMessages.messages ?? []),
           {
-            id: "m1",
+            id: "m3",
             role: "assistant",
-            parts: [{ type: "text", text: "Done" }],
-          },
-          {
-            id: "m2",
-            role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:11.000Z" },
             parts: [{ type: "text", text: "Done" }],
           },
         ],
-      } as AgentSessionsGetSessionVercelResponse)
+      } as unknown as AgentSessionsGetSessionVercelResponse)
       await act(async () => {
         await jest.advanceTimersByTimeAsync(3_200)
       })
@@ -2336,11 +2349,21 @@ describe("persistent peer transcript overlay", () => {
     }
   })
 
-  it("preserves failed-baseline protection when a repeated reply settles while collapsed", async () => {
+  it("preserves server stream_time_ms across collapse when a repeated reply settles unobserved", async () => {
     jest.useFakeTimers()
     try {
       const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
-      fetchHistory.mockResolvedValue(savedHistory("Done"))
+      fetchHistory.mockResolvedValue({
+        id: CHILD_ID,
+        messages: [
+          {
+            id: "m1",
+            role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+            parts: [{ type: "text", text: "Done" }],
+          },
+        ],
+      } as unknown as AgentSessionsGetSessionVercelResponse)
       const store = new SubagentStreamStore()
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
@@ -2355,18 +2378,19 @@ describe("persistent peer transcript overlay", () => {
         </QueryClientProvider>
       )
 
-      // Pre-turn capture failed, then peer repeated "Done" while collapsed.
-      store.markBaselineUnknown(CHILD_ID)
+      // No pre-turn baseline captured; peer repeats "Done" while collapsed.
+      const turn2StartMs = Date.parse("2025-12-10T00:00:10.000Z")
       for (const [index, chunk] of [
         { type: "start" as const, messageId: CHILD_ID },
-        { type: "text-start" as const, id: "col-unk" },
-        { type: "text-delta" as const, id: "col-unk", delta: "Done" },
+        { type: "text-start" as const, id: "col-ts" },
+        { type: "text-delta" as const, id: "col-ts", delta: "Done" },
       ].entries()) {
         store.ingest({
           session_id: CHILD_ID,
-          event_id: "col-unk-e1",
+          event_id: "col-ts-e1",
           index,
           peer: "analyst",
+          stream_time_ms: turn2StartMs,
           chunk,
         })
       }
@@ -2397,15 +2421,17 @@ describe("persistent peer transcript overlay", () => {
           {
             id: "m1",
             role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:01.000Z" },
             parts: [{ type: "text", text: "Done" }],
           },
           {
             id: "m2",
             role: "assistant",
+            metadata: { created_at: "2025-12-10T00:00:11.000Z" },
             parts: [{ type: "text", text: "Done" }],
           },
         ],
-      } as AgentSessionsGetSessionVercelResponse)
+      } as unknown as AgentSessionsGetSessionVercelResponse)
       await act(async () => {
         await jest.advanceTimersByTimeAsync(3_200)
       })
@@ -2422,23 +2448,33 @@ describe("persistent peer transcript overlay", () => {
     }
   })
 
-  it("does not duplicate an already checkpointed answer when pre-turn capture marked baseline unknown", async () => {
+  it("does not duplicate a peer's first text reply after a tool-only prior turn without pre-turn capture", async () => {
     const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
     fetchHistory.mockResolvedValue({
       id: CHILD_ID,
       messages: [
         {
-          id: "m1",
+          id: "m-tool-prior",
           role: "assistant",
-          parts: [{ type: "text", text: "Earlier reply" }],
+          metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+          parts: [
+            {
+              type: "tool-run_query",
+              toolCallId: "prior-tool-1",
+              state: "output-available",
+              input: { q: "select 1" },
+              output: { rows: 1 },
+            },
+          ],
         },
         {
           id: "m2",
           role: "assistant",
+          metadata: { created_at: "2025-12-10T00:00:11.000Z" },
           parts: [{ type: "text", text: "Current reply" }],
         },
       ],
-    } as AgentSessionsGetSessionVercelResponse)
+    } as unknown as AgentSessionsGetSessionVercelResponse)
     const store = new SubagentStreamStore()
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -2455,7 +2491,7 @@ describe("persistent peer transcript overlay", () => {
       </QueryClientProvider>
     )
 
-    store.markBaselineUnknown(CHILD_ID)
+    const turn2StartMs = Date.parse("2025-12-10T00:00:10.000Z")
     const view = renderHook(
       () =>
         useSubagentTranscript({
@@ -2477,6 +2513,7 @@ describe("persistent peer transcript overlay", () => {
           event_id: "chk-cur-e1",
           index,
           peer: "analyst",
+          stream_time_ms: turn2StartMs,
           chunk,
         })
       }
@@ -2486,7 +2523,7 @@ describe("persistent peer transcript overlay", () => {
       view.result.current.messages.flatMap((m) =>
         m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
       )
-    ).toEqual(["Earlier reply", "Current reply"])
+    ).toEqual(["Current reply"])
 
     await act(async () => {
       await store.complete()
@@ -2499,7 +2536,7 @@ describe("persistent peer transcript overlay", () => {
       view.result.current.messages.flatMap((m) =>
         m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
       )
-    ).toEqual(["Earlier reply", "Current reply"])
+    ).toEqual(["Current reply"])
 
     view.unmount()
     store.dispose()

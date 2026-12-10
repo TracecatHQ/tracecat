@@ -381,3 +381,35 @@ def test_convert_chat_messages_to_ui_maps_peer_rows_as_system_data_parts() -> No
             },
         }
     ]
+
+
+@pytest.mark.anyio
+async def test_peer_session_events_emit_stream_time_ms_from_redis_stream_id() -> None:
+    events: list[StreamEvent] = [
+        StreamSessionEvent(
+            id="1765324810000-0",
+            session_id=CHILD_A,
+            event_id="p-timed-1",
+            event=_text(StreamEventType.TEXT_START, "timed peer reply"),
+            peer="researcher",
+        ),
+        _child(
+            "1765324810500-0", CHILD_B, "c-1", _text(StreamEventType.TEXT_START, "sub")
+        ),
+        StreamEnd(id="1765324811000-0"),
+    ]
+
+    frames = await _frames(events)
+    peer_chunks = _child_chunks(frames, CHILD_A)
+    plain_chunks = _child_chunks(frames, CHILD_B)
+
+    assert len(peer_chunks) == 4
+    # Closing text-end comes from StreamEnd (no stream_time_ms on the closing frame).
+    for data in peer_chunks[:-1]:
+        assert data["peer"] == "researcher"
+        assert data["stream_time_ms"] == 1765324810000
+    assert peer_chunks[-1]["peer"] == "researcher"
+
+    # Non-peer subagent frames still keep the exact four-key wire shape.
+    for data in plain_chunks:
+        assert set(data) == {"session_id", "event_id", "index", "chunk"}

@@ -17,6 +17,7 @@ import {
 
 export {
   countAssistantTextEntries,
+  countBaselineBeforeTimestamp,
   countHistoryBaseline,
   EMPTY_HISTORY_BASELINE,
   type HistoryBaseline,
@@ -53,6 +54,8 @@ export type AgentChunkData = {
   chunk: UIMessageChunk
   /** Persistent peer name when this child session is an in-tree peer. */
   peer?: string
+  /** Server-assigned Redis stream timestamp (epoch ms) for peer turn ordering. */
+  stream_time_ms?: number
 }
 
 /** Payload of a `data-peer-message` part. */
@@ -110,10 +113,8 @@ export function parseAgentChunkData(data: unknown): AgentChunkData | null {
   if (!data || typeof data !== "object") {
     return null
   }
-  const { session_id, event_id, index, chunk, peer } = data as Record<
-    string,
-    unknown
-  >
+  const { session_id, event_id, index, chunk, peer, stream_time_ms } =
+    data as Record<string, unknown>
   if (
     typeof session_id !== "string" ||
     !UUID_PATTERN.test(session_id.trim()) ||
@@ -133,6 +134,13 @@ export function parseAgentChunkData(data: unknown): AgentChunkData | null {
   }
   if (typeof peer === "string" && peer.trim()) {
     parsed.peer = peer.trim()
+  }
+  if (
+    typeof stream_time_ms === "number" &&
+    Number.isFinite(stream_time_ms) &&
+    stream_time_ms > 0
+  ) {
+    parsed.stream_time_ms = stream_time_ms
   }
   return parsed
 }
@@ -406,6 +414,8 @@ type SubagentSession = {
   sessionId: string
   generation: number
   baseline: HistoryBaseline
+  /** Earliest server stream timestamp (epoch ms) seen for this live session. */
+  startedAtMs: number | undefined
   /** Live snapshots carried forward from earlier uncheckpointed generations. */
   previousMessages: readonly UIMessage[]
   /** Stable array snapshot `[...previousMessages, ...(message ? [message] : [])]`. */
@@ -421,13 +431,8 @@ type SubagentSession = {
 
 export type UnobservedPeerSnapshot = {
   baseline: HistoryBaseline
+  startedAtMs: number | undefined
   messages: readonly UIMessage[]
-}
-
-const UNKNOWN_PRIOR_TURN_FLOOR: HistoryBaseline = {
-  texts: 1,
-  compactions: 0,
-  cancellations: 0,
 }
 
 function normalizeSessionId(sessionId: string): string {
@@ -515,10 +520,17 @@ export class SubagentStreamStore {
         session.seenKeys,
         session.peer,
         session.baseline,
-        priorMessages
+        priorMessages,
+        session.startedAtMs
       )
       this.sessions.set(key, session)
       generationAdvanced = true
+    }
+    if (data.stream_time_ms !== undefined) {
+      session.startedAtMs =
+        session.startedAtMs === undefined
+          ? data.stream_time_ms
+          : Math.min(session.startedAtMs, data.stream_time_ms)
     }
     if (data.peer && session.peer !== data.peer) {
       session.peer = data.peer
@@ -578,29 +590,16 @@ export class SubagentStreamStore {
     return this.adoptedBaselines.has(normalizeSessionId(sessionId))
   }
 
-  /**
-   * Record a minimum floor for a known prior-turn peer whose pre-turn baseline
-   * capture failed, timed out, or was bypassed by an external turn start.
-   * Keeps `hasBaseline()` false so a future turn still captures exact counts,
-   * while preventing a single prior reply from substituting for a repeated reply
-   * without duplicating an already-checkpointed follow-up reply.
-   */
-  markBaselineUnknown(sessionId: string): void {
+  /** Earliest server stream timestamp (epoch ms) for the active live session, if any. */
+  getStartedAtMs(sessionId: string): number | undefined {
     const key = normalizeSessionId(sessionId)
-    if (this.adoptedBaselines.has(key)) return
-    const existingFloor = this.unobservedFloors.get(key)
-    const nextFloor = existingFloor
-      ? maxHistoryBaseline(existingFloor, UNKNOWN_PRIOR_TURN_FLOOR)
-      : UNKNOWN_PRIOR_TURN_FLOOR
-    this.unobservedFloors.set(key, nextFloor)
-    const active = this.sessions.get(key)
-    if (active) {
-      active.baseline = maxHistoryBaseline(active.baseline, nextFloor)
-      this.notify(key)
-    }
+    return (
+      this.sessions.get(key)?.startedAtMs ??
+      this.unobservedSnapshots.get(key)?.startedAtMs
+    )
   }
 
-  /** Minimum baseline floor recorded from unobserved turns or failed pre-turn capture. */
+  /** Minimum baseline floor recorded from unobserved completed turns. */
   getUnobservedFloor(sessionId: string): HistoryBaseline | undefined {
     return this.unobservedFloors.get(normalizeSessionId(sessionId))
   }
@@ -725,6 +724,7 @@ export class SubagentStreamStore {
     if (session.messagesSnapshot.length > 0) {
       this.unobservedSnapshots.set(key, {
         baseline: session.baseline,
+        startedAtMs: session.startedAtMs,
         messages: session.messagesSnapshot,
       })
     }
@@ -845,7 +845,8 @@ export class SubagentStreamStore {
     seenKeys?: ReadonlySet<string>,
     peer?: string,
     baselineOverride?: HistoryBaseline,
-    previousMessages: readonly UIMessage[] = EMPTY_LIVE_MESSAGES
+    previousMessages: readonly UIMessage[] = EMPTY_LIVE_MESSAGES,
+    startedAtMsOverride?: number
   ): SubagentSession {
     const key = normalizeSessionId(sessionId)
     const unobservedSnapshot =
@@ -861,6 +862,8 @@ export class SubagentStreamStore {
       this.adoptedBaselines.get(key) ??
       this.unobservedFloors.get(key) ??
       EMPTY_HISTORY_BASELINE
+    const resolvedStartedAtMs =
+      startedAtMsOverride ?? unobservedSnapshot?.startedAtMs
     if (unobservedSnapshot) {
       this.unobservedSnapshots.delete(key)
       this.unobservedFloors.delete(key)
@@ -869,6 +872,7 @@ export class SubagentStreamStore {
       sessionId,
       generation: this.nextGeneration++,
       baseline: resolvedBaseline,
+      startedAtMs: resolvedStartedAtMs,
       previousMessages: carriedMessages,
       messagesSnapshot: carriedMessages,
       peer,

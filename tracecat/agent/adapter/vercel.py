@@ -593,6 +593,13 @@ class PeerAgentChunkData(AgentChunkData):
 
 
 @dataclasses.dataclass(slots=True, kw_only=True)
+class TimedPeerAgentChunkData(PeerAgentChunkData):
+    """Persistent-peer UI chunk carrying the Redis stream entry timestamp (epoch ms)."""
+
+    stream_time_ms: int
+
+
+@dataclasses.dataclass(slots=True, kw_only=True)
 class AgentChunkEventPayload:
     """Transient data part wrapping a child session's UI chunk."""
 
@@ -1591,6 +1598,18 @@ def convert_chat_messages_to_ui(
     return UIMessagesTA.validate_python(raw_messages)
 
 
+_MIN_EPOCH_MS = 1_000_000_000_000
+
+
+def _redis_stream_time_ms(stream_id: str) -> int | None:
+    """Extract the server epoch millisecond timestamp from a Redis stream id."""
+    ms_part, sep, _seq = stream_id.partition("-")
+    if not sep or not ms_part.isascii() or not ms_part.isdigit():
+        return None
+    ts = int(ms_part)
+    return ts if ts >= _MIN_EPOCH_MS else None
+
+
 def _agent_chunk_payload(
     *,
     session_id: str,
@@ -1598,23 +1617,33 @@ def _agent_chunk_payload(
     index: int,
     chunk: VercelSSEPayload,
     peer: str | None = None,
+    stream_time_ms: int | None = None,
 ) -> AgentChunkEventPayload:
-    data: AgentChunkData | PeerAgentChunkData = (
-        PeerAgentChunkData(
+    data: AgentChunkData | PeerAgentChunkData
+    if peer is not None and stream_time_ms is not None:
+        data = TimedPeerAgentChunkData(
+            session_id=session_id,
+            event_id=event_id,
+            index=index,
+            chunk=chunk,
+            peer=peer,
+            stream_time_ms=stream_time_ms,
+        )
+    elif peer is not None:
+        data = PeerAgentChunkData(
             session_id=session_id,
             event_id=event_id,
             index=index,
             chunk=chunk,
             peer=peer,
         )
-        if peer is not None
-        else AgentChunkData(
+    else:
+        data = AgentChunkData(
             session_id=session_id,
             event_id=event_id,
             index=index,
             chunk=chunk,
         )
-    )
     return AgentChunkEventPayload(data=data)
 
 
@@ -1638,6 +1667,9 @@ async def _session_event_chunks(
     if stream_event.peer is not None:
         child_peers[stream_event.session_id] = stream_event.peer
     peer = child_peers.get(stream_event.session_id)
+    stream_time_ms = (
+        _redis_stream_time_ms(stream_event.id) if peer is not None else None
+    )
     index = 0
 
     def wrap(chunk: VercelSSEPayload) -> AgentChunkEventPayload:
@@ -1648,6 +1680,7 @@ async def _session_event_chunks(
             index=index,
             chunk=chunk,
             peer=peer,
+            stream_time_ms=stream_time_ms,
         )
         index += 1
         return payload

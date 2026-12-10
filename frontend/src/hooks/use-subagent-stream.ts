@@ -284,12 +284,17 @@ export function useSubagentTranscript({
         : EMPTY_LIVE_MESSAGES,
     [unobservedSnapshot]
   )
+  const liveStartedAtMs =
+    peer && sessionId ? context?.store.getStartedAtMs(sessionId) : undefined
+  const liveStartedAtMsRef = useRef(liveStartedAtMs)
+  liveStartedAtMsRef.current = liveStartedAtMs
   const hasUnrecoveredUnobserved = useMemo(() => {
     if (unobservedSnapshot && transformedUnobservedMessages.length > 0) {
       return hasUncheckpointedLiveParts(
         persistedMessages,
         transformedUnobservedMessages,
-        unobservedSnapshot.baseline
+        unobservedSnapshot.baseline,
+        unobservedSnapshot.startedAtMs
       )
     }
     return (
@@ -439,7 +444,8 @@ export function useSubagentTranscript({
         !hasUncheckpointedLiveParts(
           freshPersisted,
           transformMessages([...currentLive]),
-          liveBaselineRef.current
+          liveBaselineRef.current,
+          liveStartedAtMsRef.current
         )
       ) {
         setDirtyGeneration(null)
@@ -480,7 +486,8 @@ export function useSubagentTranscript({
       !hasUncheckpointedLiveParts(
         persistedMessages,
         transformMessages([...effectiveLiveMessages]),
-        liveBaseline
+        liveBaseline,
+        liveStartedAtMs
       )
     ) {
       setDirtyGeneration(null)
@@ -493,6 +500,7 @@ export function useSubagentTranscript({
     hasPersistedHistory,
     isActiveDirty,
     liveBaseline,
+    liveStartedAtMs,
     parentSettled,
     persistedMessages,
     settledRefreshAttempted,
@@ -563,7 +571,8 @@ export function useSubagentTranscript({
       return mergePersistedAndLiveMessages(
         persistedMessages,
         transformedLive,
-        liveBaseline
+        liveBaseline,
+        liveStartedAtMs
       )
     }
     if (
@@ -574,7 +583,8 @@ export function useSubagentTranscript({
       return mergePersistedAndLiveMessages(
         persistedMessages,
         transformedUnobservedMessages,
-        unobservedSnapshot.baseline
+        unobservedSnapshot.baseline,
+        unobservedSnapshot.startedAtMs
       )
     }
     return persistedMessages
@@ -584,6 +594,7 @@ export function useSubagentTranscript({
     hasEffectiveLive,
     hasUnrecoveredUnobserved,
     liveBaseline,
+    liveStartedAtMs,
     hasPersistedHistory,
     persistedMessages,
     persistedSessionId,

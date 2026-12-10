@@ -1629,7 +1629,7 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     }
   })
 
-  it("marks a collapsed historical peer baseline unknown when pre-turn capture fails", async () => {
+  it("still submits a follow-up turn without fabricating a baseline when pre-turn capture fails", async () => {
     const peerSessionId = "1a2b3c4d-5e6f-4789-8abc-def012345678"
     const rootMessages: UIMessage[] = [
       PROMPT,
@@ -1653,13 +1653,13 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     ]
 
     const store = new SubagentStreamStore()
-    let floorAtSend = 0
+    let baselineAtSend = -1
     let hasExactBaselineAtSend = true
     mockUseVercelChatResult.status = "ready"
     mockUseVercelChatResult.messages = rootMessages
     mockUseVercelChatResult.subagentStore = store
     mockUseVercelChatResult.sendMessage.mockImplementation(() => {
-      floorAtSend = store.getBaseline(peerSessionId).texts
+      baselineAtSend = store.getBaseline(peerSessionId).texts
       hasExactBaselineAtSend = store.hasBaseline(peerSessionId)
     })
 
@@ -1708,7 +1708,7 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
       await waitFor(() =>
         expect(mockUseVercelChatResult.sendMessage).toHaveBeenCalledTimes(1)
       )
-      expect(floorAtSend).toBe(1)
+      expect(baselineAtSend).toBe(0)
       expect(hasExactBaselineAtSend).toBe(false)
     } finally {
       mockUseVercelChatResult.subagentStore = undefined

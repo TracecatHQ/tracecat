@@ -95,6 +95,52 @@ export function countLiveMessagesBaseline(
   return { texts, compactions, cancellations }
 }
 
+function parseMessageCreatedAtMs(message: UIMessage): number | null {
+  const metadata = message.metadata
+  if (
+    !metadata ||
+    typeof metadata !== "object" ||
+    !("created_at" in metadata)
+  ) {
+    return null
+  }
+  const raw = (metadata as { created_at?: unknown }).created_at
+  if (typeof raw !== "string" || !raw) return null
+  const parsed = Date.parse(raw)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+/**
+ * Count persisted assistant texts and markers strictly predating `cutoffMs`
+ * using server-assigned `metadata.created_at` timestamps.
+ */
+export function countBaselineBeforeTimestamp(
+  messages: readonly UIMessage[],
+  cutoffMs: number
+): HistoryBaseline {
+  let texts = 0
+  let compactions = 0
+  let cancellations = 0
+  for (const message of messages) {
+    const createdAtMs = parseMessageCreatedAtMs(message)
+    if (createdAtMs === null || createdAtMs >= cutoffMs) continue
+    for (const part of message.parts) {
+      if (
+        message.role === "assistant" &&
+        (part.type === "text" || part.type === "reasoning") &&
+        part.text.trim()
+      ) {
+        texts += 1
+      } else if (getCompactionPhase(part) !== null) {
+        compactions += 1
+      } else if (getCancelledSignature(part) !== null) {
+        cancellations += 1
+      }
+    }
+  }
+  return { texts, compactions, cancellations }
+}
+
 /** Count monotonic persisted assistant texts and markers across messages. */
 export function countHistoryBaseline(
   messages: readonly UIMessage[]
@@ -169,7 +215,8 @@ type MergeLiveResult = {
 function mergePersistedAndLive(
   persisted: readonly UIMessage[],
   liveMessages: readonly UIMessage[],
-  rawBaseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE
+  rawBaseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE,
+  liveStartedAtMs?: number
 ): MergeLiveResult {
   if (persisted.length === 0) {
     const hasContent = liveMessages.some((m) =>
@@ -181,7 +228,14 @@ function mergePersistedAndLive(
     return { messages: [...persisted], hasUncheckpointedLive: false }
   }
 
-  const baseline = normalizeBaseline(rawBaseline)
+  const base = normalizeBaseline(rawBaseline)
+  const baseline =
+    liveStartedAtMs !== undefined
+      ? maxHistoryBaseline(
+          base,
+          countBaselineBeforeTimestamp(persisted, liveStartedAtMs)
+        )
+      : base
   const persistedToolState = new Map<string, "terminal" | "pending">()
   const persistedToolInput = new Map<string, unknown>()
   const persistedApprovalIds = new Set<string>()
@@ -472,9 +526,15 @@ function mergePersistedAndLive(
 export function mergePersistedAndLiveMessages(
   persisted: readonly UIMessage[],
   liveMessages: readonly UIMessage[],
-  baseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE
+  baseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE,
+  liveStartedAtMs?: number
 ): UIMessage[] {
-  return mergePersistedAndLive(persisted, liveMessages, baseline).messages
+  return mergePersistedAndLive(
+    persisted,
+    liveMessages,
+    baseline,
+    liveStartedAtMs
+  ).messages
 }
 
 /**
@@ -484,8 +544,13 @@ export function mergePersistedAndLiveMessages(
 export function hasUncheckpointedLiveParts(
   persisted: readonly UIMessage[],
   liveMessages: readonly UIMessage[],
-  baseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE
+  baseline: number | HistoryBaseline = EMPTY_HISTORY_BASELINE,
+  liveStartedAtMs?: number
 ): boolean {
-  return mergePersistedAndLive(persisted, liveMessages, baseline)
-    .hasUncheckpointedLive
+  return mergePersistedAndLive(
+    persisted,
+    liveMessages,
+    baseline,
+    liveStartedAtMs
+  ).hasUncheckpointedLive
 }

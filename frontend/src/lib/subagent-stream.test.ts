@@ -1110,4 +1110,115 @@ describe("peer stream helpers and grouping", () => {
       hasUncheckpointedLiveParts(persistedCompleted, livePendingApproval)
     ).toBe(false)
   })
+
+  it("parses optional stream_time_ms and uses server timestamps to separate prior-turn persisted history", () => {
+    const base = {
+      session_id: CHILD_A,
+      event_id: "e-ts",
+      index: 0,
+      chunk: { type: "start", messageId: CHILD_A },
+      peer: "analyst",
+    }
+    expect(
+      parseAgentChunkData({ ...base, stream_time_ms: 1765324810000 })
+    ).toEqual({
+      ...base,
+      stream_time_ms: 1765324810000,
+    })
+    expect(parseAgentChunkData({ ...base, stream_time_ms: -5 })).toEqual(base)
+    expect(parseAgentChunkData({ ...base, stream_time_ms: "123" })).toEqual(
+      base
+    )
+
+    // Prior turn saved 2 replies before T2 (1765324810000); Turn 2 repeats "Done".
+    const persistedTwoPrior: UIMessage[] = [
+      {
+        id: "m1",
+        role: "assistant",
+        metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+        parts: [{ type: "text", text: "Earlier reply" }],
+      },
+      {
+        id: "m2",
+        role: "assistant",
+        metadata: { created_at: "2025-12-10T00:00:02.000Z" },
+        parts: [{ type: "text", text: "Done" }],
+      },
+    ]
+    const turn2StartMs = Date.parse("2025-12-10T00:00:10.000Z")
+    const liveDone: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [{ type: "text", text: "Done" }],
+      },
+    ]
+    expect(
+      hasUncheckpointedLiveParts(
+        persistedTwoPrior,
+        liveDone,
+        undefined,
+        turn2StartMs
+      )
+    ).toBe(true)
+    expect(
+      mergePersistedAndLiveMessages(
+        persistedTwoPrior,
+        liveDone,
+        undefined,
+        turn2StartMs
+      ).flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Earlier reply", "Done", "Done"])
+
+    // Prior turn had 0 texts (tool only), Turn 2's first text already checkpointed at >= turn2StartMs.
+    const persistedToolThenReply: UIMessage[] = [
+      {
+        id: "m-tool",
+        role: "assistant",
+        metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+        parts: [
+          {
+            type: "tool-run_query",
+            toolCallId: "t1",
+            state: "output-available",
+            input: {},
+            output: { ok: true },
+          } as never,
+        ],
+      },
+      {
+        id: "m-reply",
+        role: "assistant",
+        metadata: { created_at: "2025-12-10T00:00:11.000Z" },
+        parts: [{ type: "text", text: "First text reply" }],
+      },
+    ]
+    const liveFirstText: UIMessage[] = [
+      {
+        id: CHILD_A,
+        role: "assistant",
+        parts: [{ type: "text", text: "First text reply" }],
+      },
+    ]
+    expect(
+      hasUncheckpointedLiveParts(
+        persistedToolThenReply,
+        liveFirstText,
+        undefined,
+        turn2StartMs
+      )
+    ).toBe(false)
+    expect(
+      mergePersistedAndLiveMessages(
+        persistedToolThenReply,
+        liveFirstText,
+        undefined,
+        turn2StartMs
+      ).flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["First text reply"])
+  })
 })

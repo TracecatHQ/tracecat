@@ -977,7 +977,8 @@ export function ChatSessionPane({
               !hasUncheckpointedLiveParts(
                 persisted,
                 transformMessages([...unobserved.messages]),
-                unobserved.baseline
+                unobserved.baseline,
+                unobserved.startedAtMs
               )
             ) {
               subagentStore.clearUnobservedSnapshot(sessionId)
@@ -988,61 +989,23 @@ export function ChatSessionPane({
             )
           } catch {
             // Best-effort baseline capture; never block submitting a turn.
-            // Mark the baseline unknown so the peer card locks from its first
-            // persisted read rather than assuming zero prior history.
-            subagentStore.markBaselineUnknown(sessionId)
+            // Server stream timestamps (`stream_time_ms` vs `metadata.created_at`)
+            // still separate prior-turn persisted history from current output.
           }
         })
       )
-      const timedOut = await Promise.race([
-        fetchAll.then(() => false),
-        new Promise<boolean>((resolve) => {
-          timeoutHandle = setTimeout(
-            () => resolve(true),
-            PEER_BASELINE_PREFETCH_TIMEOUT_MS
-          )
+      await Promise.race([
+        fetchAll,
+        new Promise<void>((resolve) => {
+          timeoutHandle = setTimeout(resolve, PEER_BASELINE_PREFETCH_TIMEOUT_MS)
         }),
       ])
-      if (timedOut) {
-        for (const sessionId of unbaselinedPeerIds) {
-          if (!subagentStore.hasBaseline(sessionId)) {
-            subagentStore.markBaselineUnknown(sessionId)
-          }
-        }
-      }
     } finally {
       if (timeoutHandle !== undefined) {
         clearTimeout(timeoutHandle)
       }
     }
   }, [messages, queryClient, subagentStore, workspaceId])
-
-  // If another tab or external surface starts a follow-up turn while this pane
-  // was idle with collapsed peers, mark any unbaselined historical peers as
-  // unknown so they do not treat earlier saved replies as current output.
-  const idlePeerIdsRef = useRef<string[]>([])
-  const prevStatusForPeersRef = useRef<ChatStatus>(status)
-  useEffect(() => {
-    const prevStatus = prevStatusForPeersRef.current
-    prevStatusForPeersRef.current = status
-    if (status === "ready") {
-      idlePeerIdsRef.current = collectTurnPeers(messages, []).map(
-        (peer) => peer.sessionId
-      )
-      return
-    }
-    if (
-      prevStatus === "ready" &&
-      (status === "submitted" || status === "streaming") &&
-      subagentStore
-    ) {
-      for (const peerId of idlePeerIdsRef.current) {
-        if (!subagentStore.hasBaseline(peerId)) {
-          subagentStore.markBaselineUnknown(peerId)
-        }
-      }
-    }
-  }, [messages, status, subagentStore])
 
   const [sentDecisions, setSentDecisions] = useState<ApprovalDecision[]>([])
   const handleSubmitApprovals = useCallback(
