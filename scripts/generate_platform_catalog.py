@@ -166,6 +166,13 @@ class Cost(_ModelsDevFields):
     text: TextCost | None = None
     multipliers: tuple[CostMultiplier, ...] = ()
 
+    def text_prices(self) -> tuple[InputCost, OutputCost] | None:
+        """The text input and output costs, when both are stated."""
+        text = self.text
+        if text is None or text.input is None or text.output is None:
+            return None
+        return text.input, text.output
+
 
 class ModelsDevModel(_ModelsDevFields):
     """A provider model after the models.dev ``base_model`` merge."""
@@ -538,43 +545,42 @@ def _input_prices(
     }
 
 
-def token_rates(cost: Cost, as_of: date) -> dict[str, float]:
-    """Per-token rates on ``as_of`` in LiteLLM's spelling, long-context tiers included."""
-    text = cost.text
-    if text is None or text.input is None or text.output is None:
-        return {}
-    prices = _input_prices(text.input.price, text.input.cache) | {
-        "output_cost_per_token": text.output.price
-    }
+def _long_context_tiers(
+    input_cost: InputCost, output_cost: OutputCost
+) -> dict[int, dict[str, float | None]]:
+    """Prices above each context threshold, keyed by threshold."""
     tiers: dict[int, dict[str, float | None]] = {}
-    for override in text.input.overrides:
+    for override in input_cost.overrides:
         if (threshold := _context_threshold(override.when)) is not None:
             tiers.setdefault(threshold, {}).update(
                 _input_prices(override.price, override.cache)
             )
-    for override in text.output.overrides:
+    for override in output_cost.overrides:
         if (threshold := _context_threshold(override.when)) is not None:
             tiers.setdefault(threshold, {})["output_cost_per_token"] = override.price
+    return tiers
+
+
+def token_rates(cost: Cost, as_of: date) -> dict[str, float]:
+    """Per-token rates on ``as_of`` in LiteLLM's spelling, long-context tiers included."""
+    if (text_prices := cost.text_prices()) is None:
+        return {}
+    input_cost, output_cost = text_prices
+    prices = _input_prices(input_cost.price, input_cost.cache) | {
+        "output_cost_per_token": output_cost.price
+    }
     factors = _rate_factors(cost, as_of)
     rates = {
         name: _per_token(price, factors[name])
         for name, price in prices.items()
         if price is not None
     }
-    for threshold, tier in tiers.items():
-        # The runtime drops a tier without an input rate, losing its other rates.
-        if tier.get("input_cost_per_token") is None:
-            raise ValueError(
-                f"Long-context tier above {threshold} tokens has no input price"
-            )
+    for threshold, tier in _long_context_tiers(input_cost, output_cost).items():
         rates |= {
             long_context_rate_key(name, threshold): _per_token(price, factors[name])
             for name, price in tier.items()
             if price is not None
         }
-    # LiteLLM prices one long-context tier; a second would be dropped silently.
-    if len(tiers) > 1:
-        raise ValueError(f"More than one long-context tier: {sorted(tiers)}")
     return rates
 
 
@@ -636,11 +642,15 @@ def _row_problems(key: ModelKey, model: ModelsDevModel) -> list[str]:
     reasoning = model.capabilities.reasoning
     levels = reasoning_levels(reasoning) or []
     default = default_reasoning_level(reasoning)
-    text = model.cost.text if model.cost else None
+    text_prices = model.cost.text_prices() if model.cost else None
+    tiers = _long_context_tiers(*text_prices) if text_prices else {}
     checks = {
-        "Rows without input and output prices": text is None
-        or text.input is None
-        or text.output is None,
+        "Rows without input and output prices": text_prices is None,
+        # LiteLLM drops a tier without an input rate and prices only one tier.
+        "Long-context tiers without an input price": any(
+            tier.get("input_cost_per_token") is None for tier in tiers.values()
+        ),
+        "More than one long-context tier": len(tiers) > 1,
         "Rows below the agent context window": (max_input_tokens(limit) or 0)
         < MIN_AGENT_CONTEXT_WINDOW_TOKENS,
         "Output caps above the context window": (limit.output or 0)
@@ -651,6 +661,8 @@ def _row_problems(key: ModelKey, model: ModelsDevModel) -> list[str]:
         and default is None,
         "Default levels the row does not accept": default is not None
         and default not in levels,
+        "Reasoning rows without a level above off": reasoning.supported
+        and levels == [ReasoningLevel.OFF],
     }
     return [problem for problem, failed in checks.items() if failed]
 

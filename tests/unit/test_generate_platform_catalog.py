@@ -701,14 +701,23 @@ _LIMIT_200K = "context = 200_000\noutput = 64_000"
         pytest.param(
             "providers/openai/models/omega-1.toml",
             _PROVIDER_OMEGA.replace(_INPUT_TIER_200K, ""),
-            "Long-context tier above 200000 tokens has no input",
+            "Long-context tiers without an input price",
             id="tier-output-only",
         ),
         pytest.param(
             "providers/openai/models/omega-1.toml",
             _PROVIDER_OMEGA + _OUTPUT_TIER_128K,
-            "Long-context tier above 128000 tokens has no input",
+            "Long-context tiers without an input price",
             id="tier-mixed",
+        ),
+        pytest.param(
+            "providers/anthropic/models/plain-1.toml",
+            _NO_REASONING.replace(
+                "reasoning = { supported = false }",
+                'reasoning = { supported = true, effort = ["none"] }',
+            ),
+            "Reasoning rows without a level above off",
+            id="reasoning-only-off",
         ),
         pytest.param(
             "providers/anthropic/models/reason-1.toml",
