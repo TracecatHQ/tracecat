@@ -595,6 +595,7 @@ def entitlement_exception_handler(request: Request, exc: Exception) -> Response:
         "Entitlement required",
         entitlement=exc.entitlement,
         path=redact_url_secrets(request.url.path),
+        **build_request_log_context(request),
     )
     return ORJSONResponse(
         status_code=status.HTTP_403_FORBIDDEN,

@@ -31,6 +31,7 @@ __all__ = [
     "ctx_session",
     "ctx_request_audit",
     "ctx_request_user_id",
+    "ctx_request_service_account_id",
     "ctx_agent_session_id",
     "ctx_executor_provenance",
     "ctx_trigger_chain",
@@ -89,6 +90,11 @@ ctx_request_user_id: ContextVar[uuid.UUID | None] = ContextVar(
 )
 """User whose session authenticated the current request, set before membership
 and scope checks so denied requests can still be attributed in logs."""
+ctx_request_service_account_id: ContextVar[uuid.UUID | None] = ContextVar(
+    "request-service-account-id", default=None
+)
+"""Service account whose API key verified for the current request, set before
+entitlement, workspace, and IP allowlist checks so denied requests are attributed."""
 ctx_stream_id: ContextVar[StreamID] = ContextVar("stream-id", default=ROOT_STREAM)
 ctx_env: ContextVar[dict[str, str] | None] = ContextVar("env", default=None)
 ctx_session: ContextVar[AsyncSession | None] = ContextVar("session", default=None)

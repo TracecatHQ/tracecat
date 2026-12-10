@@ -6,7 +6,13 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from tracecat import config
-from tracecat.contexts import ctx_request_audit, ctx_request_user_id
+from tracecat.auth.types import Role
+from tracecat.contexts import (
+    ctx_request_audit,
+    ctx_request_service_account_id,
+    ctx_request_user_id,
+    ctx_role,
+)
 from tracecat.middleware.request import (
     RequestLogContext,
     RequestLoggingMiddleware,
@@ -231,45 +237,117 @@ def test_request_log_context_attributes_an_unauthenticated_probe() -> None:
 
 def test_request_log_context_redacts_credentials_and_bounds_user_agent() -> None:
     user_agent = (
-        "UnknownClient (+ops@example.com) Authorization: Bearer synthetic-token\x01 "
-        + "x" * 600
+        "UnknownClient (+ops@example.com) session=synthetic-ua-session "
+        "Basic dXNlcjpzZWNyZXQ= tc_org_sk_synthetic_key_value "
+        "x-tracecat-service-key: synthetic-ua-service-key "
+        "Authorization: Bearer synthetic-token\x01 " + "x" * 600
     )
     with TestClient(_log_context_app()) as client:
         response = client.get(
             "/",
             headers={
                 "User-Agent": user_agent,
-                "Authorization": "Bearer synthetic-session-token",
+                "Authorization": "  Bearer\tsynthetic-session-token",
                 "Cookie": "session=synthetic-cookie",
                 "x-tracecat-service-key": "synthetic-service-key",
+                "x-tracecat-api-key": "synthetic-webhook-key",
                 "X-Amzn-Trace-Id": "Root=not-a-trace-id",
                 "CF-Ray": "not a ray id",
             },
         )
 
     context = response.json()
+    assert "synthetic-ua-session" not in response.text
+    assert "dXNlcjpzZWNyZXQ=" not in response.text
+    assert "tc_org_sk_synthetic_key_value" not in response.text
+    assert "synthetic-ua-service-key" not in response.text
     assert "synthetic-token" not in response.text
     assert "synthetic-session-token" not in response.text
     assert "synthetic-cookie" not in response.text
     assert "synthetic-service-key" not in response.text
-    assert context["user_agent_raw"].startswith("UnknownClient (+ops@example.com)")
+    assert "synthetic-webhook-key" not in response.text
+    assert context["user_agent_raw"].startswith(
+        "UnknownClient (+ops@example.com) session=[redacted] Basic [redacted]"
+    )
     assert "\x01" not in context["user_agent_raw"]
     assert len(context["user_agent_raw"]) <= 256
     assert context["aws_trace_id"] is None
     assert context["cf_ray"] is None
-    assert context["credentials"] == ["bearer", "cookie", "service_key"]
+    assert context["credentials"] == ["bearer", "cookie", "service_key", "api_key"]
 
 
-def test_request_log_context_names_the_session_user_before_a_role() -> None:
+def test_request_log_context_classifies_auth_schemes_and_ignores_blank_headers() -> (
+    None
+):
+    with TestClient(_log_context_app()) as client:
+        basic = client.get("/", headers={"Authorization": "Basic dXNlcjpwYXNz"})
+        custom = client.get("/", headers={"Authorization": "Digest username=alice"})
+        blank = client.get(
+            "/",
+            headers={
+                "Authorization": "   ",
+                "Cookie": "   ",
+                "x-tracecat-service-key": "  ",
+                "x-tracecat-api-key": "",
+            },
+        )
+
+    assert basic.json()["credentials"] == ["basic"]
+    assert custom.json()["credentials"] == ["authorization"]
+    assert blank.json()["credentials"] == []
+
+
+def test_request_log_context_names_pre_role_caller_and_middleware_resets_it() -> None:
     user_id = uuid.uuid4()
+    service_account_id = uuid.uuid4()
     app = FastAPI()
+    app.add_middleware(RequestLoggingMiddleware)
+    app.state.logger = type("Logger", (), {"debug": lambda *_args, **_kwargs: None})()
 
-    async def read_log_context(request: Request) -> RequestLogContext:
+    async def set_and_read(request: Request) -> RequestLogContext:
         ctx_request_user_id.set(user_id)
+        ctx_request_service_account_id.set(service_account_id)
         return build_request_log_context(request)
 
-    app.add_api_route("/", read_log_context)
-    with TestClient(app) as client:
-        response = client.get("/")
+    async def read_only(request: Request) -> RequestLogContext:
+        return build_request_log_context(request)
 
-    assert response.json()["user_id"] == str(user_id)
+    app.add_api_route("/set", set_and_read)
+    app.add_api_route("/read", read_only)
+    with TestClient(app) as client:
+        first = client.get("/set").json()
+        second = client.get("/read").json()
+
+    assert first["user_id"] == str(user_id)
+    assert first["service_account_id"] == str(service_account_id)
+    assert second["user_id"] is None
+    assert second["service_account_id"] is None
+
+
+def test_request_log_context_prefers_established_role_over_pre_role_caller() -> None:
+    stale_user_id = uuid.uuid4()
+    service_account_id = uuid.uuid4()
+    app = FastAPI()
+
+    async def read_with_role(request: Request) -> RequestLogContext:
+        user_token = ctx_request_user_id.set(stale_user_id)
+        role_token = ctx_role.set(
+            Role(
+                type="service_account",
+                service_id="tracecat-api",
+                organization_id=uuid.uuid4(),
+                service_account_id=service_account_id,
+            )
+        )
+        try:
+            return build_request_log_context(request)
+        finally:
+            ctx_role.reset(role_token)
+            ctx_request_user_id.reset(user_token)
+
+    app.add_api_route("/", read_with_role)
+    with TestClient(app) as client:
+        context = client.get("/").json()
+
+    assert context["user_id"] is None
+    assert context["service_account_id"] == str(service_account_id)

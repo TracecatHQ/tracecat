@@ -56,3 +56,39 @@ def test_redact_sensitive_text_preserves_serialized_pem_shape() -> None:
     sanitized = redact_sensitive_text(serialized)
 
     assert orjson.loads(sanitized) == {"pem": "[redacted PEM block]"}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "client tc_org_sk_synthetic_key_123456",
+            "client [redacted token]",
+        ),
+        (
+            "client tc_ws_sk_synthetic_key_123456",
+            "client [redacted token]",
+        ),
+        (
+            "client tc_scim_sk_synthetic_key_123456",
+            "client [redacted token]",
+        ),
+        (
+            "client Basic dXNlcjpzZWNyZXQ=",
+            "client Basic [redacted]",
+        ),
+        (
+            "client x-tracecat-service-key: synthetic-service-secret",
+            "client x-tracecat-service-key: [redacted]",
+        ),
+        (
+            "Basic client/1.0",
+            "Basic client/1.0",
+        ),
+    ],
+)
+def test_redact_sensitive_text_redacts_tracecat_keys_basic_and_service_key(
+    text: str,
+    expected: str,
+) -> None:
+    assert redact_sensitive_text(text) == expected

@@ -11,6 +11,7 @@ from tracecat import config
 from tracecat.contexts import (
     RequestAuditContext,
     ctx_request_audit,
+    ctx_request_service_account_id,
     ctx_request_user_id,
     ctx_role,
 )
@@ -110,6 +111,7 @@ def normalize_user_agent(value: str | None) -> str | None:
     """Return a bounded client family/version without forwarding raw metadata."""
     if not value:
         return None
+    value = value[:RAW_USER_AGENT_MAX_LENGTH]
     if match := _AUDIT_CLIENT_USER_AGENT_PATTERN.match(value):
         family = _AUDIT_CLIENT_USER_AGENT_FAMILIES[match.group("product").lower()]
         return f"{family}/{match.group('version')}"
@@ -155,6 +157,10 @@ def build_request_audit_context(request: Request) -> RequestAuditContext:
 
 LOG_USER_AGENT_MAX_LENGTH = 256
 _UNPRINTABLE_PATTERN = re.compile(r"[^\x20-\x7e]")
+_UA_SESSION_VALUE_PATTERN = re.compile(
+    r"(?i)(?P<prefix>['\"]?\bsession\b['\"]?\s*[:=]\s*)"
+    r'(?:"(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\\r\n])*\'|[^\s,;}\]"\']+)'
+)
 # The ALB adds X-Amzn-Trace-Id and writes the same Root to its access log.
 _AWS_TRACE_ROOT_PATTERN = re.compile(
     r"(?:^|;)Root=(?P<root>1-[0-9a-f]{8}-[0-9a-f]{24})(?:;|$)"
@@ -163,7 +169,7 @@ _AWS_TRACE_ROOT_PATTERN = re.compile(
 _CF_RAY_PATTERN = re.compile(r"[0-9a-f]{16}(?:-[A-Z]{3})?")
 
 type PresentedCredential = Literal[
-    "bearer", "basic", "authorization", "cookie", "service_key"
+    "bearer", "basic", "authorization", "cookie", "service_key", "api_key"
 ]
 
 
@@ -189,7 +195,10 @@ def _log_safe_user_agent(value: str | None) -> str | None:
     if not value:
         return None
     printable = _UNPRINTABLE_PATTERN.sub("?", value[:RAW_USER_AGENT_MAX_LENGTH])
-    return redact_sensitive_text(printable)[:LOG_USER_AGENT_MAX_LENGTH]
+    sanitized = _UA_SESSION_VALUE_PATTERN.sub(
+        r"\g<prefix>[redacted]", redact_sensitive_text(printable)
+    )
+    return sanitized[:LOG_USER_AGENT_MAX_LENGTH]
 
 
 def _aws_trace_root(value: str | None) -> str | None:
@@ -208,18 +217,20 @@ def _cf_ray(value: str | None) -> str | None:
 
 def _presented_credentials(request: Request) -> list[PresentedCredential]:
     credentials: list[PresentedCredential] = []
-    if authorization := request.headers.get("Authorization"):
-        match authorization.split(" ", 1)[0].lower():
+    if authorization := (request.headers.get("Authorization") or "").strip():
+        match authorization.split(None, 1)[0].lower():
             case "bearer":
                 credentials.append("bearer")
             case "basic":
                 credentials.append("basic")
             case _:
                 credentials.append("authorization")
-    if request.headers.get("Cookie"):
+    if (request.headers.get("Cookie") or "").strip():
         credentials.append("cookie")
-    if request.headers.get("x-tracecat-service-key"):
+    if (request.headers.get("x-tracecat-service-key") or "").strip():
         credentials.append("service_key")
+    if (request.headers.get("x-tracecat-api-key") or "").strip():
+        credentials.append("api_key")
     return credentials
 
 
@@ -227,14 +238,18 @@ def build_request_log_context(request: Request) -> RequestLogContext:
     """Attribute a request for warning and error logs.
 
     The client IP and user agent are client-reported attribution, not proof of
-    identity. The user is known once a session resolves, even when a later
-    membership or scope check denies the request.
+    identity. Once a session or service-account key verifies, the caller ID is
+    known even when a later membership, workspace, IP-allowlist, or scope check
+    denies the request.
     """
     audit = ctx_request_audit.get() or build_request_audit_context(request)
     role = ctx_role.get()
-    user_id = role.user_id if role is not None else None
-    user_id = user_id or ctx_request_user_id.get()
-    service_account_id = role.service_account_id if role is not None else None
+    if role is not None:
+        user_id = role.user_id
+        service_account_id = role.service_account_id
+    else:
+        user_id = ctx_request_user_id.get()
+        service_account_id = ctx_request_service_account_id.get()
     return RequestLogContext(
         client_ip=audit.client_ip,
         user_agent=audit.user_agent,
@@ -256,6 +271,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
         audit_token = ctx_request_audit.set(audit_context)
         user_token = ctx_request_user_id.set(None)
+        service_account_token = ctx_request_service_account_id.set(None)
 
         try:
             request_logger = request.app.state.logger
@@ -272,5 +288,6 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
             return await call_next(request)
         finally:
+            ctx_request_service_account_id.reset(service_account_token)
             ctx_request_user_id.reset(user_token)
             ctx_request_audit.reset(audit_token)

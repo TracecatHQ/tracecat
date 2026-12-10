@@ -9,6 +9,10 @@ _URL_PATTERN = re.compile(r"\bhttps?://\S+", re.IGNORECASE)
 _URL_USERINFO_PATTERN = re.compile(r"^(https?://)[^/@]*@", re.IGNORECASE)
 _EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
 _BEARER_TOKEN_PATTERN = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+")
+_BASIC_AUTH_PATTERN = re.compile(
+    r"(?i)\b(Basic\s+)(?:[A-Za-z0-9+/]{4,}={1,2}|[A-Za-z0-9+/]{12,})(?![A-Za-z0-9+/=])"
+)
+_TRACECAT_API_KEY_PATTERN = re.compile(r"\btc_(?:(?:org|ws|scim)_)?sk_[A-Za-z0-9_-]+")
 _AUTHORIZATION_VALUE_PATTERN = re.compile(r"(?im)\b(Authorization\s*:\s*)[^\r\n]+")
 _COOKIE_VALUE_PATTERN = re.compile(r"(?im)\b((?:Set-)?Cookie\s*:\s*)[^\r\n]+")
 _SERIALIZED_HEADER_VALUE_PATTERN = re.compile(
@@ -26,7 +30,7 @@ _JWT_PATTERN = re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\
 _SENSITIVE_VALUE_PATTERN = re.compile(
     r"(?i)(?P<prefix>['\"]?\b(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|"
     r"id[ _-]?token|oauth[ _-]?token|client[ _-]?secret|private[ _-]?key|"
-    r"secret[ _-]?key|token|password|passwd|secret)\b['\"]?\s*[:=]\s*)"
+    r"secret[ _-]?key|service[ _-]?key|token|password|passwd|secret)\b['\"]?\s*[:=]\s*)"
     r"(?:"
     r'(?P<double_quoted>"(?:\\.|[^"\\\r\n])*")|'
     r"(?P<single_quoted>'(?:\\.|[^'\\\r\n])*')|"
@@ -93,6 +97,8 @@ def redact_sensitive_text(
         sanitized,
     )
     sanitized = _BEARER_TOKEN_PATTERN.sub(r"\1[redacted]", sanitized)
+    sanitized = _BASIC_AUTH_PATTERN.sub(r"\1[redacted]", sanitized)
+    sanitized = _TRACECAT_API_KEY_PATTERN.sub("[redacted token]", sanitized)
     sanitized = _AUTHORIZATION_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _COOKIE_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _JWT_PATTERN.sub("[redacted token]", sanitized)

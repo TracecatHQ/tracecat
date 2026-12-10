@@ -52,7 +52,10 @@ from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from temporalio.worker import WorkflowInboundInterceptor, WorkflowInterceptorClassInput
 
 from tracecat import __version__, config
-from tracecat.middleware.request import normalize_user_agent
+from tracecat.middleware.request import (
+    RAW_USER_AGENT_MAX_LENGTH,
+    normalize_user_agent,
+)
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -587,7 +590,9 @@ def _normalized_scope_user_agent(scope: Scope) -> str | None:
     """Return the bounded client family/version, never the raw header."""
     for name, value in scope.get("headers", ()):
         if name.lower() == b"user-agent":
-            return normalize_user_agent(value.decode("latin-1"))
+            return normalize_user_agent(
+                value[:RAW_USER_AGENT_MAX_LENGTH].decode("latin-1")
+            )
     return None
 
 

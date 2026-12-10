@@ -11,7 +11,11 @@ from tracecat.auth.ip_allowlist import (
     compile_allowlist,
 )
 from tracecat.auth.types import PlatformRole
-from tracecat.contexts import RequestAuditContext, ctx_request_audit
+from tracecat.contexts import (
+    RequestAuditContext,
+    ctx_request_audit,
+    ctx_request_user_id,
+)
 from tracecat.db.models import User
 
 
@@ -49,10 +53,15 @@ async def test_require_superuser_allows_superuser() -> None:
 @pytest.mark.anyio
 async def test_require_superuser_denies_non_superuser() -> None:
     user = User(id=uuid.uuid4(), is_superuser=False)
-    with pytest.raises(HTTPException) as exc:
-        await _require_superuser(user=user)
+    token = ctx_request_user_id.set(None)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await _require_superuser(user=user)
 
-    assert exc.value.status_code == status.HTTP_403_FORBIDDEN
+        assert exc.value.status_code == status.HTTP_403_FORBIDDEN
+        assert ctx_request_user_id.get() == user.id
+    finally:
+        ctx_request_user_id.reset(token)
 
 
 def _set_client_ip(ip: str | None) -> None:

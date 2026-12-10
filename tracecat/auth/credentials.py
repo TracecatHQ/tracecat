@@ -55,6 +55,7 @@ from tracecat.contexts import (
     ExecutorProvenance,
     ctx_agent_session_id,
     ctx_executor_provenance,
+    ctx_request_service_account_id,
     ctx_request_user_id,
     ctx_role,
     ctx_trigger_chain,
@@ -392,6 +393,7 @@ async def _authenticate_api_key(
         if not verify_api_key(api_key, record.salt, record.hashed):
             raise UNAUTHORIZED_EXCEPTION
         service_account = record.service_account
+        ctx_request_service_account_id.set(service_account.id)
         if service_account.disabled_at is not None:
             raise UNAUTHORIZED_EXCEPTION
         if not await is_org_entitled(
@@ -833,13 +835,17 @@ async def _role_dependency(
     ctx_agent_session_id.set(None)
     ctx_trigger_chain.set(())
     ctx_executor_provenance.set(None)
+    ctx_request_user_id.set(None)
+    ctx_request_service_account_id.set(None)
+
+    if user is not None:
+        ctx_request_user_id.set(user.id)
 
     # Dispatch to appropriate auth handler
     role: Role | None = None
     service_key = internal_service_key or api_key
 
     if user and allow_user:
-        ctx_request_user_id.set(user.id)
         # Membership and org resolution happen before we know the final role.
         # Use an auth-safe context for this phase so deny-default RLS does not
         # block legitimate membership checks.
