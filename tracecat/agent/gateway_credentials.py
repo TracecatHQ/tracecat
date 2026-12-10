@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -185,31 +186,44 @@ def _decrypt_custom_provider_config(
 
 
 _ALLOWED_VERTEX_TOKEN_HOSTS = frozenset({"accounts.google.com", "googleapis.com"})
+_VERTEX_TOKEN_HOST_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
 
 
 def _validate_vertex_token_uri(token_uri: object) -> None:
-    """Require Vertex AI token_uri to be an HTTPS Google OAuth endpoint."""
-    if not isinstance(token_uri, str):
-        raise TracecatValidationError(
-            "Invalid Vertex AI service account credentials JSON."
-        )
-    parsed = urlparse(token_uri)
+    """Require Vertex AI token_uri to be an unambiguous HTTPS Google OAuth endpoint."""
+    invalid_msg = "Invalid Vertex AI service account credentials JSON."
+    if not isinstance(token_uri, str) or not token_uri or not token_uri.isascii():
+        raise TracecatValidationError(invalid_msg)
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch == "\\" for ch in token_uri):
+        raise TracecatValidationError(invalid_msg)
+    try:
+        parsed = urlparse(token_uri)
+        port = parsed.port
+    except ValueError as exc:
+        raise TracecatValidationError(invalid_msg) from exc
     if (
         parsed.scheme.lower() != "https"
         or parsed.username is not None
         or parsed.password is not None
-        or parsed.port is not None
+        or port is not None
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+        or not parsed.path.startswith("/")
     ):
-        raise TracecatValidationError(
-            "Invalid Vertex AI service account credentials JSON."
+        raise TracecatValidationError(invalid_msg)
+    hostname = (parsed.hostname or "").lower()
+    if (
+        parsed.netloc.lower() != hostname
+        or not _VERTEX_TOKEN_HOST_RE.fullmatch(hostname)
+        or not (
+            hostname in _ALLOWED_VERTEX_TOKEN_HOSTS
+            or hostname.endswith(".googleapis.com")
         )
-    hostname = (parsed.hostname or "").rstrip(".").lower()
-    if not (
-        hostname in _ALLOWED_VERTEX_TOKEN_HOSTS or hostname.endswith(".googleapis.com")
     ):
-        raise TracecatValidationError(
-            "Invalid Vertex AI service account credentials JSON."
-        )
+        raise TracecatValidationError(invalid_msg)
 
 
 def _refresh_vertex_token(credentials_blob: str) -> str:

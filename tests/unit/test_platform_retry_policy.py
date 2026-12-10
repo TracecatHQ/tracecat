@@ -412,3 +412,73 @@ async def test_execute_prep_direct_chat_cancels_before_start_if_cancel_already_r
             )
 
     start_mock.assert_not_called()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "token_uri",
+    [
+        "https://oauth2.googleapis.com:invalid/token",
+        "https://oauth2.googleapis.com:99999/token",
+        "https://[::1/token",
+        "https://attacker.example\\foo.googleapis.com/token",
+    ],
+    ids=[
+        "bad-port",
+        "out-of-range-port",
+        "unmatched-brackets",
+        "backslash-differential",
+    ],
+)
+async def test_prepare_agent_run_activity_classifies_malformed_vertex_token_uri_non_retryable(
+    token_uri: str,
+) -> None:
+    import orjson
+
+    from tracecat.agent.gateway_credentials import _refresh_vertex_token
+    from tracecat.agent.preset.activities import AgentPresetRef
+
+    blob = orjson.dumps({"type": "service_account", "token_uri": token_uri}).decode()
+
+    class _AsyncContext:
+        def __init__(self, value: object) -> None:
+            self._value = value
+
+        async def __aenter__(self) -> object:
+            return self._value
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    def _trigger_vertex_refresh(*_args: object, **_kwargs: object) -> object:
+        _refresh_vertex_token(blob)
+        raise AssertionError("expected _refresh_vertex_token to fail")
+
+    mgmt_service = SimpleNamespace(
+        session=object(),
+        with_preset_config=_trigger_vertex_refresh,
+    )
+
+    with (
+        patch(
+            "tracecat.agent.preset.activities.AgentManagementService.with_session",
+            return_value=_AsyncContext(mgmt_service),
+        ),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await prepare_agent_run_activity(
+            PrepareAgentRunActivityInput(
+                role=_make_role(),
+                source=AgentPresetRef(preset_slug="vertex-agent"),
+                session_id=uuid.uuid4(),
+            )
+        )
+
+    assert exc_info.value.non_retryable is True
+    assert token_uri not in str(exc_info.value)
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == "TracecatValidationError"

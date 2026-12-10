@@ -1086,6 +1086,13 @@ def test_refresh_vertex_token_rejects_malformed_credentials_json(blob: str) -> N
         "https://oauth2.googleapis.com.attacker.example/token",
         "https://oauth2.googleapis.com@attacker.example/token",
         "https://oauth2.googleapis.com:8443/token",
+        "https://oauth2.googleapis.com:invalid/token",
+        "https://oauth2.googleapis.com:99999/token",
+        "https://[::1/token",
+        "https://attacker.example\\foo.googleapis.com/token",
+        "https://.googleapis.com/token",
+        "https://oauth2.googleapis.com./token",
+        "https://oauth2.googleapis.com/token\n",
     ],
 )
 def test_refresh_vertex_token_rejects_invalid_or_non_google_token_uri(
@@ -1108,8 +1115,10 @@ def test_refresh_vertex_token_rejects_invalid_or_non_google_token_uri(
     with pytest.raises(
         TracecatValidationError,
         match="Invalid Vertex AI service account credentials JSON",
-    ):
+    ) as exc_info:
         agent_service._refresh_vertex_token(blob)
+    if isinstance(token_uri, str) and token_uri:
+        assert token_uri not in str(exc_info.value)
     assert called is False
 
 
