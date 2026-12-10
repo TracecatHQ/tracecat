@@ -8,6 +8,7 @@ import {
   ZapIcon,
 } from "lucide-react"
 import type { TriggerKind } from "@/client"
+import { findExtensionTriggerKind } from "@/components/extensions/extension-slots"
 
 /** Icon for each trigger kind; shared by the Triggers tab and the Sessions list. */
 export const TRIGGER_KIND_ICONS: Record<TriggerKind, LucideIcon> = {
@@ -19,14 +20,19 @@ export const TRIGGER_KIND_ICONS: Record<TriggerKind, LucideIcon> = {
 }
 
 /**
- * Icon for a trigger kind, falling back to `ZapIcon` when the kind is absent
- * (such as for a deleted trigger) or unknown to this build.
+ * Icon for a trigger kind, falling back to registered UI extensions and then
+ * `ZapIcon` when the kind is absent (such as for a deleted trigger) or unknown
+ * to this build.
  */
 export function getTriggerKindIcon(
   kind: TriggerKind | string | null | undefined
 ): LucideIcon {
   if (kind && Object.prototype.hasOwnProperty.call(TRIGGER_KIND_ICONS, kind)) {
     return TRIGGER_KIND_ICONS[kind as TriggerKind]
+  }
+  const extensionKind = findExtensionTriggerKind(kind)
+  if (extensionKind) {
+    return extensionKind.icon
   }
   return ZapIcon
 }

@@ -9,6 +9,7 @@ import {
 import { useState } from "react"
 import type { TriggerBindingCreate, TriggerRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { getExtensionTargetTypes } from "@/components/extensions/extension-slots"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
 import {
   RUN_ACTION_BY_TARGET,
@@ -44,7 +45,8 @@ import { workflowUuidToShortId } from "@/lib/workflow-ids"
 const ADD_TARGET_FORM_ID = "add-trigger-target-form"
 const INSTRUCTION_MAX_LENGTH = 20_000
 
-type TargetType = TriggerBindingCreate["target"]["type"]
+type BuiltinTargetType = TriggerBindingCreate["target"]["type"]
+type TargetType = BuiltinTargetType | (string & {})
 
 interface PickerOption {
   id: string
@@ -72,12 +74,23 @@ export function AddTargetDialog({
   const canReadAgents = useScopeCheck("agent:read")
   const canRunTarget = useCanRunTarget()
   const { createBinding } = useTriggerMutations(workspaceId)
+  const extensionTargets = getExtensionTargetTypes().filter(
+    (item) =>
+      item.AddForm !== undefined &&
+      (item.canAttachToTrigger ? item.canAttachToTrigger(trigger) : true)
+  )
+  const [extensionPending, setExtensionPending] = useState(false)
   // Every control locks while the request runs, so what is sent is what shows.
-  const pending = createBinding.isPending
+  const pending = createBinding.isPending || extensionPending
   const [targetType, setTargetType] = useState<TargetType>("workflow")
   const [targetId, setTargetId] = useState<string | null>(null)
   const [instruction, setInstruction] = useState("")
   const [formError, setFormError] = useState<string | null>(null)
+
+  const activeExtensionTarget =
+    targetType === "workflow" || targetType === "agent"
+      ? undefined
+      : extensionTargets.find((item) => item.type === targetType)
 
   const { workflows, workflowsLoading } = useWorkflowManager(undefined, {
     listEnabled: open && canReadWorkflows === true,
@@ -125,6 +138,12 @@ export function AddTargetDialog({
     setTargetId(null)
     setInstruction("")
     setFormError(null)
+    setExtensionPending(false)
+  }
+
+  function handleExtensionAdded() {
+    reset()
+    onOpenChange(false)
   }
 
   function buildTarget(id: string): TriggerBindingCreate["target"] {
@@ -191,11 +210,7 @@ export function AddTargetDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
-          <form
-            id={ADD_TARGET_FORM_ID}
-            className="space-y-4"
-            onSubmit={handleSubmit}
-          >
+          <div className="space-y-4">
             <ToggleTabs<TargetType>
               size="sm"
               disabled={pending}
@@ -224,84 +239,117 @@ export function AddTargetDialog({
                     </span>
                   ),
                 },
+                ...extensionTargets.map((item) => {
+                  const TargetIcon = item.icon
+                  return {
+                    value: item.type,
+                    content: (
+                      <span className="inline-flex items-center gap-1.5">
+                        <TargetIcon className="size-3.5" />
+                        {item.label}
+                      </span>
+                    ),
+                  }
+                }),
               ]}
             />
-            {canRun === false ? (
-              <p className="text-xs text-destructive">
-                You don't have permission to {RUN_ACTION_BY_TARGET[targetType]},
-                so you can't add one as a target. Ask a workspace admin for
-                access.
-              </p>
-            ) : null}
-            {canRead === false ? (
-              <p className="text-xs text-muted-foreground">
-                You can't list{" "}
-                {targetType === "workflow" ? "workflows" : "agents"} in this
-                workspace.
-              </p>
-            ) : (
-              <TargetPicker
-                label={targetType === "workflow" ? "Workflow" : "Agent"}
-                options={options}
-                loading={loading}
-                boundIds={boundIds}
-                disabled={pending}
-                value={targetId}
-                onSelect={(id) => {
-                  setTargetId(id)
-                  setFormError(null)
-                }}
+            {activeExtensionTarget?.AddForm ? (
+              <activeExtensionTarget.AddForm
+                workspaceId={workspaceId}
+                trigger={trigger}
+                formId={ADD_TARGET_FORM_ID}
+                onPendingChange={setExtensionPending}
+                onAdded={handleExtensionAdded}
               />
-            )}
-            {targetType === "workflow" &&
-            options.find((option) => option.id === targetId)?.unpublished ? (
-              <div
-                role="status"
-                className="flex items-start gap-2 rounded-md border border-amber-500/40 px-3 py-2 text-xs text-amber-600 dark:text-amber-500"
+            ) : (
+              <form
+                id={ADD_TARGET_FORM_ID}
+                className="space-y-4"
+                onSubmit={handleSubmit}
               >
-                <TriangleAlertIcon
-                  className="mt-0.5 size-3.5 shrink-0"
-                  aria-hidden="true"
-                />
-                <span>
-                  This workflow has not been published yet. You can add it now,
-                  but events won&apos;t start it until you publish it.
-                </span>
-              </div>
-            ) : null}
-            {targetType === "agent" ? (
-              <div className="space-y-2">
-                <Label htmlFor="trigger-target-instruction" className="text-xs">
-                  Instruction
-                </Label>
-                <Textarea
-                  id="trigger-target-instruction"
-                  className="min-h-[96px] text-xs"
-                  placeholder="Scan each new file for malware indicators and open a case if anything looks suspicious."
-                  value={instruction}
-                  maxLength={INSTRUCTION_MAX_LENGTH}
-                  disabled={pending}
-                  onChange={(event) => setInstruction(event.target.value)}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Starts a new session for each event. The event is passed as
-                  data, never as instructions.
-                </p>
-              </div>
-            ) : null}
-            {formError ? (
-              <p className="whitespace-pre-line text-xs text-destructive">
-                {formError}
-              </p>
-            ) : null}
-          </form>
+                {canRun === false ? (
+                  <p className="text-xs text-destructive">
+                    You don&apos;t have permission to{" "}
+                    {RUN_ACTION_BY_TARGET[targetType as BuiltinTargetType]}, so
+                    you can&apos;t add one as a target. Ask a workspace admin
+                    for access.
+                  </p>
+                ) : null}
+                {canRead === false ? (
+                  <p className="text-xs text-muted-foreground">
+                    You can&apos;t list{" "}
+                    {targetType === "workflow" ? "workflows" : "agents"} in this
+                    workspace.
+                  </p>
+                ) : (
+                  <TargetPicker
+                    label={targetType === "workflow" ? "Workflow" : "Agent"}
+                    options={options}
+                    loading={loading}
+                    boundIds={boundIds}
+                    disabled={pending}
+                    value={targetId}
+                    onSelect={(id) => {
+                      setTargetId(id)
+                      setFormError(null)
+                    }}
+                  />
+                )}
+                {targetType === "workflow" &&
+                options.find((option) => option.id === targetId)
+                  ?.unpublished ? (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2 rounded-md border border-amber-500/40 px-3 py-2 text-xs text-amber-600 dark:text-amber-500"
+                  >
+                    <TriangleAlertIcon
+                      className="mt-0.5 size-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      This workflow has not been published yet. You can add it
+                      now, but events won&apos;t start it until you publish it.
+                    </span>
+                  </div>
+                ) : null}
+                {targetType === "agent" ? (
+                  <div className="space-y-2">
+                    <Label
+                      htmlFor="trigger-target-instruction"
+                      className="text-xs"
+                    >
+                      Instruction
+                    </Label>
+                    <Textarea
+                      id="trigger-target-instruction"
+                      className="min-h-[96px] text-xs"
+                      placeholder="Scan each new file for malware indicators and open a case if anything looks suspicious."
+                      value={instruction}
+                      maxLength={INSTRUCTION_MAX_LENGTH}
+                      disabled={pending}
+                      onChange={(event) => setInstruction(event.target.value)}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Starts a new session for each event. The event is passed
+                      as data, never as instructions.
+                    </p>
+                  </div>
+                ) : null}
+                {formError ? (
+                  <p className="whitespace-pre-line text-xs text-destructive">
+                    {formError}
+                  </p>
+                ) : null}
+              </form>
+            )}
+          </div>
         </DialogBody>
         <DialogFooter>
           <Button
             size="sm"
             type="submit"
             form={ADD_TARGET_FORM_ID}
-            disabled={pending || canRun === false}
+            disabled={pending || (!activeExtensionTarget && canRun === false)}
           >
             Add target
           </Button>
