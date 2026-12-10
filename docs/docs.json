@@ -477,6 +477,7 @@
               "self-hosting/scaling",
               "self-hosting/aws-fargate",
               "self-hosting/kubernetes",
+              "self-hosting/aws-deployment-tiers",
               "self-hosting/air-gapped",
               "self-hosting/temporal-retention",
               "self-hosting/architecture",
