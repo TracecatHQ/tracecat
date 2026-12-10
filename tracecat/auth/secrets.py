@@ -94,6 +94,7 @@ def decode_service_jwt(
     malformed tokens fail immediately with their original PyJWT error.
     """
     keys = get_service_keys()
+    required = list(required_claims)
     for index, key in enumerate(keys):
         try:
             payload = jwt.decode(
@@ -102,7 +103,7 @@ def decode_service_jwt(
                 algorithms=["HS256"],
                 audience=audience,
                 issuer=issuer,
-                options={"require": list(required_claims)},
+                options={"require": required},
             )
         except jwt.InvalidSignatureError:
             if index == len(keys) - 1:
