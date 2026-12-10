@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, get_args
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -80,6 +81,13 @@ def auth_session(session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(
         "tracecat.auth.users.get_async_session_auth_context_manager",
         _session_cm,
+    )
+    # Registration otherwise bootstraps the default organization in its own
+    # committed session: the oldest organization in the shared test database,
+    # which belongs to another xdist worker and deadlocks with its tests.
+    monkeypatch.setattr(
+        "tracecat.auth.users.ensure_single_tenant_user_defaults",
+        AsyncMock(return_value=None),
     )
 
 
