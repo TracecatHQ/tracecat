@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import cast
-
 import pytest
 from fastmcp.exceptions import ToolError
 
@@ -133,9 +131,7 @@ def test_apply_json_patch_operations_test_checks_expected_value() -> None:
 def test_apply_json_patch_operations_test_raises_on_mismatch() -> None:
     with pytest.raises(ToolError, match="Patch test operation failed"):
         apply_json_patch_operations(
-            document=cast(
-                dict[str, JsonPatchValue], {"metadata": {"title": "Original"}}
-            ),
+            document={"metadata": {"title": "Original"}},
             patch_ops=[_op(op="test", path="/metadata/title", value="Different")],
         )
 
@@ -171,7 +167,7 @@ def test_apply_json_patch_operations_supports_json_pointer_escaping() -> None:
 def test_apply_json_patch_operations_rejects_invalid_array_index() -> None:
     with pytest.raises(ToolError, match="Patch array index out of range"):
         apply_json_patch_operations(
-            document=cast(dict[str, JsonPatchValue], {"layout": {"actions": []}}),
+            document={"layout": {"actions": []}},
             patch_ops=[_op(op="remove", path="/layout/actions/1")],
         )
 
@@ -188,10 +184,7 @@ def test_apply_json_patch_operations_rejects_non_canonical_array_index(
 ) -> None:
     with pytest.raises(ToolError, match="Invalid array index"):
         apply_json_patch_operations(
-            document=cast(
-                dict[str, JsonPatchValue],
-                {"layout": {"actions": [{"ref": "step_a"}, {"ref": "step_b"}]}},
-            ),
+            document={"layout": {"actions": [{"ref": "step_a"}, {"ref": "step_b"}]}},
             patch_ops=[patch_op],
         )
 

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from tracecat_registry.sdk.tables import TablesClient
-from tracecat_registry.types import TableSearchResponse
 
 
 @pytest.fixture
@@ -42,7 +40,7 @@ async def test_search_rows_normalizes_legacy_rows_payload(
 
     result = await tables_client.search_rows(table="test_table")
     assert isinstance(result, dict)
-    paginated_result = cast(TableSearchResponse, result)
+    paginated_result = result
 
     mock_tracecat_client.post.assert_called_once_with(
         "/tables/test_table/search",

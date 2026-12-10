@@ -64,7 +64,6 @@ from tracecat.registry.lock.types import RegistryLock
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.executions.enums import (
     TriggerType,
-    WorkflowExecutionStatusLiteral,
 )
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.executions.types import StartOutcome
@@ -530,7 +529,7 @@ class FormSubmissionsService(BaseWorkspaceService):
             )
             return list(submissions)
         statuses = {
-            execution.id: cast(WorkflowExecutionStatusLiteral, execution.status.name)
+            execution.id: execution.status.name
             for execution in found
             if execution.status is not None
         }
