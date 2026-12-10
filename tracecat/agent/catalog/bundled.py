@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from functools import cache
 from typing import Any, cast
 
-import meteorjson as orjson
+import orjson
 from pydantic import ValidationError
 
 from tracecat.agent.catalog.types import (

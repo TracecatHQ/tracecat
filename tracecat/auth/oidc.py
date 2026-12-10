@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Final
 
 import boto3
-import meteorjson as orjson
+import orjson
 from httpx_oauth.clients.openid import OpenID
 from httpx_oauth.oauth2 import BaseOAuth2
 

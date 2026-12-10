@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from typing import cast as typing_cast
 
-import meteorjson as orjson
+import orjson
 import sqlalchemy as sa
 from asyncpg import UndefinedColumnError
 from pydantic import ValidationError

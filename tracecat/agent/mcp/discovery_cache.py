@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
-import meteorjson as orjson
+import orjson
 
 from tracecat.agent.common.types import MCPHttpServerConfig, MCPToolDefinition
 

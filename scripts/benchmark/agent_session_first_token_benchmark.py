@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import httpx
-import meteorjson as orjson
+import orjson
 
 DEFAULT_BASE_URL = "http://localhost:80"
 DEFAULT_PROMPT = "Reply with exactly 'benchmark-ok'."

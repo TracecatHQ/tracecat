@@ -2,7 +2,7 @@
 
 from typing import cast
 
-import meteorjson as orjson
+import orjson
 
 from tracecat.auth.sandbox import AuthSandbox
 from tracecat.auth.types import Role

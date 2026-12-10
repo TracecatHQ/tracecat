@@ -4,7 +4,7 @@ import uuid
 from dataclasses import dataclass
 from enum import StrEnum
 
-import meteorjson as orjson
+import orjson
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from tracecat.search.chunking_types import ChunkCheckpoint

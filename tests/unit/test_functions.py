@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-import meteorjson as orjson
+import orjson
 import pytest
 
 from tracecat.contexts import ctx_logical_time

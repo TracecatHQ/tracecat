@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-import meteorjson as orjson
+import orjson
 import psycopg
 from psycopg import Connection, Error, sql
 from pydantic import JsonValue

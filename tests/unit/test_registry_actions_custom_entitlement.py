@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Sequence
 from unittest.mock import AsyncMock, patch
 
-import meteorjson as orjson
+import orjson
 import pytest
 from cachetools import LRUCache, TTLCache
 from sqlalchemy import delete, select, update

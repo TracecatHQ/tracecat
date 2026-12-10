@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import meteorjson as orjson
+import orjson
 import pytest
 from claude_agent_sdk import CLIConnectionError
 from claude_agent_sdk.types import (

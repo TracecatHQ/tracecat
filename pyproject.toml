@@ -109,7 +109,8 @@ members = ["packages/*"]
 exclude-newer = "7 days"
 # Prevent transitive dependencies (e.g. litellm) from pulling upstream orjson back in.
 # If reverting to upstream orjson in the future, remove this entry together with the
-# `[orjson]` extra and `meteorjson-orjson` constraint so `_OrjsonFinder` does not shadow it.
+# `[orjson]` extra, `meteorjson-orjson` constraint, and the `sandbox-rootfs` install
+# block in Dockerfile so `_OrjsonFinder` does not shadow upstream orjson on host or sandbox.
 exclude-dependencies = ["orjson"]
 # Keep overrides only for requirements that conflict with our pinned versions.
 override-dependencies = [

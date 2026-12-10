@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Never, cast
 
 import dateparser
-import meteorjson as orjson
+import orjson
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from temporalio import activity
 from temporalio.common import RawValue

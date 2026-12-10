@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
-import meteorjson as orjson
+import orjson
 import pytest
 from asyncpg.pgproto.pgproto import UUID as PgUUID  # ty: ignore[import-not-found]
 from fastapi import HTTPException, status

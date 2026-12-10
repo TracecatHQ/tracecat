@@ -6,7 +6,7 @@ from io import StringIO
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-import meteorjson as orjson
+import orjson
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import event, select

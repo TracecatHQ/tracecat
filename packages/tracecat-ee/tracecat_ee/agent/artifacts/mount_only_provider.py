@@ -9,7 +9,7 @@ import stat
 from pathlib import Path
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 
 from tracecat.agent.artifacts.hydration import (
     ArtifactHydrationContext,

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
-import meteorjson as orjson
+import orjson
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import delete, select

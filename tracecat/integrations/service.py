@@ -14,7 +14,7 @@ from urllib.parse import urlparse, urlunparse
 from uuid import uuid4
 
 import httpx
-import meteorjson as orjson
+import orjson
 import sqlalchemy as sa
 from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.httpx_client import AsyncOAuth2Client

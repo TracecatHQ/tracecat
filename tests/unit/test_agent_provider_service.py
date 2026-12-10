@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from unittest.mock import patch
 
 import httpx
-import meteorjson as orjson
+import orjson
 import pytest
 from cryptography.fernet import Fernet
 from pydantic import SecretStr

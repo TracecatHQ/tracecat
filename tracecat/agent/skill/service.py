@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Never
 
-import meteorjson as orjson
+import orjson
 import sqlalchemy as sa
 import yaml
 from pydantic import TypeAdapter, ValidationError

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-import meteorjson as orjson
+import orjson
 import pytest
 import tracecat_registry
 from opentelemetry.propagate import get_global_textmap, set_global_textmap

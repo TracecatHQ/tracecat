@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import unquote_plus
 
-import meteorjson as orjson
+import orjson
 from pydantic import ValidationError
 
 from tracecat.triggers.ingest.object_storage.schemas import (

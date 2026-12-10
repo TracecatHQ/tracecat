@@ -7,7 +7,7 @@
 For deduplication, we use the SlackApiError: {'ok': False, 'error': 'already_reacted'} as a heuristic.
 """
 
-import meteorjson as orjson
+import orjson
 from tracecat_registry.integrations.agents.prompts.slackbot import (
     SlackAppMentionPrompts,
     SlackInteractionPrompts,

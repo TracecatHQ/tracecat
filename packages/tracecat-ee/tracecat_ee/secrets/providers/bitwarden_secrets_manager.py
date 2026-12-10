@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-import meteorjson as orjson
+import orjson
 
 from tracecat.exceptions import TracecatConflictError
 from tracecat.logger import logger

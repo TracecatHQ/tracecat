@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import meteorjson as orjson
+import orjson
 import pytest
 from fastapi import HTTPException, Request
 from fastapi.datastructures import FormData

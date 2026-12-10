@@ -8,7 +8,7 @@ from hashlib import sha256
 from typing import Any, Literal
 from uuid import UUID
 
-import meteorjson as orjson
+import orjson
 from pydantic import BaseModel, Field, ValidationError
 from tracecat_registry import RegistrySecretType
 

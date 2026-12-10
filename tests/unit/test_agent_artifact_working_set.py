@@ -4,7 +4,7 @@ import uuid
 from importlib.metadata import entry_points
 from types import SimpleNamespace
 
-import meteorjson as orjson
+import orjson
 import pytest
 from tracecat_ee.agent.artifacts.hydrators import (
     AgentArtifactHydrator,

@@ -6,7 +6,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 from cachetools import TTLCache
 from lark import Token, Tree
 

@@ -9,7 +9,7 @@ from typing import Any, Literal, cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
-import meteorjson as orjson
+import orjson
 import pytest
 from sqlalchemy.exc import SQLAlchemyError
 

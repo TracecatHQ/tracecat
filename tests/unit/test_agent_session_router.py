@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Annotated, Any, cast, get_args
 from unittest.mock import AsyncMock, Mock, patch
 
-import meteorjson as orjson
+import orjson
 import pytest
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import Response, StreamingResponse

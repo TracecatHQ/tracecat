@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator
 from datetime import timedelta
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 import pytest
 from temporalio import activity, workflow
 from temporalio.api.common.v1 import Payload

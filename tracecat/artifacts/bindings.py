@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, NotRequired, Self, TypedDict, cast
 
-import meteorjson as orjson
+import orjson
 from pydantic import (
     AliasChoices,
     AliasPath,

@@ -29,7 +29,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import meteorjson as orjson
+import orjson
 from pydantic_core import to_json
 from tracecat_ee.tunnels.routing import (
     TunnelRouteError,

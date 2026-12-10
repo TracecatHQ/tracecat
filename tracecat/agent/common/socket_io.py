@@ -18,7 +18,7 @@ import asyncio
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any
 
-import meteorjson as orjson
+import orjson
 
 from tracecat.agent.common.protocol import RuntimeEventEnvelope
 from tracecat.agent.common.stream_types import UnifiedStreamEvent

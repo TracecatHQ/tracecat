@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 import pytest
 from temporalio import activity
 from temporalio import workflow as temporal_workflow

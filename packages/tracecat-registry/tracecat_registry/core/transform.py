@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 from typing_extensions import Doc
 import hashlib
 import json
-import meteorjson as orjson
+import orjson
 from tracecat_registry import ActionIsInterfaceError, ctx, registry
 from tracecat_registry._internal.flatten import flatten_dict as _flatten_dict
 from tracecat_registry._internal.jsonpath import eval_jsonpath

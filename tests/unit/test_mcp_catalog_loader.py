@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
-import meteorjson as orjson
+import orjson
 import pytest
 
 from tracecat.db.models import MCPIntegration

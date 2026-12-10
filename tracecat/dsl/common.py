@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import SpooledTemporaryFile
 from typing import Any, Literal, NotRequired, Self, TypedDict
 
-import meteorjson as orjson
+import orjson
 import temporalio.api.common.v1
 import yaml
 from pydantic import (

@@ -6,7 +6,7 @@ import hashlib
 import hmac
 from datetime import UTC, datetime
 
-import meteorjson as orjson
+import orjson
 from fastapi import HTTPException, Request, status
 from pydantic import ValidationError
 

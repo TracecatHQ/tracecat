@@ -14,7 +14,7 @@ from typing import Self
 from urllib.parse import parse_qs
 
 import boto3
-import meteorjson as orjson
+import orjson
 import pytest
 from azure.core.credentials import AccessToken
 from azure.core.exceptions import ClientAuthenticationError

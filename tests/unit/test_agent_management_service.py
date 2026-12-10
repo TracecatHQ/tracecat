@@ -7,7 +7,7 @@ from typing import cast
 from unittest.mock import AsyncMock, Mock
 
 import azure.identity.aio as azure_identity_aio
-import meteorjson as orjson
+import orjson
 import pytest
 import sqlalchemy as sa
 from azure.core.exceptions import ClientAuthenticationError

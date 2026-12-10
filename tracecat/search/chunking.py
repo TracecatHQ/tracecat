@@ -13,7 +13,7 @@ import hashlib
 import re
 from collections.abc import Sequence
 
-import meteorjson as orjson
+import orjson
 
 from tracecat.search.chunking_types import (
     ChunkBatch,

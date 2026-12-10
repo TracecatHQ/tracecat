@@ -1,4 +1,4 @@
-import meteorjson as orjson
+import orjson
 import pytest
 from starlette.requests import Request
 

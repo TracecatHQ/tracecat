@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 from fastapi import (
     APIRouter,
     Depends,

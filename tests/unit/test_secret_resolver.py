@@ -12,7 +12,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import aioboto3
-import meteorjson as orjson
+import orjson
 import pytest
 from botocore.exceptions import ClientError
 from tracecat_ee.secrets import resolver

@@ -8,7 +8,7 @@ import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime
 
-import meteorjson as orjson
+import orjson
 import pytest
 from sqlalchemy import create_engine, text
 

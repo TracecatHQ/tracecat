@@ -13,7 +13,7 @@ from dataclasses import asdict, replace
 from functools import cache
 from pathlib import Path
 
-import meteorjson as orjson
+import orjson
 import tiktoken
 
 from tracecat.search.embeddings.self_hosted import SELF_HOSTED_MODELS

@@ -2,7 +2,7 @@ import uuid
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-import meteorjson as orjson
+import orjson
 import pytest
 from fastapi import HTTPException
 from pydantic import HttpUrl

@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-import meteorjson as orjson
+import orjson
 from async_lru import alru_cache
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession

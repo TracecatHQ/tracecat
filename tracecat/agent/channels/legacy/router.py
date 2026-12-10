@@ -6,7 +6,7 @@ import uuid
 from typing import Any
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlunparse
 
-import meteorjson as orjson
+import orjson
 from fastapi import (
     APIRouter,
     BackgroundTasks,

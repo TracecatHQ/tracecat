@@ -244,10 +244,13 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uvx /usr/local/bin/uvx
 
 # Install meteorjson and its orjson import shim into the sandbox rootfs so
 # jailed workloads (including pre-upgrade pinned registry artifacts that still
-# bundle upstream orjson and lack meteorjson) resolve both `import meteorjson`
-# and `import orjson` to meteorjson 3.13.0 via site.py's .pth startup hook.
-# Launchers and the agent shim start with -I -S, so no .pth code runs before
-# RLIMIT_NPROC enforcement or inside the stdlib-only agent shim.
+# bundle upstream orjson) resolve `import orjson` to meteorjson 3.13.0 via
+# site.py's .pth startup hook. The workload launcher and agent shim start with
+# -I -S, so no .pth code runs before RLIMIT_NPROC is applied or inside the
+# stdlib-only agent shim; the exec'd workload inherits RLIMIT_NPROC and runs
+# site.py normally. Keep these pins in sync with pyproject.toml / uv.lock (if
+# reverting to upstream orjson, remove this block together with pyproject.toml's
+# exclude-dependencies and [orjson] extra).
 RUN set -eu; \
     req="$(mktemp)"; \
     printf '%s\n' \

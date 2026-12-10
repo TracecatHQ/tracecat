@@ -12,7 +12,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
-import meteorjson as orjson
+import orjson
 import pytest
 import respx
 from sqlalchemy import text

@@ -25,7 +25,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-import meteorjson as orjson
+import orjson
 from pydantic import ValidationError
 from sqlalchemy import (
     ColumnElement,

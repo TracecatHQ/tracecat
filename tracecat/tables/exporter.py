@@ -5,7 +5,7 @@ from datetime import date, datetime
 from io import StringIO
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 
 from tracecat.db.models import TableColumn
 from tracecat.tables.common import is_internal_column_name

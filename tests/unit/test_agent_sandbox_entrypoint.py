@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import httpx
-import meteorjson as orjson
+import orjson
 import pytest
 
 from tracecat.agent.sandbox.shim_entrypoint import (

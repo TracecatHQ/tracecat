@@ -30,7 +30,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import meteorjson as orjson
+import orjson
 
 from tracecat.agent.common.config import JAILED_LLM_SOCKET_PATH
 from tracecat.logger import logger

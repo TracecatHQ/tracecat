@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 from pydantic import Json
 from pydantic_core import from_json
 

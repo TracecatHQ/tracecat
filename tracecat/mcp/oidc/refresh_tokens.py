@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-import meteorjson as orjson
+import orjson
 from cryptography.fernet import InvalidToken
 from pydantic import ValidationError
 from sqlalchemy import select, update

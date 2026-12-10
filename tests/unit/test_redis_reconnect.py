@@ -22,7 +22,7 @@ from types import TracebackType
 from typing import Self, cast
 
 import boto3
-import meteorjson as orjson
+import orjson
 import pytest
 import redis
 from azure.core.credentials import AccessToken

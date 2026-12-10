@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import Literal, cast
 from unittest.mock import AsyncMock
 
-import meteorjson as orjson
+import orjson
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 

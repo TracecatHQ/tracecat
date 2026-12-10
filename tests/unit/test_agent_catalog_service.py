@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import date
 from unittest.mock import AsyncMock, MagicMock
 
-import meteorjson as orjson
+import orjson
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession

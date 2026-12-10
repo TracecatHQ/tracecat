@@ -11,13 +11,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import meteorjson
-import meteorjson as orjson
+import orjson
 import pytest
 from fastapi.responses import ORJSONResponse
 from pydantic import BaseModel
 
 from tracecat.executor import minimal_runner
-from tracecat.sandbox.wrapper import WRAPPER_SCRIPT
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,6 +27,23 @@ def test_orjson_import_redirects_to_meteorjson() -> None:
     assert imported is meteorjson
     assert imported.__name__ == "meteorjson"
     assert sys.modules["orjson"] is meteorjson
+
+
+def test_fresh_interpreter_redirects_orjson_to_meteorjson() -> None:
+    """A normal Python interpreter resolves `import orjson` to meteorjson via .pth."""
+    probe = (
+        "import meteorjson, orjson\n"
+        "assert orjson is meteorjson, (orjson, meteorjson)\n"
+        "print(f'{orjson.__name__} {orjson.__version__}')\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert proc.stdout.strip() == f"meteorjson {meteorjson.__version__}"
 
 
 def test_fastapi_orjson_response_uses_meteorjson() -> None:
@@ -60,7 +76,6 @@ def test_meteorjson_used_api_surface_and_exceptions() -> None:
     decoded = orjson.loads(encoded)
     assert decoded == {"1": {"name": "alert", "created_at": "2026-12-10T12:00:00Z"}}
 
-    # Verify passthrough flags exist and trigger default callback
     seen: list[object] = []
 
     def default(obj: object) -> str:
@@ -82,55 +97,8 @@ def test_meteorjson_used_api_surface_and_exceptions() -> None:
         orjson.dumps(object())
 
 
-def test_minimal_runner_activates_orjson_shim_without_site_pth() -> None:
-    """Under -S (no .pth processing), minimal_runner still activates the shim."""
-    site_packages = next(p for p in sys.path if p.endswith("site-packages"))
-    probe = (
-        "import importlib.util, sys\n"
-        f"sys.path.insert(0, {site_packages!r})\n"
-        f"spec = importlib.util.spec_from_file_location('mr', {minimal_runner.__file__!r})\n"
-        "assert spec is not None and spec.loader is not None\n"
-        "mr = importlib.util.module_from_spec(spec)\n"
-        "spec.loader.exec_module(mr)\n"
-        "import meteorjson, orjson\n"
-        "assert orjson is meteorjson, (orjson, meteorjson)\n"
-        "print(orjson.__name__)\n"
-    )
-    proc = subprocess.run(
-        [sys.executable, "-S", "-c", probe],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    )
-    assert proc.stdout.strip() == "meteorjson"
-
-
-def test_sandbox_wrapper_activates_orjson_shim_without_site_pth() -> None:
-    """Under -S (no .pth processing), wrapper._init_tracecat_context activates the shim."""
-    site_packages = next(p for p in sys.path if p.endswith("site-packages"))
-    probe = (
-        "import sys\n"
-        f"sys.path.insert(0, {site_packages!r})\n"
-        "ns = {}\n"
-        f"exec({WRAPPER_SCRIPT!r}, ns)\n"
-        "ns['_init_tracecat_context']()\n"
-        "import meteorjson, orjson\n"
-        "assert orjson is meteorjson, (orjson, meteorjson)\n"
-        "print(orjson.__name__)\n"
-    )
-    proc = subprocess.run(
-        [sys.executable, "-S", "-c", probe],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    )
-    assert proc.stdout.strip() == "meteorjson"
-
-
-def test_lockfile_excludes_upstream_orjson() -> None:
-    """Guard against upstream orjson re-entering pyproject.toml or uv.lock."""
+def test_lockfile_and_dockerfile_pin_meteorjson_and_exclude_orjson() -> None:
+    """Guard against upstream orjson re-entering uv.lock or Dockerfile drifting."""
     pyproject = tomllib.loads(
         (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     )
@@ -138,10 +106,14 @@ def test_lockfile_excludes_upstream_orjson() -> None:
     assert "orjson" in excluded
 
     lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
-    package_names = {pkg["name"] for pkg in lock.get("package", [])}
-    assert "orjson" not in package_names
-    assert "meteorjson" in package_names
-    assert "meteorjson-orjson" in package_names
+    versions = {pkg["name"]: pkg.get("version") for pkg in lock.get("package", [])}
+    assert "orjson" not in versions
+    assert "meteorjson" in versions
+    assert "meteorjson-orjson" in versions
+
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert f"meteorjson=={versions['meteorjson']}" in dockerfile
+    assert f"meteorjson-orjson=={versions['meteorjson-orjson']}" in dockerfile
 
 
 def test_preupgrade_artifact_with_legacy_orjson_still_resolves_to_meteorjson(
@@ -163,7 +135,6 @@ def test_preupgrade_artifact_with_legacy_orjson_still_resolves_to_meteorjson(
         at: datetime
         item: _Item
 
-    # Verify minimal_runner serializes datetime, dataclass, and Pydantic results.
     encoded = minimal_runner.json_dumps(
         {
             "success": True,
@@ -178,8 +149,6 @@ def test_preupgrade_artifact_with_legacy_orjson_still_resolves_to_meteorjson(
         "result": {"at": "2026-12-10T12:00:00+00:00", "item": {"label": "ok"}},
     }
 
-    # Subprocess with legacy artifact on PYTHONPATH must resolve `import orjson`
-    # to site-packages' meteorjson via `_OrjsonFinder` at sys.meta_path[0].
     probe = (
         "import importlib.util, meteorjson, orjson\n"
         "assert orjson is meteorjson\n"

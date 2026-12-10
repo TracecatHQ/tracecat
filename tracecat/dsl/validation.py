@@ -7,7 +7,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 from cachetools import TTLCache
 from pydantic import BaseModel
 

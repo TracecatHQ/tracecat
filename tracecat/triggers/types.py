@@ -6,7 +6,7 @@ import hashlib
 import uuid
 from dataclasses import dataclass
 
-import meteorjson as orjson
+import orjson
 
 from tracecat import config
 from tracecat.tiers.enums import Entitlement

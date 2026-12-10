@@ -5,7 +5,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import meteorjson as orjson
+import orjson
 import pytest
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import LargeBinary, select

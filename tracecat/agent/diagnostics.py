@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-import meteorjson as orjson
+import orjson
 from pydantic import BaseModel, ConfigDict
 
 MAX_LLM_ERROR_BODY_BYTES = 64 * 1024

@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import httpx
-import meteorjson as orjson
+import orjson
 import pytest
 from tracecat_registry.sdk.cases import CasesClient
 from tracecat_registry.sdk.client import TracecatClient

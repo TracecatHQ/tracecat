@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import meteorjson as orjson
+import orjson
 import pytest
 from pydantic import ValidationError
 

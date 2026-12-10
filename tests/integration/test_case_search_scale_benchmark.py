@@ -27,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
-import meteorjson as orjson
+import orjson
 import pytest
 import sqlalchemy as sa
 from psycopg.errors import QueryCanceled

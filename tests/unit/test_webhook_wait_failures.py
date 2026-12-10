@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Annotated
 from unittest.mock import AsyncMock, patch
 
-import meteorjson as orjson
+import orjson
 import pytest
 import sentry_sdk
 from fastapi import FastAPI, HTTPException, Query, Request

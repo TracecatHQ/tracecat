@@ -21,7 +21,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 import pytest
 import sqlalchemy as sa
 from cryptography.fernet import Fernet

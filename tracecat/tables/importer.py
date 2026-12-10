@@ -3,7 +3,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Self
 
-import meteorjson as orjson
+import orjson
 from pydantic import BaseModel
 
 from tracecat.db.models import Table, TableColumn

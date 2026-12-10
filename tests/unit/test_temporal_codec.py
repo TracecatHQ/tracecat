@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 import pytest
 from botocore.exceptions import EndpointConnectionError
 from cramjam import (

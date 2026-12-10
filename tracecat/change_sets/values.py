@@ -7,7 +7,7 @@ import json
 from collections.abc import Iterator, Mapping
 from typing import Any, Literal, TypedDict
 
-import meteorjson as orjson
+import orjson
 from pydantic_core import to_jsonable_python
 
 from tracecat.change_sets.types import ChangedValues

@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from unittest.mock import Mock
 
 import httpx
-import meteorjson as orjson
+import orjson
 import pytest
 from botocore.credentials import Credentials
 from litellm.anthropic_interface import acreate

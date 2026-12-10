@@ -16,7 +16,7 @@ from unittest.mock import Mock
 
 import httpcore
 import httpx
-import meteorjson as orjson
+import orjson
 import pytest
 from opentelemetry.propagate import get_global_textmap, set_global_textmap
 from opentelemetry.sdk.trace import ReadableSpan

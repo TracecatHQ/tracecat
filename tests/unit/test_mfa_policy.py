@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, cast
 
-import meteorjson as orjson
+import orjson
 import pytest
 from sqlalchemy import delete, event
 

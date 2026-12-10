@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock, call
 
-import meteorjson as orjson
+import orjson
 import pytest
 
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent

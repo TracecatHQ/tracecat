@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any, Literal
 from unittest.mock import AsyncMock, patch
 
-import meteorjson as orjson
+import orjson
 import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError

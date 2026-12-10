@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Literal, NoReturn
 from uuid import UUID
 
-import meteorjson as orjson
+import orjson
 from asyncpg import DuplicateColumnError, DuplicateTableError
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field

@@ -15,7 +15,7 @@ from enum import StrEnum
 from time import monotonic
 from typing import Literal
 
-import meteorjson as orjson
+import orjson
 
 from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.stream.events import StreamKeepAlive

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 import pytest
 import temporalio.api.common.v1
 from pydantic import BaseModel

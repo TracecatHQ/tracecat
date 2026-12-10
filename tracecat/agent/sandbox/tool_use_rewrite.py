@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 
 from tracecat.agent.common.tool_inputs import READ_TOOL_NAME, sanitize_read_tool_input
 

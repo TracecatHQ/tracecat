@@ -24,7 +24,7 @@ import os
 from functools import lru_cache
 from typing import Any, Final
 
-import meteorjson as orjson
+import orjson
 from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes

@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-import meteorjson as orjson
+import orjson
 
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.logger import logger

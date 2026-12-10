@@ -5,7 +5,7 @@ import uuid
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
-import meteorjson as orjson
+import orjson
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

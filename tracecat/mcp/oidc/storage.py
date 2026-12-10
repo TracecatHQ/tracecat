@@ -6,7 +6,7 @@ automatic TTL enforcement and optional Fernet encryption at rest.
 
 from __future__ import annotations
 
-import meteorjson as orjson
+import orjson
 from cryptography.fernet import Fernet
 from redis.asyncio import Redis as AsyncRedis
 

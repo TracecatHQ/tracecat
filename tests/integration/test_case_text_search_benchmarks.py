@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import meteorjson as orjson
+import orjson
 import pytest
 import sqlalchemy as sa
 from psycopg.errors import QueryCanceled

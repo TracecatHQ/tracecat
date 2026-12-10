@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from ipaddress import ip_address, ip_network
 from typing import TYPE_CHECKING, Annotated, cast
 
-import meteorjson as orjson
+import orjson
 from fastapi import Depends, Header, HTTPException, Request, status
 from pydantic import ValidationError
 from sqlalchemy import select
