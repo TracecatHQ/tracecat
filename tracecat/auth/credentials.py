@@ -486,7 +486,15 @@ def TemporaryRole(
         ctx_role.set(prev_role)
 
 
-OptionalUserDep = Annotated[User | None, Depends(optional_current_active_user)]
+async def _attributed_optional_user(
+    user: Annotated[User | None, Depends(optional_current_active_user)] = None,
+) -> User | None:
+    """Record a verified session user before workspace parameter checks run."""
+    ctx_request_user_id.set(user.id if user is not None else None)
+    return user
+
+
+OptionalUserDep = Annotated[User | None, Depends(_attributed_optional_user)]
 OptionalInternalServiceKeyDep = Annotated[
     str | None, Security(internal_service_key_header_scheme)
 ]
@@ -838,14 +846,12 @@ async def _role_dependency(
     ctx_request_user_id.set(None)
     ctx_request_service_account_id.set(None)
 
-    if user is not None:
-        ctx_request_user_id.set(user.id)
-
     # Dispatch to appropriate auth handler
     role: Role | None = None
     service_key = internal_service_key or api_key
 
     if user and allow_user:
+        ctx_request_user_id.set(user.id)
         # Membership and org resolution happen before we know the final role.
         # Use an auth-safe context for this phase so deny-default RLS does not
         # block legitimate membership checks.

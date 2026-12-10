@@ -238,10 +238,13 @@ def test_request_log_context_attributes_an_unauthenticated_probe() -> None:
 def test_request_log_context_redacts_credentials_and_bounds_user_agent() -> None:
     user_agent = (
         "UnknownClient (+ops@example.com) session=synthetic-ua-session "
-        "Basic dXNlcjpzZWNyZXQ= tc_org_sk_synthetic_key_value "
+        "Basic\tdXNlcjpzZWNyZXQ= Basic dTpw tc_org_sk_synthetic_key_value "
         "x-tracecat-service-key: synthetic-ua-service-key "
-        "Authorization: Bearer synthetic-token\x01 " + "x" * 600
+        "https://example.test/webhooks/wf_synthetic/synthetic-webhook-secret "
+        "https://example.test/agent/channel-links/synthetic-link-tok/sign-in "
+        "Authorization: Bearer synthetic-token\x01 " + "x" * 120
     )
+    assert len(user_agent) < 512
     with TestClient(_log_context_app()) as client:
         response = client.get(
             "/",
@@ -259,21 +262,37 @@ def test_request_log_context_redacts_credentials_and_bounds_user_agent() -> None
     context = response.json()
     assert "synthetic-ua-session" not in response.text
     assert "dXNlcjpzZWNyZXQ=" not in response.text
+    assert "dTpw" not in response.text
     assert "tc_org_sk_synthetic_key_value" not in response.text
     assert "synthetic-ua-service-key" not in response.text
+    assert "synthetic-webhook-secret" not in response.text
+    assert "synthetic-link-tok" not in response.text
     assert "synthetic-token" not in response.text
     assert "synthetic-session-token" not in response.text
     assert "synthetic-cookie" not in response.text
     assert "synthetic-service-key" not in response.text
     assert "synthetic-webhook-key" not in response.text
     assert context["user_agent_raw"].startswith(
-        "UnknownClient (+ops@example.com) session=[redacted] Basic [redacted]"
+        "UnknownClient (+ops@example.com) session=[redacted] Basic\\x09[redacted] Basic [redacted]"
     )
     assert "\x01" not in context["user_agent_raw"]
     assert len(context["user_agent_raw"]) <= 256
     assert context["aws_trace_id"] is None
     assert context["cf_ray"] is None
     assert context["credentials"] == ["bearer", "cookie", "service_key", "api_key"]
+
+
+def test_request_log_context_suppresses_oversized_raw_user_agent() -> None:
+    # An oversized header could split a quoted credential across a truncation
+    # boundary, so user_agent_raw is suppressed while user_agent stays normalized.
+    oversized = 'curl/8.23.0 session="' + "synthetic-session-" * 40 + '"'
+    with TestClient(_log_context_app()) as client:
+        response = client.get("/", headers={"User-Agent": oversized})
+
+    context = response.json()
+    assert context["user_agent"] == "curl/8.23.0"
+    assert context["user_agent_raw"] is None
+    assert "synthetic-session-" not in response.text
 
 
 def test_request_log_context_classifies_auth_schemes_and_ignores_blank_headers() -> (

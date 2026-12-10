@@ -159,7 +159,9 @@ LOG_USER_AGENT_MAX_LENGTH = 256
 _UNPRINTABLE_PATTERN = re.compile(r"[^\x20-\x7e]")
 _UA_SESSION_VALUE_PATTERN = re.compile(
     r"(?i)(?P<prefix>['\"]?\bsession\b['\"]?\s*[:=]\s*)"
-    r'(?:"(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\\r\n])*\'|[^\s,;}\]"\']+)'
+    r'(?:"(?:\\.|[^"\\\r\n])*(?:"|(?=[\r\n]|$))'
+    r"|'(?:\\.|[^'\\\r\n])*(?:'|(?=[\r\n]|$))"
+    r"|[^\s,;}\]\"']+)"
 )
 # The ALB adds X-Amzn-Trace-Id and writes the same Root to its access log.
 _AWS_TRACE_ROOT_PATTERN = re.compile(
@@ -182,9 +184,10 @@ class RequestLogContext(TypedDict):
     user_agent_raw: str | None
     """Bounded User-Agent header with recognized credentials redacted."""
     aws_trace_id: str | None
-    """ALB trace root, the join key to load balancer and WAF records."""
+    """Shape-validated X-Amzn-Trace-Id Root; edge join key only behind an ALB
+    (which preserves a client-supplied Root)."""
     cf_ray: str | None
-    """Cloudflare Ray ID, the join key to Cloudflare request logs."""
+    """Shape-validated CF-Ray header; edge join key only behind Cloudflare."""
     credentials: list[PresentedCredential]
     """Credential kinds the request presented; never their values."""
     user_id: str | None
@@ -192,13 +195,13 @@ class RequestLogContext(TypedDict):
 
 
 def _log_safe_user_agent(value: str | None) -> str | None:
-    if not value:
+    if not value or len(value) >= RAW_USER_AGENT_MAX_LENGTH:
         return None
-    printable = _UNPRINTABLE_PATTERN.sub("?", value[:RAW_USER_AGENT_MAX_LENGTH])
-    sanitized = _UA_SESSION_VALUE_PATTERN.sub(
-        r"\g<prefix>[redacted]", redact_sensitive_text(printable)
-    )
-    return sanitized[:LOG_USER_AGENT_MAX_LENGTH]
+    sanitized = redact_sensitive_text(value)
+    sanitized = _UA_SESSION_VALUE_PATTERN.sub(r"\g<prefix>[redacted]", sanitized)
+    sanitized = redact_url_secrets(sanitized)
+    printable = _UNPRINTABLE_PATTERN.sub("?", sanitized)
+    return printable[:LOG_USER_AGENT_MAX_LENGTH]
 
 
 def _aws_trace_root(value: str | None) -> str | None:
@@ -237,10 +240,11 @@ def _presented_credentials(request: Request) -> list[PresentedCredential]:
 def build_request_log_context(request: Request) -> RequestLogContext:
     """Attribute a request for warning and error logs.
 
-    The client IP and user agent are client-reported attribution, not proof of
-    identity. Once a session or service-account key verifies, the caller ID is
-    known even when a later membership, workspace, IP-allowlist, or scope check
-    denies the request.
+    Client IP, user agent, ``aws_trace_id``, and ``cf_ray`` are header-derived
+    attribution (edge IDs are only trustworthy behind ALB / Cloudflare, and ALB
+    preserves client-supplied ``Root`` values). Only ``user_id`` and
+    ``service_account_id`` represent verified identity, recorded once a session
+    or service-account key verifies even if a later check denies the request.
     """
     audit = ctx_request_audit.get() or build_request_audit_context(request)
     role = ctx_role.get()
@@ -253,7 +257,7 @@ def build_request_log_context(request: Request) -> RequestLogContext:
     return RequestLogContext(
         client_ip=audit.client_ip,
         user_agent=audit.user_agent,
-        user_agent_raw=_log_safe_user_agent(audit.raw_user_agent),
+        user_agent_raw=_log_safe_user_agent(request.headers.get("User-Agent")),
         aws_trace_id=_aws_trace_root(request.headers.get("X-Amzn-Trace-Id")),
         cf_ray=_cf_ray(request.headers.get("CF-Ray")),
         credentials=_presented_credentials(request),

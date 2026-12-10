@@ -78,12 +78,36 @@ def test_redact_sensitive_text_preserves_serialized_pem_shape() -> None:
             "client Basic [redacted]",
         ),
         (
+            "client Basic dTpw",
+            "client Basic [redacted]",
+        ),
+        (
+            "client Basic\tdXNlcjpzZWNyZXQ=",
+            "client Basic\t[redacted]",
+        ),
+        (
+            'client token="synthetic-unclosed-secret',
+            'client token="[redacted]"',
+        ),
+        (
             "client x-tracecat-service-key: synthetic-service-secret",
             "client x-tracecat-service-key: [redacted]",
         ),
         (
             "Basic client/1.0",
             "Basic client/1.0",
+        ),
+        (
+            "Basic authentication",
+            "Basic authentication",
+        ),
+        (
+            "Basic Authentication",
+            "Basic Authentication",
+        ),
+        (
+            "Basic HTTP",
+            "Basic HTTP",
         ),
         (
             "client api_key=tc_sk_synthetic_key.synthetic-suffix",

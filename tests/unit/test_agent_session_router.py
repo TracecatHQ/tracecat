@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import orjson
 import pytest
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
@@ -1408,7 +1408,15 @@ async def test_send_message_refuses_a_revoked_backend_with_403_and_no_stream() -
     stream_new_mock.assert_not_awaited()
     fake_svc.run_turn.assert_not_awaited()
     response = entitlement_exception_handler(
-        cast(Any, SimpleNamespace(url=SimpleNamespace(path="/agent/sessions"))),
+        Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/agent/sessions",
+                "headers": [],
+                "query_string": b"",
+            }
+        ),
         exc_info.value,
     )
     assert response.status_code == status.HTTP_403_FORBIDDEN
