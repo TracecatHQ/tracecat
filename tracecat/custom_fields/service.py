@@ -202,7 +202,9 @@ class CustomFieldsService(BaseWorkspaceService, ABC):
         # reference. A delete on a referenced table cascades the other way
         # round (referenced table, then every workspace's table), so the two
         # deadlock. Take the referenced tables first, in the mode the drop
-        # needs anyway. With no table there is no foreign key to drop.
+        # needs anyway. With no table there is no foreign key to drop; the
+        # setup lock keeps one from being created between the check and the drop.
+        await pg_advisory_xact_lock(self.session, self._schema_lock_key())
         if await self._schema_exists():
             conn = await self.session.connection()
             preparer = conn.dialect.identifier_preparer
