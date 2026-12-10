@@ -75,6 +75,7 @@ from tracecat.triggers.start import (
     build_agent_message,
     live_presets,
     published_workflows,
+    record_extension_skip,
     record_trigger_start,
     start_agent_target,
     start_workflow_target,
@@ -335,13 +336,26 @@ async def _load_context(
         raise ValueError("A webhook start needs a workspace role")
     matched = await _HANDLER.match_trigger_targets(session, workspace_id, trigger_id)
     all_targets = [t for t in matched if not isinstance(t, ExtensionTarget)]
+    extension_targets = [t for t in matched if isinstance(t, ExtensionTarget)]
     dispatchers = load_trigger_extensions().dispatchers
+    hand_off = any(t.target_type in dispatchers for t in extension_targets)
+    if recorded and extension_targets and not hand_off:
+        for ext_target in extension_targets:
+            logger.warning(
+                "Skipping webhook extension target; no dispatcher installed",
+                workspace_id=str(workspace_id),
+                trigger_id=str(trigger_id),
+                binding_id=str(ext_target.binding_id),
+                target_type=ext_target.target_type,
+                event_count=len(recorded),
+                reason="no_installed_dispatcher",
+            )
+            record_extension_skip(
+                "no_installed_dispatcher", "webhook", count=len(recorded)
+            )
     return _Context(
         targets={event.id: all_targets for event in recorded},
-        hand_off=any(
-            isinstance(t, ExtensionTarget) and t.target_type in dispatchers
-            for t in matched
-        ),
+        hand_off=hand_off,
         workflows=await published_workflows(
             session,
             {t.workflow_id for t in all_targets if isinstance(t, WorkflowTarget)},

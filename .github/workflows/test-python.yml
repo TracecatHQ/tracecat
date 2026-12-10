@@ -84,6 +84,7 @@ jobs:
           - unit-4
           - unit-sandbox
           - registry
+          - migration
           - temporal
           # - ee # TODO: re-enable this when we have tests
     steps:
@@ -370,6 +371,10 @@ jobs:
             uv run --no-sync pytest "${shard_files[@]}" -m "not live_secret" -n auto -ra -o faulthandler_timeout=300
           elif [ "$TEST_GROUP" = "unit-sandbox" ]; then
             uv run --no-sync pytest "${sandbox_tests[@]}" -m "not live_secret" -n auto -ra -o faulthandler_timeout=300
+          elif [ "$TEST_GROUP" = "migration" ]; then
+            # Group by file so module-scoped migration databases are built once
+            # per file and intra-file lock tests stay on the same worker.
+            uv run --no-sync pytest tests/migration -m "not live_secret" -n auto --dist loadfile -ra -o faulthandler_timeout=300
           elif [ "$TEST_GROUP" = "ee" ]; then
             uv run --no-sync pytest packages/tracecat-ee/tests/ -m "not live_secret" -ra
           elif [ "$TEST_GROUP" = "temporal" ]; then

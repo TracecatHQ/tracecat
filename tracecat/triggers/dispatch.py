@@ -70,6 +70,7 @@ from tracecat.triggers.start import (
     build_agent_message,
     live_presets,
     published_workflows,
+    record_extension_skip,
     record_trigger_start,
     start_agent_target,
     start_workflow_target,
@@ -398,15 +399,37 @@ async def _matching_targets(
             matched = await handler.match_outbox_rows(session, kind_row_ids)
         for row_id, row_targets in matched.items():
             row_ws = None if workspace_by_row is None else workspace_by_row.get(row_id)
-            startable = [
-                t
-                for t in row_targets
-                if not isinstance(t, ExtensionTarget)
-                or (
-                    t.target_type in extensions.dispatchers
-                    and (row_ws is None or t.workspace_id == row_ws)
-                )
-            ]
+            startable: list[Target] = []
+            for t in row_targets:
+                if not isinstance(t, ExtensionTarget):
+                    startable.append(t)
+                    continue
+                if row_ws is not None and t.workspace_id != row_ws:
+                    logger.warning(
+                        "Skipping extension trigger target; workspace mismatch",
+                        outbox_id=row_id,
+                        workspace_id=str(row_ws),
+                        target_workspace_id=str(t.workspace_id),
+                        trigger_id=str(t.trigger_id),
+                        binding_id=str(t.binding_id),
+                        target_type=t.target_type,
+                        reason="workspace_mismatch",
+                    )
+                    record_extension_skip("workspace_mismatch", "dispatch")
+                    continue
+                if t.target_type not in extensions.dispatchers:
+                    logger.warning(
+                        "Skipping extension trigger target; no dispatcher installed",
+                        outbox_id=row_id,
+                        workspace_id=str(t.workspace_id),
+                        trigger_id=str(t.trigger_id),
+                        binding_id=str(t.binding_id),
+                        target_type=t.target_type,
+                        reason="no_installed_dispatcher",
+                    )
+                    record_extension_skip("no_installed_dispatcher", "dispatch")
+                    continue
+                startable.append(t)
             if startable:
                 targets.setdefault(row_id, []).extend(startable)
     return targets
@@ -597,6 +620,18 @@ class TriggerOutboxDispatcher:
             return RowOutcome(error=f"match {row.kind}: {err}"[:LAST_ERROR_MAX_LENGTH])
         targets = context.targets.get(row.id, [])
         if not targets:
+            if find_outbox_handler(row.kind) is None:
+                logger.warning(
+                    "Dropping trigger event; no handler installed for extension kind",
+                    outbox_id=row.id,
+                    workspace_id=str(row.workspace_id),
+                    trigger_id=str(row.trigger_id)
+                    if row.trigger_id is not None
+                    else None,
+                    kind=row.kind,
+                    reason="no_installed_handler",
+                )
+                record_extension_skip("no_installed_handler", "dispatch")
             return RowOutcome()
         if (row.workspace_id, row.kind) not in context.entitled:
             logger.info(

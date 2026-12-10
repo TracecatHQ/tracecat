@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from importlib.metadata import entry_points
+from importlib.metadata import EntryPoint, entry_points
 from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
 
@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.dsl.schemas import TriggerInputs
+from tracecat.logger import logger
+from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.dispatch_types import (
     ClaimedRow,
@@ -112,7 +114,7 @@ class TriggerExtensions:
 
 @lru_cache(maxsize=1)
 def load_trigger_extensions() -> TriggerExtensions:
-    """Load installed factories once; a broken or clashing one fails loudly."""
+    """Load installed factories once; broken or clashing entry points are skipped."""
     handlers: dict[str, OutboxHandler] = {}
     dispatchers: dict[str, TargetDispatcher] = {}
     names: set[str] = set()
@@ -121,40 +123,79 @@ def load_trigger_extensions() -> TriggerExtensions:
         key=lambda ep: ep.name,
     )
     for entry in installed:
-        if not _EXTENSION_NAME.fullmatch(entry.name):
-            raise ValueError(f"Invalid trigger extension identifier: {entry.name}")
-        if entry.name in names:
-            raise ValueError(f"Duplicate trigger extension: {entry.name}")
-        names.add(entry.name)
-        factory = entry.load()
-        if not callable(factory):
-            raise TypeError(f"Trigger extension {entry.name} must expose a factory")
-        extension = factory()
-        if not isinstance(extension, TriggerExtension):
-            raise TypeError(f"Invalid trigger extension contract: {entry.name}")
-        for handler in extension.handlers():
-            if not isinstance(handler, OutboxHandler):
-                raise TypeError(f"Trigger extension {entry.name}: invalid handler")
-            _check_name(entry.name, "kind", handler.kind, _KIND, TriggerKind, handlers)
-            handlers[handler.kind] = handler
-        for dispatcher in extension.target_dispatchers():
-            if not isinstance(dispatcher, TargetDispatcher):
-                raise TypeError(
-                    f"Trigger extension {entry.name}: invalid target dispatcher"
-                )
-            _check_name(
-                entry.name,
-                "target type",
-                dispatcher.target_type,
-                _TARGET_TYPE,
-                TriggerTargetType,
-                dispatchers,
+        try:
+            ext_handlers, ext_dispatchers = _load_entry_point(
+                entry,
+                seen_names=names,
+                taken_handlers=handlers,
+                taken_dispatchers=dispatchers,
             )
-            dispatchers[dispatcher.target_type] = dispatcher
+        except Exception as exc:
+            logger.warning(
+                "Skipping trigger extension that failed to load",
+                extension=entry.name,
+                error_type=type(exc).__name__,
+                error=redact_sensitive_text(str(exc)),
+            )
+            continue
+        handlers.update(ext_handlers)
+        dispatchers.update(ext_dispatchers)
     return TriggerExtensions(
         handlers=MappingProxyType(handlers),
         dispatchers=MappingProxyType(dispatchers),
     )
+
+
+def _load_entry_point(
+    entry: EntryPoint,
+    *,
+    seen_names: set[str],
+    taken_handlers: Mapping[str, OutboxHandler],
+    taken_dispatchers: Mapping[str, TargetDispatcher],
+) -> tuple[dict[str, OutboxHandler], dict[str, TargetDispatcher]]:
+    """Validate and load one trigger extension entry point atomically."""
+    if not _EXTENSION_NAME.fullmatch(entry.name):
+        raise ValueError(f"Invalid trigger extension identifier: {entry.name}")
+    if entry.name in seen_names:
+        raise ValueError(f"Duplicate trigger extension: {entry.name}")
+    seen_names.add(entry.name)
+    factory = entry.load()
+    if not callable(factory):
+        raise TypeError(f"Trigger extension {entry.name} must expose a factory")
+    extension = factory()
+    if not isinstance(extension, TriggerExtension):
+        raise TypeError(f"Invalid trigger extension contract: {entry.name}")
+    ext_handlers: dict[str, OutboxHandler] = {}
+    for handler in extension.handlers():
+        if not isinstance(handler, OutboxHandler):
+            raise TypeError(f"Trigger extension {entry.name}: invalid handler")
+        _check_name(
+            entry.name,
+            "kind",
+            handler.kind,
+            _KIND,
+            TriggerKind,
+            taken_handlers,
+            ext_handlers,
+        )
+        ext_handlers[handler.kind] = handler
+    ext_dispatchers: dict[str, TargetDispatcher] = {}
+    for dispatcher in extension.target_dispatchers():
+        if not isinstance(dispatcher, TargetDispatcher):
+            raise TypeError(
+                f"Trigger extension {entry.name}: invalid target dispatcher"
+            )
+        _check_name(
+            entry.name,
+            "target type",
+            dispatcher.target_type,
+            _TARGET_TYPE,
+            TriggerTargetType,
+            taken_dispatchers,
+            ext_dispatchers,
+        )
+        ext_dispatchers[dispatcher.target_type] = dispatcher
+    return ext_handlers, ext_dispatchers
 
 
 def _check_name(
@@ -163,12 +204,14 @@ def _check_name(
     value: object,
     pattern: re.Pattern[str],
     builtins: type[TriggerKind] | type[TriggerTargetType],
-    taken: Mapping[str, object],
+    *taken: Mapping[str, object],
 ) -> None:
-    """Refuse a malformed name, a built-in one, or one another extension has."""
+    """Refuse a malformed name, a built-in one, or one already registered."""
     if not isinstance(value, str) or not pattern.fullmatch(value):
         raise ValueError(f"Trigger extension {extension}: invalid {what} {value!r}")
-    if value in {member.value for member in builtins} or value in taken:
+    if value in {member.value for member in builtins} or any(
+        value in existing for existing in taken
+    ):
         raise ValueError(f"Trigger extension {extension}: {what} {value} is taken")
 
 
