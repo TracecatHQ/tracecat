@@ -11,8 +11,19 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 import orjson
-from aiohttp import ClientPayloadError
-from botocore.exceptions import HTTPClientError
+from aiohttp import (
+    ClientConnectionError,
+    ClientPayloadError,
+    ClientSSLError,
+    ServerFingerprintMismatch,
+)
+from botocore.exceptions import (
+    ClientError,
+    HTTPClientError,
+    IncompleteReadError,
+    SSLError,
+)
+from botocore.exceptions import ConnectionError as BotoConnectionError
 from cachetools import TTLCache
 
 from tracecat.logger import logger
@@ -28,16 +39,47 @@ BLOB_CACHE_TTL = 300.0  # 5 minutes
 STORAGE_TRANSPORT_RETRY_ATTEMPTS = 3
 STORAGE_TRANSPORT_RETRY_BASE_DELAY_SECONDS = 0.25
 
+_TRANSIENT_S3_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+_TRANSIENT_S3_ERROR_CODES = frozenset(
+    {
+        "InternalError",
+        "PriorRequestNotComplete",
+        "RequestTimeout",
+        "RequestTimeoutException",
+        "ServiceUnavailable",
+        "SlowDown",
+        "TooManyRequests",
+        "TooManyRequestsException",
+    }
+)
+_NON_RETRYABLE_TLS_ERRORS = (SSLError, ClientSSLError, ServerFingerprintMismatch)
+
+
+def _is_transient_s3_client_error(exc: ClientError) -> bool:
+    """Return true for transient S3/MinIO 5xx, timeout, or throttling errors."""
+    match exc.response:
+        case {"ResponseMetadata": {"HTTPStatusCode": int(status_code)}} if (
+            status_code in _TRANSIENT_S3_STATUS_CODES
+        ):
+            return True
+        case {"Error": {"Code": str(code)}} if code in _TRANSIENT_S3_ERROR_CODES:
+            return True
+        case _:
+            return False
+
 
 def is_retryable_storage_transport_error(exc: BaseException) -> bool:
-    """Return true for transient blob-storage transport failures.
+    """Return true for transient blob-storage transport or 5xx service failures.
 
-    Keep this deliberately narrow: retry aiobotocore/botocore HTTP client
-    transport failures and aiohttp response-body errors (including truncated
-    or malformed responses), but do not retry S3 service errors, missing
-    objects, integrity failures, validation errors,
-    or user/data errors. Walk the exception chain so a wrapped transport error
-    is still detected.
+    Matches aiobotocore/botocore connection and HTTP client transport errors
+    (EndpointConnectionError, ConnectTimeoutError, ReadTimeoutError,
+    ConnectionClosedError, ProxyConnectionError, IncompleteReadError),
+    aiohttp connection and payload errors (excluding TLS/fingerprint errors),
+    and transient S3 5xx/timeout/throttling ClientErrors. Excludes TLS errors
+    (SSLError, ClientSSLError, ServerFingerprintMismatch), permanent 4xx/501
+    ClientErrors (AccessDenied, NoSuchKey, NoSuchBucket, NotImplemented),
+    integrity failures, and validation/data errors. Walk the exception chain so
+    a wrapped transport error is still detected.
     """
     seen: set[int] = set()
     stack: list[BaseException | None] = [exc]
@@ -49,7 +91,18 @@ def is_retryable_storage_transport_error(exc: BaseException) -> bool:
         if current_id in seen:
             continue
         seen.add(current_id)
-        if isinstance(current, HTTPClientError | ClientPayloadError):
+        if isinstance(current, _NON_RETRYABLE_TLS_ERRORS):
+            continue
+        if isinstance(
+            current,
+            HTTPClientError
+            | BotoConnectionError
+            | IncompleteReadError
+            | ClientPayloadError
+            | ClientConnectionError,
+        ):
+            return True
+        if isinstance(current, ClientError) and _is_transient_s3_client_error(current):
             return True
         if isinstance(current, BaseExceptionGroup):
             stack.extend(current.exceptions)
@@ -63,7 +116,7 @@ async def retry_storage_transport_error[T](
     fn: Callable[[], Awaitable[T]],
     **log_context: Any,
 ) -> T:
-    """Retry a storage operation only for transient HTTP transport failures."""
+    """Retry a storage operation only for transient transport or 5xx failures."""
     max_attempts = max(1, STORAGE_TRANSPORT_RETRY_ATTEMPTS)
     for attempt in range(1, max_attempts + 1):
         try:
