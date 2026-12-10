@@ -314,6 +314,13 @@ locals {
     local.smtp_password_secret
   )
 
+  tracecat_ui_secrets = local.ui_requires_legacy_service_key ? [
+    {
+      name      = "TRACECAT__SERVICE_KEY"
+      valueFrom = data.aws_secretsmanager_secret_version.tracecat_service_key.arn
+    }
+  ] : []
+
   temporal_secrets = var.disable_temporal_autosetup ? [] : [
     {
       name      = "POSTGRES_PWD"

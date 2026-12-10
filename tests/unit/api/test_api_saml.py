@@ -163,8 +163,17 @@ class _InMemorySamlSession:
 
         if "DELETE FROM saml_request_data" in sql:
             request_id = next(value for key, value in params.items() if "id" in key)
-            row = self.requests.pop(request_id, None)
-            return _FakeExecuteResult([row] if row is not None else [])
+            relay_state = next(
+                (value for key, value in params.items() if "relay_state" in key),
+                None,
+            )
+            row = self.requests.get(request_id)
+            if row is not None and (
+                relay_state is None or row.relay_state == relay_state
+            ):
+                self.requests.pop(request_id, None)
+                return _FakeExecuteResult([row])
+            return _FakeExecuteResult([])
 
         if "FROM saml_request_data" in sql:
             if "saml_request_data.relay_state =" in sql:
@@ -567,7 +576,7 @@ async def test_saml_acs_rejects_mismatched_in_response_to_relay_state(
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert response.json()["detail"] == "Authentication failed"
-    assert "req-b-1234567890" not in session.requests
+    assert "req-b-1234567890" in session.requests
 
 
 @pytest.mark.anyio

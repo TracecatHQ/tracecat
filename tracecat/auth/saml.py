@@ -784,18 +784,22 @@ async def sso_acs(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Authentication failed"
         )
 
-    # Atomically consume the stored request row so concurrent replays cannot
-    # validate the same InResponseTo more than once.
+    # Atomically consume the stored request row scoped by both InResponseTo and
+    # RelayState so concurrent replays fail and mismatched assertions cannot
+    # delete another pending login request.
     consume_stmt = (
         delete(SAMLRequestData)
-        .where(SAMLRequestData.id == in_response_to)
+        .where(
+            SAMLRequestData.id == in_response_to,
+            SAMLRequestData.relay_state == relay_state,
+        )
         .returning(SAMLRequestData)
     )
     stored_request_data = (await db_session.execute(consume_stmt)).scalar_one_or_none()
     await db_session.commit()
 
     if not stored_request_data:
-        logger.error("Unknown or expired SAML request ID")
+        logger.error("Unknown, expired, or mismatched SAML request ID")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Authentication failed"
         )
@@ -803,15 +807,6 @@ async def sso_acs(
     # Check if the request has expired
     if datetime.now(UTC) > stored_request_data.expires_at:
         logger.error("Expired SAML request ID")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Authentication failed"
-        )
-
-    stored_relay_state = stored_request_data.relay_state
-    logger.info("Performing relay state validation")
-
-    if relay_state != stored_relay_state:
-        logger.error("SAML relay state mismatch")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Authentication failed"
         )

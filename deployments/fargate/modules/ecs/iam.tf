@@ -273,6 +273,30 @@ resource "aws_iam_policy" "managed_sns_access" {
   }
 }
 
+moved {
+  from = aws_iam_policy.ui_secrets_access
+  to   = aws_iam_policy.ui_secrets_access[0]
+}
+
+resource "aws_iam_policy" "ui_secrets_access" {
+  count       = local.ui_requires_legacy_service_key ? 1 : 0
+  name        = "${var.iam_name_prefix}UISecretsAccessPolicy"
+  description = "Policy for accessing legacy Tracecat UI secrets (images <= 1.5.2)"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = ["secretsmanager:GetSecretValue"]
+        Resource = compact([
+          var.tracecat_service_key_arn,
+        ])
+      }
+    ]
+  })
+}
+
 resource "aws_iam_policy" "temporal_secrets_access" {
   count       = var.disable_temporal_autosetup ? 0 : 1
   name        = "${var.iam_name_prefix}TemporalSecretsAccessPolicy"
@@ -520,6 +544,17 @@ resource "aws_iam_role" "ui_execution" {
 
 resource "aws_iam_role_policy_attachment" "ui_execution_ecs_poll" {
   policy_arn = aws_iam_policy.ecs_poll.arn
+  role       = aws_iam_role.ui_execution.name
+}
+
+moved {
+  from = aws_iam_role_policy_attachment.ui_execution_secrets
+  to   = aws_iam_role_policy_attachment.ui_execution_secrets[0]
+}
+
+resource "aws_iam_role_policy_attachment" "ui_execution_secrets" {
+  count      = local.ui_requires_legacy_service_key ? 1 : 0
+  policy_arn = aws_iam_policy.ui_secrets_access[0].arn
   role       = aws_iam_role.ui_execution.name
 }
 
