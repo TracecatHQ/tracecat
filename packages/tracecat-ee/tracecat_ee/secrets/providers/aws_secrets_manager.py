@@ -182,7 +182,10 @@ async def _fetch_secret_string(store: StoreContext, secret_id: str) -> FetchOutc
         if failure == SecretResolutionErrorCode.UNKNOWN:
             failure = SecretResolutionErrorCode.ASSUME_ROLE_FAILED
         return Failure(failure, aws_code)
-    except (NoCredentialsError, PartialCredentialsError, CredentialRetrievalError):
+    except CredentialRetrievalError:
+        # Fetching workload identity credentials (IMDS/ECS/IRSA) failed transiently.
+        return Failure(SecretResolutionErrorCode.UNAVAILABLE)
+    except (NoCredentialsError, PartialCredentialsError):
         # The executor has no usable workload identity to assume the role with.
         return Failure(SecretResolutionErrorCode.ASSUME_ROLE_FAILED)
     except (BotoCoreError, TimeoutError):

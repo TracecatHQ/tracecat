@@ -11,7 +11,12 @@ from dataclasses import replace
 from typing import Any, Self, cast
 
 import pytest
-from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
+from botocore.exceptions import (
+    ClientError,
+    CredentialRetrievalError,
+    EndpointConnectionError,
+    NoCredentialsError,
+)
 from tracecat_ee.secrets.providers import aws_secrets_manager as asm
 from tracecat_ee.secrets.providers.aws_secrets_manager import (
     AwsSecretResolutionError,
@@ -342,6 +347,12 @@ async def test_friendly_name_reference_skips_region_check(
             NoCredentialsError,
             "sts",
             SecretResolutionErrorCode.ASSUME_ROLE_FAILED,
+            None,
+        ),
+        (
+            lambda: CredentialRetrievalError(provider="imds", error_msg="503"),
+            "sts",
+            SecretResolutionErrorCode.UNAVAILABLE,
             None,
         ),
     ],
