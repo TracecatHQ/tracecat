@@ -358,6 +358,83 @@ class TestErrorStringControlFlow:
             (25, "error-string-control-flow"),
         ]
 
+    def test_loop_break_continue_else_finally_shortcircuit_walrus_and_mid_try(
+        self,
+    ) -> None:
+        source = (
+            "def loop_break(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    for _ in [1]:\n"
+            "        msg = str(exc)\n"
+            "        break\n"
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+            "\n"
+            "def try_finally_return(exc: Exception, flag: bool) -> int:\n"
+            '    msg = "ok"\n'
+            "    try:\n"
+            "        if flag:\n"
+            "            msg = str(exc)\n"
+            "            return 200\n"
+            "    finally:\n"
+            '        if "timeout" in msg:\n'
+            "            return 504\n"
+            "    return 200\n"
+            "\n"
+            "def short_circuit_walrus(exc: Exception, enabled: bool) -> int:\n"
+            "    msg = str(exc)\n"
+            '    enabled and (msg := "ok")\n'
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+            "\n"
+            "def loop_else_no_break(exc: Exception, items: list[int]) -> int:\n"
+            "    msg = str(exc)\n"
+            "    for _ in items:\n"
+            "        pass\n"
+            "    else:\n"
+            '        msg = "timeout setting"\n'
+            '    if "timeout" in msg:\n'
+            "        return 200\n"
+            "    return 204\n"
+            "\n"
+            "def direct_walrus_compare(exc: Exception) -> int:\n"
+            '    if (msg := str(exc)) == "timeout":\n'
+            "        return 504\n"
+            '    if "timeout" in (msg2 := str(exc)):\n'
+            "        return 504\n"
+            "    return 500\n"
+            "\n"
+            "def mid_try_throw(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    try:\n"
+            "        msg = str(exc)\n"
+            "        work()\n"
+            '        msg = "ok"\n'
+            "    except ValueError:\n"
+            "        pass\n"
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+            "\n"
+            "def bare_annotation_preserves_taint(exc: Exception) -> int:\n"
+            "    msg = str(exc)\n"
+            "    msg: str\n"
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+        )
+        assert _rules(source) == [
+            (6, "error-string-control-flow"),
+            (17, "error-string-control-flow"),
+            (24, "error-string-control-flow"),
+            (39, "error-string-control-flow"),
+            (41, "error-string-control-flow"),
+            (53, "error-string-control-flow"),
+            (60, "error-string-control-flow"),
+        ]
+
     def test_ignores_logging_and_non_error_conditionals_and_tests(self) -> None:
         source = (
             "def f(name: str) -> None:\n"
@@ -443,14 +520,15 @@ class TestPydanticPositionalDefaults:
             (12, "unjustified-cast"),
         ]
 
-    def test_aliased_classvar_and_final_are_exempt(self) -> None:
+    def test_aliased_and_quoted_classvar_and_final_are_exempt(self) -> None:
         source = (
-            "from typing import ClassVar as CV, Final as Fin\n"
+            "from typing import ClassVar, ClassVar as CV, Final as Fin\n"
             "from pydantic import BaseModel\n"
             "\n"
             "class Item(BaseModel):\n"
             '    TAG: CV[str] = "v1"\n'
             "    VERSION: Fin[int] = 1\n"
+            '    QUOTED: "ClassVar[str]" = "v2"\n'
         )
         assert _rules(source) == []
 

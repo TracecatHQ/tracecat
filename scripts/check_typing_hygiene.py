@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tokenize
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
@@ -133,6 +133,23 @@ class Violation:
         return f"{_sanitize_path_display(self.path)}:{self.lineno}: [{self.rule}] {self.message}"
 
 
+@dataclass(slots=True)
+class _LoopChannels:
+    """Abrupt loop-control exit frames for the innermost enclosing loop."""
+
+    breaks: list[_Frame] = field(default_factory=list)
+    continues: list[_Frame] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class _TryChannels:
+    """Abrupt exit and throw-point frames for an enclosing ``try`` block."""
+
+    throws: list[_Frame] = field(default_factory=list)
+    exits: list[_Frame] = field(default_factory=list)
+    capturing_throws: bool = True
+
+
 class _ScopeTable:
     """Python-LEGB lexical scope table storing may-sets of ``_Sym`` per name."""
 
@@ -164,19 +181,52 @@ class _ScopeTable:
     def bind(self, name: str, sym: _Sym) -> None:
         self._frames[-1][name] = frozenset({sym})
 
-    def bind_walrus(self, name: str, sym: _Sym) -> None:
-        """Bind a ``:=`` target in the nearest enclosing non-comprehension scope."""
+    def in_current_frame(self, name: str) -> bool:
+        return name in self._frames[-1]
+
+    def walrus_target_index(self) -> int:
         for idx in range(len(self._frames) - 1, -1, -1):
             if self._kinds[idx] != "comp":
-                self._frames[idx][name] = frozenset({sym})
-                return
-        self.bind(name, sym)
+                return idx
+        return len(self._frames) - 1
+
+    def bind_walrus(self, name: str, sym: _Sym) -> None:
+        self._frames[self.walrus_target_index()][name] = frozenset({sym})
+
+    def snapshot_at(self, idx: int) -> _Frame:
+        return dict(self._frames[idx])
+
+    def merge_at(self, idx: int, frames: Sequence[_Frame]) -> None:
+        if not frames:
+            return
+        merged: _Frame = {}
+        all_keys: set[str] = set()
+        for frame in frames:
+            all_keys.update(frame)
+        for key in all_keys:
+            present = [frame[key] for frame in frames if key in frame]
+            if len(present) < len(frames):
+                enclosing = self._resolve_below(idx, key)
+                if enclosing is not None:
+                    present.append(enclosing)
+            if present:
+                merged[key] = frozenset().union(*present)
+        self._frames[idx] = merged
 
     def resolve(self, name: str) -> frozenset[_Sym] | None:
         """Resolve ``name`` using Python LEGB (skipping enclosing class bodies)."""
         top_idx = len(self._frames) - 1
         for idx in range(top_idx, -1, -1):
             if idx != top_idx and self._kinds[idx] == "class":
+                continue
+            syms = self._frames[idx].get(name)
+            if syms is not None:
+                return syms
+        return None
+
+    def _resolve_below(self, frame_idx: int, name: str) -> frozenset[_Sym] | None:
+        for idx in range(frame_idx - 1, -1, -1):
+            if self._kinds[idx] == "class":
                 continue
             syms = self._frames[idx].get(name)
             if syms is not None:
@@ -193,59 +243,8 @@ class _ScopeTable:
     def set_current(self, frame: _Frame) -> None:
         self._frames[-1] = dict(frame)
 
-    def _resolve_enclosing(self, name: str) -> frozenset[_Sym] | None:
-        """Resolve ``name`` in enclosing scopes (below current frame, skipping classes)."""
-        for idx in range(len(self._frames) - 2, -1, -1):
-            if self._kinds[idx] == "class":
-                continue
-            syms = self._frames[idx].get(name)
-            if syms is not None:
-                return syms
-        return None
-
     def merge_into_current(self, frames: Sequence[_Frame]) -> None:
-        if not frames:
-            return
-        merged: _Frame = {}
-        all_keys: set[str] = set()
-        for frame in frames:
-            all_keys.update(frame)
-        for key in all_keys:
-            present = [frame[key] for frame in frames if key in frame]
-            if len(present) < len(frames):
-                enclosing = self._resolve_enclosing(key)
-                if enclosing is not None:
-                    present.append(enclosing)
-            if present:
-                merged[key] = frozenset().union(*present)
-        self._frames[-1] = merged
-
-
-def _stmts_terminate(stmts: Sequence[ast.stmt]) -> bool:
-    """Return True if control flow cannot fall through the end of ``stmts``."""
-    for stmt in stmts:
-        if isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
-            return True
-        if isinstance(stmt, ast.If):
-            if (
-                stmt.orelse
-                and _stmts_terminate(stmt.body)
-                and _stmts_terminate(stmt.orelse)
-            ):
-                return True
-        elif isinstance(stmt, ast.Try):
-            if _stmts_terminate(stmt.finalbody):
-                return True
-            try_done = _stmts_terminate(stmt.body) or (
-                bool(stmt.orelse) and _stmts_terminate(stmt.orelse)
-            )
-            if (
-                try_done
-                and stmt.handlers
-                and all(_stmts_terminate(h.body) for h in stmt.handlers)
-            ):
-                return True
-    return False
+        self.merge_at(len(self._frames) - 1, frames)
 
 
 def _is_test_file(path: Path) -> bool:
@@ -422,16 +421,22 @@ def _annotation_is_str(annotation: ast.expr | None) -> bool:
 
 
 def _unwrap_normalizers(expr: ast.expr) -> ast.expr:
+    """Strip walrus expressions and chained string normalizers (``.lower()`` etc.)."""
     cur = expr
-    while (
-        isinstance(cur, ast.Call)
-        and not cur.args
-        and not cur.keywords
-        and isinstance(cur.func, ast.Attribute)
-        and cur.func.attr in _STR_NORMALIZERS
-    ):
-        cur = cur.func.value
-    return cur
+    while True:
+        if isinstance(cur, ast.NamedExpr):
+            cur = cur.value
+            continue
+        if (
+            isinstance(cur, ast.Call)
+            and not cur.args
+            and not cur.keywords
+            and isinstance(cur.func, ast.Attribute)
+            and cur.func.attr in _STR_NORMALIZERS
+        ):
+            cur = cur.func.value
+            continue
+        return cur
 
 
 def _is_nonempty_str_operand(expr: ast.expr) -> bool:
@@ -447,7 +452,7 @@ def _is_non_null_non_empty_operand(expr: ast.expr) -> bool:
 
 
 class _HygieneVisitor(ast.NodeVisitor):
-    """AST checker for Rules 2-5 delegating lexical resolution to ``_ScopeTable``."""
+    """AST checker for Rules 2-5 with explicit control-flow exit channels."""
 
     def __init__(
         self,
@@ -464,6 +469,9 @@ class _HygieneVisitor(ast.NodeVisitor):
         self._sym = _ScopeTable()
         self._imports_pydantic = False
         self._in_cond_depth = 0
+        self._terminated = False
+        self._loop_stack: list[_LoopChannels] = []
+        self._try_stack: list[_TryChannels] = []
         self.violations: list[Violation] = []
 
     def _add(self, node: ast.stmt | ast.expr, rule: str, message: str) -> None:
@@ -475,6 +483,30 @@ class _HygieneVisitor(ast.NodeVisitor):
         self.violations.append(
             Violation(path=self._path, lineno=start, rule=rule, message=message)
         )
+
+    def _record_throw_point(self) -> None:
+        if not self._try_stack:
+            return
+        snap = self._sym.snapshot()
+        for ctx in self._try_stack:
+            if ctx.capturing_throws:
+                ctx.throws.append(snap)
+
+    def _record_abrupt_exit(self) -> None:
+        if not self._try_stack:
+            return
+        snap = self._sym.snapshot()
+        for ctx in self._try_stack:
+            ctx.exits.append(snap)
+
+    def _visit_block(self, stmts: Sequence[ast.stmt]) -> bool:
+        """Visit ``stmts`` sequentially; return True if control falls through."""
+        self._terminated = False
+        for stmt in stmts:
+            if not self._terminated:
+                self._record_throw_point()
+            self.visit(stmt)
+        return not self._terminated
 
     def _is_mod_attr(self, expr: ast.expr, mod_sym: _Sym, attr: str) -> bool:
         return (
@@ -511,6 +543,12 @@ class _HygieneVisitor(ast.NodeVisitor):
         return self._is_mod_attr(expr.value, _Sym.TYPING_MOD, "Annotated")
 
     def _is_classvar_or_final_annotation(self, expr: ast.expr) -> bool:
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+            try:
+                parsed = ast.parse(expr.value, mode="eval").body
+            except SyntaxError:
+                return False
+            return self._is_classvar_or_final_annotation(parsed)
         target = expr.value if isinstance(expr, ast.Subscript) else expr
         if isinstance(target, ast.Name):
             return self._sym.has(target.id, _Sym.TYPING_CLASSVAR)
@@ -705,15 +743,27 @@ class _HygieneVisitor(ast.NodeVisitor):
                 self.visit(node.args.kwarg.annotation)
             param_frame[node.args.kwarg.arg] = frozenset({_Sym.OTHER})
 
-        saved_cond_depth = self._in_cond_depth
+        saved = (
+            self._in_cond_depth,
+            self._terminated,
+            self._loop_stack,
+            self._try_stack,
+        )
         self._in_cond_depth = 0
+        self._terminated = False
+        self._loop_stack = []
+        self._try_stack = []
         self._sym.push("func", param_frame)
         try:
-            for stmt in node.body:
-                self.visit(stmt)
+            self._visit_block(node.body)
         finally:
             self._sym.pop()
-            self._in_cond_depth = saved_cond_depth
+            (
+                self._in_cond_depth,
+                self._terminated,
+                self._loop_stack,
+                self._try_stack,
+            ) = saved
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._visit_function(node)
@@ -734,14 +784,39 @@ class _HygieneVisitor(ast.NodeVisitor):
         if node.args.kwarg:
             param_frame[node.args.kwarg.arg] = frozenset({_Sym.OTHER})
 
-        saved_cond_depth = self._in_cond_depth
+        saved = (
+            self._in_cond_depth,
+            self._terminated,
+            self._loop_stack,
+            self._try_stack,
+        )
         self._in_cond_depth = 0
+        self._terminated = False
+        self._loop_stack = []
+        self._try_stack = []
         self._sym.push("func", param_frame)
         try:
             self.visit(node.body)
         finally:
             self._sym.pop()
-            self._in_cond_depth = saved_cond_depth
+            (
+                self._in_cond_depth,
+                self._terminated,
+                self._loop_stack,
+                self._try_stack,
+            ) = saved
+
+    def visit_BoolOp(self, node: ast.BoolOp) -> None:
+        """Short-circuiting ``and``/``or``: later operands may be skipped."""
+        if not node.values:
+            return
+        self.visit(node.values[0])
+        frames: list[_Frame] = [self._sym.snapshot()]
+        for val in node.values[1:]:
+            self.visit(val)
+            frames.append(self._sym.snapshot())
+        if len(frames) > 1:
+            self._sym.merge_into_current(frames)
 
     def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
         self.visit(node.value)
@@ -768,47 +843,105 @@ class _HygieneVisitor(ast.NodeVisitor):
         if node.value is not None:
             self.visit(node.value)
         self.visit(node.target)
-        if isinstance(node.target, ast.Name):
-            name = node.target.id
-            if node.value is not None and self._is_error_string_expr(node.value):
-                self._sym.bind(name, _Sym.ERR_STR_VAR)
-            elif self._annotation_is_exception(node.annotation):
+        if not isinstance(node.target, ast.Name):
+            return
+        name = node.target.id
+        if node.value is None:
+            # Bare `msg: str` does not overwrite an existing runtime binding.
+            if self._sym.in_current_frame(name):
+                return
+            if self._annotation_is_exception(node.annotation):
                 self._sym.bind(name, _Sym.EXC_VAR)
             elif name in _ERR_STR_ANNOTATED_VARS and _annotation_is_str(
                 node.annotation
             ):
                 self._sym.bind(name, _Sym.ERR_STR_VAR)
-            else:
-                self._sym.bind(name, _Sym.OTHER)
-
-    def _visit_for(self, node: ast.For | ast.AsyncFor) -> None:
-        self.visit(node.iter)
-        before = self._sym.snapshot()
-        self.visit(node.target)
-        for name in _iter_target_names(node.target):
+            return
+        if self._is_error_string_expr(node.value):
+            self._sym.bind(name, _Sym.ERR_STR_VAR)
+        elif self._annotation_is_exception(node.annotation):
+            self._sym.bind(name, _Sym.EXC_VAR)
+        elif name in _ERR_STR_ANNOTATED_VARS and _annotation_is_str(node.annotation):
+            self._sym.bind(name, _Sym.ERR_STR_VAR)
+        else:
             self._sym.bind(name, _Sym.OTHER)
-        for stmt in node.body:
-            self.visit(stmt)
-        after_body = self._sym.snapshot()
-        # A loop may execute 0 or >=1 times; merge pre-loop and post-body states.
-        post_loop: list[_Frame] = [before]
-        if not _stmts_terminate(node.body):
-            post_loop.append(after_body)
-        self._sym.merge_into_current(post_loop)
-        if node.orelse:
-            after_loop_merged = self._sym.snapshot()
-            for stmt in node.orelse:
-                self.visit(stmt)
-            if _stmts_terminate(node.orelse):
-                self._sym.set_current(after_loop_merged)
+
+    def visit_Return(self, node: ast.Return) -> None:
+        if node.value is not None:
+            self.visit(node.value)
+        self._record_abrupt_exit()
+        self._terminated = True
+
+    def visit_Raise(self, node: ast.Raise) -> None:
+        if node.exc is not None:
+            self.visit(node.exc)
+        if node.cause is not None:
+            self.visit(node.cause)
+        self._record_abrupt_exit()
+        self._terminated = True
+
+    def visit_Break(self, node: ast.Break) -> None:
+        snap = self._sym.snapshot()
+        if self._loop_stack:
+            self._loop_stack[-1].breaks.append(snap)
+        self._record_abrupt_exit()
+        self._terminated = True
+
+    def visit_Continue(self, node: ast.Continue) -> None:
+        snap = self._sym.snapshot()
+        if self._loop_stack:
+            self._loop_stack[-1].continues.append(snap)
+        self._record_abrupt_exit()
+        self._terminated = True
+
+    def _visit_loop(
+        self,
+        body: Sequence[ast.stmt],
+        orelse: Sequence[ast.stmt],
+        *,
+        target: ast.expr | None = None,
+    ) -> None:
+        before = self._sym.snapshot()
+        channels = _LoopChannels()
+        self._loop_stack.append(channels)
+        try:
+            if target is not None:
+                self.visit(target)
+                for name in _iter_target_names(target):
+                    self._sym.bind(name, _Sym.OTHER)
+            body_falls_through = self._visit_block(body)
+            after_body = self._sym.snapshot()
+        finally:
+            self._loop_stack.pop()
+
+        # Paths completing the loop normally (0 iterations, fallthrough, or continue).
+        normal_exit: list[_Frame] = [before, *channels.continues]
+        if body_falls_through:
+            normal_exit.append(after_body)
+
+        if orelse:
+            self._sym.merge_into_current(normal_exit)
+            else_falls_through = self._visit_block(orelse)
+            post_loop: list[_Frame] = [*channels.breaks]
+            if else_falls_through:
+                post_loop.append(self._sym.snapshot())
+            if post_loop:
+                self._sym.merge_into_current(post_loop)
+                self._terminated = False
             else:
-                self._sym.merge_into_current((after_loop_merged, self._sym.snapshot()))
+                self._terminated = True
+        else:
+            post_loop = [*normal_exit, *channels.breaks]
+            self._sym.merge_into_current(post_loop)
+            self._terminated = False
 
     def visit_For(self, node: ast.For) -> None:
-        self._visit_for(node)
+        self.visit(node.iter)
+        self._visit_loop(node.body, node.orelse, target=node.target)
 
     def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
-        self._visit_for(node)
+        self.visit(node.iter)
+        self._visit_loop(node.body, node.orelse, target=node.target)
 
     def visit_While(self, node: ast.While) -> None:
         self._in_cond_depth += 1
@@ -816,22 +949,7 @@ class _HygieneVisitor(ast.NodeVisitor):
             self.visit(node.test)
         finally:
             self._in_cond_depth -= 1
-        before = self._sym.snapshot()
-        for stmt in node.body:
-            self.visit(stmt)
-        after_body = self._sym.snapshot()
-        post_loop: list[_Frame] = [before]
-        if not _stmts_terminate(node.body):
-            post_loop.append(after_body)
-        self._sym.merge_into_current(post_loop)
-        if node.orelse:
-            after_loop_merged = self._sym.snapshot()
-            for stmt in node.orelse:
-                self.visit(stmt)
-            if _stmts_terminate(node.orelse):
-                self._sym.set_current(after_loop_merged)
-            else:
-                self._sym.merge_into_current((after_loop_merged, self._sym.snapshot()))
+        self._visit_loop(node.body, node.orelse)
 
     def _visit_with(self, node: ast.With | ast.AsyncWith) -> None:
         for item in node.items:
@@ -840,8 +958,7 @@ class _HygieneVisitor(ast.NodeVisitor):
                 self.visit(item.optional_vars)
                 for name in _iter_target_names(item.optional_vars):
                     self._sym.bind(name, _Sym.OTHER)
-        for stmt in node.body:
-            self.visit(stmt)
+        self._visit_block(node.body)
 
     def visit_With(self, node: ast.With) -> None:
         self._visit_with(node)
@@ -854,6 +971,8 @@ class _HygieneVisitor(ast.NodeVisitor):
         generators: Sequence[ast.comprehension],
         elts: Sequence[ast.expr],
     ) -> None:
+        walrus_idx = self._sym.walrus_target_index()
+        outer_before = self._sym.snapshot_at(walrus_idx)
         self._sym.push("comp")
         try:
             for idx, gen in enumerate(generators):
@@ -878,6 +997,10 @@ class _HygieneVisitor(ast.NodeVisitor):
                 self.visit(elt)
         finally:
             self._sym.pop()
+        # Comprehension body may run 0 times, so walrus updates join with pre-comp state.
+        outer_after = self._sym.snapshot_at(walrus_idx)
+        if outer_after != outer_before:
+            self._sym.merge_at(walrus_idx, (outer_before, outer_after))
 
     def visit_ListComp(self, node: ast.ListComp) -> None:
         self._visit_comprehension_expr(node.generators, (node.elt,))
@@ -891,7 +1014,7 @@ class _HygieneVisitor(ast.NodeVisitor):
     def visit_DictComp(self, node: ast.DictComp) -> None:
         self._visit_comprehension_expr(node.generators, (node.key, node.value))
 
-    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+    def _visit_handler(self, node: ast.ExceptHandler) -> bool:
         if node.type is not None:
             self.visit(node.type)
         before = self._sym.snapshot()
@@ -899,8 +1022,7 @@ class _HygieneVisitor(ast.NodeVisitor):
         if node.name:
             self._sym.bind(node.name, _Sym.EXC_VAR)
         try:
-            for stmt in node.body:
-                self.visit(stmt)
+            falls_through = self._visit_block(node.body)
         finally:
             if node.name:
                 cur = self._sym.snapshot()
@@ -909,6 +1031,7 @@ class _HygieneVisitor(ast.NodeVisitor):
                 else:
                     cur.pop(node.name, None)
                 self._sym.set_current(cur)
+        return falls_through
 
     def _compare_flags_error_string(self, sub: ast.Compare) -> bool:
         left = sub.left
@@ -946,48 +1069,66 @@ class _HygieneVisitor(ast.NodeVisitor):
             self._in_cond_depth -= 1
 
         before = self._sym.snapshot()
-        for stmt in node.body:
-            self.visit(stmt)
+        body_ok = self._visit_block(node.body)
         after_body = self._sym.snapshot()
 
         self._sym.set_current(before)
-        for stmt in node.orelse:
-            self.visit(stmt)
+        else_ok = self._visit_block(node.orelse)
         after_else = self._sym.snapshot()
 
         live: list[_Frame] = []
-        if not _stmts_terminate(node.body):
+        if body_ok:
             live.append(after_body)
-        if not _stmts_terminate(node.orelse):
+        if else_ok:
             live.append(after_else)
-        self._sym.merge_into_current(live if live else (after_body, after_else))
+        if live:
+            self._sym.merge_into_current(live)
+            self._terminated = False
+        else:
+            self._terminated = True
 
     def visit_Try(self, node: ast.Try) -> None:
         before = self._sym.snapshot()
-        for stmt in node.body:
-            self.visit(stmt)
-        after_try = self._sym.snapshot()
+        ctx = _TryChannels(throws=[before])
+        self._try_stack.append(ctx)
+        try:
+            try_ok = self._visit_block(node.body)
+            after_try = self._sym.snapshot()
+            ctx.throws.append(after_try)
+            ctx.capturing_throws = False
 
-        live: list[_Frame] = []
-        if node.orelse:
-            for stmt in node.orelse:
-                self.visit(stmt)
-            if not _stmts_terminate(node.orelse):
-                live.append(self._sym.snapshot())
-        elif not _stmts_terminate(node.body):
-            live.append(after_try)
+            live: list[_Frame] = []
+            if node.orelse:
+                if try_ok:
+                    self._sym.set_current(after_try)
+                    else_ok = self._visit_block(node.orelse)
+                    if else_ok:
+                        live.append(self._sym.snapshot())
+            elif try_ok:
+                live.append(after_try)
 
-        self._sym.merge_into_current((before, after_try))
-        handler_base = self._sym.snapshot()
-        for handler in node.handlers:
-            self._sym.set_current(handler_base)
-            self.visit(handler)
-            if not _stmts_terminate(handler.body):
-                live.append(self._sym.snapshot())
+            self._sym.merge_into_current(ctx.throws)
+            handler_entry = self._sym.snapshot()
+            for handler in node.handlers:
+                self._sym.set_current(handler_entry)
+                if self._visit_handler(handler):
+                    live.append(self._sym.snapshot())
+        finally:
+            self._try_stack.pop()
 
-        self._sym.merge_into_current(live if live else (before, after_try))
-        for stmt in node.finalbody:
-            self.visit(stmt)
+        if node.finalbody:
+            # ``finally`` executes on normal completion, abrupt exits, and unhandled throws.
+            finally_inputs: list[_Frame] = [*live, *ctx.exits]
+            if not node.handlers:
+                finally_inputs.extend(ctx.throws)
+            self._sym.merge_into_current(finally_inputs or (before,))
+            finally_ok = self._visit_block(node.finalbody)
+            self._terminated = not (finally_ok and bool(live))
+        elif live:
+            self._sym.merge_into_current(live)
+            self._terminated = False
+        else:
+            self._terminated = True
 
     def visit_Match(self, node: ast.Match) -> None:
         self.visit(node.subject)
@@ -996,8 +1137,16 @@ class _HygieneVisitor(ast.NodeVisitor):
         has_irrefutable = False
         for case in node.cases:
             self._sym.set_current(before)
-            self.visit(case)
-            if not _stmts_terminate(case.body):
+            self.visit(case.pattern)
+            for name in _iter_pattern_names(case.pattern):
+                self._sym.bind(name, _Sym.OTHER)
+            if case.guard is not None:
+                self._in_cond_depth += 1
+                try:
+                    self.visit(case.guard)
+                finally:
+                    self._in_cond_depth -= 1
+            if self._visit_block(case.body):
                 live.append(self._sym.snapshot())
             if (
                 case.guard is None
@@ -1007,20 +1156,11 @@ class _HygieneVisitor(ast.NodeVisitor):
                 has_irrefutable = True
         if not has_irrefutable:
             live.append(before)
-        self._sym.merge_into_current(live if live else (before,))
-
-    def visit_match_case(self, node: ast.match_case) -> None:
-        self.visit(node.pattern)
-        for name in _iter_pattern_names(node.pattern):
-            self._sym.bind(name, _Sym.OTHER)
-        if node.guard is not None:
-            self._in_cond_depth += 1
-            try:
-                self.visit(node.guard)
-            finally:
-                self._in_cond_depth -= 1
-        for stmt in node.body:
-            self.visit(stmt)
+        if live:
+            self._sym.merge_into_current(live)
+            self._terminated = False
+        else:
+            self._terminated = True
 
     def visit_IfExp(self, node: ast.IfExp) -> None:
         self._in_cond_depth += 1
@@ -1028,8 +1168,13 @@ class _HygieneVisitor(ast.NodeVisitor):
             self.visit(node.test)
         finally:
             self._in_cond_depth -= 1
+        before = self._sym.snapshot()
         self.visit(node.body)
+        after_body = self._sym.snapshot()
+        self._sym.set_current(before)
         self.visit(node.orelse)
+        after_else = self._sym.snapshot()
+        self._sym.merge_into_current((after_body, after_else))
 
     def visit_Call(self, node: ast.Call) -> None:
         start, end = node.lineno, node.end_lineno or node.lineno
@@ -1089,6 +1234,16 @@ class _HygieneVisitor(ast.NodeVisitor):
         else:
             self._sym.bind(node.name, _Sym.NON_EXCEPTION_CLS)
 
+        saved = (
+            self._in_cond_depth,
+            self._terminated,
+            self._loop_stack,
+            self._try_stack,
+        )
+        self._in_cond_depth = 0
+        self._terminated = False
+        self._loop_stack = []
+        self._try_stack = []
         self._sym.push("class")
         try:
             for stmt in node.body:
@@ -1097,6 +1252,12 @@ class _HygieneVisitor(ast.NodeVisitor):
                 self.visit(stmt)
         finally:
             self._sym.pop()
+            (
+                self._in_cond_depth,
+                self._terminated,
+                self._loop_stack,
+                self._try_stack,
+            ) = saved
 
     def _has_positional_field_default(self, expr: ast.expr) -> bool:
         if not self._is_pydantic_field_call(expr):
