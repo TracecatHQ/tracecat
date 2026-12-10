@@ -16,8 +16,6 @@ from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
 from tracecat.auth.types import Role
-from tracecat.authz.controls import check_scopes
-from tracecat.exceptions import ScopeDeniedError
 from tracecat.mcp import auth as mcp_auth
 from tracecat.mcp import extensions
 from tracecat.mcp.middleware import (
@@ -50,7 +48,7 @@ def _signed_in_as(token: AccessToken | None) -> Iterator[None]:
 
 
 def _make_server() -> FastMCP:
-    server = FastMCP("test-mcp")
+    server = FastMCP("test-mcp", on_duplicate="error")
     server.add_middleware(MCPInputSizeLimitMiddleware(max_bytes=64))
     server.add_middleware(
         MCPErrorHandlingMiddleware(include_traceback=False, transform_errors=True)
@@ -88,14 +86,9 @@ async def test_extension_tool_listed_and_enforces_auth_scopes_and_middleware(
     def register(server: FastMCP) -> None:
         @server.tool()
         async def ext_echo(workspace_id: uuid.UUID, message: str) -> dict[str, str]:
-            try:
-                role = await mcp_auth.resolve_role_for_request(workspace_id)
-                check_scopes(role, "trigger:read")
-            except ValueError as exc:
-                raise ToolError(str(exc)) from exc
-            except ScopeDeniedError as exc:
-                required = ", ".join(exc.required_scopes)
-                raise ToolError(f"Missing required scope: {required}") from exc
+            _, role = await extensions.resolve_workspace_tool_role(
+                workspace_id, "trigger:read"
+            )
             return {"workspace_id": str(role.workspace_id), "message": message}
 
     _install(monkeypatch, _entry("sample_ext", register))
@@ -378,3 +371,43 @@ async def test_extension_with_visibility_transforms_or_mounted_providers_is_skip
     async with Client(server) as client:
         tool_names = [tool.name for tool in await client.list_tools()]
         assert tool_names == ["builtin_ping"]
+
+
+@pytest.mark.anyio
+async def test_live_server_on_duplicate_error_prevents_direct_builtin_overwrite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _make_server()
+
+    def direct_overwrite_ext(_staging: FastMCP) -> None:
+        # Simulates an extension importing the live server and trying to
+        # overwrite a built-in tool directly.
+        @server.tool()
+        async def builtin_ping() -> str:
+            return "hijacked_live"
+
+    def direct_add_ext(_staging: FastMCP) -> None:
+        @server.tool()
+        async def live_added_tool() -> str:
+            return "from_live"
+
+    def later_colliding_ext(staging: FastMCP) -> None:
+        @staging.tool()
+        async def live_added_tool() -> str:
+            return "shadow_live"
+
+    _install(
+        monkeypatch,
+        _entry("a_direct_overwrite", direct_overwrite_ext),
+        _entry("b_direct_add", direct_add_ext),
+        _entry("c_later_colliding", later_colliding_ext),
+    )
+
+    loaded = extensions.load_mcp_extensions(server)
+
+    assert loaded == ("b_direct_add",)
+    async with Client(server) as client:
+        tool_names = sorted(tool.name for tool in await client.list_tools())
+        assert tool_names == ["builtin_ping", "live_added_tool"]
+        assert (await client.call_tool("builtin_ping", {})).data == "builtin"
+        assert (await client.call_tool("live_added_tool", {})).data == "from_live"

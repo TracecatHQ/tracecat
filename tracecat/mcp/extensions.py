@@ -16,16 +16,18 @@ Guarantees and trust boundary:
     audit context, timeouts, error handling, and logging). Each entry point is
     staged on a fresh ``FastMCP`` instance before its tools are copied onto the
     target server, so load or registration errors are isolated, partial
-    registrations are never committed, and extension tools cannot shadow
-    built-in or earlier extension tools.
+    registrations are never committed, and tools registered through the passed
+    handle cannot shadow built-in or earlier extension tools (Tracecat's live
+    ``FastMCP`` server also uses ``on_duplicate="error"``).
 
     Staging is not a security sandbox: installed extensions run in-process as
     trusted Python code and can still import ``tracecat.mcp.server`` directly.
     Per-tool workspace/organization authorization and RBAC scope checks remain
     the extension author's responsibility (matching built-in tools): call
-    ``tracecat.mcp.auth.resolve_role_for_request`` (or
-    ``resolve_org_role_for_request`` for org-scoped tools) and enforce scopes
-    via ``tracecat.authz.controls.check_scopes`` or a ``BaseService`` method
+    ``resolve_workspace_tool_role(workspace_id, *required_scopes)`` (or
+    ``tracecat.mcp.auth.resolve_org_role_for_request(organization_id)`` for
+    org-scoped tools) and enforce scopes via ``resolve_workspace_tool_role``,
+    ``tracecat.authz.controls.check_scopes``, or a ``BaseService`` method
     decorated with ``@require_scope(...)``, converting ``ValueError`` and
     ``ScopeDeniedError`` into ``fastmcp.exceptions.ToolError``.
 """
@@ -34,15 +36,65 @@ from __future__ import annotations
 
 import inspect
 import re
+import uuid
 from importlib.metadata import EntryPoint, entry_points
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.tools.base import Tool
 
+from tracecat.auth.types import Role
+from tracecat.authz.controls import check_scopes
+from tracecat.exceptions import ScopeDeniedError
 from tracecat.logger import logger
+from tracecat.mcp.auth import resolve_role_for_request
 
 MCP_EXTENSION_ENTRY_POINT_GROUP = "tracecat.mcp_extensions"
 _EXTENSION_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,49}")
+
+
+async def resolve_workspace_tool_role(
+    workspace_id: uuid.UUID | str,
+    *required_scopes: str,
+) -> tuple[uuid.UUID, Role]:
+    """Resolve the MCP caller's workspace role and enforce required scopes.
+
+    Shared helper for extension tools so workspace membership, token scoping,
+    and RBAC scope enforcement match built-in tools and raise ``ToolError``
+    on failure.
+
+    Args:
+        workspace_id: Target workspace UUID (or UUID string).
+        *required_scopes: Optional RBAC scopes the caller must hold.
+
+    Returns:
+        Tuple of parsed workspace UUID and resolved ``Role``.
+
+    Raises:
+        ToolError: If ``workspace_id`` is invalid, authentication/membership
+            fails, or any required scope is missing.
+    """
+    if isinstance(workspace_id, str):
+        try:
+            parsed_workspace_id = uuid.UUID(workspace_id)
+        except ValueError as exc:
+            raise ToolError(f"Invalid workspace_id: {workspace_id}") from exc
+    else:
+        parsed_workspace_id = workspace_id
+
+    try:
+        role = await resolve_role_for_request(parsed_workspace_id)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+
+    if required_scopes:
+        try:
+            check_scopes(role, *required_scopes)
+        except ScopeDeniedError as exc:
+            required = ", ".join(exc.required_scopes)
+            raise ToolError(f"Missing required scope: {required}") from exc
+
+    return parsed_workspace_id, role
 
 
 def _is_sync_registrar(obj: object) -> bool:
@@ -55,9 +107,18 @@ def _is_sync_registrar(obj: object) -> bool:
     )
 
 
+def _server_tool_names(server: FastMCP) -> set[str]:
+    """Return the set of tool names currently registered on ``server``."""
+    return {
+        component.name
+        for component in server.local_provider._components.values()
+        if isinstance(component, Tool)
+    }
+
+
 def _stage_extension_tools(
     entry: EntryPoint,
-    existing_tool_names: set[str],
+    server: FastMCP,
 ) -> list[Tool] | None:
     """Load, validate, and stage one extension's tools; return None if skipped."""
     try:
@@ -122,7 +183,7 @@ def _stage_extension_tools(
         )
         return None
 
-    collisions = sorted(existing_tool_names.intersection(staged_names))
+    collisions = sorted(_server_tool_names(server).intersection(staged_names))
     if collisions:
         logger.error(
             "Skipping MCP extension with colliding tool names",
@@ -156,11 +217,6 @@ def load_mcp_extensions(server: FastMCP) -> tuple[str, ...]:
     if not installed:
         return ()
 
-    existing_tool_names = {
-        component.name
-        for component in server.local_provider._components.values()
-        if isinstance(component, Tool)
-    }
     seen_entry_names: set[str] = set()
     loaded: list[str] = []
 
@@ -179,13 +235,24 @@ def load_mcp_extensions(server: FastMCP) -> tuple[str, ...]:
             continue
         seen_entry_names.add(entry.name)
 
-        staged_tools = _stage_extension_tools(entry, existing_tool_names)
+        staged_tools = _stage_extension_tools(entry, server)
         if staged_tools is None:
             continue
 
-        for tool in staged_tools:
-            server.add_tool(tool)
-            existing_tool_names.add(tool.name)
+        added_keys: list[str] = []
+        try:
+            for tool in staged_tools:
+                server.add_tool(tool)
+                added_keys.append(tool.key)
+        except ValueError:
+            for key in added_keys:
+                server.local_provider._components.pop(key, None)
+            logger.exception(
+                "Skipping MCP extension that failed to register tools on server",
+                extension=entry.name,
+            )
+            continue
+
         loaded.append(entry.name)
         logger.info(
             "Loaded MCP extension",
