@@ -5882,24 +5882,10 @@ class AgentSessionUsage(Base):
     cache_write_tokens: Mapped[int] = mapped_column(
         BigInteger, nullable=False, server_default="0"
     )
-    cost_usd: Mapped[Decimal] = mapped_column(
+    cost_usd: Mapped[Decimal | None] = mapped_column(
         Numeric(20, 10),
-        nullable=False,
-        server_default="0",
-        doc=(
-            "Cost of the priced calls; a lower bound when unpriced_calls > 0. "
-            "Calls without a visible catalog row or its input and output rates "
-            "are unpriced."
-        ),
-    )
-    unpriced_calls: Mapped[int] = mapped_column(
-        BigInteger,
-        nullable=False,
-        server_default="0",
-        doc=(
-            "Calls without a catalog row (no catalog_id, missing, or not visible "
-            "to the org) or whose row lacks input and output rates."
-        ),
+        nullable=True,
+        doc="Sum of the session's priced calls; null until a call is priced.",
     )
 
 

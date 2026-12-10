@@ -242,15 +242,7 @@ def _create_agent_session_usage() -> None:
         sa.Column(
             "cache_write_tokens", sa.BigInteger(), server_default="0", nullable=False
         ),
-        sa.Column(
-            "cost_usd",
-            sa.Numeric(precision=20, scale=10),
-            server_default="0",
-            nullable=False,
-        ),
-        sa.Column(
-            "unpriced_calls", sa.BigInteger(), server_default="0", nullable=False
-        ),
+        sa.Column("cost_usd", sa.Numeric(precision=20, scale=10), nullable=True),
         sa.ForeignKeyConstraint(
             ["session_id", "workspace_id"],
             ["agent_session.id", "agent_session.workspace_id"],

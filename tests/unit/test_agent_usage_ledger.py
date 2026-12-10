@@ -281,7 +281,6 @@ _TOTALS = (
     AgentSessionUsage.cache_read_tokens,
     AgentSessionUsage.cache_write_tokens,
     AgentSessionUsage.cost_usd,
-    AgentSessionUsage.unpriced_calls,
 )
 
 
@@ -306,8 +305,8 @@ async def _ledger_sums(
                 sa.func.sum(AgentUsageEvent.output_tokens),
                 sa.func.sum(AgentUsageEvent.cache_read_tokens),
                 sa.func.sum(AgentUsageEvent.cache_write_tokens),
-                sa.func.coalesce(sa.func.sum(AgentUsageEvent.cost_usd), 0),
-                sa.func.count().filter(AgentUsageEvent.cost_usd.is_(None)),
+                # SUM skips null (unpriced) costs and is null when all are.
+                sa.func.sum(AgentUsageEvent.cost_usd),
             ).where(AgentUsageEvent.session_id == session_id)
         )
     ).one()
@@ -344,15 +343,14 @@ async def test_session_totals_equal_the_sum_of_the_session_ledger(
     async with usage_db() as session:
         totals = await _session_totals(session, session_id)
         assert totals == await _ledger_sums(session, session_id)
-        # The two calls without a catalog row are unpriced.
-        assert totals == (108, 28, 309, 50, Decimal("0.000173"), 2)
+        # Cost sums only the two calls with a catalog row.
+        assert totals == (108, 28, 309, 50, Decimal("0.000173"))
         assert await _session_totals(session, other_session_id) == (
             1000,
             0,
             0,
             0,
-            Decimal(0),
-            1,
+            None,
         )
 
 
@@ -381,8 +379,36 @@ async def test_concurrent_calls_all_land_in_the_session_totals(
             0,
             0,
             Decimal("0.00025"),
-            0,
         )
+
+
+@pytest.mark.parametrize(
+    ("priced", "expected_cost"),
+    [
+        pytest.param((False, False), None, id="all-unpriced"),
+        pytest.param((True, False), Decimal("0.000012"), id="priced-then-unpriced"),
+        pytest.param((False, True), Decimal("0.000012"), id="unpriced-then-priced"),
+    ],
+)
+async def test_session_cost_is_null_until_a_call_is_priced(
+    usage_db: async_sessionmaker[AsyncSession],
+    recorder_uses_usage_db: None,
+    priced: tuple[bool, bool],
+    expected_cost: Decimal | None,
+) -> None:
+    session_id = await _agent_session(usage_db)
+    catalog_id = await _priced_catalog(usage_db)
+    for is_priced in priced:
+        await _record_call(
+            session_id,
+            LLMUsage(input_tokens=10, output_tokens=1),
+            catalog_id=catalog_id if is_priced else None,
+        )
+
+    async with usage_db() as session:
+        totals = await _session_totals(session, session_id)
+        assert totals == await _ledger_sums(session, session_id)
+        assert totals == (20, 2, 0, 0, expected_cost)
 
 
 async def test_call_for_a_missing_session_is_recorded_without_totals(

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Insert, and_, case, func, insert, literal, or_, select, text
+from sqlalchemy import Insert, and_, func, insert, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
 from tracecat.agent.metrics import record_usage_record_failure
@@ -34,7 +34,6 @@ _TOTAL_COLUMNS = (
     "cache_read_tokens",
     "cache_write_tokens",
     "cost_usd",
-    "unpriced_calls",
 )
 
 
@@ -91,8 +90,7 @@ def _add_to_session_usage(ledger_insert: Insert) -> Insert:
             call.c.output_tokens,
             call.c.cache_read_tokens,
             call.c.cache_write_tokens,
-            func.coalesce(call.c.cost_usd, 0),
-            case((call.c.cost_usd.is_(None), literal(1)), else_=literal(0)),
+            call.c.cost_usd,
         )
         .join(
             AgentSession,
@@ -104,12 +102,14 @@ def _add_to_session_usage(ledger_insert: Insert) -> Insert:
         # Blocks a concurrent session delete; one that commits first drops the row.
         .with_for_update(read=True, key_share=True, of=AgentSession),
     )
+    columns = AgentSessionUsage.__table__.c
+    sums = {name: columns[name] + totals.excluded[name] for name in _TOTAL_COLUMNS}
+    # Unpriced calls leave cost unchanged, and the first priced call sets it.
+    sums["cost_usd"] = func.coalesce(
+        sums["cost_usd"], columns.cost_usd, totals.excluded.cost_usd
+    )
     return totals.on_conflict_do_update(
-        index_elements=[AgentSessionUsage.session_id],
-        set_={
-            name: AgentSessionUsage.__table__.c[name] + totals.excluded[name]
-            for name in _TOTAL_COLUMNS
-        },
+        index_elements=[AgentSessionUsage.session_id], set_=sums
     )
 
 

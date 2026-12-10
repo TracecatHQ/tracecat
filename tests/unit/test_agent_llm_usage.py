@@ -108,15 +108,15 @@ async def _ledger(
 
 
 async def _totals(session: AsyncSession, session_id: uuid.UUID) -> tuple[Any, ...]:
-    """Sum a session's ledger rows into its tokens, cost and unpriced call count."""
+    """Sum a session's ledger rows; cost sums priced rows and is None without any."""
     rows = await _ledger(session, session_id)
+    costs = [row.cost_usd for row in rows if row.cost_usd is not None]
     return (
         sum(row.input_tokens for row in rows),
         sum(row.output_tokens for row in rows),
         sum(row.cache_read_tokens for row in rows),
         sum(row.cache_write_tokens for row in rows),
-        sum((row.cost_usd for row in rows if row.cost_usd is not None), Decimal(0)),
-        sum(row.cost_usd is None for row in rows),
+        sum(costs, Decimal(0)) if costs else None,
     )
 
 
@@ -182,15 +182,14 @@ _CHAT_USAGE_OBJECT = {
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("provider", "metadata", "usage_cost", "expected_cost", "unpriced"),
+    ("provider", "metadata", "usage_cost", "expected_cost"),
     [
-        pytest.param("openai", _LIST, {}, "0.00013", 0, id="list"),
+        pytest.param("openai", _LIST, {}, "0.00013", id="list"),
         pytest.param(
             "openai",
             {**_LIST, "cache_read_input_token_cost": 1e-7},
             {},
             "0.000112",
-            0,
             id="cache-read-rate",
         ),
         pytest.param(
@@ -198,10 +197,9 @@ _CHAT_USAGE_OBJECT = {
             _LIST,
             {"cost": 0.5},
             "0.00013",
-            0,
             id="reported-cost-ignored",
         ),
-        pytest.param("anthropic", {}, {}, "0", 1, id="unpriced"),
+        pytest.param("anthropic", {}, {}, None, id="unpriced"),
     ],
 )
 async def test_gateway_success_hook_records_managed_call_once(
@@ -213,8 +211,7 @@ async def test_gateway_success_hook_records_managed_call_once(
     provider: str,
     metadata: dict[str, Any],
     usage_cost: dict[str, Any],
-    expected_cost: str,
-    unpriced: int,
+    expected_cost: str | None,
 ) -> None:
     catalog = await _catalog(session, metadata)
 
@@ -232,8 +229,7 @@ async def test_gateway_success_hook_records_managed_call_once(
         30,
         20,
         0,
-        Decimal(expected_cost),
-        unpriced,
+        None if expected_cost is None else Decimal(expected_cost),
     )
 
 
@@ -315,7 +311,7 @@ async def test_call_without_a_visible_catalog_row_is_unpriced(
 
     [row] = await _ledger(session, mock_agent_session.id)
     assert row.cost_usd is None
-    assert (await _totals(session, mock_agent_session.id))[4:] == (Decimal(0), 1)
+    assert (await _totals(session, mock_agent_session.id))[4] is None
 
 
 @pytest.mark.parametrize(
@@ -489,7 +485,6 @@ async def test_proxy_records_direct_call_once(
         20,
         cache_writes,
         Decimal("0.00011") + Decimal("0.000001") * (20 + cache_writes),
-        0,
     )
 
 
@@ -551,7 +546,7 @@ async def test_proxy_skips_calls_it_must_not_record(
         else None,
     )
 
-    assert await _totals(session, mock_agent_session.id) == (0, 0, 0, 0, Decimal(0), 0)
+    assert await _totals(session, mock_agent_session.id) == (0, 0, 0, 0, None)
 
 
 _CHAT = "/v1/chat/completions?beta=true"
