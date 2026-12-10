@@ -6,18 +6,18 @@ the master imports LiteLLM and the Tracecat gateway hooks once and forked
 the config path shape that LiteLLM expects for custom auth and callback module
 resolution.
 
-Shutdown contract: Gunicorn runs the preloaded app with ``UvicornWorker``
-processes. On SIGTERM the master closes its listener sockets, forwards SIGTERM
-to every worker, and waits up to ``TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS``
-(default 1840 s, matching the Helm chart's default
-``terminationGracePeriodSeconds``) before sending SIGKILL. Each worker stops
-accepting new requests and drains in-flight streams until they finish or
-Gunicorn's ``graceful_timeout`` (or pod grace, whichever is shorter) cuts them
-off. LiteLLM's ``GRACEFUL_SHUTDOWN_TIMEOUT`` env var (``D``; LiteLLM default
-30 s, set by the deployment) does not cut requests here;
-``tracecat.agent.gateway_drain`` (installed via
-``LITELLM_WORKER_STARTUP_HOOKS`` in every worker's ASGI lifespan) logs each
-worker's drain and marks requests still open after ``D``.
+Shutdown contract: Gunicorn runs the preloaded app with
+``GatewayUvicornWorker`` processes. On SIGTERM the master closes its listener
+sockets, forwards SIGTERM to every worker, and waits for in-flight requests to
+finish. By default Gunicorn's ``graceful_timeout`` is effectively unbounded
+(7 days), so pod grace (``terminationGracePeriodSeconds`` / container stop
+timeout SIGKILL) remains the only hard cutoff, matching the previous uvicorn
+behavior. Operators who want Gunicorn itself to bound shutdown may set
+``TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS``. LiteLLM's
+``GRACEFUL_SHUTDOWN_TIMEOUT`` env var (``D``; LiteLLM default 30 s, set by the
+deployment) does not cut requests here; ``tracecat.agent.gateway_drain``
+(installed via ``LITELLM_WORKER_STARTUP_HOOKS`` in every worker's ASGI
+lifespan) logs each worker's drain and marks requests still open after ``D``.
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ from __future__ import annotations
 import asyncio
 import gc
 import json
-import math
 import os
 import sys
 from collections.abc import Callable, Mapping
@@ -38,10 +37,9 @@ from uvicorn.workers import UvicornWorker
 
 DEFAULT_PORT = 4000
 DEFAULT_NUM_WORKERS = 2
-# Matches Helm chart tracecat.litellm.terminationGracePeriodSeconds default:
-# preStopSleepSeconds (10) + drainTimeoutSeconds (1800) + cleanup margin (30).
-DEFAULT_GRACEFUL_TIMEOUT_SECONDS = 1840
-_GRACEFUL_SHUTDOWN_MARGIN_SECONDS = 40
+# Effectively unbounded (7 days) so pod grace (SIGKILL) remains the only hard
+# cutoff unless an operator sets TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS.
+DEFAULT_GRACEFUL_TIMEOUT_SECONDS = 7 * 24 * 60 * 60
 DEFAULT_WORKER_TIMEOUT_SECONDS = 120
 DEFAULT_KEEPALIVE_SECONDS = 5
 WORKER_CLASS = "tracecat.agent.litellm.GatewayUvicornWorker"
@@ -141,31 +139,14 @@ def get_num_workers() -> int:
 def get_graceful_timeout_seconds() -> int:
     """Return Gunicorn's graceful shutdown timeout in seconds.
 
-    Honors ``TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS`` when explicitly set.
-    Otherwise keeps at least ``DEFAULT_GRACEFUL_TIMEOUT_SECONDS`` (1840 s) and
-    scales up to ``ceil(GRACEFUL_SHUTDOWN_TIMEOUT) + 40`` if a deployment
-    configures a longer LiteLLM drain budget.
+    Defaults to an effectively unbounded value (7 days) so pod termination
+    grace remains the sole hard cutoff unless overridden via
+    ``TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS``.
     """
-    explicit = os.environ.get("TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS")
-    if explicit is not None and explicit.strip():
-        return _parse_positive_int_env(
-            "TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS",
-            DEFAULT_GRACEFUL_TIMEOUT_SECONDS,
-        )
-
-    raw_drain = os.environ.get("GRACEFUL_SHUTDOWN_TIMEOUT")
-    if raw_drain is not None and raw_drain.strip():
-        try:
-            drain_seconds = float(raw_drain)
-        except ValueError:
-            drain_seconds = 0.0
-        if math.isfinite(drain_seconds) and drain_seconds > 0:
-            return max(
-                DEFAULT_GRACEFUL_TIMEOUT_SECONDS,
-                math.ceil(drain_seconds) + _GRACEFUL_SHUTDOWN_MARGIN_SECONDS,
-            )
-
-    return DEFAULT_GRACEFUL_TIMEOUT_SECONDS
+    return _parse_positive_int_env(
+        "TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS",
+        DEFAULT_GRACEFUL_TIMEOUT_SECONDS,
+    )
 
 
 def build_worker_config(config_path: Path) -> str:

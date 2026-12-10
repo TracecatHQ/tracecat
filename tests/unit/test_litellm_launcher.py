@@ -17,13 +17,12 @@ from tracecat.agent import litellm as litellm_launcher
 def test_build_gunicorn_options_uses_safe_defaults(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Default options enable CoW preload and match chart termination grace."""
+    """Default options enable CoW preload and leave graceful_timeout effectively unbounded."""
     for env_var in (
         "TRACECAT__LITELLM_BASE_URL",
         "TRACECAT__LITELLM_PORT",
         "TRACECAT__LITELLM_NUM_WORKERS",
         "TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS",
-        "GRACEFUL_SHUTDOWN_TIMEOUT",
     ):
         monkeypatch.delenv(env_var, raising=False)
 
@@ -34,27 +33,12 @@ def test_build_gunicorn_options_uses_safe_defaults(
     assert options["worker_class"] == "tracecat.agent.litellm.GatewayUvicornWorker"
     assert litellm_launcher.GatewayUvicornWorker.CONFIG_KWARGS["server_header"] is False
     assert options["preload_app"] is True
-    assert options["graceful_timeout"] == 1840
+    assert (
+        options["graceful_timeout"] == litellm_launcher.DEFAULT_GRACEFUL_TIMEOUT_SECONDS
+    )
+    assert options["graceful_timeout"] == 7 * 24 * 60 * 60
     assert options["on_starting"] is litellm_launcher.on_starting
     assert options["post_fork"] is litellm_launcher.post_fork
-
-
-def test_graceful_timeout_scales_with_longer_drain_budget(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Longer GRACEFUL_SHUTDOWN_TIMEOUT raises the default grace; explicit override wins."""
-    monkeypatch.delenv("TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS", raising=False)
-    monkeypatch.setenv("GRACEFUL_SHUTDOWN_TIMEOUT", "3600")
-    assert litellm_launcher.get_graceful_timeout_seconds() == 3640
-
-    # Shorter drain budgets keep the 1840s chart floor.
-    monkeypatch.setenv("GRACEFUL_SHUTDOWN_TIMEOUT", "30")
-    assert litellm_launcher.get_graceful_timeout_seconds() == 1840
-
-    # Explicit TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS takes precedence.
-    monkeypatch.setenv("TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS", "600")
-    monkeypatch.setenv("GRACEFUL_SHUTDOWN_TIMEOUT", "3600")
-    assert litellm_launcher.get_graceful_timeout_seconds() == 600
 
 
 def test_scrub_prefork_state_fails_closed_if_db_engine_exists(
@@ -74,7 +58,6 @@ def test_env_overrides_and_blank_fallbacks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Blank env vars fall back to defaults; explicit overrides are honored."""
-    monkeypatch.delenv("GRACEFUL_SHUTDOWN_TIMEOUT", raising=False)
     monkeypatch.setenv("TRACECAT__LITELLM_PORT", "")
     monkeypatch.setenv("TRACECAT__LITELLM_NUM_WORKERS", "   ")
     monkeypatch.setenv("TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS", "")
@@ -218,7 +201,6 @@ app = LiteLLMGunicornApplication(
         host="127.0.0.1",
         port=4000,
         workers=2,
-        graceful_timeout=1840,
     )
 )
 
