@@ -53,7 +53,7 @@ dependencies = [
     "pyyaml==6.0.3",
     "redis[hiredis]==7.1.0",
     "slack-sdk==3.42.0",
-    "sqlalchemy==2.0.45",
+    "sqlalchemy==2.0.58",
     "tavily-python==0.7.6",
     "tenacity==8.3.0",
 ]

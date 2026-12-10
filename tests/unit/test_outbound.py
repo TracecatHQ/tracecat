@@ -53,7 +53,15 @@ from tracecat.outbound import (
     SocketOption,
     _cached_default_ssl_context,
     create_outbound_http_client,
+    create_outbound_httpx2_client,
     resolve_outbound_addresses,
+)
+
+# httpx clients serve LiteLLM; httpx2 clients serve the MCP SDK.
+both_client_generations = pytest.mark.parametrize(
+    "create_client",
+    [create_outbound_http_client, create_outbound_httpx2_client],
+    ids=["httpx", "httpx2"],
 )
 
 
@@ -114,6 +122,7 @@ def network(monkeypatch: pytest.MonkeyPatch) -> RecordingBackend:
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9999")
     backend = RecordingBackend()
     monkeypatch.setattr("tracecat.outbound.AnyIOBackend", lambda: backend)
+    monkeypatch.setattr("tracecat.outbound.HTTPCore2AnyIOBackend", lambda: backend)
     monkeypatch.setattr(config, "TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS", ())
     return backend
 
@@ -124,6 +133,7 @@ def dns_answer(address: str) -> tuple:
 
 
 @pytest.mark.anyio
+@both_client_generations
 @pytest.mark.parametrize(
     "host",
     [
@@ -145,9 +155,9 @@ def dns_answer(address: str) -> tuple:
     ],
 )
 async def test_prohibited_literals_never_open_a_socket(
-    host: str, network: RecordingBackend
+    host: str, network: RecordingBackend, create_client: Any
 ) -> None:
-    async with create_outbound_http_client() as client:
+    async with create_client() as client:
         with pytest.raises(DisallowedUrlError):
             await client.get(
                 f"http://{host}/", headers={"Authorization": "Bearer synthetic"}
@@ -156,27 +166,32 @@ async def test_prohibited_literals_never_open_a_socket(
 
 
 @pytest.mark.anyio
+@both_client_generations
 @pytest.mark.parametrize("answers", [["127.0.0.1"], ["8.8.8.8", "10.0.0.1"], []])
 async def test_dns_rejects_entire_answer_set(
-    answers: list[str], network: RecordingBackend, monkeypatch: pytest.MonkeyPatch
+    answers: list[str],
+    network: RecordingBackend,
+    monkeypatch: pytest.MonkeyPatch,
+    create_client: Any,
 ) -> None:
     resolver = AsyncMock(return_value=[dns_answer(address) for address in answers])
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolver)
-    async with create_outbound_http_client() as client:
+    async with create_client() as client:
         with pytest.raises(DisallowedUrlError):
             await client.get("https://models.example.com/models")
     assert network.connections == []
 
 
 @pytest.mark.anyio
+@both_client_generations
 async def test_dns_pinning_preserves_host_and_tls_identity(
-    network: RecordingBackend, monkeypatch: pytest.MonkeyPatch
+    network: RecordingBackend, monkeypatch: pytest.MonkeyPatch, create_client: Any
 ) -> None:
     resolver = AsyncMock(
         side_effect=[[dns_answer("8.8.8.8")], [dns_answer("127.0.0.1")]]
     )
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolver)
-    async with create_outbound_http_client() as client:
+    async with create_client() as client:
         response = await client.get("https://models.example.com/models")
         assert response.status_code == 200
         # A later connection must resolve again, rather than trust validation
@@ -195,8 +210,9 @@ async def test_dns_pinning_preserves_host_and_tls_identity(
 
 
 @pytest.mark.anyio
+@both_client_generations
 async def test_same_origin_redirect_rechecks_dns(
-    network: RecordingBackend, monkeypatch: pytest.MonkeyPatch
+    network: RecordingBackend, monkeypatch: pytest.MonkeyPatch, create_client: Any
 ) -> None:
     network.responses = [
         b"HTTP/1.1 307 Redirect\r\nLocation: /new\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -205,7 +221,7 @@ async def test_same_origin_redirect_rechecks_dns(
         side_effect=[[dns_answer("8.8.8.8")], [dns_answer("10.0.0.1")]]
     )
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolver)
-    async with create_outbound_http_client(
+    async with create_client(
         origin_url="https://mcp.example.com", follow_redirects=True
     ) as client:
         with pytest.raises(DisallowedUrlError):
@@ -308,9 +324,10 @@ async def test_scoped_ipv6_is_rejected(network: RecordingBackend) -> None:
 
 
 @pytest.mark.parametrize("override", ["proxy", "mounts", "transport", "trust_env"])
-def test_transport_bypasses_are_rejected(override: str) -> None:
+@both_client_generations
+def test_transport_bypasses_are_rejected(override: str, create_client: Any) -> None:
     with pytest.raises(ValueError):
-        create_outbound_http_client(origin_url=None, **{override: True})  # ty: ignore[invalid-argument-type]
+        create_client(origin_url=None, **{override: True})
 
 
 @pytest.mark.anyio
@@ -319,7 +336,8 @@ async def test_managed_custom_provider_uses_guarded_handler(
 ) -> None:
     handler = OutboundLLMHTTPHandler()
     try:
-        with pytest.raises(APIError) as exc_info:
+        # LiteLLM raises PermissionDeniedError for 403s since 1.112.
+        with pytest.raises(PermissionDeniedError) as exc_info:
             await litellm.acompletion(
                 model="vendor/synthetic-model",
                 custom_llm_provider="hosted_vllm",
@@ -443,7 +461,8 @@ async def test_gateway_hook_installs_guard_for_custom_provider(
         call_type="completion",
     )
     try:
-        with pytest.raises(APIError) as exc_info:
+        # LiteLLM raises PermissionDeniedError for 403s since 1.112.
+        with pytest.raises(PermissionDeniedError) as exc_info:
             await litellm.acompletion(
                 **data,
                 messages=[{"role": "user", "content": "hello"}],
@@ -554,18 +573,8 @@ async def test_gateway_credential_urls_use_guarded_transport(
     network: RecordingBackend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Neither the process switch nor a caller's request may pick native I/O.
     monkeypatch.setenv("LITELLM_RUST", "true")
-    # Make the native path available on every test platform, but never let a
-    # regression perform real I/O outside the recording socket backend.
-    monkeypatch.setattr(
-        "litellm.rust_bridge.chat_completions._load_rust_decline",
-        lambda: Mock(return_value=None),
-    )
-    native_request = AsyncMock(side_effect=AssertionError("Unguarded native request"))
-    monkeypatch.setattr(
-        "litellm.rust_bridge.chat_completions.load_rust_achat_completions",
-        lambda: native_request,
-    )
     resolver = AsyncMock(wraps=resolve_outbound_addresses)
     monkeypatch.setattr("tracecat.outbound.resolve_outbound_addresses", resolver)
     base = "http://127.0.0.1/v1" if private else "https://8.8.8.8/v1"
@@ -665,7 +674,6 @@ async def test_gateway_credential_urls_use_guarded_transport(
             assert isinstance(result, litellm.ModelResponse)
             assert result.choices[0].message.content == "hello"
             assert network.connections == [("8.8.8.8", 443)]
-        native_request.assert_not_awaited()
         resolver.assert_awaited()
     finally:
         if handler._outbound_http_handler is not None:
@@ -1130,3 +1138,86 @@ def test_outbound_ssl_context_cache_isolates_across_threads(
     assert worker_ctxs[0] is worker_ctxs[1]
     assert worker_ctxs[0] is not main_ctx
     _cached_default_ssl_context.cache_clear()
+
+
+def test_litellm_default_handlers_use_guarded_transport() -> None:
+    from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
+
+    from tracecat.agent.gateway_outbound import install_outbound_http_policy
+    from tracecat.outbound import OutboundHTTPTransport
+
+    install_outbound_http_policy()
+    client = AsyncHTTPHandler().client
+    assert isinstance(client._transport, OutboundHTTPTransport)
+    assert client._mounts == {}
+
+
+@pytest.mark.parametrize(
+    ("module_path", "attribute"),
+    [
+        (
+            "litellm.llms.custom_httpx.http_handler.AsyncHTTPHandler",
+            "create_async_transport",
+        ),
+        (
+            "litellm.llms.custom_httpx.http_handler.AsyncHTTPHandler",
+            "create_httpx_proxy_mounts",
+        ),
+        ("litellm.rust_bridge.host.http_transport", "sends_through_python"),
+    ],
+)
+def test_outbound_policy_refuses_to_start_without_litellm_hook(
+    monkeypatch: pytest.MonkeyPatch, module_path: str, attribute: str
+) -> None:
+    from tracecat.agent.gateway_outbound import install_outbound_http_policy
+
+    monkeypatch.delattr(f"{module_path}.{attribute}")
+    with pytest.raises(RuntimeError, match=attribute):
+        install_outbound_http_policy()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("model", "extra"),
+    [
+        ("azure_ai/claude-sonnet-4-5", {"api_key": "synthetic"}),
+        (
+            "bedrock/anthropic.claude-sonnet-4-5-20250929-v1:0",
+            {
+                "aws_access_key_id": "synthetic",
+                "aws_secret_access_key": "synthetic",
+                "aws_region_name": "us-east-1",
+            },
+        ),
+    ],
+)
+async def test_native_claude_messages_cannot_bypass_guard(
+    model: str,
+    extra: dict[str, Any],
+    network: RecordingBackend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # LiteLLM serves Claude Messages natively on these providers.
+    resolver = AsyncMock(wraps=resolve_outbound_addresses)
+    monkeypatch.setattr("tracecat.outbound.resolve_outbound_addresses", resolver)
+    with pytest.raises(
+        (
+            APIError,
+            APIConnectionError,
+            InternalServerError,
+            PermissionDeniedError,
+            DisallowedUrlError,
+            BaseLLMException,
+        )
+    ):
+        await create_anthropic_message(
+            model=model,
+            api_base="http://127.0.0.1/v1",
+            num_retries=0,
+            max_retries=0,
+            messages=[{"role": "user", "content": "hello"}],
+            max_tokens=10,
+            **extra,
+        )
+    resolver.assert_awaited()
+    assert network.connections == []

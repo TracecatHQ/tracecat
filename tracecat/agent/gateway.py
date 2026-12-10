@@ -66,6 +66,7 @@ from tracecat.db.engine import get_async_session_context_manager
 from tracecat.exceptions import AgentModelNotEnabledError, TracecatValidationError
 from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.logger import logger
+from tracecat.outbound import OutboundRequestDenied
 from tracecat.temporal.error_chain import iter_error_chain
 
 apply_patch()
@@ -525,6 +526,11 @@ def _response_has_provider_quota_code(response: httpx.Response) -> bool:
     return False
 
 
+def _is_outbound_request_denied(error: BaseException) -> bool:
+    # LiteLLM wraps our egress denial (a 403) in PermissionDeniedError.
+    return any(isinstance(e, OutboundRequestDenied) for e in iter_error_chain(error))
+
+
 def _is_provider_quota_exceeded(error: BaseException) -> bool:
     # LiteLLM replaces the provider's code and response body, but retains the
     # original SDK exception in the chain. Inspect only typed codes, never text.
@@ -659,7 +665,7 @@ class TracecatCallbackHandler(CustomLogger):
             )
         elif isinstance(
             original_exception, AuthenticationError | PermissionDeniedError
-        ):
+        ) and not _is_outbound_request_denied(original_exception):
             replacement = _ProviderAuthHTTPException(
                 status_code=original_exception.status_code,
                 detail="The LLM provider rejected authentication or access",
@@ -801,10 +807,6 @@ class TracecatCallbackHandler(CustomLogger):
             provider=provider,
         )
         data.update(model_settings)
-
-        # LiteLLM's native Rust transport bypasses our guarded HTTPX factories.
-        # A request override takes precedence over process and environment flags.
-        data["rust"] = False
 
         if provider == CUSTOM_MODEL_PROVIDER_SLUG:
             # Custom providers expose the OpenAI-compatible protocol. Make the
