@@ -56,6 +56,7 @@ from tracecat.db.models import (
     AgentCatalog,
     AgentSession,
     AgentUsageEvent,
+    Organization,
     Workspace,
 )
 
@@ -284,21 +285,36 @@ async def test_call_is_priced_at_its_catalog_rows_list_rates(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "another_orgs_row", [False, True], ids=["missing", "other-org"]
+)
 async def test_call_without_a_visible_catalog_row_is_unpriced(
     session: AsyncSession,
     svc_workspace: Workspace,
     recorder_uses_test_session: None,
     mock_agent_session: AgentSession,
+    another_orgs_row: bool,
 ) -> None:
+    catalog_id = uuid.uuid4()
+    if another_orgs_row:
+        other_org = Organization(
+            name="Other organization", slug=f"other-{uuid.uuid4().hex[:8]}"
+        )
+        session.add(other_org)
+        await session.flush()
+        catalog_id = (await _catalog(session, _LIST, organization_id=other_org.id)).id
+
     await record_llm_usage(
         _attribution(svc_workspace, mock_agent_session.id),
         service_id="tracecat-agent-executor",
         target=LLMCallTarget(
-            model_provider="openai", model_name="gone", catalog_id=uuid.uuid4()
+            model_provider="openai", model_name="gone", catalog_id=catalog_id
         ),
         usage=LLMUsage(input_tokens=1000),
     )
 
+    [row] = await _ledger(session, mock_agent_session.id)
+    assert row.cost_usd is None
     assert (await _totals(session, mock_agent_session.id))[4:] == (Decimal(0), 1)
 
 
