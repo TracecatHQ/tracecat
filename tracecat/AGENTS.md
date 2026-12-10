@@ -16,6 +16,9 @@ set for related Python packages in this repo.
 - Use `uv run` for Python commands and tests.
 - Use `uv pip install` for package installation.
 - Avoid `type: ignore`. If imports are cyclical, prefer `if TYPE_CHECKING:`.
+  *(lint: `scripts/check_typing_hygiene.py` requires an inline `# reason:` or
+  `-- ...` on new/edited `# type: ignore`, `# ty: ignore`, and `# pyright: ignore`
+  comments.)*
 - Prefer `@dataclass(frozen=True, slots=True)` for immutable value objects,
   and over `NamedTuple`. It is smaller and blocks positional/iteration access,
   so fields stay named. Measured on this repo's CPython 3.12.8 (shallow
@@ -23,8 +26,9 @@ set for related Python packages in this repo.
   48 bytes, plain dataclass 344 bytes including `__dict__`. Use `NamedTuple`
   only when tuple unpacking or tuple compatibility is actually required.
 - Avoid `getattr()`; use direct attribute access so the type checker can verify
-  the attribute. If `getattr()` is unavoidable, add a nearby comment clearly
-  explaining why it is needed.
+  the attribute. If `getattr()` or `typing.cast()` is unavoidable, add a nearby
+  comment clearly explaining why it is needed. *(lint: enforced on new/edited
+  lines in non-test code by `scripts/check_typing_hygiene.py`.)*
 - Never use untyped dictionaries unless there is a compelling reason. Model
   structured data with a dataclass or Pydantic model; if dictionary semantics
   are required, use `TypedDict`. Any unavoidable untyped-dictionary exception
@@ -35,6 +39,8 @@ set for related Python packages in this repo.
 - Use PEP 695 generics for new generic definitions.
 - Prefer `StrEnum` or `Literal` over plain `str` for finite value sets.
 - Use `Field(default=...)` instead of positional defaults in Pydantic fields.
+  *(lint: enforced on new/edited Pydantic model fields by
+  `scripts/check_typing_hygiene.py`.)*
 
 ## Type placement
 
@@ -58,7 +64,8 @@ Keep type layers separate to avoid circular imports and make reviews easier.
 - Never inspect exception or error-message strings to decide API behavior,
   status codes, retries, or control flow. Use explicit exception types,
   `StrEnum`/`Literal` error codes in exception details, or typed structured
-  errors instead.
+  errors instead. *(lint: enforced on new/edited conditionals in non-test code by
+  `scripts/check_typing_hygiene.py`.)*
 - Keep router, service, schema, and type responsibilities separate:
   router for transport, service for business logic, schema for API contracts,
   and `types.py` for domain typing.
@@ -96,6 +103,8 @@ Common role types:
 - Avoid N+1 query patterns; batch related reads with joins, `IN`, eager
   loading, or subqueries when that keeps the code clear.
 - Use `.tuples().all()` when iterating over multi-column result sets.
+  *(lint: `.mappings()` is blocked on new/edited lines in non-test code by
+  `scripts/check_typing_hygiene.py`.)*
 - Do not assume PostgreSQL superuser access in migrations, queries, or scripts.
 
 ## Pagination and API shape
