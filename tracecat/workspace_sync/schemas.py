@@ -453,7 +453,7 @@ class AgentPresetResourceSpec(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def drop_removed_library_skills(cls, data: Any) -> Any:
+    def drop_removed_library_skills(cls, data: object) -> object:
         """Discard the removed key so specs still in Git do not diff forever."""
         if isinstance(data, dict) and "library_skills" in data:
             return {k: v for k, v in data.items() if k != "library_skills"}
@@ -1075,7 +1075,7 @@ class TriggerBindingSpec(BaseModel):
             raise ValueError("instruction applies to agent targets only")
         return self
 
-    def target_key(self) -> tuple[str, str]:
+    def target_key(self) -> tuple[Literal["workflow", "agent"], str]:
         """Return ``(target type, source id)``, unique within one trigger."""
         if self.workflow is not None:
             return ("workflow", self.workflow)
@@ -1175,7 +1175,7 @@ class TriggerResourceSpec(BaseModel):
 
     @field_validator("kind", mode="before")
     @classmethod
-    def validate_kind(cls, value: Any) -> Any:
+    def validate_kind(cls, value: object) -> object:
         """Name the unsupported kind in plain text, not the enum repr."""
         if value not in _TRIGGER_SETTINGS_BY_KIND:
             supported = ", ".join(kind.value for kind in _TRIGGER_SETTINGS_BY_KIND)
@@ -1381,7 +1381,7 @@ class VariableResourceSpec(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def reject_variable_values(cls, data: Any) -> Any:
+    def reject_variable_values(cls, data: object) -> object:
         """Reject input carrying ``value``/``values`` so variables stay metadata-only."""
         if isinstance(data, dict) and ({"value", "values"} & data.keys()):
             raise ValueError("variable value material is not allowed in Git")
@@ -1442,7 +1442,7 @@ class SecretMetadataResourceSpec(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def reject_secret_values(cls, data: Any) -> Any:
+    def reject_secret_values(cls, data: object) -> object:
         """Reject input carrying ``value``/``values`` so secrets never reach Git."""
         if isinstance(data, dict) and ({"value", "values"} & data.keys()):
             raise ValueError("secret value material is not allowed in Git")

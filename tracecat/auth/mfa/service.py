@@ -136,7 +136,7 @@ class MfaService:
         requests cannot both pass a credential count check (for example, two
         deletions each leaving "one" key).
         """
-        user_id_column = cast(Any, User.id)
+        user_id_column = User.__table__.c.id
         await self.session.execute(
             select(user_id_column)
             .where(user_id_column == user_id)
@@ -205,7 +205,7 @@ class MfaService:
             )
             await self.session.execute(
                 update(AccessToken)
-                .where(cast(Any, AccessToken.user_id) == user_id)
+                .where(AccessToken.user_id == user_id)
                 .values(mfa_verified_at=None, step_up_verified_at=None)
             )
         await self.session.commit()
@@ -232,7 +232,7 @@ class MfaService:
             delete(MfaRecoveryCode).where(MfaRecoveryCode.user_id == user_id)
         )
         await self.session.execute(
-            delete(AccessToken).where(cast(Any, AccessToken.user_id) == user_id)
+            delete(AccessToken).where(AccessToken.user_id == user_id)
         )
         await self.session.commit()
         return int(getattr(result, "rowcount", 0) or 0)

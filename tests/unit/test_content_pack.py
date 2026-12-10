@@ -954,6 +954,7 @@ def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
     )
     from tracecat.content_pack.types import (
         ContentPackWorkflow,
+        RegistryTemplateSummary,
         WaivedConnectionRequirement,
     )
     from tracecat.dsl.common import DSLEntrypoint, DSLInput
@@ -963,27 +964,13 @@ def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
     manifest = load_manifest()
     catalog = RegistryCatalog(
         templates={
-            "tools.crowdstrike.list_hosts": {
-                "namespace": "tools.crowdstrike",
-                "name": "list_hosts",
-                "steps": [{"ref": "s1", "action": "tools.falconpy.call_command"}],
-            },
-            "tools.sentinel_one.list_inventory": {
-                "namespace": "tools.sentinel_one",
-                "name": "list_inventory",
-                "secrets": [
-                    {"name": "sentinel_one", "keys": ["SENTINEL_ONE_API_TOKEN"]}
-                ],
-                "steps": [
-                    {
-                        "ref": "s1",
-                        "action": "core.http_request",
-                        "args": {
-                            "token": "${{ SECRETS.sentinel_one.SENTINEL_ONE_API_TOKEN }}"
-                        },
-                    }
-                ],
-            },
+            "tools.crowdstrike.list_hosts": RegistryTemplateSummary(
+                step_actions=("tools.falconpy.call_command",),
+            ),
+            "tools.sentinel_one.list_inventory": RegistryTemplateSummary(
+                secrets=frozenset({"sentinel_one"}),
+                step_actions=("core.http_request",),
+            ),
         },
         action_secrets={"tools.falconpy.call_command": frozenset({"crowdstrike"})},
         known_actions=frozenset(
@@ -1513,13 +1500,14 @@ async def test_run_connection_test_classifies_ok_auth_failed_errors_and_ssrf(
         ConnectionTestOutcome,
         ConnectionTestRequest,
     )
+    from tracecat.content_pack.types import SavedCredentials
     from tracecat.outbound import OutboundRequestDenied
 
     manifest = load_manifest()
     okta_conn = _connection(manifest, "okta")
 
-    async def _empty_saved(*_args: Any, **_kwargs: Any):
-        return {}, {}, None, False
+    async def _empty_saved(*_args: Any, **_kwargs: Any) -> SavedCredentials:
+        return SavedCredentials()
 
     monkeypatch.setattr(ct_module, "_load_saved_credentials", _empty_saved)
 
@@ -1659,13 +1647,13 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
 
         return httpx.AsyncClient(transport=httpx.MockTransport(_handler))
 
+    from tracecat.content_pack.types import SavedCredentials
+
     # 1. Saved secret MUST NOT be sent to a caller-overridden base_url origin.
-    async def _saved_okta(*_args: Any, **_kwargs: Any):
-        return (
-            {"OKTA_API_TOKEN": "saved-secret-token"},
-            {"base_url": "https://saved.okta.com"},
-            None,
-            False,
+    async def _saved_okta(*_args: Any, **_kwargs: Any) -> SavedCredentials:
+        return SavedCredentials(
+            secrets={"OKTA_API_TOKEN": "saved-secret-token"},
+            settings={"base_url": "https://saved.okta.com"},
         )
 
     monkeypatch.setattr(ct_module, "_load_saved_credentials", _saved_okta)
@@ -1683,12 +1671,10 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
     assert dispatched == []
 
     # 2. Saved OAuth token MUST NOT be sent to a caller-overridden base_url (even same-origin path change!).
-    async def _saved_jira_oauth(*_args: Any, **_kwargs: Any):
-        return (
-            {},
-            {"base_url": "https://api.atlassian.com/ex/jira/saved-cloud"},
-            "saved-oauth-bearer-token",
-            False,
+    async def _saved_jira_oauth(*_args: Any, **_kwargs: Any) -> SavedCredentials:
+        return SavedCredentials(
+            settings={"base_url": "https://api.atlassian.com/ex/jira/saved-cloud"},
+            oauth_token="saved-oauth-bearer-token",
         )
 
     monkeypatch.setattr(ct_module, "_load_saved_credentials", _saved_jira_oauth)
@@ -1739,12 +1725,10 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
     assert dispatched == []
 
     # 3b. Invalid saved base_url returns ERROR (not NOT_CONFIGURED).
-    async def _invalid_saved_okta(*_args: Any, **_kwargs: Any):
-        return (
-            {"OKTA_API_TOKEN": "saved-secret-token"},
-            {"base_url": "http://saved.okta.com"},
-            None,
-            False,
+    async def _invalid_saved_okta(*_args: Any, **_kwargs: Any) -> SavedCredentials:
+        return SavedCredentials(
+            secrets={"OKTA_API_TOKEN": "saved-secret-token"},
+            settings={"base_url": "http://saved.okta.com"},
         )
 
     monkeypatch.setattr(ct_module, "_load_saved_credentials", _invalid_saved_okta)
@@ -1760,8 +1744,11 @@ async def test_run_connection_test_blocks_secret_exfiltration_malformed_urls_and
 
     # 4. External secret store reports explicit ERROR for SecretAuth,
     #    but does NOT mask NOT_CONFIGURED when Jira OAuth is explicitly tested.
-    async def _external_secret(*_args: Any, **_kwargs: Any):
-        return {}, {"base_url": "https://saved.okta.com"}, None, True
+    async def _external_secret(*_args: Any, **_kwargs: Any) -> SavedCredentials:
+        return SavedCredentials(
+            settings={"base_url": "https://saved.okta.com"},
+            has_external_secret=True,
+        )
 
     monkeypatch.setattr(ct_module, "_load_saved_credentials", _external_secret)
     ext_res = await ct_module.run_connection_test(
@@ -2345,3 +2332,132 @@ def test_shipped_workflows_have_linear_depends_on_chains_and_validator_rejects_n
     s1_errors = broken_reports["tc_inventory_sentinelone"].errors
     assert any("run_if" in err and "ACTIONS.list_inventory" in err for err in s1_errors)
     assert any("args" in err and "ACTIONS.list_inventory" in err for err in s1_errors)
+
+
+def test_dependency_report_exposes_structured_error_codes() -> None:
+    from tracecat.content_pack.dependencies import (
+        RegistryCatalog,
+        analyze_content_pack_workflows,
+    )
+    from tracecat.content_pack.types import (
+        ContentPackWorkflow,
+        RegistryTemplateSummary,
+        WorkflowDependencyErrorCode,
+    )
+    from tracecat.dsl.common import ActionStatement, DSLEntrypoint, DSLInput
+    from tracecat.dsl.schemas import DSLConfig
+    from tracecat.workspace_sync.schemas import WorkflowResourceSpec
+
+    manifest = load_manifest()
+    catalog = RegistryCatalog(
+        templates={
+            "tools.crowdstrike.list_hosts": RegistryTemplateSummary(
+                step_actions=("tools.falconpy.call_command",),
+            ),
+        },
+        action_secrets={"tools.falconpy.call_command": frozenset({"crowdstrike"})},
+        known_actions=frozenset({"tools.falconpy.call_command"}),
+    )
+    wf_undeclared = ContentPackWorkflow(alias="tc_codes_wf", title="Codes", requires=[])
+    spec = WorkflowResourceSpec(
+        id="content_pack:tc_codes_wf",
+        alias="tc_codes_wf",
+        definition=DSLInput(
+            title="Codes",
+            description="",
+            entrypoint=DSLEntrypoint(ref="a"),
+            config=DSLConfig(),
+            actions=[
+                ActionStatement(ref="a", action="tools.crowdstrike.list_hosts", args={})
+            ],
+        ),
+    )
+    report = analyze_content_pack_workflows(
+        manifest.model_copy(update={"workflows": [wf_undeclared]}),
+        workflow_specs={"tc_codes_wf": spec},
+        catalog=catalog,
+    )["tc_codes_wf"]
+    codes = {d.code for d in report.diagnostics}
+    assert WorkflowDependencyErrorCode.UNDECLARED_CONNECTION in codes
+    # Drift is suppressed when an undeclared-connection error is already present.
+    assert WorkflowDependencyErrorCode.REQUIRES_DRIFT not in codes
+
+    # Unsorted requires triggers REQUIRES_DRIFT without undeclared/not-derived.
+    wf_unsorted = ContentPackWorkflow(
+        alias="tc_codes_wf",
+        title="Codes",
+        requires=["okta", "crowdstrike"],
+        extra_requires=["okta"],
+    )
+    drift_report = analyze_content_pack_workflows(
+        manifest.model_copy(update={"workflows": [wf_unsorted]}),
+        workflow_specs={"tc_codes_wf": spec},
+        catalog=catalog,
+    )["tc_codes_wf"]
+    drift_codes = {d.code for d in drift_report.diagnostics}
+    assert WorkflowDependencyErrorCode.REQUIRES_DRIFT in drift_codes
+    assert WorkflowDependencyErrorCode.MULTIPLE_VENDOR_CONNECTIONS in drift_codes
+
+
+def test_load_registry_catalog_accepts_null_secrets_and_extracts_udf_secrets(
+    tmp_path: Path,
+) -> None:
+    from tracecat.content_pack.dependencies import load_registry_catalog
+
+    template_file = tmp_path / "null_secrets.yml"
+    template_file.write_text(
+        "definition:\n"
+        "  namespace: tools.example\n"
+        "  name: ping\n"
+        "  secrets: null\n"
+        "  steps:\n"
+        "    - ref: call\n"
+        "      action: core.http_request\n",
+        encoding="utf-8",
+    )
+
+    catalog = load_registry_catalog(tmp_path)
+    assert "tools.example.ping" in catalog.templates
+    assert catalog.templates["tools.example.ping"].step_actions == (
+        "core.http_request",
+    )
+    assert catalog.action_secrets.get("tools.falconpy.call_command") == frozenset(
+        {"crowdstrike"}
+    )
+    # Optional secrets on core.http_request (mtls, ca_cert) must not become required.
+    assert "core.http_request" not in catalog.action_secrets
+
+    # Non-optional OAuth secrets must not be treated as SecretAuth names.
+    from tracecat.content_pack.dependencies import _extract_udf_metadata
+
+    def _fake_udf() -> None:
+        return None
+
+    setattr(_fake_udf, "__tracecat_udf", True)
+    setattr(_fake_udf, "__tracecat_udf_key", "tools.example.oauth_action")
+    setattr(
+        _fake_udf,
+        "__tracecat_udf_kwargs",
+        {
+            "secrets": [
+                {"type": "oauth", "name": "slack_oauth", "optional": False},
+                {"type": "custom", "name": "custom_api", "optional": False},
+            ]
+        },
+    )
+    meta = _extract_udf_metadata(_fake_udf)
+    assert meta is not None
+    assert meta.secret_names == frozenset({"custom_api"})
+
+    # SavedCredentials must never expose decrypted secrets or tokens in repr().
+    from tracecat.content_pack.types import SavedCredentials
+
+    rendered = repr(
+        SavedCredentials(
+            secrets={"API_KEY": "secret-value-123"},
+            settings={"base_url": "https://example.com"},
+            oauth_token="oauth-token-456",
+        )
+    )
+    assert "secret-value-123" not in rendered
+    assert "oauth-token-456" not in rendered

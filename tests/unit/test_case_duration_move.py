@@ -339,20 +339,13 @@ async def test_move_keeps_a_legacy_paired_definition_whole(
 
 
 @pytest.mark.anyio
-async def test_move_and_resends_do_not_backfill_stored_durations(
+async def test_move_and_resends_keep_the_conversion(
     session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A converted anchor computes the durations its event anchor did, so the
-    stored durations an older API version reads stay current without a
-    backfill, through the move and through writes that keep the conversion.
-    """
+    """The move queues no work after commit, and a write that sends an
+    anchor back as it reads keeps its conversion."""
     after_commit = Mock()
     monkeypatch.setattr(AfterCommitQueue, "add", after_commit)
-    backfills: list[str] = []
-    monkeypatch.setattr(
-        "tracecat.cases.durations.service.enqueue_case_duration_sync_after_commit",
-        lambda *args, **kwargs: backfills.append(kwargs["reason"]),
-    )
     created = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED)
     closed = CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED)
     definition = await _store_event_definition(
@@ -376,13 +369,10 @@ async def test_move_and_resends_do_not_backfill_stored_durations(
             name="Time to close (renamed)", start_anchor=created, end_anchor=closed
         ),
     )
-    assert backfills == []
-
-    reopened = CaseDurationEventAnchor(event_type=CaseEventType.CASE_REOPENED)
-    await service.update_definition(
-        definition.id, CaseDurationDefinitionUpdate(end_anchor=reopened)
+    await session.refresh(definition)
+    assert isinstance(
+        read_definition(definition).computed.end_anchor, CaseDurationChangeAnchor
     )
-    assert backfills == ["duration_definition_updated"]
 
 
 @pytest.mark.anyio

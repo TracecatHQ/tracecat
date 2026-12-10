@@ -54,12 +54,12 @@ dependencies = [
     "litellm[proxy]==1.101.3",
     "loguru==0.7.3",
     "markdown-it-py==4.2.0",
+    "meteorjson[orjson]==3.13.0",
     "minio==7.2.18",
     "opentelemetry-api==1.45.2",
     "opentelemetry-exporter-otlp-proto-http==1.45.2",
     "opentelemetry-instrumentation-fastapi==0.66b2",
     "opentelemetry-sdk==1.45.2",
-    "orjson==3.11.7",
     "paramiko==5.0.0",
     "pathspec==1.1.1",
     "pgvector==0.4.2",
@@ -107,9 +107,11 @@ members = ["packages/*"]
 [tool.uv]
 # Supply-chain cooldown: only resolve releases published at least 7 days ago.
 exclude-newer = "7 days"
-# ty 1.0.0 (published 2026-12-01) is exempt from the cooldown. Remove this once
-# the pinned ty release is more than 7 days old.
-exclude-newer-package = { ty = "2026-12-02T00:00:00Z" }
+# Prevent transitive dependencies (e.g. litellm) from pulling upstream orjson back in.
+# If reverting to upstream orjson in the future, remove this entry together with the
+# `[orjson]` extra, `meteorjson-orjson` constraint, and the `sandbox-rootfs` install
+# block in Dockerfile so `_OrjsonFinder` does not shadow upstream orjson on host or sandbox.
+exclude-dependencies = ["orjson"]
 # Keep overrides only for requirements that conflict with our pinned versions.
 override-dependencies = [
     # LiteLLM requires boto3>=1.43.1,<2.0; aioboto3 pins boto3<1.40.62.
@@ -122,6 +124,7 @@ constraint-dependencies = [
     "chardet==6.0.0.post1",
     "fickling==0.1.12",
     "mako==1.4.2",
+    "meteorjson-orjson==0.1.0",
     "pillow==13.0.0",
     "oauthlib==4.0.1",
     "pyasn1==0.6.5",
@@ -129,6 +132,16 @@ constraint-dependencies = [
     "urllib3==2.8.0",
     "virtualenv==21.14.13",
 ]
+
+[tool.uv.exclude-newer-package]
+# ty 1.0.0 (published 2026-12-01) is exempt from the cooldown. Remove this once
+# the pinned ty release is more than 7 days old.
+ty = "2026-12-02T00:00:00Z"
+# meteorjson 3.13.0 and meteorjson-orjson 0.1.0 (published 2026-12-09) are
+# Trail of Bits' patched fork replacing vulnerable upstream orjson. Remove these
+# two cooldown exemptions once the pinned releases are more than 7 days old (after 2026-12-16).
+meteorjson = "2026-12-10T00:00:00Z"
+meteorjson-orjson = "2026-12-10T00:00:00Z"
 
 [dependency-groups]
 admin = ["tracecat-admin"]

@@ -258,7 +258,8 @@ function RelatedCaseRow({
             originalEvent.ctrlKey ||
             originalEvent.metaKey ||
             originalEvent.button === 1 ||
-            triggerRef.current?.contains(event.target as Node)
+            (event.target instanceof Node &&
+              triggerRef.current?.contains(event.target))
           ) {
             return
           }

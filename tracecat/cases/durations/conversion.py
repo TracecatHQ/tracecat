@@ -62,7 +62,6 @@ from tracecat.cases.durations.storage import (
     anchor_columns,
     is_stored_as,
     read_stored_anchors,
-    same_stored_anchor,
     write_anchor,
 )
 from tracecat.cases.durations.types import MOVE_NOT_DONE, MoveState
@@ -336,7 +335,7 @@ def apply_anchor_write(
     end: CaseDurationAnchor,
     *,
     move: MoveState,
-) -> bool:
+) -> None:
     """Store a write's anchors on an existing definition, as
     ``anchors_to_store`` stores them. A side stored as it was keeps its
     columns untouched.
@@ -348,16 +347,10 @@ def apply_anchor_write(
         end: The end anchor as written.
         move: The move's state, from ``move_state_for_write``.
 
-    Returns:
-        Whether the anchors as shown changed, so the definition measures
-        something else. Converting a side, or keeping its conversion,
-        computes the same durations.
-
     Raises:
         TracecatValidationError: As ``anchors_to_store`` raises.
     """
     stored = anchors_to_store(start, end, move=move, existing=existing)
-    shown_changed = False
     for side, after, before in (
         ("start", stored.start, existing.start),
         ("end", stored.end, existing.end),
@@ -366,9 +359,6 @@ def apply_anchor_write(
         # (``same_stored_anchor``).
         if anchor_columns(after, side) != anchor_columns(before, side):
             write_anchor(entity, after, side)
-        if not same_stored_anchor(after.shown, before.shown):
-            shown_changed = True
-    return shown_changed
 
 
 def convert_definition_anchors(

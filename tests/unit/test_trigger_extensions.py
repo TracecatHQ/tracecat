@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import secrets
 import uuid
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
@@ -151,12 +151,12 @@ class FakeOutboxHandler:
         return build_outbox_targets(rows)
 
     def workflow_payload(
-        self, payload: dict[str, Any], published: PublishedWorkflow
+        self, payload: Mapping[str, object], published: PublishedWorkflow
     ) -> TriggerInputs | None:
         del published
         return payload
 
-    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def agent_event(self, payload: Mapping[str, object]) -> Mapping[str, object]:
         return payload
 
 

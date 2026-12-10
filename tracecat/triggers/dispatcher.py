@@ -121,6 +121,8 @@ async def dispatch_trigger_events() -> int:
                 delivered=result.delivered,
                 retrying=result.retrying,
                 stopped=result.stopped,
+                partial=result.partial,
+                undelivered=result.undelivered,
             )
         if not result.picked:
             return claimed

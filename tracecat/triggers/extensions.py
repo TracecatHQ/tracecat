@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from importlib.metadata import EntryPoint, entry_points
 from types import MappingProxyType
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,9 +63,9 @@ class OutboxHandler(Protocol):
         self, session: AsyncSession, row_ids: Sequence[int]
     ) -> dict[int, list[Target]]: ...
     def workflow_payload(
-        self, payload: dict[str, Any], published: PublishedWorkflow
+        self, payload: Mapping[str, object], published: PublishedWorkflow
     ) -> TriggerInputs | None: ...
-    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]: ...
+    def agent_event(self, payload: Mapping[str, object]) -> Mapping[str, object]: ...
 
 
 @runtime_checkable

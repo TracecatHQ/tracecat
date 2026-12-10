@@ -257,6 +257,8 @@ class _ActionGatewaySdkImportHook:
             and spec.loader is not None
             and hasattr(spec.loader, "exec_module")
         ):
+            # Structural PEP 451 loader wrapper: avoids importing importlib.abc
+            # at sandbox subprocess startup just to subclass Loader.
             spec.loader = cast("Loader", _ActionGatewaySdkPatchingLoader(spec.loader))
         return spec
 

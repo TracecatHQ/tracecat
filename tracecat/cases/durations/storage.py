@@ -40,10 +40,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import and_
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.orm.attributes import get_attribute, set_attribute
-from sqlalchemy.sql.elements import ColumnElement
 
 from tracecat.cases.durations.schemas import (
     CaseDurationAnchor,
@@ -333,14 +331,6 @@ def _read_side(entity: CaseDurationDefinitionDB, side: AnchorSide) -> StoredAnch
     # by an app version without change anchors after a rollback: its edit
     # wins.
     return StoredAnchor(event)
-
-
-def stores_built_change_anchor(side: AnchorSide) -> ColumnElement[bool]:
-    """SQL that is true where a side stores a change anchor built as one: a
-    document with no conversion source. A document is always a JSON object
-    (the table's check constraints)."""
-    document = _COLUMNS[side].document
-    return and_(document.is_not(None), ~document.has_key(_CONVERTED_FROM_KEY))
 
 
 def same_stored_anchor(a: CaseDurationAnchor, b: CaseDurationAnchor) -> bool:

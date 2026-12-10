@@ -1,7 +1,8 @@
 import { act, renderHook } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { casesUpdateCase } from "@/client"
-import { useUpdateCase } from "@/lib/hooks"
+import type { TracecatApiError } from "@/lib/errors"
+import { subCaseClosureMessage, useUpdateCase } from "@/lib/hooks"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
 jest.mock("@/client", () => ({
@@ -66,5 +67,48 @@ describe("useUpdateCase", () => {
 
     expect(invalidatedKeys(invalidate)).toContainEqual(["case", "parent"])
     expect(invalidatedKeys(invalidate)).not.toContainEqual(["case"])
+  })
+})
+
+describe("subCaseClosureMessage", () => {
+  function errorWithDetail(detail: unknown): TracecatApiError {
+    return {
+      name: "ApiError",
+      message: "Bad Request",
+      url: "/cases/parent",
+      status: 400,
+      statusText: "Bad Request",
+      request: { method: "PATCH", url: "/cases/parent" },
+      body: { detail },
+    }
+  }
+
+  it("formats a valid sub-case closure error", () => {
+    const error = errorWithDetail(
+      JSON.stringify({
+        case_short_id: "TC-42",
+        missing_fields: ["severity", "root_cause"],
+      })
+    )
+    expect(subCaseClosureMessage(error)).toBe(
+      "Sub-case TC-42 is missing required fields: severity, root_cause"
+    )
+  })
+
+  it("returns null when case_short_id or missing_fields elements are not strings", () => {
+    expect(
+      subCaseClosureMessage(
+        errorWithDetail(
+          JSON.stringify({ case_short_id: 42, missing_fields: ["severity"] })
+        )
+      )
+    ).toBeNull()
+    expect(
+      subCaseClosureMessage(
+        errorWithDetail(
+          JSON.stringify({ case_short_id: "TC-42", missing_fields: ["ok", 1] })
+        )
+      )
+    ).toBeNull()
   })
 })

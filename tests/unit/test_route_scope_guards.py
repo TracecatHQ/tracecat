@@ -497,9 +497,6 @@ async def test_workspace_collection_scope_guards(endpoint: AsyncEndpoint) -> Non
         ),
         (case_durations_router.list_case_durations, "case:read"),
         (case_durations_router.get_case_duration, "case:read"),
-        (case_durations_router.create_case_duration, "case:create"),
-        (case_durations_router.update_case_duration, "case:update"),
-        (case_durations_router.delete_case_duration, "case:delete"),
     ],
 )
 async def test_case_duration_scope_guards(

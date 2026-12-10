@@ -4095,7 +4095,7 @@ async def _case_task_payloads(
 
 
 def _case_task_payload(
-    task: Any, rendered: RenderedTask | None = None
+    task: CaseTask, rendered: RenderedTask | None = None
 ) -> CaseTaskResponse:
     """Serialize a case task to an MCP-friendly dict."""
     assignee = None
@@ -13854,8 +13854,7 @@ async def _build_agent_preset_authoring_context(
     workspace_inventory = await load_secret_inventory(role)
     models_by_provider: dict[str, list[str]] = defaultdict(list)
     for model_name, model in sorted(models.items(), key=lambda item: item[0]):
-        provider = cast(str, model.model_dump(mode="json")["provider"])
-        models_by_provider[provider].append(model_name)
+        models_by_provider[model.provider].append(model_name)
     agent_credentials = {
         "providers": [
             {
@@ -13871,7 +13870,7 @@ async def _build_agent_preset_authoring_context(
         ],
         "default_model_workspace_ready": (
             provider_status_workspace.get(
-                cast(str, models[default_model].model_dump(mode="json")["provider"]),
+                models[default_model].provider,
                 False,
             )
             if default_model in models

@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import copy
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import TypeGuard
 
 import sqlalchemy as sa
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from tracecat.authz.controls import require_scope
 from tracecat.cases.change_lines import (
@@ -27,7 +28,9 @@ from tracecat.cases.change_lines import (
     apply_line,
 )
 from tracecat.cases.event_schemas import CaseState, CaseStateRead
+from tracecat.cases.types import CaseSnapshotDict
 from tracecat.change_sets.service import as_of
+from tracecat.change_sets.values import TruncatedValue
 from tracecat.db.models import Case, CaseEvent, CaseEventChange
 from tracecat.exceptions import TracecatConflictError, TracecatNotFoundError
 from tracecat.service import BaseWorkspaceService
@@ -177,22 +180,39 @@ class CaseStateService(BaseWorkspaceService):
         )
 
 
-def _snapshot(case_id: uuid.UUID, value: Any) -> dict[str, Any]:
+_SNAPSHOT_DICT_ADAPTER: TypeAdapter[CaseSnapshotDict] = TypeAdapter(CaseSnapshotDict)
+
+
+def _is_truncated_value(value: Mapping[str, object]) -> TypeGuard[TruncatedValue]:
+    """Return True when ``value`` is a ``cap_value`` truncation stub."""
+    return (
+        value.get("truncated") is True
+        and isinstance(value.get("sha256"), str)
+        and type(value.get("bytes")) is int
+    )
+
+
+def _snapshot(case_id: uuid.UUID, value: object) -> CaseSnapshotDict:
     """A copy of a snapshot line's value to apply lines to.
 
     A deep copy, so applying lines never writes into the loaded line's JSON.
 
     Raises:
-        TracecatConflictError: The snapshot was too large to store.
+        TracecatConflictError: The snapshot was too large to store or invalid.
     """
-    if not isinstance(value, dict) or value.get("truncated") is True:
+    if not isinstance(value, dict) or _is_truncated_value(value):
         raise TracecatConflictError(
             f"Case {case_id} can't be rebuilt: its snapshot was too large to store."
         )
-    return copy.deepcopy(value)
+    try:
+        return _SNAPSHOT_DICT_ADAPTER.validate_python(copy.deepcopy(value))
+    except ValidationError as e:
+        raise TracecatConflictError(
+            f"Case {case_id} can't be rebuilt: its recorded state is not a case."
+        ) from e
 
 
-def _case_state(case_id: uuid.UUID, snapshot: dict[str, Any]) -> CaseState:
+def _case_state(case_id: uuid.UUID, snapshot: CaseSnapshotDict) -> CaseState:
     """Validate a rebuilt or stored snapshot as a ``CaseState``.
 
     Raises:

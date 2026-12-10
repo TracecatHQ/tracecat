@@ -17,7 +17,7 @@ done. The caller reads what the starts need once (``published_workflows``,
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from enum import StrEnum
 from html import escape
@@ -183,7 +183,7 @@ def trigger_exec_id(
 
 
 def build_agent_message(
-    instruction: str, event: dict[str, Any], notice: str = AGENT_EVENT_NOTICE
+    instruction: str, event: Mapping[str, object], notice: str = AGENT_EVENT_NOTICE
 ) -> str:
     """The first message of an agent run: the instruction, then the event as data.
 
@@ -192,8 +192,9 @@ def build_agent_message(
     the tag or pass for markup of its own. JSON already escapes quotes and
     newlines, so a value cannot leave its string or start a line either.
     """
+    event_dict = event if isinstance(event, dict) else dict(event)
     event_json = escape(
-        orjson.dumps(event, option=orjson.OPT_SORT_KEYS).decode(), quote=False
+        orjson.dumps(event_dict, option=orjson.OPT_SORT_KEYS).decode(), quote=False
     )
     return (
         f"{instruction}\n\n"
@@ -215,7 +216,7 @@ def trigger_service_role(workspace_id: uuid.UUID, organization_id: uuid.UUID) ->
 
 
 def _validate_published_definition(
-    content: Any, registry_lock: Any
+    content: object, registry_lock: object
 ) -> PublishedWorkflow | None:
     """Validate one published workflow definition row as dispatch starts do."""
     if not content:

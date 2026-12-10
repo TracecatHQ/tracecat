@@ -93,19 +93,19 @@ _CASE_TRIGGER_COLUMNS = (
 
 
 def _settings(
-    columns: Sequence[InstrumentedAttribute[Any]], values: Sequence[Any]
-) -> dict[str, Any]:
+    columns: Sequence[InstrumentedAttribute[Any]], values: Sequence[object]
+) -> dict[str, object]:
     """Column values as the database returns them, by column name."""
     return {column.key: value for column, value in zip(columns, values, strict=True)}
 
 
-def _capped(settings: Mapping[str, Any]) -> dict[str, Any]:
+def _capped(settings: Mapping[str, object]) -> dict[str, Any]:
     """Settings as capped JSON, for storing in event data."""
     return {key: cap_jsonable(value) for key, value in settings.items()}
 
 
 def _settings_change(
-    old: Mapping[str, Any], new: Mapping[str, Any]
+    old: Mapping[str, object], new: Mapping[str, object]
 ) -> WorkflowSettingsChange | None:
     """The settings whose value changed, capped, or None if none did."""
     if (change := changed_values(old, new)) is None:
@@ -134,8 +134,8 @@ def _definition_change(
 
 
 def _schedule_changes(
-    before: Mapping[uuid.UUID, dict[str, Any]],
-    after: Mapping[uuid.UUID, dict[str, Any]],
+    before: Mapping[uuid.UUID, Mapping[str, object]],
+    after: Mapping[uuid.UUID, Mapping[str, object]],
 ) -> list[WorkflowScheduleChange]:
     changes: list[WorkflowScheduleChange] = []
     for schedule_id in sorted(before.keys() | after.keys(), key=str):
@@ -215,8 +215,8 @@ class WorkflowEventsService(BaseWorkspaceService):
             workflow_id: The workflow to read.
             sections: The parts to read; the others are left empty.
         """
-        metadata: dict[str, Any] = {}
-        definition: dict[str, Any] = {}
+        metadata: dict[str, object] = {}
+        definition: dict[str, object] = {}
         if sections & {
             WorkflowUpdateSection.METADATA,
             WorkflowUpdateSection.DEFINITION,
@@ -262,7 +262,7 @@ class WorkflowEventsService(BaseWorkspaceService):
             ),
         )
 
-    async def _capture_actions(self, workflow_id: WorkflowID) -> dict[str, Any]:
+    async def _capture_actions(self, workflow_id: WorkflowID) -> dict[str, object]:
         actions = (
             await self.session.execute(
                 sa.select(Action.id, Action.upstream_edges, *_ACTION_COLUMNS).where(
@@ -291,7 +291,7 @@ class WorkflowEventsService(BaseWorkspaceService):
 
     async def _capture_schedules(
         self, workflow_id: WorkflowID
-    ) -> dict[uuid.UUID, dict[str, Any]]:
+    ) -> dict[uuid.UUID, dict[str, object]]:
         schedules = (
             await self.session.execute(
                 sa.select(Schedule.id, *_SCHEDULE_COLUMNS).where(
@@ -302,7 +302,7 @@ class WorkflowEventsService(BaseWorkspaceService):
         ).all()
         return {row.id: _settings(_SCHEDULE_COLUMNS, row[1:]) for row in schedules}
 
-    async def _capture_case_trigger(self, workflow_id: WorkflowID) -> dict[str, Any]:
+    async def _capture_case_trigger(self, workflow_id: WorkflowID) -> dict[str, object]:
         case_trigger = (
             await self.session.execute(
                 sa.select(*_CASE_TRIGGER_COLUMNS).where(

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any
 
 from tracecat.workflow.events.enums import WorkflowUpdateSection
 
@@ -30,13 +29,13 @@ class WorkflowState:
     is left out, so layout-only changes are not activity.
     """
 
-    metadata: dict[str, Any]
+    metadata: dict[str, object]
     """Title, description, status, alias, error handler, icon and version."""
-    definition: dict[str, Any]
+    definition: dict[str, object]
     """Draft definition settings other than its actions."""
-    actions: dict[str, Any]
+    actions: dict[str, object]
     """Each draft action's definition by ref, with edges naming source refs."""
-    schedules: dict[uuid.UUID, dict[str, Any]]
+    schedules: dict[uuid.UUID, dict[str, object]]
     """Each schedule's settings by schedule ID."""
-    case_trigger: dict[str, Any]
+    case_trigger: dict[str, object]
     """The case trigger's settings; empty when it has none."""

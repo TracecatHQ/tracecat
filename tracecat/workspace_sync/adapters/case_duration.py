@@ -26,9 +26,6 @@ from tracecat.cases.durations.storage import (
     StoredAnchorPair,
     read_stored_anchors,
 )
-from tracecat.cases.durations.sync_queue import (
-    enqueue_workspace_case_duration_backfill_after_commit,
-)
 from tracecat.cases.durations.types import MoveState
 from tracecat.db.models import (
     CaseDropdownDefinition,
@@ -465,7 +462,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: spec.name for source_id, spec in durations.items()},
-            model=CaseDurationDefinition,  # ty: ignore[invalid-argument-type]
+            model=CaseDurationDefinition,
             name_column=CaseDurationDefinition.name,
             noun="name",
             kind_label="Case duration",
@@ -474,7 +471,6 @@ class CaseDurationAdapter(FlatManifestAdapter):
         # Tags and dropdowns this pull created are already flushed.
         names = await _load_names(workspace_service)
         imported: list[ImportedResource] = []
-        requires_backfill = False
         # Sort for deterministic ordering so import results are reproducible.
         for source_id, spec in sorted(durations.items()):
             # Find the row this spec maps to, or None if it should be created.
@@ -486,25 +482,16 @@ class CaseDurationAdapter(FlatManifestAdapter):
             )
             if duration is None:
                 # No existing match: construct a new definition in this workspace.
-                requires_backfill = True
                 duration = self._new_duration(
                     workspace_service.workspace_id, spec, names, move=move
                 )
-            elif self._update_duration(duration, spec, names, move=move):
-                requires_backfill = True
+            else:
+                self._update_duration(duration, spec, names, move=move)
             session.add(duration)
             # Flush per duration so duration.id is populated before we record it.
             await session.flush()
             imported.append(self.imported_resource(source_id, duration.id))
 
-        if requires_backfill:
-            # Kept for rollback compatibility; removed in the contract
-            # release: a rolled-back API reads the stored durations.
-            enqueue_workspace_case_duration_backfill_after_commit(
-                session,
-                workspace_id=workspace_service.workspace_id,
-                reason="duration_definition_updated",
-            )
         return imported
 
     @staticmethod
@@ -531,22 +518,17 @@ class CaseDurationAdapter(FlatManifestAdapter):
         names: _WorkspaceNames,
         *,
         move: MoveState,
-    ) -> bool:
+    ) -> None:
         """Reconcile an existing definition with a spec.
 
         A side the spec names as it is exported stays as it is stored,
         converted or not.
-
-        Returns:
-            Whether the anchors as shown changed, so stored durations need a
-            backfill. Converting a side, or keeping its conversion, computes
-            the same durations.
         """
         existing = read_stored_anchors(duration)
         start, end = _spec_anchors(spec, names)
         duration.name = spec.name
         duration.description = spec.description
-        return apply_anchor_write(duration, existing, start, end, move=move)
+        apply_anchor_write(duration, existing, start, end, move=move)
 
     async def _duration_for_import(
         self,
@@ -554,7 +536,7 @@ class CaseDurationAdapter(FlatManifestAdapter):
         *,
         source_id: str,
         spec: CaseDurationResourceSpec,
-        swap: NameSwapPlan[CaseDurationDefinition],  # ty: ignore[invalid-type-arguments]
+        swap: NameSwapPlan[CaseDurationDefinition],
     ) -> CaseDurationDefinition | None:
         """Resolve the existing duration a spec maps to, by source id then name.
 
@@ -596,5 +578,5 @@ class CaseDurationAdapter(FlatManifestAdapter):
         return await self._row_by_source_id(
             workspace_service,
             source_id=source_id,
-            model=CaseDurationDefinition,  # ty: ignore[invalid-argument-type]
+            model=CaseDurationDefinition,
         )

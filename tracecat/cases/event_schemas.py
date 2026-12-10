@@ -178,7 +178,11 @@ class CaseTaskSnapshot(Schema):
 
 
 class CaseDurationSnapshot(Schema):
-    """A per-case duration record's values."""
+    """A stored per-case duration record's values.
+
+    Historical: recorded by versions that stored durations. No longer
+    written.
+    """
 
     definition_id: uuid.UUID
     start_event_id: uuid.UUID | None = None
@@ -591,6 +595,12 @@ class TaskUpdatedEvent(CaseEventBase):
 
 
 class DurationChangedEvent(CaseEventBase):
+    """A stored duration record added, edited or removed by hand.
+
+    Historical: recorded by versions that stored durations. No longer
+    written; kept so older case histories still read.
+    """
+
     type: Literal[CaseEventType.DURATION_CHANGED] = CaseEventType.DURATION_CHANGED
     duration_id: uuid.UUID
     definition_name: str | None = None
@@ -669,7 +679,11 @@ class TaskUpdatedEventRead(CaseEventReadBase, TaskUpdatedEvent):
 
 
 class DurationChangedEventRead(CaseEventReadBase, DurationChangedEvent):
-    """Event for when a case's duration record is added, edited or removed."""
+    """Event for when a stored duration record was added, edited or removed.
+
+    Historical: recorded by versions that stored durations. No longer
+    written.
+    """
 
 
 class CaseDeletedEventRead(CaseEventReadBase, CaseDeletedEvent):
