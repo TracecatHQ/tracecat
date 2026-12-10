@@ -39,7 +39,8 @@ from tracecat.agent.gateway import (
 )
 from tracecat.agent.gateway_providers import GATEWAY_PROVIDER_SPECS
 from tracecat.agent.sandbox.llm_proxy import _http_error_classification
-from tracecat.agent.tokens import verify_llm_token
+from tracecat.agent.tokens import LLMRouteClaim, verify_llm_token
+from tracecat.agent.usage.types import LLMUsageClaim
 from tracecat.exceptions import (
     AgentModelNotEnabledError,
     TracecatAuthorizationError,
@@ -748,17 +749,8 @@ async def test_user_api_key_auth_applies_anthropic_beta_metadata_by_route(
     preserves_metadata: bool,
 ) -> None:
     routes = (
-        {
-            route_key: SimpleNamespace(
-                model=route_model,
-                provider=route_provider,
-                catalog_id=None,
-                base_url=None,
-                model_settings={},
-                use_workspace_credentials=False,
-            )
-        }
-        if route_key
+        {route_key: LLMRouteClaim(model=route_model, provider=route_provider)}
+        if route_key and route_model and route_provider
         else {}
     )
     monkeypatch.setattr(
@@ -774,6 +766,7 @@ async def test_user_api_key_auth_applies_anthropic_beta_metadata_by_route(
             base_url=None,
             model_settings={},
             routes=routes,
+            usage=LLMUsageClaim(),
         ),
     )
     request = _make_request(
@@ -809,6 +802,7 @@ async def test_user_api_key_auth_preserves_legacy_workspace_credentials_claim(
             provider="openai",
             base_url=None,
             model_settings={},
+            usage=LLMUsageClaim(),
         ),
     )
 
@@ -862,7 +856,8 @@ async def test_pre_call_hook_filters_model_settings(
 
     assert result["temperature"] == 0.2
     assert result["seed"] == 7
-    assert "metadata" not in result
+    # Only the hook's own usage route lands in metadata, never model_settings'.
+    assert "unsafe" not in result["metadata"]
     assert result["api_key"] == "test-openai-key"
     assert captured_kwargs["use_workspace_credentials"] is True
 

@@ -31,6 +31,7 @@ from tracecat.agent.tokens import (
     verify_llm_token,
     verify_mcp_token,
 )
+from tracecat.agent.usage.types import LLMUsageClaim
 from tracecat.auth import secrets as auth_secrets
 from tracecat.auth.credentials import _authenticate_service
 from tracecat.auth.executor_tokens import mint_executor_token, verify_executor_token
@@ -613,6 +614,7 @@ class TestLlmTokenRotation:
             session_id=session_id,
             model="gpt-5",
             provider="openai",
+            usage=LLMUsageClaim(),
             ttl_seconds=ttl_seconds,
         )
 
@@ -638,6 +640,7 @@ class TestLlmTokenRotation:
             session_id=session_id,
             model="gpt-5",
             provider="openai",
+            usage=LLMUsageClaim(),
             ttl_seconds=60,
         )
 

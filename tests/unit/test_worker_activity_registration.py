@@ -24,6 +24,7 @@ from tracecat.agent.preset.activities import (
     resolve_agent_preset_config_activity,
     resolve_agent_preset_version_ref_activity,
 )
+from tracecat.agent.usage import partitions as usage_partitions
 from tracecat.agent.worker import get_activities as get_agent_worker_activities
 from tracecat.cases.durations import move as case_duration_move
 from tracecat.cases.triggers import dispatcher as case_trigger_dispatcher
@@ -82,7 +83,13 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
 
     def _started(name: str) -> None:
         started.add(name)
-        if started == {"search", "case_triggers", "trigger_events", "partitions"}:
+        if started == {
+            "search",
+            "case_triggers",
+            "trigger_events",
+            "partitions",
+            "usage_partitions",
+        }:
             shutdown_event.set()
 
     schedule = AsyncMock(side_effect=lambda *_: _started("search"))
@@ -103,6 +110,12 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     # The one-off duration move is a workflow started once; don't run it here.
     monkeypatch.setattr(
         case_duration_move, "start_move_unless_done", AsyncMock(return_value=False)
+    )
+    usage_partition_maintenance = AsyncMock(
+        side_effect=lambda *_: _started("usage_partitions")
+    )
+    monkeypatch.setattr(
+        usage_partitions, "run_partition_maintenance", usage_partition_maintenance
     )
     captured: dict[str, object] = {}
 
@@ -136,6 +149,7 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     assert event_dispatcher.await_args is not None
     assert event_dispatcher.await_args.args[1] == "test-bg-queue"
     partitions.assert_awaited_once()
+    usage_partition_maintenance.assert_awaited_once()
     workflows = cast(Sequence[type], captured["workflows"])
     assert SearchIndexDispatcher in workflows
     assert CaseTriggerDispatcher in workflows

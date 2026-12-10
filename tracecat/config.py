@@ -1808,6 +1808,16 @@ drops a month once all of it is older than this, so up to a month more than
 this is kept.
 """
 
+TRACECAT__AGENT_USAGE_RETENTION_DAYS = max(
+    1, int(os.environ.get("TRACECAT__AGENT_USAGE_RETENTION_DAYS") or 400)
+)
+"""Days of agent usage (one row per LLM call) to keep. Defaults to 400.
+
+Usage is stored in monthly partitions. The background worker's daily job
+drops a month once all of it is older than this, so up to a month more than
+this is kept. Session totals in ``agent_session_usage`` are not dropped.
+"""
+
 TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY = max(
     1, int(os.environ.get("TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY") or 8)
 )
