@@ -9,8 +9,8 @@ import orjson
 
 from tracecat.agent.sandbox.shim_entrypoint import LLM_MAX_BODY_SIZE
 
-# SSE lines may end in CRLF, LF, or CR; a blank line ends a frame.
-_SSE_FRAME_END = re.compile(rb"\r\n\r\n|\n\n|\r\r")
+# A blank line ends a frame: two line ends, each CRLF, LF, or CR; CRLF is one end.
+_SSE_FRAME_END = re.compile(rb"(?:\r\n|\r(?!\n)|(?<!\r)\n)(?:\r\n|\r|\n)")
 # A frame terminator spans at most this many bytes of an earlier chunk.
 _FRAME_END_OVERLAP = 3
 
@@ -34,8 +34,12 @@ class SSEFrameBuffer:
         frames: list[bytes] = []
         start = 0
         while (match := _SSE_FRAME_END.search(self._pending, search_from)) is not None:
-            frames.append(bytes(self._pending[start : match.end()]))
-            start = search_from = match.end()
+            end = match.end()
+            if end == len(self._pending) and self._pending.endswith(b"\r"):
+                # A trailing CR may be the first half of a CRLF in the next chunk.
+                break
+            frames.append(bytes(self._pending[start:end]))
+            start = search_from = end
         del self._pending[:start]
         if len(self._pending) > LLM_MAX_BODY_SIZE:
             frames.append(self.remainder())
