@@ -132,11 +132,15 @@ class WebhookRead(Schema):
         return v
 
 
+def _default_webhook_methods() -> list[WebhookMethod]:
+    return ["POST"]
+
+
 class WebhookCreate(BaseModel):
     status: WebhookStatus = "offline"
     methods: list[WebhookMethod] = Field(
-        default_factory=lambda: ["POST"], description="Methods to allow"
-    )  # ty: ignore[invalid-assignment]
+        default_factory=_default_webhook_methods, description="Methods to allow"
+    )
     entrypoint_ref: str | None = None
     allowlisted_cidrs: list[str] = Field(default_factory=list)
     include_headers: bool = False

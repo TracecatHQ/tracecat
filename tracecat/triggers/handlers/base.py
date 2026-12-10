@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -204,10 +204,10 @@ class TriggerHandler(Protocol):
     ) -> dict[int, list[Target]]: ...
 
     def workflow_payload(
-        self, payload: dict[str, Any], published: PublishedWorkflow
+        self, payload: Mapping[str, object], published: PublishedWorkflow
     ) -> TriggerInputs | None: ...
 
-    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]: ...
+    def agent_event(self, payload: Mapping[str, object]) -> Mapping[str, object]: ...
 
 
 class BaseTriggerHandler:
@@ -265,13 +265,13 @@ class BaseTriggerHandler:
         return {}
 
     def workflow_payload(
-        self, payload: dict[str, Any], published: PublishedWorkflow
+        self, payload: Mapping[str, object], published: PublishedWorkflow
     ) -> TriggerInputs | None:
         """A workflow target's run input for an outbox row: the payload as stored."""
         del published
         return payload
 
-    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def agent_event(self, payload: Mapping[str, object]) -> Mapping[str, object]:
         """What an agent target's message shows of an outbox row: the payload."""
         return payload
 
