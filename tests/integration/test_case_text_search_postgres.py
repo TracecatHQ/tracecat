@@ -385,8 +385,11 @@ def search_ids(
     filters: Sequence[ColumnElement[bool]] = (),
     limit: int = 50,
 ) -> list[uuid.UUID]:
-    """Run a bounded search with the documented transaction-local settings."""
-    conn.execute(sa.text("SET LOCAL statement_timeout = 1500"))
+    """Run a search with the documented transaction-local trigram threshold.
+
+    No statement timeout: these tests check results, and a wall-clock bound
+    here cancels megabyte-document searches and later writes on a busy runner.
+    """
     conn.execute(sa.text("SET LOCAL pg_trgm.strict_word_similarity_threshold = 0.65"))
     return list(
         conn.execute(

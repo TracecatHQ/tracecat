@@ -15,6 +15,11 @@ services:
   migrations:
     <<: *tracecat-ci-image
 
+  # The parallel test workers and the stack's own pools together exceed the
+  # default 100 connections. Matches the unit-test workflow's Postgres.
+  postgres_db:
+    command: ["postgres", "-c", "max_connections=500"]
+
   registry-git:
     build:
       context: ./tests/fixtures/registry_git

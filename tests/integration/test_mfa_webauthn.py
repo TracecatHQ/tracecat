@@ -79,6 +79,8 @@ _STEP_UP_DEPENDENCY = get_args(SuperuserStepUpRole)[1].dependency
 # step-up. Every other mutating /admin route must require it.
 _STEP_UP_EXEMPT_ADMIN_ROUTES = {
     ("POST", "/admin/settings/security/ip-allowlist/check"),
+    # An admin's setup notes, not credentials (see the route).
+    ("PATCH", "/admin/slack-app/setup"),
 }
 
 

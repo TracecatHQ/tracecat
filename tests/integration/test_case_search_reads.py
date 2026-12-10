@@ -298,7 +298,7 @@ async def test_optional_payload_and_duration_hydration_excludes_lookahead_case(
         assert set(query.parameters) == set(synthetic_search_cases.surrogate_ids[:2])
 
 
-async def test_disabled_addons_skip_dropdown_duration_and_hierarchy_queries(
+async def test_disabled_addons_skip_dropdown_and_duration_queries(
     session: AsyncSession,
     svc_role: Role,
     synthetic_search_cases: SyntheticSearchCases,
@@ -317,12 +317,9 @@ async def test_disabled_addons_skip_dropdown_duration_and_hierarchy_queries(
             include_count=False,
             include_durations=True,
         )
+    # Sub-cases are not gated on the entitlement, so hierarchy is still read.
     assert all(
-        not item.dropdown_values
-        and item.durations is None
-        and item.parent is None
-        and item.num_sub_cases == 0
-        for item in page.items
+        not item.dropdown_values and item.durations is None for item in page.items
     )
     statements = "\n".join(query.statement for query in queries)
     assert "case_dropdown" not in statements
