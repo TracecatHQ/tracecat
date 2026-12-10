@@ -1783,6 +1783,17 @@ TRACECAT__TABLE_ROW_CHANGE_RETENTION_DAYS = max(
 
 History is stored in monthly partitions. The background worker's daily job
 drops a month once all of it is older than this, so up to a month more than
+this is kept. A month holding usage not yet added to session totals stays
+until the rollup adds it.
+"""
+
+TRACECAT__AGENT_USAGE_RETENTION_DAYS = max(
+    1, int(os.environ.get("TRACECAT__AGENT_USAGE_RETENTION_DAYS") or 400)
+)
+"""Days of agent usage (one row per LLM call) to keep. Defaults to 400.
+
+Usage is stored in monthly partitions. The background worker's daily job
+drops a month once all of it is older than this, so up to a month more than
 this is kept.
 """
 

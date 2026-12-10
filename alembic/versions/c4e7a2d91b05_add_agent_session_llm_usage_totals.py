@@ -67,7 +67,7 @@ PARTITION_FUNCTION_SQL = f"""
         months_ahead integer,
         retention_days integer
     )
-    RETURNS void
+    RETURNS text[]
     LANGUAGE plpgsql
     SECURITY DEFINER
     SET search_path = pg_catalog, pg_temp
@@ -82,6 +82,9 @@ PARTITION_FUNCTION_SQL = f"""
         partition_name text;
         cutoff timestamptz;
         stale text;
+        rolled_up_seq bigint;
+        pending boolean;
+        kept text[] := '{{}}';
     BEGIN
         -- Guard the arguments: a bad retention would drop recent usage.
         IF months_ahead IS NULL OR months_ahead < 0 OR months_ahead > 24 THEN
@@ -134,9 +137,12 @@ PARTITION_FUNCTION_SQL = f"""
         END LOOP;
 
         IF retention_days IS NULL THEN
-            RETURN;
+            RETURN kept;
         END IF;
         cutoff := now() - make_interval(days => retention_days);
+        -- Usage not yet added to session totals stays until the rollup adds it.
+        SELECT coalesce(max(rollup.last_seq), 0) INTO rolled_up_seq
+        FROM public.agent_usage_rollup_cursor AS rollup;
         -- Drop each month that ended before the cutoff. A busy partition is
         -- skipped quickly and dropped on a later run.
         PERFORM set_config('lock_timeout', '1s', true);
@@ -149,13 +155,22 @@ PARTITION_FUNCTION_SQL = f"""
               AND (to_date(right(child.relname, 6), 'YYYYMM') + interval '1 month')
                   AT TIME ZONE 'UTC' <= cutoff
         LOOP
+            EXECUTE format(
+                'SELECT EXISTS (SELECT 1 FROM public.%I WHERE seq > $1)', stale
+            ) INTO pending USING rolled_up_seq;
+            IF pending THEN
+                kept := kept || stale;
+                CONTINUE;
+            END IF;
             BEGIN
                 EXECUTE format('DROP TABLE public.%I', stale);
             EXCEPTION WHEN lock_not_available THEN
                 RAISE WARNING 'agent_usage: % is busy, dropping it next time', stale;
             END;
         END LOOP;
-        DELETE FROM public.agent_usage_default WHERE created_at < cutoff;
+        DELETE FROM public.agent_usage_default
+        WHERE created_at < cutoff AND seq <= rolled_up_seq;
+        RETURN kept;
     END;
     $$;
 """

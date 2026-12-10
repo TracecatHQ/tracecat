@@ -24,6 +24,7 @@ from tracecat.agent.preset.activities import (
     resolve_agent_preset_config_activity,
     resolve_agent_preset_version_ref_activity,
 )
+from tracecat.agent.usage import partitions as usage_partitions
 from tracecat.agent.usage import rollup as usage_rollup
 from tracecat.agent.worker import get_activities as get_agent_worker_activities
 from tracecat.cases.durations import move as case_duration_move
@@ -89,6 +90,7 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
             "trigger_events",
             "partitions",
             "usage_rollup",
+            "usage_partitions",
         }:
             shutdown_event.set()
 
@@ -114,6 +116,12 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     # So is the usage rollup.
     rollup = AsyncMock(side_effect=lambda *_: _started("usage_rollup"))
     monkeypatch.setattr(usage_rollup, "roll_up_usage", rollup)
+    usage_partition_maintenance = AsyncMock(
+        side_effect=lambda *_: _started("usage_partitions")
+    )
+    monkeypatch.setattr(
+        usage_partitions, "run_partition_maintenance", usage_partition_maintenance
+    )
     captured: dict[str, object] = {}
 
     class _FakeWorker:
@@ -147,6 +155,7 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     assert event_dispatcher.await_args.args[1] == "test-bg-queue"
     partitions.assert_awaited_once()
     rollup.assert_awaited()
+    usage_partition_maintenance.assert_awaited_once()
     workflows = cast(Sequence[type], captured["workflows"])
     assert SearchIndexDispatcher in workflows
     assert CaseTriggerDispatcher in workflows

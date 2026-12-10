@@ -8,6 +8,7 @@ import uvloop
 from temporalio.worker import Worker
 
 from tracecat import config
+from tracecat.agent.usage.partitions import agent_usage_partitions_lifespan
 from tracecat.agent.usage.rollup import agent_usage_rollup_lifespan
 from tracecat.background.sandbox import new_sandbox_runner
 from tracecat.cases.change_line_backfill.activities import (
@@ -145,6 +146,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             row_change_partitions_lifespan(),
             case_duration_move_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             agent_usage_rollup_lifespan(),
+            agent_usage_partitions_lifespan(),
             response_activity_lifespan(client),
             case_trigger_dispatcher_lifespan(client, config.TRACECAT__BACKGROUND_QUEUE),
             trigger_event_dispatcher_lifespan(

@@ -1,4 +1,4 @@
-"""The agent usage ledger, rolled up into session totals past a cursor.
+"""The agent usage ledger: rollup into session totals, partitions and retention.
 
 Each test gets a database of its own: the cursor is global, so a shared
 database would let one test's pass take another's rows.
@@ -10,13 +10,14 @@ import asyncio
 import importlib.util
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -26,6 +27,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
+from tracecat.agent.usage.enums import AgentUsageKind
+from tracecat.agent.usage.partitions import maintain_partitions
 from tracecat.agent.usage.rollup import COMMIT_LAG, roll_up_usage_batch
 from tracecat.db.models import AgentUsage, AgentUsageRollupCursor
 from tracecat.db.tenant_rls import enable_org_optional_workspace_table_rls
@@ -289,3 +292,133 @@ async def test_first_pass_creates_a_missing_cursor_row(
 
     assert await _pass(usage_db) == 1
     assert await _last_seq(usage_db) > 0
+
+
+async def _partitions(session: AsyncSession) -> set[str]:
+    rows = await session.execute(
+        sa.text(
+            "SELECT child.relname FROM pg_inherits AS link "
+            "JOIN pg_class AS child ON child.oid = link.inhrelid "
+            "WHERE link.inhparent = 'public.agent_usage'::regclass"
+        )
+    )
+    return set(rows.scalars())
+
+
+async def _add_january_2000_partition(session: AsyncSession) -> None:
+    await session.execute(
+        sa.text(
+            "CREATE TABLE public.agent_usage_p200001 PARTITION OF public.agent_usage "
+            "FOR VALUES FROM ('2000-01-01+00') TO ('2000-02-01+00')"
+        )
+    )
+    await session.commit()
+
+
+async def test_partition_maintenance_adds_months_and_drops_expired_ones(
+    usage_db: async_sessionmaker[AsyncSession],
+) -> None:
+    async with usage_db() as session:
+        # The database clock, which the partition function uses.
+        now = (await session.scalar(sa.text("SELECT now()"))).astimezone(UTC)
+        await _add_january_2000_partition(session)
+    later = datetime(now.year + 1, now.month, 15, tzinfo=UTC)
+    await _add_sessions(usage_db)
+    for created_at in (datetime(2000, 1, 15, tzinfo=UTC), now, later):
+        await _record(usage_db, uuid.uuid4(), created_at=created_at)
+    # Only the January 2000 row is settled; it must be rolled up before it goes.
+    assert await _pass(usage_db) == 1
+
+    async with usage_db() as session:
+        assert await maintain_partitions(session, retention_days=400) == []
+        # Twelve months ahead reaches the row the default partition caught.
+        await session.execute(
+            sa.text("SELECT public.maintain_agent_usage_partitions(12, 400)")
+        )
+        await session.commit()
+
+        partitions = await _partitions(session)
+        assert "agent_usage_p200001" not in partitions
+        assert {f"agent_usage_p{now:%Y%m}", f"agent_usage_p{later:%Y%m}"} <= partitions
+        placed = (
+            await session.execute(
+                sa.text(
+                    "SELECT tableoid::regclass::text, kind FROM agent_usage "
+                    "ORDER BY created_at"
+                )
+            )
+        ).all()
+        assert placed == [
+            (f"agent_usage_p{now:%Y%m}", AgentUsageKind.LLM_CALL),
+            (f"agent_usage_p{later:%Y%m}", AgentUsageKind.LLM_CALL),
+        ]
+        # New partitions get the org policy, so they can't be read around it.
+        secured = (
+            await session.execute(
+                sa.text(
+                    "SELECT c.relrowsecurity, count(p.policyname) FROM pg_class AS c "
+                    "LEFT JOIN pg_policies AS p ON p.tablename = c.relname "
+                    "WHERE c.relname = :name GROUP BY c.relrowsecurity"
+                ),
+                {"name": f"agent_usage_p{later:%Y%m}"},
+            )
+        ).one()
+        assert tuple(secured) == (True, 1)
+
+        # Deleting the organization deletes its usage, in every partition.
+        await session.execute(
+            sa.text("DELETE FROM organization WHERE id = :id"),
+            {"id": _ORGANIZATION_ID},
+        )
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(AgentUsage))
+            == 0
+        )
+
+
+async def test_retention_keeps_expired_usage_until_it_is_rolled_up(
+    usage_db: async_sessionmaker[AsyncSession],
+) -> None:
+    async with usage_db() as session:
+        await _add_january_2000_partition(session)
+    session_id = uuid.uuid4()
+    await _add_sessions(usage_db, session_id)
+    await _record(usage_db, session_id, created_at=datetime(2000, 1, 15, tzinfo=UTC))
+    # No monthly partition: the default partition holds it.
+    await _record(usage_db, session_id, created_at=datetime(1999, 6, 15, tzinfo=UTC))
+
+    async with usage_db() as session:
+        kept = await maintain_partitions(session, retention_days=400)
+        await session.commit()
+        assert kept == ["agent_usage_p200001"]
+        assert "agent_usage_p200001" in await _partitions(session)
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(AgentUsage))
+            == 2
+        )
+
+    assert await _pass(usage_db) == 2
+    assert await _totals(usage_db, session_id) == (20, 10, 4, 2, Decimal("1.0"), 0)
+
+    async with usage_db() as session:
+        assert await maintain_partitions(session, retention_days=400) == []
+        await session.commit()
+        assert "agent_usage_p200001" not in await _partitions(session)
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(AgentUsage))
+            == 0
+        )
+
+
+@pytest.mark.parametrize(
+    ("months_ahead", "retention_days"), [(-1, 400), (25, 400), (3, 0)]
+)
+async def test_partition_maintenance_rejects_unsafe_arguments(
+    usage_db: async_sessionmaker[AsyncSession], months_ahead: int, retention_days: int
+) -> None:
+    async with usage_db() as session:
+        with pytest.raises(DBAPIError, match="must be"):
+            await session.execute(
+                sa.text("SELECT public.maintain_agent_usage_partitions(:m, :d)"),
+                {"m": months_ahead, "d": retention_days},
+            )
