@@ -432,6 +432,10 @@ async def _wait_until_blocked_by(
     """
     lock_waits: list[tuple[int, list[int], str | None, str]] = []
     while True:
+        # pg_stat_activity is cached for the rest of a transaction once read,
+        # so without this a backend that connects after the first poll (the
+        # recorder opens a new connection) is never seen waiting.
+        await session.execute(sa.text("SELECT pg_stat_clear_snapshot()"))
         waiting = await session.scalar(
             sa.text(
                 "SELECT count(*) FROM pg_stat_activity "
