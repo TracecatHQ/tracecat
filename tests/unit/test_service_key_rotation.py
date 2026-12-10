@@ -31,6 +31,7 @@ from tracecat.agent.tokens import (
     verify_llm_token,
     verify_mcp_token,
 )
+from tracecat.auth import secrets as auth_secrets
 from tracecat.auth.credentials import _authenticate_service
 from tracecat.auth.executor_tokens import mint_executor_token, verify_executor_token
 from tracecat.auth.secrets import (
@@ -172,6 +173,27 @@ class TestServiceKeyAccessors:
             OLDER_KEY.encode("utf-8"),
         ]
 
+    def test_verify_service_key_warns_only_when_previous_key_matches(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_keys(monkeypatch, primary=PRIMARY_KEY, previous=(PREVIOUS_KEY,))
+        warnings: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        monkeypatch.setattr(
+            auth_secrets.logger,
+            "warning",
+            lambda *args, **kwargs: warnings.append((args, kwargs)),
+        )
+
+        assert verify_service_key(PRIMARY_KEY) is True
+        assert verify_service_key(WRONG_KEY) is False
+        assert warnings == []
+
+        assert verify_service_key(PREVIOUS_KEY) is True
+        assert len(warnings) == 1
+        logged = repr(warnings[0])
+        assert PREVIOUS_KEY not in logged
+        assert PRIMARY_KEY not in logged
+
 
 class TestDecodeServiceJwt:
     @staticmethod
@@ -309,6 +331,43 @@ class TestDecodeServiceJwt:
                 issuer="test-iss",
                 required_claims=("iss", "aud", "iat", "exp", "sub"),
             )
+
+    def test_decode_service_jwt_warns_only_when_previous_key_matches(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_keys(monkeypatch, primary=PRIMARY_KEY, previous=(PREVIOUS_KEY,))
+        warnings: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        monkeypatch.setattr(
+            auth_secrets.logger,
+            "warning",
+            lambda *args, **kwargs: warnings.append((args, kwargs)),
+        )
+
+        decode_service_jwt(
+            self._encode(PRIMARY_KEY),
+            audience="test-aud",
+            issuer="test-iss",
+            required_claims=("iss", "aud", "iat", "exp", "sub"),
+        )
+        with pytest.raises(jwt.InvalidSignatureError):
+            decode_service_jwt(
+                self._encode(WRONG_KEY),
+                audience="test-aud",
+                issuer="test-iss",
+                required_claims=("iss", "aud", "iat", "exp", "sub"),
+            )
+        assert warnings == []
+
+        decode_service_jwt(
+            self._encode(PREVIOUS_KEY),
+            audience="test-aud",
+            issuer="test-iss",
+            required_claims=("iss", "aud", "iat", "exp", "sub"),
+        )
+        assert len(warnings) == 1
+        logged = repr(warnings[0])
+        assert PREVIOUS_KEY not in logged
+        assert PRIMARY_KEY not in logged
 
 
 class TestServiceHeaderAuth:

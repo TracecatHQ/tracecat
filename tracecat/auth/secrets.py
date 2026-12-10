@@ -13,6 +13,7 @@ from typing import Any
 import jwt
 
 from tracecat import config
+from tracecat.logger import logger
 
 
 def get_user_auth_secret() -> str:
@@ -66,10 +67,17 @@ def verify_service_key(candidate: str) -> bool:
     early exit. Raises ValueError if TRACECAT__SERVICE_KEY is not set.
     """
     candidate_bytes = candidate.encode("utf-8")
-    matched = False
-    for key in get_service_keys():
-        matched |= secrets.compare_digest(candidate_bytes, key.encode("utf-8"))
-    return matched
+    matched_primary = False
+    matched_previous = False
+    for index, key in enumerate(get_service_keys()):
+        is_match = secrets.compare_digest(candidate_bytes, key.encode("utf-8"))
+        if index == 0:
+            matched_primary = is_match
+        else:
+            matched_previous |= is_match
+    if matched_previous and not matched_primary:
+        logger.warning("Verified service header using previous service key")
+    return matched_primary or matched_previous
 
 
 def decode_service_jwt(
@@ -88,7 +96,7 @@ def decode_service_jwt(
     keys = get_service_keys()
     for index, key in enumerate(keys):
         try:
-            return jwt.decode(
+            payload = jwt.decode(
                 token,
                 key,
                 algorithms=["HS256"],
@@ -99,6 +107,14 @@ def decode_service_jwt(
         except jwt.InvalidSignatureError:
             if index == len(keys) - 1:
                 raise
+        else:
+            if index > 0:
+                logger.warning(
+                    "Verified service JWT using previous service key",
+                    audience=audience,
+                    issuer=issuer,
+                )
+            return payload
     raise RuntimeError(
         "Unreachable: get_service_keys() always returns at least one key"
     )

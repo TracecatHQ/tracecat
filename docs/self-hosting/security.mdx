@@ -144,19 +144,21 @@ Rotation support differs by secret. Check the differences before you plan a rota
 | `TEMPORAL__PAYLOAD_ENCRYPTION_KEYRING` | Yes | Add the new key to `keys` and let every service pick it up, then point `current_key_id` at it. Keep retired keys as long as you retain their histories. | None for existing histories, which stay readable under the key they were written with. Between the two steps, a service still on the old keyring cannot decrypt payloads written under the new key. In ARN mode that gap lasts up to `TEMPORAL__PAYLOAD_ENCRYPTION_CACHE_TTL_SECONDS`. |
 | `TRACECAT__DB_ENCRYPTION_KEY` | Yes | Follow [Rotate the database key](#rotate-the-database-key). | MCP clients sign in again. Removing the old key before every service has restarted with the new key, and before re-encryption finishes, makes rows still encrypted under the old key unreadable. |
 | `TRACECAT__SIGNING_SECRET` | No | Rotate, then reissue every affected URL. | Every webhook URL and agent channel endpoint URL. Breaks in-flight Slack OAuth installs, and pending Slack approval buttons for up to 24 hours. |
-| `TRACECAT__SERVICE_KEY` | Yes | Follow [Rotate the service key](#rotate-the-service-key). | None when you stage the rotation with `TRACECAT__SERVICE_PREVIOUS_KEYS`. Removing the old key before every service that holds `TRACECAT__SERVICE_KEY` restarts, or before in-flight tokens expire, rejects requests signed under the old key. |
+| `TRACECAT__SERVICE_KEY` | Yes | Follow [Rotate the service key](#rotate-the-service-key). | None when you stage the rotation with `TRACECAT__SERVICE_PREVIOUS_KEYS`. Removing the old key before every service that holds `TRACECAT__SERVICE_KEY` (including `ui`, which uses it for the SAML ACS proxy) restarts, or before in-flight tokens expire, rejects requests signed under the old key. |
 | `USER_AUTH_SECRET` | No | Restart `api` and `mcp` together. | Active MCP access tokens (1-hour lifetime), and in-flight password reset and verification links. Sessions are database-backed, so users stay logged in. MCP refresh tokens are hashed and survive. |
 
 #### Rotate the service key
 
 `TRACECAT__SERVICE_PREVIOUS_KEYS` accepts a comma-separated list of previous or staged service keys. Services sign outbound headers and JWTs with `TRACECAT__SERVICE_KEY` only, and verify incoming headers and JWTs against `TRACECAT__SERVICE_KEY` first and then each entry in `TRACECAT__SERVICE_PREVIOUS_KEYS`. Blank entries and duplicates are ignored.
 
-Set `TRACECAT__SERVICE_PREVIOUS_KEYS` on every service that holds `TRACECAT__SERVICE_KEY`. Pass it through each service's environment in a `docker-compose.override.yml`, your ECS task definition, or your Helm values.
+Set `TRACECAT__SERVICE_PREVIOUS_KEYS` on every service that holds `TRACECAT__SERVICE_KEY`, including `ui` (which uses it for the SAML ACS proxy). Pass it through each service's environment in a `docker-compose.override.yml`, your ECS task definition, or your Helm values.
 
 1. Generate a new key with `openssl rand -hex 32`.
 2. Add the new key to `TRACECAT__SERVICE_PREVIOUS_KEYS` on every service that holds `TRACECAT__SERVICE_KEY` and roll out. Services now accept headers and JWTs signed under the new key while continuing to sign with the old key.
 3. Set `TRACECAT__SERVICE_KEY` to the new key, move the old key to `TRACECAT__SERVICE_PREVIOUS_KEYS`, and roll out. Confirm every service that holds `TRACECAT__SERVICE_KEY` has restarted with the new values so outbound requests sign with the new key.
-4. Wait until all in-flight tokens signed under the old key expire (up to `TRACECAT__AGENT_SANDBOX_TIMEOUT` + 60 seconds, 10,860 seconds by default; executor tokens default to `TRACECAT__EXECUTOR_TOKEN_TTL_SECONDS`, 900 seconds), then remove the old key from `TRACECAT__SERVICE_PREVIOUS_KEYS` and roll out.
+4. Wait until the longest token signed before the final old-key service restarted has expired: agent tokens live for `TRACECAT__AGENT_SANDBOX_TIMEOUT` + 60 seconds (10,860 seconds by default), and action executor tokens live for at least `TRACECAT__EXECUTOR_TOKEN_TTL_SECONDS` (900 seconds by default) and up to 24 hours for long-running actions (bounded by action timeout plus platform allowance). Services log a warning whenever a request or JWT verifies with a previous key; confirm those warnings stop, then remove the old key from `TRACECAT__SERVICE_PREVIOUS_KEYS` and roll out.
+
+Remove the old key once the overlap window ends; any key in `TRACECAT__SERVICE_PREVIOUS_KEYS` remains accepted until removed. To invalidate a key immediately without an overlap window, replace `TRACECAT__SERVICE_KEY` across every service without setting `TRACECAT__SERVICE_PREVIOUS_KEYS`.
 
 ## Isolation
 
