@@ -28,7 +28,7 @@ class PendingResultPersistence(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _always_tag(cls, data: Any) -> Any:
+    def _always_tag(cls, data: object) -> object:
         """Mark ``type`` as set so ``exclude_unset`` serialization keeps the tag."""
         if isinstance(data, dict) and "type" not in data:
             return {**data, "type": PENDING_RESULT_PERSISTENCE_TYPE}
@@ -52,7 +52,9 @@ _PendingResultPersistenceValidator: TypeAdapter[PendingResultPersistence] = Type
 )
 
 
-def parse_pending_result_persistence(result: Any) -> PendingResultPersistence | None:
+def parse_pending_result_persistence(
+    result: object,
+) -> PendingResultPersistence | None:
     """Return ``PendingResultPersistence`` if an activity result is one, else ``None``.
 
     Activities dispatched by name return decoded JSON, so the result is a plain
