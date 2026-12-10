@@ -1200,9 +1200,10 @@ class SessionMetadataDatabaseStrategy(DatabaseStrategy[User, uuid.UUID, AccessTo
         now = datetime.now(UTC)
         token_dict["last_seen_at"] = now
         if audit := ctx_request_audit.get():
-            token_dict["ip_address"] = audit.client_ip
-            # AccessToken.user_agent is varchar(512) while audit.raw_user_agent
-            # may hold up to RAW_USER_AGENT_MAX_LENGTH (1024) characters.
+            # AccessToken.ip_address is varchar(45) and user_agent is
+            # varchar(512), while audit.raw_user_agent may hold up to
+            # RAW_USER_AGENT_MAX_LENGTH (1024) characters.
+            token_dict["ip_address"] = audit.client_ip[:45] if audit.client_ip else None
             token_dict["user_agent"] = (
                 audit.raw_user_agent[:512] if audit.raw_user_agent else None
             )

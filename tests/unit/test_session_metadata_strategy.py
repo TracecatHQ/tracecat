@@ -45,10 +45,11 @@ def test_create_token_dict_truncates_user_agent_to_column_limit() -> None:
     strategy, _ = _strategy()
     user = MagicMock(id=uuid.uuid4())
     long_ua = "Mozilla/5.0 " + "x" * 1012
+    long_ip = "fe80::1%" + "a" * 60
     assert len(long_ua) == 1024
     token = ctx_request_audit.set(
         RequestAuditContext(
-            client_ip="203.0.113.7",
+            client_ip=long_ip,
             user_agent="browser/other",
             raw_user_agent=long_ua,
         )
@@ -58,6 +59,8 @@ def test_create_token_dict_truncates_user_agent_to_column_limit() -> None:
     finally:
         ctx_request_audit.reset(token)
 
+    assert token_dict["ip_address"] == long_ip[:45]
+    assert len(token_dict["ip_address"]) == 45
     assert token_dict["user_agent"] == long_ua[:512]
     assert len(token_dict["user_agent"]) == 512
 

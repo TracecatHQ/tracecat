@@ -179,3 +179,16 @@ def test_redact_sensitive_text_redacts_email_shaped_credentials_without_suffix(
 
     assert "synthetic-suffix" not in sanitized
     assert sanitized == expected
+
+
+def test_redact_sensitive_text_redacts_pem_block_with_trailing_dashes() -> None:
+    pem = (
+        "-----BEGIN PRIVATE KEY-----"
+        "synthetic-private-key-body"
+        "-----END PRIVATE KEY-------trailing"
+    )
+
+    sanitized = redact_sensitive_text(pem)
+
+    assert "synthetic-private-key-body" not in sanitized
+    assert sanitized == "[redacted PEM block]--trailing"

@@ -8,7 +8,10 @@ from collections.abc import Iterable
 
 _URL_PATTERN = re.compile(r"\bhttps?://\S+", re.IGNORECASE)
 _URL_USERINFO_PATTERN = re.compile(r"^(https?://)[^/@]*@", re.IGNORECASE)
-_EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
+_EMAIL_PATTERN = re.compile(
+    r"(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
+    re.I,
+)
 _BEARER_TOKEN_PATTERN = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+")
 _BASIC_AUTH_PATTERN = re.compile(
     r"\b((?i:Basic)[ \t]+)([A-Za-z0-9+/]{2,}={0,2})(?![A-Za-z0-9+/=])"
@@ -22,14 +25,16 @@ _SERIALIZED_HEADER_VALUE_PATTERN = re.compile(
     r"(?P<value>\"(?:\\.|[^\"\\\r\n])*\"|'(?:\\.|[^'\\\r\n])*')"
 )
 _PEM_BEGIN_PATTERN = re.compile(
-    r"-----BEGIN (?P<label>[A-Z0-9][A-Z0-9 ._/-]{0,63})-----",
+    r"-----BEGIN (?P<label>[A-Z0-9][A-Z0-9 ._/-]{0,63}?)-----",
     re.IGNORECASE,
 )
 _PEM_END_PATTERN = re.compile(
-    r"-----END (?P<label>[A-Z0-9][A-Z0-9 ._/-]{0,63})-----",
+    r"-----END (?P<label>[A-Z0-9][A-Z0-9 ._/-]{0,63}?)-----",
     re.IGNORECASE,
 )
-_JWT_PATTERN = re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")
+_JWT_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])"
+)
 _SENSITIVE_VALUE_PATTERN = re.compile(
     r"(?i)(?P<prefix>['\"]?\b(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|"
     r"id[ _-]?token|oauth[ _-]?token|client[ _-]?secret|private[ _-]?key|"
