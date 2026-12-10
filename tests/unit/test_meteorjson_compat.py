@@ -5,16 +5,21 @@ from __future__ import annotations
 import importlib
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 
 import meteorjson
 import meteorjson as orjson
 import pytest
 from fastapi.responses import ORJSONResponse
+from pydantic import BaseModel
 
 from tracecat.executor import minimal_runner
 from tracecat.sandbox.wrapper import WRAPPER_SCRIPT
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_orjson_import_redirects_to_meteorjson() -> None:
@@ -116,6 +121,83 @@ def test_sandbox_wrapper_activates_orjson_shim_without_site_pth() -> None:
     )
     proc = subprocess.run(
         [sys.executable, "-S", "-c", probe],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert proc.stdout.strip() == "meteorjson"
+
+
+def test_lockfile_excludes_upstream_orjson() -> None:
+    """Guard against upstream orjson re-entering pyproject.toml or uv.lock."""
+    pyproject = tomllib.loads(
+        (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    excluded = pyproject.get("tool", {}).get("uv", {}).get("exclude-dependencies", [])
+    assert "orjson" in excluded
+
+    lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    package_names = {pkg["name"] for pkg in lock.get("package", [])}
+    assert "orjson" not in package_names
+    assert "meteorjson" in package_names
+    assert "meteorjson-orjson" in package_names
+
+
+def test_preupgrade_artifact_with_legacy_orjson_still_resolves_to_meteorjson(
+    tmp_path: Path,
+) -> None:
+    """A PYTHONPATH artifact carrying legacy `orjson` cannot shadow meteorjson."""
+    fake_artifact = tmp_path / "legacy_artifact"
+    fake_artifact.mkdir()
+    (fake_artifact / "orjson.py").write_text(
+        "raise AssertionError('legacy orjson on PYTHONPATH should be shadowed')\n",
+        encoding="utf-8",
+    )
+
+    class _Item(BaseModel):
+        label: str
+
+    @dataclass
+    class _Record:
+        at: datetime
+        item: _Item
+
+    # Verify minimal_runner serializes datetime, dataclass, and Pydantic results.
+    encoded = minimal_runner.json_dumps(
+        {
+            "success": True,
+            "result": _Record(
+                at=datetime(2026, 12, 10, 12, 0, tzinfo=UTC),
+                item=_Item(label="ok"),
+            ),
+        }
+    )
+    assert orjson.loads(encoded) == {
+        "success": True,
+        "result": {"at": "2026-12-10T12:00:00+00:00", "item": {"label": "ok"}},
+    }
+
+    # Subprocess with legacy artifact on PYTHONPATH must resolve `import orjson`
+    # to site-packages' meteorjson via `_OrjsonFinder` at sys.meta_path[0].
+    probe = (
+        "import importlib.util, meteorjson, orjson\n"
+        "assert orjson is meteorjson\n"
+        f"spec = importlib.util.spec_from_file_location('mr', {minimal_runner.__file__!r})\n"
+        "assert spec is not None and spec.loader is not None\n"
+        "mr = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(mr)\n"
+        "from dataclasses import dataclass\n"
+        "from datetime import UTC, datetime\n"
+        "@dataclass\n"
+        "class D: at: datetime\n"
+        "raw = mr.json_dumps({'d': D(at=datetime(2026, 12, 10, 0, 0, tzinfo=UTC))})\n"
+        "assert orjson.loads(raw) == {'d': {'at': '2026-12-10T00:00:00+00:00'}}\n"
+        "print(orjson.__name__)\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        env={"PYTHONPATH": str(fake_artifact)},
         capture_output=True,
         text=True,
         check=True,

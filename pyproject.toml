@@ -108,6 +108,8 @@ members = ["packages/*"]
 # Supply-chain cooldown: only resolve releases published at least 7 days ago.
 exclude-newer = "7 days"
 # Prevent transitive dependencies (e.g. litellm) from pulling upstream orjson back in.
+# If reverting to upstream orjson in the future, remove this entry together with the
+# `[orjson]` extra and `meteorjson-orjson` constraint so `_OrjsonFinder` does not shadow it.
 exclude-dependencies = ["orjson"]
 # Keep overrides only for requirements that conflict with our pinned versions.
 override-dependencies = [
@@ -135,8 +137,8 @@ constraint-dependencies = [
 # the pinned ty release is more than 7 days old.
 ty = "2026-12-02T00:00:00Z"
 # meteorjson 3.13.0 and meteorjson-orjson 0.1.0 (published 2026-12-09) are
-# Trail of Bits' patched fork replacing vulnerable upstream orjson. Remove once
-# these pinned releases are more than 7 days old.
+# Trail of Bits' patched fork replacing vulnerable upstream orjson. Remove these
+# two cooldown exemptions once the pinned releases are more than 7 days old (after 2026-12-16).
 meteorjson = "2026-12-10T00:00:00Z"
 meteorjson-orjson = "2026-12-10T00:00:00Z"
 
