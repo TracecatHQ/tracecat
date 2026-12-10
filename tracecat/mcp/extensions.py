@@ -147,7 +147,7 @@ def load_mcp_extensions(server: FastMCP) -> tuple[str, ...]:
             )
             continue
 
-        if staging._transforms:
+        if staging._transforms or staging.local_provider._transforms:
             logger.error(
                 "Skipping MCP extension that registered unsupported transforms",
                 extension=entry.name,

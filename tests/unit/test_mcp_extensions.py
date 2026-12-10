@@ -12,6 +12,7 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken, TokenVerifier
+from fastmcp.server.providers import LocalProvider
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
@@ -349,7 +350,20 @@ async def test_extension_with_visibility_transforms_is_skipped(
 
         server.disable(names={"gated_tool"})
 
-    _install(monkeypatch, _entry("disabled_ext", disabled_tool_ext))
+    def disabled_provider_tool_ext(server: FastMCP) -> None:
+        source = LocalProvider()
+
+        @source.tool(enabled=False)
+        async def hidden_tool() -> str:
+            return "should_not_be_exposed"
+
+        server.add_tool(hidden_tool)
+
+    _install(
+        monkeypatch,
+        _entry("disabled_ext", disabled_tool_ext),
+        _entry("disabled_provider_ext", disabled_provider_tool_ext),
+    )
     server = _make_server()
 
     loaded = extensions.load_mcp_extensions(server)
