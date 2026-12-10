@@ -314,7 +314,7 @@ locals {
     local.smtp_password_secret
   )
 
-  tracecat_ui_secrets = local.ui_requires_legacy_service_key ? [
+  tracecat_ui_secrets = var.ui_legacy_service_key_enabled ? [
     {
       name      = "TRACECAT__SERVICE_KEY"
       valueFrom = data.aws_secretsmanager_secret_version.tracecat_service_key.arn

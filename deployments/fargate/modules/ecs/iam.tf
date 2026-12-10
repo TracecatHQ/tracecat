@@ -279,9 +279,9 @@ moved {
 }
 
 resource "aws_iam_policy" "ui_secrets_access" {
-  count       = local.ui_requires_legacy_service_key ? 1 : 0
+  count       = var.ui_legacy_service_key_enabled ? 1 : 0
   name        = "${var.iam_name_prefix}UISecretsAccessPolicy"
-  description = "Policy for accessing legacy Tracecat UI secrets (images <= 1.5.2)"
+  description = "Policy for accessing legacy Tracecat UI secrets"
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -553,7 +553,7 @@ moved {
 }
 
 resource "aws_iam_role_policy_attachment" "ui_execution_secrets" {
-  count      = local.ui_requires_legacy_service_key ? 1 : 0
+  count      = var.ui_legacy_service_key_enabled ? 1 : 0
   policy_arn = aws_iam_policy.ui_secrets_access[0].arn
   role       = aws_iam_role.ui_execution.name
 }

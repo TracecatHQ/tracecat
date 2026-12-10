@@ -9,22 +9,6 @@ locals {
   tracecat_migrations_image     = coalesce(var.tracecat_migrations_image, local.tracecat_image)
   tracecat_migrations_image_tag = coalesce(var.tracecat_migrations_image_tag, local.tracecat_image_tag)
 
-  # Tracecat <= 1.5.2 still requires TRACECAT__SERVICE_KEY on the UI for SAML ACS.
-  # Keep the secret and IAM grant attached only when deploying those older tags
-  # so default/pinned 1.5.2 stacks keep SAML working while >= 1.5.3 drops it.
-  ui_image_semver = (
-    !local.mist_image_mirror_enabled
-    ? try(regex("^v?(?P<major>[0-9]+)\\.(?P<minor>[0-9]+)\\.(?P<patch>[0-9]+)", var.tracecat_image_tag), null)
-    : null
-  )
-  ui_requires_legacy_service_key = (
-    local.ui_image_semver != null && (
-      tonumber(local.ui_image_semver.major) < 1 ||
-      (tonumber(local.ui_image_semver.major) == 1 && tonumber(local.ui_image_semver.minor) < 5) ||
-      (tonumber(local.ui_image_semver.major) == 1 && tonumber(local.ui_image_semver.minor) == 5 && tonumber(local.ui_image_semver.patch) <= 2)
-    )
-  )
-
   # Tracecat common URLs
   public_app_url   = "https://${var.domain_name}"
   public_api_url   = "https://${var.domain_name}/api"

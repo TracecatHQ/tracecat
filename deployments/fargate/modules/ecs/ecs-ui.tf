@@ -35,7 +35,7 @@ resource "aws_ecs_task_definition" "ui_task_definition" {
         }
         environment = local.ui_env
       },
-      local.ui_requires_legacy_service_key ? {
+      var.ui_legacy_service_key_enabled ? {
         secrets = local.tracecat_ui_secrets
       } : {}
     )

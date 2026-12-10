@@ -938,8 +938,13 @@ def test_ui_does_not_receive_service_key_in_deployments() -> None:
             f"{path.name}: ui must not receive TRACECAT__SERVICE_KEY"
         )
 
-    fargate_ecs = REPO_ROOT / "deployments/fargate/modules/ecs"
-    assert "ui_requires_legacy_service_key" in (fargate_ecs / "locals.tf").read_text()
-    assert "ui_requires_legacy_service_key" in (fargate_ecs / "secrets.tf").read_text()
-    assert "ui_requires_legacy_service_key" in (fargate_ecs / "ecs-ui.tf").read_text()
-    assert "ui_requires_legacy_service_key" in (fargate_ecs / "iam.tf").read_text()
+    fargate = REPO_ROOT / "deployments/fargate"
+    for rel in (
+        "variables.tf",
+        "main.tf",
+        "modules/ecs/variables.tf",
+        "modules/ecs/secrets.tf",
+        "modules/ecs/ecs-ui.tf",
+        "modules/ecs/iam.tf",
+    ):
+        assert "ui_legacy_service_key_enabled" in (fargate / rel).read_text(), rel
