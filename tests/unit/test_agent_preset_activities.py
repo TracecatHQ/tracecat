@@ -2381,6 +2381,16 @@ async def test_nested_prep_error_boundaries_capture_attempt_exactly_once(
             ),
             True,
         ),
+        (
+            "prepare",
+            SecretResolutionError(
+                SecretResolutionErrorCode.UNKNOWN,
+                alias="agent-openai-credentials",
+                environment="default",
+                provider_label="Azure Key Vault",
+            ),
+            True,
+        ),
     ],
 )
 async def test_prep_activities_classify_entitlement_and_secret_resolution_errors(

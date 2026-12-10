@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
-from typing import Any, Self
+from typing import Any, Self, cast
 
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
@@ -139,8 +139,11 @@ def fake_aws(monkeypatch: pytest.MonkeyPatch) -> type[_FakeSession]:
     return _FakeSession
 
 
-def _client_error(code: str) -> ClientError:
-    return ClientError({"Error": {"Code": code, "Message": "redacted"}}, "Op")
+def _client_error(code: str, *, status_code: int | None = None) -> ClientError:
+    payload: dict[str, Any] = {"Error": {"Code": code, "Message": "redacted"}}
+    if status_code is not None:
+        payload["ResponseMetadata"] = {"HTTPStatusCode": status_code}
+    return ClientError(cast(Any, payload), "Op")
 
 
 async def test_whole_string_exact_sdk_calls(fake_aws: type[_FakeSession]) -> None:
@@ -280,6 +283,54 @@ async def test_friendly_name_reference_skips_region_check(
             "sm",
             SecretResolutionErrorCode.THROTTLED,
             "ThrottlingException",
+        ),
+        (
+            lambda: _client_error("InternalServiceError"),
+            "sm",
+            SecretResolutionErrorCode.UNAVAILABLE,
+            "InternalServiceError",
+        ),
+        (
+            lambda: _client_error("ServiceUnavailable"),
+            "sm",
+            SecretResolutionErrorCode.UNAVAILABLE,
+            "ServiceUnavailable",
+        ),
+        (
+            lambda: _client_error("RequestTimeout"),
+            "sm",
+            SecretResolutionErrorCode.TIMEOUT,
+            "RequestTimeout",
+        ),
+        (
+            lambda: _client_error("ServiceUnavailable"),
+            "sts",
+            SecretResolutionErrorCode.UNAVAILABLE,
+            "ServiceUnavailable",
+        ),
+        (
+            lambda: _client_error("InternalFailure"),
+            "sts",
+            SecretResolutionErrorCode.UNAVAILABLE,
+            "InternalFailure",
+        ),
+        (
+            lambda: _client_error("TransientServerFault", status_code=503),
+            "sm",
+            SecretResolutionErrorCode.UNAVAILABLE,
+            "TransientServerFault",
+        ),
+        (
+            lambda: _client_error("TransientServerFault", status_code=502),
+            "sts",
+            SecretResolutionErrorCode.UNAVAILABLE,
+            "TransientServerFault",
+        ),
+        (
+            lambda: _client_error("RateLimited", status_code=429),
+            "sm",
+            SecretResolutionErrorCode.THROTTLED,
+            "RateLimited",
         ),
         (
             lambda: EndpointConnectionError(endpoint_url="https://example.invalid"),

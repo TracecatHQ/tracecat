@@ -66,6 +66,11 @@ _TRANSIENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
         SecretResolutionErrorCode.THROTTLED,
         SecretResolutionErrorCode.TIMEOUT,
         SecretResolutionErrorCode.UNAVAILABLE,
+        # Fallback for unmapped provider/resolver failures (e.g. Azure 408 or
+        # resolver batch errors): fail safe by retrying so platform blips do
+        # not fail automated runs; a stuck run can still be cancelled and shows
+        # up on the backlog alert.
+        SecretResolutionErrorCode.UNKNOWN,
     }
 )
 
