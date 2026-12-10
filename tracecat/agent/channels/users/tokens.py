@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from tracecat.agent.channels.types import ChannelIdentity
 from tracecat.agent.channels.users.enums import ChannelLinkError
-from tracecat.auth.secrets import get_service_key
+from tracecat.auth.secrets import decode_service_jwt, get_service_key
 from tracecat.exceptions import TracecatValidationError
 
 LINK_TOKEN_TTL = timedelta(minutes=10)
@@ -74,13 +74,11 @@ def _decode[ClaimsT: BaseModel](
     token: str, audience: str, claims_type: type[ClaimsT]
 ) -> ClaimsT:
     try:
-        payload = jwt.decode(
+        payload = decode_service_jwt(
             token,
-            get_service_key(),
-            algorithms=["HS256"],
             audience=audience,
             issuer=_ISSUER,
-            options={"require": _REQUIRED_CLAIMS},
+            required_claims=_REQUIRED_CLAIMS,
         )
         return claims_type.model_validate(payload)
     except (PyJWTError, ValidationError) as exc:
