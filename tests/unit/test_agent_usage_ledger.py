@@ -393,14 +393,15 @@ async def test_call_for_a_missing_session_is_recorded_without_totals(
         assert await _session_totals(session, session_id) is None
 
 
-async def _wait_for_lock_wait(session: AsyncSession) -> None:
-    """Return once another backend on the test database waits on a lock."""
+async def _wait_until_blocked_by(session: AsyncSession, blocker_pid: int) -> None:
+    """Return once a backend waits on a lock held by ``blocker_pid``."""
     for _ in range(200):
         waiting = await session.scalar(
             sa.text(
                 "SELECT count(*) FROM pg_stat_activity "
-                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
-            )
+                "WHERE :blocker = ANY(pg_blocking_pids(pid))"
+            ),
+            {"blocker": blocker_pid},
         )
         if waiting:
             return
@@ -415,15 +416,16 @@ async def test_session_deleted_mid_write_keeps_the_ledger_row(
     await _record_call(session_id, LLMUsage(input_tokens=10))
 
     async with usage_db() as deleter, usage_db() as observer:
+        deleter_pid = await deleter.scalar(sa.text("SELECT pg_backend_pid()"))
+        assert deleter_pid is not None
         await deleter.execute(
             sa.delete(AgentSession).where(AgentSession.id == session_id)
         )
-        # The recorder still sees the session, then waits on the delete's lock
-        # and fails the totals' foreign key once it commits.
+        # The recorder waits on the delete's row lock, then skips the session.
         recording = asyncio.create_task(
             _record_call(session_id, LLMUsage(input_tokens=5))
         )
-        await _wait_for_lock_wait(observer)
+        await _wait_until_blocked_by(observer, deleter_pid)
         await deleter.commit()
         await recording
 
