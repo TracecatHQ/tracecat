@@ -37,9 +37,12 @@ const CUSTOMER_RATE_FIELDS = [
 }[]
 
 function mapRateFields<T>(fn: (key: RateKey) => T): Record<RateKey, T> {
-  return Object.fromEntries(
-    CUSTOMER_RATE_FIELDS.map(({ key }) => [key, fn(key)])
-  ) as Record<RateKey, T>
+  return {
+    input_cost_per_token: fn("input_cost_per_token"),
+    output_cost_per_token: fn("output_cost_per_token"),
+    cache_read_input_token_cost: fn("cache_read_input_token_cost"),
+    cache_creation_input_token_cost: fn("cache_creation_input_token_cost"),
+  }
 }
 
 /** Negotiated rates as entered, in USD per 1M tokens; all blank means none. */
