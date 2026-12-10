@@ -7,11 +7,12 @@ from typing import cast
 from unittest.mock import AsyncMock, Mock
 
 import azure.identity.aio as azure_identity_aio
+import orjson
 import pytest
 import sqlalchemy as sa
 from azure.core.exceptions import ClientAuthenticationError
 from cryptography.fernet import Fernet
-from google.auth.exceptions import RefreshError
+from google.auth.exceptions import MalformedError, RefreshError
 from google.oauth2 import service_account as google_service_account
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1064,6 +1065,92 @@ async def test_get_runtime_provider_credentials_rejects_incomplete_azure_client_
 
 @pytest.mark.parametrize("blob", ["not-json", "[]", "null", "123", "{}"])
 def test_refresh_vertex_token_rejects_malformed_credentials_json(blob: str) -> None:
+    with pytest.raises(
+        TracecatValidationError,
+        match="Invalid Vertex AI service account credentials JSON",
+    ):
+        agent_service._refresh_vertex_token(blob)
+
+
+@pytest.mark.parametrize(
+    "token_uri",
+    [
+        "not-a-url",
+        "",
+        None,
+        123,
+        "http://oauth2.googleapis.com/token",
+        "http://169.254.169.254/latest/meta-data/",
+        "https://127.0.0.1/token",
+        "https://attacker.example/token",
+        "https://oauth2.googleapis.com.attacker.example/token",
+        "https://oauth2.googleapis.com@attacker.example/token",
+        "https://oauth2.googleapis.com:8443/token",
+    ],
+)
+def test_refresh_vertex_token_rejects_invalid_or_non_google_token_uri(
+    token_uri: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    called = False
+
+    def _fail_if_called(*_args: object, **_kwargs: object) -> object:
+        nonlocal called
+        called = True
+        raise AssertionError("from_service_account_info must not be called")
+
+    monkeypatch.setattr(
+        google_service_account.Credentials,
+        "from_service_account_info",
+        _fail_if_called,
+    )
+    blob = orjson.dumps({"type": "service_account", "token_uri": token_uri}).decode()
+    with pytest.raises(
+        TracecatValidationError,
+        match="Invalid Vertex AI service account credentials JSON",
+    ):
+        agent_service._refresh_vertex_token(blob)
+    assert called is False
+
+
+def test_refresh_vertex_token_rejects_malformed_error_and_allows_google_token_uris(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeCreds:
+        def __init__(self, exc: Exception | None = None) -> None:
+            self._exc = exc
+            self.token = "vertex-access-token"
+
+        def refresh(self, _request: object) -> None:
+            if self._exc is not None:
+                raise self._exc
+
+    for valid_uri in (
+        "https://oauth2.googleapis.com/token",
+        "https://accounts.google.com/o/oauth2/token",
+        "https://oauth2.us-central1.googleapis.com/token",
+    ):
+        monkeypatch.setattr(
+            google_service_account.Credentials,
+            "from_service_account_info",
+            lambda _info, scopes: _FakeCreds(),
+        )
+        blob = orjson.dumps(
+            {"type": "service_account", "token_uri": valid_uri}
+        ).decode()
+        assert agent_service._refresh_vertex_token(blob) == "vertex-access-token"
+
+    monkeypatch.setattr(
+        google_service_account.Credentials,
+        "from_service_account_info",
+        lambda _info, scopes: _FakeCreds(MalformedError("missing access_token")),
+    )
+    blob = orjson.dumps(
+        {
+            "type": "service_account",
+            "token_uri": "https://oauth2.googleapis.com/token",
+        }
+    ).decode()
     with pytest.raises(
         TracecatValidationError,
         match="Invalid Vertex AI service account credentials JSON",

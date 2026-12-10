@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal, TypeGuard
+from urllib.parse import urlparse
 
 import orjson
 import sqlalchemy as sa
@@ -183,6 +184,34 @@ def _decrypt_custom_provider_config(
     return credentials
 
 
+_ALLOWED_VERTEX_TOKEN_HOSTS = frozenset({"accounts.google.com", "googleapis.com"})
+
+
+def _validate_vertex_token_uri(token_uri: object) -> None:
+    """Require Vertex AI token_uri to be an HTTPS Google OAuth endpoint."""
+    if not isinstance(token_uri, str):
+        raise TracecatValidationError(
+            "Invalid Vertex AI service account credentials JSON."
+        )
+    parsed = urlparse(token_uri)
+    if (
+        parsed.scheme.lower() != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.port is not None
+    ):
+        raise TracecatValidationError(
+            "Invalid Vertex AI service account credentials JSON."
+        )
+    hostname = (parsed.hostname or "").rstrip(".").lower()
+    if not (
+        hostname in _ALLOWED_VERTEX_TOKEN_HOSTS or hostname.endswith(".googleapis.com")
+    ):
+        raise TracecatValidationError(
+            "Invalid Vertex AI service account credentials JSON."
+        )
+
+
 def _refresh_vertex_token(credentials_blob: str) -> str:
     """Synchronously refresh a Vertex AI service-account bearer token."""
     try:
@@ -195,9 +224,11 @@ def _refresh_vertex_token(credentials_blob: str) -> str:
         raise TracecatValidationError(
             "Invalid Vertex AI service account credentials JSON."
         )
+    if "token_uri" in info:
+        _validate_vertex_token_uri(info["token_uri"])
 
     # Lazy: keeps google-auth (~36 MiB) out of gateway workers that never use Vertex AI.
-    from google.auth.exceptions import RefreshError
+    from google.auth.exceptions import MalformedError, RefreshError
     from google.auth.transport.requests import Request as GoogleAuthRequest
     from google.oauth2 import service_account
 
@@ -212,6 +243,10 @@ def _refresh_vertex_token(credentials_blob: str) -> str:
         ) from exc
     try:
         creds.refresh(GoogleAuthRequest())
+    except MalformedError as exc:
+        raise TracecatValidationError(
+            "Invalid Vertex AI service account credentials JSON."
+        ) from exc
     except RefreshError as exc:
         if not exc.retryable:
             raise TracecatValidationError(
