@@ -130,6 +130,7 @@ export function useSubagentTranscript({
   finished,
   isPeer = false,
   keepLiveOverlay = false,
+  liveGeneration,
 }: {
   sessionId: string | null
   finished: boolean
@@ -137,6 +138,12 @@ export function useSubagentTranscript({
   isPeer?: boolean
   /** Active turn's peer card overlays follow-up live chunks on saved history. */
   keepLiveOverlay?: boolean
+  /**
+   * Store generation explicitly attached to this turn's peer card.
+   * Lets only the current turn's card adopt its buffered generation when
+   * reopened during a transient disconnect (`status === "error"`).
+   */
+  liveGeneration?: number
 }): {
   messages: UIMessage[]
   isLive: boolean
@@ -179,10 +186,15 @@ export function useSubagentTranscript({
       ? context?.store.getUnobservedSnapshot(sessionId)
       : undefined
   const isDirty = sessionId !== null && dirtyGeneration?.sessionId === sessionId
+  const canAdoptDisconnectedGeneration =
+    peer &&
+    parentDisconnected &&
+    liveGeneration !== undefined &&
+    ownedLiveRef.current?.sessionId !== sessionId
   const canUseLiveStore =
     !peer ||
     keepLiveOverlay ||
-    parentDisconnected ||
+    canAdoptDisconnectedGeneration ||
     isDirty ||
     unobservedFloor !== undefined ||
     unobservedSnapshot !== undefined ||
@@ -195,7 +207,7 @@ export function useSubagentTranscript({
     if (
       !peer ||
       keepLiveOverlay ||
-      (parentDisconnected && ownedLiveRef.current?.sessionId !== sessionId)
+      (canAdoptDisconnectedGeneration && currentGeneration === liveGeneration)
     ) {
       ownedLiveRef.current = { sessionId, generation: currentGeneration }
     }
@@ -382,6 +394,8 @@ export function useSubagentTranscript({
       (keepLiveOverlay ||
         (peer &&
           parentDisconnected &&
+          liveGeneration !== undefined &&
+          ownedGeneration === liveGeneration &&
           ownedGeneration === currentGeneration)) &&
       hasEffectiveLive &&
       sessionId &&
@@ -404,6 +418,7 @@ export function useSubagentTranscript({
     dirtyGeneration,
     hasEffectiveLive,
     keepLiveOverlay,
+    liveGeneration,
     ownedGeneration,
     parentDisconnected,
     peer,

@@ -2892,7 +2892,9 @@ describe("persistent peer transcript overlay", () => {
       </QueryClientProvider>
     )
 
-    // User reopens the collapsed peer card while disconnected: buffered live progress must be visible.
+    // User reopens the current turn's collapsed peer card while disconnected:
+    // buffered live progress must be visible for the attached generation.
+    const liveGeneration = store.getGeneration(CHILD_ID)
     const view = renderHook(
       () =>
         useSubagentTranscript({
@@ -2900,6 +2902,7 @@ describe("persistent peer transcript overlay", () => {
           finished,
           isPeer: true,
           keepLiveOverlay,
+          liveGeneration,
         }),
       { wrapper }
     )
@@ -3061,6 +3064,191 @@ describe("persistent peer transcript overlay", () => {
     )
     expect(store.getGenerationMessages(CHILD_ID, 1)).toEqual([])
 
+    turn1Card.unmount()
+    store.dispose()
+    queryClient.clear()
+  })
+
+  it("does not let a historical or released peer card claim a newer generation on disconnect", async () => {
+    const fetchHistory = jest.mocked(agentSessionsGetSessionVercel)
+    fetchHistory.mockResolvedValue({
+      id: CHILD_ID,
+      messages: [
+        {
+          id: "m1",
+          role: "assistant",
+          metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+          parts: [{ type: "text", text: "Turn 1 saved" }],
+        },
+      ],
+    } as unknown as AgentSessionsGetSessionVercelResponse)
+    const store = new SubagentStreamStore()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    let status: ChatStatus = "streaming"
+    let turn1Live = true
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status }}
+        >
+          {children}
+        </SubagentStreamContext.Provider>
+      </QueryClientProvider>
+    )
+
+    // Turn 1 streams, settles, adopts persisted history, and releases Gen 1.
+    const turn1Card = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: !turn1Live,
+          isPeer: true,
+          keepLiveOverlay: turn1Live,
+        }),
+      { wrapper }
+    )
+    act(() => {
+      for (const [index, chunk] of [
+        { type: "start" as const, messageId: CHILD_ID },
+        { type: "text-start" as const, id: "hist-t1" },
+        { type: "text-delta" as const, id: "hist-t1", delta: "Turn 1 saved" },
+      ].entries()) {
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "hist-e1",
+          index,
+          peer: "analyst",
+          stream_time_ms: Date.parse("2025-12-10T00:00:00.500Z"),
+          chunk,
+        })
+      }
+    })
+    await waitFor(() => expect(turn1Card.result.current.isLive).toBe(true))
+    await act(async () => {
+      await store.complete()
+      status = "ready"
+      turn1Live = false
+      turn1Card.rerender()
+    })
+    await waitFor(() => expect(store.getMessage(CHILD_ID)).toBeUndefined())
+
+    // Turn 2 starts (Gen 2) while Turn 1 card remains mounted, then disconnects (`status = "error"`).
+    status = "streaming"
+    turn1Card.rerender()
+    act(() => {
+      for (const [index, chunk] of [
+        { type: "start" as const, messageId: CHILD_ID },
+        { type: "text-start" as const, id: "hist-t2" },
+        {
+          type: "text-delta" as const,
+          id: "hist-t2",
+          delta: "Turn 2 live progress",
+        },
+      ].entries()) {
+        store.ingest({
+          session_id: CHILD_ID,
+          event_id: "hist-e2",
+          index,
+          peer: "analyst",
+          stream_time_ms: Date.parse("2025-12-10T00:00:10.000Z"),
+          chunk,
+        })
+      }
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    act(() => {
+      status = "error"
+      turn1Card.rerender()
+    })
+
+    // Also reopen a historical card (no liveGeneration) and a stale-generation
+    // card during the disconnect, alongside the current turn's card.
+    const currentGen = store.getGeneration(CHILD_ID)
+    expect(currentGen).toBeDefined()
+    const reopenedHistoricalCard = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: true,
+          isPeer: true,
+          keepLiveOverlay: false,
+        }),
+      { wrapper }
+    )
+    const staleGenerationCard = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: true,
+          isPeer: true,
+          keepLiveOverlay: false,
+          liveGeneration: (currentGen ?? 2) - 1,
+        }),
+      { wrapper }
+    )
+    const turn2Card = renderHook(
+      () =>
+        useSubagentTranscript({
+          sessionId: CHILD_ID,
+          finished: true,
+          isPeer: true,
+          keepLiveOverlay: false,
+          liveGeneration: currentGen,
+        }),
+      { wrapper }
+    )
+
+    await waitFor(() =>
+      expect(
+        turn2Card.result.current.messages.flatMap((m) =>
+          m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        )
+      ).toEqual(["Turn 1 saved", "Turn 2 live progress"])
+    )
+    expect(
+      reopenedHistoricalCard.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Turn 1 saved"])
+    expect(
+      staleGenerationCard.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Turn 1 saved"])
+    expect(
+      turn1Card.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Turn 1 saved"])
+
+    // When parent settles before Turn 2 checkpoints, neither historical card may
+    // release Gen 2; Turn 2 keeps displaying live progress until persisted.
+    await act(async () => {
+      await store.complete()
+      status = "ready"
+      turn1Card.rerender()
+      reopenedHistoricalCard.rerender()
+      staleGenerationCard.rerender()
+      turn2Card.rerender()
+    })
+    expect(store.getMessage(CHILD_ID)).toBeDefined()
+    expect(
+      turn2Card.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Turn 1 saved", "Turn 2 live progress"])
+    expect(
+      turn1Card.result.current.messages.flatMap((m) =>
+        m.parts.flatMap((p) => (p.type === "text" ? [p.text] : []))
+      )
+    ).toEqual(["Turn 1 saved"])
+
+    turn2Card.unmount()
+    staleGenerationCard.unmount()
+    reopenedHistoricalCard.unmount()
     turn1Card.unmount()
     store.dispose()
     queryClient.clear()

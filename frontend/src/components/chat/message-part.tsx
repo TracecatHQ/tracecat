@@ -952,6 +952,7 @@ export function PeerThreadPart({
           finished={!isRunning}
           isPeer
           keepLiveOverlay={turnLive}
+          liveGeneration={peer.liveGeneration}
           onSubmitApprovals={onSubmitApprovals}
         />
       </ToolContent>
@@ -964,12 +965,14 @@ function SubagentTranscript({
   finished,
   isPeer = false,
   keepLiveOverlay = false,
+  liveGeneration,
   onSubmitApprovals,
 }: {
   sessionId: string | null
   finished: boolean
   isPeer?: boolean
   keepLiveOverlay?: boolean
+  liveGeneration?: number
   onSubmitApprovals?: (decisions: ApprovalDecision[]) => Promise<string[]>
 }) {
   const {
@@ -979,7 +982,13 @@ function SubagentTranscript({
     isError,
     isRecoveryPaused,
     retryRecovery,
-  } = useSubagentTranscript({ sessionId, finished, isPeer, keepLiveOverlay })
+  } = useSubagentTranscript({
+    sessionId,
+    finished,
+    isPeer,
+    keepLiveOverlay,
+    liveGeneration,
+  })
   // A cancelled child's own marker lists the tool calls the cancellation
   // aborted, so they render as interrupted rather than failed. Reuse the
   // shared empty set while streaming so memoized parts skip re-rendering.

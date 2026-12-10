@@ -502,4 +502,122 @@ describe("AgentTurn peer thread grouping", () => {
     ).toBeInTheDocument()
     act(() => store.dispose())
   })
+
+  it("isolates an older superseded turn's peer card from the current turn's live output on disconnect", async () => {
+    const store = new SubagentStreamStore()
+    mockUseGetChatVercel.mockImplementation(
+      ({ chatId }: { chatId?: string }) => ({
+        chat:
+          chatId === PEER_A
+            ? {
+                id: PEER_A,
+                messages: [
+                  {
+                    id: "pa-turn1",
+                    role: "assistant",
+                    metadata: { created_at: "2025-12-10T00:00:01.000Z" },
+                    parts: [{ type: "text", text: "Turn 1 persisted" }],
+                  },
+                ],
+              }
+            : undefined,
+        chatLoading: false,
+        chatFetching: false,
+        chatError: null,
+      })
+    )
+
+    const turn1Messages: UIMessage[] = [
+      {
+        id: "t1-a",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_spawn",
+            toolCallId: "spawn-1",
+            state: "output-available",
+            input: { name: "analyst", task: "Initial check" },
+            output: {
+              session_id: PEER_A,
+              peer: "analyst",
+              status: "completed",
+            },
+          } as never,
+        ],
+      },
+    ]
+    const turn2Messages: UIMessage[] = [
+      {
+        id: "t2-a",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-peer_send",
+            toolCallId: "send-2",
+            state: "output-available",
+            input: { peer: "analyst", message: "Follow up" },
+            output: { session_id: PEER_A, status: "sent" },
+          } as never,
+        ],
+      },
+    ]
+
+    for (const [index, chunk] of [
+      { type: "start", messageId: PEER_A },
+      { type: "text-start", id: "t2-live" },
+      { type: "text-delta", id: "t2-live", delta: "Turn 2 buffered live" },
+    ].entries()) {
+      store.ingest({
+        session_id: PEER_A,
+        event_id: "ev-t2",
+        index,
+        peer: "analyst",
+        stream_time_ms: Date.parse("2025-12-10T00:00:10.000Z"),
+        chunk: chunk as never,
+      })
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    render(
+      <WorkspaceIdProvider workspaceId="workspace-1">
+        <SubagentStreamContext.Provider
+          value={{ store, workspaceId: "workspace-1", status: "error" }}
+        >
+          <ChatVerbosityContext.Provider value="default">
+            <div data-testid="turn-1">
+              <AgentTurn
+                messages={turn1Messages}
+                startedAt={null}
+                isLive={false}
+                isSuperseded
+                status="error"
+                lastMessageId="t2-a"
+              />
+            </div>
+            <div data-testid="turn-2">
+              <AgentTurn
+                messages={turn2Messages}
+                startedAt={null}
+                isLive={false}
+                isSuperseded={false}
+                status="error"
+                lastMessageId="t2-a"
+              />
+            </div>
+          </ChatVerbosityContext.Provider>
+        </SubagentStreamContext.Provider>
+      </WorkspaceIdProvider>
+    )
+
+    const turn1 = screen.getByTestId("turn-1")
+    const turn2 = screen.getByTestId("turn-2")
+    expect(
+      await within(turn2).findByText("Turn 2 buffered live")
+    ).toBeInTheDocument()
+    expect(within(turn1).getByText("Turn 1 persisted")).toBeInTheDocument()
+    expect(
+      within(turn1).queryByText("Turn 2 buffered live")
+    ).not.toBeInTheDocument()
+    act(() => store.dispose())
+  })
 })

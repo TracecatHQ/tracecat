@@ -247,7 +247,12 @@ describe("peer stream helpers and grouping", () => {
     })
     expect(store.getPeerName(CHILD_B)).toBe("analyst")
     expect(store.getPeerSessions()).toEqual([
-      { sessionId: CHILD_B, peer: "analyst", message: undefined },
+      {
+        sessionId: CHILD_B,
+        peer: "analyst",
+        generation: 2,
+        message: undefined,
+      },
     ])
     expect(peerListener).toHaveBeenCalledTimes(1)
 
@@ -351,7 +356,12 @@ describe("peer stream helpers and grouping", () => {
     ]
 
     const peers = collectTurnPeers(messages, [
-      { sessionId: CHILD_B, peer: "reviewer", message: undefined },
+      {
+        sessionId: CHILD_B,
+        peer: "reviewer",
+        generation: 3,
+        message: undefined,
+      },
     ])
 
     expect(peers).toHaveLength(2)
@@ -362,10 +372,12 @@ describe("peer stream helpers and grouping", () => {
       status: "completed",
       isLive: false,
     })
+    expect(peers[0]?.liveGeneration).toBeUndefined()
     expect(peers[1]).toMatchObject({
       sessionId: CHILD_B,
       peer: "reviewer",
       isLive: true,
+      liveGeneration: 3,
     })
   })
 
@@ -411,7 +423,7 @@ describe("peer stream helpers and grouping", () => {
     const message = await waitForText(store, CHILD_A, "Turn 2 reply")
     expect(messageText(message)).toBe("Turn 2 reply")
     expect(store.getPeerSessions()).toEqual([
-      { sessionId: CHILD_A, peer: "analyst", message },
+      { sessionId: CHILD_A, peer: "analyst", generation: 2, message },
     ])
     unsub()
     store.dispose()
