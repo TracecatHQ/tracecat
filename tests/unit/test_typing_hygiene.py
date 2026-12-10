@@ -169,6 +169,23 @@ class TestErrorStringControlFlow:
             (20, "error-string-control-flow"),
         ]
 
+    def test_lexical_shadowing_for_error_string_vars(self) -> None:
+        source = (
+            "try:\n"
+            '    raise ValueError("timeout")\n'
+            "except Exception as exc:\n"
+            "    msg = str(exc)\n"
+            "\n"
+            "def allowed(msg: str) -> bool:\n"
+            '    return True if "admin" in msg else False\n'
+            "\n"
+            "err: dict[str, str] = {}\n"
+            "\n"
+            "def forbidden(err: str) -> bool:\n"
+            '    return True if "timeout" in err else False\n'
+        )
+        assert _rules(source) == [(12, "error-string-control-flow")]
+
     def test_ignores_logging_and_non_error_conditionals_and_tests(self) -> None:
         source = (
             "def f(name: str) -> None:\n"
@@ -234,6 +251,26 @@ class TestPydanticPositionalDefaults:
             (10, "pydantic-positional-default"),
         ]
 
+    def test_handles_function_local_pydantic_and_cast_aliases(self) -> None:
+        source = (
+            "def factory_ok() -> object:\n"
+            "    from pydantic import BaseModel, Field as F\n"
+            "    class Item(BaseModel):\n"
+            "        count: int = F(default=0)\n"
+            "    return Item\n"
+            "\n"
+            "def factory_bad(x: object) -> object:\n"
+            "    from pydantic import BaseModel as BM\n"
+            "    from typing import cast as c\n"
+            "    class Bad(BM):\n"
+            "        count: int = 0\n"
+            "    return c(int, x)\n"
+        )
+        assert _rules(source) == [
+            (11, "pydantic-positional-default"),
+            (12, "unjustified-cast"),
+        ]
+
     def test_ignores_non_pydantic_classes_and_tests(self) -> None:
         source = (
             "from dataclasses import dataclass\n"
@@ -287,6 +324,20 @@ class TestDiffScopingAndCli:
             "+y = 2\n"
         )
         assert hygiene.parse_unified_diff(diff) == {Path('tracecat/od"d.py'): {1, 2}}
+
+    def test_parse_unified_diff_ignores_plus_plus_lines_inside_hunk_body(self) -> None:
+        diff = (
+            "diff --git a/tracecat/real.py b/tracecat/real.py\n"
+            "--- a/tracecat/real.py\n"
+            "+++ b/tracecat/real.py\n"
+            "@@ -2 +2 @@\n"
+            "-old text\n"
+            "+++ nonexistent.py\n"
+            "@@ -10 +10 @@\n"
+            "-    value = object()\n"
+            '+    value = getattr(obj, "attr")\n'
+        )
+        assert hygiene.parse_unified_diff(diff) == {Path("tracecat/real.py"): {2, 10}}
 
     def test_changed_lines_scopes_out_untouched_legacy_violations(self) -> None:
         source = (
