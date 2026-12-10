@@ -69,7 +69,7 @@ def _add_to_session_usage(ledger_insert: Insert) -> Insert:
     return totals.on_conflict_do_update(
         index_elements=[AgentSessionUsage.session_id],
         set_={
-            name: getattr(AgentSessionUsage, name) + getattr(totals.excluded, name)
+            name: AgentSessionUsage.__table__.c[name] + totals.excluded[name]
             for name in _TOTAL_COLUMNS
         },
     )
