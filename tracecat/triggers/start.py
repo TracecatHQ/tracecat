@@ -64,7 +64,6 @@ from tracecat.triggers.dispatch_types import (
     StartOutcome,
     WorkflowTarget,
 )
-from tracecat.triggers.enums import TriggerTargetType
 from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
@@ -84,11 +83,12 @@ _STARTS = _METER.create_counter(
 )
 
 
-def record_trigger_start(
-    target_type: TriggerTargetType, outcome: StartMetricOutcome
-) -> None:
-    """Record one trigger target start outcome on ``triggers.dispatch.starts``."""
-    _STARTS.add(1, {"target_type": target_type.value, "outcome": outcome})
+def record_trigger_start(target_type: str, outcome: StartMetricOutcome) -> None:
+    """Record one trigger target start outcome on ``triggers.dispatch.starts``.
+
+    ``target_type`` is a ``TriggerTargetType`` or a trigger extension's own.
+    """
+    _STARTS.add(1, {"target_type": str(target_type), "outcome": outcome})
 
 
 class WorkflowPublishState(StrEnum):

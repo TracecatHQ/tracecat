@@ -84,6 +84,7 @@ from tracecat.triggers.dispatch_types import (
     WorkflowTarget,
 )
 from tracecat.triggers.enums import TriggerStatus, TriggerTargetType
+from tracecat.triggers.handlers.base import KNOWN_TARGET_TYPES
 from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
@@ -653,6 +654,8 @@ class CaseTriggerOutboxDispatcher:
                 TriggerBinding.workspace_id == role.workspace_id,
                 TriggerBinding.trigger_id.in_(linked),
                 TriggerBinding.status == TriggerStatus.ONLINE.value,
+                # Case events start built-in targets only.
+                TriggerBinding.target_type.in_(KNOWN_TARGET_TYPES),
             )
             .order_by(TriggerBinding.trigger_id, TriggerBinding.id)
         )

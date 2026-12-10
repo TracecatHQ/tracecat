@@ -31,6 +31,7 @@ from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.dispatch_types import (
     AgentTarget,
+    ExtensionTarget,
     PublishedWorkflow,
     Target,
     WorkflowTarget,
@@ -59,6 +60,9 @@ from tracecat.workflow.executions.enums import TriggerType
 # ``trigger`` table keeps to these kinds, so such rows are left out of lists
 # and answer not found, instead of failing in ``TriggerKind(...)``.
 KNOWN_TRIGGER_KINDS = tuple(kind.value for kind in TriggerKind)
+# Likewise for bindings: a binding of a trigger extension's target type feeds
+# another trigger, and readers of built-in targets keep to these.
+KNOWN_TARGET_TYPES = tuple(target.value for target in TriggerTargetType)
 
 STOPPED_ERROR_MAX_LENGTH = 1_000
 
@@ -71,6 +75,7 @@ OUTBOX_TARGET_COLUMNS = (
     TriggerBinding.instruction,
     Trigger.name,
     Trigger.id,
+    TriggerBinding.target_trigger_id,
 )
 
 
@@ -418,6 +423,7 @@ def build_outbox_targets(
             str | None,
             str,
             uuid.UUID,
+            uuid.UUID | None,
         ]
     ],
 ) -> dict[int, list[Target]]:
@@ -432,28 +438,38 @@ def build_outbox_targets(
         instruction,
         name,
         trigger_id,
+        target_trigger_id,
     ) in rows:
         target: Target
-        match TriggerTargetType(target_type):
-            case TriggerTargetType.WORKFLOW if workflow_id is not None:
-                target = WorkflowTarget(
-                    binding_id=binding_id,
-                    workflow_id=workflow_id,
-                    trigger_id=trigger_id,
-                )
-            case TriggerTargetType.AGENT if (
-                preset_id is not None and instruction is not None
-            ):
-                target = AgentTarget(
-                    binding_id=binding_id,
-                    agent_preset_id=preset_id,
-                    instruction=instruction,
-                    trigger_name=name,
-                    trigger_id=trigger_id,
-                )
-            case _:
-                # The table's check constraint rules this out.
-                continue
+        if target_type == TriggerTargetType.WORKFLOW and workflow_id is not None:
+            target = WorkflowTarget(
+                binding_id=binding_id,
+                workflow_id=workflow_id,
+                trigger_id=trigger_id,
+            )
+        elif (
+            target_type == TriggerTargetType.AGENT
+            and preset_id is not None
+            and instruction is not None
+        ):
+            target = AgentTarget(
+                binding_id=binding_id,
+                agent_preset_id=preset_id,
+                instruction=instruction,
+                trigger_name=name,
+                trigger_id=trigger_id,
+            )
+        elif target_trigger_id is not None:
+            target = ExtensionTarget(
+                binding_id=binding_id,
+                target_type=target_type,
+                target_trigger_id=target_trigger_id,
+                trigger_name=name,
+                trigger_id=trigger_id,
+            )
+        else:
+            # The table's check constraint rules this out.
+            continue
         targets.setdefault(row_id, []).append(target)
     return targets
 

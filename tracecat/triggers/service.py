@@ -61,7 +61,9 @@ from tracecat.triggers.enums import (
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
+from tracecat.triggers.extensions import execute_scope_for
 from tracecat.triggers.handlers import TRIGGER_HANDLERS, HandlerContext, get_handler
+from tracecat.triggers.handlers.base import KNOWN_TARGET_TYPES
 from tracecat.triggers.handlers.base import (
     check_can_run as _check_can_run,
 )
@@ -1193,7 +1195,8 @@ class TriggersService(BaseWorkspaceService):
             .distinct()
         )
         for target_type in target_types:
-            _check_can_run(self.role, TriggerTargetType(target_type))
+            if (scope := execute_scope_for(target_type)) is not None:
+                check_scopes(self.role, scope)
 
     async def _read_triggers(self, triggers: Sequence[Trigger]) -> list[TriggerRead]:
         if not triggers:
@@ -1309,6 +1312,7 @@ class TriggersService(BaseWorkspaceService):
                 TriggerBinding.workspace_id == self.workspace_id,
                 TriggerBinding.trigger_id == trigger_id,
                 TriggerBinding.id == binding_id,
+                TriggerBinding.target_type.in_(KNOWN_TARGET_TYPES),
             )
         )
         if binding is None:
@@ -1459,7 +1463,10 @@ def _binding_health(
 
 
 def select_bindings() -> Select[Any]:
-    """Select bindings with their target's ID, display name, and live state."""
+    """Select bindings with their target's ID, display name, and live state.
+
+    Only built-in target types: a trigger extension's bindings are its own.
+    """
     return (
         select(
             TriggerBinding,
@@ -1480,4 +1487,5 @@ def select_bindings() -> Select[Any]:
             (AgentPreset.id == TriggerBinding.agent_preset_id)
             & (AgentPreset.workspace_id == TriggerBinding.workspace_id),
         )
+        .where(TriggerBinding.target_type.in_(KNOWN_TARGET_TYPES))
     )

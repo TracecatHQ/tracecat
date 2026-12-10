@@ -53,7 +53,7 @@ from tracecat.managed_resources.guard import ensure_unmanaged
 from tracecat.service import BaseWorkspaceService, requires_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
-from tracecat.triggers.types import EXECUTE_SCOPE_BY_TARGET
+from tracecat.triggers.extensions import execute_scope_for
 from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig, CaseTriggerUpdate
 from tracecat.workflow.events.enums import WorkflowUpdateSection
 from tracecat.workflow.events.service import WorkflowEventsService
@@ -516,9 +516,8 @@ class CaseTriggersService(BaseWorkspaceService):
         ):
             return
         for target_type in target_types:
-            check_scopes(
-                self.role, EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)]
-            )
+            if (scope := execute_scope_for(target_type)) is not None:
+                check_scopes(self.role, scope)
         check_scopes(self.role, "case:read")
 
     async def _write_trigger_row(
