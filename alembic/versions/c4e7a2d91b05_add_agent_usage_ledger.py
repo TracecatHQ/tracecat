@@ -1,7 +1,8 @@
-"""Add catalog pricing and the agent usage ledger.
+"""Add catalog pricing, the agent usage ledger and session usage totals.
 
-Expand-only: ``agent_catalog_pricing`` and ``agent_usage`` are new tables, so
-the previous app version keeps reading and writing existing tables unchanged.
+Expand-only: ``agent_catalog_pricing``, ``agent_usage`` and
+``agent_session_usage`` are new tables, so the previous app version keeps
+reading and writing existing tables unchanged.
 
 ``agent_usage`` holds one row per completed LLM call. It is partitioned by
 month on ``created_at``, like ``table_row_change``: this revision creates a
@@ -12,6 +13,11 @@ parent's org-with-optional-workspace policy, so a query naming a partition
 directly cannot read around it. The only foreign key is to ``organization``
 with ON DELETE CASCADE; session, user and preset identifiers are copied without
 one so usage outlives their deletes.
+
+``agent_session_usage`` holds one row of running totals per session. The
+statement that inserts a ledger row also adds it to these totals, so they need
+no background job and survive retention. It is deleted with its session, and
+its fillfactor leaves room for the per-call updates to stay HOT.
 
 The maintenance function is SECURITY DEFINER because creating or dropping a
 partition needs to own the parent. Only the owner keyring and the app role
@@ -30,8 +36,10 @@ from alembic import op
 from tracecat.db.tenant_rls import (
     disable_agent_catalog_pricing_table_rls,
     disable_org_optional_workspace_table_rls,
+    disable_workspace_table_rls,
     enable_agent_catalog_pricing_table_rls,
     enable_org_optional_workspace_table_rls,
+    enable_workspace_table_rls,
 )
 
 revision: str = "c4e7a2d91b05"
@@ -223,9 +231,44 @@ def _create_agent_usage() -> None:
     op.execute(CREATE_PARTITIONS_SQL)
 
 
+def _create_agent_session_usage() -> None:
+    op.create_table(
+        "agent_session_usage",
+        sa.Column("session_id", sa.UUID(), nullable=False),
+        sa.Column("workspace_id", sa.UUID(), nullable=False),
+        sa.Column("input_tokens", sa.BigInteger(), server_default="0", nullable=False),
+        sa.Column("output_tokens", sa.BigInteger(), server_default="0", nullable=False),
+        sa.Column(
+            "cache_read_tokens", sa.BigInteger(), server_default="0", nullable=False
+        ),
+        sa.Column(
+            "cache_write_tokens", sa.BigInteger(), server_default="0", nullable=False
+        ),
+        sa.Column(
+            "cost_usd",
+            sa.Numeric(precision=20, scale=10),
+            server_default="0",
+            nullable=False,
+        ),
+        sa.Column(
+            "unpriced_calls", sa.BigInteger(), server_default="0", nullable=False
+        ),
+        sa.ForeignKeyConstraint(
+            ["session_id", "workspace_id"],
+            ["agent_session.id", "agent_session.workspace_id"],
+            name=op.f("fk_agent_session_usage_session_id_workspace_id_agent_session"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("session_id", name=op.f("pk_agent_session_usage")),
+    )
+    # Every ledger write updates its session's row in place.
+    op.execute("ALTER TABLE agent_session_usage SET (fillfactor = 80)")
+    op.execute(enable_workspace_table_rls("agent_session_usage"))
+
+
 def upgrade() -> None:
-    # The foreign keys lock organization and agent_catalog; fail fast rather
-    # than queue behind a long transaction.
+    # The foreign keys lock organization, agent_catalog and agent_session;
+    # fail fast rather than queue behind a long transaction.
     op.execute("SET LOCAL lock_timeout = '10s'")
     op.create_table(
         "agent_catalog_pricing",
@@ -316,10 +359,13 @@ def upgrade() -> None:
     )
     op.execute(enable_agent_catalog_pricing_table_rls())
     _create_agent_usage()
+    _create_agent_session_usage()
 
 
 def downgrade() -> None:
     # Destructive: deletes all recorded usage. Restore a backup to recover it.
+    op.execute(disable_workspace_table_rls("agent_session_usage"))
+    op.drop_table("agent_session_usage")
     op.execute(
         "DROP FUNCTION IF EXISTS public.maintain_agent_usage_partitions(integer, integer)"
     )

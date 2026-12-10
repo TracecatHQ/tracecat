@@ -5859,8 +5859,8 @@ class AgentUsage(Base):
     background job adds and drops them. The only foreign key is to the
     organization, so deleting it deletes its usage. Session, run, user, preset
     and catalog identifiers are copied at write time with no foreign key, so
-    the history outlives their deletes until retention drops it. A session's
-    usage is the sum of its rows.
+    the history outlives their deletes until retention drops it. The insert
+    also adds the call to its session's ``agent_session_usage`` totals.
     """
 
     __tablename__ = "agent_usage"
@@ -5871,7 +5871,7 @@ class AgentUsage(Base):
             "organization_id",
             "created_at",
         ),
-        # Per-session sums.
+        # A session's calls.
         Index("ix_agent_usage_session_id", "session_id"),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
@@ -5924,6 +5924,57 @@ class AgentUsage(Base):
         Numeric(20, 10),
         nullable=True,
         doc="Null when the call had no reported cost and no catalog rate.",
+    )
+
+
+class AgentSessionUsage(Base):
+    """A session's running LLM usage totals.
+
+    Updated in the statement that inserts each ``agent_usage`` row, so the
+    totals equal the sum of every row written for the session, including rows
+    retention later drops. Deleted with the session. The migration sets
+    ``fillfactor = 80`` so the per-call updates stay HOT.
+    """
+
+    __tablename__ = "agent_session_usage"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["session_id", "workspace_id"],
+            ["agent_session.id", "agent_session.workspace_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    session_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, nullable=False, doc="Copied from the session for RLS."
+    )
+    input_tokens: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        server_default="0",
+        doc="Input tokens billed at the input rate, excluding cache reads and writes",
+    )
+    output_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cache_read_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cache_write_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(20, 10),
+        nullable=False,
+        server_default="0",
+        doc="Cost of the priced calls; a lower bound when unpriced_calls > 0.",
+    )
+    unpriced_calls: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        server_default="0",
+        doc="Calls with no reported cost and no catalog rate.",
     )
 
 

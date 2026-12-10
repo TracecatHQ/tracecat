@@ -1,11 +1,13 @@
-"""The agent usage ledger's partitions and retention.
+"""The agent usage ledger's partitions, retention and session totals.
 
 Tests commit through their own connections to the shared test database, since
-partition maintenance runs its DDL in its own transaction.
+partition maintenance runs its DDL in its own transaction and the recorder
+commits each call.
 """
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
@@ -19,7 +21,15 @@ from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
 from tracecat.agent.usage.partitions import maintain_partitions
-from tracecat.db.models import AgentUsage, Organization, Workspace
+from tracecat.agent.usage.service import record_llm_usage
+from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
+from tracecat.db.models import (
+    AgentSession,
+    AgentSessionUsage,
+    AgentUsage,
+    Organization,
+    Workspace,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -209,3 +219,230 @@ async def test_partition_maintenance_rejects_unsafe_arguments(
                 sa.text("SELECT public.maintain_agent_usage_partitions(:m, :d)"),
                 {"m": months_ahead, "d": retention_days},
             )
+
+
+@pytest.fixture
+def recorder_uses_usage_db(
+    usage_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each recorded call opens its own session on the test database."""
+    monkeypatch.setattr(
+        "tracecat.service.get_async_session_context_manager", lambda: usage_db()
+    )
+
+
+async def _agent_session(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUID:
+    async with sessions() as session:
+        agent_session = AgentSession(
+            title="Usage test session",
+            workspace_id=_WORKSPACE_ID,
+            entity_type="workflow",
+            entity_id=uuid.uuid4(),
+        )
+        session.add(agent_session)
+        await session.commit()
+        return agent_session.id
+
+
+async def _record_call(
+    session_id: uuid.UUID, usage: LLMUsage, *, model_provider: str = "openai"
+) -> None:
+    """Record one call; only openrouter's reported cost prices it here."""
+    await record_llm_usage(
+        LLMUsageAttribution(
+            session_id=session_id,
+            workspace_id=_WORKSPACE_ID,
+            organization_id=_ORGANIZATION_ID,
+        ),
+        service_id="tracecat-llm-gateway",
+        target=LLMCallTarget(model_provider=model_provider, model_name="model-test"),
+        usage=usage,
+    )
+
+
+_TOTALS = (
+    AgentSessionUsage.input_tokens,
+    AgentSessionUsage.output_tokens,
+    AgentSessionUsage.cache_read_tokens,
+    AgentSessionUsage.cache_write_tokens,
+    AgentSessionUsage.cost_usd,
+    AgentSessionUsage.unpriced_calls,
+)
+
+
+async def _session_totals(
+    session: AsyncSession, session_id: uuid.UUID
+) -> tuple[object, ...] | None:
+    row = (
+        await session.execute(
+            sa.select(*_TOTALS).where(AgentSessionUsage.session_id == session_id)
+        )
+    ).one_or_none()
+    return None if row is None else tuple(row)
+
+
+async def _ledger_sums(
+    session: AsyncSession, session_id: uuid.UUID
+) -> tuple[object, ...]:
+    row = (
+        await session.execute(
+            sa.select(
+                sa.func.sum(AgentUsage.input_tokens),
+                sa.func.sum(AgentUsage.output_tokens),
+                sa.func.sum(AgentUsage.cache_read_tokens),
+                sa.func.sum(AgentUsage.cache_write_tokens),
+                sa.func.coalesce(sa.func.sum(AgentUsage.cost_usd), 0),
+                sa.func.count().filter(AgentUsage.cost_usd.is_(None)),
+            ).where(AgentUsage.session_id == session_id)
+        )
+    ).one()
+    return tuple(row)
+
+
+async def _ledger_count(session: AsyncSession, session_id: uuid.UUID) -> int | None:
+    return await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(AgentUsage)
+        .where(AgentUsage.session_id == session_id)
+    )
+
+
+async def test_session_totals_equal_the_sum_of_the_session_ledger(
+    usage_db: async_sessionmaker[AsyncSession], recorder_uses_usage_db: None
+) -> None:
+    session_id = await _agent_session(usage_db)
+    other_session_id = await _agent_session(usage_db)
+    await _record_call(
+        session_id,
+        LLMUsage(input_tokens=100, output_tokens=20, cache_read_tokens=300),
+        model_provider="openrouter",
+    )
+    await _record_call(
+        session_id,
+        LLMUsage(
+            input_tokens=7,
+            output_tokens=3,
+            cache_write_tokens=50,
+            reported_cost_usd=Decimal("0.0123456789"),
+        ),
+        model_provider="openrouter",
+    )
+    await _record_call(session_id, LLMUsage(input_tokens=1, cache_read_tokens=9))
+    await _record_call(
+        session_id,
+        LLMUsage(output_tokens=5, reported_cost_usd=Decimal("0.25")),
+        model_provider="openrouter",
+    )
+    await _record_call(other_session_id, LLMUsage(input_tokens=1000))
+
+    async with usage_db() as session:
+        totals = await _session_totals(session, session_id)
+        assert totals == await _ledger_sums(session, session_id)
+        # Two calls had no cost: openrouter without one, and openai.
+        assert totals == (108, 28, 309, 50, Decimal("0.2623456789"), 2)
+        assert await _session_totals(session, other_session_id) == (
+            1000,
+            0,
+            0,
+            0,
+            Decimal(0),
+            1,
+        )
+
+
+async def test_concurrent_calls_all_land_in_the_session_totals(
+    usage_db: async_sessionmaker[AsyncSession], recorder_uses_usage_db: None
+) -> None:
+    session_id = await _agent_session(usage_db)
+    calls = 20
+    await asyncio.gather(
+        *(
+            _record_call(
+                session_id,
+                LLMUsage(
+                    input_tokens=i + 1,
+                    output_tokens=1,
+                    reported_cost_usd=Decimal("0.01"),
+                ),
+                model_provider="openrouter",
+            )
+            for i in range(calls)
+        )
+    )
+
+    async with usage_db() as session:
+        assert await _ledger_count(session, session_id) == calls
+        assert await _session_totals(session, session_id) == (
+            calls * (calls + 1) // 2,
+            calls,
+            0,
+            0,
+            Decimal("0.20"),
+            0,
+        )
+
+
+async def test_call_for_a_missing_session_is_recorded_without_totals(
+    usage_db: async_sessionmaker[AsyncSession], recorder_uses_usage_db: None
+) -> None:
+    session_id = uuid.uuid4()
+    await _record_call(session_id, LLMUsage(input_tokens=10))
+
+    async with usage_db() as session:
+        assert await _ledger_count(session, session_id) == 1
+        assert await _session_totals(session, session_id) is None
+
+
+async def _wait_for_lock_wait(session: AsyncSession) -> None:
+    """Return once another backend on the test database waits on a lock."""
+    for _ in range(200):
+        waiting = await session.scalar(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+        )
+        if waiting:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("The recorder never waited on the session delete")
+
+
+async def test_session_deleted_mid_write_keeps_the_ledger_row(
+    usage_db: async_sessionmaker[AsyncSession], recorder_uses_usage_db: None
+) -> None:
+    session_id = await _agent_session(usage_db)
+    await _record_call(session_id, LLMUsage(input_tokens=10))
+
+    async with usage_db() as deleter, usage_db() as observer:
+        await deleter.execute(
+            sa.delete(AgentSession).where(AgentSession.id == session_id)
+        )
+        # The recorder still sees the session, then waits on the delete's lock
+        # and fails the totals' foreign key once it commits.
+        recording = asyncio.create_task(
+            _record_call(session_id, LLMUsage(input_tokens=5))
+        )
+        await _wait_for_lock_wait(observer)
+        await deleter.commit()
+        await recording
+
+    async with usage_db() as session:
+        assert await _ledger_count(session, session_id) == 2
+        assert await _session_totals(session, session_id) is None
+
+
+async def test_deleting_the_session_deletes_its_totals_but_not_its_ledger(
+    usage_db: async_sessionmaker[AsyncSession], recorder_uses_usage_db: None
+) -> None:
+    session_id = await _agent_session(usage_db)
+    await _record_call(session_id, LLMUsage(input_tokens=10))
+
+    async with usage_db() as session:
+        assert await _session_totals(session, session_id) is not None
+        await session.execute(
+            sa.delete(AgentSession).where(AgentSession.id == session_id)
+        )
+        await session.commit()
+        assert await _session_totals(session, session_id) is None
+        assert await _ledger_count(session, session_id) == 1
