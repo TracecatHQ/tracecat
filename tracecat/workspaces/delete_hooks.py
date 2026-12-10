@@ -108,5 +108,15 @@ async def run_workspace_delete_hooks(
     hooks = load_workspace_delete_hooks()
     if not hooks:
         return
-    for hook in hooks.values():
+    for name, hook in hooks.items():
+        transaction_before = (
+            session.get_transaction() if session.in_transaction() else None
+        )
         await hook(session, workspace_id)
+        if (
+            transaction_before is not None
+            and session.get_transaction() is not transaction_before
+        ):
+            raise RuntimeError(
+                f"Workspace delete hook {name} must not commit or roll back the session"
+            )

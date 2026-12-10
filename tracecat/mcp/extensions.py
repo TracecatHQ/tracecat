@@ -26,31 +26,83 @@ Auth and scoping requirements for extension tools:
     own resource parameters and required scopes. Every extension tool MUST:
 
     1. Resolve the caller's role from the active MCP token via
-       ``tracecat.mcp.auth.resolve_role_for_request(workspace_id)`` (or
-       ``resolve_org_role_for_request(organization_id)`` for org-scoped tools),
-       converting ``ValueError`` into ``fastmcp.exceptions.ToolError``.
-    2. Enforce RBAC scopes via ``tracecat.authz.controls.check_scopes(role, ...)``
-       or by delegating to a ``BaseService`` method decorated with
-       ``@require_scope(...)`` using ``Service.with_session(role=role)``,
-       converting ``ScopeDeniedError`` into ``ToolError``.
+       ``resolve_workspace_tool_role(workspace_id, *required_scopes)`` (or
+       ``tracecat.mcp.auth.resolve_org_role_for_request(organization_id)`` for
+       org-scoped tools), converting ``ValueError`` into
+       ``fastmcp.exceptions.ToolError``.
+    2. Enforce RBAC scopes via ``resolve_workspace_tool_role`` /
+       ``tracecat.authz.controls.check_scopes(role, ...)`` or by delegating to
+       a ``BaseService`` method decorated with ``@require_scope(...)`` using
+       ``Service.with_session(role=role)``, converting ``ScopeDeniedError``
+       into ``ToolError``.
 """
 
 from __future__ import annotations
 
 import inspect
 import re
+import uuid
 from collections.abc import Callable
 from importlib.metadata import entry_points
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.tools.base import Tool
 
+from tracecat.auth.types import Role
+from tracecat.authz.controls import check_scopes
+from tracecat.exceptions import ScopeDeniedError
 from tracecat.logger import logger
+from tracecat.mcp.auth import resolve_role_for_request
 
 MCP_EXTENSION_ENTRY_POINT_GROUP = "tracecat.mcp_extensions"
 _EXTENSION_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,49}")
 
 type McpExtensionRegistrar = Callable[[FastMCP], None]
+
+
+async def resolve_workspace_tool_role(
+    workspace_id: uuid.UUID | str,
+    *required_scopes: str,
+) -> tuple[uuid.UUID, Role]:
+    """Resolve the MCP caller's workspace role and enforce required scopes.
+
+    Shared helper for extension tools so workspace membership, token scoping,
+    and RBAC scope enforcement match built-in tools and raise ``ToolError``
+    on failure.
+
+    Args:
+        workspace_id: Target workspace UUID (or UUID string).
+        *required_scopes: Optional RBAC scopes the caller must hold.
+
+    Returns:
+        Tuple of parsed workspace UUID and resolved ``Role``.
+
+    Raises:
+        ToolError: If ``workspace_id`` is invalid, authentication/membership
+            fails, or any required scope is missing.
+    """
+    if isinstance(workspace_id, str):
+        try:
+            parsed_workspace_id = uuid.UUID(workspace_id)
+        except ValueError as exc:
+            raise ToolError(f"Invalid workspace_id: {workspace_id}") from exc
+    else:
+        parsed_workspace_id = workspace_id
+
+    try:
+        role = await resolve_role_for_request(parsed_workspace_id)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+
+    if required_scopes:
+        try:
+            check_scopes(role, *required_scopes)
+        except ScopeDeniedError as exc:
+            required = ", ".join(exc.required_scopes)
+            raise ToolError(f"Missing required scope: {required}") from exc
+
+    return parsed_workspace_id, role
 
 
 def _registered_tools(server: FastMCP) -> list[Tool]:

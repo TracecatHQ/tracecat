@@ -68,6 +68,7 @@ async def test_hooks_load_sorted_and_accept_async_callable_objects(
 
     _install(monkeypatch, _entry("beta", beta), _entry("alpha", AlphaHook()))
     fake_session = Mock(spec=AsyncSession)
+    fake_session.in_transaction.return_value = False
 
     await delete_hooks.run_workspace_delete_hooks(fake_session, uuid.uuid4())
 
@@ -355,4 +356,30 @@ class TestWorkspaceDeleteHookTransactions:
         assert (
             await session.scalar(select(Organization).where(Organization.id == org.id))
             is None
+        )
+
+    async def test_hook_committing_session_raises_and_aborts_delete(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        session: AsyncSession,
+        svc_organization: Organization,
+    ) -> None:
+        target_id, _, service = await self._create_two_workspaces(
+            session, svc_organization
+        )
+
+        async def bad_committing_hook(
+            tx_session: AsyncSession, workspace_id: uuid.UUID
+        ) -> None:
+            _ = workspace_id
+            await tx_session.commit()
+
+        _install(monkeypatch, _entry("bad_commit", bad_committing_hook))
+
+        with pytest.raises(RuntimeError, match="must not commit or roll back"):
+            await service.delete_workspace(target_id)
+
+        assert (
+            await session.scalar(select(Workspace).where(Workspace.id == target_id))
+            is not None
         )

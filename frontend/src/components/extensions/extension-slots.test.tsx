@@ -262,6 +262,32 @@ describe("FrontendExtensions registry helpers and slots", () => {
         collidingRegistry
       ).map((v) => v.id)
     ).toEqual(["diagnostics"])
+
+    // A workspace-triggers extra view may share its id with an extension trigger kind
+    // because extension kinds do not receive automatic built-in kind tabs.
+    const sharedIdRegistry: FrontendExtensions = {
+      triggerKinds: [
+        {
+          kind: "custom_stream",
+          label: "Custom stream",
+          description: "Valid extension kind",
+          icon: RadioIcon,
+        },
+      ],
+      extraViews: [
+        {
+          id: "custom_stream",
+          placement: "workspace-triggers",
+          label: "Custom stream",
+          Component: () => <div>custom stream view</div>,
+        },
+      ],
+    }
+    expect(
+      getWorkspaceTriggersViews({ workspaceId: "ws-1" }, sharedIdRegistry).map(
+        (v) => v.id
+      )
+    ).toEqual(["custom_stream"])
   })
 
   it("renders matching banners and hides non-matching or invisible banners", () => {

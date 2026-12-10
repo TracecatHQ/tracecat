@@ -16,8 +16,6 @@ from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
 from tracecat.auth.types import Role
-from tracecat.authz.controls import check_scopes
-from tracecat.exceptions import ScopeDeniedError
 from tracecat.mcp import auth as mcp_auth
 from tracecat.mcp import extensions
 from tracecat.mcp.middleware import (
@@ -88,15 +86,9 @@ async def test_extension_tool_listed_and_enforces_auth_scopes_and_middleware(
     def register(server: FastMCP) -> None:
         @server.tool()
         async def ext_echo(workspace_id: uuid.UUID, message: str) -> dict[str, str]:
-            try:
-                role = await mcp_auth.resolve_role_for_request(workspace_id)
-            except ValueError as exc:
-                raise ToolError(str(exc)) from exc
-            try:
-                check_scopes(role, "trigger:read")
-            except ScopeDeniedError as exc:
-                required = ", ".join(exc.required_scopes)
-                raise ToolError(f"Missing required scope: {required}") from exc
+            _, role = await extensions.resolve_workspace_tool_role(
+                workspace_id, "trigger:read"
+            )
             return {"workspace_id": str(role.workspace_id), "message": message}
 
     _install(monkeypatch, _entry("sample_ext", register))

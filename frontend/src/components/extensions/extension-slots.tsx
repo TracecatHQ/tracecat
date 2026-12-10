@@ -129,16 +129,12 @@ export function getWorkspaceTriggersViews(
   registry: FrontendExtensions = defaultExtensions
 ): WorkspaceTriggersViewExtension[] {
   const seen = new Set<string>()
-  const extensionKinds = new Set(
-    getExtensionTriggerKinds(registry).map((item) => item.kind)
-  )
   const result: WorkspaceTriggersViewExtension[] = []
   for (const view of registry.extraViews ?? []) {
     if (
       view.placement !== "workspace-triggers" ||
       !view.id ||
       BUILTIN_TRIGGER_KINDS.has(view.id) ||
-      extensionKinds.has(view.id) ||
       seen.has(view.id)
     ) {
       continue
