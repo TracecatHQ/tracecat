@@ -202,14 +202,15 @@ class CustomFieldsService(BaseWorkspaceService, ABC):
         # reference. A delete on a referenced table cascades the other way
         # round (referenced table, then every workspace's table), so the two
         # deadlock. Take the referenced tables first, in the mode the drop
-        # needs anyway.
-        conn = await self.session.connection()
-        preparer = conn.dialect.identifier_preparer
-        for constraint in self._table_definition().foreign_key_constraints:
-            referred_table = preparer.format_table(constraint.referred_table)
-            await self.session.execute(
-                sa.text(f"LOCK TABLE {referred_table} IN ACCESS EXCLUSIVE MODE")
-            )
+        # needs anyway. With no table there is no foreign key to drop.
+        if await self._schema_exists():
+            conn = await self.session.connection()
+            preparer = conn.dialect.identifier_preparer
+            for constraint in self._table_definition().foreign_key_constraints:
+                referred_table = preparer.format_table(constraint.referred_table)
+                await self.session.execute(
+                    sa.text(f"LOCK TABLE {referred_table} IN ACCESS EXCLUSIVE MODE")
+                )
         await self.session.execute(
             DropSchema(self.schema_name, cascade=True, if_exists=True)
         )
