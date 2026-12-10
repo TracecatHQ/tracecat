@@ -199,21 +199,15 @@ def _create_agent_usage() -> None:
     op.create_table(
         "agent_usage",
         sa.Column(
-            "id",
-            sa.UUID(),
-            server_default=sa.text("gen_random_uuid()"),
+            "seq",
+            sa.BigInteger(),
+            sa.Identity(always=True),
             nullable=False,
         ),
         sa.Column(
             "created_at",
             sa.TIMESTAMP(timezone=True),
             server_default=sa.text("now()"),
-            nullable=False,
-        ),
-        sa.Column(
-            "seq",
-            sa.BigInteger(),
-            sa.Identity(always=True),
             nullable=False,
         ),
         sa.Column(
@@ -243,7 +237,7 @@ def _create_agent_usage() -> None:
             name=op.f("fk_agent_usage_organization_id_organization"),
             ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("id", "created_at", name=op.f("pk_agent_usage")),
+        sa.PrimaryKeyConstraint("seq", "created_at", name=op.f("pk_agent_usage")),
         postgresql_partition_by="RANGE (created_at)",
     )
     op.create_index(
@@ -251,7 +245,6 @@ def _create_agent_usage() -> None:
         "agent_usage",
         ["organization_id", "created_at"],
     )
-    op.create_index("ix_agent_usage_seq", "agent_usage", ["seq"])
     op.execute(enable_org_optional_workspace_table_rls("agent_usage"))
     op.execute(DEFAULT_PARTITION_SQL)
     op.execute(PARTITION_FUNCTION_SQL)

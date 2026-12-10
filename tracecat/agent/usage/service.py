@@ -3,12 +3,12 @@
 import uuid
 from decimal import Decimal
 
-from opentelemetry import metrics
 from sqlalchemy import insert
 
 from tracecat.agent.catalog.pricing import price_usage
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
 from tracecat.agent.gateway_providers import reports_billed_cost
+from tracecat.agent.metrics import record_usage_record_failure
 from tracecat.agent.usage.enums import AgentUsageKind
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
@@ -17,11 +17,6 @@ from tracecat.db.models import AgentUsage
 from tracecat.identifiers import InternalServiceID
 from tracecat.logger import logger
 from tracecat.service import BaseWorkspaceService
-
-_RECORD_FAILURES = metrics.get_meter("tracecat.agent.usage").create_counter(
-    "agent.usage.record_failures",
-    description="LLM calls whose usage could not be recorded, by recording service.",
-)
 
 
 class AgentUsageService(BaseWorkspaceService):
@@ -120,7 +115,7 @@ async def record_llm_usage(
             )
             await service.session.commit()
     except Exception as exc:
-        _RECORD_FAILURES.add(1, {"service_id": service_id})
+        record_usage_record_failure(service_id=service_id)
         logger.warning(
             "Failed to record LLM usage",
             session_id=str(attribution.session_id),

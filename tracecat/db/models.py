@@ -5871,22 +5871,18 @@ class AgentUsage(Base):
             "organization_id",
             "created_at",
         ),
-        # The rollup cursor scans by write order.
-        Index("ix_agent_usage_seq", "seq"),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID, primary_key=True, server_default=text("gen_random_uuid()")
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP(timezone=True), primary_key=True, server_default=func.now()
-    )
+    # Leads the key, so the rollup cursor scans by write order on the PK index.
     seq: Mapped[int] = mapped_column(
         BigInteger,
         Identity(always=True),
-        nullable=False,
+        primary_key=True,
         doc="Write order; the rollup cursor's position.",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), primary_key=True, server_default=func.now()
     )
     kind: Mapped[AgentUsageKind] = mapped_column(
         String(32), nullable=False, server_default=AgentUsageKind.LLM_CALL.value
@@ -6235,7 +6231,7 @@ class AgentSession(WorkspaceModel):
         nullable=True,
         doc="Native source identity captured at fork creation",
     )
-    # Running LLM usage totals, added by the background rollup of agent_usage.
+    # Running LLM usage totals, maintained by the background rollup of agent_usage.
     input_tokens: Mapped[int] = mapped_column(
         BigInteger,
         nullable=False,

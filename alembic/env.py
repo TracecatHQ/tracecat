@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from logging.config import fileConfig
 
 import alembic_postgresql_enum
@@ -97,6 +98,9 @@ target_metadata = models.Base.metadata
 # ... etc.
 
 
+_AGENT_USAGE_PARTITION = re.compile(r"agent_usage_(default|p\d{6})")
+
+
 def include_object(
     _object: object,
     name: str | None,
@@ -112,7 +116,10 @@ def include_object(
         type_ == "table"
         and reflected
         and name is not None
-        and name.startswith(("table_row_change_", "agent_usage_"))
+        and (
+            name.startswith("table_row_change_")
+            or _AGENT_USAGE_PARTITION.fullmatch(name) is not None
+        )
     )
 
 

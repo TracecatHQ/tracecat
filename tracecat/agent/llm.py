@@ -219,7 +219,7 @@ async def complete(
 
     Resolves the default model and credentials internally. Routes through
     LiteLLM (normal) or directly to the upstream (passthrough). Returns
-    the raw text content. Usage is added to ``agent_session_id``'s totals.
+    the raw text content. Usage is recorded against ``agent_session_id``.
 
     Raises:
         LLMCompletionError: If the provider request fails, returns an

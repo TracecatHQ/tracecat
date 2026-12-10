@@ -27,6 +27,7 @@ from tests.unit.test_agent_llm_proxy import (
     _routing_plan,
 )
 from tracecat.agent import llm as llm_module
+from tracecat.agent import metrics as agent_metrics
 from tracecat.agent.catalog import pricing_service as pricing_service_module
 from tracecat.agent.catalog.enums import PricingSource
 from tracecat.agent.catalog.pricing import (
@@ -716,12 +717,13 @@ async def test_record_llm_usage_swallows_failures(
         raise RuntimeError("database unavailable")
 
     reader = InMemoryMetricReader()
-    counter = (
-        MeterProvider(metric_readers=[reader])
-        .get_meter("tracecat.agent.usage")
-        .create_counter("agent.usage.record_failures")
+    monkeypatch.setattr(
+        agent_metrics,
+        "_instruments",
+        agent_metrics._Instruments.create(
+            MeterProvider(metric_readers=[reader]).get_meter("tracecat.agent")
+        ),
     )
-    monkeypatch.setattr(usage_service, "_RECORD_FAILURES", counter)
     monkeypatch.setattr(usage_service.AgentUsageService, "add_llm_call", fail)
     await record_llm_usage(
         LLMUsageAttribution(

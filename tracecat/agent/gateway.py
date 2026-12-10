@@ -880,11 +880,12 @@ class TracecatCallbackHandler(CustomLogger):
         start_time: object,
         end_time: object,
     ) -> None:
-        """Add a completed managed call's usage to its session's totals.
+        """Record a completed managed call as one usage ledger row.
 
         LiteLLM fires this once per call, after a stream completes, with usage
         in the Chat Completions shape for every endpoint. Direct passthrough
-        calls never reach the gateway; the socket proxy records them.
+        calls never reach the gateway; the socket proxy records them. The
+        background rollup maintains session totals from the ledger.
         """
         del response_obj, start_time, end_time
         # The verified LLM token's metadata names the session and its tenant.
