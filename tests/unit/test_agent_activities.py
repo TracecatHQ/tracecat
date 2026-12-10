@@ -2216,6 +2216,8 @@ class TestCreateSessionActivity:
             session_service.session.execute.assert_not_awaited()
         else:
             session_service.session.execute.assert_awaited_once()
+            claim_stmt = session_service.session.execute.await_args.args[0]
+            assert claim_stmt.compile().params["trigger_chain"] == chain
             names = [c[0] for c in calls.mock_calls]
             assert names.index("execute") < names.index("commit")
 

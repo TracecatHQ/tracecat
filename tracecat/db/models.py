@@ -5765,7 +5765,7 @@ class AgentSession(WorkspaceModel):
     # Temporal workflow_run_id recorded when create_session_activity claims
     # ownership of the active turn. Lets same-run retries after an ambiguous
     # commit succeed idempotently while preventing competing runs from claiming
-    # or clearing another execution's turn.
+    # an active turn and fencing clear_turn_pointers when claim_run_id is set.
     turn_claim_run_id: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
