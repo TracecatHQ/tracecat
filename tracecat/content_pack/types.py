@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.agent.skill.schemas import SkillName
+from tracecat.integrations.enums import IntegrationStatus
 from tracecat.tables.enums import SqlType
 
 BUILTIN_SLUG_PREFIX = "tc-"
@@ -221,6 +223,15 @@ class ModelUnavailableReason(StrEnum):
     NO_CREDENTIALS = "no_credentials"
 
 
+class ContentPackErrorCode(StrEnum):
+    """Machine-readable error codes raised by content-pack services."""
+
+    DISABLED = "content_pack_disabled"
+    MANAGED_WORKSPACE_CONFLICT = "content_pack_managed_workspace_conflict"
+    NAME_COLLISION = "content_pack_name_collision"
+    BUILTIN_AGENT_UNAVAILABLE = "builtin_agent_unavailable"
+
+
 @dataclass(frozen=True, slots=True)
 class ConnectionFacts:
     """What the workspace has saved, read once per status computation."""
@@ -231,3 +242,107 @@ class ConnectionFacts:
     """OAuth providers with a connected integration in the workspace."""
     set_variable_keys: Mapping[str, frozenset[str]]
     """Variable name to the keys that hold a non-empty value (``default`` env)."""
+
+
+@dataclass(frozen=True, slots=True)
+class SavedCredentials:
+    """Saved credentials and settings loaded for a content-pack connection test."""
+
+    secrets: Mapping[str, str] = field(default_factory=dict, repr=False)
+    settings: Mapping[str, str] = field(default_factory=dict)
+    oauth_token: str | None = field(default=None, repr=False)
+    has_external_secret: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class OAuthIntegrationFingerprint:
+    """Digest inputs for one persisted OAuth integration row."""
+
+    integration_id: str
+    status: IntegrationStatus
+    expires_at: datetime | None
+    access_token_digest: bytes
+
+
+class WorkflowDependencyErrorCode(StrEnum):
+    """Machine-readable categories for content-pack workflow dependency diagnostics."""
+
+    UNKNOWN_ACTION = "unknown_action"
+    UNOWNED_SECRET = "unowned_secret"
+    AMBIGUOUS_SECRET = "ambiguous_secret"
+    INVALID_DEPENDS_ON = "invalid_depends_on"
+    DEPENDS_ON_CYCLE = "depends_on_cycle"
+    INVALID_EXPRESSION = "invalid_expression"
+    NON_UPSTREAM_REF = "non_upstream_ref"
+    MISSING_WORKFLOW_SPEC = "missing_workflow_spec"
+    FORBIDDEN_ENVIRONMENT = "forbidden_environment"
+    DYNAMIC_CHILD_OVERRIDE_REQUIRED = "dynamic_child_override_required"
+    CHILD_WORKFLOW_CYCLE = "child_workflow_cycle"
+    MISSING_CHILD_WORKFLOW = "missing_child_workflow"
+    CONDITIONAL_ONLY_CONNECTION = "conditional_only_connection"
+    STALE_WAIVER = "stale_waiver"
+    REDUNDANT_EXTRA = "redundant_extra"
+    UNDECLARED_EXTRA = "undeclared_extra"
+    INVALID_OPTIONAL_OVERRIDE = "invalid_optional_override"
+    UNDECLARED_CONNECTION = "undeclared_connection"
+    NOT_DERIVED_CONNECTION = "not_derived_connection"
+    REQUIRES_DRIFT = "requires_drift"
+    MULTIPLE_VENDOR_CONNECTIONS = "multiple_vendor_connections"
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowDependencyDiagnostic:
+    """One structured workflow dependency diagnostic."""
+
+    code: WorkflowDependencyErrorCode
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class RegistryTemplateSummary:
+    """Dependency-relevant fields extracted from one registry YAML template."""
+
+    secrets: frozenset[str] = frozenset()
+    step_actions: tuple[str, ...] = ()
+
+
+class TemplateDefinitionSpec(BaseModel):
+    """Subset of a registry YAML template definition inspected for dependencies."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    namespace: str
+    name: str
+    secrets: list[object] | None = Field(default=None)
+    steps: list[object] | None = Field(default=None)
+    returns: object = Field(default=None)
+
+
+class TemplateFileSpec(BaseModel):
+    """Top-level wrapper for a registry YAML template file."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    definition: TemplateDefinitionSpec
+
+
+@runtime_checkable
+class PackageModule(Protocol):
+    """Structural protocol for Python package modules exposing ``__path__``."""
+
+    __path__: Iterable[str]
+
+
+@runtime_checkable
+class NamedSecret(Protocol):
+    """Structural protocol for secret declarations exposing a ``name`` attribute."""
+
+    name: object
+
+
+@dataclass(frozen=True, slots=True)
+class UdfMetadata:
+    """Dependency-relevant metadata read from a Python registry UDF."""
+
+    action_key: str
+    secret_names: frozenset[str]

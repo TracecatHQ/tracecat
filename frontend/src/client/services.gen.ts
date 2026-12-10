@@ -487,14 +487,12 @@ import type {
   CaseDropdownsUpdateDropdownDefinitionResponse,
   CaseDropdownsUpdateDropdownOptionData,
   CaseDropdownsUpdateDropdownOptionResponse,
-  CaseDurationsCreateCaseDurationData,
   CaseDurationsCreateCaseDurationDefinitionData,
   CaseDurationsCreateCaseDurationDefinitionResponse,
-  CaseDurationsCreateCaseDurationResponse,
-  CaseDurationsDeleteCaseDurationData,
   CaseDurationsDeleteCaseDurationDefinitionData,
   CaseDurationsDeleteCaseDurationDefinitionResponse,
-  CaseDurationsDeleteCaseDurationResponse,
+  CaseDurationsGetCaseDurationCapabilitiesData,
+  CaseDurationsGetCaseDurationCapabilitiesResponse,
   CaseDurationsGetCaseDurationData,
   CaseDurationsGetCaseDurationDefinitionData,
   CaseDurationsGetCaseDurationDefinitionResponse,
@@ -503,10 +501,8 @@ import type {
   CaseDurationsListCaseDurationDefinitionsResponse,
   CaseDurationsListCaseDurationsData,
   CaseDurationsListCaseDurationsResponse,
-  CaseDurationsUpdateCaseDurationData,
   CaseDurationsUpdateCaseDurationDefinitionData,
   CaseDurationsUpdateCaseDurationDefinitionResponse,
-  CaseDurationsUpdateCaseDurationResponse,
   CasesAddTagData,
   CasesAddTagResponse,
   CasesBatchClearParentData,
@@ -8402,6 +8398,32 @@ export const caseDurationsCreateCaseDurationDefinition = (
 }
 
 /**
+ * Get Case Duration Capabilities
+ * What duration definitions this deployment can store.
+ *
+ * ``change_anchors`` is false until the upgrade finishes moving existing
+ * durations, about a day after upgrading.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns CaseDurationCapabilities Successful Response
+ * @throws ApiError
+ */
+export const caseDurationsGetCaseDurationCapabilities = (
+  data: CaseDurationsGetCaseDurationCapabilitiesData
+): CancelablePromise<CaseDurationsGetCaseDurationCapabilitiesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-durations/capabilities",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * Get Case Duration Definition
  * Retrieve a single case duration definition.
  * @param data The data for the request.
@@ -8483,10 +8505,8 @@ export const caseDurationsDeleteCaseDurationDefinition = (
  * List Case Durations
  * List a case's durations, computed from its events.
  *
- * A duration's ``id`` is the case's stored record ID for its definition, or
- * the definition's ID when the case has no stored record. A record edited
- * through the deprecated record endpoints shows its stored values until a
- * later event of a type its definition's anchors use.
+ * One duration per definition, in definition order (oldest first). A
+ * duration's ``id`` is its definition's ID.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.workspaceId
@@ -8510,44 +8530,10 @@ export const caseDurationsListCaseDurations = (
 }
 
 /**
- * @deprecated
- * Create Case Duration
- * Deprecated, with no replacement: store a case duration record.
- *
- * Durations are computed from case events when read. A record edited here
- * shows its stored values, under its own ID, until a later event of a type
- * its definition's anchors use; after that, reads show the computed values.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseDurationRead Successful Response
- * @throws ApiError
- */
-export const caseDurationsCreateCaseDuration = (
-  data: CaseDurationsCreateCaseDurationData
-): CancelablePromise<CaseDurationsCreateCaseDurationResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/durations",
-    path: {
-      case_id: data.caseId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
  * Get Case Duration
  * Get one of a case's durations, computed from its events.
  *
- * ``duration_id`` is a stored record ID, as list returns it, or a duration
- * definition's ID.
+ * ``duration_id`` is a duration definition's ID, as list returns it.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.durationId
@@ -8560,80 +8546,6 @@ export const caseDurationsGetCaseDuration = (
 ): CancelablePromise<CaseDurationsGetCaseDurationResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
-    path: {
-      case_id: data.caseId,
-      duration_id: data.durationId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * @deprecated
- * Update Case Duration
- * Deprecated, with no replacement: edit a stored case duration record.
- *
- * ``duration_id`` is the record's ID, or a definition's ID, which finds the
- * case's stored record for that definition; with no such record, 404.
- *
- * Durations are computed from case events when read. A record edited here
- * shows its stored values, under its own ID, until a later event of a type
- * its definition's anchors use; after that, reads show the computed values.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.durationId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseDurationRead Successful Response
- * @throws ApiError
- */
-export const caseDurationsUpdateCaseDuration = (
-  data: CaseDurationsUpdateCaseDurationData
-): CancelablePromise<CaseDurationsUpdateCaseDurationResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
-    path: {
-      case_id: data.caseId,
-      duration_id: data.durationId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * @deprecated
- * Delete Case Duration
- * Deprecated, with no replacement: delete a stored case duration record.
- *
- * ``duration_id`` is the record's ID, or a definition's ID, which finds the
- * case's stored record for that definition; with no such record, 404.
- *
- * Durations are computed from case events when read. After a delete here,
- * reads leave that duration out until a later event of a type its
- * definition's anchors use; after that, reads show the computed value under
- * the definition's ID until the stored record is written again.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.durationId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseDurationsDeleteCaseDuration = (
-  data: CaseDurationsDeleteCaseDurationData
-): CancelablePromise<CaseDurationsDeleteCaseDurationResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
     url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
     path: {
       case_id: data.caseId,

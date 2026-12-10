@@ -241,6 +241,30 @@ RUN --network=none set -eu; \
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /usr/local/bin/uv
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uvx /usr/local/bin/uvx
+
+# Install meteorjson and its orjson import shim into the sandbox rootfs so
+# jailed workloads (including pre-upgrade pinned registry artifacts that still
+# bundle upstream orjson) resolve `import orjson` to meteorjson 3.13.0 via
+# site.py's .pth startup hook. The workload launcher and agent shim start with
+# -I -S, so no .pth code runs before RLIMIT_NPROC is applied or inside the
+# stdlib-only agent shim; the exec'd workload inherits RLIMIT_NPROC and runs
+# site.py normally. Keep these pins in sync with pyproject.toml / uv.lock (if
+# reverting to upstream orjson, remove this block together with pyproject.toml's
+# exclude-dependencies and [orjson] extra).
+RUN set -eu; \
+    req="$(mktemp)"; \
+    printf '%s\n' \
+        'meteorjson==3.13.0 \' \
+        '    --hash=sha256:2cebda4463266ab9fa4cb7d6131412c4d3f3e99575a324b26e14648a8c7f196d \' \
+        '    --hash=sha256:5cb4b32a622e6f07a97792dfc81bc7cc8a1cbb2dfb71da63d9ddf396ea81e16c' \
+        'meteorjson-orjson==0.1.0 \' \
+        '    --hash=sha256:a6fb3a285d6a8388b5aaf9de3ff721acedcb3b195a98c9767f4ede9998e6db40' \
+        > "${req}"; \
+    uv pip install --system --no-cache --no-deps --only-binary :all: --require-hashes -r "${req}"; \
+    rm -f "${req}"; \
+    python -m compileall -q -j0 --invalidation-mode checked-hash \
+        "$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"; \
+    python -c 'import meteorjson, orjson; assert orjson is meteorjson and orjson.__version__ == "3.13.0"'
 COPY --from=node-bin /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-bin /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \

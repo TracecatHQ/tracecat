@@ -24,10 +24,10 @@ from contextlib import aclosing
 from typing import Any, cast
 
 from fastapi import HTTPException
-from litellm.llms.anthropic.experimental_pass_through.adapters.transformation import (
+from litellm.llms.anthropic.messages.adapters.transformation import (
     LiteLLMAnthropicMessagesAdapter,
 )
-from litellm.llms.anthropic.experimental_pass_through.responses_adapters.transformation import (
+from litellm.llms.anthropic.messages.responses_adapters.transformation import (
     LiteLLMAnthropicToResponsesAPIAdapter,
 )
 from litellm.proxy.common_request_processing import ProxyBaseLLMRequestProcessing
@@ -424,18 +424,15 @@ def apply_patch() -> None:
         def patched_translate_anthropic_to_openai(
             self: LiteLLMAnthropicMessagesAdapter,
             anthropic_message_request: AnthropicMessagesRequest,
-            *,
-            custom_llm_provider: str | None = None,
+            **kwargs: Any,
         ) -> tuple[ChatCompletionRequest, dict[str, str]]:
             capped_request = _cap_tools_for_provider(
                 anthropic_message_request,
-                custom_llm_provider=custom_llm_provider,
+                custom_llm_provider=kwargs.get("custom_llm_provider"),
             )
             sanitized_request = _strip_defer_loading_from_tools(capped_request)
             openai_request, tool_name_mapping = original_translate(
-                self,
-                sanitized_request,
-                custom_llm_provider=custom_llm_provider,
+                self, sanitized_request, **kwargs
             )
             if messages := openai_request.get("messages"):
                 _truncate_tool_call_ids_in_messages(messages)
@@ -457,6 +454,8 @@ def apply_patch() -> None:
         def patched_translate_responses_request(
             self: LiteLLMAnthropicToResponsesAPIAdapter,
             anthropic_request: AnthropicMessagesRequest,
+            *args: Any,
+            **kwargs: Any,
         ) -> dict[str, Any]:
             # Responses API adapter only handles OpenAI / Azure OpenAI routes,
             # both of which enforce the 128-tool cap.
@@ -464,7 +463,9 @@ def apply_patch() -> None:
                 anthropic_request,
                 custom_llm_provider="openai",
             )
-            return original_translate_responses_request(self, capped_request)
+            return original_translate_responses_request(
+                self, capped_request, *args, **kwargs
+            )
 
         _patched_responses_request = patched_translate_responses_request
         LiteLLMAnthropicToResponsesAPIAdapter.translate_request = (

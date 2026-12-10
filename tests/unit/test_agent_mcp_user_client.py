@@ -4,21 +4,21 @@ import ipaddress
 from typing import Any
 
 import httpx
+import httpx2
 import pytest
 from aiohttp import web
 from fastmcp import settings as fastmcp_settings
 from fastmcp.client.transports import SSETransport, StreamableHttpTransport
-from mcp import McpError
+from mcp import MCPError
 from mcp.types import (
     METHOD_NOT_FOUND,
+    REQUEST_TIMEOUT,
     BlobResourceContents,
     ContentBlock,
     EmbeddedResource,
-    ErrorData,
     TextContent,
     TextResourceContents,
 )
-from pydantic import AnyUrl
 
 from tracecat import config
 from tracecat.agent.common.exceptions import (
@@ -233,6 +233,15 @@ def _http_status_error(status_code: int) -> httpx.HTTPStatusError:
     )
 
 
+def _httpx2_status_error(status_code: int) -> httpx2.HTTPStatusError:
+    request = httpx2.Request("POST", "https://broken.example/mcp")
+    return httpx2.HTTPStatusError(
+        "status error",
+        request=request,
+        response=httpx2.Response(status_code, request=request),
+    )
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("error", "expected_type", "retryable"),
@@ -245,6 +254,12 @@ def _http_status_error(status_code: int) -> httpx.HTTPStatusError:
         (TimeoutError(), UserMCPDiscoveryTimeoutError, True),
         (httpx.ReadTimeout("synthetic timeout"), UserMCPDiscoveryTimeoutError, True),
         (httpx.ConnectError("refused"), UserMCPDiscoveryUnavailableError, True),
+        # The MCP SDK raises httpx2 errors.
+        (_httpx2_status_error(401), UserMCPDiscoveryAuthError, None),
+        (_httpx2_status_error(503), UserMCPDiscoveryUnavailableError, True),
+        (_httpx2_status_error(404), UserMCPDiscoveryUnavailableError, False),
+        (httpx2.ReadTimeout("synthetic timeout"), UserMCPDiscoveryTimeoutError, True),
+        (httpx2.ConnectError("refused"), UserMCPDiscoveryUnavailableError, True),
         (_http_status_error(404), UserMCPDiscoveryUnavailableError, False),
         (
             MCPResponseTooLargeError(16 * 1024 * 1024, observed=17_000_000),
@@ -252,9 +267,14 @@ def _http_status_error(status_code: int) -> httpx.HTTPStatusError:
             False,
         ),
         (
-            McpError(ErrorData(code=METHOD_NOT_FOUND, message="Method not found")),
+            MCPError(code=METHOD_NOT_FOUND, message="Method not found"),
             UserMCPDiscoveryUnavailableError,
             False,
+        ),
+        (
+            MCPError(code=REQUEST_TIMEOUT, message="Request timed out"),
+            UserMCPDiscoveryUnavailableError,
+            True,
         ),
         (ValueError("bad schema"), UserMCPDiscoveryError, None),
     ],
@@ -371,7 +391,7 @@ WIZ_CLIENT_CREDENTIALS = {
 def _outbound_headers(
     configured: dict[str, str] | None,
     inbound: dict[str, str],
-) -> httpx.Headers:
+) -> httpx2.Headers:
     """Return the headers httpx receives after fastmcp's merge and our factory."""
     transport = _create_transport(
         url="https://mcp.example.com/mcp",
@@ -452,8 +472,8 @@ def test_flatten_emits_placeholder_for_blob_resource_without_leaking_base64() ->
         EmbeddedResource(
             type="resource",
             resource=BlobResourceContents(
-                uri=AnyUrl("https://example.test/repo/logo.png"),
-                mimeType="image/png",
+                uri="https://example.test/repo/logo.png",
+                mime_type="image/png",
                 blob=blob,
             ),
         ),
@@ -504,8 +524,8 @@ async def test_call_tool_returns_all_blocks(monkeypatch: pytest.MonkeyPatch) -> 
             EmbeddedResource(
                 type="resource",
                 resource=TextResourceContents(
-                    uri=AnyUrl("https://example.test/a.txt"),
-                    mimeType="text/plain",
+                    uri="https://example.test/a.txt",
+                    mime_type="text/plain",
                     text="the real file body",
                 ),
             ),
@@ -651,3 +671,19 @@ async def test_discovery_caps_servers_in_flight(
 def test_parse_user_mcp_tool_name_rejects_non_mcp_prefix() -> None:
     assert UserMCPClient.parse_user_mcp_tool_name("core.http_request") is None
     assert UserMCPClient.parse_user_mcp_tool_name("mcp__only_two_parts") is None
+
+
+@pytest.mark.parametrize(
+    ("configured_timeout", "expected_read_timeout"),
+    [(None, 300.0), (30, 300.0), (600, 600.0)],
+)
+def test_streamable_http_read_timeout_only_extends_mcp_default(
+    configured_timeout: int | None, expected_read_timeout: float
+) -> None:
+    transport = _create_transport(
+        "https://mcp.example.com/mcp", "http", timeout=configured_timeout
+    )
+    assert transport.httpx_client_factory is not None
+    client = transport.httpx_client_factory()
+    assert client.timeout.read == expected_read_timeout
+    assert client.timeout.connect == 30.0

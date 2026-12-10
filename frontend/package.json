@@ -15,7 +15,7 @@
     "format": "pnpm exec biome format .",
     "lint:fix": "pnpm exec biome lint --write .",
     "lint": "pnpm exec biome lint .",
-    "check": "pnpm exec biome check --write .",
+    "check": "pnpm exec biome check --write . && node lint/check-diff.mjs",
     "preview": "next build && next start",
     "start": "next start",
     "typecheck": "tsc --noEmit --incremental",

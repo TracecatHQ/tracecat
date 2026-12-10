@@ -163,7 +163,7 @@ class CaseBatchResponse(TypedDict):
 
 
 class CaseDurationRead(TypedDict):
-    """Optional materialized case duration."""
+    """A case duration, computed from the case's events when read."""
 
     id: UUID
     case_id: UUID

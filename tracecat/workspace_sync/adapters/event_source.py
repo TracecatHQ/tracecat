@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Literal, TypedDict
 
 from pydantic import BaseModel
 from sqlalchemy import ColumnElement, func, select
@@ -33,7 +33,7 @@ from tracecat.db.soft_delete import with_deleted
 from tracecat.pagination import PageParams
 from tracecat.sync import PullDiagnostic
 from tracecat.tiers.enums import Entitlement
-from tracecat.triggers.enums import EventSourceKind, ProvisioningStatus, TriggerKind
+from tracecat.triggers.enums import EventSourceKind, ProvisioningStatus
 from tracecat.triggers.schemas import (
     AwsSnsManagedSourceConfig,
     AwsSnsManagedSourceConfigRead,
@@ -67,6 +67,30 @@ from tracecat.workspace_sync.types import PathsByType
 _PAGE_SIZE = 100
 
 type _ErrorType = Literal["conflict", "validation", "dependency"]
+
+type _EventSourceDiagnosticCode = Literal[
+    "event_source_kind_changed",
+    "event_source_limit_reached",
+    "event_source_not_pulled",
+    "event_source_region_changed",
+    "event_source_setup_required",
+    "event_source_topic_in_use",
+]
+
+
+class _EventSourceDiagnosticDetails(TypedDict):
+    """Structured diagnostic details for event source pull checks."""
+
+    code: _EventSourceDiagnosticCode
+    event_source: str
+    kind: str
+
+
+class _TriggerNotPulledDetails(TypedDict):
+    """Structured diagnostic details for an object storage trigger skipped on pull."""
+
+    code: Literal["trigger_not_pulled"]
+    trigger: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -341,11 +365,11 @@ def without_unavailable_sources(
     them in once they can be created.
     """
     sources = spec.event_sources
-    object_triggers = {
-        source_id: trigger
-        for source_id, trigger in spec.triggers.items()
-        if trigger.kind == TriggerKind.OBJECT_STORAGE
-    }
+    object_triggers = [
+        (source_id, trigger, trigger.settings)
+        for source_id, trigger in sorted(spec.triggers.items())
+        if isinstance(trigger.settings, ObjectStorageTriggerSettingsSpec)
+    ]
     if not sources and not object_triggers:
         return spec, []
     warnings: list[PullDiagnostic] = []
@@ -366,8 +390,7 @@ def without_unavailable_sources(
             )
         )
     dropped_triggers: set[str] = set()
-    for source_id, trigger in sorted(object_triggers.items()):
-        settings = cast(ObjectStorageTriggerSettingsSpec, trigger.settings)
+    for source_id, trigger, settings in object_triggers:
         if not entitled:
             reason = _NOT_ENTITLED
         elif (source_name := dropped_sources.get(settings.source)) is not None:
@@ -375,13 +398,17 @@ def without_unavailable_sources(
         else:
             continue
         dropped_triggers.add(source_id)
+        details: _TriggerNotPulledDetails = {
+            "code": "trigger_not_pulled",
+            "trigger": source_id,
+        }
         warnings.append(
             PullDiagnostic(
                 workflow_path=paths[SyncResourceType.TRIGGER][source_id],
                 workflow_title=trigger.name,
                 error_type="validation" if not entitled else "dependency",
                 message=f"Trigger {trigger.name!r} was not pulled: {reason}",
-                details={"code": "trigger_not_pulled", "trigger": source_id},
+                details=dict(details),
             )
         )
     kept = spec.model_copy(
@@ -630,18 +657,23 @@ def _setup_step(
 def _diagnostic(
     path: str,
     source: EventSourceResourceSpec,
-    code: str,
+    code: _EventSourceDiagnosticCode,
     message: str,
     source_id: str,
     *,
     error_type: _ErrorType,
 ) -> PullDiagnostic:
+    details: _EventSourceDiagnosticDetails = {
+        "code": code,
+        "event_source": source_id,
+        "kind": source.kind.value,
+    }
     return PullDiagnostic(
         workflow_path=path,
         workflow_title=source.name,
         error_type=error_type,
         message=message,
-        details={"code": code, "event_source": source_id, "kind": source.kind.value},
+        details=dict(details),
     )
 
 

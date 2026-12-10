@@ -98,6 +98,7 @@ from tracecat.workspace_sync.adapters import (
 from tracecat.workspace_sync.adapters.base import (
     ResourceDependencyRefs,
     SyncMappingService,
+    WorkspaceSpecField,
 )
 from tracecat.workspace_sync.adapters.bundled import BundledManifestAdapter
 from tracecat.workspace_sync.adapters.event_source import (
@@ -2301,6 +2302,15 @@ class WorkspaceSyncService(SyncMappingService):
                 }
             )
         target_spec = target_spec.model_copy(update={"agent_presets": target_presets})
+        # Compare each incoming spec as importing it would store it.
+        target_spec = target_spec.model_copy(
+            update={
+                adapter.spec_attr: await adapter.normalize_for_pull(
+                    self, adapter.specs(target_spec)
+                )
+                for adapter in WORKSPACE_RESOURCE_ADAPTERS
+            }
+        )
         target_paths = plan_resource_paths(target_spec, fixed=snapshot.paths)
         target_files = self._files_from_spec(
             manifest=WorkspaceManifest(),
@@ -3258,7 +3268,7 @@ def _rekey_adopted_resources(
     an incoming one, even under a different source id. Keying it the same way
     makes the pull preview show that resource as modified, not added.
     """
-    rekeyed: dict[str, dict[str, BaseModel]] = {}
+    rekeyed: dict[WorkspaceSpecField, dict[str, BaseModel]] = {}
     for adapter in WORKSPACE_RESOURCE_ADAPTERS:
         if not adapter.adopts_by_import_identity:
             continue
@@ -3279,7 +3289,11 @@ def _rekey_adopted_resources(
                 continue
             local[source_id] = local.pop(local_id).model_copy(update={"id": source_id})
             rekeyed[adapter.spec_attr] = local
-    return current.model_copy(update=rekeyed) if rekeyed else current
+    if not rekeyed:
+        return current
+    return current.model_copy(
+        update={str(field): specs for field, specs in rekeyed.items()}
+    )
 
 
 def _has_dependency_refs(refs: ResourceDependencyRefs) -> bool:

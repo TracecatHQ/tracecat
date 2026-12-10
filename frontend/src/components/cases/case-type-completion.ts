@@ -7,6 +7,7 @@ import type { Extension } from "@codemirror/state"
 import { EditorView, hoverTooltip } from "@codemirror/view"
 import type {
   CaseFieldReadMinimal,
+  CasePriority,
   ResponseActionRead,
   TableReadMinimal,
 } from "@/client"
@@ -27,7 +28,7 @@ export interface CompletionOptions {
 }
 
 /** Case priority values offered by YAML autocomplete. */
-export const PRIORITIES: readonly string[] = $CasePriority.enum
+export const PRIORITIES: readonly CasePriority[] = $CasePriority.enum
 
 /**
  * Build a lookup from response action refs and IDs to their display titles.

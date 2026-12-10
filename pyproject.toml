@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "tracecat"
 description = "The open source AI automation platform for security teams and agents."
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.15"
 license = "AGPL-3.0"
 authors = [{ name = "Tracecat", email = "founders@tracecat.com" }]
 classifiers = [
@@ -26,13 +26,13 @@ dependencies = [
     "aiohttp==3.14.5",
     "aiosmtplib==5.1.2",
     "alembic-postgresql-enum==1.7.0",
-    "alembic==1.13.2",
+    "alembic==1.20.1",
     "async-lru==2.0.4",
     "asyncpg==0.29.0",
     "authlib==1.9.1",
     "azure-identity==1.25.3",
     "cachetools==7.0.6",
-    "claude-agent-sdk==0.2.160",
+    "claude-agent-sdk==0.2.189",
     "cloudpickle==3.1.1",
     "cramjam==2.11.0",
     "croniter==6.0.0",
@@ -43,29 +43,31 @@ dependencies = [
     "fastapi-users[sqlalchemy,oauth]==15.0.5",
     "fido2==2.2.1",
     "fastapi[standard]==0.137.1",
-    "fastmcp==3.4.10",
+    "fastmcp==4.2.6",
     "google-auth==2.48.0",
     "greenlet==3.0.3",
     "griffe==2.0.2",
     "httpcore==1.0.9",
+    "httpcore2==2.17.1",
     "httpx==0.28.1",
+    "httpx2==2.17.1",
     "jsonpath_ng==1.7.0",
     "lark==1.1.9",
-    "litellm[proxy]==1.101.3",
+    "litellm[proxy]==1.112.1",
     "loguru==0.7.3",
     "markdown-it-py==4.2.0",
+    "meteorjson[orjson]==3.13.0",
     "minio==7.2.18",
     "opentelemetry-api==1.45.2",
     "opentelemetry-exporter-otlp-proto-http==1.45.2",
     "opentelemetry-instrumentation-fastapi==0.66b2",
     "opentelemetry-sdk==1.45.2",
-    "orjson==3.11.7",
     "paramiko==5.0.0",
     "pathspec==1.1.1",
     "pgvector==0.4.2",
     "polyfile==0.5.6",
     "protobuf==6.33.5",
-    "psycopg[binary]==3.1.19",
+    "psycopg[binary]==3.3.9",
     "pydantic-extra-types==2.11.0",
     "pydantic==2.12.5",
     "pygithub==2.8.1",
@@ -74,7 +76,7 @@ dependencies = [
     "redis[hiredis]==7.1.0",
     "regex==2026.9.3",
     "sentry-sdk==2.24.1",
-    "sqlalchemy==2.0.45",
+    "sqlalchemy==2.0.58",
     "sse-starlette==3.4.8",
     "starlette==1.3.1",
     "temporalio==1.32.0",
@@ -107,12 +109,14 @@ members = ["packages/*"]
 [tool.uv]
 # Supply-chain cooldown: only resolve releases published at least 7 days ago.
 exclude-newer = "7 days"
-# ty 1.0.0 (published 2026-12-01) is exempt from the cooldown. Remove this once
-# the pinned ty release is more than 7 days old.
-exclude-newer-package = { ty = "2026-12-02T00:00:00Z" }
+# Prevent transitive dependencies (e.g. litellm) from pulling upstream orjson back in.
+# If reverting to upstream orjson in the future, remove this entry together with the
+# `[orjson]` extra, `meteorjson-orjson` constraint, and the `sandbox-rootfs` install
+# block in Dockerfile so `_OrjsonFinder` does not shadow upstream orjson on host or sandbox.
+exclude-dependencies = ["orjson"]
 # Keep overrides only for requirements that conflict with our pinned versions.
 override-dependencies = [
-    # LiteLLM requires boto3>=1.43.1,<2.0; aioboto3 pins boto3<1.40.62.
+    # LiteLLM requires boto3>=1.43.117,<2.0; aioboto3 pins boto3<1.40.62.
     "boto3==1.40.61",
 ]
 # Preserve transitive pins while respecting upstream dependency requirements.
@@ -122,6 +126,7 @@ constraint-dependencies = [
     "chardet==6.0.0.post1",
     "fickling==0.1.12",
     "mako==1.4.2",
+    "meteorjson-orjson==0.1.0",
     "pillow==13.0.0",
     "oauthlib==4.0.1",
     "pyasn1==0.6.5",
@@ -129,6 +134,16 @@ constraint-dependencies = [
     "urllib3==2.8.0",
     "virtualenv==21.14.13",
 ]
+
+[tool.uv.exclude-newer-package]
+# ty 1.0.0 (published 2026-12-01) is exempt from the cooldown. Remove this once
+# the pinned ty release is more than 7 days old.
+ty = "2026-12-02T00:00:00Z"
+# meteorjson 3.13.0 and meteorjson-orjson 0.1.0 (published 2026-12-09) are
+# Trail of Bits' patched fork replacing vulnerable upstream orjson. Remove these
+# two cooldown exemptions once the pinned releases are more than 7 days old (after 2026-12-16).
+meteorjson = "2026-12-10T00:00:00Z"
+meteorjson-orjson = "2026-12-10T00:00:00Z"
 
 [dependency-groups]
 admin = ["tracecat-admin"]
@@ -140,7 +155,7 @@ lint = [
 dev = [
     "pglast==8.9",
     "pre-commit==4.1.0",
-    "psycopg==3.1.19",
+    "psycopg==3.3.9",
     "pytest-benchmark==5.2.3",
     "pytest-mock==3.14.0",
     "pytest-repeat==0.9.3",

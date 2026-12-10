@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from fastapi import HTTPException, status
 from sqlalchemy import column, delete, func, literal, select, update
@@ -66,6 +66,15 @@ class EdgeDedupKey:
     source_id: str
     source_type: EdgeSourceType
     source_handle: EdgeHandle | None
+
+
+class _ActionNodeUpdateValues(TypedDict, total=False):
+    """Columns updated by ``WorkflowGraphService._update_node``."""
+
+    title: str
+    description: str
+    inputs: str
+    control_flow: dict[str, Any]
 
 
 def _normalize_agent_control_flow(
@@ -383,16 +392,15 @@ class WorkflowGraphService(BaseWorkspaceService):
         self, workflow: Workflow, payload: UpdateNodePayload
     ) -> None:
         """Update an existing action node."""
-        update_values = {
-            k: v
-            for k, v in {
-                "title": payload.title,
-                "description": payload.description,
-                "inputs": payload.inputs,
-                "control_flow": payload.control_flow,
-            }.items()
-            if v is not None
-        }
+        update_values: _ActionNodeUpdateValues = {}
+        if payload.title is not None:
+            update_values["title"] = payload.title
+        if payload.description is not None:
+            update_values["description"] = payload.description
+        if payload.inputs is not None:
+            update_values["inputs"] = payload.inputs
+        if payload.control_flow is not None:
+            update_values["control_flow"] = payload.control_flow
 
         if not update_values:
             return
@@ -408,7 +416,7 @@ class WorkflowGraphService(BaseWorkspaceService):
             if action_type is not None:
                 update_values["control_flow"] = _normalize_agent_control_flow(
                     action_type,
-                    update_values["control_flow"],  # ty: ignore[invalid-argument-type]
+                    update_values["control_flow"],
                 )
 
         stmt = (

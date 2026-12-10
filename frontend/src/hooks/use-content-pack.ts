@@ -40,18 +40,18 @@ export function connectionDisconnectRequirements(connection: ConnectionRead): {
       ? []
       : [
           ...new Set(
-            connection.auth
-              .filter((auth) => auth.kind === "secret" && !!auth.secret)
-              .map((auth) => auth.secret as string)
+            connection.auth.flatMap((auth) =>
+              auth.kind === "secret" && auth.secret ? [auth.secret] : []
+            )
           ),
         ]
   const oauthProviderIds = [
     ...new Set(
-      connection.auth
-        .filter(
-          (auth) => auth.kind === "oauth" && auth.provider_id && auth.satisfied
-        )
-        .map((auth) => auth.provider_id as string)
+      connection.auth.flatMap((auth) =>
+        auth.kind === "oauth" && auth.provider_id && auth.satisfied
+          ? [auth.provider_id]
+          : []
+      )
     ),
   ]
   const requiredScopes: Array<

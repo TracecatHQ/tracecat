@@ -3,6 +3,7 @@ import type {
   AgentPresetRead,
   AgentPresetUpdate,
 } from "@/client"
+import type { EnabledModelOption } from "@/components/agents/agent-model-combobox"
 import { getApiErrorDetail } from "@/lib/errors"
 import { slugify } from "@/lib/utils"
 
@@ -89,7 +90,7 @@ export function isInheritedDefaultModelReady({
 }: {
   enabledModelsLoaded: boolean
   enabledModelsError?: unknown
-  defaultModelOption: object | null
+  defaultModelOption: EnabledModelOption | null
 }): boolean {
   return (
     enabledModelsLoaded && !enabledModelsError && defaultModelOption !== null

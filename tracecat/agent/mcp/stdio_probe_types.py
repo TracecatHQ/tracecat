@@ -79,7 +79,7 @@ def sanitize_stdio_probe_error(
     )
 
     summary = sanitized.strip() or "Stdio MCP probe failed"
-    if summary == "McpError: Connection closed":
+    if summary == "MCPError: Connection closed":
         summary = (
             "The MCP server process closed before verification completed. "
             "Check the server URL and credentials, then try again."

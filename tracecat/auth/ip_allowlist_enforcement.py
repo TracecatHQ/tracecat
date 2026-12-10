@@ -8,11 +8,14 @@ in-process for a short TTL so the hot path is an in-memory CIDR membership test.
 
 from __future__ import annotations
 
+from typing import Literal, NotRequired
+
 import orjson
 from async_lru import alru_cache
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from typing_extensions import TypedDict
 
 from tracecat import config
 from tracecat.audit.enums import AuditEventStatus
@@ -125,19 +128,39 @@ def _admits(allowlist: OrgIPAllowlist, client_ip: IPAddress | None) -> bool:
     return allowlist.match(client_ip) is not None
 
 
+type IpAllowlistOperation = Literal[
+    "api_request",
+    "channel_link",
+    "mcp_request",
+    "platform_admin_request",
+    "scim_request",
+    "sign_in",
+]
+type IpAllowlistAuthMethod = Literal["basic", "oidc", "saml"]
+
+
+class IpAllowlistDenialAuditData(TypedDict, closed=True):
+    """Structured audit metadata emitted when an IP allowlist denies a request."""
+
+    operation: IpAllowlistOperation
+    auth_method: NotRequired[IpAllowlistAuthMethod]
+    http_method: NotRequired[str]
+    request_path: NotRequired[str]
+
+
 async def emit_ip_allowlist_denial_audit(
     *,
     role: Role | PlatformRole | None,
     organization_id: OrganizationID | None = None,
-    operation: str,
-    auth_method: str | None = None,
+    operation: IpAllowlistOperation,
+    auth_method: IpAllowlistAuthMethod | None = None,
     audit_sink: AuditSink | None = None,
     session: AsyncSession | None = None,
 ) -> None:
     """Emit a best-effort audit event when an IP allowlist denies a request."""
     if role is None or role.actor_id is None:
         return
-    data: dict[str, str] = {"operation": operation}
+    data: IpAllowlistDenialAuditData = {"operation": operation}
     if auth_method is not None:
         data["auth_method"] = auth_method
     request_audit = ctx_request_audit.get()
@@ -173,7 +196,7 @@ async def enforce_org_ip_allowlist(
     *,
     bypass: bool = False,
     role: Role | None = None,
-    operation: str = "api_request",
+    operation: IpAllowlistOperation = "api_request",
     session: AsyncSession | None = None,
 ) -> None:
     """Reject the current request if the org allowlist excludes its client IP.
@@ -214,7 +237,7 @@ async def enforce_org_ip_allowlist(
 async def enforce_platform_admin_ip_allowlist(
     *,
     role: PlatformRole | None = None,
-    operation: str = "platform_admin_request",
+    operation: IpAllowlistOperation = "platform_admin_request",
 ) -> None:
     """Reject the current platform admin request if its client IP is excluded.
 

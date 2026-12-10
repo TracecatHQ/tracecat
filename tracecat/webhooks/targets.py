@@ -9,11 +9,12 @@ target of its trigger, Workflows and Agents alike (decision 3c):
 2. Start every target in the request through the shared start step, with run
    IDs fixed by the binding and the event's random occurrence key, within
    ``START_TIMEOUT_SECONDS``.
-3. Delete each row whose starts all landed. A row with a start that failed or
-   ran out of time stays; the trigger dispatcher retries it once the lease
-   runs out, with the same backoff and attempt cap as object storage. Its
-   retry derives the same run IDs, so a target that did start is not started
-   twice.
+3. Delete each row whose starts all landed, persisting drop-only outcome rows
+   and emitting terminal-drop alerts if any binding permanently dropped. A row
+   with a start that failed or ran out of time stays; the trigger dispatcher
+   retries it once the lease runs out, with the same backoff and attempt cap as
+   object storage. Its retry derives the same run IDs, so a target that did
+   start is not started twice.
 
 A trigger extension's targets are never started here. A row with one is
 handed to the trigger dispatcher once the request's own starts landed
@@ -53,12 +54,22 @@ from tracecat.triggers.dispatch import (
     LEASE,
     MAX_CONCURRENT_STARTS,
     START_TIMEOUT_SECONDS,
+    report_finalizations,
+)
+from tracecat.triggers.dispatch_outcomes import (
+    build_row_finalization,
+    persist_finalizations,
+    target_type_name,
 )
 from tracecat.triggers.dispatch_types import (
     AgentTarget,
+    BindingOutcome,
+    BindingOutcomeStatus,
+    ClaimedRow,
     ExtensionTarget,
     PublishedWorkflow,
-    StartOutcome,
+    RowOutcome,
+    StartAttempt,
     WorkflowTarget,
 )
 from tracecat.triggers.enums import TriggerKind, TriggerTargetType
@@ -133,6 +144,8 @@ class _Context:
     targets: dict[int, list[_InlineTarget]]
     hand_off: bool
     """Whether the trigger also feeds an installed extension's target type."""
+    skipped_outcomes: tuple[BindingOutcome, ...]
+    """Uninstalled extension targets skipped for every event of this request."""
     workflows: dict[uuid.UUID, PublishedWorkflow]
     live_presets: set[uuid.UUID]
     executions: WorkflowExecutionsService
@@ -184,12 +197,11 @@ async def start_webhook_targets(
 
     runs: list[WebhookTargetRun] = []
     errors: dict[int, list[str]] = {}
+    binding_outcomes: dict[int, list[BindingOutcome]] = {
+        event.id: list(context.skipped_outcomes) for event in recorded
+    }
     for (event, target), result in zip(starts, results, strict=True):
-        target_type = (
-            TriggerTargetType.WORKFLOW
-            if isinstance(target, WorkflowTarget)
-            else TriggerTargetType.AGENT
-        )
+        target_type = target_type_name(target)
         if isinstance(result, BaseException):
             if not isinstance(result, Exception):
                 raise result
@@ -205,15 +217,50 @@ async def start_webhook_targets(
                 f"binding {target.binding_id}: {error}"
             )
             status: WebhookTargetRunStatus = "queued"
-        elif result == "dropped":
+        elif result.outcome == "dropped":
             status = "dropped"
+            binding_outcomes[event.id].append(
+                BindingOutcome(
+                    binding_id=target.binding_id,
+                    trigger_id=target.trigger_id,
+                    target_type=target_type,
+                    status=BindingOutcomeStatus.DROPPED,
+                    error=result.error[:LAST_ERROR_MAX_LENGTH]
+                    if result.error is not None
+                    else None,
+                )
+            )
         else:
             status = "started"
+            binding_outcomes[event.id].append(
+                BindingOutcome(
+                    binding_id=target.binding_id,
+                    trigger_id=target.trigger_id,
+                    target_type=target_type,
+                    status=BindingOutcomeStatus.STARTED,
+                )
+            )
         record_trigger_start(target_type, status)
         runs.append(_run_entry(event, target, status))
 
+    row_outcomes: dict[int, RowOutcome] = {}
+    if not context.hand_off:
+        for event in recorded:
+            if event.id not in errors:
+                row_outcomes[event.id] = RowOutcome(
+                    binding_outcomes=tuple(binding_outcomes[event.id])
+                )
+
     async with get_async_session_bypass_rls_context_manager() as session:
-        await _finish(session, recorded, errors, hand_off=context.hand_off)
+        await _finish(
+            session,
+            recorded,
+            errors,
+            hand_off=context.hand_off,
+            workspace_id=workspace_id,
+            trigger_id=trigger_id,
+            row_outcomes=row_outcomes,
+        )
     return WebhookTargetsResponse(
         message="Webhook targets started",
         runs=runs,
@@ -339,6 +386,7 @@ async def _load_context(
     extension_targets = [t for t in matched if isinstance(t, ExtensionTarget)]
     dispatchers = load_trigger_extensions().dispatchers
     hand_off = any(t.target_type in dispatchers for t in extension_targets)
+    skipped_outcomes: list[BindingOutcome] = []
     if recorded and extension_targets and not hand_off:
         for ext_target in extension_targets:
             logger.warning(
@@ -353,9 +401,22 @@ async def _load_context(
             record_extension_skip(
                 "no_installed_dispatcher", "webhook", count=len(recorded)
             )
+            skipped_outcomes.append(
+                BindingOutcome(
+                    binding_id=ext_target.binding_id,
+                    trigger_id=ext_target.trigger_id,
+                    target_type=ext_target.target_type,
+                    status=BindingOutcomeStatus.DROPPED,
+                    error=(
+                        "Skipped extension target: no dispatcher installed for "
+                        f"{ext_target.target_type!r}"
+                    ),
+                )
+            )
     return _Context(
         targets={event.id: all_targets for event in recorded},
         hand_off=hand_off,
+        skipped_outcomes=tuple(skipped_outcomes),
         workflows=await published_workflows(
             session,
             {t.workflow_id for t in all_targets if isinstance(t, WorkflowTarget)},
@@ -377,7 +438,7 @@ async def _start(
     context: _Context,
     slots: asyncio.Semaphore,
     deadline: float,
-) -> StartOutcome:
+) -> StartAttempt:
     """Start one target, as the dispatcher does, before the request's deadline.
 
     Raises:
@@ -392,18 +453,19 @@ async def _start(
         except RETRYABLE_START_ERRORS:
             raise
         except PERMANENT_START_ERRORS as e:
+            err = _error_text(e)
             logger.error(
                 "Dropping webhook target that cannot start",
                 outbox_id=event.id,
                 binding_id=str(target.binding_id),
-                error=_error_text(e),
+                error=err,
             )
-            return "dropped"
+            return StartAttempt("dropped", err)
 
 
 async def _start_workflow(
     event: _RecordedEvent, target: WorkflowTarget, context: _Context
-) -> StartOutcome:
+) -> StartAttempt:
     published = context.workflows.get(target.workflow_id)
     if published is None:
         logger.warning(
@@ -412,8 +474,8 @@ async def _start_workflow(
             binding_id=str(target.binding_id),
             workflow_id=str(target.workflow_id),
         )
-        return "dropped"
-    return await start_workflow_target(
+        return StartAttempt("dropped", "Workflow has no valid published definition")
+    outcome = await start_workflow_target(
         context.executions,
         target=target,
         published=published,
@@ -424,11 +486,12 @@ async def _start_workflow(
         trigger_type=_HANDLER.trigger_type,
         trigger_chain=extend_trigger_chain((), target.trigger_id),
     )
+    return StartAttempt(outcome)
 
 
 async def _start_agent(
     event: _RecordedEvent, target: AgentTarget, context: _Context
-) -> StartOutcome:
+) -> StartAttempt:
     if target.agent_preset_id not in context.live_presets:
         logger.warning(
             "Dropping webhook run; the agent preset was deleted",
@@ -436,7 +499,7 @@ async def _start_agent(
             binding_id=str(target.binding_id),
             agent_preset_id=str(target.agent_preset_id),
         )
-        return "dropped"
+        return StartAttempt("dropped", "Agent preset was deleted")
     message = build_agent_message(
         target.instruction,
         _HANDLER.agent_event(event.payload),
@@ -446,13 +509,14 @@ async def _start_agent(
     # a channel message's envelope.
     refuse_channel_envelope(message)
     async with AgentSessionService.with_session(role=context.role) as service:
-        return await start_agent_target(
+        outcome = await start_agent_target(
             service,
             target=target,
             occurrence_key=event.occurrence_key,
             message=message,
             trigger_chain=extend_trigger_chain((), target.trigger_id),
         )
+    return StartAttempt(outcome)
 
 
 async def _finish(
@@ -461,6 +525,9 @@ async def _finish(
     errors: dict[int, list[str]],
     *,
     hand_off: bool,
+    workspace_id: uuid.UUID,
+    trigger_id: uuid.UUID,
+    row_outcomes: dict[int, RowOutcome],
 ) -> None:
     """Delete the rows whose starts all landed; leave the rest to the dispatcher.
 
@@ -468,11 +535,13 @@ async def _finish(
     ready now, with its attempt given back, for the dispatcher to start the
     extension targets. Fenced on this request's lease, like the dispatcher's
     finish: a row the dispatcher claimed since (only after the lease ran out)
-    is its now.
+    is its now. Rows deleted inline persist drop-only outcomes in the same
+    transaction and emit delivery metrics and terminal-drop alerts after commit.
     """
     delivered = [
         (event.id, event.lease_until) for event in recorded if event.id not in errors
     ]
+    fenced_deleted: set[int] = set()
     if delivered and hand_off:
         await session.execute(
             update(EventOutbox)
@@ -481,10 +550,19 @@ async def _finish(
             .execution_options(synchronize_session=False)
         )
     elif delivered:
-        await session.execute(
-            delete(EventOutbox)
-            .where(tuple_(EventOutbox.id, EventOutbox.next_attempt_at).in_(delivered))
-            .execution_options(synchronize_session=False)
+        fenced_deleted = set(
+            (
+                await session.scalars(
+                    delete(EventOutbox)
+                    .where(
+                        tuple_(EventOutbox.id, EventOutbox.next_attempt_at).in_(
+                            delivered
+                        )
+                    )
+                    .returning(EventOutbox.id)
+                    .execution_options(synchronize_session=False)
+                )
+            ).all()
         )
     for event in recorded:
         if (event_errors := errors.get(event.id)) is None:
@@ -500,7 +578,30 @@ async def _finish(
             )
             .values(last_error="; ".join(event_errors)[:LAST_ERROR_MAX_LENGTH])
         )
+    finalizations = [
+        build_row_finalization(
+            ClaimedRow(
+                id=event.id,
+                workspace_id=workspace_id,
+                kind=TriggerKind.WEBHOOK.value,
+                source_id=None,
+                occurrence_key=event.occurrence_key,
+                payload=event.payload,
+                attempts=1,
+                lease_until=event.lease_until,
+                trigger_id=trigger_id,
+            ),
+            row_outcomes[event.id],
+            is_stopped=False,
+        )
+        for event in recorded
+        if event.id in fenced_deleted and event.id in row_outcomes
+    ]
+    if finalizations:
+        await persist_finalizations(session, finalizations)
     await session.commit()
+    if finalizations:
+        report_finalizations(finalizations)
 
 
 def _run_entry(

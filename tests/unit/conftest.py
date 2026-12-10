@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.api.workflowservice.v1 import StartWorkflowExecutionResponse
 from temporalio.client import Client
@@ -19,8 +20,12 @@ from tests._forms_utils import (
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, INTAKE_SCOPES
+from tracecat.cases.durations.conversion import (
+    MOVE_DONE_SETTING_KEY,
+    record_move_done,
+)
 from tracecat.content_pack.manifest import load_manifest
-from tracecat.db.models import ServiceAccount, User, Workspace
+from tracecat.db.models import PlatformSetting, ServiceAccount, User, Workspace
 from tracecat.dsl._converter import get_data_converter
 from tracecat.storage import blob
 from tracecat.workflow.executions.service import WorkflowExecutionsService
@@ -156,3 +161,16 @@ async def api_key_role(session: AsyncSession, svc_workspace: Workspace) -> Role:
         service_id="tracecat-api",
         scopes=INTAKE_SCOPES,
     )
+
+
+@pytest.fixture
+async def case_duration_move_done(session: AsyncSession):
+    """Record the one-off case duration move as done, so writes convert
+    value-change event anchors to change anchors, as after an upgrade."""
+    await record_move_done(session, skip_event_types=frozenset())
+    await session.commit()
+    yield
+    await session.execute(
+        delete(PlatformSetting).where(PlatformSetting.key == MOVE_DONE_SETTING_KEY)
+    )
+    await session.commit()

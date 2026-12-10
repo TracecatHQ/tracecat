@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import NamedTuple
+from typing import Any, NamedTuple, NotRequired, TypedDict
 
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
@@ -142,3 +142,21 @@ class PreparedAgentTurn:
     agent_preset_version_id: uuid.UUID | None
     backend_id: str
     harness_type: str | None
+
+
+class _CreateClaimKwargs(TypedDict, total=False):
+    """Optional atomic claim columns passed when inserting a new session."""
+
+    curr_run_id: uuid.UUID
+    turn_claim_run_id: str
+
+
+class _TurnClaimValues(TypedDict):
+    """Columns written atomically by the fenced turn-claim UPDATE."""
+
+    curr_run_id: uuid.UUID
+    last_error: None
+    turn_claim_run_id: str
+    agents_binding: NotRequired[dict[str, Any]]
+    trigger_chain: NotRequired[list[uuid.UUID]]
+    source_wf_exec_id: NotRequired[str]

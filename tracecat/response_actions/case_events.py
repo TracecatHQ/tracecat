@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 
+from pydantic import TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +22,6 @@ from temporalio.service import RPCError, RPCStatusCode
 from tracecat.auth.types import Role
 from tracecat.cases.enums import ResponseActivityOutcome
 from tracecat.cases.event_schemas import ResponseActivityVariant, ResponseRunEvent
-from tracecat.cases.events import enqueue_case_event_duration_sync
 from tracecat.change_sets.service import ChangeSetService
 from tracecat.contexts import ctx_run
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
@@ -38,6 +38,9 @@ from tracecat.workflow.executions.enums import TemporalSearchAttr
 
 _INTERVAL = timedelta(seconds=30)
 _START_GRACE = timedelta(minutes=10)
+_RESPONSE_ACTIVITY_ADAPTER: TypeAdapter[ResponseActivityVariant] = TypeAdapter(
+    ResponseActivityVariant
+)
 _OUTCOMES = {
     WorkflowExecutionStatus.COMPLETED: ResponseActivityOutcome.SUCCEEDED,
     WorkflowExecutionStatus.FAILED: ResponseActivityOutcome.FAILED,
@@ -102,7 +105,6 @@ async def record_response_dispatch(
             observed_at=start_failed_at,
             finished_at=start_failed_at,
         )
-    enqueue_case_event_duration_sync(session, workspace_id, case_id, event.type.value)
 
 
 async def prepare_case_response_run(
@@ -165,6 +167,17 @@ def _append_response_outcome(
     started_at: datetime | None = None,
     finished_at: datetime | None = None,
 ) -> None:
+    event = _RESPONSE_ACTIVITY_ADAPTER.validate_python(
+        {**dispatch.data, "type": dispatch.type}
+    )
+    updated = event.model_copy(
+        update={
+            "run_id": run_id,
+            "outcome": outcome,
+            "started_at": started_at,
+            "finished_at": finished_at,
+        }
+    )
     session.add(
         CaseEvent(
             workspace_id=dispatch.workspace_id,
@@ -172,13 +185,12 @@ def _append_response_outcome(
             type=dispatch.type,
             data={
                 **dispatch.data,
-                "run_id": run_id,
-                "outcome": outcome.value,
-                "started_at": started_at.isoformat()
-                if started_at is not None
+                **updated.model_dump(mode="json", include={"run_id", "outcome"}),
+                "started_at": updated.started_at.isoformat()
+                if updated.started_at is not None
                 else None,
-                "finished_at": finished_at.isoformat()
-                if finished_at is not None
+                "finished_at": updated.finished_at.isoformat()
+                if updated.finished_at is not None
                 else None,
             },
             user_id=dispatch.user_id,
@@ -256,9 +268,6 @@ async def _reconcile(
                 run_id=run_id,
                 started_at=started_at,
                 finished_at=finished_at,
-            )
-            enqueue_case_event_duration_sync(
-                session, event.workspace_id, event.case_id, event.type.value
             )
             locked.next_check_at = None
         await session.commit()

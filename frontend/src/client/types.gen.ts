@@ -2321,6 +2321,8 @@ export type AssistantMessage = {
   stop_reason?: string | null
   session_id?: string | null
   uuid?: string | null
+  user_message_uuid?: string | null
+  user_message_uuids?: Array<string> | null
 }
 
 /**
@@ -3486,39 +3488,129 @@ export type CaseDropdownValueSet = {
 }
 
 /**
+ * Which changes count, by who made them and how.
+ *
+ * Changes recorded before change sets existed have no actor, so any actor
+ * or via filter skips them.
+ */
+export type CaseDurationActorFilter = {
+  /**
+   * Match only changes by these actor types. Empty matches any.
+   */
+  types?: Array<ChangeActorType>
+  /**
+   * Match only changes made this way: directly, via a workflow, or via an MCP client. Empty matches any.
+   */
+  via?: Array<CaseDurationChangeVia>
+  /**
+   * Match only a person's changes that replaced an agent's or a workflow's value (human overrides).
+   */
+  overrides_only?: boolean
+}
+
+export type CaseDurationAnchor_Input =
+  | CaseDurationEventAnchor
+  | CaseDurationChangeAnchor_Input
+
+export type CaseDurationAnchor_Output =
+  | CaseDurationEventAnchor
+  | CaseDurationChangeAnchor_Output
+
+/**
  * Strategies for choosing which matching event should anchor a duration.
  */
 export type CaseDurationAnchorSelection = "first" | "last"
 
 /**
- * Create payload for case duration records.
+ * What duration definitions this deployment can store.
  */
-export type CaseDurationCreate = {
+export type CaseDurationCapabilities = {
   /**
-   * Identifier of the case duration definition generating this duration.
+   * Whether definitions can use change anchors (kind: change). False until the upgrade finishes moving existing durations, about a day after upgrading; until then, writes with a change anchor are rejected and event anchors are stored as given.
    */
-  definition_id: string
-  /**
-   * Case event that started the duration, if available.
-   */
-  start_event_id?: string | null
-  /**
-   * Case event that ended the duration, if available.
-   */
-  end_event_id?: string | null
-  /**
-   * Timestamp when the duration began.
-   */
-  started_at?: string | null
-  /**
-   * Timestamp when the duration ended.
-   */
-  ended_at?: string | null
-  /**
-   * Total elapsed time between start and end timestamps.
-   */
-  duration?: string | null
+  change_anchors: boolean
 }
+
+/**
+ * A duration boundary on a change to one case field.
+ *
+ * For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
+ * matches the status changing from new to in progress. The value a change
+ * is from is the value it replaced, as recorded with the change.
+ */
+export type CaseDurationChangeAnchor_Input = {
+  /**
+   * A change anchor matches changes to one case field.
+   */
+  kind?: "change"
+  /**
+   * The field whose change to match: status, priority, severity, verdict, assignee, summary, description, payload or parent; field:<ref> for a custom field; tag:<tag_id> (true when added, false when removed); dropdown:<definition_id> (the option ID); task:*:<attribute> for an attribute of any task; or attachment:*, row:* or sub_case:* for any attachment, linked row or sub-case.
+   */
+  field: string
+  /**
+   * Match only changes from one of these values: the value the change replaced, as recorded with the change. Null in the list matches a field that had no value. Omit to match any value.
+   */
+  from_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes to one of these values. Null in the list matches the field being cleared. Omit to match any value.
+   */
+  to_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes by these actors. Omit to match any.
+   */
+  actor?: CaseDurationActorFilter | null
+  /**
+   * Skip the values a case or task was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only assignee, description, priority, severity, summary, verdict, custom fields (field:<ref>) and task:*:<attribute> for assignee, default_trigger_values, description, priority, response_action_id, title have values set at creation.
+   */
+  ignore_creation?: boolean
+  /**
+   * Whether to use the first or last matching change.
+   */
+  selection?: CaseDurationAnchorSelection
+}
+
+/**
+ * A duration boundary on a change to one case field.
+ *
+ * For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
+ * matches the status changing from new to in progress. The value a change
+ * is from is the value it replaced, as recorded with the change.
+ */
+export type CaseDurationChangeAnchor_Output = {
+  /**
+   * A change anchor matches changes to one case field.
+   */
+  kind?: "change"
+  /**
+   * The field whose change to match: status, priority, severity, verdict, assignee, summary, description, payload or parent; field:<ref> for a custom field; tag:<tag_id> (true when added, false when removed); dropdown:<definition_id> (the option ID); task:*:<attribute> for an attribute of any task; or attachment:*, row:* or sub_case:* for any attachment, linked row or sub-case.
+   */
+  field: string
+  /**
+   * Match only changes from one of these values: the value the change replaced, as recorded with the change. Null in the list matches a field that had no value. Omit to match any value.
+   */
+  from_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes to one of these values. Null in the list matches the field being cleared. Omit to match any value.
+   */
+  to_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes by these actors. Omit to match any.
+   */
+  actor?: CaseDurationActorFilter | null
+  /**
+   * Skip the values a case or task was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only assignee, description, priority, severity, summary, verdict, custom fields (field:<ref>) and task:*:<attribute> for assignee, default_trigger_values, description, priority, response_action_id, title have values set at creation.
+   */
+  ignore_creation?: boolean
+  /**
+   * Whether to use the first or last matching change.
+   */
+  selection?: CaseDurationAnchorSelection
+}
+
+/**
+ * How a change was made, for an anchor's actor filter.
+ */
+export type CaseDurationChangeVia = "direct" | "workflow" | "mcp"
 
 /**
  * Create payload for case duration definitions.
@@ -3533,13 +3625,13 @@ export type CaseDurationDefinitionCreate = {
    */
   description?: string | null
   /**
-   * Event configuration that marks the start of the duration.
+   * The event or field change that starts the duration.
    */
-  start_anchor: CaseDurationEventAnchor
+  start_anchor: CaseDurationAnchor_Input
   /**
-   * Event configuration that marks the end of the duration.
+   * The event or field change that ends the duration.
    */
-  end_anchor: CaseDurationEventAnchor
+  end_anchor: CaseDurationAnchor_Input
 }
 
 /**
@@ -3555,13 +3647,13 @@ export type CaseDurationDefinitionRead = {
    */
   description?: string | null
   /**
-   * Event configuration that marks the start of the duration.
+   * The event or field change that starts the duration.
    */
-  start_anchor: CaseDurationEventAnchor
+  start_anchor: CaseDurationAnchor_Output
   /**
-   * Event configuration that marks the end of the duration.
+   * The event or field change that ends the duration.
    */
-  end_anchor: CaseDurationEventAnchor
+  end_anchor: CaseDurationAnchor_Output
   id: string
 }
 
@@ -3571,14 +3663,18 @@ export type CaseDurationDefinitionRead = {
 export type CaseDurationDefinitionUpdate = {
   name?: string | null
   description?: string | null
-  start_anchor?: CaseDurationEventAnchor | null
-  end_anchor?: CaseDurationEventAnchor | null
+  start_anchor?: CaseDurationAnchor_Input | null
+  end_anchor?: CaseDurationAnchor_Input | null
 }
 
 /**
  * Selection criteria describing an event boundary for a duration.
  */
 export type CaseDurationEventAnchor = {
+  /**
+   * An event anchor matches case events by type.
+   */
+  kind?: "event"
   /**
    * Case event type that should be matched for this anchor.
    */
@@ -3620,13 +3716,17 @@ export type CaseDurationEventFilters = {
 }
 
 /**
- * A case's duration for one definition.
+ * A case's duration for one definition, computed from the case's events.
  *
- * The list and get endpoints return durations computed from the case's
- * events. The deprecated create and update endpoints return the stored
- * record they wrote.
+ * ``id`` equals ``definition_id``. It is kept so clients that read it keep
+ * working.
  */
 export type CaseDurationRead = {
+  /**
+   * The duration definition's ID, the same as definition_id.
+   */
+  id: string
+  case_id: string
   /**
    * Identifier of the case duration definition generating this duration.
    */
@@ -3651,30 +3751,16 @@ export type CaseDurationRead = {
    * Total elapsed time between start and end timestamps.
    */
   duration?: string | null
-  /**
-   * The case's stored duration record ID for this definition. When the case has no stored record, the duration definition's ID, the same as definition_id.
-   */
-  id: string
-  case_id: string
 }
 
 /**
- * A per-case duration record's values.
+ * A stored per-case duration record's values.
+ *
+ * Historical: recorded by versions that stored durations. No longer
+ * written.
  */
 export type CaseDurationSnapshot = {
   definition_id: string
-  start_event_id?: string | null
-  end_event_id?: string | null
-  started_at?: string | null
-  ended_at?: string | null
-  duration?: string | null
-}
-
-/**
- * Patch payload for case duration records.
- */
-export type CaseDurationUpdate = {
-  definition_id?: string | null
   start_event_id?: string | null
   end_event_id?: string | null
   started_at?: string | null
@@ -4300,7 +4386,7 @@ export type CaseSearchRequest = {
   field_ids?: Array<string> | null
   include_durations?: boolean
   /**
-   * With include_durations, compute only these duration definitions. Omit to compute every definition; unknown IDs are ignored.
+   * Compute only these duration definitions; giving them turns on include_durations. Omit to compute every definition; unknown IDs are ignored.
    */
   duration_definition_ids?: Array<string> | null
   include_payload?: boolean
@@ -5340,6 +5426,8 @@ export type ChangeSetRead = {
    */
   tool_call_id?: string | null
 }
+
+export type ChangeValue = string | number | boolean | null
 
 /**
  * How the actor made a change, when not directly.
@@ -7544,7 +7632,10 @@ export type DropdownValueChangedEventRead = {
 }
 
 /**
- * Event for when a case's duration record is added, edited or removed.
+ * Event for when a stored duration record was added, edited or removed.
+ *
+ * Historical: recorded by versions that stored durations. No longer
+ * written.
  */
 export type DurationChangedEventRead = {
   /**
@@ -13109,6 +13200,8 @@ export type ResultMessage = {
   uuid?: string | null
   terminal_reason?: string | null
   origin?: MessageOrigin | null
+  user_message_uuid?: string | null
+  user_message_uuids?: Array<string> | null
 }
 
 /**
@@ -13179,7 +13272,6 @@ export type Role = {
     | "tracecat-cli"
     | "tracecat-executor"
     | "tracecat-agent-executor"
-    | "tracecat-case-duration-sync"
     | "tracecat-case-triggers"
     | "tracecat-llm-gateway"
     | "tracecat-mcp"
@@ -13201,7 +13293,6 @@ export type service_id =
   | "tracecat-cli"
   | "tracecat-executor"
   | "tracecat-agent-executor"
-  | "tracecat-case-duration-sync"
   | "tracecat-case-triggers"
   | "tracecat-llm-gateway"
   | "tracecat-mcp"
@@ -13538,6 +13629,7 @@ export type RuntimeErrorKind =
   | "agent.provider.credentials_missing"
   | "agent.preparation.failed"
   | "agent.session.initialization_failed"
+  | "agent.session.busy"
   | "agent.llm.gateway_auth_failed"
   | "agent.llm.provider_auth_failed"
   | "agent.llm.budget_exceeded"
@@ -15333,6 +15425,8 @@ export type StreamEvent = {
     [key: string]: unknown
   }
   parent_tool_use_id?: string | null
+  user_message_uuid?: string | null
+  user_message_uuids?: Array<string> | null
 }
 
 /**
@@ -22070,6 +22164,13 @@ export type CaseDurationsCreateCaseDurationDefinitionData = {
 export type CaseDurationsCreateCaseDurationDefinitionResponse =
   CaseDurationDefinitionRead
 
+export type CaseDurationsGetCaseDurationCapabilitiesData = {
+  workspaceId: string
+}
+
+export type CaseDurationsGetCaseDurationCapabilitiesResponse =
+  CaseDurationCapabilities
+
 export type CaseDurationsGetCaseDurationDefinitionData = {
   durationId: string
   workspaceId: string
@@ -22101,14 +22202,6 @@ export type CaseDurationsListCaseDurationsData = {
 
 export type CaseDurationsListCaseDurationsResponse = Array<CaseDurationRead>
 
-export type CaseDurationsCreateCaseDurationData = {
-  caseId: string
-  requestBody: CaseDurationCreate
-  workspaceId: string
-}
-
-export type CaseDurationsCreateCaseDurationResponse = CaseDurationRead
-
 export type CaseDurationsGetCaseDurationData = {
   caseId: string
   durationId: string
@@ -22116,23 +22209,6 @@ export type CaseDurationsGetCaseDurationData = {
 }
 
 export type CaseDurationsGetCaseDurationResponse = CaseDurationRead
-
-export type CaseDurationsUpdateCaseDurationData = {
-  caseId: string
-  durationId: string
-  requestBody: CaseDurationUpdate
-  workspaceId: string
-}
-
-export type CaseDurationsUpdateCaseDurationResponse = CaseDurationRead
-
-export type CaseDurationsDeleteCaseDurationData = {
-  caseId: string
-  durationId: string
-  workspaceId: string
-}
-
-export type CaseDurationsDeleteCaseDurationResponse = void
 
 export type CaseTagsListCaseTagsData = {
   workspaceId: string
@@ -30286,6 +30362,21 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/case-durations/capabilities": {
+    get: {
+      req: CaseDurationsGetCaseDurationCapabilitiesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseDurationCapabilities
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/workspaces/{workspace_id}/case-durations/{duration_id}": {
     get: {
       req: CaseDurationsGetCaseDurationDefinitionData
@@ -30341,19 +30432,6 @@ export type $OpenApiTs = {
         422: HTTPValidationError
       }
     }
-    post: {
-      req: CaseDurationsCreateCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
   }
   "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}": {
     get: {
@@ -30363,32 +30441,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: CaseDurationsUpdateCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseDurationsDeleteCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
         /**
          * Validation Error
          */

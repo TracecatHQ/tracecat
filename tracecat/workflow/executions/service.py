@@ -126,7 +126,7 @@ from tracecat.workflow.executions.schemas import (
     WorkflowExecutionStatusLiteral,
 )
 from tracecat.workflow.executions.trigger_link import trigger_id_pairs
-from tracecat.workflow.executions.types import StartOutcome
+from tracecat.workflow.executions.types import RunInputsAndResult, StartOutcome
 from tracecat.workspaces.schemas import WorkspaceSettings
 from tracecat.workspaces.service import WorkspaceService
 
@@ -1057,7 +1057,7 @@ class WorkflowExecutionsService:
 
     async def get_run_inputs_and_result(
         self, wf_exec_id: WorkflowExecutionID, *, with_result: bool = True
-    ) -> tuple[Any, Any]:
+    ) -> RunInputsAndResult:
         """The trigger inputs a completed run started with and what it returned.
 
         Args:
@@ -1073,7 +1073,7 @@ class WorkflowExecutionsService:
         if execution.status is not WorkflowExecutionStatus.COMPLETED:
             raise ValueError("Only a completed run has inputs and a result to read.")
         handle = self.handle(wf_exec_id)
-        inputs: Any = None
+        inputs: object = None
         async for event in handle.fetch_history_events():
             if event.event_type is EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED:
                 attrs = event.workflow_execution_started_event_attributes
@@ -1084,9 +1084,9 @@ class WorkflowExecutionsService:
                     DSLRunArgs(**run_args_data).trigger_inputs
                 )
             break
-        result: Any = None
+        result: object = None
         if not with_result:
-            return inputs, result
+            return RunInputsAndResult(inputs=inputs, result=result)
         async for event in handle.fetch_history_events(
             event_filter_type=WorkflowHistoryEventFilterType.CLOSE_EVENT
         ):
@@ -1103,7 +1103,7 @@ class WorkflowExecutionsService:
                     raise ValueError("The run's result can no longer be read.") from e
             else:
                 result = await get_result(event)
-        return inputs, result
+        return RunInputsAndResult(inputs=inputs, result=result)
 
     async def get_rerun_source(self, wf_exec_id: WorkflowExecutionID) -> RerunSource:
         """Collect the trigger inputs and reusable action results of a past run.

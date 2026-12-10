@@ -245,9 +245,8 @@ def scrub_prefork_state() -> None:
         license_check.http_handler.client.close()
         license_check.http_handler = None  # ty: ignore[invalid-assignment]
 
-    proxy_server.jwt_handler.http_handler = None  # ty: ignore[invalid-assignment]
+    proxy_server.jwt_http_handler.client = None  # ty: ignore[invalid-assignment]
     litellm.vertex_fine_tuning_apis_instance.async_handler = None
-    litellm.vertex_ai_files_instance.async_httpx_client = None  # ty: ignore[invalid-assignment]
     litellm.bedrock_files_instance.async_httpx_client = None  # ty: ignore[invalid-assignment]
     proxy_server.proxy_logging_obj.slack_alerting_instance.async_http_handler = None  # ty: ignore[invalid-assignment]
 
@@ -296,13 +295,10 @@ def rehydrate_worker_state() -> None:
     proxy_server._license_check.http_handler = HTTPHandler(
         timeout=NON_LLM_CONNECTION_TIMEOUT
     )
-    proxy_server.jwt_handler.http_handler = HttpxHTTPHandler()
+    proxy_server.jwt_http_handler.client = HttpxHTTPHandler().client
     litellm.vertex_fine_tuning_apis_instance.async_handler = get_async_httpx_client(
         llm_provider=litellm.LlmProviders.VERTEX_AI,
         params={"timeout": 600.0},
-    )
-    litellm.vertex_ai_files_instance.async_httpx_client = get_async_httpx_client(
-        llm_provider=litellm.LlmProviders.VERTEX_AI,
     )
     litellm.bedrock_files_instance.async_httpx_client = get_async_httpx_client(
         llm_provider=litellm.LlmProviders.BEDROCK,

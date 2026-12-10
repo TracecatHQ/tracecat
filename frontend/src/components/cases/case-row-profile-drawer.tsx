@@ -41,6 +41,10 @@ import { useCaseRowsPagination } from "@/hooks/pagination/use-case-rows-paginati
 
 type ProfileTab = "entity" | "related-cases"
 
+function isProfileTab(value: string): value is ProfileTab {
+  return value === "entity" || value === "related-cases"
+}
+
 /** Matches the action panel's tabs in the workflow builder. */
 const PROFILE_TAB_TRIGGER_CLASS =
   "flex h-full min-w-24 items-center justify-center rounded-none py-0 text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
@@ -377,7 +381,9 @@ function CaseRowProfileDrawerContent({
         </div>
         <Tabs
           value={tab}
-          onValueChange={(value) => setTab(value as ProfileTab)}
+          onValueChange={(value) => {
+            if (isProfileTab(value)) setTab(value)
+          }}
         >
           <TabsList className="h-8 w-full justify-start rounded-none bg-transparent p-0 px-2">
             <TabsTrigger value="entity" className={PROFILE_TAB_TRIGGER_CLASS}>

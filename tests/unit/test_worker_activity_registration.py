@@ -25,6 +25,7 @@ from tracecat.agent.preset.activities import (
     resolve_agent_preset_version_ref_activity,
 )
 from tracecat.agent.worker import get_activities as get_agent_worker_activities
+from tracecat.cases.durations import move as case_duration_move
 from tracecat.cases.triggers import dispatcher as case_trigger_dispatcher
 from tracecat.cases.triggers.dispatcher import CaseTriggerDispatcher
 from tracecat.dsl.init_activities import resolve_run_limits_activity
@@ -99,6 +100,10 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     # Partition maintenance is a plain task, not a Temporal workflow.
     partitions = AsyncMock(side_effect=lambda *_: _started("partitions"))
     monkeypatch.setattr(row_change_partitions, "run_partition_maintenance", partitions)
+    # The one-off duration move is a workflow started once; don't run it here.
+    monkeypatch.setattr(
+        case_duration_move, "start_move_unless_done", AsyncMock(return_value=False)
+    )
     captured: dict[str, object] = {}
 
     class _FakeWorker:

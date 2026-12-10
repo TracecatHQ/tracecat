@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping, Sequence
-from datetime import datetime
 from typing import Any
 
 import orjson
@@ -15,6 +14,7 @@ from tracecat.content_pack.types import (
     Connection,
     ConnectionFacts,
     OAuthAuth,
+    OAuthIntegrationFingerprint,
     SecretAuth,
 )
 from tracecat.db.models import OAuthIntegration, Secret, WorkspaceVariable
@@ -97,9 +97,7 @@ class ContentPackFactsService(BaseWorkspaceService):
                 )
             ).tuples()
         }
-        integrations: dict[
-            str, list[tuple[str, IntegrationStatus, datetime | None, bytes]]
-        ] = {}
+        integrations: dict[str, list[OAuthIntegrationFingerprint]] = {}
         for integration in (
             await self.session.execute(
                 select(OAuthIntegration).where(
@@ -109,11 +107,13 @@ class ContentPackFactsService(BaseWorkspaceService):
             )
         ).scalars():
             integrations.setdefault(integration.provider_id, []).append(
-                (
-                    str(integration.id),
-                    integration.status,
-                    integration.expires_at,
-                    hashlib.sha256(integration.encrypted_access_token).digest(),
+                OAuthIntegrationFingerprint(
+                    integration_id=str(integration.id),
+                    status=integration.status,
+                    expires_at=integration.expires_at,
+                    access_token_digest=hashlib.sha256(
+                        integration.encrypted_access_token
+                    ).digest(),
                 )
             )
         variables = {
@@ -205,9 +205,7 @@ class ContentPackFactsService(BaseWorkspaceService):
 def _fingerprint(
     connection: Connection,
     secrets: Mapping[str, tuple[str, bytes]],
-    integrations: Mapping[
-        str, Sequence[tuple[str, IntegrationStatus, datetime | None, bytes]]
-    ],
+    integrations: Mapping[str, Sequence[OAuthIntegrationFingerprint]],
     variables: Mapping[str, tuple[str, Mapping[str, Any] | None]],
 ) -> str:
     digest = hashlib.sha256()
@@ -222,22 +220,19 @@ def _fingerprint(
                 if not states:
                     digest.update(f"oauth:{auth.provider_id}:absent".encode())
                 else:
-                    for (
-                        integration_id,
-                        status,
-                        expires_at,
-                        access_token_digest,
-                    ) in sorted(states, key=lambda state: state[0]):
+                    for state in sorted(states, key=lambda item: item.integration_id):
                         expiry = (
-                            expires_at.isoformat() if expires_at is not None else None
+                            state.expires_at.isoformat()
+                            if state.expires_at is not None
+                            else None
                         )
                         digest.update(
                             (
-                                f"oauth:{auth.provider_id}:{integration_id}:{status}:"
-                                f"{expiry}:"
+                                f"oauth:{auth.provider_id}:{state.integration_id}:"
+                                f"{state.status}:{expiry}:"
                             ).encode()
                         )
-                        digest.update(access_token_digest)
+                        digest.update(state.access_token_digest)
         digest.update(b"\0")
     if connection.settings is not None:
         variable_id, values = variables.get(

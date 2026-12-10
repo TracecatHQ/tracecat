@@ -1876,7 +1876,7 @@ async def test_execute_user_mcp_raises_stdio_tool_error_result(
     stdio_backend: _FakeStdioBackend,
 ) -> None:
     stdio_backend.result = CallToolResult(
-        content=[TextContent(type="text", text="no such file")], isError=True
+        content=[TextContent(type="text", text="no such file")], is_error=True
     )
 
     with pytest.raises(ToolError, match="no such file"):

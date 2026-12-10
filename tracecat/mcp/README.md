@@ -350,7 +350,7 @@ once the chain reaches the maximum length (10).
 ## Case search
 
 - `search_cases(..., search_mode="full_text", cap_broad_matches=True, include_count=False)` ranks only the 10,000 newest matches when a keyword matches more cases than that, in relevance order. Broad keywords then return in milliseconds instead of seconds at large case counts, but older matches are left out. Pass `order_by` (for example `created_at`) to page through every match, and pass the flag again with each cursor. `include_count`'s `total_estimate` stays exact, so it still reads every match.
-- `search_cases(..., include_durations=True, duration_definition_ids=[...])` computes only those duration definitions for each case; omit `duration_definition_ids` to compute every definition. Durations need the case add-ons entitlement: without it, `include_durations=True` returns no durations. Durations are computed from case events on each call, so asking for fewer definitions is cheaper. A duration's `definition_id` identifies its definition; its `id` is the case's stored duration record ID, or the definition ID when the case has none.
+- `search_cases(..., include_durations=True, duration_definition_ids=[...])` computes only those duration definitions for each case; omit `duration_definition_ids` to compute every definition. Durations need the case add-ons entitlement: without it, `include_durations=True` returns no durations. Durations are computed from case events on each call, so asking for fewer definitions is cheaper. Each case has one duration per definition, in definition order (oldest first); a duration's `id` and `definition_id` are both its definition's ID.
 
 ## Case verdict
 
@@ -487,6 +487,17 @@ Case field and table `type` values are:
 - `JSONB`
 - `SELECT`
 - `MULTI_SELECT`
+
+## Case duration tools
+
+A case duration is the time from a start anchor to an end anchor on each case, computed when read (`search_cases` with `include_durations`, or with `duration_definition_ids`, which turns it on). All need the case add-ons entitlement.
+
+- `list_case_duration_definitions(workspace_id, limit=20, cursor=None)` and `get_case_duration_definition(workspace_id, definition_id)` need `case:read`.
+- `get_case_duration_capabilities(workspace_id)` needs `case:read`. It returns `change_anchors`, which is false until the upgrade finishes moving existing durations; until then, use event anchors.
+- `create_case_duration_definition(workspace_id, name, start_anchor, end_anchor, description=None)` needs `case:create`.
+- `update_case_duration_definition(workspace_id, definition_id, name=None, description=None, start_anchor=None, end_anchor=None)` needs `case:update`. Pass `description=""` to clear the description. The next read uses the new definition over each case's whole history.
+- An anchor is an event anchor (`{"kind": "event", "event_type": "case_created"}`, for occurrences such as case created, case viewed and comments) or a change anchor on one field (`{"kind": "change", "field": "status", "from_values": ["new"], "to_values": ["in_progress"], "actor": {"types": ["user"], "via": ["direct"]}}`). A change anchor's `from_values` match the value a change replaced, as recorded with the change. Change anchors match only cases with recorded change lines; older cases match once the background worker's backfill has recorded theirs, which runs automatically after the upgrade. Changes recorded before change sets existed have no actor and never match an actor filter. `ignore_creation` skips the values a case or task was created with. Change anchors are accepted only once the upgrade finishes moving existing durations, about a day after upgrading; until then, create and update reject them with a validation error. After that move, an event anchor on a value change (such as `status_changed`, but not `tag_added` or `tag_removed`) is computed from change lines, but list and get still return it as the event anchor it was written as, and sending it back keeps it as it is stored.
+- There is no delete tool; delete definitions in the UI or REST API.
 
 ## Case dropdown tools
 

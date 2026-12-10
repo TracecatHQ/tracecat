@@ -259,7 +259,7 @@ async def start_check_run(
         case_id = await case_of_response_run(
             service.session, service.workspace_id, params.wf_exec_id, correlation_id
         )
-    action_args, payload = build_call_payload(
+    built = build_call_payload(
         check_target,
         check_args,
         call=ResponseActionCallKind.CHECK,
@@ -271,7 +271,8 @@ async def start_check_run(
     target = await service.build_call_target(
         response_action,
         ResponseActionCallKind.CHECK,
-        action_args=action_args,
+        action_args=built.action_args,
+        agent_prompt=built.agent_prompt,
         case_id=case_id,
     )
 
@@ -291,7 +292,7 @@ async def start_check_run(
         service,
         executions,
         target,
-        payload,
+        built.payload,
         correlation_id=correlation_id,
         case_id=case_id,
         case_event=check_event,

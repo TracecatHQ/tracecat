@@ -425,6 +425,10 @@ class ScheduleTriggerConfigRead(_ScheduleSettings):
     )
 
 
+def _default_webhook_methods() -> list[WebhookMethod]:
+    return ["POST"]
+
+
 class WebhookTriggerConfig(Schema):
     """Run a workflow for each request to its webhook URL.
 
@@ -441,10 +445,10 @@ class WebhookTriggerConfig(Schema):
         description="The workflow whose webhook this is. Fixed after create."
     )
     methods: list[WebhookMethod] = Field(
-        default_factory=lambda: ["POST"],
+        default_factory=_default_webhook_methods,
         min_length=1,
         description="HTTP methods the webhook accepts",
-    )  # ty: ignore[invalid-assignment]
+    )
     allowlisted_cidrs: list[str] = Field(
         default_factory=list,
         description="IPv4 or IPv6 addresses or CIDR ranges allowed to call the webhook."

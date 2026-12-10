@@ -115,10 +115,6 @@ export const CASE_EVENT_OPTIONS: CaseEventOption[] = [
   },
 ]
 
-export const CASE_EVENT_VALUES = CASE_EVENT_OPTIONS.map(
-  (option) => option.value
-) as [CaseEventType, ...CaseEventType[]]
-
 export const CASE_DURATION_SELECTION_OPTIONS: Array<{
   value: CaseDurationAnchorSelection
   label: string

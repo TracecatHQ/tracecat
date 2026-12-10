@@ -38,6 +38,7 @@ from opentelemetry.trace import (
 )
 from pydantic import HttpUrl
 from temporalio.exceptions import ApplicationError
+from temporalio.testing import ActivityEnvironment
 from tracecat_ee.agent import activities as agent_activities
 from tracecat_ee.agent.activities import (
     AgentActivities,
@@ -2116,6 +2117,22 @@ def _agent_session(**attrs: object) -> MagicMock:
     return agent_session
 
 
+def _mock_claim_session(
+    workspace_id: uuid.UUID | None,
+    active_stream_id: uuid.UUID | None = None,
+) -> MagicMock:
+    db_session = MagicMock()
+    claimed_row = SimpleNamespace(
+        workspace_id=workspace_id,
+        active_stream_id=active_stream_id,
+    )
+    execute_result = MagicMock()
+    execute_result.one_or_none.return_value = claimed_row
+    db_session.execute = AsyncMock(return_value=execute_result)
+    db_session.commit = AsyncMock()
+    return db_session
+
+
 class TestCreateSessionActivity:
     """Tests for create_session_activity."""
 
@@ -2173,34 +2190,36 @@ class TestCreateSessionActivity:
             trigger_chain=chain,
             curr_run_id=uuid.uuid4(),
         )
-        mock_agent_session = _agent_session()
+        mock_agent_session = _agent_session(
+            workspace_id=mock_role.workspace_id, active_stream_id=None
+        )
+        session_service.workspace_id = mock_role.workspace_id
         session_service.get_or_create_session.return_value = (
             mock_agent_session,
             created,
         )
-        session_service.stage_trigger_chain = MagicMock(return_value=True)
+        session_service.session = _mock_claim_session(mock_role.workspace_id)
         calls = MagicMock()
-        session_service.session = MagicMock()
-        session_service.session.commit = AsyncMock()
-        calls.attach_mock(session_service.stage_trigger_chain, "stage")
+        calls.attach_mock(session_service.session.execute, "execute")
         calls.attach_mock(session_service.session.commit, "commit")
 
-        result = await create_session_activity(input)
+        env = ActivityEnvironment()
+        result = await env.run(create_session_activity, input)
 
         assert result.success is True
         create_call = session_service.get_or_create_session.await_args
         assert create_call is not None
         assert create_call.kwargs["trigger_chain"] == chain
-        assert mock_agent_session.curr_run_id == input.curr_run_id
+        assert create_call.kwargs["curr_run_id"] == input.curr_run_id
+        assert create_call.kwargs["turn_claim_run_id"] == env.info.workflow_run_id
         if created:
-            session_service.stage_trigger_chain.assert_not_called()
+            session_service.session.execute.assert_not_awaited()
         else:
-            session_service.stage_trigger_chain.assert_called_once_with(
-                mock_agent_session, chain
-            )
-            # Staged, then committed with the turn claim.
+            session_service.session.execute.assert_awaited_once()
+            claim_stmt = session_service.session.execute.await_args.args[0]
+            assert claim_stmt.compile().params["trigger_chain"] == chain
             names = [c[0] for c in calls.mock_calls]
-            assert names.index("stage") < names.index("commit")
+            assert names.index("execute") < names.index("commit")
 
     @pytest.mark.anyio
     async def test_a_refused_continuation_keeps_the_session_chain(
@@ -2232,13 +2251,13 @@ class TestCreateSessionActivity:
             False,
         )
         session_service.stage_trigger_chain = MagicMock(return_value=True)
-        session_service.session = MagicMock()
-        session_service.session.commit = AsyncMock()
+        session_service.session = _mock_claim_session(mock_role.workspace_id)
 
         with pytest.raises(ApplicationError):
-            await create_session_activity(input)
+            await ActivityEnvironment().run(create_session_activity, input)
 
-        session_service.stage_trigger_chain.assert_not_called()
+        session_service.session.execute.assert_not_awaited()
+        session_service.session.commit.assert_not_awaited()
         session_service.adopt_trigger_chain.assert_not_awaited()
 
     @pytest.mark.anyio
@@ -2255,12 +2274,12 @@ class TestCreateSessionActivity:
         mock_agent_session = _agent_session(
             id=mock_session_id, workspace_id=workspace_id, active_stream_id=stream_id
         )
+        session_service.workspace_id = workspace_id
         session_service.get_or_create_session.return_value = (
             mock_agent_session,
             False,
         )
-        session_service.session = MagicMock()
-        session_service.session.commit = AsyncMock()
+        session_service.session = _mock_claim_session(workspace_id, stream_id)
         stream = MagicMock()
         stream.clear_buffer = AsyncMock()
         publish = AsyncMock()
@@ -2276,14 +2295,15 @@ class TestCreateSessionActivity:
             ),
             patch("tracecat.agent.session.activities.publish_session_event", publish),
         ):
-            result = await create_session_activity(
+            result = await ActivityEnvironment().run(
+                create_session_activity,
                 CreateSessionInput(
                     role=mock_role,
                     session_id=mock_session_id,
                     entity_type=AgentSessionEntity.AGENT_PRESET,
                     entity_id=uuid.uuid4(),
                     curr_run_id=run_id,
-                )
+                ),
             )
 
         assert result.success is True
@@ -2319,10 +2339,10 @@ class TestCreateSessionActivity:
         user_role = mock_role.model_copy(update={"type": "user"})
         assert user_role.user_id is not None
         run_id = uuid.uuid4()
+        session_service.workspace_id = user_role.workspace_id
         session_service.get_or_create_session.return_value = (_agent_session(), False)
         session_service.get_session.return_value = _agent_session()
-        session_service.session = MagicMock()
-        session_service.session.commit = AsyncMock()
+        session_service.session = _mock_claim_session(user_role.workspace_id)
         pushed: list[RunUpdate] = []
 
         class _Notifier:
@@ -2345,7 +2365,8 @@ class TestCreateSessionActivity:
                 "tracecat.agent.session.activities.publish_session_event", AsyncMock()
             ),
         ):
-            result = await create_session_activity(
+            result = await ActivityEnvironment().run(
+                create_session_activity,
                 CreateSessionInput(
                     role=user_role,
                     session_id=mock_session_id,
@@ -2354,7 +2375,7 @@ class TestCreateSessionActivity:
                     entity_id=uuid.uuid4(),
                     curr_run_id=run_id,
                     initial_user_prompt="Check the alert",
-                )
+                ),
             )
 
         assert result.channel_linked is True
@@ -2561,9 +2582,9 @@ class TestCreateSessionActivity:
         linked: bool,
     ):
         run_id = uuid.uuid4()
+        session_service.workspace_id = mock_role.workspace_id
         session_service.get_session.return_value = _agent_session()
-        session_service.session = MagicMock()
-        session_service.session.commit = AsyncMock()
+        session_service.session = _mock_claim_session(mock_role.workspace_id)
         push = AsyncMock(return_value=[None])
         with (
             patch(
@@ -2575,7 +2596,8 @@ class TestCreateSessionActivity:
             ),
             patch("tracecat.agent.session.activities.push_updates", push),
         ):
-            result = await create_session_activity(
+            result = await ActivityEnvironment().run(
+                create_session_activity,
                 CreateSessionInput(
                     role=mock_role,
                     session_id=mock_session_id,
@@ -2583,7 +2605,7 @@ class TestCreateSessionActivity:
                     entity_type=AgentSessionEntity.WORKFLOW,
                     entity_id=uuid.uuid4(),
                     curr_run_id=run_id,
-                )
+                ),
             )
 
         assert result.channel_linked is linked

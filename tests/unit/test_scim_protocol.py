@@ -149,8 +149,10 @@ async def client(
     app.dependency_overrides[get_async_session] = override_session
     _install_handlers(app)
 
+    # Unhandled server errors raise in the test, so a failure shows their
+    # traceback instead of a bare "Internal Server Error" body.
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        transport=httpx.ASGITransport(app=app),
         base_url="http://test",
     ) as test_client:
         yield test_client

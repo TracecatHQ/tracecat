@@ -7,7 +7,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.content_pack.types import (
     ConnectionStatus,
@@ -49,6 +49,15 @@ class ConnectionTestRead(BaseModel):
     http_status: int | None = Field(default=None)
     message: str
     tested_at: datetime
+
+
+class StoredConnectionTest(BaseModel):
+    """Persisted advisory connection test paired with its credential fingerprint."""
+
+    model_config = ConfigDict(frozen=True)
+
+    result: ConnectionTestRead
+    fingerprint: str
 
 
 class CategoryRead(BaseModel):

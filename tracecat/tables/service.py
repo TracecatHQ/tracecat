@@ -104,7 +104,7 @@ from tracecat.tables.common import (
 from tracecat.tables.common import (
     validate_identifier as validate_identifier,
 )
-from tracecat.tables.enums import SqlType, TableSchemaEventType
+from tracecat.tables.enums import SqlType, TableErrorCode, TableSchemaEventType
 from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.exporter import CSVExporter
 from tracecat.tables.importer import (
@@ -135,6 +135,7 @@ from tracecat.tables.triggers import (
     lock_rows,
     plan_table_triggers,
 )
+from tracecat.tables.types import ColumnSettings, TableSettings
 from tracecat.triggers.enums import TableTriggerOperation
 from tracecat.workspace_sync.enums import SyncResourceType
 
@@ -284,7 +285,7 @@ async def assign_dynamic_owner(
     )
 
 
-def _column_settings(column: TableColumn) -> dict[str, Any]:
+def _column_settings(column: TableColumn) -> ColumnSettings:
     """A column's settings by name, for diffing an update into schema events."""
     return {
         "name": column.name,
@@ -998,7 +999,7 @@ class BaseTablesService(BaseWorkspaceService):
                 f"Table name '{table_name}' uses the reserved "
                 f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources",
                 detail={
-                    "code": "reserved_builtin_prefix",
+                    "code": TableErrorCode.RESERVED_BUILTIN_PREFIX.value,
                     "prefix": BUILTIN_NAME_PREFIX,
                 },
             )
@@ -1135,7 +1136,7 @@ class BaseTablesService(BaseWorkspaceService):
                     f"Table name '{sanitized_new_name}' uses the reserved "
                     f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources",
                     detail={
-                        "code": "reserved_builtin_prefix",
+                        "code": TableErrorCode.RESERVED_BUILTIN_PREFIX.value,
                         "prefix": BUILTIN_NAME_PREFIX,
                     },
                 )
@@ -1157,12 +1158,17 @@ class BaseTablesService(BaseWorkspaceService):
                 )
                 raise
             set_fields["name"] = sanitized_new_name
-        # TableUpdate fields are Table attributes of the same name; read them
-        # by name so every setting an update sets is recorded.
-        change = changed({key: getattr(table, key) for key in set_fields}, set_fields)
-        # Update DB Table
-        for key, value in set_fields.items():
-            setattr(table, key, value)
+        old_settings: TableSettings = {}
+        new_settings: TableSettings = {}
+        if "name" in set_fields:
+            old_settings["name"] = table.name
+            new_settings["name"] = set_fields["name"]
+            table.name = set_fields["name"]
+        if "audit_enabled" in set_fields:
+            old_settings["audit_enabled"] = table.audit_enabled
+            new_settings["audit_enabled"] = set_fields["audit_enabled"]
+            table.audit_enabled = set_fields["audit_enabled"]
+        change = changed(old_settings, new_settings)
 
         if change is not None:
             await self.schema_events.record(
@@ -2462,7 +2468,7 @@ class BaseTablesService(BaseWorkspaceService):
             raise ValueError(f"Invalid order_by column: {sort_column}") from e
 
         if sort_column == "id":
-            sort_type: sa.types.TypeEngine = sa.Uuid()
+            sort_type: sa.types.TypeEngine[Any] = sa.Uuid()
         elif sort_column in {"created_at", "updated_at"}:
             sort_type = sa.TIMESTAMP(timezone=True)
         else:
@@ -2471,7 +2477,7 @@ class BaseTablesService(BaseWorkspaceService):
             )
             sort_type = self._sa_type_for_column(SqlType(table_column.type))
 
-        sort_col = sa.column(self._sanitize_identifier(sort_column), sort_type)  # ty: ignore[invalid-argument-type]
+        sort_col = sa.column(self._sanitize_identifier(sort_column), sort_type)
         id_col = sa.column("id", sa.Uuid())
 
         # ``reverse`` remains accepted at the service boundary for compatibility;

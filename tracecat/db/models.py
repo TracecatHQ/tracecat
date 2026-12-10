@@ -6,7 +6,7 @@ import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from fastapi_users.db import (
@@ -464,6 +464,16 @@ def _to_dict(instance: RecordModel) -> dict[str, Any]:
 class OAuthAccount(SQLAlchemyBaseOAuthAccountTableUUID, Base):
     __tablename__ = "oauth_account"
     __table_args__ = (Index("ix_oauth_account_user_id", "user_id"),)
+
+    if TYPE_CHECKING:
+        id: Mapped[uuid.UUID]
+        user_id: Mapped[uuid.UUID]
+        oauth_name: Mapped[str]
+        access_token: Mapped[str]
+        expires_at: Mapped[int | None]
+        refresh_token: Mapped[str | None]
+        account_id: Mapped[str]
+        account_email: Mapped[str]
 
     user: Mapped[User] = relationship(back_populates="oauth_accounts")
 
@@ -971,6 +981,11 @@ class User(SQLAlchemyBaseUserTableUUID, Base):
 class AccessToken(SQLAlchemyBaseAccessTokenTableUUID, Base):
     __tablename__ = "access_token"
     __table_args__ = (Index("ix_access_token_user_id", "user_id"),)
+
+    if TYPE_CHECKING:
+        token: Mapped[str]
+        created_at: Mapped[datetime]
+        user_id: Mapped[uuid.UUID]
 
     id: Mapped[uuid.UUID] = mapped_column(UUID, unique=True, default=uuid.uuid4)
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
@@ -2694,6 +2709,73 @@ class TriggerEmissionReceipt(Base):
     )
 
 
+TRIGGER_DISPATCH_OUTCOME_STATUS_CHECK = "status = 'dropped'"
+
+
+class TriggerDispatchOutcome(Base):
+    """Durable drop record for one ``event_outbox`` row (per-binding or row-level).
+
+    Drop-only table written via ``INSERT ... ON CONFLICT DO NOTHING`` in the
+    same transaction that deletes or stops an ``event_outbox`` row after a
+    permanent drop, entitlement miss, missing handler, or attempt-cap /
+    lease-expiry stop. Clean deliveries and in-flight retries write zero rows
+    here (retries rely on idempotent starts with the original
+    ``occurrence_key``). Row-level drops without a specific binding (missing
+    handler, permanent matcher failure, or lease-expired cap stop) persist with
+    ``binding_id IS NULL``.
+
+    Growth & retention: only terminal drops and attempt-cap stops write rows
+    here. Rows are reclaimed on workspace deletion via ``workspace_id``
+    ``ON DELETE CASCADE`` and indexed by ``(workspace_id, created_at)`` for a
+    follow-up scheduled retention/pruning job.
+    """
+
+    __tablename__ = "trigger_dispatch_outcome"
+    __table_args__ = (
+        CheckConstraint(TRIGGER_DISPATCH_OUTCOME_STATUS_CHECK, name="status"),
+        CheckConstraint("attempts >= 1", name="attempts_positive"),
+        Index(
+            "uq_trigger_dispatch_outcome_outbox_id_binding_id",
+            "outbox_id",
+            "binding_id",
+            unique=True,
+            postgresql_where=text("binding_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_trigger_dispatch_outcome_outbox_id_row_level",
+            "outbox_id",
+            unique=True,
+            postgresql_where=text("binding_id IS NULL"),
+        ),
+        Index(
+            "ix_trigger_dispatch_outcome_workspace_id_created_at",
+            "workspace_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    outbox_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    trigger_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    binding_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    occurrence_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), default="dropped", server_default="dropped", nullable=False
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class EventOutbox(Base):
     """One received event (one object) that still has to start its targets.
 
@@ -3953,7 +4035,17 @@ class CaseDropdownValue(Base):
 
 
 class CaseDurationDefinition(WorkspaceModel):
-    """Workspace-defined case duration metric anchored on case events."""
+    """Workspace-defined case duration metric anchored on case events.
+
+    Each side (start and end) has event columns (``<side>_event_type``,
+    ``_timestamp_path``, ``_field_filters`` and ``_selection``) and a change
+    anchor column (``<side>_anchor``, a versioned JSON document). An event
+    anchor fills the event columns. A change anchor converted from an event
+    anchor is stored in the document, next to that event anchor. A change
+    anchor built as one is stored in the document, next to placeholder event
+    columns that no event matches, so older app versions can read the row.
+    Every side has an event type. See ``tracecat.cases.durations.storage``.
+    """
 
     __tablename__ = "case_duration_definition"
     __table_args__ = (
@@ -3961,6 +4053,15 @@ class CaseDurationDefinition(WorkspaceModel):
             "workspace_id",
             "name",
             name="uq_case_duration_definition_workspace_name",
+        ),
+        # A side's change anchor document, when present, is a JSON object.
+        CheckConstraint(
+            "start_anchor IS NULL OR jsonb_typeof(start_anchor) = 'object'",
+            name="start_anchor_stored",
+        ),
+        CheckConstraint(
+            "end_anchor IS NULL OR jsonb_typeof(end_anchor) = 'object'",
+            name="end_anchor_stored",
         ),
     )
 
@@ -3993,26 +4094,31 @@ class CaseDurationDefinition(WorkspaceModel):
     end_selection: Mapped[CaseDurationAnchorSelection] = mapped_column(
         default=CaseDurationAnchorSelection.FIRST, nullable=False
     )
+    # Change anchors match only cases with change-line history; the
+    # background worker's backfill writes it for older cases' events.
+    start_anchor: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+        doc="The start's change anchor as a versioned document, if it is one.",
+    )
+    end_anchor: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+        doc="The end's change anchor as a versioned document, if it is one.",
+    )
 
     workspace: Mapped[Workspace] = relationship(
         back_populates="case_duration_definitions"
-    )
-    case_durations: Mapped[list[CaseDuration]] = relationship(
-        "CaseDuration",
-        back_populates="definition",
-        cascade="all, delete",
-        lazy="raise",
-        passive_deletes=True,
     )
 
 
 class CaseDuration(WorkspaceModel):
     """Stored duration values for a case tied to a duration definition.
 
-    Reads compute durations from case events and use these rows only for
-    record IDs and hand edits. The rows are still written so an API rolled
-    back to the stored-record reads keeps working; the writers and the table
-    are removed in the contract release.
+    No code reads or writes this table: durations are computed from case
+    events when read. The table is kept only until a later contract migration
+    drops it. Its foreign keys cascade on case and definition deletes in the
+    database, so it needs no ORM relationships.
     """
 
     __tablename__ = "case_duration"
@@ -4058,17 +4164,6 @@ class CaseDuration(WorkspaceModel):
         TIMESTAMP(timezone=True), nullable=True
     )
     duration: Mapped[timedelta | None] = mapped_column(Interval(), nullable=True)
-
-    case: Mapped[Case] = relationship(
-        "Case",
-        back_populates="durations",
-        lazy="raise",
-    )
-    definition: Mapped[CaseDurationDefinition] = relationship(
-        "CaseDurationDefinition",
-        back_populates="case_durations",
-        lazy="raise",
-    )
 
 
 class CaseTableRow(WorkspaceModel):
@@ -4261,13 +4356,6 @@ class Case(WorkspaceModel):
     )
     versions: Mapped[list[CaseVersion]] = relationship(
         "CaseVersion",
-        back_populates="case",
-        cascade="all, delete-orphan",
-        lazy="raise",
-        passive_deletes=True,
-    )
-    durations: Mapped[list[CaseDuration]] = relationship(
-        "CaseDuration",
         back_populates="case",
         cascade="all, delete-orphan",
         lazy="raise",
@@ -4688,7 +4776,9 @@ class CaseEventChange(Base):
     - ``task:<task_id>:<attr>``: one task attribute (``status``, ``priority``,
       ``assignee``, ``workflow``, ``title``, ``description``,
       ``response_action_id`` or ``default_trigger_values``).
-    - ``duration:<duration_id>``: a duration record edited by hand.
+    - ``duration:<duration_id>``: a stored duration record edited by hand.
+      Historical: written by versions that stored durations, no longer
+      written.
 
     Values larger than 64 KB are stored as a truncation stub (see
     ``tracecat.change_sets.values.cap_value``).
@@ -4715,6 +4805,8 @@ class CaseEventChange(Base):
             "created_at",
             postgresql_using="brin",
         ),
+        # Whether an event has lines, for the change line backfill.
+        Index("ix_case_event_change_case_event", "case_id", "event_id"),
         # Overrides, newest first: only override lines.
         Index(
             "ix_case_event_change_override",
@@ -5869,6 +5961,15 @@ class AgentSession(WorkspaceModel):
         TIMESTAMP(timezone=True),
         nullable=True,
         doc="When reserved_run_id was reserved - recovery waits out its start deadline",
+    )
+    # Temporal workflow_run_id recorded when create_session_activity claims
+    # ownership of the active turn. Fences clear_turn_pointers when
+    # claim_run_id is set so a late finalizer from a closed execution cannot
+    # clear a newer execution's claim on the same curr_run_id token.
+    turn_claim_run_id: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        doc="Temporal workflow_run_id that atomically claimed the active turn",
     )
     # Terminal error summary for the most recent run
     last_error: Mapped[str | None] = mapped_column(

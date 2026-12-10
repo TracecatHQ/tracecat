@@ -3,6 +3,7 @@ import type {
   ConnectionRead,
   ContentPackRead,
   SkillStatusRead,
+  SyncResourceType,
   WorkflowScheduleStatusRead,
   WorkflowStatusRead,
   WorkspaceAgentModelRead,
@@ -456,7 +457,10 @@ export function workflowReadiness(
 }
 
 /** Resource types the per-type pages show built-in readiness for. */
-export type BuiltinReadinessType = "skill" | "agent_preset" | "workflow"
+export type BuiltinReadinessType = Extract<
+  SyncResourceType,
+  "skill" | "agent_preset" | "workflow"
+>
 
 function slugForLocalId(
   ids: { [key: string]: string } | null | undefined,
