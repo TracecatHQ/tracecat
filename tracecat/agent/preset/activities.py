@@ -63,8 +63,8 @@ from tracecat.temporal.errors import (
 
 # Unmapped, new, or ambiguous codes (such as ASSUME_ROLE_FAILED and AUTH_FAILED,
 # which mix permanent and transient provider causes) retry; a genuinely bad
-# credential is cancellable and shows on the backlog alert, while failing a run
-# on a platform blip is the incident class this goal fixes.
+# credential is cancellable and fires the prep failure-rate alert, while failing
+# a run on a platform blip is the incident class this goal fixes.
 _PERMANENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
     {
         SecretResolutionErrorCode.STORE_DISABLED,
