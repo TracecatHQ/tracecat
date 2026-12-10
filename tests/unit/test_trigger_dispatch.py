@@ -2781,3 +2781,61 @@ async def test_permanent_start_errors_chain_cap_and_oversize_record_dropped_and_
     assert len(alert_calls) == 2
     assert all(c.kwargs["reason"] == "permanent_drop" for c in alert_calls)
     assert all(c.kwargs["delivery_status"] == "undelivered" for c in alert_calls)
+
+
+async def test_object_storage_prefix_exclusion_does_not_alert_while_offline_match_does(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An object-storage event excluded by key_prefix is not a drop (no outcome
+    row, no alert), whereas an event matching a paused trigger's prefix records
+    a dropped row-level outcome, undelivered status, and owner alert."""
+    live_fx = await _source_and_trigger(outbox, svc_workspace.id, prefix="reports/")
+    await _bind_workflow(outbox, live_fx)
+    filtered_row = await _enqueue(outbox, live_fx, "other/q3.csv")
+
+    paused_fx = await _source_and_trigger(outbox, svc_workspace.id, prefix="alerts/")
+    paused_fx.trigger.status = "offline"
+    await _bind_workflow(outbox, paused_fx)
+    paused_row = await _enqueue(outbox, paused_fx, "alerts/incident.json")
+    await outbox.commit()
+
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.delivered, result.partial, result.undelivered) == (2, 0, 1)
+    assert await _row(outbox, filtered_row.id) is None
+    assert await _row(outbox, paused_row.id) is None
+    starts.workflow.assert_not_awaited()
+
+    # Prefix-filtered event leaves no dropped outcome and triggers no alert.
+    assert await _all_outcomes(outbox, filtered_row.id) == []
+
+    # Paused trigger whose prefix matched records a durable dropped outcome + alert.
+    (paused_rec,) = await _all_outcomes(outbox, paused_row.id)
+    assert paused_rec.binding_id is None
+    assert paused_rec.status == BindingOutcomeStatus.DROPPED.value
+    assert paused_rec.last_error == "No matching online bindings or trigger is offline"
+
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {
+        ("delivered",): 1,
+        ("undelivered",): 1,
+    }
+    assert _read_counter(
+        reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+    ) == {("no_online_bindings", "undelivered"): 1}
+    alert_calls = [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 1
+    assert alert_calls[0].kwargs["outbox_id"] == paused_row.id
+    assert alert_calls[0].kwargs["reason"] == "no_online_bindings"
+    assert alert_calls[0].kwargs["delivery_status"] == "undelivered"

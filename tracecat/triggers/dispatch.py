@@ -41,7 +41,7 @@ from tracecat.agent.session.service import (
 )
 from tracecat.auth.types import Role
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
-from tracecat.db.models import EventOutbox, Workspace
+from tracecat.db.models import EventOutbox, ObjectStorageTrigger, Workspace
 from tracecat.db.rls import set_rls_context
 from tracecat.logger import logger
 from tracecat.sanitization import redact_sensitive_text
@@ -335,6 +335,8 @@ class BatchContext:
     targets: dict[int, list[Target]] = field(default_factory=dict)
     skipped_outcomes: dict[int, list[BindingOutcome]] = field(default_factory=dict)
     """Matched extension targets skipped during matching (uninstalled/mismatched)."""
+    prefix_excluded_rows: set[int] = field(default_factory=set)
+    """Unmatched ``object_storage`` rows whose key matched no trigger's ``key_prefix``."""
     prior_outcomes: dict[int, dict[uuid.UUID, BindingOutcomeStatus]] = field(
         default_factory=dict
     )
@@ -374,6 +376,49 @@ def _error_text(
     return redact_sensitive_text(
         f"{type(error).__name__}: {error}", sensitive_values=sensitive
     )
+
+
+async def _prefix_excluded_object_storage_rows(
+    session: AsyncSession, rows: Sequence[ClaimedRow]
+) -> set[int]:
+    """Unmatched ``object_storage`` rows excluded by ``key_prefix`` filtering.
+
+    An ``object_storage`` source queues every object event in the bucket before
+    prefix filtering. A row whose key matches no trigger's ``key_prefix`` is an
+    intentional filter exclusion (not a dropped delivery), whereas a row whose
+    key matches a trigger's ``key_prefix`` but yielded no online targets was
+    dropped because the source, trigger, or bindings were offline or absent.
+    """
+    candidates = [
+        row.id
+        for row in rows
+        if row.source_id is not None and row.kind == TriggerKind.OBJECT_STORAGE.value
+    ]
+    if not candidates:
+        return set()
+    matched_prefix = set(
+        (
+            await session.scalars(
+                select(EventOutbox.id)
+                .distinct()
+                .join(
+                    ObjectStorageTrigger,
+                    and_(
+                        ObjectStorageTrigger.source_id == EventOutbox.source_id,
+                        ObjectStorageTrigger.workspace_id == EventOutbox.workspace_id,
+                    ),
+                )
+                .where(
+                    EventOutbox.id.in_(candidates),
+                    func.starts_with(
+                        EventOutbox.payload["key"].astext,
+                        ObjectStorageTrigger.key_prefix,
+                    ),
+                )
+            )
+        ).all()
+    )
+    return set(candidates) - matched_prefix
 
 
 async def pick_ready_rows(session: AsyncSession, limit: int = BATCH_SIZE) -> list[int]:
@@ -776,6 +821,19 @@ class TriggerOutboxDispatcher:
             prior_outcomes=await load_prior_outcomes(session, row_ids),
             match_errors=match_errors,
         )
+        unmatched_obj_rows = [
+            row
+            for row in rows
+            if row.id not in context.targets
+            and row.id not in context.skipped_outcomes
+            and row.id not in match_errors
+            and row.source_id is not None
+            and row.kind == TriggerKind.OBJECT_STORAGE.value
+        ]
+        if unmatched_obj_rows:
+            context.prefix_excluded_rows = await _prefix_excluded_object_storage_rows(
+                session, unmatched_obj_rows
+            )
         pending_by_row: dict[int, list[Target]] = {}
         kinds_by_workspace: dict[uuid.UUID, set[str]] = {}
         for row in rows:
@@ -937,6 +995,8 @@ class TriggerOutboxDispatcher:
                 drop_error = NO_ONLINE_BINDINGS_ERROR
             if skipped:
                 return RowOutcome(binding_outcomes=tuple(skipped))
+            if row.id in context.prefix_excluded_rows:
+                return RowOutcome()
             return RowOutcome(
                 terminal_drop_reason="no_online_bindings",
                 terminal_drop_error=drop_error,
