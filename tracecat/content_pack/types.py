@@ -221,6 +221,15 @@ class ModelUnavailableReason(StrEnum):
     NO_CREDENTIALS = "no_credentials"
 
 
+class ContentPackErrorCode(StrEnum):
+    """Machine-readable error codes raised by content-pack services."""
+
+    DISABLED = "content_pack_disabled"
+    MANAGED_WORKSPACE_CONFLICT = "content_pack_managed_workspace_conflict"
+    NAME_COLLISION = "content_pack_name_collision"
+    BUILTIN_AGENT_UNAVAILABLE = "builtin_agent_unavailable"
+
+
 @dataclass(frozen=True, slots=True)
 class ConnectionFacts:
     """What the workspace has saved, read once per status computation."""

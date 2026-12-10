@@ -10,7 +10,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from tracecat.content_pack import facts as facts_module
-from tracecat.content_pack.facts import ContentPackFactsService, _fingerprint
+from tracecat.content_pack.facts import (
+    ContentPackFactsService,
+    OAuthIntegrationFingerprint,
+    _fingerprint,
+)
 from tracecat.content_pack.manifest import load_manifest
 from tracecat.content_pack.types import OAuthAuth
 from tracecat.integrations.enums import IntegrationStatus
@@ -104,30 +108,40 @@ def test_oauth_fingerprint_changes_with_expiry_and_encrypted_token() -> None:
     )
     auth = next(auth for auth in connection.auth if isinstance(auth, OAuthAuth))
     expiry = datetime(2025, 1, 1, tzinfo=UTC)
-    first = (
-        "integration-a",
-        IntegrationStatus.CONNECTED,
-        expiry,
-        hashlib.sha256(b"encrypted-token-one").digest(),
+    first = OAuthIntegrationFingerprint(
+        integration_id="integration-a",
+        status=IntegrationStatus.CONNECTED,
+        expires_at=expiry,
+        access_token_digest=hashlib.sha256(b"encrypted-token-one").digest(),
     )
-    second = (
-        "integration-b",
-        IntegrationStatus.CONNECTED,
-        expiry + timedelta(seconds=1),
-        hashlib.sha256(b"encrypted-token-two").digest(),
+    second = OAuthIntegrationFingerprint(
+        integration_id="integration-b",
+        status=IntegrationStatus.CONNECTED,
+        expires_at=expiry + timedelta(seconds=1),
+        access_token_digest=hashlib.sha256(b"encrypted-token-two").digest(),
     )
     baseline = {auth.provider_id: [second, first]}
     reordered = {auth.provider_id: [first, second]}
     changed_token = {
         auth.provider_id: [
-            second[:3] + (hashlib.sha256(b"encrypted-token-three").digest(),),
+            OAuthIntegrationFingerprint(
+                integration_id=second.integration_id,
+                status=second.status,
+                expires_at=second.expires_at,
+                access_token_digest=hashlib.sha256(b"encrypted-token-three").digest(),
+            ),
             first,
         ]
     }
     changed_expiry = {
         auth.provider_id: [
             second,
-            first[:2] + (expiry + timedelta(seconds=2), first[3]),
+            OAuthIntegrationFingerprint(
+                integration_id=first.integration_id,
+                status=first.status,
+                expires_at=expiry + timedelta(seconds=2),
+                access_token_digest=first.access_token_digest,
+            ),
         ]
     }
 
@@ -181,17 +195,21 @@ async def test_connection_fingerprints_group_oauth_rows_by_provider() -> None:
         {},
         {
             auth.provider_id: [
-                (
-                    str(rows[1].id),
-                    rows[1].status,
-                    rows[1].expires_at,
-                    hashlib.sha256(rows[1].encrypted_access_token).digest(),
+                OAuthIntegrationFingerprint(
+                    integration_id=str(rows[1].id),
+                    status=rows[1].status,
+                    expires_at=rows[1].expires_at,
+                    access_token_digest=hashlib.sha256(
+                        rows[1].encrypted_access_token
+                    ).digest(),
                 ),
-                (
-                    str(rows[0].id),
-                    rows[0].status,
-                    rows[0].expires_at,
-                    hashlib.sha256(rows[0].encrypted_access_token).digest(),
+                OAuthIntegrationFingerprint(
+                    integration_id=str(rows[0].id),
+                    status=rows[0].status,
+                    expires_at=rows[0].expires_at,
+                    access_token_digest=hashlib.sha256(
+                        rows[0].encrypted_access_token
+                    ).digest(),
                 ),
             ]
         },

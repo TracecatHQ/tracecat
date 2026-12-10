@@ -18,6 +18,7 @@ import base64
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Literal
 from urllib.parse import unquote, urlsplit
 
 import httpx
@@ -50,12 +51,22 @@ _CROWDSTRIKE_DEFAULT_BASE_URL = "https://api.crowdstrike.com"
 class VendorProbe:
     """One cheap vendor HTTP probe request."""
 
-    method: str
+    method: Literal["GET", "POST"]
     origin_url: str
     url: str
     headers: Mapping[str, str] = field(default_factory=dict)
     params: Mapping[str, str] = field(default_factory=dict)
     data: Mapping[str, str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SavedCredentials:
+    """Saved credentials and settings loaded for a content-pack connection test."""
+
+    secrets: Mapping[str, str] = field(default_factory=dict)
+    settings: Mapping[str, str] = field(default_factory=dict)
+    oauth_token: str | None = None
+    has_external_secret: bool = False
 
 
 def _parse_base_url(raw: str | None) -> tuple[str | None, str | None]:
@@ -271,11 +282,11 @@ async def _load_saved_credentials(
     role: Role,
     connection: Connection,
     environment: str,
-) -> tuple[dict[str, str], dict[str, str], str | None, bool]:
+) -> SavedCredentials:
     """Read saved default-env secret values, variable values, OAuth token, and external flag."""
     workspace_id = role.workspace_id
     if workspace_id is None:
-        return {}, {}, None, False
+        return SavedCredentials()
 
     saved_secrets: dict[str, str] = {}
     has_external_secret = False
@@ -344,7 +355,12 @@ async def _load_saved_credentials(
                 if oauth_token:
                     break
 
-    return saved_secrets, saved_settings, oauth_token, has_external_secret
+    return SavedCredentials(
+        secrets=saved_secrets,
+        settings=saved_settings,
+        oauth_token=oauth_token,
+        has_external_secret=has_external_secret,
+    )
 
 
 def _default_http_client_factory(origin_url: str) -> httpx.AsyncClient:
@@ -368,17 +384,16 @@ async def run_connection_test(
     now = datetime.now(UTC)
     req = request or ConnectionTestRequest()
 
-    (
-        saved_secrets,
-        saved_settings,
-        oauth_token,
-        has_external_secret,
-    ) = await _load_saved_credentials(
+    saved = await _load_saved_credentials(
         session,
         role=role,
         connection=connection,
         environment=environment,
     )
+    saved_secrets = saved.secrets
+    saved_settings = saved.settings
+    oauth_token = saved.oauth_token
+    has_external_secret = saved.has_external_secret
     requested_base_raw = req.setting_values.get("base_url", "").strip()
     requested_base_norm: str | None = None
     if requested_base_raw:

@@ -8,8 +8,8 @@ from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from typing import Any, Literal
 
 import httpx
-from pydantic import ValidationError
-from sqlalchemy import delete, func, select, text
+from pydantic import BaseModel, ConfigDict, ValidationError
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from temporalio.service import RPCError, RPCStatusCode
 
@@ -40,6 +40,7 @@ from tracecat.content_pack.snapshot import (
 from tracecat.content_pack.types import (
     CONTENT_PACK_SOURCE_ID_PREFIX,
     ConnectionStatus,
+    ContentPackErrorCode,
     ContentPackManifest,
     ModelUnavailableReason,
     OAuthAuth,
@@ -112,6 +113,15 @@ _IS_PACK_ROW = ManagedResource.source_id.startswith(CONTENT_PACK_SOURCE_ID_PREFI
 type _ApplyTrigger = Literal["startup", "install"]
 
 
+class StoredConnectionTest(BaseModel):
+    """Persisted advisory connection test paired with its credential fingerprint."""
+
+    model_config = ConfigDict(frozen=True)
+
+    result: ConnectionTestRead
+    fingerprint: str
+
+
 class ContentPackDisabledError(TracecatAuthorizationError):
     """The content pack is disabled: multi-tenant, or the feature flag is off."""
 
@@ -138,7 +148,7 @@ class ContentPackService(BaseWorkspaceService):
                 "The built-in content pack is only available on single-tenant "
                 "(OSS) deployments with the builtin-content-pack feature flag "
                 "enabled.",
-                detail={"code": "content_pack_disabled"},
+                detail={"code": ContentPackErrorCode.DISABLED.value},
             )
         facts = await ContentPackFactsService(
             self.session, role=self.role
@@ -163,8 +173,10 @@ class ContentPackService(BaseWorkspaceService):
                 continue
             stored = last_tests.get(connection.id)
             # A test only describes the credentials it ran against.
-            if stored is not None and stored[1] == fingerprints.get(connection.id):
-                connection.last_test = stored[0]
+            if stored is not None and stored.fingerprint == fingerprints.get(
+                connection.id
+            ):
+                connection.last_test = stored.result
         return pack
 
     async def test_connection(
@@ -223,7 +235,7 @@ class ContentPackService(BaseWorkspaceService):
             self.session, role=self.role
         ).connection_fingerprints()
 
-    async def _load_last_tests(self) -> dict[str, tuple[ConnectionTestRead, str]]:
+    async def _load_last_tests(self) -> dict[str, StoredConnectionTest]:
         """Return each stored test with the connection fingerprint it ran against."""
         if self.session is None:
             return {}
@@ -233,17 +245,12 @@ class ContentPackService(BaseWorkspaceService):
         raw = workspace.settings.get(_LAST_TESTS_SETTINGS_KEY)
         if not isinstance(raw, dict):
             return {}
-        parsed: dict[str, tuple[ConnectionTestRead, str]] = {}
+        parsed: dict[str, StoredConnectionTest] = {}
         for connection_id, entry in raw.items():
-            match entry:
-                case {"result": dict() as payload, "fingerprint": str() as fingerprint}:
-                    try:
-                        result = ConnectionTestRead.model_validate(payload)
-                    except ValidationError:
-                        continue
-                    parsed[str(connection_id)] = (result, fingerprint)
-                case _:
-                    continue
+            try:
+                parsed[str(connection_id)] = StoredConnectionTest.model_validate(entry)
+            except ValidationError:
+                continue
         return parsed
 
     async def _save_last_test(
@@ -262,12 +269,15 @@ class ContentPackService(BaseWorkspaceService):
         last_tests: dict[str, Any] = (
             dict(existing) if isinstance(existing, dict) else {}
         )
-        last_tests[connection_id] = {
-            "result": result.model_dump(mode="json"),
-            "fingerprint": fingerprint,
-        }
+        last_tests[connection_id] = StoredConnectionTest(
+            result=result, fingerprint=fingerprint
+        ).model_dump(mode="json")
         settings[_LAST_TESTS_SETTINGS_KEY] = last_tests
-        workspace.settings = settings  # ty: ignore[invalid-assignment]
+        await self.session.execute(
+            update(Workspace)
+            .where(Workspace.id == self.workspace_id)
+            .values(settings=settings)
+        )
         await self.session.commit()
 
     async def model_status(self) -> ModelStatusRead:
@@ -390,7 +400,7 @@ class ContentPackService(BaseWorkspaceService):
                 continue
             status = (
                 WorkflowScheduleStatus.ONLINE
-                if schedule.status == "online"
+                if schedule.status == WorkflowScheduleStatus.ONLINE
                 else WorkflowScheduleStatus.OFFLINE
             )
             grouped[alias].append(
@@ -536,7 +546,7 @@ class ContentPackService(BaseWorkspaceService):
                 "Built-in content pack installation is only available on "
                 "single-tenant (OSS) deployments with the builtin-content-pack feature "
                 "flag enabled.",
-                detail={"code": "content_pack_disabled"},
+                detail={"code": ContentPackErrorCode.DISABLED.value},
             )
         await hold_ownership_lock(self.session, self.workspace_id, shared=False)
         workspace = await self._load_workspace()
@@ -546,7 +556,7 @@ class ContentPackService(BaseWorkspaceService):
             raise TracecatConflictError(
                 "This workspace is managed by Tracecat rollouts and cannot "
                 "install the built-in content pack.",
-                detail={"code": "content_pack_managed_workspace_conflict"},
+                detail={"code": ContentPackErrorCode.MANAGED_WORKSPACE_CONFLICT.value},
             )
         manifest = self.manifest
         managed_rows = await self._content_pack_managed_rows()
@@ -570,7 +580,7 @@ class ContentPackService(BaseWorkspaceService):
                 "Cannot install built-in content pack because existing workspace "
                 f"resources use reserved names: {', '.join(collisions)}. Rename or "
                 "remove them (a skill's slug does not change on rename), then retry.",
-                detail={"code": "content_pack_name_collision"},
+                detail={"code": ContentPackErrorCode.NAME_COLLISION.value},
             )
 
         snapshot, content_sha = build_content_pack_snapshot(manifest)

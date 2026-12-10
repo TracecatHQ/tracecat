@@ -20,14 +20,18 @@ Checked in both directions by ``tests/unit/test_content_pack_release.py``:
 from __future__ import annotations
 
 import functools
+import importlib
+import pkgutil
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Protocol, runtime_checkable
 
 import tracecat_registry
 import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from tracecat.content_pack.manifest import load_workflow_spec
 from tracecat.content_pack.types import (
@@ -50,11 +54,151 @@ _PLATFORM_ACTION_NAMES: frozenset[str] = frozenset(
 )
 
 
+class WorkflowDependencyErrorCode(StrEnum):
+    """Machine-readable categories for content-pack workflow dependency diagnostics."""
+
+    UNKNOWN_ACTION = "unknown_action"
+    UNOWNED_SECRET = "unowned_secret"
+    AMBIGUOUS_SECRET = "ambiguous_secret"
+    INVALID_DEPENDS_ON = "invalid_depends_on"
+    DEPENDS_ON_CYCLE = "depends_on_cycle"
+    INVALID_EXPRESSION = "invalid_expression"
+    NON_UPSTREAM_REF = "non_upstream_ref"
+    MISSING_WORKFLOW_SPEC = "missing_workflow_spec"
+    FORBIDDEN_ENVIRONMENT = "forbidden_environment"
+    DYNAMIC_CHILD_OVERRIDE_REQUIRED = "dynamic_child_override_required"
+    CHILD_WORKFLOW_CYCLE = "child_workflow_cycle"
+    MISSING_CHILD_WORKFLOW = "missing_child_workflow"
+    CONDITIONAL_ONLY_CONNECTION = "conditional_only_connection"
+    STALE_WAIVER = "stale_waiver"
+    REDUNDANT_EXTRA = "redundant_extra"
+    UNDECLARED_EXTRA = "undeclared_extra"
+    INVALID_OPTIONAL_OVERRIDE = "invalid_optional_override"
+    UNDECLARED_CONNECTION = "undeclared_connection"
+    NOT_DERIVED_CONNECTION = "not_derived_connection"
+    REQUIRES_DRIFT = "requires_drift"
+    MULTIPLE_VENDOR_CONNECTIONS = "multiple_vendor_connections"
+
+
+_REQUIRES_MISMATCH_CODES = frozenset(
+    {
+        WorkflowDependencyErrorCode.UNDECLARED_CONNECTION,
+        WorkflowDependencyErrorCode.NOT_DERIVED_CONNECTION,
+        WorkflowDependencyErrorCode.STALE_WAIVER,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowDependencyDiagnostic:
+    """One structured workflow dependency diagnostic."""
+
+    code: WorkflowDependencyErrorCode
+    message: str
+
+
+def _record_error(
+    diagnostics: list[WorkflowDependencyDiagnostic],
+    code: WorkflowDependencyErrorCode,
+    message: str,
+) -> None:
+    diagnostics.append(WorkflowDependencyDiagnostic(code=code, message=message))
+
+
+@dataclass(frozen=True, slots=True)
+class RegistryTemplateSummary:
+    """Dependency-relevant fields extracted from one registry YAML template."""
+
+    secrets: frozenset[str] = frozenset()
+    step_actions: tuple[str, ...] = ()
+
+
+class _TemplateDefinitionSpec(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    namespace: str
+    name: str
+    secrets: list[object] = Field(default_factory=list)
+    steps: list[object] = Field(default_factory=list)
+    returns: object = Field(default=None)
+
+
+class _TemplateFileSpec(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    definition: _TemplateDefinitionSpec
+
+
+@runtime_checkable
+class _PackageModule(Protocol):
+    __path__: Sequence[str]
+
+
+@runtime_checkable
+class _NamedSecret(Protocol):
+    name: object
+
+
+@dataclass(frozen=True, slots=True)
+class _UdfMetadata:
+    """Dependency-relevant metadata read from a Python registry UDF."""
+
+    action_key: str
+    secret_names: frozenset[str]
+
+
+def _extract_udf_metadata(obj: object) -> _UdfMetadata | None:
+    """Extract registry UDF metadata when ``obj`` is a registered Python action.
+
+    ``tracecat_registry._internal.registry`` attaches unmangled
+    ``__tracecat_udf*`` attributes via ``setattr``; Python name-mangles
+    leading double-underscore attributes inside a ``Protocol`` class body, so
+    ``getattr`` is required at this boundary.
+    """
+    if not getattr(obj, "__tracecat_udf", False):
+        return None
+    action_key = getattr(obj, "__tracecat_udf_key", None)
+    if not isinstance(action_key, str):
+        return None
+    udf_kwargs = getattr(obj, "__tracecat_udf_kwargs", None)
+    raw_secrets = udf_kwargs.get("secrets") if isinstance(udf_kwargs, Mapping) else None
+    names: set[str] = set()
+    if isinstance(raw_secrets, Sequence) and not isinstance(raw_secrets, str | bytes):
+        for secret in raw_secrets:
+            if isinstance(secret, _NamedSecret) and secret.name:
+                names.add(str(secret.name))
+    return _UdfMetadata(action_key=action_key, secret_names=frozenset(names))
+
+
+def parse_registry_template(
+    definition: _TemplateDefinitionSpec,
+) -> RegistryTemplateSummary:
+    """Extract declared/referenced secrets and step action names from a template."""
+    declared_secrets: set[str] = set()
+    for entry in definition.secrets:
+        if isinstance(entry, Mapping):
+            secret_name = entry.get("name")
+            if isinstance(secret_name, str):
+                declared_secrets.add(secret_name)
+    expr_secrets = _extract_secret_refs(definition.steps) | _extract_secret_refs(
+        definition.returns
+    )
+    step_actions = tuple(
+        step["action"]
+        for step in definition.steps
+        if isinstance(step, Mapping) and isinstance(step.get("action"), str)
+    )
+    return RegistryTemplateSummary(
+        secrets=frozenset(declared_secrets | expr_secrets),
+        step_actions=step_actions,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class RegistryCatalog:
     """Loaded registry template definitions and Python action secret declarations."""
 
-    templates: Mapping[str, Mapping[str, Any]]
+    templates: Mapping[str, RegistryTemplateSummary]
     action_secrets: Mapping[str, frozenset[str]]
     known_actions: frozenset[str] = frozenset()
 
@@ -67,7 +211,16 @@ class WorkflowDependencyReport:
     derived_unconditional: set[str] = field(default_factory=set)
     derived_conditional: set[str] = field(default_factory=set)
     expected_requires: list[str] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
+    diagnostics: list[WorkflowDependencyDiagnostic] = field(default_factory=list)
+
+    @property
+    def errors(self) -> list[str]:
+        return [diagnostic.message for diagnostic in self.diagnostics]
+
+    def add_error(self, code: WorkflowDependencyErrorCode, message: str) -> None:
+        self.diagnostics.append(
+            WorkflowDependencyDiagnostic(code=code, message=message)
+        )
 
     @property
     def derived_all(self) -> set[str]:
@@ -82,54 +235,40 @@ def _default_templates_dir() -> Path:
 def load_registry_catalog(templates_dir: Path | None = None) -> RegistryCatalog:
     """Load registry YAML templates and Python action secret declarations."""
     root = templates_dir or _default_templates_dir()
-    templates: dict[str, Mapping[str, Any]] = {}
+    templates: dict[str, RegistryTemplateSummary] = {}
     if root.is_dir():
         for path in sorted(root.rglob("*.yml")):
             loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
             if not isinstance(loaded, dict):
                 continue
-            definition = loaded.get("definition")
-            if not isinstance(definition, dict):
+            try:
+                parsed = _TemplateFileSpec.model_validate(loaded)
+            except ValidationError:
                 continue
-            namespace = definition.get("namespace")
-            name = definition.get("name")
-            if isinstance(namespace, str) and isinstance(name, str):
-                templates[f"{namespace}.{name}"] = definition
+            defn = parsed.definition
+            templates[f"{defn.namespace}.{defn.name}"] = parse_registry_template(defn)
 
     action_secrets: dict[str, frozenset[str]] = {}
     known_actions: set[str] = set()
     # Import core & integrations so every registered Python action and its
     # secret declarations are visible. Propagate import errors rather than
     # swallowing them so CI fails if a registry module cannot load.
-    import importlib
-    import pkgutil
-
     for pkg_name in (
         "tracecat_registry.core",
         "tracecat_registry.integrations",
     ):
         pkg = importlib.import_module(pkg_name)
-        pkg_path = getattr(pkg, "__path__", None)
-        if not pkg_path:
+        if not isinstance(pkg, _PackageModule) or not pkg.__path__:
             continue
-        for modinfo in pkgutil.walk_packages(pkg_path, prefix=f"{pkg_name}."):
+        for modinfo in pkgutil.walk_packages(pkg.__path__, prefix=f"{pkg_name}."):
             module = importlib.import_module(modinfo.name)
             for obj in vars(module).values():
-                if not getattr(obj, "__tracecat_udf", False):
+                metadata = _extract_udf_metadata(obj)
+                if metadata is None:
                     continue
-                action_key = getattr(obj, "__tracecat_udf_key", None)
-                if not isinstance(action_key, str):
-                    continue
-                known_actions.add(action_key)
-                udf_kwargs = getattr(obj, "__tracecat_udf_kwargs", None) or {}
-                secrets_list = udf_kwargs.get("secrets") or ()
-                names = frozenset(
-                    str(secret.name)
-                    for secret in secrets_list
-                    if getattr(secret, "name", None)
-                )
-                if names:
-                    action_secrets[action_key] = names
+                known_actions.add(metadata.action_key)
+                if metadata.secret_names:
+                    action_secrets[metadata.action_key] = metadata.secret_names
 
     return RegistryCatalog(
         templates=templates,
@@ -164,10 +303,10 @@ def _connection_for_action_namespace(
     return best[1] if best is not None else None
 
 
-def _iter_strings(value: Any) -> Sequence[str]:
+def _iter_strings(value: object) -> Sequence[str]:
     strings: list[str] = []
 
-    def _walk(node: Any) -> None:
+    def _walk(node: object) -> None:
         if isinstance(node, str):
             strings.append(node)
         elif isinstance(node, Mapping):
@@ -181,7 +320,7 @@ def _iter_strings(value: Any) -> Sequence[str]:
     return strings
 
 
-def _extract_secret_refs(value: Any) -> set[str]:
+def _extract_secret_refs(value: object) -> set[str]:
     refs: set[str] = set()
     for text in _iter_strings(value):
         if "SECRETS." in text:
@@ -194,19 +333,23 @@ def _resolve_secret_connections(
     owners: Mapping[str, list[str]],
     *,
     context: str,
-    errors: list[str],
+    diagnostics: list[WorkflowDependencyDiagnostic],
 ) -> set[str]:
     resolved: set[str] = set()
     for secret_name in sorted(secret_names):
         matched = owners.get(secret_name, [])
         if not matched:
-            errors.append(
-                f"{context}: secret 'SECRETS.{secret_name}' has no owning connection in manifest"
+            _record_error(
+                diagnostics,
+                WorkflowDependencyErrorCode.UNOWNED_SECRET,
+                f"{context}: secret 'SECRETS.{secret_name}' has no owning connection in manifest",
             )
         elif len(matched) > 1:
             joined = ", ".join(sorted(matched))
-            errors.append(
-                f"{context}: secret 'SECRETS.{secret_name}' has ambiguous ownership ({joined})"
+            _record_error(
+                diagnostics,
+                WorkflowDependencyErrorCode.AMBIGUOUS_SECRET,
+                f"{context}: secret 'SECRETS.{secret_name}' has ambiguous ownership ({joined})",
             )
         else:
             resolved.add(matched[0])
@@ -219,12 +362,14 @@ def derive_action_connections(
     *,
     catalog: RegistryCatalog | None = None,
     errors: list[str] | None = None,
+    diagnostics: list[WorkflowDependencyDiagnostic] | None = None,
     context: str | None = None,
 ) -> set[str]:
     """Derive all Connection IDs required by a single registry action or template."""
     reg = catalog or load_registry_catalog()
     owners = _secret_owners(manifest)
-    err_sink = errors if errors is not None else []
+    diag_sink = diagnostics if diagnostics is not None else []
+    diag_start = len(diag_sink)
     label = context or f"action {action_name!r}"
 
     derived: set[str] = set()
@@ -244,7 +389,7 @@ def derive_action_connections(
                     set(py_secrets),
                     owners,
                     context=f"{label} -> {name}",
-                    errors=err_sink,
+                    diagnostics=diag_sink,
                 )
             )
 
@@ -252,44 +397,37 @@ def derive_action_connections(
         if template is None:
             is_known_python = name in reg.known_actions or name in reg.action_secrets
             if not is_known_python and name not in _PLATFORM_ACTION_NAMES:
-                err_sink.append(
+                _record_error(
+                    diag_sink,
+                    WorkflowDependencyErrorCode.UNKNOWN_ACTION,
                     f"{label}: unknown action {name!r} "
-                    "(not a registered registry action or template)"
+                    "(not a registered registry action or template)",
                 )
             return
 
-        declared_secrets: set[str] = set()
-        raw_secrets = template.get("secrets")
-        if isinstance(raw_secrets, list):
-            for entry in raw_secrets:
-                if isinstance(entry, Mapping) and isinstance(entry.get("name"), str):
-                    declared_secrets.add(entry["name"])
-        expr_secrets = _extract_secret_refs(
-            template.get("steps")
-        ) | _extract_secret_refs(template.get("returns"))
-        derived.update(
-            _resolve_secret_connections(
-                declared_secrets | expr_secrets,
-                owners,
-                context=f"{label} -> template {name}",
-                errors=err_sink,
+        if template.secrets:
+            derived.update(
+                _resolve_secret_connections(
+                    set(template.secrets),
+                    owners,
+                    context=f"{label} -> template {name}",
+                    diagnostics=diag_sink,
+                )
             )
-        )
 
-        steps = template.get("steps")
-        if isinstance(steps, list):
-            for step in steps:
-                if isinstance(step, Mapping) and isinstance(step.get("action"), str):
-                    _visit_action(step["action"])
+        for step_action in template.step_actions:
+            _visit_action(step_action)
 
     _visit_action(action_name)
+    if errors is not None:
+        errors.extend(d.message for d in diag_sink[diag_start:])
     return derived
 
 
 def _validate_workflow_action_upstream_refs(
     alias: str,
     defn: DSLInput,
-    errors: list[str],
+    diagnostics: list[WorkflowDependencyDiagnostic],
 ) -> None:
     """Reject ``run_if``/``args`` expressions referencing non-upstream actions."""
     parents: dict[str, set[str]] = {}
@@ -299,8 +437,10 @@ def _validate_workflow_action_upstream_refs(
             try:
                 src, _ = edge_components_from_dep(dep)
             except ValueError:
-                errors.append(
-                    f"workflow {alias!r} action {action.ref!r}: invalid depends_on ref {dep!r}"
+                _record_error(
+                    diagnostics,
+                    WorkflowDependencyErrorCode.INVALID_DEPENDS_ON,
+                    f"workflow {alias!r} action {action.ref!r}: invalid depends_on ref {dep!r}",
                 )
                 continue
             direct_parents.add(src)
@@ -316,8 +456,10 @@ def _validate_workflow_action_upstream_refs(
         if ref in visiting:
             if ref not in reported_cycles:
                 reported_cycles.add(ref)
-                errors.append(
-                    f"workflow {alias!r}: depends_on cycle involving action {ref!r}"
+                _record_error(
+                    diagnostics,
+                    WorkflowDependencyErrorCode.DEPENDS_ON_CYCLE,
+                    f"workflow {alias!r}: depends_on cycle involving action {ref!r}",
                 )
             return set()
         visiting.add(ref)
@@ -349,17 +491,21 @@ def _validate_workflow_action_upstream_refs(
                     ExprContext.ACTIONS, set()
                 )
             except (TracecatExpressionError, ValueError) as exc:
-                errors.append(
+                _record_error(
+                    diagnostics,
+                    WorkflowDependencyErrorCode.INVALID_EXPRESSION,
                     f"workflow {alias!r} action {action.ref!r}: invalid expression in "
-                    f"{field_name}: {exc}"
+                    f"{field_name}: {exc}",
                 )
                 continue
             for dep_ref in sorted(referenced):
                 if dep_ref not in upstream:
-                    errors.append(
+                    _record_error(
+                        diagnostics,
+                        WorkflowDependencyErrorCode.NON_UPSTREAM_REF,
                         f"workflow {alias!r} action {action.ref!r}: {field_name} "
                         f"references ACTIONS.{dep_ref} which is not an upstream "
-                        f"dependency in depends_on"
+                        "dependency in depends_on",
                     )
 
 
@@ -386,22 +532,28 @@ def analyze_content_pack_workflows(
         *,
         stack: list[str],
         root_workflow: ContentPackWorkflow,
-        errors: list[str],
+        diagnostics: list[WorkflowDependencyDiagnostic],
     ) -> tuple[set[str], set[str]]:
         """Return ``(unconditional_connections, conditional_connections)``."""
         spec = specs.get(alias)
         if spec is None:
-            errors.append(f"workflow {alias!r}: missing workflow spec")
+            _record_error(
+                diagnostics,
+                WorkflowDependencyErrorCode.MISSING_WORKFLOW_SPEC,
+                f"workflow {alias!r}: missing workflow spec",
+            )
             return set(), set()
 
         defn = spec.definition
         if defn.config.environment != DEFAULT_SECRETS_ENVIRONMENT:
-            errors.append(
+            _record_error(
+                diagnostics,
+                WorkflowDependencyErrorCode.FORBIDDEN_ENVIRONMENT,
                 f"workflow {alias!r}: environment override "
-                f"{defn.config.environment!r} is forbidden in builtin workflows"
+                f"{defn.config.environment!r} is forbidden in builtin workflows",
             )
         owning_workflow = wf_by_alias.get(alias)
-        _validate_workflow_action_upstream_refs(alias, defn, errors)
+        _validate_workflow_action_upstream_refs(alias, defn, diagnostics)
 
         unconditional: set[str] = set()
         conditional: set[str] = set()
@@ -414,7 +566,7 @@ def analyze_content_pack_workflows(
                     return_secrets,
                     owners,
                     context=f"workflow {alias!r} returns",
-                    errors=errors,
+                    diagnostics=diagnostics,
                 )
             )
 
@@ -428,9 +580,11 @@ def analyze_content_pack_workflows(
                 "",
                 DEFAULT_SECRETS_ENVIRONMENT,
             ):
-                errors.append(
+                _record_error(
+                    diagnostics,
+                    WorkflowDependencyErrorCode.FORBIDDEN_ENVIRONMENT,
                     f"{action_ctx}: environment override "
-                    f"{action.environment!r} is forbidden in builtin workflows"
+                    f"{action.environment!r} is forbidden in builtin workflows",
                 )
 
             # Direct SECRETS.<name> references in action inputs and control flow.
@@ -445,7 +599,7 @@ def analyze_content_pack_workflows(
                         action_secret_refs,
                         owners,
                         context=action_ctx,
-                        errors=errors,
+                        diagnostics=diagnostics,
                     )
                 )
 
@@ -453,9 +607,11 @@ def analyze_content_pack_workflows(
                 args = action.args if isinstance(action.args, Mapping) else {}
                 env_override = args.get("environment")
                 if env_override not in (None, ""):
-                    errors.append(
+                    _record_error(
+                        diagnostics,
+                        WorkflowDependencyErrorCode.FORBIDDEN_ENVIRONMENT,
                         f"{action_ctx}: environment override {env_override!r} "
-                        "is forbidden in builtin workflows"
+                        "is forbidden in builtin workflows",
                     )
                 child_alias = args.get("workflow_alias")
                 child_id = args.get("workflow_id")
@@ -471,29 +627,35 @@ def analyze_content_pack_workflows(
                         owning_workflow is None
                         or action.ref not in owning_workflow.dynamic_child_overrides
                     ):
-                        errors.append(
+                        _record_error(
+                            diagnostics,
+                            WorkflowDependencyErrorCode.DYNAMIC_CHILD_OVERRIDE_REQUIRED,
                             f"{action_ctx}: dynamic core.workflow.execute target "
-                            "requires an explicit entry in dynamic_child_overrides"
+                            "requires an explicit entry in dynamic_child_overrides",
                         )
                     continue
                 target_alias = child_alias or child_id
                 assert isinstance(target_alias, str)
                 if target_alias in stack:
                     cycle = " -> ".join([*stack, target_alias])
-                    errors.append(
-                        f"workflow {root_workflow.alias!r}: child workflow cycle detected ({cycle})"
+                    _record_error(
+                        diagnostics,
+                        WorkflowDependencyErrorCode.CHILD_WORKFLOW_CYCLE,
+                        f"workflow {root_workflow.alias!r}: child workflow cycle detected ({cycle})",
                     )
                     continue
                 if target_alias not in specs:
-                    errors.append(
-                        f"{action_ctx}: child workflow {target_alias!r} not found in content pack"
+                    _record_error(
+                        diagnostics,
+                        WorkflowDependencyErrorCode.MISSING_CHILD_WORKFLOW,
+                        f"{action_ctx}: child workflow {target_alias!r} not found in content pack",
                     )
                     continue
                 child_uncond, child_cond = _derive_workflow(
                     target_alias,
                     stack=[*stack, target_alias],
                     root_workflow=root_workflow,
-                    errors=errors,
+                    diagnostics=diagnostics,
                 )
                 if is_conditional:
                     conditional.update(child_uncond | child_cond)
@@ -508,7 +670,7 @@ def analyze_content_pack_workflows(
                 action.action,
                 manifest,
                 catalog=reg,
-                errors=errors,
+                diagnostics=diagnostics,
                 context=action_ctx,
             )
             target_set.update(action_conns)
@@ -522,7 +684,7 @@ def analyze_content_pack_workflows(
             workflow.alias,
             stack=[workflow.alias],
             root_workflow=workflow,
-            errors=report.errors,
+            diagnostics=report.diagnostics,
         )
         report.derived_unconditional = uncond
         report.derived_conditional = cond
@@ -538,42 +700,49 @@ def analyze_content_pack_workflows(
         # Conditional-only branches require explicit override or waiver.
         for conn_id in sorted(conditional_only):
             if conn_id not in optional_overrides and conn_id not in waived_set:
-                report.errors.append(
+                report.add_error(
+                    WorkflowDependencyErrorCode.CONDITIONAL_ONLY_CONNECTION,
                     f"workflow {workflow.alias!r}: connection {conn_id!r} is only used in "
-                    "conditional (run_if) actions; add it to optional_branch_overrides or waive it"
+                    "conditional (run_if) actions; add it to optional_branch_overrides or waive it",
                 )
 
         # Stale waivers / redundant extras.
         for conn_id in sorted(waived_set - derived_all):
-            report.errors.append(
-                f"workflow {workflow.alias!r}: waived connection {conn_id!r} was not derived"
+            report.add_error(
+                WorkflowDependencyErrorCode.STALE_WAIVER,
+                f"workflow {workflow.alias!r}: waived connection {conn_id!r} was not derived",
             )
         for conn_id in sorted(extra_set & derived_all):
-            report.errors.append(
-                f"workflow {workflow.alias!r}: extra connection {conn_id!r} is already derived"
+            report.add_error(
+                WorkflowDependencyErrorCode.REDUNDANT_EXTRA,
+                f"workflow {workflow.alias!r}: extra connection {conn_id!r} is already derived",
             )
         for conn_id in sorted(extra_set - declared_set):
-            report.errors.append(
-                f"workflow {workflow.alias!r}: extra connection {conn_id!r} must also appear in requires"
+            report.add_error(
+                WorkflowDependencyErrorCode.UNDECLARED_EXTRA,
+                f"workflow {workflow.alias!r}: extra connection {conn_id!r} must also appear in requires",
             )
         for conn_id in sorted(optional_overrides - conditional_only):
-            report.errors.append(
+            report.add_error(
+                WorkflowDependencyErrorCode.INVALID_OPTIONAL_OVERRIDE,
                 f"workflow {workflow.alias!r}: optional_branch_overrides entry {conn_id!r} "
-                "is not a conditional-only connection"
+                "is not a conditional-only connection",
             )
 
         # Derived-but-undeclared (unless waived with a reason).
         for conn_id in sorted(derived_all - declared_set - waived_set):
-            report.errors.append(
+            report.add_error(
+                WorkflowDependencyErrorCode.UNDECLARED_CONNECTION,
                 f"workflow {workflow.alias!r}: derived connection {conn_id!r} is undeclared "
-                "in requires (add it or waive it with a reason)"
+                "in requires (add it or waive it with a reason)",
             )
 
         # Declared-but-not-derived (unless marked extra).
         for conn_id in sorted(declared_set - derived_all - extra_set):
-            report.errors.append(
+            report.add_error(
+                WorkflowDependencyErrorCode.NOT_DERIVED_CONNECTION,
                 f"workflow {workflow.alias!r}: declared connection {conn_id!r} was not derived "
-                "(remove it or mark it in extra_requires)"
+                "(remove it or mark it in extra_requires)",
             )
 
         expected = sorted((derived_all - waived_set) | extra_set)
@@ -581,20 +750,22 @@ def analyze_content_pack_workflows(
 
         # Drift check (exact committed list vs expected canonical list).
         if list(workflow.requires) != expected and not any(
-            "undeclared" in err or "not derived" in err for err in report.errors
+            d.code in _REQUIRES_MISMATCH_CODES for d in report.diagnostics
         ):
-            report.errors.append(
+            report.add_error(
+                WorkflowDependencyErrorCode.REQUIRES_DRIFT,
                 f"workflow {workflow.alias!r}: requires drift — committed "
                 f"{list(workflow.requires)!r} != expected {expected!r} "
-                "(set requires to the expected list)"
+                "(set requires to the expected list)",
             )
 
         # Built-in workflows stay limited to one vendor connection, including
         # connections declared through ``extra_requires``.
         if len(expected) > 1:
-            report.errors.append(
+            report.add_error(
+                WorkflowDependencyErrorCode.MULTIPLE_VENDOR_CONNECTIONS,
                 f"workflow {workflow.alias!r}: builtin workflows must require at most one "
-                f"vendor connection, got {expected!r}"
+                f"vendor connection, got {expected!r}",
             )
 
         reports[workflow.alias] = report
