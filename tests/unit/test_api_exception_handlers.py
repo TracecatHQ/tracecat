@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
 from unittest.mock import Mock
 
 import orjson
@@ -13,10 +12,9 @@ from asyncpg import (
     ConnectionDoesNotExistError,
     UndefinedColumnError,
 )
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
-from fastapi_users.exceptions import FastAPIUsersException, InvalidPasswordException
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from temporalio.service import RPCError, RPCStatusCode
 
@@ -47,7 +45,6 @@ from tracecat.api.common import (
 from tracecat.contexts import ctx_request_user_id
 from tracecat.db.errors import CONNECTION_LOST_ERRORS
 from tracecat.exceptions import (
-    EntitlementRequired,
     ScopeDeniedError,
     TracecatAuthorizationError,
     TracecatException,
@@ -62,7 +59,6 @@ from tracecat.query.errors import (
     TracecatQueryOverflowError,
     TracecatQueryTimeoutError,
 )
-from tracecat.tiers.enums import Entitlement
 
 
 def _build_app(exc: Exception, path: str = "/boom") -> FastAPI:
@@ -682,119 +678,7 @@ def test_http_error_log_attributes_the_caller(
     logged.warning.assert_called_once()
     kwargs = logged.warning.call_args.kwargs
     assert kwargs["client_ip"] == "203.0.113.7"
-    assert kwargs["user_agent"] == "browser/other"
     assert kwargs["user_agent_raw"] == "Mozilla/5.0 (synthetic-recon)"
     assert kwargs["user_id"] == str(user_id)
     assert kwargs["credentials"] == ["cookie"]
     assert "synthetic-cookie" not in repr(logged.warning.call_args)
-
-
-@pytest.mark.parametrize(
-    ("exc_type", "handler", "exc_factory", "expected_status"),
-    [
-        pytest.param(
-            TracecatAuthorizationError,
-            api_app.authorization_exception_handler,
-            lambda: TracecatAuthorizationError("denied"),
-            403,
-            id="authorization",
-        ),
-        pytest.param(
-            ScopeDeniedError,
-            api_app.scope_denied_exception_handler,
-            lambda: ScopeDeniedError(
-                required_scopes=["workflow:read"],
-                missing_scopes=["workflow:read"],
-            ),
-            403,
-            id="scope-denied",
-        ),
-        pytest.param(
-            EntitlementRequired,
-            api_app.entitlement_exception_handler,
-            lambda: EntitlementRequired(Entitlement.SERVICE_ACCOUNTS),
-            403,
-            id="entitlement",
-        ),
-        pytest.param(
-            FastAPIUsersException,
-            api_app.fastapi_users_auth_exception_handler,
-            lambda: InvalidPasswordException(reason="invalid"),
-            401,
-            id="fastapi-users",
-        ),
-    ],
-)
-def test_api_denial_handlers_attribute_caller_and_edge_ids(
-    monkeypatch: pytest.MonkeyPatch,
-    exc_type: type[Exception],
-    handler: Callable[[Request, Exception], Response],
-    exc_factory: Callable[[], Exception],
-    expected_status: int,
-) -> None:
-    logged = Mock()
-    monkeypatch.setattr(api_app, "logger", logged)
-    user_id = uuid.uuid4()
-    app = FastAPI()
-    app.add_exception_handler(exc_type, handler)
-
-    async def denied() -> None:
-        ctx_request_user_id.set(user_id)
-        raise exc_factory()
-
-    app.add_api_route("/denied", denied, methods=["GET"])
-    with TestClient(app, client=("10.0.0.5", 50000)) as client:
-        response = client.get(
-            "/denied",
-            headers={
-                "X-Forwarded-For": "203.0.113.7",
-                "User-Agent": "curl/8.23.0",
-                "X-Amzn-Trace-Id": "Root=1-67891233-abcdef012345678912345678",
-                "CF-Ray": "8f1a2b3c4d5e6f70-SJC",
-                "Authorization": "Bearer synthetic-secret-token",
-            },
-        )
-
-    assert response.status_code == expected_status
-    logged.warning.assert_called_once()
-    kwargs = logged.warning.call_args.kwargs
-    assert kwargs["client_ip"] == "203.0.113.7"
-    assert kwargs["user_agent"] == "curl/8.23.0"
-    assert kwargs["aws_trace_id"] == "1-67891233-abcdef012345678912345678"
-    assert kwargs["cf_ray"] == "8f1a2b3c4d5e6f70-SJC"
-    assert kwargs["credentials"] == ["bearer"]
-    assert kwargs["user_id"] == str(user_id)
-    assert "synthetic-secret-token" not in repr(logged.warning.call_args)
-
-
-def test_validation_error_log_attributes_the_caller(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    logged = Mock()
-    monkeypatch.setattr(api_app, "logger", logged)
-    app = FastAPI()
-    app.add_exception_handler(
-        RequestValidationError, api_app.validation_exception_handler
-    )
-
-    async def validate(params: FormValidateRequest) -> None:
-        return None
-
-    app.add_api_route("/validate", validate, methods=["POST"])
-    with TestClient(app, client=("10.0.0.5", 50000)) as client:
-        response = client.post(
-            "/validate",
-            json={},
-            headers={
-                "X-Forwarded-For": "203.0.113.7",
-                "User-Agent": "curl/8.23.0",
-                "CF-Ray": "8f1a2b3c4d5e6f70-SJC",
-            },
-        )
-
-    assert response.status_code == 422
-    logged.warning.assert_called_once()
-    kwargs = logged.warning.call_args.kwargs
-    assert kwargs["client_ip"] == "203.0.113.7"
-    assert kwargs["user_agent"] == "curl/8.23.0"
-    assert kwargs["cf_ray"] == "8f1a2b3c4d5e6f70-SJC"

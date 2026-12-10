@@ -2,27 +2,18 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Generator
-from contextlib import asynccontextmanager
-from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tracecat.auth import credentials, ip_allowlist_enforcement
-from tracecat.auth.api_keys import generate_managed_api_key
-from tracecat.auth.credentials import RoleACL, _authenticate_api_key
+from tracecat.auth.credentials import RoleACL
 from tracecat.auth.ip_allowlist import OrgIPAllowlist
 from tracecat.auth.types import Role
-from tracecat.contexts import (
-    ctx_request_service_account_id,
-    ctx_request_user_id,
-    ctx_role,
-)
+from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session
-from tracecat.db.models import User
 
 
 @pytest.fixture
@@ -363,129 +354,3 @@ def test_role_acl_prefers_tracecat_api_key_when_both_headers_are_present(
         workspace_id=None,
     )
     authenticate_service.assert_not_awaited()
-
-
-def test_role_acl_attributes_denied_session_user_to_request_context(
-    role_acl_app: FastAPI,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    user = User(id=uuid.uuid4(), is_superuser=False)
-
-    async def override_user() -> User:
-        return user
-
-    role_acl_app.dependency_overrides[credentials.optional_current_active_user] = (
-        override_user
-    )
-    monkeypatch.setattr(
-        credentials,
-        "_authenticate_user",
-        AsyncMock(
-            side_effect=HTTPException(status_code=404, detail="Workspace not found")
-        ),
-    )
-    seen_user_ids: list[uuid.UUID | None] = []
-
-    @role_acl_app.exception_handler(HTTPException)
-    async def capture_http_exc(_request, exc: HTTPException):
-        seen_user_ids.append(ctx_request_user_id.get())
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-
-    @role_acl_app.get("/workspaces/{workspace_id}/items")
-    async def workspace_route(
-        role: Role = RoleACL(
-            allow_user=True,
-            require_workspace="yes",
-            workspace_id_in_path="auto",
-        ),
-    ) -> dict[str, str]:
-        return {"role_type": role.type}
-
-    @role_acl_app.get("/service-only")
-    async def service_only_route(
-        role: Role = RoleACL(
-            allow_user=False,
-            allow_service=True,
-            allow_api_key=True,
-            require_workspace="no",
-        ),
-    ) -> dict[str, str]:
-        return {"role_type": role.type}
-
-    @role_acl_app.get("/service-only/{workspace_id}/items")
-    async def service_only_workspace_route(
-        role: Role = RoleACL(
-            allow_user=False,
-            allow_api_key=True,
-            require_workspace="yes",
-            workspace_id_in_path="auto",
-        ),
-    ) -> dict[str, str]:
-        return {"role_type": role.type}
-
-    client = TestClient(role_acl_app)
-    ws_id_a = uuid.uuid4()
-    ws_id_b = uuid.uuid4()
-    ws_response = client.get(f"/workspaces/{ws_id_a}/items")
-    invalid_ws_response = client.get("/workspaces/not-a-uuid/items")
-    conflict_ws_response = client.get(
-        f"/workspaces/{ws_id_a}/items?workspace_id={ws_id_b}"
-    )
-    svc_response = client.get("/service-only")
-    svc_invalid_ws_response = client.get("/service-only/not-a-uuid/items")
-
-    assert ws_response.status_code == 404
-    assert invalid_ws_response.status_code == 422
-    assert conflict_ws_response.status_code == 400
-    assert svc_response.status_code == 403
-    assert svc_invalid_ws_response.status_code == 422
-    # allow_user=True routes attribute even early 422/400 workspace denials;
-    # allow_user=False routes do not attribute an unrelated session cookie.
-    assert seen_user_ids == [user.id, user.id, user.id, None, None]
-
-
-@pytest.mark.anyio
-async def test_authenticate_api_key_attributes_verified_service_account_before_denial(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    generated = generate_managed_api_key(prefix="tc_org_sk_")
-    service_account_id = uuid.uuid4()
-    record = SimpleNamespace(
-        revoked_at=None,
-        salt=generated.salt_b64,
-        hashed=generated.hashed,
-        service_account=SimpleNamespace(
-            id=service_account_id,
-            disabled_at="2026-01-01T00:00:00Z",
-            organization_id=uuid.uuid4(),
-        ),
-    )
-    session = AsyncMock()
-    execute_result = MagicMock()
-    execute_result.scalar_one_or_none.return_value = record
-    session.execute.return_value = execute_result
-
-    @asynccontextmanager
-    async def fake_auth_session():
-        yield session
-
-    monkeypatch.setattr(
-        credentials, "get_async_session_auth_context_manager", fake_auth_session
-    )
-
-    # Wrong secret must not attribute to the service account.
-    token = ctx_request_service_account_id.set(None)
-    try:
-        wrong_key = f"tc_org_sk_{generated.key_id}_wrongsecretvalue"
-        with pytest.raises(HTTPException) as bad_exc:
-            await _authenticate_api_key(api_key=wrong_key, workspace_id=None)
-        assert bad_exc.value.status_code == 401
-        assert ctx_request_service_account_id.get() is None
-
-        # Valid secret denied by disabled_at must attribute to service_account_id.
-        with pytest.raises(HTTPException) as disabled_exc:
-            await _authenticate_api_key(api_key=generated.raw, workspace_id=None)
-        assert disabled_exc.value.status_code == 401
-        assert ctx_request_service_account_id.get() == service_account_id
-    finally:
-        ctx_request_service_account_id.reset(token)

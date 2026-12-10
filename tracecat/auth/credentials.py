@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import secrets
 import uuid
-from collections.abc import Callable
 from contextlib import contextmanager
 from functools import partial
 from typing import Annotated, Any, Literal
@@ -56,7 +55,6 @@ from tracecat.contexts import (
     ExecutorProvenance,
     ctx_agent_session_id,
     ctx_executor_provenance,
-    ctx_request_service_account_id,
     ctx_request_user_id,
     ctx_role,
     ctx_trigger_chain,
@@ -394,7 +392,6 @@ async def _authenticate_api_key(
         if not verify_api_key(api_key, record.salt, record.hashed):
             raise UNAUTHORIZED_EXCEPTION
         service_account = record.service_account
-        ctx_request_service_account_id.set(service_account.id)
         if service_account.disabled_at is not None:
             raise UNAUTHORIZED_EXCEPTION
         if not await is_org_entitled(
@@ -487,31 +484,7 @@ def TemporaryRole(
         ctx_role.set(prev_role)
 
 
-async def _attributed_optional_user(
-    user: Annotated[User | None, Depends(optional_current_active_user)] = None,
-) -> User | None:
-    """Record a verified session user before workspace parameter checks run."""
-    ctx_request_user_id.set(user.id if user is not None else None)
-    return user
-
-
-OptionalUserDep = Annotated[User | None, Depends(_attributed_optional_user)]
-_UnattributedOptionalUserDep = Annotated[
-    User | None, Depends(optional_current_active_user)
-]
-
-
-def _role_dep(fn: Callable[..., Any], *, allow_user: bool) -> Any:
-    """Wrap a RoleACL dependency, attributing session users only when allowed.
-
-    Keeps ``= None`` as the Python default on ``user`` so direct Python callers
-    (such as ``user_or_service_account_role``) never receive a ``Depends`` object.
-    """
-    if not allow_user:
-        fn.__annotations__["user"] = _UnattributedOptionalUserDep
-    return Depends(fn)
-
-
+OptionalUserDep = Annotated[User | None, Depends(optional_current_active_user)]
 OptionalInternalServiceKeyDep = Annotated[
     str | None, Security(internal_service_key_header_scheme)
 ]
@@ -860,8 +833,6 @@ async def _role_dependency(
     ctx_agent_session_id.set(None)
     ctx_trigger_chain.set(())
     ctx_executor_provenance.set(None)
-    ctx_request_user_id.set(None)
-    ctx_request_service_account_id.set(None)
 
     # Dispatch to appropriate auth handler
     role: Role | None = None
@@ -1091,7 +1062,7 @@ def RoleACL(
                         require_workspace=require_workspace,
                     )
 
-                return _role_dep(role_dependency_req_ws_auto, allow_user=allow_user)
+                return Depends(role_dependency_req_ws_auto)
 
             if allow_service:
 
@@ -1123,9 +1094,7 @@ def RoleACL(
                         require_workspace=require_workspace,
                     )
 
-                return _role_dep(
-                    role_dependency_req_ws_auto_service, allow_user=allow_user
-                )
+                return Depends(role_dependency_req_ws_auto_service)
 
             if allow_api_key:
 
@@ -1157,9 +1126,7 @@ def RoleACL(
                         require_workspace=require_workspace,
                     )
 
-                return _role_dep(
-                    role_dependency_req_ws_auto_api_key, allow_user=allow_user
-                )
+                return Depends(role_dependency_req_ws_auto_api_key)
 
             async def role_dependency_req_ws_auto_user(
                 request: Request,
@@ -1188,7 +1155,7 @@ def RoleACL(
                     require_workspace=require_workspace,
                 )
 
-            return _role_dep(role_dependency_req_ws_auto_user, allow_user=allow_user)
+            return Depends(role_dependency_req_ws_auto_user)
 
         GetWsDep = Path if workspace_id_in_path else Query
 
@@ -1216,7 +1183,7 @@ def RoleACL(
                     require_workspace=require_workspace,
                 )
 
-            return _role_dep(role_dependency_req_ws, allow_user=allow_user)
+            return Depends(role_dependency_req_ws)
 
         if allow_service:
 
@@ -1241,7 +1208,7 @@ def RoleACL(
                     require_workspace=require_workspace,
                 )
 
-            return _role_dep(role_dependency_req_ws_service, allow_user=allow_user)
+            return Depends(role_dependency_req_ws_service)
 
         if allow_api_key:
 
@@ -1266,7 +1233,7 @@ def RoleACL(
                     require_workspace=require_workspace,
                 )
 
-            return _role_dep(role_dependency_req_ws_api_key, allow_user=allow_user)
+            return Depends(role_dependency_req_ws_api_key)
 
         async def role_dependency_req_ws_user(
             request: Request,
@@ -1288,7 +1255,7 @@ def RoleACL(
                 require_workspace=require_workspace,
             )
 
-        return _role_dep(role_dependency_req_ws_user, allow_user=allow_user)
+        return Depends(role_dependency_req_ws_user)
 
     elif require_workspace == "optional":
         if workspace_id_in_path:
@@ -1320,7 +1287,7 @@ def RoleACL(
                     require_workspace=require_workspace,
                 )
 
-            return _role_dep(role_dependency_opt_ws, allow_user=allow_user)
+            return Depends(role_dependency_opt_ws)
 
         if allow_service:
 
@@ -1345,7 +1312,7 @@ def RoleACL(
                     require_workspace=require_workspace,
                 )
 
-            return _role_dep(role_dependency_opt_ws_service, allow_user=allow_user)
+            return Depends(role_dependency_opt_ws_service)
 
         if allow_api_key:
 
@@ -1370,7 +1337,7 @@ def RoleACL(
                     require_workspace=require_workspace,
                 )
 
-            return _role_dep(role_dependency_opt_ws_api_key, allow_user=allow_user)
+            return Depends(role_dependency_opt_ws_api_key)
 
         async def role_dependency_opt_ws_user(
             request: Request,
@@ -1392,7 +1359,7 @@ def RoleACL(
                 require_workspace=require_workspace,
             )
 
-        return _role_dep(role_dependency_opt_ws_user, allow_user=allow_user)
+        return Depends(role_dependency_opt_ws_user)
     elif require_workspace == "no":
         if workspace_id_in_path:
             raise ValueError("workspace_id_in_path is not allowed with no workspace")
@@ -1419,7 +1386,7 @@ def RoleACL(
                     require_workspace=require_workspace,
                 )
 
-            return _role_dep(role_dependency_not_req_ws, allow_user=allow_user)
+            return Depends(role_dependency_not_req_ws)
 
         if allow_service:
 
@@ -1442,7 +1409,7 @@ def RoleACL(
                     require_workspace=require_workspace,
                 )
 
-            return _role_dep(role_dependency_not_req_ws_service, allow_user=allow_user)
+            return Depends(role_dependency_not_req_ws_service)
 
         if allow_api_key:
 
@@ -1465,7 +1432,7 @@ def RoleACL(
                     require_workspace=require_workspace,
                 )
 
-            return _role_dep(role_dependency_not_req_ws_api_key, allow_user=allow_user)
+            return Depends(role_dependency_not_req_ws_api_key)
 
         async def role_dependency_not_req_ws_user(
             request: Request,
@@ -1485,7 +1452,7 @@ def RoleACL(
                 require_workspace=require_workspace,
             )
 
-        return _role_dep(role_dependency_not_req_ws_user, allow_user=allow_user)
+        return Depends(role_dependency_not_req_ws_user)
     else:
         raise ValueError(f"Invalid require_workspace value: {require_workspace}")
 
