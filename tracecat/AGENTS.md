@@ -16,9 +16,9 @@ set for related Python packages in this repo.
 - Use `uv run` for Python commands and tests.
 - Use `uv pip install` for package installation.
 - Avoid `type: ignore`. If imports are cyclical, prefer `if TYPE_CHECKING:`.
-  *(lint: Ruff `PGH003` blocks bare `# type: ignore`; `scripts/check_typing_hygiene.py`
-  requires an inline `# reason:` or `-- ...` on all `# type: ignore` / `# ty: ignore` /
-  `# pyright: ignore`; `ty` flags unused ignores and redundant `cast()`.)*
+  *(lint: `scripts/check_typing_hygiene.py` requires an inline `# reason:` or
+  `-- ...` on new/edited `# type: ignore`, `# ty: ignore`, and `# pyright: ignore`
+  comments.)*
 - Prefer `@dataclass(frozen=True, slots=True)` for immutable value objects,
   and over `NamedTuple`. It is smaller and blocks positional/iteration access,
   so fields stay named. Measured on this repo's CPython 3.12.8 (shallow
@@ -41,10 +41,6 @@ set for related Python packages in this repo.
 - Use `Field(default=...)` instead of positional defaults in Pydantic fields.
   *(lint: enforced on new/edited Pydantic model fields by
   `scripts/check_typing_hygiene.py`.)*
-- New non-test Python files must satisfy Ruff `ANN001`, `ANN201`, `ANN202`,
-  `ANN401`, `PGH003`, and `S101` (pre-existing files are tracked via
-  `# typing-baseline` in `pyproject.toml`; remove a file's baseline entry once
-  its violations are cleaned up).
 
 ## Type placement
 

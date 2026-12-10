@@ -22,7 +22,8 @@ import subprocess
 import sys
 import tokenize
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
@@ -90,8 +91,27 @@ _ERR_FLOW_MSG = (
     "match on typed exceptions or structured error codes (see tracecat/AGENTS.md)."
 )
 
-_VarKind = Literal["exc", "err_str", "other"]
+
+class _Sym(StrEnum):
+    """Unified lexical symbol kind for imports, classes, and local variables."""
+
+    TYPING_MOD = "typing_mod"
+    TYPING_CAST = "typing_cast"
+    TYPING_ANNOTATED = "typing_annotated"
+    TYPING_CLASSVAR = "typing_classvar"
+    PYDANTIC_MOD = "pydantic_mod"
+    PYDANTIC_BASE = "pydantic_base"
+    PYDANTIC_FIELD = "pydantic_field"
+    PYDANTIC_PRIVATE_ATTR = "pydantic_private_attr"
+    EXCEPTION_CLS = "exception_cls"
+    NON_EXCEPTION_CLS = "non_exception_cls"
+    EXC_VAR = "exc_var"
+    ERR_STR_VAR = "err_str_var"
+    OTHER = "other"
+
+
 _ScopeKind = Literal["module", "func", "class", "comp"]
+_TAINT_PRIORITY = {_Sym.ERR_STR_VAR: 2, _Sym.EXC_VAR: 1}
 
 
 def _sanitize_path_display(path: Path) -> str:
@@ -113,86 +133,37 @@ class Violation:
         return f"{_sanitize_path_display(self.path)}:{self.lineno}: [{self.rule}] {self.message}"
 
 
-@dataclass(slots=True)
-class _BindingScope:
-    """Lexically scoped typing, Pydantic, and exception symbol bindings."""
+def _default_module_symbols() -> dict[str, _Sym]:
+    """Built-in and conventional default bindings at module entry."""
+    syms: dict[str, _Sym] = dict.fromkeys(_BUILTIN_EXCEPTION_NAMES, _Sym.EXCEPTION_CLS)
+    for name in _PYDANTIC_BASES:
+        syms[name] = _Sym.PYDANTIC_BASE
+    syms["Field"] = _Sym.PYDANTIC_FIELD
+    syms["PrivateAttr"] = _Sym.PYDANTIC_PRIVATE_ATTR
+    syms["Annotated"] = _Sym.TYPING_ANNOTATED
+    syms["ClassVar"] = _Sym.TYPING_CLASSVAR
+    syms["Final"] = _Sym.TYPING_CLASSVAR
+    return syms
 
-    cast_names: set[str] = field(default_factory=set)
-    typing_modules: set[str] = field(default_factory=set)
-    annotated_names: set[str] = field(default_factory=lambda: {"Annotated"})
-    pydantic_modules: set[str] = field(default_factory=set)
-    pydantic_base_names: set[str] = field(default_factory=lambda: set(_PYDANTIC_BASES))
-    field_names: set[str] = field(default_factory=lambda: {"Field"})
-    private_attr_names: set[str] = field(default_factory=lambda: {"PrivateAttr"})
-    exception_names: set[str] = field(
-        default_factory=lambda: set(_BUILTIN_EXCEPTION_NAMES)
-    )
-    imports_pydantic: bool = False
 
-    def copy(self) -> _BindingScope:
-        return _BindingScope(
-            cast_names=set(self.cast_names),
-            typing_modules=set(self.typing_modules),
-            annotated_names=set(self.annotated_names),
-            pydantic_modules=set(self.pydantic_modules),
-            pydantic_base_names=set(self.pydantic_base_names),
-            field_names=set(self.field_names),
-            private_attr_names=set(self.private_attr_names),
-            exception_names=set(self.exception_names),
-            imports_pydantic=self.imports_pydantic,
-        )
-
-    def unbind(self, local: str) -> None:
-        self.cast_names.discard(local)
-        self.typing_modules.discard(local)
-        self.annotated_names.discard(local)
-        self.pydantic_modules.discard(local)
-        self.pydantic_base_names.discard(local)
-        self.field_names.discard(local)
-        self.private_attr_names.discard(local)
-        self.exception_names.discard(local)
-
-    def apply_import(self, node: ast.Import) -> None:
-        for alias in node.names:
-            local = alias.asname or alias.name.split(".")[0]
-            self.unbind(local)
-            if alias.name in {"typing", "typing_extensions"}:
-                self.typing_modules.add(local)
-            if alias.name.startswith(
-                ("pydantic", "pydantic_settings", "tracecat.core.schemas")
-            ):
-                self.pydantic_modules.add(local)
-                self.imports_pydantic = True
-
-    def apply_import_from(self, node: ast.ImportFrom) -> None:
-        mod = node.module or ""
-        is_typing = mod in {"typing", "typing_extensions"}
-        is_pydantic_mod = mod.startswith(
-            ("pydantic", "pydantic_settings", "tracecat.core.schemas")
-        )
-        if is_pydantic_mod or mod.endswith(".schemas") or mod == "schemas":
-            self.imports_pydantic = True
-        for alias in node.names:
-            if alias.name == "*":
-                continue
-            local = alias.asname or alias.name
-            self.unbind(local)
-            if is_typing and alias.name == "cast":
-                self.cast_names.add(local)
-            if is_typing and alias.name == "Annotated":
-                self.annotated_names.add(local)
-            if is_pydantic_mod:
-                if alias.name in _PYDANTIC_BASES:
-                    self.pydantic_base_names.add(local)
-                elif alias.name == "Field":
-                    self.field_names.add(local)
-                elif alias.name == "PrivateAttr":
-                    self.private_attr_names.add(local)
-            if alias.name in _BUILTIN_EXCEPTION_NAMES or (
-                mod.endswith(".exceptions")
-                and alias.name.endswith(("Error", "Exception"))
-            ):
-                self.exception_names.add(local)
+def _merge_branch_frames(
+    frames: Sequence[dict[str, _Sym]],
+) -> dict[str, _Sym]:
+    """Conservatively merge variable/binding states across control-flow branches."""
+    merged: dict[str, _Sym] = {}
+    all_keys: set[str] = set()
+    for frame in frames:
+        all_keys.update(frame)
+    for key in all_keys:
+        vals = [frame[key] for frame in frames if key in frame]
+        if not vals:
+            continue
+        tainted = [v for v in vals if v in _TAINT_PRIORITY]
+        if tainted:
+            merged[key] = max(tainted, key=lambda v: _TAINT_PRIORITY[v])
+        else:
+            merged[key] = vals[-1]
+    return merged
 
 
 def _is_test_file(path: Path) -> bool:
@@ -288,7 +259,6 @@ def _check_bare_ignores(
 
 
 def _iter_target_names(target: ast.expr) -> Iterator[str]:
-    """Yield every variable name bound by an assignment/for/comprehension target."""
     if isinstance(target, ast.Name):
         yield target.id
     elif isinstance(target, (ast.Tuple, ast.List)):
@@ -298,49 +268,32 @@ def _iter_target_names(target: ast.expr) -> Iterator[str]:
         yield from _iter_target_names(target.value)
 
 
-def _is_typing_cast(node: ast.Call, scope: _BindingScope) -> bool:
-    func = node.func
-    if isinstance(func, ast.Name):
-        return func.id in scope.cast_names
-    return (
-        isinstance(func, ast.Attribute)
-        and func.attr == "cast"
-        and isinstance(func.value, ast.Name)
-        and func.value.id in scope.typing_modules
-    )
-
-
-def _is_pydantic_symbol_call(
-    expr: ast.expr,
-    direct_names: set[str],
-    attr_name: str,
-    pydantic_modules: set[str],
-) -> bool:
-    if not isinstance(expr, ast.Call):
-        return False
-    func = expr.func
-    if isinstance(func, ast.Name):
-        return func.id in direct_names
-    return (
-        isinstance(func, ast.Attribute)
-        and func.attr == attr_name
-        and isinstance(func.value, ast.Name)
-        and func.value.id in pydantic_modules
-    )
-
-
-def _is_annotated_subscript(expr: ast.expr, scope: _BindingScope) -> bool:
-    if not isinstance(expr, ast.Subscript):
-        return False
-    val = expr.value
-    if isinstance(val, ast.Name):
-        return val.id in scope.annotated_names
-    return (
-        isinstance(val, ast.Attribute)
-        and val.attr == "Annotated"
-        and isinstance(val.value, ast.Name)
-        and val.value.id in scope.typing_modules
-    )
+def _iter_pattern_names(pattern: ast.pattern) -> Iterator[str]:
+    """Yield every variable name captured by a ``match``/``case`` pattern."""
+    if isinstance(pattern, ast.MatchAs):
+        if pattern.name:
+            yield pattern.name
+        if pattern.pattern is not None:
+            yield from _iter_pattern_names(pattern.pattern)
+    elif isinstance(pattern, ast.MatchStar):
+        if pattern.name:
+            yield pattern.name
+    elif isinstance(pattern, ast.MatchSequence):
+        for pat in pattern.patterns:
+            yield from _iter_pattern_names(pat)
+    elif isinstance(pattern, ast.MatchMapping):
+        for pat in pattern.patterns:
+            yield from _iter_pattern_names(pat)
+        if pattern.rest:
+            yield pattern.rest
+    elif isinstance(pattern, ast.MatchClass):
+        for pat in pattern.patterns:
+            yield from _iter_pattern_names(pat)
+        for pat in pattern.kwd_patterns:
+            yield from _iter_pattern_names(pat)
+    elif isinstance(pattern, ast.MatchOr):
+        for pat in pattern.patterns:
+            yield from _iter_pattern_names(pat)
 
 
 def _base_name(expr: ast.expr) -> str | None:
@@ -353,8 +306,20 @@ def _base_name(expr: ast.expr) -> str | None:
     return None
 
 
+def _looks_like_external_exception_name(name: str) -> bool:
+    return (
+        name in _BUILTIN_EXCEPTION_NAMES
+        or name.endswith("Exception")
+        or (
+            name.endswith("Error")
+            and not name.endswith(
+                ("ErrorDict", "ErrorCode", "ErrorSchema", "ErrorResponse", "ErrorInfo")
+            )
+        )
+    )
+
+
 def _annotation_is_str(annotation: ast.expr | None) -> bool:
-    """Return True if ``annotation`` is ``str`` or ``str | None`` / ``Optional[str]``."""
     if annotation is None:
         return False
     if isinstance(annotation, ast.Name):
@@ -372,34 +337,6 @@ def _annotation_is_str(annotation: ast.expr | None) -> bool:
         and _base_name(annotation.value) == "Optional"
     ):
         return _annotation_is_str(annotation.slice)
-    return False
-
-
-def _annotation_is_exception(annotation: ast.expr | None, scope: _BindingScope) -> bool:
-    """Return True if ``annotation`` names a known exception class (or optional union)."""
-    if annotation is None:
-        return False
-    if isinstance(annotation, (ast.Name, ast.Attribute)):
-        name = _base_name(annotation)
-        return name is not None and name in scope.exception_names
-    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
-        parts = [p.strip() for p in annotation.value.split("|")]
-        non_none = [p for p in parts if p and p != "None"]
-        return bool(non_none) and all(
-            p.rsplit(".", 1)[-1] in scope.exception_names for p in non_none
-        )
-    if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
-        parts = [annotation.left, annotation.right]
-        return any(_annotation_is_exception(p, scope) for p in parts) and all(
-            _annotation_is_exception(p, scope)
-            or (isinstance(p, ast.Constant) and p.value is None)
-            for p in parts
-        )
-    if (
-        isinstance(annotation, ast.Subscript)
-        and _base_name(annotation.value) == "Optional"
-    ):
-        return _annotation_is_exception(annotation.slice, scope)
     return False
 
 
@@ -428,47 +365,8 @@ def _is_non_null_non_empty_operand(expr: ast.expr) -> bool:
     return True
 
 
-def _is_pydantic_base_expr(expr: ast.expr, scope: _BindingScope) -> bool:
-    unwrapped = expr.value if isinstance(expr, ast.Subscript) else expr
-    if isinstance(unwrapped, ast.Name):
-        if unwrapped.id in scope.pydantic_base_names:
-            return True
-        return scope.imports_pydantic and unwrapped.id.endswith(
-            ("Schema", "BaseModel", "BaseSettings")
-        )
-    if isinstance(unwrapped, ast.Attribute):
-        if (
-            isinstance(unwrapped.value, ast.Name)
-            and unwrapped.value.id in scope.pydantic_modules
-        ):
-            return unwrapped.attr in _PYDANTIC_BASES
-        if unwrapped.attr in scope.pydantic_base_names:
-            return True
-        return scope.imports_pydantic and unwrapped.attr.endswith(
-            ("Schema", "BaseModel", "BaseSettings")
-        )
-    return False
-
-
-def _is_pydantic_class(cls: ast.ClassDef, scope: _BindingScope) -> bool:
-    if any(
-        _base_name(d.func if isinstance(d, ast.Call) else d) == "dataclass"
-        for d in cls.decorator_list
-    ):
-        return False
-    base_names = [name for b in cls.bases if (name := _base_name(b)) is not None]
-    if any(name in _NON_PYDANTIC_BASES for name in base_names):
-        return False
-    return any(_is_pydantic_base_expr(b, scope) for b in cls.bases)
-
-
-def _is_exception_class(cls: ast.ClassDef, scope: _BindingScope) -> bool:
-    base_names = [name for b in cls.bases if (name := _base_name(b)) is not None]
-    return any(name in scope.exception_names for name in base_names)
-
-
 class _HygieneVisitor(ast.NodeVisitor):
-    """AST checker for Rules 2-5 on a single non-test Python module."""
+    """AST checker for Rules 2-5 using one unified Python-LEGB symbol table."""
 
     def __init__(
         self,
@@ -482,24 +380,25 @@ class _HygieneVisitor(ast.NodeVisitor):
         self._comments = comments
         self._comment_only = comment_only
         self._changed = changed
-        self._bindings: list[_BindingScope] = [_BindingScope()]
-        self._var_scopes: list[dict[str, _VarKind]] = [{}]
+        self._scopes: list[dict[str, _Sym]] = [_default_module_symbols()]
         self._scope_kinds: list[_ScopeKind] = ["module"]
+        self._imports_pydantic = False
         self._in_cond_depth = 0
         self.violations: list[Violation] = []
 
-    @property
-    def _scope(self) -> _BindingScope:
-        return self._bindings[-1]
+    def _bind(self, name: str, sym: _Sym) -> None:
+        self._scopes[-1][name] = sym
 
-    def _enclosing_non_class_bindings(self) -> _BindingScope:
-        """Return nearest binding scope skipping class bodies (Python LEGB)."""
-        for binding, kind in zip(
-            reversed(self._bindings), reversed(self._scope_kinds), strict=True
-        ):
-            if kind != "class":
-                return binding
-        return self._bindings[0]
+    def _resolve(self, name: str) -> _Sym | None:
+        """Resolve ``name`` using Python LEGB (skipping enclosing class bodies)."""
+        top_idx = len(self._scopes) - 1
+        for idx in range(top_idx, -1, -1):
+            if idx != top_idx and self._scope_kinds[idx] == "class":
+                continue
+            sym = self._scopes[idx].get(name)
+            if sym is not None:
+                return sym
+        return None
 
     def _add(self, node: ast.stmt | ast.expr, rule: str, message: str) -> None:
         start, end = node.lineno, node.end_lineno or node.lineno
@@ -511,19 +410,130 @@ class _HygieneVisitor(ast.NodeVisitor):
             Violation(path=self._path, lineno=start, rule=rule, message=message)
         )
 
-    def _lookup_var_kind(self, name: str) -> _VarKind | None:
-        top_idx = len(self._var_scopes) - 1
-        for idx in range(top_idx, -1, -1):
-            if idx != top_idx and self._scope_kinds[idx] == "class":
-                continue
-            scope = self._var_scopes[idx]
-            if name in scope:
-                return scope[name]
-        return None
+    def _is_typing_attr(self, expr: ast.expr, attr: str) -> bool:
+        return (
+            isinstance(expr, ast.Attribute)
+            and expr.attr == attr
+            and isinstance(expr.value, ast.Name)
+            and self._resolve(expr.value.id) == _Sym.TYPING_MOD
+        )
 
-    def _bind_local(self, name: str, kind: _VarKind) -> None:
-        self._var_scopes[-1][name] = kind
-        self._scope.unbind(name)
+    def _is_pydantic_attr(self, expr: ast.expr, attr: str) -> bool:
+        return (
+            isinstance(expr, ast.Attribute)
+            and expr.attr == attr
+            and isinstance(expr.value, ast.Name)
+            and self._resolve(expr.value.id) == _Sym.PYDANTIC_MOD
+        )
+
+    def _is_typing_cast_call(self, node: ast.Call) -> bool:
+        if isinstance(node.func, ast.Name):
+            return self._resolve(node.func.id) == _Sym.TYPING_CAST
+        return self._is_typing_attr(node.func, "cast")
+
+    def _is_pydantic_field_call(self, expr: ast.expr) -> bool:
+        if not isinstance(expr, ast.Call):
+            return False
+        if isinstance(expr.func, ast.Name):
+            return self._resolve(expr.func.id) == _Sym.PYDANTIC_FIELD
+        return self._is_pydantic_attr(expr.func, "Field")
+
+    def _is_private_attr_call(self, expr: ast.expr) -> bool:
+        if not isinstance(expr, ast.Call):
+            return False
+        if isinstance(expr.func, ast.Name):
+            return self._resolve(expr.func.id) == _Sym.PYDANTIC_PRIVATE_ATTR
+        return self._is_pydantic_attr(expr.func, "PrivateAttr")
+
+    def _is_annotated_subscript(self, expr: ast.expr) -> bool:
+        if not isinstance(expr, ast.Subscript):
+            return False
+        if isinstance(expr.value, ast.Name):
+            return self._resolve(expr.value.id) == _Sym.TYPING_ANNOTATED
+        return self._is_typing_attr(expr.value, "Annotated")
+
+    def _is_classvar_or_final_annotation(self, expr: ast.expr) -> bool:
+        target = expr.value if isinstance(expr, ast.Subscript) else expr
+        if isinstance(target, ast.Name):
+            return self._resolve(target.id) == _Sym.TYPING_CLASSVAR
+        return self._is_typing_attr(target, "ClassVar") or self._is_typing_attr(
+            target, "Final"
+        )
+
+    def _is_pydantic_base_expr(self, expr: ast.expr) -> bool:
+        unwrapped = expr.value if isinstance(expr, ast.Subscript) else expr
+        if isinstance(unwrapped, ast.Name):
+            sym = self._resolve(unwrapped.id)
+            if sym == _Sym.PYDANTIC_BASE:
+                return True
+            if sym is not None:
+                return False
+            return self._imports_pydantic and unwrapped.id.endswith(
+                ("Schema", "BaseModel", "BaseSettings")
+            )
+        if isinstance(unwrapped, ast.Attribute):
+            if (
+                isinstance(unwrapped.value, ast.Name)
+                and self._resolve(unwrapped.value.id) == _Sym.PYDANTIC_MOD
+            ):
+                return unwrapped.attr in _PYDANTIC_BASES
+            return self._imports_pydantic and unwrapped.attr.endswith(
+                ("Schema", "BaseModel", "BaseSettings")
+            )
+        return False
+
+    def _is_pydantic_class(self, cls: ast.ClassDef) -> bool:
+        if any(
+            _base_name(d.func if isinstance(d, ast.Call) else d) == "dataclass"
+            for d in cls.decorator_list
+        ):
+            return False
+        base_names = [name for b in cls.bases if (name := _base_name(b)) is not None]
+        if any(name in _NON_PYDANTIC_BASES for name in base_names):
+            return False
+        return any(self._is_pydantic_base_expr(b) for b in cls.bases)
+
+    def _annotation_is_exception(self, annotation: ast.expr | None) -> bool:
+        if annotation is None:
+            return False
+        if isinstance(annotation, ast.Name):
+            sym = self._resolve(annotation.id)
+            if sym == _Sym.EXCEPTION_CLS:
+                return True
+            if sym == _Sym.NON_EXCEPTION_CLS or sym is not None:
+                return False
+            return _looks_like_external_exception_name(annotation.id)
+        if isinstance(annotation, ast.Attribute):
+            return _looks_like_external_exception_name(annotation.attr)
+        if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+            parts = [p.strip() for p in annotation.value.split("|")]
+            non_none = [p for p in parts if p and p != "None"]
+            if not non_none:
+                return False
+            for part in non_none:
+                leaf = part.rsplit(".", 1)[-1]
+                sym = self._resolve(leaf)
+                if sym == _Sym.EXCEPTION_CLS:
+                    continue
+                if sym is not None or not _looks_like_external_exception_name(leaf):
+                    return False
+            return True
+        if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
+            parts = [annotation.left, annotation.right]
+            return any(self._annotation_is_exception(p) for p in parts) and all(
+                self._annotation_is_exception(p)
+                or (isinstance(p, ast.Constant) and p.value is None)
+                for p in parts
+            )
+        if (
+            isinstance(annotation, ast.Subscript)
+            and _base_name(annotation.value) == "Optional"
+        ):
+            return self._annotation_is_exception(annotation.slice)
+        return False
+
+    def _is_exception_class(self, cls: ast.ClassDef) -> bool:
+        return any(self._annotation_is_exception(base) for base in cls.bases)
 
     def _is_str_of_exc(self, expr: ast.expr) -> bool:
         cur = _unwrap_normalizers(expr)
@@ -537,10 +547,10 @@ class _HygieneVisitor(ast.NodeVisitor):
         ):
             return False
         name = cur.args[0].id
-        kind = self._lookup_var_kind(name)
-        if kind == "exc":
+        sym = self._resolve(name)
+        if sym == _Sym.EXC_VAR:
             return True
-        if kind is not None:
+        if sym is not None:
             return False
         return name in _ERR_STR_VARS
 
@@ -553,40 +563,72 @@ class _HygieneVisitor(ast.NodeVisitor):
         if not isinstance(cur, ast.Name):
             return False
         name = cur.id
-        kind = self._lookup_var_kind(name)
-        if kind == "err_str":
+        sym = self._resolve(name)
+        if sym == _Sym.ERR_STR_VAR:
             return True
-        if kind in {"exc", "other"}:
+        if sym is not None:
             return False
         if name in _EXPLICIT_ERR_MSG_VARS:
             return True
         return allow_untyped_err and name == "err"
 
-    def _classify_param(
-        self, name: str, annotation: ast.expr | None, scope: _BindingScope
-    ) -> _VarKind:
+    def _classify_param(self, name: str, annotation: ast.expr | None) -> _Sym:
         if annotation is not None:
-            if _annotation_is_exception(annotation, scope):
-                return "exc"
+            if self._annotation_is_exception(annotation):
+                return _Sym.EXC_VAR
             if name in _ERR_STR_ANNOTATED_VARS and _annotation_is_str(annotation):
-                return "err_str"
-            return "other"
+                return _Sym.ERR_STR_VAR
+            return _Sym.OTHER
         if name in {"e", "exc"}:
-            return "exc"
+            return _Sym.EXC_VAR
         if name in _EXPLICIT_ERR_MSG_VARS:
-            return "err_str"
-        return "other"
+            return _Sym.ERR_STR_VAR
+        return _Sym.OTHER
 
     def visit_Import(self, node: ast.Import) -> None:
-        self._scope.apply_import(node)
-        self.generic_visit(node)
+        for alias in node.names:
+            local = alias.asname or alias.name.split(".")[0]
+            if alias.name in {"typing", "typing_extensions"}:
+                self._bind(local, _Sym.TYPING_MOD)
+            elif alias.name.startswith(
+                ("pydantic", "pydantic_settings", "tracecat.core.schemas")
+            ):
+                self._bind(local, _Sym.PYDANTIC_MOD)
+                self._imports_pydantic = True
+            else:
+                self._bind(local, _Sym.OTHER)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        self._scope.apply_import_from(node)
-        self.generic_visit(node)
+        mod = node.module or ""
+        is_typing = mod in {"typing", "typing_extensions"}
+        is_pydantic_mod = mod.startswith(
+            ("pydantic", "pydantic_settings", "tracecat.core.schemas")
+        )
+        if is_pydantic_mod or mod.endswith(".schemas") or mod == "schemas":
+            self._imports_pydantic = True
+        for alias in node.names:
+            if alias.name == "*":
+                continue
+            local = alias.asname or alias.name
+            if is_typing and alias.name == "cast":
+                self._bind(local, _Sym.TYPING_CAST)
+            elif is_typing and alias.name == "Annotated":
+                self._bind(local, _Sym.TYPING_ANNOTATED)
+            elif is_typing and alias.name in {"ClassVar", "Final"}:
+                self._bind(local, _Sym.TYPING_CLASSVAR)
+            elif is_pydantic_mod and alias.name in _PYDANTIC_BASES:
+                self._bind(local, _Sym.PYDANTIC_BASE)
+            elif is_pydantic_mod and alias.name == "Field":
+                self._bind(local, _Sym.PYDANTIC_FIELD)
+            elif is_pydantic_mod and alias.name == "PrivateAttr":
+                self._bind(local, _Sym.PYDANTIC_PRIVATE_ATTR)
+            elif _looks_like_external_exception_name(alias.name):
+                self._bind(local, _Sym.EXCEPTION_CLS)
+            else:
+                self._bind(local, _Sym.OTHER)
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        self._scope.unbind(node.name)
+        self._bind(node.name, _Sym.OTHER)
         for dec in node.decorator_list:
             self.visit(dec)
         for default in (*node.args.defaults, *node.args.kw_defaults):
@@ -595,39 +637,30 @@ class _HygieneVisitor(ast.NodeVisitor):
         if node.returns is not None:
             self.visit(node.returns)
 
-        ann_scope = self._scope
-        fn_bindings = self._enclosing_non_class_bindings().copy()
-        param_scope: dict[str, _VarKind] = {}
+        param_scope: dict[str, _Sym] = {}
         for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
             if arg.annotation is not None:
                 self.visit(arg.annotation)
-            param_scope[arg.arg] = self._classify_param(
-                arg.arg, arg.annotation, ann_scope
-            )
-            fn_bindings.unbind(arg.arg)
+            param_scope[arg.arg] = self._classify_param(arg.arg, arg.annotation)
         if node.args.vararg:
             if node.args.vararg.annotation is not None:
                 self.visit(node.args.vararg.annotation)
-            param_scope[node.args.vararg.arg] = "other"
-            fn_bindings.unbind(node.args.vararg.arg)
+            param_scope[node.args.vararg.arg] = _Sym.OTHER
         if node.args.kwarg:
             if node.args.kwarg.annotation is not None:
                 self.visit(node.args.kwarg.annotation)
-            param_scope[node.args.kwarg.arg] = "other"
-            fn_bindings.unbind(node.args.kwarg.arg)
+            param_scope[node.args.kwarg.arg] = _Sym.OTHER
 
         saved_cond_depth = self._in_cond_depth
         self._in_cond_depth = 0
-        self._bindings.append(fn_bindings)
-        self._var_scopes.append(param_scope)
+        self._scopes.append(param_scope)
         self._scope_kinds.append("func")
         try:
             for stmt in node.body:
                 self.visit(stmt)
         finally:
             self._scope_kinds.pop()
-            self._var_scopes.pop()
-            self._bindings.pop()
+            self._scopes.pop()
             self._in_cond_depth = saved_cond_depth
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
@@ -640,29 +673,24 @@ class _HygieneVisitor(ast.NodeVisitor):
         for default in (*node.args.defaults, *node.args.kw_defaults):
             if default is not None:
                 self.visit(default)
-        fn_bindings = self._enclosing_non_class_bindings().copy()
-        param_scope: dict[str, _VarKind] = {}
-        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
-            param_scope[arg.arg] = self._classify_param(arg.arg, None, fn_bindings)
-            fn_bindings.unbind(arg.arg)
+        param_scope: dict[str, _Sym] = {
+            arg.arg: self._classify_param(arg.arg, None)
+            for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+        }
         if node.args.vararg:
-            param_scope[node.args.vararg.arg] = "other"
-            fn_bindings.unbind(node.args.vararg.arg)
+            param_scope[node.args.vararg.arg] = _Sym.OTHER
         if node.args.kwarg:
-            param_scope[node.args.kwarg.arg] = "other"
-            fn_bindings.unbind(node.args.kwarg.arg)
+            param_scope[node.args.kwarg.arg] = _Sym.OTHER
 
         saved_cond_depth = self._in_cond_depth
         self._in_cond_depth = 0
-        self._bindings.append(fn_bindings)
-        self._var_scopes.append(param_scope)
+        self._scopes.append(param_scope)
         self._scope_kinds.append("func")
         try:
             self.visit(node.body)
         finally:
             self._scope_kinds.pop()
-            self._var_scopes.pop()
-            self._bindings.pop()
+            self._scopes.pop()
             self._in_cond_depth = saved_cond_depth
 
     def visit_Assign(self, node: ast.Assign) -> None:
@@ -671,10 +699,12 @@ class _HygieneVisitor(ast.NodeVisitor):
         for target in node.targets:
             self.visit(target)
             if isinstance(target, ast.Name):
-                self._bind_local(target.id, "err_str" if rhs_is_err_str else "other")
+                self._bind(
+                    target.id, _Sym.ERR_STR_VAR if rhs_is_err_str else _Sym.OTHER
+                )
             else:
                 for name in _iter_target_names(target):
-                    self._bind_local(name, "other")
+                    self._bind(name, _Sym.OTHER)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         self.visit(node.annotation)
@@ -684,21 +714,21 @@ class _HygieneVisitor(ast.NodeVisitor):
         if isinstance(node.target, ast.Name):
             name = node.target.id
             if node.value is not None and self._is_error_string_expr(node.value):
-                self._bind_local(name, "err_str")
-            elif _annotation_is_exception(node.annotation, self._scope):
-                self._bind_local(name, "exc")
+                self._bind(name, _Sym.ERR_STR_VAR)
+            elif self._annotation_is_exception(node.annotation):
+                self._bind(name, _Sym.EXC_VAR)
             elif name in _ERR_STR_ANNOTATED_VARS and _annotation_is_str(
                 node.annotation
             ):
-                self._bind_local(name, "err_str")
+                self._bind(name, _Sym.ERR_STR_VAR)
             else:
-                self._bind_local(name, "other")
+                self._bind(name, _Sym.OTHER)
 
     def _visit_for(self, node: ast.For | ast.AsyncFor) -> None:
         self.visit(node.iter)
         self.visit(node.target)
         for name in _iter_target_names(node.target):
-            self._bind_local(name, "other")
+            self._bind(name, _Sym.OTHER)
         for stmt in node.body:
             self.visit(stmt)
         for stmt in node.orelse:
@@ -716,7 +746,7 @@ class _HygieneVisitor(ast.NodeVisitor):
             if item.optional_vars is not None:
                 self.visit(item.optional_vars)
                 for name in _iter_target_names(item.optional_vars):
-                    self._bind_local(name, "other")
+                    self._bind(name, _Sym.OTHER)
         for stmt in node.body:
             self.visit(stmt)
 
@@ -731,28 +761,23 @@ class _HygieneVisitor(ast.NodeVisitor):
         generators: Sequence[ast.comprehension],
         elts: Sequence[ast.expr],
     ) -> None:
-        comp_bindings = self._enclosing_non_class_bindings().copy()
-        self._bindings.append(comp_bindings)
-        self._var_scopes.append({})
+        self._scopes.append({})
         self._scope_kinds.append("comp")
         try:
             for idx, gen in enumerate(generators):
                 if idx == 0:
-                    # Outermost iterator runs in the enclosing scope (Python 3).
                     cur_kind = self._scope_kinds.pop()
-                    cur_vars = self._var_scopes.pop()
-                    cur_bind = self._bindings.pop()
+                    cur_scope = self._scopes.pop()
                     try:
                         self.visit(gen.iter)
                     finally:
-                        self._bindings.append(cur_bind)
-                        self._var_scopes.append(cur_vars)
+                        self._scopes.append(cur_scope)
                         self._scope_kinds.append(cur_kind)
                 else:
                     self.visit(gen.iter)
                 self.visit(gen.target)
                 for name in _iter_target_names(gen.target):
-                    self._bind_local(name, "other")
+                    self._bind(name, _Sym.OTHER)
                 for cond in gen.ifs:
                     self._in_cond_depth += 1
                     try:
@@ -763,8 +788,7 @@ class _HygieneVisitor(ast.NodeVisitor):
                 self.visit(elt)
         finally:
             self._scope_kinds.pop()
-            self._var_scopes.pop()
-            self._bindings.pop()
+            self._scopes.pop()
 
     def visit_ListComp(self, node: ast.ListComp) -> None:
         self._visit_comprehension_expr(node.generators, (node.elt,))
@@ -782,18 +806,18 @@ class _HygieneVisitor(ast.NodeVisitor):
         if node.type is not None:
             self.visit(node.type)
         had_prev = False
-        prev: _VarKind | None = None
+        prev: _Sym | None = None
         if node.name:
-            cur = self._var_scopes[-1]
+            cur = self._scopes[-1]
             had_prev = node.name in cur
             prev = cur.get(node.name)
-            cur[node.name] = "exc"
+            cur[node.name] = _Sym.EXC_VAR
         try:
             for stmt in node.body:
                 self.visit(stmt)
         finally:
             if node.name:
-                cur = self._var_scopes[-1]
+                cur = self._scopes[-1]
                 if had_prev and prev is not None:
                     cur[node.name] = prev
                 else:
@@ -831,9 +855,64 @@ class _HygieneVisitor(ast.NodeVisitor):
             self.visit(node.test)
         finally:
             self._in_cond_depth -= 1
+
+        before = dict(self._scopes[-1])
         for stmt in node.body:
             self.visit(stmt)
+        after_body = dict(self._scopes[-1])
+
+        self._scopes[-1] = dict(before)
         for stmt in node.orelse:
+            self.visit(stmt)
+        after_else = dict(self._scopes[-1])
+
+        self._scopes[-1] = _merge_branch_frames((after_body, after_else))
+
+    def visit_Try(self, node: ast.Try) -> None:
+        before = dict(self._scopes[-1])
+        for stmt in node.body:
+            self.visit(stmt)
+        after_try = dict(self._scopes[-1])
+
+        branch_frames: list[dict[str, _Sym]] = []
+        if node.orelse:
+            for stmt in node.orelse:
+                self.visit(stmt)
+            branch_frames.append(dict(self._scopes[-1]))
+        else:
+            branch_frames.append(after_try)
+
+        handler_base = _merge_branch_frames((before, after_try))
+        for handler in node.handlers:
+            self._scopes[-1] = dict(handler_base)
+            self.visit(handler)
+            branch_frames.append(dict(self._scopes[-1]))
+
+        self._scopes[-1] = _merge_branch_frames(branch_frames)
+        for stmt in node.finalbody:
+            self.visit(stmt)
+
+    def visit_Match(self, node: ast.Match) -> None:
+        self.visit(node.subject)
+        before = dict(self._scopes[-1])
+        branch_frames: list[dict[str, _Sym]] = [dict(before)]
+        for case in node.cases:
+            self._scopes[-1] = dict(before)
+            self.visit(case)
+            branch_frames.append(dict(self._scopes[-1]))
+        self._scopes[-1] = _merge_branch_frames(branch_frames)
+
+    def visit_match_case(self, node: ast.match_case) -> None:
+        self.visit(node.pattern)
+        for name in _iter_pattern_names(node.pattern):
+            self._bind(name, _Sym.OTHER)
+        if node.guard is not None:
+            self._in_cond_depth += 1
+            try:
+                self.visit(node.guard)
+            finally:
+                self._in_cond_depth -= 1
+        for stmt in node.body:
             self.visit(stmt)
 
     def visit_IfExp(self, node: ast.IfExp) -> None:
@@ -856,17 +935,6 @@ class _HygieneVisitor(ast.NodeVisitor):
         for stmt in node.orelse:
             self.visit(stmt)
 
-    def visit_match_case(self, node: ast.match_case) -> None:
-        self.visit(node.pattern)
-        if node.guard is not None:
-            self._in_cond_depth += 1
-            try:
-                self.visit(node.guard)
-            finally:
-                self._in_cond_depth -= 1
-        for stmt in node.body:
-            self.visit(stmt)
-
     def visit_Call(self, node: ast.Call) -> None:
         start, end = node.lineno, node.end_lineno or node.lineno
         if (
@@ -877,7 +945,7 @@ class _HygieneVisitor(ast.NodeVisitor):
         ):
             self._add(node, "error-string-control-flow", _ERR_FLOW_MSG)
         if _in_scope(start, end, self._changed):
-            if _is_typing_cast(node, self._scope):
+            if self._is_typing_cast_call(node):
                 if not _has_nearby_justification(
                     start, end, self._comments, self._comment_only
                 ):
@@ -916,33 +984,30 @@ class _HygieneVisitor(ast.NodeVisitor):
         for kw in node.keywords:
             self.visit(kw.value)
 
-        is_pydantic = _is_pydantic_class(node, self._scope)
-        is_exc = _is_exception_class(node, self._scope)
-        self._scope.unbind(node.name)
+        is_pydantic = self._is_pydantic_class(node)
+        is_exc = self._is_exception_class(node)
         if is_pydantic:
-            self._scope.pydantic_base_names.add(node.name)
-            self._check_pydantic_fields(node)
-        if is_exc:
-            self._scope.exception_names.add(node.name)
+            self._bind(node.name, _Sym.PYDANTIC_BASE)
+        elif is_exc:
+            self._bind(node.name, _Sym.EXCEPTION_CLS)
+        else:
+            self._bind(node.name, _Sym.NON_EXCEPTION_CLS)
 
-        self._bindings.append(self._scope.copy())
-        self._var_scopes.append({})
+        # Class body gets an empty delta frame; LEGB skips enclosing class frames
+        # for methods, comprehensions, lambdas, and nested classes inside it.
+        self._scopes.append({})
         self._scope_kinds.append("class")
         try:
+            if is_pydantic:
+                self._check_pydantic_fields(node)
             for stmt in node.body:
                 self.visit(stmt)
         finally:
             self._scope_kinds.pop()
-            self._var_scopes.pop()
-            self._bindings.pop()
+            self._scopes.pop()
 
     def _has_positional_field_default(self, expr: ast.expr) -> bool:
-        if not _is_pydantic_symbol_call(
-            expr,
-            self._scope.field_names,
-            "Field",
-            self._scope.pydantic_modules,
-        ):
+        if not self._is_pydantic_field_call(expr):
             return False
         if not isinstance(expr, ast.Call) or not expr.args:
             return False
@@ -955,7 +1020,7 @@ class _HygieneVisitor(ast.NodeVisitor):
     def _check_annotated_field_metadata(self, stmt: ast.AnnAssign, name: str) -> bool:
         ann = stmt.annotation
         if not (
-            _is_annotated_subscript(ann, self._scope)
+            self._is_annotated_subscript(ann)
             and isinstance(ann, ast.Subscript)
             and isinstance(ann.slice, ast.Tuple)
         ):
@@ -981,26 +1046,16 @@ class _HygieneVisitor(ast.NodeVisitor):
             if (
                 name == "model_config"
                 or name.startswith("_")
-                or _base_name(stmt.annotation) in {"ClassVar", "Final"}
+                or self._is_classvar_or_final_annotation(stmt.annotation)
             ):
                 continue
             if self._check_annotated_field_metadata(stmt, name):
                 continue
             if stmt.value is None:
                 continue
-            if _is_pydantic_symbol_call(
-                stmt.value,
-                self._scope.private_attr_names,
-                "PrivateAttr",
-                self._scope.pydantic_modules,
-            ):
+            if self._is_private_attr_call(stmt.value):
                 continue
-            if _is_pydantic_symbol_call(
-                stmt.value,
-                self._scope.field_names,
-                "Field",
-                self._scope.pydantic_modules,
-            ):
+            if self._is_pydantic_field_call(stmt.value):
                 if self._has_positional_field_default(stmt.value):
                     self._add(
                         stmt,

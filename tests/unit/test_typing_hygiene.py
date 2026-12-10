@@ -111,6 +111,24 @@ class TestCastAndGetattr:
         )
         assert _rules(source) == [(7, "unjustified-cast")]
 
+    def test_nested_class_and_match_pattern_capture_scoping(self) -> None:
+        source = (
+            "from typing import cast\n"
+            "\n"
+            "class Outer:\n"
+            "    cast: int = 1\n"
+            "\n"
+            "    class Inner:\n"
+            "        value: int = cast(int, 7)\n"
+            "\n"
+            "def custom(value: dict[str, object]) -> object:\n"
+            "    match value:\n"
+            '        case {"convert": cast}:\n'
+            "            return cast(7)\n"
+            "    return None\n"
+        )
+        assert _rules(source) == [(7, "unjustified-cast")]
+
     def test_ignores_sqlalchemy_cast_and_test_files(self) -> None:
         sa_source = (
             "import sqlalchemy as sa\n"
@@ -263,6 +281,36 @@ class TestErrorStringControlFlow:
         )
         assert _rules(source) == [(15, "error-string-control-flow")]
 
+    def test_imported_exceptions_and_branch_merged_error_provenance(self) -> None:
+        source = (
+            "import httpx\n"
+            "from httpx import HTTPStatusError\n"
+            "\n"
+            "def status_direct(exc: HTTPStatusError) -> int:\n"
+            '    if "timeout" in str(exc):\n'
+            "        return 504\n"
+            "    return 500\n"
+            "\n"
+            "def status_attr(exc: httpx.HTTPStatusError) -> int:\n"
+            '    if "timeout" in str(exc):\n'
+            "        return 504\n"
+            "    return 500\n"
+            "\n"
+            "def status_branch(exc: Exception, retry: bool) -> int:\n"
+            "    if retry:\n"
+            "        msg = str(exc)\n"
+            "    else:\n"
+            '        msg = "ok"\n'
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+        )
+        assert _rules(source) == [
+            (5, "error-string-control-flow"),
+            (10, "error-string-control-flow"),
+            (19, "error-string-control-flow"),
+        ]
+
     def test_ignores_logging_and_non_error_conditionals_and_tests(self) -> None:
         source = (
             "def f(name: str) -> None:\n"
@@ -348,6 +396,17 @@ class TestPydanticPositionalDefaults:
             (12, "unjustified-cast"),
         ]
 
+    def test_aliased_classvar_and_final_are_exempt(self) -> None:
+        source = (
+            "from typing import ClassVar as CV, Final as Fin\n"
+            "from pydantic import BaseModel\n"
+            "\n"
+            "class Item(BaseModel):\n"
+            '    TAG: CV[str] = "v1"\n'
+            "    VERSION: Fin[int] = 1\n"
+        )
+        assert _rules(source) == []
+
     def test_ignores_non_pydantic_classes_and_tests(self) -> None:
         source = (
             "from dataclasses import dataclass\n"
@@ -431,6 +490,17 @@ class TestDiffScopingAndCli:
             '+x = getattr(obj, "attr")\n'
         )
         assert hygiene.parse_unified_diff(diff) == {Path("tracecat/real.py"): {1, 10}}
+
+    def test_violation_format_escapes_control_characters(self) -> None:
+        violation = hygiene.Violation(
+            path=Path("tracecat/x\n::error::bad.py"),
+            lineno=3,
+            rule="bare-ignore",
+            message="msg",
+        )
+        formatted = violation.format()
+        assert "\n" not in formatted
+        assert formatted.startswith("tracecat/x\\x0a::error::bad.py:3:")
 
     def test_changed_lines_scopes_out_untouched_legacy_violations(self) -> None:
         source = (
