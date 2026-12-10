@@ -4,11 +4,24 @@ Use these rules for work in `frontend/`.
 
 ## TypeScript and file conventions
 
+Biome (`frontend/biome.jsonc`) enforces the rules marked *(lint)* in both
+pre-commit (`biome-check`) and CI (`lint-frontend.yml`).
+
 - Use kebab-case for file names.
 - Use camelCase for functions and variables, and `UPPERCASE_SNAKE_CASE` for
   constants.
 - Prefer named exports over default exports.
-- Avoid `any`; use precise types or `unknown`.
+- Never use `any` *(lint: `noExplicitAny`)*; use precise types or `unknown`.
+- Never call raw `JSON.parse(...)` *(lint: `frontend/lint/no-json-parse.grit`)*:
+  it returns `any`. Parse through `parseJson(raw)` from `@/lib/json`, which
+  returns `unknown`, then narrow with Zod, a type guard, `instanceof`, or `in`.
+- Never cast with `as` *(lint: `frontend/lint/no-casts.grit`; `as const` is
+  allowed)* or assert non-null with `!` *(lint: `noNonNullAssertion`)*. Narrow
+  with Zod, type guards, `instanceof`, `in`, or explicit invariant checks
+  instead. Tests (`tests/**`, `__tests__/**`, `*.test.*`, `*.spec.*`) and
+  generated code (`src/client/**`) are exempt; legacy files listed with
+  `// typing-baseline` in `frontend/biome.jsonc` should have their entries
+  removed as they are cleaned up.
 - Avoid nested ternaries. Use `if`/`else` or `switch`.
 - Write JSDoc for exported functions, hooks, components, and types.
 

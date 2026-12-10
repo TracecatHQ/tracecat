@@ -1,0 +1,505 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.0.4/schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "ignoreUnknown": true
+  },
+  "formatter": {
+    "enabled": true,
+    "formatWithErrors": false,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineEnding": "lf",
+    "lineWidth": 80,
+    "attributePosition": "auto",
+    "bracketSameLine": false,
+    "bracketSpacing": true,
+    "expand": "auto",
+    "useEditorconfig": true,
+    "includes": [
+      "**",
+      "!**/cache",
+      "!**/.cache",
+      "!**/package.json",
+      "!**/package-lock.json",
+      "!**/public",
+      "!**/CHANGELOG.md",
+      "!**/.yarn",
+      "!**/dist",
+      "!**/node_modules",
+      "!**/.next",
+      "!**/build",
+      "!**/.contentlayer"
+    ]
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "recommended": false,
+      "complexity": {
+        "noBannedTypes": "error",
+        "noUselessTypeConstraint": "error"
+      },
+      "correctness": {
+        "noPrecisionLoss": "error",
+        "noUnusedImports": "error",
+        "noUnusedVariables": "warn",
+        "useJsxKeyInIterable": "off"
+      },
+      "style": {
+        "noNamespace": "error",
+        "noNonNullAssertion": "error",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "@tanstack/react-query": "Import React Query through @/lib/query so mutations use the shared error pipeline."
+            }
+          }
+        },
+        "useArrayLiterals": "error",
+        "useAsConstAssertion": "error",
+        "useBlockStatements": "off",
+        "useImportType": "error"
+      },
+      "suspicious": {
+        "noExplicitAny": "error",
+        "noExtraNonNullAssertion": "error",
+        "noMisleadingInstantiator": "error",
+        "noUnsafeDeclarationMerging": "error"
+      }
+    },
+    "includes": [
+      "**",
+      "!dist/*",
+      "!**/.cache",
+      "!**/public",
+      "!**/.next/**",
+      "!**/node_modules",
+      "!**/*.esm.js",
+      "!src/client/**"
+    ]
+  },
+  "javascript": {
+    "formatter": {
+      "jsxQuoteStyle": "double",
+      "quoteProperties": "asNeeded",
+      "trailingCommas": "es5",
+      "semicolons": "asNeeded",
+      "arrowParentheses": "always",
+      "bracketSameLine": false,
+      "quoteStyle": "double",
+      "attributePosition": "auto",
+      "bracketSpacing": true
+    }
+  },
+  "html": {
+    "formatter": {
+      "selfCloseVoidElements": "always"
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/client/**"],
+      "files": {
+        "maxSize": 4194304
+      }
+    },
+    {
+      "includes": ["*.ts", "*.tsx"]
+    },
+    {
+      "includes": ["*.ts", "*.tsx", "*.mts", "*.cts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noArguments": "error"
+          },
+          "correctness": {
+            "noConstAssign": "off",
+            "noGlobalObjectCalls": "off",
+            "noInvalidBuiltinInstantiation": "off",
+            "noInvalidConstructorSuper": "off",
+            "noSetterReturn": "off",
+            "noUndeclaredVariables": "off",
+            "noUnreachable": "off",
+            "noUnreachableSuper": "off"
+          },
+          "style": {
+            "useConst": "error"
+          },
+          "suspicious": {
+            "noDuplicateClassMembers": "off",
+            "noDuplicateObjectKeys": "off",
+            "noDuplicateParameters": "off",
+            "noFunctionAssign": "off",
+            "noImportAssign": "off",
+            "noRedeclare": "off",
+            "noUnsafeNegation": "off",
+            "noVar": "error",
+            "useGetterReturn": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/lib/query.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["tests/**", "__tests__/**", "**/*.test.*", "**/*.spec.*"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noNonNullAssertion": "off"
+          }
+        }
+      }
+    },
+    {
+      // typing-baseline: legacy non-null assertions (12 files, 17 violations).
+      // Remove entries as files are cleaned up.
+      "includes": [
+        "src/app/auth/saml/acs/route.ts", // typing-baseline
+        "src/components/builder/panel/trigger-panel.tsx", // typing-baseline
+        "src/components/editor/codemirror/common.tsx", // typing-baseline
+        "src/components/organization/org-agent-credentials-dialog.tsx", // typing-baseline
+        "src/components/organization/org-members-table.tsx", // typing-baseline
+        "src/components/sidebar/app-sidebar.tsx", // typing-baseline
+        "src/hooks/use-chat.ts", // typing-baseline
+        "src/hooks/use-service-accounts.ts", // typing-baseline
+        "src/hooks/use-sync-operation.ts", // typing-baseline
+        "src/lib/hooks.tsx", // typing-baseline
+        "src/lib/tiptap-utils.ts", // typing-baseline
+        "src/providers/builder.tsx" // typing-baseline
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noNonNullAssertion": "off"
+          }
+        }
+      }
+    },
+    {
+      // typing-baseline: legacy `as` casts (225 files, 586 violations).
+      // Remove entries as files are cleaned up.
+      "includes": [
+        "**",
+        "!dist/**",
+        "!**/.cache",
+        "!**/public",
+        "!**/.next/**",
+        "!**/node_modules",
+        "!**/*.esm.js",
+        "!src/client/**",
+        "!tests/**",
+        "!__tests__/**",
+        "!**/*.test.*",
+        "!**/*.spec.*",
+        "!src/app/admin/agent/page.tsx", // typing-baseline
+        "!src/app/admin/maintenance/page.tsx", // typing-baseline
+        "!src/app/oauth/mcp/organizations/page.tsx", // typing-baseline
+        "!src/app/organization/settings/rbac/page.tsx", // typing-baseline
+        "!src/app/workspaces/\\[workspaceId\\]/integrations/page.tsx", // typing-baseline
+        "!src/app/workspaces/\\[workspaceId\\]/mcp-servers/page.tsx", // typing-baseline
+        "!src/app/workspaces/layout.tsx", // typing-baseline
+        "!src/components/admin/admin-org-domains-dialog.tsx", // typing-baseline
+        "!src/components/admin/admin-org-invitations-dialog.tsx", // typing-baseline
+        "!src/components/admin/admin-tier-edit-dialog.tsx", // typing-baseline
+        "!src/components/admin/admin-users-table.tsx", // typing-baseline
+        "!src/components/admin/tier-form-sections.tsx", // typing-baseline
+        "!src/components/agents/agent-presets-builder.tsx", // typing-baseline
+        "!src/components/agents/agents-dashboard.tsx", // typing-baseline
+        "!src/components/agents/channel-provider.tsx", // typing-baseline
+        "!src/components/agents/external-channels/channel-bot-fixtures.ts", // typing-baseline
+        "!src/components/agents/external-channels/slack-channel-panel.tsx", // typing-baseline
+        "!src/components/agents/external-channels/workspace-channels-table.tsx", // typing-baseline
+        "!src/components/ai-elements/code-block.tsx", // typing-baseline
+        "!src/components/ai-elements/prompt-input.tsx", // typing-baseline
+        "!src/components/ai-elements/response.tsx", // typing-baseline
+        "!src/components/ai-elements/tool.tsx", // typing-baseline
+        "!src/components/auth/sign-in.tsx", // typing-baseline
+        "!src/components/auth/sign-up.tsx", // typing-baseline
+        "!src/components/auth/step-up-provider.tsx", // typing-baseline
+        "!src/components/auth/user-details-table.tsx", // typing-baseline
+        "!src/components/builder/canvas/canvas.tsx", // typing-baseline
+        "!src/components/builder/canvas/selector-node.tsx", // typing-baseline
+        "!src/components/builder/canvas/trigger-node.tsx", // typing-baseline
+        "!src/components/builder/events/events-selected-action.tsx", // typing-baseline
+        "!src/components/builder/events/events-sidebar.tsx", // typing-baseline
+        "!src/components/builder/panel/action-panel-fields.tsx", // typing-baseline
+        "!src/components/builder/panel/action-panel.tsx", // typing-baseline
+        "!src/components/builder/panel/action-run-history.tsx", // typing-baseline
+        "!src/components/builder/panel/agent-tools-field.tsx", // typing-baseline
+        "!src/components/builder/panel/trigger-panel.tsx", // typing-baseline
+        "!src/components/builder/panel/workflow-panel.tsx", // typing-baseline
+        "!src/components/case-triggers/case-trigger-form-fields.tsx", // typing-baseline
+        "!src/components/cases/add-custom-field-dialog.tsx", // typing-baseline
+        "!src/components/cases/case-badge.tsx", // typing-baseline
+        "!src/components/cases/case-closure-dialog.tsx", // typing-baseline
+        "!src/components/cases/case-comment-editor.tsx", // typing-baseline
+        "!src/components/cases/case-create-dialog.tsx", // typing-baseline
+        "!src/components/cases/case-description-editor.tsx", // typing-baseline
+        "!src/components/cases/case-duration-anchors.ts", // typing-baseline
+        "!src/components/cases/case-duration-fields.ts", // typing-baseline
+        "!src/components/cases/case-duration-options.ts", // typing-baseline
+        "!src/components/cases/case-item.tsx", // typing-baseline
+        "!src/components/cases/case-more-filters-menu.tsx", // typing-baseline
+        "!src/components/cases/case-panel-custom-fields.tsx", // typing-baseline
+        "!src/components/cases/case-panel-selectors.tsx", // typing-baseline
+        "!src/components/cases/case-panel-view.tsx", // typing-baseline
+        "!src/components/cases/case-panels.ts", // typing-baseline
+        "!src/components/cases/case-task-fields.tsx", // typing-baseline
+        "!src/components/cases/case-task-row.tsx", // typing-baseline
+        "!src/components/cases/case-task-status.tsx", // typing-baseline
+        "!src/components/cases/case-version-history.tsx", // typing-baseline
+        "!src/components/cases/cases-accordion.tsx", // typing-baseline
+        "!src/components/cases/cases-feed.tsx", // typing-baseline
+        "!src/components/cases/cases-header.tsx", // typing-baseline
+        "!src/components/cases/dropdowns-table.tsx", // typing-baseline
+        "!src/components/cases/edit-custom-field-dialog.tsx", // typing-baseline
+        "!src/components/cases/workflow-trigger-dialog.tsx", // typing-baseline
+        "!src/components/cases/workflow-trigger-form.tsx", // typing-baseline
+        "!src/components/chat/action-multiselect.tsx", // typing-baseline
+        "!src/components/chat/approval-request-part.tsx", // typing-baseline
+        "!src/components/chat/message-part.tsx", // typing-baseline
+        "!src/components/chat/messages.tsx", // typing-baseline
+        "!src/components/chat/resource-tool-display.tsx", // typing-baseline
+        "!src/components/chat/retitle-broken-chats-button.tsx", // typing-baseline
+        "!src/components/dashboard/create-workflow-button.tsx", // typing-baseline
+        "!src/components/dashboard/file-tree-command.tsx", // typing-baseline
+        "!src/components/dashboard/table-actions.tsx", // typing-baseline
+        "!src/components/dashboard/workflows-dashboard.tsx", // typing-baseline
+        "!src/components/dashboard/workflows-header.tsx", // typing-baseline
+        "!src/components/data-table/faceted-filter.tsx", // typing-baseline
+        "!src/components/data-table/table.tsx", // typing-baseline
+        "!src/components/data-table/toolbar.tsx", // typing-baseline
+        "!src/components/dynamic-lucide-icon.tsx", // typing-baseline
+        "!src/components/editor/codemirror/common.tsx", // typing-baseline
+        "!src/components/editor/codemirror/yaml-editor.tsx", // typing-baseline
+        "!src/components/editor/expression-input.tsx", // typing-baseline
+        "!src/components/error.tsx", // typing-baseline
+        "!src/components/export-workflow-dropdown-item.tsx", // typing-baseline
+        "!src/components/filters/filter-multi-select.tsx", // typing-baseline
+        "!src/components/forms/form-detail.tsx", // typing-baseline
+        "!src/components/forms/form-markdown.tsx", // typing-baseline
+        "!src/components/forms/widgets/file.tsx", // typing-baseline
+        "!src/components/forms/widgets/user.tsx", // typing-baseline
+        "!src/components/integrations/integrations-header.tsx", // typing-baseline
+        "!src/components/integrations/mcp-integration-dialog.tsx", // typing-baseline
+        "!src/components/integrations/mcp-integration-schema.ts", // typing-baseline
+        "!src/components/json-viewer-compact.tsx", // typing-baseline
+        "!src/components/json-viewer.tsx", // typing-baseline
+        "!src/components/labels-table.tsx", // typing-baseline
+        "!src/components/list-sort-select.tsx", // typing-baseline
+        "!src/components/nav/builder-nav.tsx", // typing-baseline
+        "!src/components/nav/controls-header.tsx", // typing-baseline
+        "!src/components/organization/org-agent-credentials-dialog.tsx", // typing-baseline
+        "!src/components/organization/org-members-table.tsx", // typing-baseline
+        "!src/components/organization/org-rbac-scopes.tsx", // typing-baseline
+        "!src/components/organization/org-secret-create.tsx", // typing-baseline
+        "!src/components/organization/org-settings-agent.tsx", // typing-baseline
+        "!src/components/organization/org-settings-audit.tsx", // typing-baseline
+        "!src/components/organization/org-settings-secret-stores.tsx", // typing-baseline
+        "!src/components/organization/scim-review-dialog.tsx", // typing-baseline
+        "!src/components/organization/secret-store-providers.tsx", // typing-baseline
+        "!src/components/organization/service-accounts-manager.tsx", // typing-baseline
+        "!src/components/organization/workspace-mcp-access.tsx", // typing-baseline
+        "!src/components/polymorphic-field.tsx", // typing-baseline
+        "!src/components/registry/action-listbox.tsx", // typing-baseline
+        "!src/components/registry/workspace-actions-inventory.tsx", // typing-baseline
+        "!src/components/response-actions/response-action-icon-dialog.tsx", // typing-baseline
+        "!src/components/response-actions/response-action-inputs-dialog.tsx", // typing-baseline
+        "!src/components/schedules/schedule-form-fields.tsx", // typing-baseline
+        "!src/components/sessions/session-detail.tsx", // typing-baseline
+        "!src/components/sessions/sessions-header.tsx", // typing-baseline
+        "!src/components/settings/appearance-settings.tsx", // typing-baseline
+        "!src/components/skills/skills-header.tsx", // typing-baseline
+        "!src/components/skills/upload-skill-dialog.tsx", // typing-baseline
+        "!src/components/tables/ag-grid-bulk-actions.tsx", // typing-baseline
+        "!src/components/tables/ag-grid-column-header.tsx", // typing-baseline
+        "!src/components/tables/ag-grid-context-menu.tsx", // typing-baseline
+        "!src/components/tables/ag-grid-row-actions.tsx", // typing-baseline
+        "!src/components/tables/ag-grid-table.tsx", // typing-baseline
+        "!src/components/tables/cell-editors.tsx", // typing-baseline
+        "!src/components/tables/dynamic-column-input.tsx", // typing-baseline
+        "!src/components/tables/table-create-dialog.tsx", // typing-baseline
+        "!src/components/tables/table-import-csv-dialog.tsx", // typing-baseline
+        "!src/components/tables/table-import-table-dialog.tsx", // typing-baseline
+        "!src/components/tables/table-insert-column-dialog.tsx", // typing-baseline
+        "!src/components/tables/table-insert-row-dialog.tsx", // typing-baseline
+        "!src/components/tables/table-rows-grid.tsx", // typing-baseline
+        "!src/components/tiptap-node/image-node/attachment-image-node.tsx", // typing-baseline
+        "!src/components/tiptap-node/image-upload-node/image-upload-node.tsx", // typing-baseline
+        "!src/components/tiptap-node/mermaid-code-block-node/mermaid-code-block-node.tsx", // typing-baseline
+        "!src/components/tiptap-templates/simple/simple-editor.tsx", // typing-baseline
+        "!src/components/tiptap-ui-primitive/toolbar/toolbar.tsx", // typing-baseline
+        "!src/components/tiptap-ui-primitive/tooltip/tooltip.tsx", // typing-baseline
+        "!src/components/tiptap-ui/color-highlight-button/color-highlight-button.tsx", // typing-baseline
+        "!src/components/tiptap-ui/color-highlight-popover/color-highlight-popover.tsx", // typing-baseline
+        "!src/components/tiptap-ui/link-popover/link-popover.tsx", // typing-baseline
+        "!src/components/triggers/object-storage/event-source-providers.tsx", // typing-baseline
+        "!src/components/triggers/object-storage/object-storage-trigger-form.tsx", // typing-baseline
+        "!src/components/triggers/table/table-filter-builder.tsx", // typing-baseline
+        "!src/components/triggers/table/table-trigger-form.tsx", // typing-baseline
+        "!src/components/triggers/trigger-kind-icons.ts", // typing-baseline
+        "!src/components/triggers/workspace-triggers.tsx", // typing-baseline
+        "!src/components/ui/form.tsx", // typing-baseline
+        "!src/components/ui/input-group.tsx", // typing-baseline
+        "!src/components/ui/input.tsx", // typing-baseline
+        "!src/components/ui/sidebar.tsx", // typing-baseline
+        "!src/components/ui/toggle-tabs.tsx", // typing-baseline
+        "!src/components/validation-errors.tsx", // typing-baseline
+        "!src/components/views/list-controls.tsx", // typing-baseline
+        "!src/components/workflow-runs/workflow-runs-layout.tsx", // typing-baseline
+        "!src/components/workspace-chat/artifacts/artifact-registry.tsx", // typing-baseline
+        "!src/components/workspace-chat/artifacts/workflow-artifact-view.tsx", // typing-baseline
+        "!src/components/workspace-chat/workspace-chat-view.tsx", // typing-baseline
+        "!src/components/workspace-sync/git-sync-connection.tsx", // typing-baseline
+        "!src/components/workspace-sync/git-sync-push.tsx", // typing-baseline
+        "!src/components/workspace-sync/git-sync-view.tsx", // typing-baseline
+        "!src/components/workspace-sync/push-resource-manifest.tsx", // typing-baseline
+        "!src/components/workspace-sync/resource-metadata.ts", // typing-baseline
+        "!src/components/workspace-sync/sync-operation-diffs.tsx", // typing-baseline
+        "!src/components/workspaces/add-workspace-variable.tsx", // typing-baseline
+        "!src/components/workspaces/create-credential-dialog.tsx", // typing-baseline
+        "!src/components/workspaces/edit-workspace-secret.tsx", // typing-baseline
+        "!src/components/workspaces/secret-source-picker.tsx", // typing-baseline
+        "!src/components/workspaces/workspace-credentials-inventory.tsx", // typing-baseline
+        "!src/hooks/pagination/use-cursor-pagination.tsx", // typing-baseline
+        "!src/hooks/use-admin.ts", // typing-baseline
+        "!src/hooks/use-agent-channel-bots.ts", // typing-baseline
+        "!src/hooks/use-agent-preset-approvers.ts", // typing-baseline
+        "!src/hooks/use-agent-presets.ts", // typing-baseline
+        "!src/hooks/use-cases.ts", // typing-baseline
+        "!src/hooks/use-chat.ts", // typing-baseline
+        "!src/hooks/use-composed-ref.ts", // typing-baseline
+        "!src/hooks/use-form-config.ts", // typing-baseline
+        "!src/hooks/use-forms.ts", // typing-baseline
+        "!src/hooks/use-local-storage.ts", // typing-baseline
+        "!src/hooks/use-overflow-badges.ts", // typing-baseline
+        "!src/hooks/use-row-search.tsx", // typing-baseline
+        "!src/hooks/use-saved-views.ts", // typing-baseline
+        "!src/hooks/use-scim.ts", // typing-baseline
+        "!src/hooks/use-scrolling.ts", // typing-baseline
+        "!src/hooks/use-secret-stores.ts", // typing-baseline
+        "!src/hooks/use-service-accounts.ts", // typing-baseline
+        "!src/hooks/use-sessions.ts", // typing-baseline
+        "!src/hooks/use-trigger-runs.ts", // typing-baseline
+        "!src/hooks/use-triggers.ts", // typing-baseline
+        "!src/hooks/use-workflow-rerun.ts", // typing-baseline
+        "!src/hooks/use-workflow-runs.ts", // typing-baseline
+        "!src/hooks/use-workspace-sync.ts", // typing-baseline
+        "!src/lib/agent-otel.ts", // typing-baseline
+        "!src/lib/agent-preset-document.ts", // typing-baseline
+        "!src/lib/agent-reference-uri.ts", // typing-baseline
+        "!src/lib/agents.ts", // typing-baseline
+        "!src/lib/auth-error.ts", // typing-baseline
+        "!src/lib/case-field-display.ts", // typing-baseline
+        "!src/lib/case-views.ts", // typing-baseline
+        "!src/lib/cases/attachment-errors.ts", // typing-baseline
+        "!src/lib/cases/use-attachment-object-url.ts", // typing-baseline
+        "!src/lib/chat-dropped-prompt.ts", // typing-baseline
+        "!src/lib/chat.ts", // typing-baseline
+        "!src/lib/errors.ts", // typing-baseline
+        "!src/lib/event-history.ts", // typing-baseline
+        "!src/lib/forms/errors.ts", // typing-baseline
+        "!src/lib/forms/files.ts", // typing-baseline
+        "!src/lib/forms/values.ts", // typing-baseline
+        "!src/lib/forms/yaml-diagnostics.ts", // typing-baseline
+        "!src/lib/hooks.tsx", // typing-baseline
+        "!src/lib/jsonschema.ts", // typing-baseline
+        "!src/lib/rbac.ts", // typing-baseline
+        "!src/lib/schema.ts", // typing-baseline
+        "!src/lib/sessions.ts", // typing-baseline
+        "!src/lib/skill-resources.ts", // typing-baseline
+        "!src/lib/skills-studio.tsx", // typing-baseline
+        "!src/lib/subagent-stream.ts", // typing-baseline
+        "!src/lib/tier-entitlements.ts", // typing-baseline
+        "!src/lib/webauthn.ts", // typing-baseline
+        "!src/lib/yaml.ts", // typing-baseline
+        "!src/providers/builder.tsx", // typing-baseline
+        "!src/providers/workflow.tsx", // typing-baseline
+        "!src/types/workspace-chat-artifacts.ts" // typing-baseline
+      ],
+      "plugins": ["./lint/no-casts.grit"]
+    },
+    {
+      // typing-baseline: legacy JSON.parse calls (38 files, 62 violations).
+      // Remove entries as files are cleaned up.
+      "includes": [
+        "**",
+        "!dist/**",
+        "!**/.cache",
+        "!**/public",
+        "!**/.next/**",
+        "!**/node_modules",
+        "!**/*.esm.js",
+        "!src/client/**",
+        "!src/lib/json.ts",
+        "!tests/**",
+        "!__tests__/**",
+        "!**/*.test.*",
+        "!**/*.spec.*",
+        "!src/app/workspaces/\\[workspaceId\\]/workflows/\\[workflowId\\]/page.tsx", // typing-baseline
+        "!src/components/agents/agent-approvals-dialog.tsx", // typing-baseline
+        "!src/components/agents/agent-presets-builder.tsx", // typing-baseline
+        "!src/components/agents/agents-dashboard.tsx", // typing-baseline
+        "!src/components/ai-elements/tool.tsx", // typing-baseline
+        "!src/components/cases/case-closure-dialog.tsx", // typing-baseline
+        "!src/components/cases/case-duration-anchors.ts", // typing-baseline
+        "!src/components/cases/case-field-kind-dialogs.tsx", // typing-baseline
+        "!src/components/cases/case-panel-custom-fields.tsx", // typing-baseline
+        "!src/components/cases/custom-fields-table.tsx", // typing-baseline
+        "!src/components/cases/edit-custom-field-dialog.tsx", // typing-baseline
+        "!src/components/cases/workflow-trigger-form.tsx", // typing-baseline
+        "!src/components/chat/approval-request-part.tsx", // typing-baseline
+        "!src/components/chat/message-part.tsx", // typing-baseline
+        "!src/components/chat/messages.tsx", // typing-baseline
+        "!src/components/chat/resource-tool-display.tsx", // typing-baseline
+        "!src/components/forms/widgets/index.tsx", // typing-baseline
+        "!src/components/integrations/mcp-integration-dialog.tsx", // typing-baseline
+        "!src/components/integrations/mcp-integration-schema.ts", // typing-baseline
+        "!src/components/organization/org-settings-agent.tsx", // typing-baseline
+        "!src/components/organization/org-settings-audit.tsx", // typing-baseline
+        "!src/components/service-account-json-uploader.tsx", // typing-baseline
+        "!src/components/tables/table-insert-row-dialog.tsx", // typing-baseline
+        "!src/components/tables/table-side-panel.tsx", // typing-baseline
+        "!src/components/workspaces/create-credential-dialog.tsx", // typing-baseline
+        "!src/components/workspaces/edit-workspace-secret.tsx", // typing-baseline
+        "!src/hooks/use-case-column-visibility.ts", // typing-baseline
+        "!src/hooks/use-cases.ts", // typing-baseline
+        "!src/hooks/use-chat.ts", // typing-baseline
+        "!src/hooks/use-form-config.ts", // typing-baseline
+        "!src/hooks/use-local-storage.ts", // typing-baseline
+        "!src/hooks/use-session-feed.ts", // typing-baseline
+        "!src/lib/auth-error.ts", // typing-baseline
+        "!src/lib/chat-dropped-prompt.ts", // typing-baseline
+        "!src/lib/hooks.tsx", // typing-baseline
+        "!src/lib/subagent-stream.ts", // typing-baseline
+        "!src/lib/workflow-trigger-payload.ts", // typing-baseline
+        "!src/lib/workspace-sync-command.ts" // typing-baseline
+      ],
+      "plugins": ["./lint/no-json-parse.grit"]
+    }
+  ],
+  "assist": {
+    "enabled": true,
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  }
+}

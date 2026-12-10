@@ -1,0 +1,6 @@
+// Casts assert a type the compiler cannot check. Narrow instead: a Zod schema
+// for external data, or a type guard / `instanceof` / `in` / discriminant check.
+`$value as $type` as $cast where {
+  $type <: not r"^const$",
+  register_diagnostic(span=$cast, message="Don't cast: narrow with a type guard, Zod schema, `instanceof`, or `in` instead.")
+}
