@@ -198,6 +198,18 @@ class CustomFieldsService(BaseWorkspaceService, ABC):
     async def drop_workspace_schema(self) -> None:
         """Drop the workspace schema and all contained objects."""
 
+        # Dropping the table locks it and then each table its foreign keys
+        # reference. A delete on a referenced table cascades the other way
+        # round (referenced table, then every workspace's table), so the two
+        # deadlock. Take the referenced tables first, in the mode the drop
+        # needs anyway.
+        conn = await self.session.connection()
+        preparer = conn.dialect.identifier_preparer
+        for constraint in self._table_definition().foreign_key_constraints:
+            referred_table = preparer.format_table(constraint.referred_table)
+            await self.session.execute(
+                sa.text(f"LOCK TABLE {referred_table} IN ACCESS EXCLUSIVE MODE")
+            )
         await self.session.execute(
             DropSchema(self.schema_name, cascade=True, if_exists=True)
         )
