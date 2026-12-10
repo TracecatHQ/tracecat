@@ -77,6 +77,7 @@ def _install_locked_sdk(
     sdk_client.TracecatClient = LockedTracecatClient
     if sdk_retries_natively:
         sdk_client.TENANT_BUSY_ERROR_CODE = "tenant_db_busy"
+        sdk_client.ERROR_OWNER_HEADER = "X-Tracecat-Error-Owner"
     monkeypatch.setitem(sys.modules, "tracecat_registry.sdk.client", sdk_client)
     monkeypatch.setenv(
         "TRACECAT__ACTION_GATEWAY_SOCKET", "/var/run/tracecat/action-gateway.sock"
@@ -166,3 +167,54 @@ def test_wrappers_detect_gateway_unavailable_error(script: str) -> None:
     is_gw_error = wrapper["_is_gateway_unavailable_error"]
     assert is_gw_error(TracecatGatewayUnavailableError("gateway 503")) is True
     assert is_gw_error(ValueError("ordinary user error")) is False
+
+
+@pytest.mark.parametrize("script", _SCRIPTS)
+def test_locked_legacy_sdk_tags_gateway_transport_and_platform_5xx(
+    monkeypatch: pytest.MonkeyPatch, script: str
+) -> None:
+    """Locked legacy SDKs without TracecatGatewayUnavailableError still flag gateway faults."""
+    wrapper = _load(script)
+    is_gw_error = wrapper["_is_gateway_unavailable_error"]
+
+    # Simulate a legacy SDK that lacks TracecatGatewayUnavailableError.
+    legacy_exceptions = types.ModuleType("tracecat_registry.sdk.exceptions")
+    monkeypatch.setitem(
+        sys.modules, "tracecat_registry.sdk.exceptions", legacy_exceptions
+    )
+
+    # 1. UDS transport error
+    def _raise_connect_error() -> httpx.Response:
+        raise httpx.ConnectError("socket missing")
+
+    client_cls, _, _ = _install_locked_sdk(monkeypatch, wrapper, _raise_connect_error)
+    wrapper["_install_action_gateway_sdk_transport"]()
+    with pytest.raises(httpx.ConnectError) as transport_exc:
+        asyncio.run(client_cls().request("POST", "/tables/rows", json={"a": 1}))
+    assert is_gw_error(transport_exc.value) is True
+
+    # 2. Platform-tagged 503 response
+    client_cls_503, _, _ = _install_locked_sdk(
+        monkeypatch,
+        wrapper,
+        lambda: httpx.Response(
+            503,
+            headers={"X-Tracecat-Error-Owner": "platform"},
+            json={"detail": "db outage"},
+        ),
+    )
+    wrapper["_install_action_gateway_sdk_transport"]()
+    with pytest.raises(RuntimeError, match="gateway error 503") as platform_exc:
+        asyncio.run(client_cls_503().request("POST", "/tables/rows", json={"a": 1}))
+    assert is_gw_error(platform_exc.value) is True
+
+    # 3. Untagged 503 (or 4xx) is not flagged
+    client_cls_plain, _, _ = _install_locked_sdk(
+        monkeypatch,
+        wrapper,
+        lambda: httpx.Response(403, json={"detail": "forbidden"}),
+    )
+    wrapper["_install_action_gateway_sdk_transport"]()
+    with pytest.raises(RuntimeError, match="gateway error 403") as user_exc:
+        asyncio.run(client_cls_plain().request("POST", "/tables/rows", json={"a": 1}))
+    assert is_gw_error(user_exc.value) is False

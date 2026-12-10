@@ -143,8 +143,9 @@ def test_action_gateway_sdk_transport_leaves_current_tracecat_client_unpatched(
             return "original"
 
     sdk_client.TracecatClient = CurrentTracecatClient
-    # Current SDKs retry the gateway's capacity refusal themselves.
+    # Current SDKs retry the gateway's capacity refusal and tag platform errors themselves.
     sdk_client.TENANT_BUSY_ERROR_CODE = "tenant_db_busy"
+    sdk_client.ERROR_OWNER_HEADER = "X-Tracecat-Error-Owner"
     monkeypatch.setattr(
         minimal_runner,
         "_ACTION_GATEWAY_SOCKET",
@@ -1283,6 +1284,7 @@ _LEGACY_LOCKED_CLIENT_SRC = (
 
 _MODERN_CLIENT_SRC = (
     "TENANT_BUSY_ERROR_CODE = 'tenant_db_busy'\n"
+    "ERROR_OWNER_HEADER = 'X-Tracecat-Error-Owner'\n"
     "class TracecatClient:\n"
     "    async def request(self, *args, **kwargs): return {'source': 'native-modern'}\n"
 )

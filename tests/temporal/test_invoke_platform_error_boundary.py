@@ -776,12 +776,20 @@ async def test_direct_backend_host_failures_are_platform(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "returncode",
+    [
+        pytest.param(128 + signal.SIGABRT, id="supervisor-normalized-sigabrt"),
+        pytest.param(-signal.SIGABRT, id="unsupervised-sigabrt"),
+    ],
+)
 async def test_direct_backend_workload_sigabrt_stays_user_owned(
     temporal_env: WorkflowEnvironment,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    returncode: int,
 ) -> None:
-    """Workload crash signal (-SIGABRT) on DirectBackend stays USER-owned."""
+    """Workload crash signal (SIGABRT) on DirectBackend stays USER-owned."""
     _patch_prepare_context(monkeypatch)
     monkeypatch.setattr(config, "TRACECAT__LOCAL_REPOSITORY_ENABLED", True)
     _make_setpriv_passthrough(monkeypatch)
@@ -790,7 +798,7 @@ async def test_direct_backend_workload_sigabrt_stays_user_owned(
         "tracecat.executor.backends.direct.get_action_runner", lambda: runner
     )
     mock_proc = AsyncMock()
-    mock_proc.returncode = -signal.SIGABRT
+    mock_proc.returncode = returncode
     monkeypatch.setattr(
         action_runner_module.asyncio,
         "create_subprocess_exec",

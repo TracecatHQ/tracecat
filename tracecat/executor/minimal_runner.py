@@ -130,6 +130,9 @@ def _tenant_busy_delay(response: Any, retries: int) -> float:
     return random.uniform(floor, max(floor, ceiling))
 
 
+_GATEWAY_UNAVAILABLE_ATTR = "_tracecat_gateway_unavailable"
+
+
 def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
     """Patch a loaded legacy ``tracecat_registry.sdk.client`` module in place.
 
@@ -148,7 +151,10 @@ def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
     if tracecat_client_cls is None:
         return
 
-    if getattr(sdk_client, "TENANT_BUSY_ERROR_CODE", None) is not None:
+    if (
+        getattr(sdk_client, "TENANT_BUSY_ERROR_CODE", None) is not None
+        and getattr(sdk_client, "ERROR_OWNER_HEADER", None) is not None
+    ):
         return
 
     if getattr(tracecat_client_cls, "_tracecat_action_gateway_transport", False):
@@ -190,13 +196,17 @@ def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
             # action's own timeout ends the wait.
             retries = 0
             while True:
-                response = await client.request(
-                    method,
-                    url,
-                    params=params,
-                    json=json,
-                    headers=request_headers,
-                )
+                try:
+                    response = await client.request(
+                        method,
+                        url,
+                        params=params,
+                        json=json,
+                        headers=request_headers,
+                    )
+                except httpx.TransportError as exc:
+                    setattr(exc, _GATEWAY_UNAVAILABLE_ATTR, True)
+                    raise
                 if not _is_tenant_busy(response):
                     break
                 delay = _tenant_busy_delay(response, retries)
@@ -204,7 +214,18 @@ def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
                 await asyncio.sleep(delay)
 
         if not response.is_success:
-            self._handle_error_response(response)
+            try:
+                self._handle_error_response(response)
+            except Exception as exc:
+                if (
+                    response.status_code >= 500
+                    and response.headers.get("x-tracecat-error-owner", "")
+                    .strip()
+                    .lower()
+                    == "platform"
+                ):
+                    setattr(exc, _GATEWAY_UNAVAILABLE_ATTR, True)
+                raise
 
         if not response.content:
             return None
@@ -696,18 +717,20 @@ def main_minimal(input_data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _is_gateway_unavailable_error(error: BaseException) -> bool:
-    """Return whether ``error`` or its chain is a ``TracecatGatewayUnavailableError``.
+    """Return whether ``error`` or its chain is a platform gateway error.
 
     Reads ``sys.modules`` instead of importing ``tracecat_registry`` so
-    actions that never use the SDK pay no import cost.
+    actions that never use the SDK pay no import cost. Also recognizes
+    legacy-SDK transport/platform-5xx errors tagged by the compatibility shim.
     """
     sdk_exceptions = sys.modules.get("tracecat_registry.sdk.exceptions")
-    if sdk_exceptions is None:
-        return False
     # Dynamic lookup avoids importing the SDK on actions that never load it.
-    gateway_error_cls = getattr(sdk_exceptions, "TracecatGatewayUnavailableError", None)
-    if not isinstance(gateway_error_cls, type):
-        return False
+    gateway_error_cls = (
+        getattr(sdk_exceptions, "TracecatGatewayUnavailableError", None)
+        if sdk_exceptions is not None
+        else None
+    )
+    has_gateway_cls = isinstance(gateway_error_cls, type)
     seen: set[int] = set()
     pending: list[BaseException] = [error]
     while pending:
@@ -715,7 +738,9 @@ def _is_gateway_unavailable_error(error: BaseException) -> bool:
         if id(current) in seen:
             continue
         seen.add(id(current))
-        if isinstance(current, gateway_error_cls):
+        if getattr(current, _GATEWAY_UNAVAILABLE_ATTR, False) is True:
+            return True
+        if has_gateway_cls and isinstance(current, gateway_error_cls):
             return True
         for following in (current.__cause__, current.__context__):
             if following is not None:
