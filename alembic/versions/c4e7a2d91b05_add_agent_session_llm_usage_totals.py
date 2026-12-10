@@ -154,14 +154,14 @@ PARTITION_FUNCTION_SQL = f"""
               AND (to_date(right(child.relname, 6), 'YYYYMM') + interval '1 month')
                   AT TIME ZONE 'UTC' <= cutoff
         LOOP
-            EXECUTE format(
-                'SELECT EXISTS (SELECT 1 FROM public.%I WHERE seq > $1)', stale
-            ) INTO pending USING rolled_up_seq;
-            IF pending THEN
-                kept := kept || stale;
-                CONTINUE;
-            END IF;
             BEGIN
+                EXECUTE format(
+                    'SELECT EXISTS (SELECT 1 FROM public.%I WHERE seq > $1)', stale
+                ) INTO pending USING rolled_up_seq;
+                IF pending THEN
+                    kept := kept || stale;
+                    CONTINUE;
+                END IF;
                 EXECUTE format('DROP TABLE public.%I', stale);
             EXCEPTION WHEN lock_not_available THEN
                 RAISE WARNING 'agent_usage: % is busy, dropping it next time', stale;

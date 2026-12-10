@@ -375,6 +375,34 @@ async def test_retention_keeps_expired_usage_until_it_is_rolled_up(
         assert await _usage_count(session) == 0
 
 
+async def test_retention_drops_an_expired_partition_once_the_cursor_passes_its_last_row(
+    usage_db: async_sessionmaker[AsyncSession],
+) -> None:
+    async with usage_db() as session:
+        await _add_january_2000_partition(session)
+    for _ in range(2):
+        await _record(
+            usage_db, uuid.uuid4(), created_at=datetime(2000, 1, 15, tzinfo=UTC)
+        )
+    async with usage_db() as session:
+        first_seq, last_seq = (
+            await session.scalars(
+                sa.select(AgentUsage.seq)
+                .where(AgentUsage.organization_id == _ORGANIZATION_ID)
+                .order_by(AgentUsage.seq)
+            )
+        ).all()
+
+    for cursor_seq, kept in ((first_seq, ["agent_usage_p200001"]), (last_seq, [])):
+        async with usage_db() as session:
+            await session.execute(
+                sa.update(AgentUsageRollupCursor).values(last_seq=cursor_seq)
+            )
+            assert await maintain_partitions(session, retention_days=400) == kept
+            await session.commit()
+            assert ("agent_usage_p200001" in await _partitions(session)) == bool(kept)
+
+
 @pytest.mark.parametrize(
     ("months_ahead", "retention_days"), [(-1, 400), (25, 400), (3, 0)]
 )

@@ -41,11 +41,10 @@ async def maintain_partitions(
     Returns:
         Expired partitions kept because they hold rows not yet rolled up.
     """
-    kept = await session.scalar(
+    return await session.scalar(
         sa.text("SELECT public.maintain_agent_usage_partitions(:months, :days)"),
         {"months": MONTHS_AHEAD, "days": retention_days},
     )
-    return list(kept or [])
 
 
 async def run_partition_maintenance() -> None:
