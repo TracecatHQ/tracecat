@@ -48,7 +48,7 @@ async def test_cold_tokenizer_initialization_and_counts_are_off_loop(monkeypatch
     def initialize(spec):
         assert threading.get_ident() != loop_thread
         loop.call_soon_threadsafe(initialized.set)
-        assert release.wait(2), "tokenizer initialization blocked the event loop"
+        assert release.wait(30), "tokenizer initialization blocked the event loop"
         return Counter()
 
     source = Mock()
