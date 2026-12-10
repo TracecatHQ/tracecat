@@ -8,10 +8,12 @@ These activities handle:
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from collections.abc import Awaitable
+from typing import Any, NotRequired, TypedDict
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, select, update
+from sqlalchemy.exc import IntegrityError
 from temporalio import activity
 
 from tracecat.agent.backends.registry import DEFAULT_AGENT_BACKEND
@@ -174,9 +176,140 @@ class LoadSessionMessagesResult(BaseModel):
     error: str | None = None
 
 
+class _CreateClaimKwargs(TypedDict, total=False):
+    curr_run_id: uuid.UUID
+    turn_generation: int
+    turn_claim_run_id: str
+
+
+class _TurnClaimValues(TypedDict):
+    curr_run_id: uuid.UUID
+    last_error: None
+    turn_generation: ColumnElement[int]
+    turn_claim_run_id: str
+    agents_binding: NotRequired[dict[str, Any]]
+    trigger_chain: NotRequired[list[uuid.UUID]]
+    source_wf_exec_id: NotRequired[str]
+
+
 def _create_session_platform_error(error: Exception) -> RuntimeErrorClassification:
     """Classify unexpected platform I/O failures initializing a session as retryable."""
     return agent_session_initialization_failed(error, retryable=True)
+
+
+def _require_workflow_run_id() -> str:
+    """Return the non-empty Temporal workflow_run_id for a fenced turn claim."""
+    workflow_run_id = activity.info().workflow_run_id
+    if not workflow_run_id:
+        raise RuntimeError("Missing workflow_run_id in Temporal activity context")
+    return workflow_run_id
+
+
+async def _best_effort[T](
+    label: str,
+    coro: Awaitable[T],
+    *,
+    session_id: uuid.UUID,
+    run_id: uuid.UUID | None = None,
+) -> T | None:
+    """Run a non-critical tail operation, logging and swallowing any error."""
+    try:
+        return await coro
+    except Exception as e:
+        if run_id is not None:
+            logger.warning(
+                f"Failed to {label}",
+                session_id=str(session_id),
+                run_id=str(run_id),
+                error=str(e),
+            )
+        else:
+            logger.warning(
+                f"Failed to {label}",
+                session_id=str(session_id),
+                error=str(e),
+            )
+        return None
+
+
+async def _clear_stream_buffer(session_id: uuid.UUID, workspace_id: uuid.UUID) -> None:
+    stream = await AgentStream.new(
+        session_id=session_id,
+        workspace_id=workspace_id,
+    )
+    await stream.clear_buffer()
+
+
+async def _push_turn_started(input: CreateSessionInput, curr_run_id: uuid.UUID) -> None:
+    # A workflow continuing an existing session relays no prompt; a new message does.
+    prompt = None if input.require_existing else input.initial_user_prompt
+    await push_updates(
+        input.role,
+        turn_started_updates(
+            input.role,
+            input.session_id,
+            curr_run_id,
+            prompt,
+            prompt_run_id=input.prompt_run_id,
+        ),
+        budget=TURN_STARTED_PUSH_BUDGET,
+    )
+
+
+async def _claim_turn(
+    service: AgentSessionService,
+    input: CreateSessionInput,
+    *,
+    curr_run_id: uuid.UUID,
+    expected_turn_generation: int,
+    backfill_agents_binding: dict[str, Any] | None,
+) -> tuple[tuple[uuid.UUID, uuid.UUID | None], str]:
+    """Atomically advance ``turn_generation`` and claim ownership for this run."""
+    claim_run_id = _require_workflow_run_id()
+    claim_values: _TurnClaimValues = {
+        "curr_run_id": curr_run_id,
+        "last_error": None,
+        "turn_generation": AgentSession.turn_generation + 1,
+        "turn_claim_run_id": claim_run_id,
+    }
+    if backfill_agents_binding is not None:
+        claim_values["agents_binding"] = backfill_agents_binding
+    if input.trigger_chain:
+        claim_values["trigger_chain"] = list(input.trigger_chain)
+    if input.source_wf_exec_id is not None:
+        claim_values["source_wf_exec_id"] = input.source_wf_exec_id
+
+    claim_stmt = (
+        update(AgentSession)
+        .where(
+            AgentSession.id == input.session_id,
+            AgentSession.workspace_id == service.workspace_id,
+            AgentSession.turn_generation == expected_turn_generation,
+        )
+        .values(**claim_values)
+        .returning(AgentSession.workspace_id, AgentSession.active_stream_id)
+    )
+    claimed_row = (await service.session.execute(claim_stmt)).one_or_none()
+    await service.session.commit()
+    if claimed_row is not None:
+        return (claimed_row.workspace_id, claimed_row.active_stream_id), claim_run_id
+
+    current_row = (
+        await service.session.execute(
+            select(
+                AgentSession.turn_claim_run_id,
+                AgentSession.workspace_id,
+                AgentSession.active_stream_id,
+            ).where(
+                AgentSession.id == input.session_id,
+                AgentSession.workspace_id == service.workspace_id,
+            )
+        )
+    ).one_or_none()
+    if current_row is not None and current_row.turn_claim_run_id == claim_run_id:
+        return (current_row.workspace_id, current_row.active_stream_id), claim_run_id
+
+    raise_application_error_from_classification(invalid_agent_configuration())
 
 
 @activity.defn
@@ -204,82 +337,60 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
     with activity_error_boundary(_create_session_platform_error):
         try:
             async with AgentSessionService.with_session(role=input.role) as service:
-                if input.require_existing:
+                lookup_only = (
+                    input.require_existing
+                    or input.expected_turn_generation not in (None, 0)
+                )
+                if lookup_only:
                     agent_session = await service.get_session(input.session_id)
                     if agent_session is None:
                         raise_application_error_from_classification(
                             invalid_agent_configuration()
                         )
-                    # A workflow continuing a session must not write a channel card into it.
-                    refuse_channel_envelope(input.initial_user_prompt or "")
+                    if input.require_existing:
+                        # A workflow continuing a session must not write a channel card into it.
+                        refuse_channel_envelope(input.initial_user_prompt or "")
                     created = False
                 else:
+                    claim_kwargs: _CreateClaimKwargs = {}
+                    initial_claim_run_id: str | None = None
                     if (
                         input.curr_run_id is not None
-                        and input.expected_turn_generation is not None
+                        and input.expected_turn_generation == 0
                     ):
-                        if input.expected_turn_generation == 0:
-                            initial_claim_run_id = activity.info().workflow_run_id
-                            (
-                                agent_session,
-                                created,
-                            ) = await service.get_or_create_session(
-                                AgentSessionCreate(
-                                    id=input.session_id,
-                                    # This activity belongs to the built-in durable workflow,
-                                    # so the sessions it creates run on that backend.
-                                    backend_id=DEFAULT_AGENT_BACKEND,
-                                    title=input.title,
-                                    created_by=input.created_by,
-                                    entity_type=input.entity_type,
-                                    entity_id=input.entity_id,
-                                    tools=input.tools,
-                                    agent_preset_id=input.agent_preset_id,
-                                    agent_preset_version_id=input.agent_preset_version_id,
-                                    harness_type=input.harness_type,
-                                ),
-                                agents_binding=input.agents_binding,
-                                persist_agents_binding=input.enforce_session_agents_binding,
-                                trigger_chain=input.trigger_chain,
-                                source_wf_exec_id=input.source_wf_exec_id,
-                                curr_run_id=input.curr_run_id,
-                                turn_generation=1,
-                                turn_claim_run_id=initial_claim_run_id,
-                            )
-                            if created:
-                                claimed_at_create = True
-                                claimed_run_id = initial_claim_run_id
-                                started = (
-                                    agent_session.workspace_id,
-                                    agent_session.active_stream_id,
-                                )
-                        else:
-                            agent_session = await service.get_session(input.session_id)
-                            if agent_session is None:
-                                raise_application_error_from_classification(
-                                    invalid_agent_configuration()
-                                )
-                            created = False
-                    else:
-                        agent_session, created = await service.get_or_create_session(
-                            AgentSessionCreate(
-                                id=input.session_id,
-                                # This activity belongs to the built-in durable workflow,
-                                # so the sessions it creates run on that backend.
-                                backend_id=DEFAULT_AGENT_BACKEND,
-                                title=input.title,
-                                created_by=input.created_by,
-                                entity_type=input.entity_type,
-                                entity_id=input.entity_id,
-                                tools=input.tools,
-                                agent_preset_id=input.agent_preset_id,
-                                agent_preset_version_id=input.agent_preset_version_id,
-                                harness_type=input.harness_type,
-                            ),
-                            agents_binding=input.agents_binding,
-                            persist_agents_binding=input.enforce_session_agents_binding,
-                            trigger_chain=input.trigger_chain,
-                            source_wf_exec_id=input.source_wf_exec_id,
+                        initial_claim_run_id = _require_workflow_run_id()
+                        claim_kwargs = {
+                            "curr_run_id": input.curr_run_id,
+                            "turn_generation": 1,
+                            "turn_claim_run_id": initial_claim_run_id,
+                        }
+                    agent_session, created = await service.get_or_create_session(
+                        AgentSessionCreate(
+                            id=input.session_id,
+                            # This activity belongs to the built-in durable workflow,
+                            # so the sessions it creates run on that backend.
+                            backend_id=DEFAULT_AGENT_BACKEND,
+                            title=input.title,
+                            created_by=input.created_by,
+                            entity_type=input.entity_type,
+                            entity_id=input.entity_id,
+                            tools=input.tools,
+                            agent_preset_id=input.agent_preset_id,
+                            agent_preset_version_id=input.agent_preset_version_id,
+                            harness_type=input.harness_type,
+                        ),
+                        agents_binding=input.agents_binding,
+                        persist_agents_binding=input.enforce_session_agents_binding,
+                        trigger_chain=input.trigger_chain,
+                        source_wf_exec_id=input.source_wf_exec_id,
+                        **claim_kwargs,
+                    )
+                    if created and initial_claim_run_id is not None:
+                        claimed_at_create = True
+                        claimed_run_id = initial_claim_run_id
+                        started = (
+                            agent_session.workspace_id,
+                            agent_session.active_stream_id,
                         )
 
                 # This activity belongs to the built-in durable workflow. Never let
@@ -368,81 +479,13 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                             agent_session.active_stream_id,
                         )
                     else:
-                        claim_run_id = activity.info().workflow_run_id
-                        claim_values: dict[str, Any] = {
-                            "curr_run_id": input.curr_run_id,
-                            "last_error": None,
-                            "turn_generation": AgentSession.turn_generation + 1,
-                            "turn_claim_run_id": claim_run_id,
-                        }
-                        if backfill_agents_binding is not None:
-                            claim_values["agents_binding"] = backfill_agents_binding
-                        if not created:
-                            if input.trigger_chain and list(
-                                agent_session.trigger_chain
-                            ) != list(input.trigger_chain):
-                                claim_values["trigger_chain"] = list(
-                                    input.trigger_chain
-                                )
-                            if (
-                                input.source_wf_exec_id is not None
-                                and agent_session.source_wf_exec_id
-                                != input.source_wf_exec_id
-                            ):
-                                claim_values["source_wf_exec_id"] = (
-                                    input.source_wf_exec_id
-                                )
-                        claim_stmt = (
-                            update(AgentSession)
-                            .where(
-                                AgentSession.id == input.session_id,
-                                AgentSession.workspace_id == service.workspace_id,
-                                AgentSession.turn_generation
-                                == input.expected_turn_generation,
-                            )
-                            .values(**claim_values)
-                            .returning(
-                                AgentSession.workspace_id,
-                                AgentSession.active_stream_id,
-                            )
+                        started, claimed_run_id = await _claim_turn(
+                            service,
+                            input,
+                            curr_run_id=input.curr_run_id,
+                            expected_turn_generation=input.expected_turn_generation,
+                            backfill_agents_binding=backfill_agents_binding,
                         )
-                        claimed_row = (
-                            await service.session.execute(claim_stmt)
-                        ).one_or_none()
-                        await service.session.commit()
-                        if claimed_row is not None:
-                            claimed_run_id = claim_run_id
-                            started = (
-                                claimed_row.workspace_id,
-                                claimed_row.active_stream_id,
-                            )
-                        else:
-                            current_row = (
-                                await service.session.execute(
-                                    select(
-                                        AgentSession.turn_claim_run_id,
-                                        AgentSession.workspace_id,
-                                        AgentSession.active_stream_id,
-                                    ).where(
-                                        AgentSession.id == input.session_id,
-                                        AgentSession.workspace_id
-                                        == service.workspace_id,
-                                    )
-                                )
-                            ).one_or_none()
-                            if (
-                                current_row is not None
-                                and current_row.turn_claim_run_id == claim_run_id
-                            ):
-                                claimed_run_id = claim_run_id
-                                started = (
-                                    current_row.workspace_id,
-                                    current_row.active_stream_id,
-                                )
-                            else:
-                                raise_application_error_from_classification(
-                                    invalid_agent_configuration()
-                                )
                 elif backfill_agents_binding is not None:
                     agent_session.agents_binding = backfill_agents_binding
                     service.session.add(agent_session)
@@ -456,18 +499,15 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                     and input.initial_user_prompt is not None
                     and input.entity_type is not AgentSessionEntity.WORKFLOW
                 ):
-                    try:
-                        auto_title_plan = await service.prepare_auto_title(
+                    auto_title_plan = await _best_effort(
+                        "prepare agent session auto-title",
+                        service.prepare_auto_title(
                             agent_session,
                             input.initial_user_prompt,
                             expected_title=agent_session.title,
-                        )
-                    except Exception as e:
-                        logger.warning(
-                            "Failed to prepare agent session auto-title",
-                            session_id=str(input.session_id),
-                            error=str(e),
-                        )
+                        ),
+                        session_id=input.session_id,
+                    )
         except ValidationError as exc:
             raise_wrapped_application_error(
                 exc,
@@ -477,6 +517,7 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                 include_implicit_context=False,
             )
         except (
+            IntegrityError,
             TracecatAuthorizationError,
             TracecatNotFoundError,
             TracecatValidationError,
@@ -488,14 +529,11 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
         linked = await is_channel_linked(input.role, input.session_id)
 
     if auto_title_plan is not None:
-        try:
-            await complete_auto_title(auto_title_plan)
-        except Exception as e:
-            logger.warning(
-                "Failed to complete agent session auto-title",
-                session_id=str(input.session_id),
-                error=str(e),
-            )
+        await _best_effort(
+            "complete agent session auto-title",
+            complete_auto_title(auto_title_plan),
+            session_id=input.session_id,
+        )
 
     if created:
         logger.info(
@@ -518,60 +556,35 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
     # Skip for require_existing (approval continuations) — they resume
     # mid-stream and must not clear the existing Redis buffer.
     if not input.require_existing and input.role.workspace_id is not None:
-        try:
-            stream = await AgentStream.new(
-                session_id=input.session_id,
-                workspace_id=input.role.workspace_id,
-            )
-            await stream.clear_buffer()
-        except Exception as e:
-            logger.warning(
-                "Failed to clear agent session stream buffer",
-                session_id=str(input.session_id),
-                error=str(e),
-            )
+        await _best_effort(
+            "clear agent session stream buffer",
+            _clear_stream_buffer(input.session_id, input.role.workspace_id),
+            session_id=input.session_id,
+        )
 
     # After the buffer reset, so an attaching tab never replays the last run.
     if started is not None and input.curr_run_id is not None:
         workspace_id, stream_id = started
-        try:
-            await publish_session_event(
+        await _best_effort(
+            "publish agent session RUN_STARTED event",
+            publish_session_event(
                 workspace_id=workspace_id,
                 session_id=input.session_id,
                 type=SessionFeedEventType.RUN_STARTED,
                 run_id=input.curr_run_id,
                 stream_id=stream_id,
-            )
-        except Exception as e:
-            logger.warning(
-                "Failed to publish agent session RUN_STARTED event",
-                session_id=str(input.session_id),
-                run_id=str(input.curr_run_id),
-                error=str(e),
-            )
+            ),
+            session_id=input.session_id,
+            run_id=input.curr_run_id,
+        )
 
     if linked and input.curr_run_id is not None:
-        # A workflow continuing an existing session relays no prompt; a new message does.
-        prompt = None if input.require_existing else input.initial_user_prompt
-        try:
-            await push_updates(
-                input.role,
-                turn_started_updates(
-                    input.role,
-                    input.session_id,
-                    input.curr_run_id,
-                    prompt,
-                    prompt_run_id=input.prompt_run_id,
-                ),
-                budget=TURN_STARTED_PUSH_BUDGET,
-            )
-        except Exception as e:
-            logger.warning(
-                "Failed to push agent session turn-started updates",
-                session_id=str(input.session_id),
-                run_id=str(input.curr_run_id),
-                error=str(e),
-            )
+        await _best_effort(
+            "push agent session turn-started updates",
+            _push_turn_started(input, input.curr_run_id),
+            session_id=input.session_id,
+            run_id=input.curr_run_id,
+        )
     return CreateSessionResult(
         session_id=input.session_id,
         success=True,
@@ -822,11 +835,6 @@ async def finalize_turn_activity(
     result and use their temporary stream-emission fallback.
     """
     ctx_role.set(input.role)
-    claim_run_id = (
-        input.claim_run_id
-        if input.claim_run_id is not None
-        else (activity.info().workflow_run_id if activity.in_activity() else None)
-    )
     await push_updates(input.role, input.channel_updates)
     try:
         async with AgentSessionService.with_session(role=input.role) as service:
@@ -835,13 +843,13 @@ async def finalize_turn_activity(
                     input.session_id,
                     input.run_id,
                     active_stream_id=input.active_stream_id,
-                    claim_run_id=claim_run_id,
+                    claim_run_id=input.claim_run_id,
                 )
             else:
                 await service.clear_turn_pointers(
                     input.session_id,
                     input.run_id,
-                    claim_run_id=claim_run_id,
+                    claim_run_id=input.claim_run_id,
                 )
     except Exception as e:
         logger.warning(

@@ -26,6 +26,8 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    # Fail fast rather than queue agent_session reads behind a long transaction.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.add_column(
         "agent_session",
         sa.Column(
