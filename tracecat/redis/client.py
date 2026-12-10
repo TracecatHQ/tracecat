@@ -647,6 +647,25 @@ class RedisClient:
             await self._reset_connection()
             raise
 
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=1, max=10),
+        retry=retry_if_exception_type((RedisError, RuntimeError)),
+    )
+    async def unlink(self, key: str) -> int:
+        """Delete a Redis key, freeing its memory in the background.
+
+        Unlike ``delete``, a large key doesn't block the server while it is
+        freed.
+        """
+        try:
+            client = await self._get_client()
+            return await client.unlink(key)
+        except (RedisError, RuntimeError) as e:
+            logger.error("Failed to unlink Redis key", key=key, error=str(e))
+            await self._reset_connection()
+            raise
+
     async def close(self) -> None:
         """Close the Redis connection."""
         closed = False

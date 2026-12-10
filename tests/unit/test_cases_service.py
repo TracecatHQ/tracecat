@@ -80,21 +80,6 @@ pytestmark = pytest.mark.usefixtures("db")
 
 
 @pytest.fixture(autouse=True)
-def stub_case_duration_sync() -> Iterator[None]:
-    with (
-        patch(
-            "tracecat.cases.events.sync_case_duration",
-            new=AsyncMock(return_value=True),
-        ),
-        patch(
-            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
-            return_value=None,
-        ),
-    ):
-        yield
-
-
-@pytest.fixture(autouse=True)
 def stub_case_addons_entitlement() -> Iterator[None]:
     with patch.object(
         CasesService,

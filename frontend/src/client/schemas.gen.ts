@@ -12649,87 +12649,6 @@ export const $CaseDurationChangeVia = {
   description: "How a change was made, for an anchor's actor filter.",
 } as const
 
-export const $CaseDurationCreate = {
-  properties: {
-    definition_id: {
-      type: "string",
-      format: "uuid",
-      title: "Definition Id",
-      description:
-        "Identifier of the case duration definition generating this duration.",
-    },
-    start_event_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Start Event Id",
-      description: "Case event that started the duration, if available.",
-    },
-    end_event_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "End Event Id",
-      description: "Case event that ended the duration, if available.",
-    },
-    started_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Started At",
-      description: "Timestamp when the duration began.",
-    },
-    ended_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Ended At",
-      description: "Timestamp when the duration ended.",
-    },
-    duration: {
-      anyOf: [
-        {
-          type: "string",
-          format: "duration",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Duration",
-      description: "Total elapsed time between start and end timestamps.",
-    },
-  },
-  type: "object",
-  required: ["definition_id"],
-  title: "CaseDurationCreate",
-  description: "Create payload for case duration records.",
-} as const
-
 export const $CaseDurationDefinitionCreate = {
   properties: {
     name: {
@@ -12950,6 +12869,17 @@ export const $CaseDurationEventFilters = {
 
 export const $CaseDurationRead = {
   properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+      description: "The duration definition's ID, the same as definition_id.",
+    },
+    case_id: {
+      type: "string",
+      format: "uuid",
+      title: "Case Id",
+    },
     definition_id: {
       type: "string",
       format: "uuid",
@@ -13022,27 +12952,14 @@ export const $CaseDurationRead = {
       title: "Duration",
       description: "Total elapsed time between start and end timestamps.",
     },
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-      description:
-        "The case's stored duration record ID for this definition. When the case has no stored record, the duration definition's ID, the same as definition_id.",
-    },
-    case_id: {
-      type: "string",
-      format: "uuid",
-      title: "Case Id",
-    },
   },
   type: "object",
-  required: ["definition_id", "id", "case_id"],
+  required: ["id", "case_id", "definition_id"],
   title: "CaseDurationRead",
-  description: `A case's duration for one definition.
+  description: `A case's duration for one definition, computed from the case's events.
 
-The list and get endpoints return durations computed from the case's
-events. The deprecated create and update endpoints return the stored
-record they wrote.`,
+\`\`id\`\` equals \`\`definition_id\`\`. It is kept so clients that read it keep
+working.`,
 } as const
 
 export const $CaseDurationSnapshot = {
@@ -13116,87 +13033,10 @@ export const $CaseDurationSnapshot = {
   type: "object",
   required: ["definition_id"],
   title: "CaseDurationSnapshot",
-  description: "A per-case duration record's values.",
-} as const
+  description: `A stored per-case duration record's values.
 
-export const $CaseDurationUpdate = {
-  properties: {
-    definition_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Definition Id",
-    },
-    start_event_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Start Event Id",
-    },
-    end_event_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "End Event Id",
-    },
-    started_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Started At",
-    },
-    ended_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Ended At",
-    },
-    duration: {
-      anyOf: [
-        {
-          type: "string",
-          format: "duration",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Duration",
-    },
-  },
-  type: "object",
-  title: "CaseDurationUpdate",
-  description: "Patch payload for case duration records.",
+Historical: recorded by versions that stored durations. No longer
+written.`,
 } as const
 
 export const $CaseEventRead = {
@@ -24667,8 +24507,10 @@ export const $DurationChangedEventRead = {
   type: "object",
   required: ["duration_id", "created_at", "actor"],
   title: "DurationChangedEventRead",
-  description:
-    "Event for when a case's duration record is added, edited or removed.",
+  description: `Event for when a stored duration record was added, edited or removed.
+
+Historical: recorded by versions that stored durations. No longer
+written.`,
 } as const
 
 export const $DynamicToolUIPartInputAvailable = {
@@ -42024,7 +41866,6 @@ export const $Role = {
         "tracecat-cli",
         "tracecat-executor",
         "tracecat-agent-executor",
-        "tracecat-case-duration-sync",
         "tracecat-case-triggers",
         "tracecat-llm-gateway",
         "tracecat-mcp",

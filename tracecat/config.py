@@ -336,7 +336,6 @@ TRACECAT__SERVICE_ROLES_WHITELIST = [
     "tracecat-runner",
     "tracecat-schedule-runner",
     "tracecat-case-triggers",
-    "tracecat-case-duration-sync",
     "tracecat-triggers",
     "tracecat-ui",
 ]
@@ -1880,36 +1879,6 @@ if TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE < 1:
         "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE must be at least 1"
     )
 
-TRACECAT__CASE_DURATION_SYNC_STREAM_KEY = os.environ.get(
-    "TRACECAT__CASE_DURATION_SYNC_STREAM_KEY", "case-duration-sync"
-)
-"""Redis stream key for case duration sync jobs."""
-
-TRACECAT__CASE_DURATION_SYNC_GROUP = os.environ.get(
-    "TRACECAT__CASE_DURATION_SYNC_GROUP", "case-duration-sync"
-)
-"""Redis consumer group for case duration sync processing."""
-
-TRACECAT__CASE_DURATION_SYNC_BLOCK_MS = int(
-    os.environ.get("TRACECAT__CASE_DURATION_SYNC_BLOCK_MS") or 2000
-)
-"""XREADGROUP block timeout in milliseconds for duration sync jobs."""
-
-TRACECAT__CASE_DURATION_SYNC_BATCH = int(
-    os.environ.get("TRACECAT__CASE_DURATION_SYNC_BATCH") or 100
-)
-"""Maximum number of duration sync jobs to read per batch."""
-
-TRACECAT__CASE_DURATION_SYNC_CLAIM_IDLE_MS = int(
-    os.environ.get("TRACECAT__CASE_DURATION_SYNC_CLAIM_IDLE_MS") or 300000
-)
-"""Idle time before claiming pending duration sync jobs."""
-
-TRACECAT__CASE_DURATION_SYNC_BACKFILL_BATCH = int(
-    os.environ.get("TRACECAT__CASE_DURATION_SYNC_BACKFILL_BATCH") or 250
-)
-"""Number of cases to enqueue per duration definition backfill job."""
-
 # === File limits === #
 TRACECAT__MAX_ATTACHMENT_SIZE_BYTES = int(
     os.environ.get("TRACECAT__MAX_ATTACHMENT_SIZE_BYTES") or 20 * 1024 * 1024
@@ -2243,3 +2212,10 @@ TRACECAT__BUILTIN_REGISTRY_SOURCE_PATH = os.environ.get(
 In Docker, packages are copied to /app/packages/tracecat-registry.
 In development with editable install, falls back to checking relative to the installed package.
 """
+
+TRACECAT__CASE_DURATION_SYNC_STREAM_KEY = (
+    os.environ.get("TRACECAT__CASE_DURATION_SYNC_STREAM_KEY") or "case-duration-sync"
+)
+"""Redis stream of the removed case duration sync queue, deleted at API
+startup (``tracecat.cases.durations.legacy_sync_keys``). Remove with the
+``case_duration`` table drop."""

@@ -4110,22 +4110,15 @@ class CaseDurationDefinition(WorkspaceModel):
     workspace: Mapped[Workspace] = relationship(
         back_populates="case_duration_definitions"
     )
-    case_durations: Mapped[list[CaseDuration]] = relationship(
-        "CaseDuration",
-        back_populates="definition",
-        cascade="all, delete",
-        lazy="raise",
-        passive_deletes=True,
-    )
 
 
 class CaseDuration(WorkspaceModel):
     """Stored duration values for a case tied to a duration definition.
 
-    Reads compute durations from case events and use these rows only for
-    record IDs and hand edits. The rows are still written so an API rolled
-    back to the stored-record reads keeps working; the writers and the table
-    are removed in the contract release.
+    No code reads or writes this table: durations are computed from case
+    events when read. The table is kept only until a later contract migration
+    drops it. Its foreign keys cascade on case and definition deletes in the
+    database, so it needs no ORM relationships.
     """
 
     __tablename__ = "case_duration"
@@ -4171,17 +4164,6 @@ class CaseDuration(WorkspaceModel):
         TIMESTAMP(timezone=True), nullable=True
     )
     duration: Mapped[timedelta | None] = mapped_column(Interval(), nullable=True)
-
-    case: Mapped[Case] = relationship(
-        "Case",
-        back_populates="durations",
-        lazy="raise",
-    )
-    definition: Mapped[CaseDurationDefinition] = relationship(
-        "CaseDurationDefinition",
-        back_populates="case_durations",
-        lazy="raise",
-    )
 
 
 class CaseTableRow(WorkspaceModel):
@@ -4374,13 +4356,6 @@ class Case(WorkspaceModel):
     )
     versions: Mapped[list[CaseVersion]] = relationship(
         "CaseVersion",
-        back_populates="case",
-        cascade="all, delete-orphan",
-        lazy="raise",
-        passive_deletes=True,
-    )
-    durations: Mapped[list[CaseDuration]] = relationship(
-        "CaseDuration",
         back_populates="case",
         cascade="all, delete-orphan",
         lazy="raise",
@@ -4801,7 +4776,9 @@ class CaseEventChange(Base):
     - ``task:<task_id>:<attr>``: one task attribute (``status``, ``priority``,
       ``assignee``, ``workflow``, ``title``, ``description``,
       ``response_action_id`` or ``default_trigger_values``).
-    - ``duration:<duration_id>``: a duration record edited by hand.
+    - ``duration:<duration_id>``: a stored duration record edited by hand.
+      Historical: written by versions that stored durations, no longer
+      written.
 
     Values larger than 64 KB are stored as a truncation stub (see
     ``tracecat.change_sets.values.cap_value``).

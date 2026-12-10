@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.cases.durations.conversion import apply_anchor_write, to_change_anchor
-from tracecat.cases.durations.materialization import _event_types_require_sync
 from tracecat.cases.durations.probe_plan import plan_probes
 from tracecat.cases.durations.schemas import (
     CaseDurationActorFilter,
@@ -893,7 +892,7 @@ def test_writing_a_built_sides_placeholder_keeps_the_change_anchor() -> None:
     )
     document = entity.start_anchor
 
-    changed = apply_anchor_write(
+    apply_anchor_write(
         entity,
         read_stored_anchors(entity),
         _placeholder(),
@@ -901,113 +900,8 @@ def test_writing_a_built_sides_placeholder_keeps_the_change_anchor() -> None:
         move=MoveState(done=True, skip_event_types=frozenset()),
     )
 
-    assert not changed
     assert entity.start_anchor == document
     assert read_stored_anchors(entity).start.anchor == start
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("end_anchor", "expected_reasons"),
-    [
-        pytest.param(
-            _status(to_values=["resolved"]),
-            [],
-            id="same-change-anchor",
-        ),
-        pytest.param(
-            _status(to_values=["closed"]),
-            ["duration_definition_updated"],
-            id="changed-change-anchor",
-        ),
-        pytest.param(
-            CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED),
-            ["duration_definition_updated"],
-            id="change-to-event-anchor",
-        ),
-    ],
-)
-async def test_update_backfills_when_a_change_anchor_changes(
-    session: AsyncSession,
-    svc_role: Role,
-    monkeypatch: pytest.MonkeyPatch,
-    end_anchor: CaseDurationChangeAnchor | CaseDurationEventAnchor,
-    expected_reasons: list[str],
-) -> None:
-    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
-    created = await definitions.create_definition(
-        CaseDurationDefinitionCreate(
-            name="Resolved",
-            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
-            end_anchor=_status(to_values=["resolved"]),
-        )
-    )
-    calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(
-        "tracecat.cases.durations.service.enqueue_case_duration_sync_after_commit",
-        lambda *args, **kwargs: calls.append(kwargs),
-    )
-
-    await definitions.update_definition(
-        created.id, CaseDurationDefinitionUpdate(end_anchor=end_anchor)
-    )
-
-    assert [call["reason"] for call in calls] == expected_reasons
-
-
-@pytest.mark.anyio
-async def test_any_case_event_syncs_stored_change_anchor_durations(
-    session: AsyncSession, svc_role: Role
-) -> None:
-    assert svc_role.workspace_id is not None
-    definitions = CaseDurationDefinitionService(session=session, role=svc_role)
-    # Event anchors only. The end is stored converted to a change anchor,
-    # which computes what the event anchor did, so it syncs on the event
-    # anchor's types, as before the move, not on every event.
-    await definitions.create_definition(
-        CaseDurationDefinitionCreate(
-            name="Closed",
-            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
-            end_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CLOSED),
-        )
-    )
-    assert not await _event_types_require_sync(
-        session,
-        workspace_id=svc_role.workspace_id,
-        event_types={CaseEventType.PRIORITY_CHANGED.value},
-    )
-    assert await _event_types_require_sync(
-        session,
-        workspace_id=svc_role.workspace_id,
-        event_types={CaseEventType.CASE_CLOSED.value},
-    )
-
-    await definitions.create_definition(
-        CaseDurationDefinitionCreate(
-            name="Resolved",
-            start_anchor=CaseDurationEventAnchor(event_type=CaseEventType.CASE_CREATED),
-            end_anchor=_status(to_values=["resolved"]),
-        )
-    )
-
-    assert await _event_types_require_sync(
-        session,
-        workspace_id=svc_role.workspace_id,
-        event_types={CaseEventType.PRIORITY_CHANGED.value},
-    )
-    # Events that write no change line a change anchor matches don't sync:
-    # hand edits of stored records, occurrences and response activity.
-    for event_type in (
-        CaseEventType.DURATION_CHANGED,
-        CaseEventType.CASE_VIEWED,
-        CaseEventType.COMMENT_CREATED,
-        CaseEventType.RESPONSE_ACTION_RUN,
-    ):
-        assert not await _event_types_require_sync(
-            session,
-            workspace_id=svc_role.workspace_id,
-            event_types={event_type.value},
-        )
 
 
 def test_planner_shares_identical_change_probes() -> None:

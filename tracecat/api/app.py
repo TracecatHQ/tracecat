@@ -169,7 +169,7 @@ from tracecat.case_types.router import router as case_types_router
 from tracecat.cases.attachments.router import router as case_attachments_router
 from tracecat.cases.dropdowns.router import definitions_router as case_dropdowns_router
 from tracecat.cases.dropdowns.router import values_router as case_dropdown_values_router
-from tracecat.cases.durations.consumer import start_case_duration_sync_consumer
+from tracecat.cases.durations.legacy_sync_keys import delete_legacy_sync_keys
 from tracecat.cases.durations.router import router as case_durations_router
 from tracecat.cases.router import CASE_SEARCH_PATH_SUFFIXES
 from tracecat.cases.router import case_fields_router as case_fields_router
@@ -379,9 +379,10 @@ async def lifespan(app: FastAPI):
         kind="finite",
     )
 
-    supervisor.spawn_stoppable(
-        start_case_duration_sync_consumer,
-        name="case_duration_sync_consumer",
+    supervisor.spawn(
+        delete_legacy_sync_keys(),
+        name="case_duration_sync_key_cleanup",
+        kind="finite",
     )
     supervisor.spawn_stoppable(run_file_expiry, name="form_file_expiry")
 

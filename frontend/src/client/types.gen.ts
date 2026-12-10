@@ -3611,36 +3611,6 @@ export type CaseDurationChangeAnchor_Output = {
 export type CaseDurationChangeVia = "direct" | "workflow" | "mcp"
 
 /**
- * Create payload for case duration records.
- */
-export type CaseDurationCreate = {
-  /**
-   * Identifier of the case duration definition generating this duration.
-   */
-  definition_id: string
-  /**
-   * Case event that started the duration, if available.
-   */
-  start_event_id?: string | null
-  /**
-   * Case event that ended the duration, if available.
-   */
-  end_event_id?: string | null
-  /**
-   * Timestamp when the duration began.
-   */
-  started_at?: string | null
-  /**
-   * Timestamp when the duration ended.
-   */
-  ended_at?: string | null
-  /**
-   * Total elapsed time between start and end timestamps.
-   */
-  duration?: string | null
-}
-
-/**
  * Create payload for case duration definitions.
  */
 export type CaseDurationDefinitionCreate = {
@@ -3744,13 +3714,17 @@ export type CaseDurationEventFilters = {
 }
 
 /**
- * A case's duration for one definition.
+ * A case's duration for one definition, computed from the case's events.
  *
- * The list and get endpoints return durations computed from the case's
- * events. The deprecated create and update endpoints return the stored
- * record they wrote.
+ * ``id`` equals ``definition_id``. It is kept so clients that read it keep
+ * working.
  */
 export type CaseDurationRead = {
+  /**
+   * The duration definition's ID, the same as definition_id.
+   */
+  id: string
+  case_id: string
   /**
    * Identifier of the case duration definition generating this duration.
    */
@@ -3775,30 +3749,16 @@ export type CaseDurationRead = {
    * Total elapsed time between start and end timestamps.
    */
   duration?: string | null
-  /**
-   * The case's stored duration record ID for this definition. When the case has no stored record, the duration definition's ID, the same as definition_id.
-   */
-  id: string
-  case_id: string
 }
 
 /**
- * A per-case duration record's values.
+ * A stored per-case duration record's values.
+ *
+ * Historical: recorded by versions that stored durations. No longer
+ * written.
  */
 export type CaseDurationSnapshot = {
   definition_id: string
-  start_event_id?: string | null
-  end_event_id?: string | null
-  started_at?: string | null
-  ended_at?: string | null
-  duration?: string | null
-}
-
-/**
- * Patch payload for case duration records.
- */
-export type CaseDurationUpdate = {
-  definition_id?: string | null
   start_event_id?: string | null
   end_event_id?: string | null
   started_at?: string | null
@@ -7670,7 +7630,10 @@ export type DropdownValueChangedEventRead = {
 }
 
 /**
- * Event for when a case's duration record is added, edited or removed.
+ * Event for when a stored duration record was added, edited or removed.
+ *
+ * Historical: recorded by versions that stored durations. No longer
+ * written.
  */
 export type DurationChangedEventRead = {
   /**
@@ -13305,7 +13268,6 @@ export type Role = {
     | "tracecat-cli"
     | "tracecat-executor"
     | "tracecat-agent-executor"
-    | "tracecat-case-duration-sync"
     | "tracecat-case-triggers"
     | "tracecat-llm-gateway"
     | "tracecat-mcp"
@@ -13327,7 +13289,6 @@ export type service_id =
   | "tracecat-cli"
   | "tracecat-executor"
   | "tracecat-agent-executor"
-  | "tracecat-case-duration-sync"
   | "tracecat-case-triggers"
   | "tracecat-llm-gateway"
   | "tracecat-mcp"
@@ -22235,14 +22196,6 @@ export type CaseDurationsListCaseDurationsData = {
 
 export type CaseDurationsListCaseDurationsResponse = Array<CaseDurationRead>
 
-export type CaseDurationsCreateCaseDurationData = {
-  caseId: string
-  requestBody: CaseDurationCreate
-  workspaceId: string
-}
-
-export type CaseDurationsCreateCaseDurationResponse = CaseDurationRead
-
 export type CaseDurationsGetCaseDurationData = {
   caseId: string
   durationId: string
@@ -22250,23 +22203,6 @@ export type CaseDurationsGetCaseDurationData = {
 }
 
 export type CaseDurationsGetCaseDurationResponse = CaseDurationRead
-
-export type CaseDurationsUpdateCaseDurationData = {
-  caseId: string
-  durationId: string
-  requestBody: CaseDurationUpdate
-  workspaceId: string
-}
-
-export type CaseDurationsUpdateCaseDurationResponse = CaseDurationRead
-
-export type CaseDurationsDeleteCaseDurationData = {
-  caseId: string
-  durationId: string
-  workspaceId: string
-}
-
-export type CaseDurationsDeleteCaseDurationResponse = void
 
 export type CaseTagsListCaseTagsData = {
   workspaceId: string
@@ -30490,19 +30426,6 @@ export type $OpenApiTs = {
         422: HTTPValidationError
       }
     }
-    post: {
-      req: CaseDurationsCreateCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
   }
   "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}": {
     get: {
@@ -30512,32 +30435,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: CaseDurationsUpdateCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseDurationsDeleteCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
         /**
          * Validation Error
          */
