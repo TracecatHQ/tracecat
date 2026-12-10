@@ -2212,3 +2212,10 @@ TRACECAT__BUILTIN_REGISTRY_SOURCE_PATH = os.environ.get(
 In Docker, packages are copied to /app/packages/tracecat-registry.
 In development with editable install, falls back to checking relative to the installed package.
 """
+
+TRACECAT__CASE_DURATION_SYNC_STREAM_KEY = (
+    os.environ.get("TRACECAT__CASE_DURATION_SYNC_STREAM_KEY") or "case-duration-sync"
+)
+"""Redis stream of the removed case duration sync queue, deleted at API
+startup (``tracecat.cases.durations.legacy_sync_keys``). Remove with the
+``case_duration`` table drop."""

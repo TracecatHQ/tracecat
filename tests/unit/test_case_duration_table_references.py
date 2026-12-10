@@ -1,7 +1,11 @@
 """No application code reads or writes the ``case_duration`` table.
 
 Durations are computed from case events when read. The table is kept only
-until a later migration drops it, so only its ORM model may name it.
+until a later migration drops it. Outside the ORM model, no code may name its
+ORM class, or the table in SQL text (after a keyword such as ``FROM``) or in a
+``table()`` call. A bare ``"case_duration"`` string is not flagged: it is
+also the workspace sync resource type, and the tenant RLS table registry
+lists the table by that name.
 """
 
 import ast

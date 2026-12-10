@@ -1811,7 +1811,9 @@ async def test_case_writes_duration_reads_and_case_delete_skip_case_duration(
         await duration_service.compute_time_series([case])
         await cases_service.delete_case(case)
 
-    # The reads ran with durations, so the capture covers them.
+    # The reads ran SQL with durations, so the capture covers them.
+    assert statements
+    assert searched.items
     assert all(item.durations for item in searched.items)
     assert [s for s in statements if _CASE_DURATION_TABLE.search(s)] == []
     assert (
