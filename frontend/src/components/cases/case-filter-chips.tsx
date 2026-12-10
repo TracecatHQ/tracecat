@@ -15,7 +15,6 @@ import type {
   FilterMode,
   FilterOption,
 } from "@/components/filters/filter-multi-select"
-import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
 import { CheckIndicator } from "@/components/ui/check-indicator"
 import {
@@ -590,6 +589,15 @@ export function TimeOfDayFilterOptions({
   const isSame = start === end
   const isOvernight = !isSame && start > end
 
+  const applyValue = (
+    nextStart: string,
+    nextEnd: string,
+    nextTimezone: string
+  ) => {
+    if (!nextStart || !nextEnd || nextStart === nextEnd) return
+    onChange({ start: nextStart, end: nextEnd, timezone: nextTimezone })
+  }
+
   const applyPreset = (presetStart: string, presetEnd: string) => {
     setStart(presetStart)
     setEnd(presetEnd)
@@ -597,15 +605,9 @@ export function TimeOfDayFilterOptions({
     onDone?.()
   }
 
-  const applyCustom = () => {
-    if (isSame || !start || !end) return
-    onChange({ start, end, timezone })
-    onDone?.()
-  }
-
   return (
     <div className="w-64">
-      <div className="p-1">
+      <div className="space-y-0.5 p-1">
         {TIME_OF_DAY_PRESETS.map((preset) => {
           const isSelected =
             value?.start === preset.start &&
@@ -615,13 +617,23 @@ export function TimeOfDayFilterOptions({
             <button
               key={preset.label}
               type="button"
+              aria-pressed={isSelected}
               onClick={() => applyPreset(preset.start, preset.end)}
-              className="flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground"
+              className={cn(
+                "flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground",
+                isSelected && "bg-accent font-medium text-accent-foreground"
+              )}
             >
               <span className="truncate">{preset.label}</span>
-              <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground tabular-nums">
+              <span
+                className={cn(
+                  "shrink-0 tabular-nums",
+                  isSelected
+                    ? "text-accent-foreground"
+                    : "text-muted-foreground"
+                )}
+              >
                 {preset.start}–{preset.end}
-                {isSelected && <Check className="size-3.5 text-foreground" />}
               </span>
             </button>
           )
@@ -635,7 +647,11 @@ export function TimeOfDayFilterOptions({
               type="time"
               aria-label="Start time"
               value={start}
-              onChange={(e) => setStart(e.target.value)}
+              onChange={(e) => {
+                const nextStart = e.target.value
+                setStart(nextStart)
+                applyValue(nextStart, end, timezone)
+              }}
               className="flex h-7 w-full rounded-md border border-input bg-background px-2 text-xs tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
             />
           </label>
@@ -645,7 +661,11 @@ export function TimeOfDayFilterOptions({
               type="time"
               aria-label="End time"
               value={end}
-              onChange={(e) => setEnd(e.target.value)}
+              onChange={(e) => {
+                const nextEnd = e.target.value
+                setEnd(nextEnd)
+                applyValue(start, nextEnd, timezone)
+              }}
               className="flex h-7 w-full rounded-md border border-input bg-background px-2 text-xs tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
             />
           </label>
@@ -655,7 +675,11 @@ export function TimeOfDayFilterOptions({
           <select
             aria-label="Timezone"
             value={timezone}
-            onChange={(e) => setTimezone(e.target.value)}
+            onChange={(e) => {
+              const nextTimezone = e.target.value
+              setTimezone(nextTimezone)
+              applyValue(start, end, nextTimezone)
+            }}
             className="flex h-7 w-full rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {timezones.map((tz) => (
@@ -675,31 +699,6 @@ export function TimeOfDayFilterOptions({
             Wraps overnight across midnight.
           </p>
         )}
-        <div className="flex items-center justify-end gap-1.5">
-          {value && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-xs"
-              onClick={() => {
-                onChange(null)
-                onDone?.()
-              }}
-            >
-              Clear
-            </Button>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            className="h-7 px-2.5 text-xs"
-            disabled={isSame || !start || !end}
-            onClick={applyCustom}
-          >
-            Apply
-          </Button>
-        </div>
       </div>
     </div>
   )
