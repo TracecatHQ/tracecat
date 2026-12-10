@@ -98,10 +98,12 @@ def redact_sensitive_text(
         sanitized,
     )
     sanitized = _BEARER_TOKEN_PATTERN.sub(r"\1[redacted]", sanitized)
-    sanitized = _BASIC_AUTH_PATTERN.sub(_redact_basic_auth, sanitized)
     sanitized = _AUTHORIZATION_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _COOKIE_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _JWT_PATTERN.sub("[redacted token]", sanitized)
+    # After JWT masking so `Basic <jwt>` does not strip the JWT header first,
+    # and before key-value masking so `secret=Basic <b64>` redacts the token too.
+    sanitized = _BASIC_AUTH_PATTERN.sub(_redact_basic_auth, sanitized)
     sanitized = _SENSITIVE_VALUE_PATTERN.sub(_redact_sensitive_value, sanitized)
     # After key-value masking, so a placeholder space cannot split a value.
     return _TRACECAT_API_KEY_PATTERN.sub("[redacted token]", sanitized)

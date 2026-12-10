@@ -102,6 +102,10 @@ def test_redact_sensitive_text_preserves_serialized_pem_shape() -> None:
             "client secret=[redacted] [redacted]",
         ),
         (
+            "client Basic eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.synthetic_sig",
+            "client Basic [redacted token]",
+        ),
+        (
             "client Basic\tdXNlcjpzZWNyZXQ=",
             "client Basic\t[redacted]",
         ),
