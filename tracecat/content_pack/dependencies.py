@@ -23,7 +23,7 @@ import functools
 import importlib
 import pkgutil
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -118,8 +118,8 @@ class _TemplateDefinitionSpec(BaseModel):
 
     namespace: str
     name: str
-    secrets: list[object] = Field(default_factory=list)
-    steps: list[object] = Field(default_factory=list)
+    secrets: list[object] | None = Field(default=None)
+    steps: list[object] | None = Field(default=None)
     returns: object = Field(default=None)
 
 
@@ -131,7 +131,7 @@ class _TemplateFileSpec(BaseModel):
 
 @runtime_checkable
 class _PackageModule(Protocol):
-    __path__: Sequence[str]
+    __path__: Iterable[str]
 
 
 @runtime_checkable
@@ -165,7 +165,13 @@ def _extract_udf_metadata(obj: object) -> _UdfMetadata | None:
     names: set[str] = set()
     if isinstance(raw_secrets, Sequence) and not isinstance(raw_secrets, str | bytes):
         for secret in raw_secrets:
-            if isinstance(secret, _NamedSecret) and secret.name:
+            if isinstance(secret, Mapping):
+                if secret.get("optional"):
+                    continue
+                secret_name = secret.get("name")
+                if isinstance(secret_name, str) and secret_name:
+                    names.add(secret_name)
+            elif isinstance(secret, _NamedSecret) and secret.name:
                 names.add(str(secret.name))
     return _UdfMetadata(action_key=action_key, secret_names=frozenset(names))
 
@@ -174,18 +180,20 @@ def parse_registry_template(
     definition: _TemplateDefinitionSpec,
 ) -> RegistryTemplateSummary:
     """Extract declared/referenced secrets and step action names from a template."""
+    raw_secrets = definition.secrets or ()
+    raw_steps = definition.steps or ()
     declared_secrets: set[str] = set()
-    for entry in definition.secrets:
+    for entry in raw_secrets:
         if isinstance(entry, Mapping):
             secret_name = entry.get("name")
             if isinstance(secret_name, str):
                 declared_secrets.add(secret_name)
-    expr_secrets = _extract_secret_refs(definition.steps) | _extract_secret_refs(
+    expr_secrets = _extract_secret_refs(raw_steps) | _extract_secret_refs(
         definition.returns
     )
     step_actions = tuple(
         step["action"]
-        for step in definition.steps
+        for step in raw_steps
         if isinstance(step, Mapping) and isinstance(step.get("action"), str)
     )
     return RegistryTemplateSummary(

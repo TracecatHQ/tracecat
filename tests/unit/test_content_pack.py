@@ -2398,3 +2398,32 @@ def test_dependency_report_exposes_structured_error_codes() -> None:
     drift_codes = {d.code for d in drift_report.diagnostics}
     assert WorkflowDependencyErrorCode.REQUIRES_DRIFT in drift_codes
     assert WorkflowDependencyErrorCode.MULTIPLE_VENDOR_CONNECTIONS in drift_codes
+
+
+def test_load_registry_catalog_accepts_null_secrets_and_extracts_udf_secrets(
+    tmp_path: Path,
+) -> None:
+    from tracecat.content_pack.dependencies import load_registry_catalog
+
+    template_file = tmp_path / "null_secrets.yml"
+    template_file.write_text(
+        "definition:\n"
+        "  namespace: tools.example\n"
+        "  name: ping\n"
+        "  secrets: null\n"
+        "  steps:\n"
+        "    - ref: call\n"
+        "      action: core.http_request\n",
+        encoding="utf-8",
+    )
+
+    catalog = load_registry_catalog(tmp_path)
+    assert "tools.example.ping" in catalog.templates
+    assert catalog.templates["tools.example.ping"].step_actions == (
+        "core.http_request",
+    )
+    assert catalog.action_secrets.get("tools.falconpy.call_command") == frozenset(
+        {"crowdstrike"}
+    )
+    # Optional secrets on core.http_request (mtls, ca_cert) must not become required.
+    assert "core.http_request" not in catalog.action_secrets
