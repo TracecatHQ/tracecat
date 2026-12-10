@@ -94,7 +94,7 @@ def parse_view_id(view_id: str | uuid.UUID) -> uuid.UUID | BuiltinCaseViewId:
     if isinstance(view_id, uuid.UUID):
         return view_id
     if view_id in BUILTIN_CASE_VIEW_IDS:
-        return cast(BuiltinCaseViewId, view_id)
+        return view_id
     try:
         return uuid.UUID(view_id)
     except ValueError as exc:
@@ -440,7 +440,7 @@ class CaseViewsService(BaseWorkspaceService):
             )
         ).tuples()
         return {
-            cast(BuiltinCaseViewId, view_id): position
+            view_id: position
             for view_id, position in rows
             if view_id in BUILTIN_CASE_VIEW_IDS
         }

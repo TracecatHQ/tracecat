@@ -1880,9 +1880,10 @@ async def test_github_write_files_uses_tree_sha_for_stale_path_scan(
     assert result.status is PushStatus.COMMITTED
     assert repo.get_git_tree_calls == [f"tree-{'a' * 40}"]
     assert len(repo.trees) == 1
-    assert [
-        cast(Any, element)._identity["path"] for element in repo.trees[0].elements
-    ] == [MANIFEST_FILENAME, "workflows/stale/definition.yml"]
+    assert [element._identity["path"] for element in repo.trees[0].elements] == [
+        MANIFEST_FILENAME,
+        "workflows/stale/definition.yml",
+    ]
     assert repo.final_files == files
 
 
@@ -1957,7 +1958,7 @@ async def test_github_write_files_builds_complete_tree_delta_for_large_projectio
     assert repo.call_counts["ref.edit"] == 1
     assert len(repo.trees) == ceil(expected_tree_entry_count / _GITHUB_TREE_CHUNK_SIZE)
     inline_entries = [
-        cast(Any, element)._identity for tree in repo.trees for element in tree.elements
+        element._identity for tree in repo.trees for element in tree.elements
     ]
     assert {entry["path"] for entry in inline_entries} == expected_changed_paths
     assert [entry["path"] for entry in inline_entries] == sorted(expected_changed_paths)
@@ -1995,7 +1996,7 @@ async def test_github_write_files_truncated_tree_rewrites_all_and_skips_deletion
     assert result.status is PushStatus.COMMITTED
     assert repo.call_counts["get_git_tree"] == 1
     assert repo.call_counts["create_git_tree"] == 1
-    identities = [cast(Any, element)._identity for element in repo.trees[0].elements]
+    identities = [element._identity for element in repo.trees[0].elements]
     assert {identity["path"] for identity in identities} == set(files)
     assert all(
         "content" in identity and "sha" not in identity for identity in identities
@@ -2147,9 +2148,7 @@ async def test_github_write_files_uploads_oversized_entries_as_blobs(
     assert result.status is PushStatus.COMMITTED
     assert repo.call_counts["create_git_blob"] == 1
     assert repo.blobs == [("x" * 2000, "utf-8")]
-    identities = [
-        cast(Any, element)._identity for tree in repo.trees for element in tree.elements
-    ]
+    identities = [element._identity for tree in repo.trees for element in tree.elements]
     big_identity = next(
         identity
         for identity in identities
@@ -2194,7 +2193,7 @@ async def test_github_write_files_logs_pygithub_payload_size_per_chunk(
             json.dumps(
                 {
                     "base_tree": f"tree-{'a' * 40}",
-                    "tree": [cast(Any, element)._identity for element in tree.elements],
+                    "tree": [element._identity for element in tree.elements],
                 }
             ).encode("utf-8")
         )
@@ -3089,7 +3088,7 @@ class _FakeGitRef:
         self.edits.append(sha)
         self._repo._head_sha = sha
         commit = self._repo._commits_by_sha[sha]
-        self._repo._files = dict(self._repo._tree_files[cast(Any, commit.tree).sha])
+        self._repo._files = dict(self._repo._tree_files[commit.tree.sha])
 
 
 class _FakeGitHubReadRepo:

@@ -170,17 +170,12 @@ def _request(
     path: str = "/v1/messages",
     headers: dict[str, str] | None = None,
 ) -> ParsedRequest:
-    return cast(
-        ParsedRequest,
-        {
-            "method": method,
-            "path": path,
-            "headers": {"Content-Type": "application/json"}
-            if headers is None
-            else headers,
-            "body": body if isinstance(body, bytes) else orjson.dumps(body),
-        },
-    )
+    return {
+        "method": method,
+        "path": path,
+        "headers": {"Content-Type": "application/json"} if headers is None else headers,
+        "body": body if isinstance(body, bytes) else orjson.dumps(body),
+    }
 
 
 _RATE_LIMIT_REQUEST = _request(

@@ -763,7 +763,7 @@ def _get_supported_output_type_literals() -> list[str]:
     for arg in get_args(output_type_value):
         literal_values = get_args(arg)
         if literal_values and all(isinstance(value, str) for value in literal_values):
-            return sorted(cast(list[str], list(literal_values)))
+            return sorted(literal_values)
     return []
 
 
@@ -7006,7 +7006,7 @@ async def update_case_trigger(
 
         update_args: _CaseTriggerUpdateArgs = {}
         if status is not None:
-            update_args["status"] = cast(Literal["online", "offline"], status)
+            update_args["status"] = status
         if event_types is not None:
             update_args["event_types"] = event_types
         if tag_filters is not None:
