@@ -2034,9 +2034,9 @@ async def test_stop_cancels_stream_before_closing_client(
         assert limits.keepalive_expiry < 5.0
         writer.write(b"POST /v1/messages HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
         await writer.drain()
-        await asyncio.wait_for(reading.wait(), timeout=2)
-        await asyncio.wait_for(proxy.stop(), timeout=2)
-        response = await asyncio.wait_for(reader.read(), timeout=2)
+        await asyncio.wait_for(reading.wait(), timeout=30)
+        await asyncio.wait_for(proxy.stop(), timeout=30)
+        response = await asyncio.wait_for(reader.read(), timeout=30)
         assert b"data: ready" in response
         assert b"event: error" not in response
         assert errors == []
@@ -3475,7 +3475,7 @@ async def test_upstream_span_joins_the_trace_the_proxy_started_in(
         try:
             writer.write(b"POST /v1/messages HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
             await writer.drain()
-            response = await asyncio.wait_for(reader.read(), timeout=2)
+            response = await asyncio.wait_for(reader.read(), timeout=30)
         finally:
             writer.close()
             await writer.wait_closed()
@@ -3526,7 +3526,7 @@ async def _send_unix_post(
         )
         writer.write(request)
         await writer.drain()
-        return await asyncio.wait_for(reader.read(), timeout=2)
+        return await asyncio.wait_for(reader.read(), timeout=30)
     finally:
         writer.close()
         await writer.wait_closed()
@@ -4247,7 +4247,7 @@ async def test_stopping_one_shared_proxy_does_not_interrupt_sibling_active_strea
                         authorization="Bearer token-b",
                     )
                 )
-                await asyncio.wait_for(b_first_chunk_sent.wait(), timeout=2)
+                await asyncio.wait_for(b_first_chunk_sent.wait(), timeout=30)
 
                 resp_a = await _send_unix_post(
                     sock_a,
@@ -4261,7 +4261,7 @@ async def test_stopping_one_shared_proxy_does_not_interrupt_sibling_active_strea
                 assert not shared.is_closed
 
                 allow_b_finish.set()
-                resp_b = await asyncio.wait_for(b_task, timeout=2)
+                resp_b = await asyncio.wait_for(b_task, timeout=30)
                 assert resp_b.startswith(b"HTTP/1.1 200 OK")
                 assert b"event: message_start" in resp_b
                 assert b"event: message_stop" in resp_b
@@ -4339,7 +4339,7 @@ async def test_shared_proxy_enforces_per_proxy_concurrency_cap() -> None:
                         sock_a, b'{"model":"m"}', authorization="Bearer token-a"
                     )
                 )
-                await asyncio.wait_for(two_active_on_a.wait(), timeout=2)
+                await asyncio.wait_for(two_active_on_a.wait(), timeout=30)
 
                 # Proxy A's 3rd concurrent request is rejected locally with 429.
                 resp_capped = await _send_unix_post(

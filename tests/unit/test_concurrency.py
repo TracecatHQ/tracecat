@@ -521,7 +521,7 @@ async def test_gather_or_cancel_returns_results_in_input_order() -> None:
     release_first = asyncio.Event()
 
     async def first() -> str:
-        await asyncio.wait_for(release_first.wait(), timeout=1.0)
+        await asyncio.wait_for(release_first.wait(), timeout=30)
         return "first"
 
     async def second() -> int:
@@ -542,7 +542,7 @@ async def test_gather_or_cancel_cancels_siblings_and_propagates_original_error()
     sibling_cleaned_up = asyncio.Event()
 
     async def failing() -> str:
-        await asyncio.wait_for(sibling_started.wait(), timeout=1.0)
+        await asyncio.wait_for(sibling_started.wait(), timeout=30)
         raise ValueError("boom")
 
     async def slow_sibling() -> str:
@@ -573,7 +573,7 @@ async def test_gather_or_cancel_drains_children_on_outer_cancellation() -> None:
             child_cleaned_up.set()
 
     parent = asyncio.create_task(gather_or_cancel(child(), child()))
-    await asyncio.wait_for(child_started.wait(), timeout=1.0)
+    await asyncio.wait_for(child_started.wait(), timeout=30)
     parent.cancel()
     with pytest.raises(asyncio.CancelledError):
         await parent

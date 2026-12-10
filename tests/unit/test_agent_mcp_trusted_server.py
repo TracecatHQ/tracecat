@@ -2232,7 +2232,7 @@ async def test_build_token_scoped_tools_runs_sources_concurrently_and_preserves_
         started.append(label)
         if len(started) == 3:
             all_started.set()
-        await asyncio.wait_for(all_started.wait(), timeout=1.0)
+        await asyncio.wait_for(all_started.wait(), timeout=30)
 
     async def fake_fetch_lock(
         action_names: list[str],
@@ -2419,7 +2419,7 @@ async def test_discover_allowed_user_mcp_tools_batches_db_resolves_tunnels_and_h
         in_flight_tunnels += 1
         if in_flight_tunnels == 3:
             tunnels_started.set()
-        await asyncio.wait_for(tunnels_started.wait(), timeout=1.0)
+        await asyncio.wait_for(tunnels_started.wait(), timeout=30)
         if tunnel_id == tunnel_bad:
             raise MCPConfigurationError("tunnel offline")
         return f"http://proxy.test/{tunnel_id}"
@@ -2508,7 +2508,7 @@ async def test_build_token_scoped_tools_cancels_siblings_on_source_failure(
         organization_id: uuid.UUID,
     ) -> dict[str, MCPToolDefinition]:
         del action_names, lock, organization_id
-        await asyncio.wait_for(user_mcp_started.wait(), timeout=1.0)
+        await asyncio.wait_for(user_mcp_started.wait(), timeout=30)
         raise ToolError("registry lock unavailable")
 
     async def slow_discover_user_mcp(

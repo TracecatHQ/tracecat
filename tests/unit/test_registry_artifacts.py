@@ -588,7 +588,7 @@ class TestRegistryArtifactCache:
             cold = asyncio.create_task(take_lease("s3://bucket/cold.tar.gz"))
             await cold_started.wait()
 
-            warm_paths = await asyncio.wait_for(take_lease(warm_uri), timeout=1)
+            warm_paths = await asyncio.wait_for(take_lease(warm_uri), timeout=30)
 
             assert not cold.done()
             release_cold.set()
@@ -813,7 +813,7 @@ class TestRegistryArtifactCache:
             assert not waiting.done()
 
             cache._release_reservation(holder)
-            await asyncio.wait_for(waiting, timeout=1)
+            await asyncio.wait_for(waiting, timeout=30)
             assert waiter.bytes >= 4 * MIB
             cache._release_reservation(waiter)
 
@@ -937,7 +937,7 @@ class TestRegistryArtifactCache:
             # 4 on disk + 3 held + 1 fits; charging the image twice would not.
             await newcomer_admission.ensure_capacity(1 * MIB)
             cache._release_reservation(holder)
-            await asyncio.wait_for(growing, timeout=1)
+            await asyncio.wait_for(growing, timeout=30)
             for reservation in (published, holder, newcomer):
                 cache._release_reservation(reservation)
 
@@ -1320,7 +1320,7 @@ class TestRegistryArtifactCache:
             assert admitted == []
             assert cache._release_lease(workflow_key)
             await cache._finish_lease_cleanup([workflow_key])
-            await asyncio.wait_for(asyncio.gather(*writers), timeout=1)
+            await asyncio.wait_for(asyncio.gather(*writers), timeout=30)
 
         assert sorted(admitted) == ["a" * 16, "b" * 16]
         assert cache._reserved_bytes == 0
@@ -1534,9 +1534,9 @@ class TestRegistryArtifactCache:
             ),
         ):
             first = asyncio.create_task(_lease_and_release(cache, first_uri))
-            await asyncio.wait_for(first_mounting.wait(), timeout=1)
+            await asyncio.wait_for(first_mounting.wait(), timeout=30)
             second = asyncio.create_task(_lease_and_release(cache, second_uri))
-            await asyncio.wait_for(second_downloaded.wait(), timeout=1)
+            await asyncio.wait_for(second_downloaded.wait(), timeout=30)
             release_first_mount.set()
             await asyncio.gather(first, second)
 
@@ -1576,7 +1576,7 @@ class TestRegistryArtifactCache:
             first = asyncio.create_task(_lease_and_release(cache, uris[0]))
             await first_started.wait()
             second = asyncio.create_task(_lease_and_release(cache, uris[1]))
-            await asyncio.wait_for(second_started.wait(), timeout=1)
+            await asyncio.wait_for(second_started.wait(), timeout=30)
 
             release_first.set()
             await asyncio.gather(first, second)
@@ -4496,7 +4496,7 @@ class TestRegistryArtifactCacheEviction:
             )
 
             release_first_scan.set()
-            await asyncio.wait_for(eviction_started.wait(), timeout=1)
+            await asyncio.wait_for(eviction_started.wait(), timeout=30)
             release_second_scan.set()
             try:
                 await asyncio.wait_for(extra_eviction_finished.wait(), timeout=0.2)

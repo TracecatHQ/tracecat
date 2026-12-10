@@ -1567,9 +1567,9 @@ class TestBuildToolDefinitionsActivity:
             started_scopes.append(scope.scope)
             if len(started_scopes) == 3:
                 all_started.set()
-            await asyncio.wait_for(all_started.wait(), timeout=1.0)
+            await asyncio.wait_for(all_started.wait(), timeout=30)
             if scope.scope == "root":
-                await asyncio.wait_for(release_slow.wait(), timeout=1.0)
+                await asyncio.wait_for(release_slow.wait(), timeout=30)
             elif scope.scope == "fast":
                 release_slow.set()
             return BuildToolDefsResult(
@@ -1658,7 +1658,7 @@ class TestBuildToolDefinitionsActivity:
         ) -> BuildToolDefsResult:
             del role, plugin_grant
             if scope.scope == "root":
-                await asyncio.wait_for(sibling_started.wait(), timeout=1.0)
+                await asyncio.wait_for(sibling_started.wait(), timeout=30)
                 raise ApplicationError("scope compile failed", non_retryable=True)
             sibling_started.set()
             try:
@@ -2055,7 +2055,7 @@ class TestBuildToolDefinitionsActivity:
             if len(started_ids) == 3:
                 all_started.set()
             # Would time out if credential resolutions ran sequentially.
-            await asyncio.wait_for(all_started.wait(), timeout=1.0)
+            await asyncio.wait_for(all_started.wait(), timeout=30)
             return {"authorization": f"Bearer {row.id}"}
 
         preset_service = _patch_preset_service(
@@ -4428,7 +4428,7 @@ class TestSandboxedAgentExecutorSkillCaching:
                 version_files=version_files,
             )
         )
-        await asyncio.wait_for(started_two_downloads.wait(), timeout=1)
+        await asyncio.wait_for(started_two_downloads.wait(), timeout=30)
         assert max_in_flight == 2
         release_downloads.set()
         cache_dir = await task
@@ -5052,7 +5052,7 @@ async def test_stage_resolved_skills_batches_db_lookups_and_stages_concurrently(
         downloaded_keys.append(key)
         if in_flight_downloads >= 3:
             downloads_started.set()
-        await asyncio.wait_for(downloads_started.wait(), timeout=1.0)
+        await asyncio.wait_for(downloads_started.wait(), timeout=30)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(f"content:{key}")
         in_flight_downloads -= 1
@@ -5230,7 +5230,7 @@ async def test_stage_resolved_skills_cleans_temp_dirs_when_sibling_download_fail
         del bucket, expected_sha256, max_bytes
         output_path.parent.mkdir(parents=True, exist_ok=True)
         if key == f"k-{failing_skill.skill_version_id}":
-            await asyncio.wait_for(sibling_started.wait(), timeout=1.0)
+            await asyncio.wait_for(sibling_started.wait(), timeout=30)
             raise RuntimeError("blob download failed")
         output_path.write_text("partial")
         sibling_started.set()

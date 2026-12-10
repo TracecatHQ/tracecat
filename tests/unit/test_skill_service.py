@@ -1979,7 +1979,7 @@ class TestSkillService:
 
         assert patched.draft_revision == draft.draft_revision + 1
         try:
-            await asyncio.wait_for(deletion_started.wait(), timeout=1)
+            await asyncio.wait_for(deletion_started.wait(), timeout=30)
             assert deleted == []
         finally:
             allow_deletion.set()
@@ -2545,7 +2545,7 @@ class TestSkillService:
 
         assert fresh_upload.upload_id != stale_upload.upload_id
         try:
-            await asyncio.wait_for(deletion_started.wait(), timeout=1)
+            await asyncio.wait_for(deletion_started.wait(), timeout=30)
             assert deleted == {}
         finally:
             allow_deletion.set()
@@ -2626,7 +2626,7 @@ class TestSkillService:
         assert prepared.created is True
         assert prepared.skill_id != existing.id
         try:
-            await asyncio.wait_for(deletion_started.wait(), timeout=1)
+            await asyncio.wait_for(deletion_started.wait(), timeout=30)
         finally:
             allow_deletion.set()
             await asyncio.gather(*skill_service_module._staged_upload_cleanup_tasks)

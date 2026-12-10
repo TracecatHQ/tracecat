@@ -17,6 +17,43 @@ import ssl
 import subprocess
 from pathlib import Path
 
+def limits():
+    import resource
+    import threading
+
+    # How many more threads this sandbox can start before the kernel refuses.
+    release = threading.Event()
+    started = []
+    try:
+        for _ in range(256):
+            thread = threading.Thread(target=release.wait)
+            thread.start()
+            started.append(thread)
+    except RuntimeError:
+        pass
+    release.set()
+    for thread in started:
+        thread.join()
+
+    def rc(*args):
+        return subprocess.run(
+            ['/usr/local/bin/duckdb.real', *args], capture_output=True
+        ).returncode
+
+    return {
+        'spare_threads': len(started),
+        'cpus': len(os.sched_getaffinity(0)),
+        'nproc': resource.getrlimit(resource.RLIMIT_NPROC),
+        'as': resource.getrlimit(resource.RLIMIT_AS),
+        'plain_rc': rc('-c', 'SELECT 42;'),
+        'one_thread_rc': rc('-c', 'SET threads=1; SELECT 42;'),
+        'httpfs_rc': rc(
+            '-c',
+            "SET extension_directories = ['/usr/local/lib/duckdb/extensions'];"
+            ' LOAD httpfs;',
+        ),
+    }
+
 def main():
     assert os.getuid() == 1000
     assert not Path('/app/tracecat').exists()
@@ -32,8 +69,9 @@ def main():
         capture_output=True,
         text=True,
     )
-    # A bare CalledProcessError hides why DuckDB died; keep its own message.
-    assert duckdb.returncode == 0, (duckdb.returncode, duckdb.stderr)
+    # A bare CalledProcessError hides why DuckDB died; keep its own message
+    # and the limits it ran under.
+    assert duckdb.returncode == 0, (duckdb.returncode, duckdb.stderr, limits())
     assert duckdb.stdout.strip() == '42'
     for command in (
         ['/usr/local/bin/rg', '--version'],
