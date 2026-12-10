@@ -27,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -42,6 +42,7 @@ from tracecat.agent.session.service import (
 from tracecat.auth.types import Role
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.models import EventOutbox, Workspace
+from tracecat.db.rls import set_rls_context
 from tracecat.logger import logger
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.access import is_org_entitled
@@ -52,6 +53,7 @@ from tracecat.triggers.dispatch_types import (
     Backlog,
     BatchResult,
     ClaimedRow,
+    ExtensionTarget,
     PublishedWorkflow,
     RowOutcome,
     StartOutcome,
@@ -59,7 +61,9 @@ from tracecat.triggers.dispatch_types import (
     WorkflowTarget,
 )
 from tracecat.triggers.enums import TriggerKind, TriggerTargetType
+from tracecat.triggers.extensions import OutboxHandler, load_trigger_extensions
 from tracecat.triggers.handlers import TRIGGER_HANDLERS, get_handler
+from tracecat.triggers.handlers.base import KNOWN_TRIGGER_KINDS
 from tracecat.triggers.start import (
     PERMANENT_START_ERRORS,
     RETRYABLE_START_ERRORS,
@@ -202,6 +206,26 @@ class BatchContext:
     workflows: dict[uuid.UUID, PublishedWorkflow] = field(default_factory=dict)
     executions: dict[uuid.UUID, WorkflowExecutionsService] = field(default_factory=dict)
     live_presets: set[uuid.UUID] = field(default_factory=set)
+    match_errors: dict[int, Exception] = field(default_factory=dict)
+    prepared: dict[tuple[uuid.UUID, str], object] = field(default_factory=dict)
+    prepare_errors: dict[tuple[uuid.UUID, str], Exception] = field(default_factory=dict)
+
+
+def find_outbox_handler(kind: str) -> OutboxHandler | None:
+    """The handler of a built-in kind, or of one an installed extension adds."""
+    if kind in KNOWN_TRIGGER_KINDS:
+        return get_handler(TriggerKind(kind))
+    return load_trigger_extensions().handlers.get(kind)
+
+
+def _target_type(target: Target) -> str:
+    match target:
+        case WorkflowTarget():
+            return TriggerTargetType.WORKFLOW
+        case AgentTarget():
+            return TriggerTargetType.AGENT
+        case ExtensionTarget(target_type=target_type):
+            return target_type
 
 
 def retry_delay(attempts: int) -> timedelta:
@@ -264,6 +288,7 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
             EventOutbox.attempts,
             EventOutbox.next_attempt_at,
             EventOutbox.chain,
+            EventOutbox.trigger_id,
         )
     )
     claimed = {
@@ -277,6 +302,7 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
             attempts=row.attempts,
             lease_until=row.next_attempt_at,
             chain=tuple(row.chain),
+            trigger_id=row.trigger_id,
         )
         for row in result
     }
@@ -302,36 +328,87 @@ def record_backlog(backlog: Backlog) -> None:
         _STOPPED_ROWS.set(backlog.stopped_rows)
 
 
+async def _run_workspace_scoped[T](
+    session: AsyncSession,
+    *,
+    org_id: uuid.UUID | None,
+    workspace_id: uuid.UUID,
+    fn: Callable[[], Awaitable[T]],
+) -> T:
+    """Run an extension DB callback inside a workspace-RLS savepoint."""
+    try:
+        async with session.begin_nested():
+            await set_rls_context(
+                session, org_id=org_id, workspace_id=workspace_id, bypass=False
+            )
+            return await fn()
+    finally:
+        await set_rls_context(session, org_id=None, workspace_id=None, bypass=True)
+
+
 async def _matching_targets(
     session: AsyncSession,
     row_ids: Sequence[int],
     *,
     rows: Sequence[ClaimedRow] | None = None,
+    match_errors: dict[int, Exception] | None = None,
 ) -> dict[int, list[Target]]:
-    """Each row's online bindings whose trigger matches it, one query per kind.
-
-    Delegates per-kind SQL matching to each registered trigger handler's
-    ``match_outbox_rows``. When ``rows`` is given, only handlers for kinds
-    present in the batch are queried; unknown kinds are skipped.
-    """
-    targets: dict[int, list[Target]] = {}
+    """Each row's online bindings whose trigger matches it, one query per kind."""
+    extensions = load_trigger_extensions()
+    workspace_by_row = (
+        {row.id: row.workspace_id for row in rows} if rows is not None else None
+    )
+    queries: list[tuple[OutboxHandler, Sequence[int], uuid.UUID | None]] = []
     if rows is not None:
-        ids_by_kind: dict[TriggerKind, list[int]] = {}
+        ids_by_kind: dict[str, list[int]] = {}
+        ext_ids: dict[tuple[str, uuid.UUID], list[int]] = {}
         for row in rows:
-            try:
-                kind = TriggerKind(row.kind)
-            except ValueError:
-                continue
-            ids_by_kind.setdefault(kind, []).append(row.id)
+            if row.kind in KNOWN_TRIGGER_KINDS:
+                ids_by_kind.setdefault(row.kind, []).append(row.id)
+            else:
+                ext_ids.setdefault((row.kind, row.workspace_id), []).append(row.id)
         for kind, kind_row_ids in ids_by_kind.items():
-            matched = await get_handler(kind).match_outbox_rows(session, kind_row_ids)
-            for row_id, row_targets in matched.items():
-                targets.setdefault(row_id, []).extend(row_targets)
-        return targets
-    for handler in TRIGGER_HANDLERS.values():
-        matched = await handler.match_outbox_rows(session, row_ids)
+            queries.append((get_handler(TriggerKind(kind)), kind_row_ids, None))
+        for (kind, ws_id), ws_row_ids in ext_ids.items():
+            if (handler := extensions.handlers.get(kind)) is not None:
+                queries.append((handler, ws_row_ids, ws_id))
+    else:
+        queries = [
+            (handler, row_ids, None)
+            for handler in (*TRIGGER_HANDLERS.values(), *extensions.handlers.values())
+        ]
+    targets: dict[int, list[Target]] = {}
+    for handler, kind_row_ids, scope_ws in queries:
+        if scope_ws is not None:
+            try:
+                matched = await _run_workspace_scoped(
+                    session,
+                    org_id=None,
+                    workspace_id=scope_ws,
+                    fn=lambda h=handler, ids=kind_row_ids: h.match_outbox_rows(
+                        session, ids
+                    ),
+                )
+            except Exception as exc:
+                if match_errors is not None:
+                    for row_id in kind_row_ids:
+                        match_errors[row_id] = exc
+                continue
+        else:
+            matched = await handler.match_outbox_rows(session, kind_row_ids)
         for row_id, row_targets in matched.items():
-            targets.setdefault(row_id, []).extend(row_targets)
+            row_ws = None if workspace_by_row is None else workspace_by_row.get(row_id)
+            startable = [
+                t
+                for t in row_targets
+                if not isinstance(t, ExtensionTarget)
+                or (
+                    t.target_type in extensions.dispatchers
+                    and (row_ws is None or t.workspace_id == row_ws)
+                )
+            ]
+            if startable:
+                targets.setdefault(row_id, []).extend(startable)
     return targets
 
 
@@ -385,10 +462,15 @@ class TriggerOutboxDispatcher:
         self, session: AsyncSession, rows: Sequence[ClaimedRow]
     ) -> BatchContext:
         """Read everything the batch's starts need, once, then let go of the DB."""
+        match_errors: dict[int, Exception] = {}
         context = BatchContext(
             targets=await _matching_targets(
-                session, [row.id for row in rows], rows=rows
-            )
+                session,
+                [row.id for row in rows],
+                rows=rows,
+                match_errors=match_errors,
+            ),
+            match_errors=match_errors,
         )
         kinds_by_workspace: dict[uuid.UUID, set[str]] = {}
         for row in rows:
@@ -415,13 +497,9 @@ class TriggerOutboxDispatcher:
             ]
             if not entitled_kinds:
                 continue
-            role = trigger_service_role(workspace_id, organization_id)
             context.entitled.update((workspace_id, kind) for kind in entitled_kinds)
-            context.roles[workspace_id] = role
-            # Reads the workspace's run settings now, on this session, so the
-            # starts later never open a connection for them.
-            context.executions[workspace_id] = await WorkflowExecutionsService.connect(
-                role=role, session=session
+            context.roles[workspace_id] = trigger_service_role(
+                workspace_id, organization_id
             )
         live_targets = [
             target
@@ -429,6 +507,21 @@ class TriggerOutboxDispatcher:
             if (row.workspace_id, row.kind) in context.entitled
             for target in context.targets.get(row.id, [])
         ]
+        workflow_workspaces = {
+            row.workspace_id
+            for row in rows
+            if (row.workspace_id, row.kind) in context.entitled
+            and any(
+                isinstance(target, WorkflowTarget)
+                for target in context.targets.get(row.id, [])
+            )
+        }
+        for workspace_id in workflow_workspaces:
+            # Reads the workspace's run settings now, on this session, so the
+            # starts later never open a connection for them.
+            context.executions[workspace_id] = await WorkflowExecutionsService.connect(
+                role=context.roles[workspace_id], session=session
+            )
         context.workflows = await published_workflows(
             session,
             {t.workflow_id for t in live_targets if isinstance(t, WorkflowTarget)},
@@ -437,13 +530,38 @@ class TriggerOutboxDispatcher:
             session,
             {t.agent_preset_id for t in live_targets if isinstance(t, AgentTarget)},
         )
+        extension_targets: dict[tuple[uuid.UUID, str], list[ExtensionTarget]] = {}
+        for target in live_targets:
+            if isinstance(target, ExtensionTarget):
+                extension_targets.setdefault(
+                    (target.workspace_id, target.target_type), []
+                ).append(target)
+        dispatchers = load_trigger_extensions().dispatchers
+        for (workspace_id, target_type), targets in extension_targets.items():
+            role = context.roles[workspace_id]
+            try:
+                context.prepared[
+                    (workspace_id, target_type)
+                ] = await _run_workspace_scoped(
+                    session,
+                    org_id=role.organization_id,
+                    workspace_id=workspace_id,
+                    fn=lambda d=dispatchers[target_type], ts=targets: d.prepare_batch(
+                        session, ts
+                    ),
+                )
+            except Exception as exc:
+                context.prepare_errors[(workspace_id, target_type)] = exc
         return context
 
     async def _is_entitled(
         self, session: AsyncSession, organization_id: uuid.UUID, kind: str
     ) -> bool:
         """Whether the organization has the plan feature of the row's kind."""
-        if (entitlement := get_handler(TriggerKind(kind)).entitlement) is None:
+        handler = find_outbox_handler(kind)
+        if handler is None:
+            return False
+        if (entitlement := handler.entitlement) is None:
             return True
         key = (organization_id, entitlement)
         if (entitled := self._org_entitled.get(key)) is None:
@@ -455,6 +573,28 @@ class TriggerOutboxDispatcher:
         self, row: ClaimedRow, context: BatchContext, slots: asyncio.Semaphore
     ) -> RowOutcome:
         """Start every target of one row and say how it went."""
+        if (match_error := context.match_errors.get(row.id)) is not None:
+            if not isinstance(match_error, RETRYABLE_START_ERRORS) and isinstance(
+                match_error, PERMANENT_START_ERRORS
+            ):
+                logger.error(
+                    "Dropping trigger event whose handler failed permanently",
+                    outbox_id=row.id,
+                    workspace_id=str(row.workspace_id),
+                    kind=row.kind,
+                    error=_error_text(match_error),
+                )
+                return RowOutcome()
+            err = _error_text(match_error)
+            logger.warning(
+                "Trigger handler failed to match row; the row will retry",
+                outbox_id=row.id,
+                workspace_id=str(row.workspace_id),
+                kind=row.kind,
+                attempt=row.attempts,
+                error=err,
+            )
+            return RowOutcome(error=f"match {row.kind}: {err}"[:LAST_ERROR_MAX_LENGTH])
         targets = context.targets.get(row.id, [])
         if not targets:
             return RowOutcome()
@@ -473,11 +613,7 @@ class TriggerOutboxDispatcher:
         errors: list[str] = []
         deferred = False
         for target, result in zip(targets, results, strict=True):
-            target_type = (
-                TriggerTargetType.WORKFLOW
-                if isinstance(target, WorkflowTarget)
-                else TriggerTargetType.AGENT
-            )
+            target_type = _target_type(target)
             if isinstance(result, StartDeferred):
                 deferred = True
                 record_trigger_start(target_type, "deferred")
@@ -518,9 +654,29 @@ class TriggerOutboxDispatcher:
             )
             try:
                 async with asyncio.timeout(START_TIMEOUT_SECONDS):
-                    if isinstance(target, WorkflowTarget):
-                        return await self._start_workflow(row, target, context)
-                    return await self._start_agent(row, target, role, context)
+                    match target:
+                        case WorkflowTarget():
+                            return await self._start_workflow(row, target, context)
+                        case AgentTarget():
+                            return await self._start_agent(row, target, role, context)
+                        case ExtensionTarget():
+                            key = (target.workspace_id, target.target_type)
+                            if (
+                                prepare_error := context.prepare_errors.get(key)
+                            ) is not None:
+                                raise prepare_error
+                            dispatcher = load_trigger_extensions().dispatchers[
+                                target.target_type
+                            ]
+                            return await dispatcher.dispatch(
+                                row=row,
+                                target=target,
+                                role=role,
+                                trigger_chain=extend_trigger_chain(
+                                    row.chain, target.trigger_id
+                                ),
+                                prepared=context.prepared.get(key),
+                            )
             except RETRYABLE_START_ERRORS:
                 raise
             except PERMANENT_START_ERRORS as e:
@@ -542,7 +698,7 @@ class TriggerOutboxDispatcher:
                 workflow_id=str(target.workflow_id),
             )
             return "dropped"
-        handler = get_handler(TriggerKind(row.kind))
+        handler = self._handler(row)
         return await start_workflow_target(
             context.executions[row.workspace_id],
             target=target,
@@ -570,7 +726,7 @@ class TriggerOutboxDispatcher:
                 agent_preset_id=str(target.agent_preset_id),
             )
             return "dropped"
-        handler = get_handler(TriggerKind(row.kind))
+        handler = self._handler(row)
         if handler.agent_event_notice is None:
             raise ValueError(f"Trigger kind {row.kind} has no agent event notice")
         message = build_agent_message(
@@ -589,6 +745,13 @@ class TriggerOutboxDispatcher:
                 message=message,
                 trigger_chain=extend_trigger_chain(row.chain, target.trigger_id),
             )
+
+    @staticmethod
+    def _handler(row: ClaimedRow) -> OutboxHandler:
+        """The handler of a row that matched targets, so has one."""
+        if (handler := find_outbox_handler(row.kind)) is None:
+            raise ValueError(f"No handler for trigger kind {row.kind}")
+        return handler
 
     async def _finish(
         self,
