@@ -2,7 +2,14 @@
 
 import type { CompletionContext } from "@codemirror/autocomplete"
 import { EditorState, type Extension } from "@codemirror/state"
-import { type ReactNode, useId, useMemo, useRef, useState } from "react"
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 import { Document, parseDocument } from "yaml"
 import type {
   CaseFieldReadMinimal,
@@ -39,6 +46,7 @@ import {
 export function CaseTypeForm({
   draft,
   onChange,
+  onValidChange,
   isEdit,
   fields,
   tables,
@@ -46,11 +54,33 @@ export function CaseTypeForm({
 }: {
   draft: CaseTypeDraft
   onChange: (draft: CaseTypeDraft) => void
+  /** Notifies the parent when any inline YAML task field becomes invalid or valid again. */
+  onValidChange?: (valid: boolean) => void
   isEdit: boolean
   fields: CaseFieldReadMinimal[]
   tables: TableReadMinimal[]
   responseActions: ResponseActionRead[]
 }) {
+  const taskFieldErrorsRef = useRef({ task_groups: false, tasks: false })
+
+  useEffect(() => () => onValidChange?.(true), [onValidChange])
+
+  function handleTaskFieldErrorChange(
+    field: "task_groups" | "tasks",
+    hasError: boolean
+  ) {
+    if (taskFieldErrorsRef.current[field] === hasError) {
+      return
+    }
+    taskFieldErrorsRef.current = {
+      ...taskFieldErrorsRef.current,
+      [field]: hasError,
+    }
+    onValidChange?.(
+      !taskFieldErrorsRef.current.task_groups &&
+        !taskFieldErrorsRef.current.tasks
+    )
+  }
   const selectedFields = draft.definition.fields ?? []
   const selectedTables = draft.definition.tables ?? []
   const availableFields = fields.filter((field) => !field.reserved)
@@ -226,6 +256,9 @@ export function CaseTypeForm({
             draft={draft}
             options={completionOptions}
             onChange={onChange}
+            onErrorChange={(hasError) =>
+              handleTaskFieldErrorChange("task_groups", hasError)
+            }
           />
         </FormSection>
         <FormSection
@@ -238,6 +271,9 @@ export function CaseTypeForm({
             draft={draft}
             options={completionOptions}
             onChange={onChange}
+            onErrorChange={(hasError) =>
+              handleTaskFieldErrorChange("tasks", hasError)
+            }
           />
         </FormSection>
       </div>
@@ -356,10 +392,11 @@ type TaskYamlFieldProps = TaskYamlValue & {
   draft: CaseTypeDraft
   options: CompletionOptions
   onChange: (draft: CaseTypeDraft) => void
+  onErrorChange?: (hasError: boolean) => void
 }
 
 function TaskYamlField(props: TaskYamlFieldProps) {
-  const { root, draft, options, onChange } = props
+  const { root, draft, options, onChange, onErrorChange } = props
   const [text, setText] = useState(() => {
     if (props.value.length === 0) {
       return ""
@@ -391,12 +428,17 @@ function TaskYamlField(props: TaskYamlFieldProps) {
       : "Must be a list of tasks"
   }
 
+  function updateError(nextError: string | null) {
+    setError(nextError)
+    onErrorChange?.(nextError !== null)
+  }
+
   function applyCandidate(candidate: CaseTypeDraft) {
     if (readCaseTypeYamlDraft(caseTypeDraftToYaml(candidate)) !== null) {
       onChange(candidate)
-      setError(null)
+      updateError(null)
     } else {
-      setError(invalidListMessage())
+      updateError(invalidListMessage())
     }
   }
 
@@ -417,19 +459,19 @@ function TaskYamlField(props: TaskYamlFieldProps) {
     try {
       const document = parseDocument(nextText)
       if (document.errors.length > 0) {
-        setError("Invalid YAML")
+        updateError("Invalid YAML")
         return
       }
       parsed = document.toJS()
     } catch {
-      setError("Invalid YAML")
+      updateError("Invalid YAML")
       return
     }
 
     if (root === "task_groups") {
       const taskGroups = parseCaseTypeTaskGroups(parsed)
       if (taskGroups === null) {
-        setError(invalidListMessage())
+        updateError(invalidListMessage())
         return
       }
       applyCandidate({
@@ -441,7 +483,7 @@ function TaskYamlField(props: TaskYamlFieldProps) {
 
     const tasks = parseCaseTypeTasks(parsed)
     if (tasks === null) {
-      setError(invalidListMessage())
+      updateError(invalidListMessage())
       return
     }
     applyCandidate({

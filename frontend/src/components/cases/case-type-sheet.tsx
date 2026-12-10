@@ -291,6 +291,7 @@ function CaseTypeYamlEditor({
   const [view, setView] = useState<EditorView | null>(null)
   const [cursor, setCursor] = useState({ line: 1, column: 1 })
   const [mode, setMode] = useState<"form" | "yaml">("form")
+  const [isFormValid, setIsFormValid] = useState(true)
   const [pendingProblem, setPendingProblem] = useState<Diagnostic | null>(null)
   const { caseFields } = useCaseFields(workspaceId)
   const { tables } = useListTables({ workspaceId })
@@ -465,10 +466,12 @@ function CaseTypeYamlEditor({
   }, [mode, view, pendingProblem])
 
   const isPending = createCaseType.isPending || updateCaseType.isPending
+  const hasFormError = mode === "form" && !isFormValid
   const canSave =
     parsed.draft !== null &&
     !isChecking &&
     diagnostics.length === 0 &&
+    !hasFormError &&
     !isPending
 
   async function save() {
@@ -503,6 +506,7 @@ function CaseTypeYamlEditor({
             onChange={(draft: CaseTypeDraft) =>
               setText(caseTypeDraftToYaml(draft, actionTitles))
             }
+            onValidChange={setIsFormValid}
             isEdit={isEdit}
             fields={options.fields}
             tables={options.tables}
@@ -562,6 +566,7 @@ function CaseTypeYamlEditor({
           />
           <CaseTypeYamlStatus
             isChecking={isChecking}
+            hasFormError={hasFormError}
             problems={diagnostics}
             onSelect={(problem) => {
               setPendingProblem(problem)
@@ -597,10 +602,12 @@ function CaseTypeYamlEditor({
 
 function CaseTypeYamlStatus({
   isChecking,
+  hasFormError = false,
   problems,
   onSelect,
 }: {
   isChecking: boolean
+  hasFormError?: boolean
   problems: Diagnostic[]
   onSelect: (problem: Diagnostic) => void
 }) {
@@ -640,6 +647,14 @@ function CaseTypeYamlStatus({
           </ul>
         </HoverCardContent>
       </HoverCard>
+    )
+  }
+  if (hasFormError) {
+    return (
+      <span className="flex flex-none items-center gap-1.5 text-destructive">
+        <TriangleAlertIcon className="size-3.5" />
+        Invalid task YAML
+      </span>
     )
   }
   if (isChecking) {

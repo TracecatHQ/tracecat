@@ -69,11 +69,13 @@ function ControlledCaseTypeForm({
   fields = [],
   isEdit = false,
   onChange,
+  onValidChange,
 }: {
   initialDraft: CaseTypeDraft
   fields?: CaseFieldReadMinimal[]
   isEdit?: boolean
   onChange: (draft: CaseTypeDraft) => void
+  onValidChange?: (valid: boolean) => void
 }) {
   const [draft, setDraft] = useState(initialDraft)
   return (
@@ -83,6 +85,7 @@ function ControlledCaseTypeForm({
         onChange(next)
         setDraft(next)
       }}
+      onValidChange={onValidChange}
       isEdit={isEdit}
       fields={fields}
       tables={[]}
@@ -237,5 +240,45 @@ describe("CaseTypeForm", () => {
       screen.getByText("Must be a list of task groups")
     ).toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("reports form validity across both task editors and recovers once both are valid", () => {
+    const onChange = jest.fn<void, [CaseTypeDraft]>()
+    const onValidChange = jest.fn<void, [boolean]>()
+    const initialDraft = createDraft()
+    initialDraft.definition.tasks = [{ title: "Original task" }]
+    render(
+      <ControlledCaseTypeForm
+        initialDraft={initialDraft}
+        onChange={onChange}
+        onValidChange={onValidChange}
+      />
+    )
+
+    const tasksInput = screen.getByRole("textbox", { name: "Tasks YAML" })
+    const groupsInput = screen.getByRole("textbox", {
+      name: "Task groups YAML",
+    })
+
+    // Invalidate tasks
+    fireEvent.change(tasksInput, {
+      target: { value: "- title: Replacement task\n  priority: urgent" },
+    })
+    expect(onValidChange).toHaveBeenLastCalledWith(false)
+
+    // Also invalidate task groups, then fix only tasks -> still invalid
+    fireEvent.change(groupsInput, {
+      target: { value: "- title: Triage\n  tasks:\n    - 123" },
+    })
+    fireEvent.change(tasksInput, {
+      target: { value: "- title: Replacement task\n  priority: high" },
+    })
+    expect(onValidChange).toHaveBeenLastCalledWith(false)
+
+    // Fix task groups -> valid again
+    fireEvent.change(groupsInput, {
+      target: { value: "- title: Triage\n  tasks:\n    - title: Check" },
+    })
+    expect(onValidChange).toHaveBeenLastCalledWith(true)
   })
 })
