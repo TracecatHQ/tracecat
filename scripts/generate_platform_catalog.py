@@ -54,29 +54,14 @@ FIRST_PARTY_PROVIDERS = {
 }
 # Smallest context window an agent runs in: its prompt, tools and compaction headroom.
 MIN_AGENT_CONTEXT_WINDOW_TOKENS = 64_000
-REASONING_LEVELS_METADATA_KEY = "reasoning_levels"
-DEFAULT_REASONING_LEVEL_METADATA_KEY = "default_reasoning_level"
-# Per-token rate names, in LiteLLM's spelling, shared by base and long-context tiers.
-TOKEN_RATE_FIELDS = (
-    "input_cost_per_token",
-    "output_cost_per_token",
-    "cache_read_input_token_cost",
-    "cache_creation_input_token_cost",
-)
 _TTL_UNIT_SECONDS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400}
-# Where each token rate sits in a models.dev cost, for reading a multiplier factor.
-_RATE_COST_PATHS = dict(
-    zip(
-        TOKEN_RATE_FIELDS,
-        (
-            ("text", "input", "price"),
-            ("text", "output", "price"),
-            ("text", "input", "cache", "read"),
-            ("text", "input", "cache", "write"),
-        ),
-        strict=True,
-    )
-)
+# Each token rate, in LiteLLM's spelling, and where it sits in a models.dev cost.
+_RATE_COST_PATHS = {
+    "input_cost_per_token": ("text", "input", "price"),
+    "output_cost_per_token": ("text", "output", "price"),
+    "cache_read_input_token_cost": ("text", "input", "cache", "read"),
+    "cache_creation_input_token_cost": ("text", "input", "cache", "write"),
+}
 # Region, batch and service-tier prices apply only to requests that opt into
 # them; the catalog lists the default request's price, so it ignores them.
 _REQUEST_OPTION_CONDITIONS = frozenset({"region", "batch", "service_tier"})
@@ -113,16 +98,12 @@ class ReasoningDefault(_ModelsDevFields):
     value: bool | str | float
 
 
-class ReasoningBudget(_ModelsDevFields):
-    min: int | None = None
-    max: int | None = None
-
-
 class ReasoningSupport(_ModelsDevFields):
     supported: bool
     toggle: bool = False
     effort: tuple[str, ...] = ()
-    budget: ReasoningBudget | None = None
+    # Only its presence matters: a budget maps to low, medium and high.
+    budget: dict[str, object] | None = None
     default: ReasoningDefault | None = None
 
 
@@ -535,7 +516,7 @@ def _applies_by_default(when: Mapping[str, object], as_of: date) -> bool:
 
 def _rate_factors(cost: Cost, as_of: date) -> dict[str, Decimal]:
     """The factor each token rate takes from the multipliers in effect on ``as_of``."""
-    factors = dict.fromkeys(TOKEN_RATE_FIELDS, Decimal(1))
+    factors = dict.fromkeys(_RATE_COST_PATHS, Decimal(1))
     for multiplier in cost.multipliers:
         scaled = {
             field: _factor_at(multiplier.factor, path)
@@ -629,9 +610,9 @@ def catalog_metadata(
         ),
     }
     if (levels := reasoning_levels(reasoning)) is not None:
-        metadata[REASONING_LEVELS_METADATA_KEY] = [level.value for level in levels]
+        metadata["reasoning_levels"] = [level.value for level in levels]
     if (default_level := default_reasoning_level(reasoning)) is not None:
-        metadata[DEFAULT_REASONING_LEVEL_METADATA_KEY] = default_level.value
+        metadata["default_reasoning_level"] = default_level.value
     if model.cost is not None:
         metadata |= token_rates(model.cost, as_of)
     return metadata

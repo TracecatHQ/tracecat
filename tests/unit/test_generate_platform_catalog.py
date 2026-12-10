@@ -634,28 +634,6 @@ price = 30
 
 
 @pytest.mark.parametrize(
-    ("provider_omega", "threshold"),
-    [
-        pytest.param(
-            _PROVIDER_OMEGA.replace(_INPUT_TIER_200K, ""), 200000, id="output-only"
-        ),
-        pytest.param(_PROVIDER_OMEGA + _OUTPUT_TIER_128K, 128000, id="mixed"),
-    ],
-)
-def test_long_context_tier_without_an_input_rate_fails(
-    tmp_path: Path, provider_omega: str, threshold: int
-) -> None:
-    assert _INPUT_TIER_200K in _PROVIDER_OMEGA
-    _write_models_dev(tmp_path)
-    (tmp_path / "providers/openai/models/omega-1.toml").write_text(provider_omega)
-
-    with pytest.raises(
-        ValueError, match=f"Long-context tier above {threshold} tokens has no input"
-    ):
-        build_platform_catalog(tmp_path, _overrides())
-
-
-@pytest.mark.parametrize(
     ("when", "raises"),
     [
         pytest.param('{ region = { equals = "global" } }', False, id="regional"),
@@ -720,12 +698,42 @@ _LIMIT_200K = "context = 200_000\noutput = 64_000"
             "Rows without input and output prices",
             id="unpriced",
         ),
+        pytest.param(
+            "providers/openai/models/omega-1.toml",
+            _PROVIDER_OMEGA.replace(_INPUT_TIER_200K, ""),
+            "Long-context tier above 200000 tokens has no input",
+            id="tier-output-only",
+        ),
+        pytest.param(
+            "providers/openai/models/omega-1.toml",
+            _PROVIDER_OMEGA + _OUTPUT_TIER_128K,
+            "Long-context tier above 128000 tokens has no input",
+            id="tier-mixed",
+        ),
+        pytest.param(
+            "providers/anthropic/models/reason-1.toml",
+            _TOGGLE_ONLY.replace(
+                'default = { type = "toggle", value = false }',
+                'effort = ["low", "high"]',
+            ),
+            "Reasoning Claude rows need a default level",
+            id="claude-without-default",
+        ),
+        pytest.param(
+            "providers/google/models/toggle-1.toml",
+            _TOGGLE_ONLY.replace(
+                'default = { type = "toggle", value = false }',
+                'default = { type = "effort", value = "low" }',
+            ),
+            "Default levels the row does not accept",
+            id="default-outside-levels",
+        ),
     ],
 )
-def test_rows_must_fit_an_agent_and_be_priced(
+def test_build_rejects_rows_that_fail_a_check(
     tmp_path: Path, relative_path: str, content: str, match: str
 ) -> None:
-    assert _LIMIT_200K in _NO_REASONING
+    assert _LIMIT_200K in _NO_REASONING and _INPUT_TIER_200K in _PROVIDER_OMEGA
     _write_models_dev(tmp_path)
     (tmp_path / relative_path).write_text(content)
 
@@ -736,35 +744,6 @@ def test_rows_must_fit_an_agent_and_be_priced(
 def test_models_dev_folder_must_be_a_git_checkout(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="is not a git checkout"):
         verify_checkout_commit(tmp_path, "0" * 40)
-
-
-@pytest.mark.parametrize(
-    ("relative_path", "old", "new", "message"),
-    [
-        pytest.param(
-            "providers/anthropic/models/reason-1.toml",
-            'default = { type = "toggle", value = false }',
-            'effort = ["low", "high"]',
-            "Reasoning Claude rows need a default level",
-            id="claude-without-default",
-        ),
-        pytest.param(
-            "providers/google/models/toggle-1.toml",
-            'default = { type = "toggle", value = false }',
-            'default = { type = "effort", value = "low" }',
-            "Default levels the row does not accept",
-            id="default-outside-levels",
-        ),
-    ],
-)
-def test_reasoning_defaults_are_checked(
-    tmp_path: Path, relative_path: str, old: str, new: str, message: str
-) -> None:
-    _write_models_dev(tmp_path)
-    (tmp_path / relative_path).write_text(_TOGGLE_ONLY.replace(old, new))
-
-    with pytest.raises(ValueError, match=message):
-        build_platform_catalog(tmp_path, _overrides())
 
 
 def test_committed_overrides_parse() -> None:
