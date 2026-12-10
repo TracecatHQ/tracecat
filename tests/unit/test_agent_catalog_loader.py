@@ -146,6 +146,23 @@ def test_platform_catalog_includes_gpt_6_2_astra_and_sol() -> None:
     assert sol["max_output_tokens"] == 128000
 
 
+def test_platform_catalog_includes_gpt_6_1_terra() -> None:
+    entries = {
+        entry.model_name: entry
+        for entry in loader.get_platform_catalog_models()
+        if entry.model_provider == "openai"
+    }
+
+    assert "gpt-6.1-terra" in entries
+    terra = entries["gpt-6.1-terra"].metadata
+    assert terra["input_cost_per_token"] == 1e-06
+    assert terra["output_cost_per_token"] == 5e-06
+    assert terra["cache_read_input_token_cost"] == 5e-08
+    assert terra["max_input_tokens"] == 922000
+    assert terra["max_output_tokens"] == 128000
+    assert terra["supports_function_calling"] is True
+
+
 def test_platform_catalog_includes_current_anthropic_gemini_mistral_models() -> None:
     entries = {
         (entry.model_provider, entry.model_name): entry.metadata
