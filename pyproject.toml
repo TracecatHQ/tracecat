@@ -86,6 +86,7 @@ dependencies = [
     "uv==0.13.4",
     "uvicorn==0.35.0",
     "uvloop==0.23.0",
+    "gunicorn==23.0.0",
 ]
 dynamic = ["version"]
 
