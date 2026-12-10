@@ -500,4 +500,81 @@ describe("exclude filters and time-of-day round-trip", () => {
     expect(extraQuery).toEqual({ exclude_tags: ["noisy"] })
     expect(extraLabels).toContain("Excluding tags")
   })
+
+  it("merges read-only and editable exclude_dropdown entries in mergeViewQuery", () => {
+    const view = viewToFilters(
+      makeView({
+        query: {
+          dropdown: ["env:prod"],
+          exclude_dropdown: ["env:dev", "region:eu"],
+        },
+      })
+    )
+
+    expect(view.extraQuery.exclude_dropdown).toEqual(["env:dev"])
+    expect(view.filters.dropdownFilters.region).toEqual({
+      values: ["eu"],
+      mode: "exclude",
+      sortDirection: null,
+    })
+
+    const { query } = buildViewSearch(view.filters, view)
+    expect(query.dropdown).toEqual(["env:prod"])
+    expect(query.exclude_dropdown).toEqual(["env:dev", "region:eu"])
+  })
+
+  it("preserves sub-minute created_time_of_day bounds in extraQuery", () => {
+    const window = {
+      start: "09:00:10",
+      end: "09:00:50",
+      timezone: "UTC",
+    }
+    const view = viewToFilters(
+      makeView({
+        query: { created_time_of_day: window },
+      })
+    )
+
+    expect(view.filters.createdTimeOfDay).toBeNull()
+    expect(view.extraQuery.created_time_of_day).toEqual(window)
+    expect(view.extraLabels).toContain("Time of day 09:00:10–09:00:50 UTC")
+
+    const { query } = buildViewSearch(view.filters, view)
+    expect(query.created_time_of_day).toEqual(window)
+    expect(viewQueriesEqual(query, view.savedQuery)).toBe(true)
+  })
+
+  it("keeps empty_rules matching none when same-field exclusions survive", () => {
+    const view = viewToFilters(
+      makeView({
+        query: {
+          exclude_tags: ["noisy"],
+          exclude_dropdown: ["env:dev"],
+        },
+        empty_rules: {
+          tags: true,
+          dropdown_refs: ["env"],
+        },
+      })
+    )
+
+    expect(view.filters.tagFilter).toEqual([])
+    expect(view.extraQuery.exclude_tags).toEqual(["noisy"])
+    expect(view.filters.dropdownFilters.env).toBeUndefined()
+    expect(view.extraQuery.exclude_dropdown).toEqual(["env:dev"])
+
+    const search = buildViewSearch(view.filters, view)
+    expect(search.noMatch).toBe("emptied")
+
+    // Switching the bar to exclude mode also does not satisfy an emptied include rule.
+    const stillEmptied = buildViewSearch(
+      {
+        ...view.filters,
+        tagFilter: ["other"],
+        tagMode: "exclude",
+      },
+      view
+    )
+    expect(stillEmptied.noMatch).toBe("emptied")
+  })
 })

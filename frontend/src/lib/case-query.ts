@@ -73,12 +73,15 @@ export interface CaseTimeOfDayFilter {
   timezone: string
 }
 
-const TIME_HHMM_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/
+const TIME_EXACT_MINUTE_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)(?::00(?:\.0+)?)?$/
 
-/** Normalize an HH:MM or HH:MM:SS time string to HH:MM, or null if invalid. */
+/**
+ * Normalize an HH:MM or whole-minute HH:MM:00(.0+) time string to HH:MM.
+ * Returns null if invalid or if the time has non-zero seconds/subseconds.
+ */
 export function normalizeTimeHHMM(value: unknown): string | null {
   if (typeof value !== "string") return null
-  const match = TIME_HHMM_PATTERN.exec(value.trim())
+  const match = TIME_EXACT_MINUTE_PATTERN.exec(value.trim())
   if (!match) return null
   return `${match[1]}:${match[2]}`
 }
@@ -236,13 +239,19 @@ export function resolveEnumIncludeFilter<T extends string>(
  */
 export function emptyRulesMatchNone(
   rules: CaseViewEmptyRules,
-  filters: Pick<UseCasesFilters, "tagFilter" | "dropdownFilters">
+  filters: Pick<UseCasesFilters, "tagFilter" | "tagMode" | "dropdownFilters">
 ): boolean {
   if (rules.filters) return true
-  if (rules.tags && filters.tagFilter.length === 0) return true
-  return (rules.dropdown_refs ?? []).some(
-    (ref) => (filters.dropdownFilters[ref]?.values.length ?? 0) === 0
-  )
+  if (
+    rules.tags &&
+    (filters.tagMode === "exclude" || filters.tagFilter.length === 0)
+  ) {
+    return true
+  }
+  return (rules.dropdown_refs ?? []).some((ref) => {
+    const state = filters.dropdownFilters[ref]
+    return !state || state.mode === "exclude" || state.values.length === 0
+  })
 }
 
 /** Split a `definition_ref:option_ref` dropdown filter, or null if malformed. */

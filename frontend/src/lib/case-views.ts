@@ -365,13 +365,17 @@ export function viewToFilters(view: CaseViewDetail): CaseViewFilters {
     state.values.push(parsed.option)
     dropdownFilters[parsed.definition] = state
   }
+  const emptiedDropdownRefs = new Set(view.empty_rules?.dropdown_refs ?? [])
   const extraExcludeDropdown: string[] = []
   for (const entry of query.exclude_dropdown ?? []) {
     const parsed = parseDropdownEntry(entry)
     if (!parsed) continue
-    if (dropdownFilters[parsed.definition]?.mode === "include") {
-      // A view created via API/MCP can both include and exclude options on
-      // the same dropdown; keep the exclude side read-only.
+    if (
+      dropdownFilters[parsed.definition]?.mode === "include" ||
+      emptiedDropdownRefs.has(parsed.definition)
+    ) {
+      // Keep the exclude side read-only when the same dropdown also has an
+      // include rule (or an emptied include rule waiting for replacement).
       extraExcludeDropdown.push(entry)
       continue
     }
@@ -403,7 +407,7 @@ export function viewToFilters(view: CaseViewDetail): CaseViewFilters {
   let tagFilter = query.tags ?? []
   let tagMode: "include" | "exclude" = "include"
   if (query.exclude_tags && query.exclude_tags.length > 0) {
-    if (tagFilter.length === 0) {
+    if (tagFilter.length === 0 && !view.empty_rules?.tags) {
       tagFilter = query.exclude_tags
       tagMode = "exclude"
     } else {
@@ -422,6 +426,11 @@ export function viewToFilters(view: CaseViewDetail): CaseViewFilters {
         end,
         timezone: query.created_time_of_day.timezone || "UTC",
       }
+    } else {
+      extraQuery.created_time_of_day = query.created_time_of_day
+      extraLabels.push(
+        `Time of day ${query.created_time_of_day.start}–${query.created_time_of_day.end} ${query.created_time_of_day.timezone || "UTC"}`
+      )
     }
   }
 
@@ -473,6 +482,17 @@ export function mergeViewQuery(
   barQuery: CaseViewQuery
 ): CaseViewQuery {
   const merged: CaseViewQuery = { ...extraQuery, ...barQuery }
+  for (const field of [
+    "exclude_dropdown",
+    "exclude_tags",
+    "exclude_assignee_id",
+  ] as const) {
+    const extraValues = extraQuery[field]
+    const barValues = barQuery[field]
+    if (extraValues?.length && barValues?.length) {
+      merged[field] = Array.from(new Set([...extraValues, ...barValues]))
+    }
+  }
   const groups: (keyof CaseViewQuery)[][] = [
     ["created_within", "start_time", "end_time"],
     ["updated_within", "updated_after", "updated_before"],
