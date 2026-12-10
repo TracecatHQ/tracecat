@@ -20,7 +20,7 @@ import re
 import subprocess
 import sys
 import tokenize
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -126,13 +126,21 @@ class _BindingScope:
             imports_pydantic=self.imports_pydantic,
         )
 
+    def unbind(self, local: str) -> None:
+        self.cast_names.discard(local)
+        self.typing_modules.discard(local)
+        self.annotated_names.discard(local)
+        self.pydantic_modules.discard(local)
+        self.pydantic_base_names.discard(local)
+        self.field_names.discard(local)
+        self.private_attr_names.discard(local)
+
     def apply_import(self, node: ast.Import) -> None:
         for alias in node.names:
             local = alias.asname or alias.name.split(".")[0]
+            self.unbind(local)
             if alias.name in {"typing", "typing_extensions"}:
                 self.typing_modules.add(local)
-            else:
-                self.cast_names.discard(local)
             if alias.name.startswith(
                 ("pydantic", "pydantic_settings", "tracecat.core.schemas")
             ):
@@ -151,10 +159,9 @@ class _BindingScope:
             if alias.name == "*":
                 continue
             local = alias.asname or alias.name
+            self.unbind(local)
             if is_typing and alias.name == "cast":
                 self.cast_names.add(local)
-            else:
-                self.cast_names.discard(local)
             if is_typing and alias.name == "Annotated":
                 self.annotated_names.add(local)
             if is_pydantic_mod:
@@ -164,11 +171,6 @@ class _BindingScope:
                     self.field_names.add(local)
                 elif alias.name == "PrivateAttr":
                     self.private_attr_names.add(local)
-            else:
-                if local == "Field":
-                    self.field_names.discard(local)
-                if local == "PrivateAttr":
-                    self.private_attr_names.discard(local)
 
 
 def _is_test_file(path: Path) -> bool:
@@ -263,6 +265,17 @@ def _check_bare_ignores(
     return violations
 
 
+def _iter_target_names(target: ast.expr) -> Iterator[str]:
+    """Yield every variable name bound by an assignment/for/comprehension target."""
+    if isinstance(target, ast.Name):
+        yield target.id
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for elt in target.elts:
+            yield from _iter_target_names(elt)
+    elif isinstance(target, ast.Starred):
+        yield from _iter_target_names(target.value)
+
+
 def _is_typing_cast(node: ast.Call, scope: _BindingScope) -> bool:
     func = node.func
     if isinstance(func, ast.Name):
@@ -308,6 +321,16 @@ def _is_annotated_subscript(expr: ast.expr, scope: _BindingScope) -> bool:
     )
 
 
+def _base_name(expr: ast.expr) -> str | None:
+    if isinstance(expr, ast.Name):
+        return expr.id
+    if isinstance(expr, ast.Attribute):
+        return expr.attr
+    if isinstance(expr, ast.Subscript):
+        return _base_name(expr.value)
+    return None
+
+
 def _annotation_is_str(annotation: ast.expr | None) -> bool:
     """Return True if ``annotation`` is ``str`` or ``str | None`` / ``Optional[str]``."""
     if annotation is None:
@@ -327,6 +350,42 @@ def _annotation_is_str(annotation: ast.expr | None) -> bool:
         and _base_name(annotation.value) == "Optional"
     ):
         return _annotation_is_str(annotation.slice)
+    return False
+
+
+def _is_exception_type_name(name: str) -> bool:
+    return (
+        name in {"Exception", "BaseException"}
+        or name.endswith("Exception")
+        or (name.endswith("Error") and not name.endswith(("ErrorDict", "ErrorCode")))
+    )
+
+
+def _annotation_is_exception(annotation: ast.expr | None) -> bool:
+    """Return True if ``annotation`` represents an exception type (or optional union of one)."""
+    if annotation is None:
+        return False
+    if isinstance(annotation, (ast.Name, ast.Attribute)):
+        name = _base_name(annotation)
+        return name is not None and _is_exception_type_name(name)
+    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+        parts = [p.strip() for p in annotation.value.split("|")]
+        non_none = [p for p in parts if p and p != "None"]
+        return bool(non_none) and all(
+            _is_exception_type_name(p.rsplit(".", 1)[-1]) for p in non_none
+        )
+    if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
+        parts = [annotation.left, annotation.right]
+        return any(_annotation_is_exception(p) for p in parts) and all(
+            _annotation_is_exception(p)
+            or (isinstance(p, ast.Constant) and p.value is None)
+            for p in parts
+        )
+    if (
+        isinstance(annotation, ast.Subscript)
+        and _base_name(annotation.value) == "Optional"
+    ):
+        return _annotation_is_exception(annotation.slice)
     return False
 
 
@@ -353,16 +412,6 @@ def _is_non_null_non_empty_operand(expr: ast.expr) -> bool:
     if isinstance(expr, ast.Constant):
         return expr.value is not None and expr.value != ""
     return True
-
-
-def _base_name(expr: ast.expr) -> str | None:
-    if isinstance(expr, ast.Name):
-        return expr.id
-    if isinstance(expr, ast.Attribute):
-        return expr.attr
-    if isinstance(expr, ast.Subscript):
-        return _base_name(expr.value)
-    return None
 
 
 def _is_pydantic_base_expr(expr: ast.expr, scope: _BindingScope) -> bool:
@@ -439,6 +488,10 @@ class _HygieneVisitor(ast.NodeVisitor):
                 return scope[name]
         return None
 
+    def _bind_local(self, name: str, kind: _VarKind) -> None:
+        self._var_scopes[-1][name] = kind
+        self._scope.unbind(name)
+
     def _is_str_of_exc(self, expr: ast.expr) -> bool:
         cur = _unwrap_normalizers(expr)
         if not (
@@ -478,9 +531,13 @@ class _HygieneVisitor(ast.NodeVisitor):
 
     def _classify_param(self, name: str, annotation: ast.expr | None) -> _VarKind:
         if annotation is not None:
+            if _annotation_is_exception(annotation):
+                return "exc"
             if name in _ERR_STR_ANNOTATED_VARS and _annotation_is_str(annotation):
                 return "err_str"
             return "other"
+        if name in {"e", "exc"}:
+            return "exc"
         if name in _EXPLICIT_ERR_MSG_VARS:
             return "err_str"
         return "other"
@@ -494,6 +551,7 @@ class _HygieneVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        self._scope.unbind(node.name)
         for dec in node.decorator_list:
             self.visit(dec)
         for default in (*node.args.defaults, *node.args.kw_defaults):
@@ -502,20 +560,25 @@ class _HygieneVisitor(ast.NodeVisitor):
         if node.returns is not None:
             self.visit(node.returns)
 
-        self._bindings.append(self._scope.copy())
+        fn_bindings = self._scope.copy()
         param_scope: dict[str, _VarKind] = {}
         for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
             if arg.annotation is not None:
                 self.visit(arg.annotation)
             param_scope[arg.arg] = self._classify_param(arg.arg, arg.annotation)
+            fn_bindings.unbind(arg.arg)
         if node.args.vararg:
             if node.args.vararg.annotation is not None:
                 self.visit(node.args.vararg.annotation)
             param_scope[node.args.vararg.arg] = "other"
+            fn_bindings.unbind(node.args.vararg.arg)
         if node.args.kwarg:
             if node.args.kwarg.annotation is not None:
                 self.visit(node.args.kwarg.annotation)
             param_scope[node.args.kwarg.arg] = "other"
+            fn_bindings.unbind(node.args.kwarg.arg)
+
+        self._bindings.append(fn_bindings)
         self._var_scopes.append(param_scope)
         try:
             for stmt in node.body:
@@ -531,26 +594,109 @@ class _HygieneVisitor(ast.NodeVisitor):
         self._visit_function(node)
 
     def visit_Assign(self, node: ast.Assign) -> None:
+        self.visit(node.value)
         rhs_is_err_str = self._is_error_string_expr(node.value)
         for target in node.targets:
+            self.visit(target)
             if isinstance(target, ast.Name):
-                self._var_scopes[-1][target.id] = (
-                    "err_str" if rhs_is_err_str else "other"
-                )
-        self.generic_visit(node)
+                self._bind_local(target.id, "err_str" if rhs_is_err_str else "other")
+            else:
+                for name in _iter_target_names(target):
+                    self._bind_local(name, "other")
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        self.visit(node.annotation)
+        if node.value is not None:
+            self.visit(node.value)
+        self.visit(node.target)
         if isinstance(node.target, ast.Name):
             name = node.target.id
             if node.value is not None and self._is_error_string_expr(node.value):
-                self._var_scopes[-1][name] = "err_str"
+                self._bind_local(name, "err_str")
+            elif _annotation_is_exception(node.annotation):
+                self._bind_local(name, "exc")
             elif name in _ERR_STR_ANNOTATED_VARS and _annotation_is_str(
                 node.annotation
             ):
-                self._var_scopes[-1][name] = "err_str"
+                self._bind_local(name, "err_str")
             else:
-                self._var_scopes[-1][name] = "other"
-        self.generic_visit(node)
+                self._bind_local(name, "other")
+
+    def _visit_for(self, node: ast.For | ast.AsyncFor) -> None:
+        self.visit(node.iter)
+        self.visit(node.target)
+        for name in _iter_target_names(node.target):
+            self._bind_local(name, "other")
+        for stmt in node.body:
+            self.visit(stmt)
+        for stmt in node.orelse:
+            self.visit(stmt)
+
+    def visit_For(self, node: ast.For) -> None:
+        self._visit_for(node)
+
+    def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
+        self._visit_for(node)
+
+    def _visit_with(self, node: ast.With | ast.AsyncWith) -> None:
+        for item in node.items:
+            self.visit(item.context_expr)
+            if item.optional_vars is not None:
+                self.visit(item.optional_vars)
+                for name in _iter_target_names(item.optional_vars):
+                    self._bind_local(name, "other")
+        for stmt in node.body:
+            self.visit(stmt)
+
+    def visit_With(self, node: ast.With) -> None:
+        self._visit_with(node)
+
+    def visit_AsyncWith(self, node: ast.AsyncWith) -> None:
+        self._visit_with(node)
+
+    def _visit_comprehension_expr(
+        self,
+        generators: Sequence[ast.comprehension],
+        elts: Sequence[ast.expr],
+    ) -> None:
+        self._bindings.append(self._scope.copy())
+        self._var_scopes.append({})
+        try:
+            for idx, gen in enumerate(generators):
+                if idx == 0:
+                    # Python evaluates the outermost iterator in the enclosing scope.
+                    outer_var = self._var_scopes.pop()
+                    outer_bind = self._bindings.pop()
+                    try:
+                        self.visit(gen.iter)
+                    finally:
+                        self._bindings.append(outer_bind)
+                        self._var_scopes.append(outer_var)
+                else:
+                    self.visit(gen.iter)
+                self.visit(gen.target)
+                for name in _iter_target_names(gen.target):
+                    self._bind_local(name, "other")
+                for cond in gen.ifs:
+                    self._check_cond(cond)
+                    self.visit(cond)
+            for elt in elts:
+                self.visit(elt)
+        finally:
+            self._var_scopes.pop()
+            self._bindings.pop()
+
+    def visit_ListComp(self, node: ast.ListComp) -> None:
+        self._visit_comprehension_expr(node.generators, (node.elt,))
+
+    def visit_SetComp(self, node: ast.SetComp) -> None:
+        self._visit_comprehension_expr(node.generators, (node.elt,))
+
+    def visit_GeneratorExp(self, node: ast.GeneratorExp) -> None:
+        self._visit_comprehension_expr(node.generators, (node.elt,))
+
+    def visit_DictComp(self, node: ast.DictComp) -> None:
+        self._visit_comprehension_expr(node.generators, (node.key, node.value))
 
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
         if node.type is not None:
@@ -594,8 +740,50 @@ class _HygieneVisitor(ast.NodeVisitor):
             left = comp
         return False
 
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        for default in (*node.args.defaults, *node.args.kw_defaults):
+            if default is not None:
+                self.visit(default)
+        fn_bindings = self._scope.copy()
+        param_scope: dict[str, _VarKind] = {}
+        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+            param_scope[arg.arg] = self._classify_param(arg.arg, None)
+            fn_bindings.unbind(arg.arg)
+        if node.args.vararg:
+            param_scope[node.args.vararg.arg] = "other"
+            fn_bindings.unbind(node.args.vararg.arg)
+        if node.args.kwarg:
+            param_scope[node.args.kwarg.arg] = "other"
+            fn_bindings.unbind(node.args.kwarg.arg)
+        self._bindings.append(fn_bindings)
+        self._var_scopes.append(param_scope)
+        try:
+            self.visit(node.body)
+        finally:
+            self._var_scopes.pop()
+            self._bindings.pop()
+
+    def _walk_cond_expr(self, expr: ast.expr) -> Iterator[ast.AST]:
+        """Yield AST nodes within ``expr`` without crossing comprehension/lambda scopes."""
+        stack: list[ast.AST] = [expr]
+        while stack:
+            cur = stack.pop()
+            yield cur
+            if isinstance(
+                cur,
+                (
+                    ast.ListComp,
+                    ast.SetComp,
+                    ast.DictComp,
+                    ast.GeneratorExp,
+                    ast.Lambda,
+                ),
+            ):
+                continue
+            stack.extend(ast.iter_child_nodes(cur))
+
     def _check_cond(self, expr: ast.expr) -> None:
-        for sub in ast.walk(expr):
+        for sub in self._walk_cond_expr(expr):
             if id(sub) in self._seen_error_nodes:
                 continue
             if isinstance(sub, ast.Compare) and self._compare_flags_error_string(sub):
@@ -625,11 +813,6 @@ class _HygieneVisitor(ast.NodeVisitor):
     def visit_match_case(self, node: ast.match_case) -> None:
         if node.guard is not None:
             self._check_cond(node.guard)
-        self.generic_visit(node)
-
-    def visit_comprehension(self, node: ast.comprehension) -> None:
-        for cond in node.ifs:
-            self._check_cond(cond)
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
@@ -668,6 +851,7 @@ class _HygieneVisitor(ast.NodeVisitor):
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         is_pydantic = _is_pydantic_class(node, self._scope)
+        self._scope.unbind(node.name)
         if is_pydantic:
             self._scope.pydantic_base_names.add(node.name)
             self._check_pydantic_fields(node)
@@ -807,9 +991,9 @@ def _unquote_git_path(raw: str) -> str:
 def parse_unified_diff(diff_text: str) -> dict[Path, set[int]]:
     """Parse ``git diff --unified=0`` output into ``{path: added_line_numbers}``.
 
-    Tracks file-header vs hunk-body state using hunk line counts so added source
-    lines starting with ``++ `` (rendered as ``+++ ...``) or ``@@ `` cannot
-    spoof file headers or redirect later hunks.
+    Splits strictly on LF (never ``str.splitlines()``) and tracks file-header vs
+    hunk-body state with line counts so added source lines containing ``++ ``,
+    ``\f``, ``\r``, or U+2028/U+2029 cannot spoof Git diff headers.
     """
     changed: dict[Path, set[int]] = {}
     current: Path | None = None
@@ -817,7 +1001,8 @@ def parse_unified_diff(diff_text: str) -> dict[Path, set[int]]:
     rem_old = 0
     rem_new = 0
 
-    for line in diff_text.splitlines():
+    for raw_line in diff_text.split("\n"):
+        line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
         if rem_old > 0 or rem_new > 0:
             if line.startswith("+"):
                 rem_new = max(0, rem_new - 1)
@@ -864,8 +1049,8 @@ def parse_unified_diff(diff_text: str) -> dict[Path, set[int]]:
 
 def _run_git(args: Sequence[str], *, cwd: Path | None = None) -> str:
     return subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, text=True, check=True
-    ).stdout
+        ["git", *args], cwd=cwd, capture_output=True, check=True
+    ).stdout.decode("utf-8")
 
 
 def _repo_root() -> Path:
@@ -957,7 +1142,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         root = _repo_root()
         tracked = _run_git(
             ["-c", "core.quotepath=false", "ls-files", "*.py"], cwd=root
-        ).splitlines()
+        ).split("\n")
         for rel in tracked:
             if rel.strip():
                 violations.extend(_check_file(Path(rel), None, root=root))

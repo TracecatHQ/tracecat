@@ -85,6 +85,20 @@ class TestCastAndGetattr:
         )
         assert _rules(source) == []
 
+    def test_shadowed_cast_import_and_parameter_are_not_flagged(self) -> None:
+        source = (
+            "import typing as t\n"
+            "from typing import cast\n"
+            "\n"
+            "def query(column: object) -> object:\n"
+            "    import sqlalchemy as t\n"
+            "    return t.cast(column, t.String)\n"
+            "\n"
+            "def custom(cast: object, x: object) -> object:\n"
+            "    return cast(int, x)\n"
+        )
+        assert _rules(source) == []
+
     def test_ignores_sqlalchemy_cast_and_test_files(self) -> None:
         sa_source = (
             "import sqlalchemy as sa\n"
@@ -185,6 +199,35 @@ class TestErrorStringControlFlow:
             '    return True if "timeout" in err else False\n'
         )
         assert _rules(source) == [(12, "error-string-control-flow")]
+
+    def test_flags_exception_params_and_ignores_comprehension_and_for_targets(
+        self,
+    ) -> None:
+        source = (
+            "def status(exc: Exception) -> int:\n"
+            '    if "timeout" in str(exc):\n'
+            "        return 504\n"
+            '    if str(exc).startswith("timeout"):\n'
+            "        return 504\n"
+            "    return 500\n"
+            "\n"
+            "def filter_dicts(values: list[dict[str, str]]) -> list[dict[str, str]]:\n"
+            "    try:\n"
+            '        raise ValueError("bad")\n'
+            "    except Exception as exc:\n"
+            "        err = str(exc)\n"
+            "    out = []\n"
+            "    for err in values:\n"
+            '        if "code" in err:\n'
+            "            out.append(err)\n"
+            '    if any("code" in err for err in values):\n'
+            "        pass\n"
+            '    return [err for err in values if "code" in err]\n'
+        )
+        assert _rules(source) == [
+            (2, "error-string-control-flow"),
+            (4, "error-string-control-flow"),
+        ]
 
     def test_ignores_logging_and_non_error_conditionals_and_tests(self) -> None:
         source = (
@@ -338,6 +381,22 @@ class TestDiffScopingAndCli:
             '+    value = getattr(obj, "attr")\n'
         )
         assert hygiene.parse_unified_diff(diff) == {Path("tracecat/real.py"): {2, 10}}
+
+    def test_parse_unified_diff_ignores_unicode_and_control_line_separators(
+        self,
+    ) -> None:
+        diff = (
+            "diff --git a/tracecat/real.py b/tracecat/real.py\n"
+            "--- a/tracecat/real.py\n"
+            "+++ b/tracecat/real.py\n"
+            "@@ -1 +1 @@\n"
+            "-old\n"
+            '+SENTINEL = "\u2028diff --git a/x.py b/x.py\u2028+++ b/x.py\f@@ -1,99 +1,99 @@"\n'
+            "@@ -10 +10 @@\n"
+            "-x = 1\n"
+            '+x = getattr(obj, "attr")\n'
+        )
+        assert hygiene.parse_unified_diff(diff) == {Path("tracecat/real.py"): {1, 10}}
 
     def test_changed_lines_scopes_out_untouched_legacy_violations(self) -> None:
         source = (
