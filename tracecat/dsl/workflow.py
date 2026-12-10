@@ -2092,28 +2092,38 @@ class DSLWorkflow:
             task_ref=task.ref,
             storage_key=pending.key,
         )
-        return await workflow.execute_activity(
-            "persist_action_result_activity",
-            args=(
-                PersistActionResultInput(
-                    key=pending.key,
-                    data=pending.data,
-                    typename=pending.typename,
-                    task_ref=task.ref,
-                    wf_id=str(arg.run_context.wf_id),
-                    wf_exec_id=arg.run_context.wf_exec_id,
-                    stream_id=str(arg.stream_id),
+        try:
+            return await workflow.execute_activity(
+                "persist_action_result_activity",
+                args=(
+                    PersistActionResultInput(
+                        key=pending.key,
+                        data=pending.data,
+                        typename=pending.typename,
+                        task_ref=task.ref,
+                        wf_id=str(arg.run_context.wf_id),
+                        wf_exec_id=arg.run_context.wf_exec_id,
+                        stream_id=str(arg.stream_id),
+                    ),
+                    self.role,
                 ),
-                self.role,
-            ),
-            task_queue=config.TRACECAT__EXECUTOR_QUEUE,
-            start_to_close_timeout=timedelta(minutes=2),
-            retry_policy=RetryPolicy(
-                initial_interval=timedelta(seconds=2),
-                maximum_interval=timedelta(minutes=5),
-                maximum_attempts=0,
-            ),
-        )
+                task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                start_to_close_timeout=timedelta(minutes=2),
+                retry_policy=RetryPolicy(
+                    initial_interval=timedelta(seconds=2),
+                    maximum_interval=timedelta(minutes=5),
+                    maximum_attempts=0,
+                ),
+            )
+        except ActivityError as exc:
+            if is_cancelled_exception(exc) and workflow.patched(
+                WorkflowPatch.PRESERVE_TEMPORAL_CANCELLATION
+            ):
+                raise
+            # A persistence failure happens after the action already ran; treat
+            # it as a platform failure so action `.error` edges cannot mask it.
+            cause = exc.cause if isinstance(exc.cause, Exception) else exc
+            raise PlatformExecutionError(cause) from exc
 
     @staticmethod
     def _should_retry_interrupted_action(

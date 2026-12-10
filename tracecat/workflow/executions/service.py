@@ -923,7 +923,6 @@ class WorkflowExecutionsService:
                         EventType.EVENT_TYPE_ACTIVITY_TASK_CANCELED,
                     ):
                         source.close_time = event.event_time.ToDatetime(datetime.UTC)
-                        source.action_result = None
                         if is_error_event(event):
                             source.action_error = await EventFailure.from_history_event(
                                 event
@@ -1525,7 +1524,7 @@ class WorkflowExecutionsService:
                 pending_persist_by_key[pending.key].append(source_event_id)
                 resolved = WorkflowExecutionResolvedEvent(
                     event=event,
-                    should_mask_output=source_masks.get(source_event_id, False),
+                    should_mask_output=source_masks.get(source_event_id, True),
                 )
                 if event.event_id == event_id or source_event_id == event_id:
                     # Wait for the paired persist_action_result_activity completion

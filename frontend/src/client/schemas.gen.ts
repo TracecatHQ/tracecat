@@ -42508,6 +42508,11 @@ export const $RunActionInput = {
       title: "Wake On Release",
       default: false,
     },
+    allow_inline_persist_fallback: {
+      type: "boolean",
+      title: "Allow Inline Persist Fallback",
+      default: false,
+    },
     registry_lock: {
       $ref: "#/components/schemas/RegistryLock",
     },

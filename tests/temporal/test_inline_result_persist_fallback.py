@@ -526,6 +526,106 @@ async def test_persist_activity_non_transport_error_fails_fast_without_re_runnin
 
 
 @pytest.mark.anyio
+async def test_persist_activity_failure_bypasses_action_error_edge(
+    temporal_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A permanent persistence failure must fail the workflow, never take the action's .error edge."""
+    monkeypatch.setattr(
+        config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", True, raising=False
+    )
+    monkeypatch.setattr(
+        config, "TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED", True, raising=False
+    )
+    monkeypatch.setattr(
+        executor_activities_module,
+        "RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS",
+        10_000.0,
+    )
+    monkeypatch.setattr(
+        object_module,
+        "_object_storage",
+        S3ObjectStorage(bucket="test-bucket", threshold_bytes=1024),
+    )
+
+    executed_refs: list[str] = []
+    upload_calls = 0
+
+    async def _dispatch_with_tracking(*_args: Any, **kwargs: Any) -> dict[str, str]:
+        run_input = kwargs["input"]
+        executed_refs.append(run_input.task.ref)
+        return {"payload": "p" * 10_000}
+
+    async def _transport_then_permission_denied(**_kw: Any) -> None:
+        nonlocal upload_calls
+        upload_calls += 1
+        if upload_calls == 1:
+            raise HTTPClientError(error="transient blip in execute_action_activity")
+        raise PermissionError("AccessDenied on bucket")
+
+    wf_id = WorkflowUUID.new(uuid.uuid4())
+    run_args = DSLRunArgs(
+        wf_id=wf_id,
+        role=_role(),
+        dsl=DSLInput(
+            title="inline-persist-error-edge-test",
+            description="Verify persistence failure bypasses action .error edge",
+            entrypoint=DSLEntrypoint(ref="step_one"),
+            actions=[
+                ActionStatement(
+                    ref="step_one",
+                    action="core.http_request",
+                    args={"url": "https://example.invalid"},
+                    retry_policy=ActionRetryPolicy(max_attempts=1, timeout=30),
+                ),
+                ActionStatement(
+                    ref="on_error",
+                    action="core.http_request",
+                    args={"url": "https://fallback.invalid"},
+                    depends_on=["step_one.error"],
+                    retry_policy=ActionRetryPolicy(max_attempts=1, timeout=30),
+                ),
+            ],
+        ),
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "test"},
+            actions={"core.http_request": "tracecat_registry"},
+        ),
+        time_anchor=datetime(2026, 12, 10, tzinfo=UTC),
+    )
+
+    with (
+        patch.object(
+            blob_module, "ensure_bucket_exists_once", new=AsyncMock(return_value=None)
+        ),
+        patch.object(blob_module, "upload_file", new=_transport_then_permission_denied),
+        patch(
+            "tracecat.executor.activities.get_executor_backend",
+            return_value=object(),
+        ),
+        patch(
+            "tracecat.executor.activities.dispatch_action",
+            new=_dispatch_with_tracking,
+        ),
+    ):
+        with pytest.raises(WorkflowFailureError) as exc_info:
+            await _run_with_workers(
+                temporal_env,
+                run_args,
+                executor_activities=ExecutorActivities.get_activities(),
+                task_queue=f"inline-persist-error-edge-{uuid.uuid4()}",
+            )
+
+    assert executed_refs == ["step_one"]
+    assert upload_calls == 2
+    classifications = extract_error_classifications(exc_info.value)
+    assert classifications
+    assert classifications[0].owner is RuntimeErrorOwner.PLATFORM
+    assert classifications[0].kind is RuntimeErrorKind.RUNTIME_UNCLASSIFIED
+    assert classifications[0].retry_disposition is RetryDisposition.NON_RETRYABLE
+
+
+@pytest.mark.anyio
 async def test_replay_safety_pre_deploy_and_post_deploy_histories(
     temporal_env: WorkflowEnvironment,
     monkeypatch: pytest.MonkeyPatch,
@@ -726,15 +826,30 @@ async def test_inline_persist_fallback_with_payload_encryption_and_workspace_sco
         assert orjson.loads(stored_blobs[result.ref.key]) == big_result
 
         workspace_scope = str(_WORKSPACE_ID).encode("utf-8")
+        exec_scheduled_ids = {
+            ev.event_id for ev in history.events if schedules_executor_action(ev)
+        }
         persist_scheduled_ids = {
             ev.event_id for ev in history.events if schedules_persist_action_result(ev)
         }
+        assert exec_scheduled_ids
         assert persist_scheduled_ids
 
-        # Verify persist input and persist completion payloads are encrypted with workspace scope.
+        # Verify inline fallback completion, persist input, and persist completion
+        # payloads are all encrypted with workspace scope.
+        checked_pending_completion = False
         checked_input = False
         checked_completion = False
         for ev in history.events:
+            if (
+                ev.event_type is EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
+                and ev.activity_task_completed_event_attributes.scheduled_event_id
+                in exec_scheduled_ids
+            ):
+                for p in ev.activity_task_completed_event_attributes.result.payloads:
+                    assert p.metadata.get("encoding") == TRACECAT_TEMPORAL_ENCODING
+                    assert p.metadata.get("tracecat_workspace_id") == workspace_scope
+                    checked_pending_completion = True
             if ev.event_id in persist_scheduled_ids:
                 for p in ev.activity_task_scheduled_event_attributes.input.payloads:
                     assert p.metadata.get("encoding") == TRACECAT_TEMPORAL_ENCODING
@@ -749,6 +864,7 @@ async def test_inline_persist_fallback_with_payload_encryption_and_workspace_sco
                     assert p.metadata.get("encoding") == TRACECAT_TEMPORAL_ENCODING
                     assert p.metadata.get("tracecat_workspace_id") == workspace_scope
                     checked_completion = True
+        assert checked_pending_completion
         assert checked_input
         assert checked_completion
     finally:

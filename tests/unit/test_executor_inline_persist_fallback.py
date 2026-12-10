@@ -565,7 +565,7 @@ class TestWorkflowExecutionsServiceDeferredPersistEdgeCases:
 
         assert len(compact) == 1
         assert compact[0].status == WorkflowExecutionEventStatus.FAILED
-        assert compact[0].action_result is None
+        assert compact[0].action_result == {"rows": [1, 2]}
         assert compact[0].action_error is not None
         assert compact[0].action_error.message == "AccessDenied"
 
@@ -625,6 +625,55 @@ class TestWorkflowExecutionsServiceDeferredPersistEdgeCases:
 
         with pytest.raises(WorkflowExecutionResultMaskedError):
             await service.get_external_action_result(wf_exec_id, 16)
+
+    @pytest.mark.anyio
+    async def test_pending_result_with_missing_source_mask_fails_closed(self) -> None:
+        """If source mask metadata is absent, a pending inline result must fail closed."""
+        ws_id = uuid.uuid4()
+        wf_exec_id = generate_exec_id(WorkflowUUID.new(uuid.uuid4()))
+        key = f"{ws_id}/{wf_exec_id}/actions/{ROOT_STREAM}/step_a.json"
+
+        events = [
+            _mock_event(
+                event_id=10,
+                event_type=EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
+                activity_name="execute_action_activity",
+                ts_offset=1,
+            ),
+            _mock_event(
+                event_id=12,
+                event_type=EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED,
+                scheduled_event_id=10,
+                result_value={
+                    "type": PENDING_RESULT_PERSISTENCE_TYPE,
+                    "key": key,
+                    "data": {"secret": "hidden"},
+                    "typename": "dict",
+                },
+                ts_offset=2,
+            ),
+        ]
+
+        client = Mock()
+        handle = Mock(spec=WorkflowHandle)
+
+        async def _iter(**_kw: Any):
+            for ev in events:
+                yield ev
+
+        handle.fetch_history_events.side_effect = lambda **kw: _iter(**kw)
+        client.get_workflow_handle_for = Mock(return_value=handle)
+        service = WorkflowExecutionsService(
+            client=client, role=_role(workspace_id=ws_id)
+        )
+        service.require_execution = AsyncMock(return_value=Mock())  # type: ignore[method-assign]
+
+        with patch(
+            "tracecat.workflow.executions.service.WorkflowExecutionEventCompact.from_source_event",
+            new=AsyncMock(return_value=None),
+        ):
+            with pytest.raises(WorkflowExecutionResultMaskedError):
+                await service.get_external_action_result(wf_exec_id, 10)
 
     @pytest.mark.anyio
     async def test_execute_action_cancellation_does_not_trigger_inline_fallback(
