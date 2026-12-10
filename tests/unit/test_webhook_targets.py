@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from types import SimpleNamespace
@@ -23,13 +23,13 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     AgentPreset,
     EventOutbox,
+    Trigger,
     TriggerBinding,
     TriggerDispatchOutcome,
     Webhook,
@@ -42,9 +42,10 @@ from tracecat.exceptions import EntitlementRequired, ScopeDeniedError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import CursorPaginationParams
 from tracecat.tiers.enums import Entitlement
-from tracecat.triggers import dispatch
+from tracecat.triggers import dispatch, extensions
 from tracecat.triggers import start as trigger_start
 from tracecat.triggers.dispatch import MAX_ATTEMPTS, TriggerOutboxDispatcher
+from tracecat.triggers.dispatch_types import ClaimedRow, ExtensionTarget, StartOutcome
 from tracecat.triggers.enums import (
     TriggerErrorCode,
     TriggerKind,
@@ -615,9 +616,33 @@ async def test_a_failed_start_is_queued_and_the_dispatcher_finishes_it(
     assert row.last_error is not None and "temporal unavailable" in row.last_error
     # The row keeps the request's lease: the dispatcher waits for it.
     assert (await TriggerOutboxDispatcher().dispatch_batch()).claimed == 0
-    first_exec_ids = [c.kwargs["wf_exec_id"] for c in starts.workflow.await_args_list]
+    first_other_exec_ids = [
+        c.kwargs["wf_exec_id"]
+        for c in starts.workflow.await_args_list
+        if c.kwargs["wf_id"] == other_wf
+    ]
+    assert len(first_other_exec_ids) == 1
 
-    # Lease runs out; the dispatcher retries every target with the same IDs.
+    # Inline outcomes are persisted in the same transaction so the dispatcher
+    # retries only the failed target with its original run ID.
+    initial_outcomes = {
+        outcome.binding_id: outcome.status
+        for outcome in (
+            await outbox.scalars(
+                select(TriggerDispatchOutcome).where(
+                    TriggerDispatchOutcome.outbox_id == row.id
+                )
+            )
+        ).all()
+    }
+    assert initial_outcomes == {
+        setup.own_binding: "started",
+        setup.other_binding: "retryable_failed",
+        setup.agent_binding: "started",
+    }
+
+    # Lease runs out; the dispatcher skips already-started targets and retries
+    # only the failed workflow with the same wf_exec_id.
     await outbox.execute(
         update(EventOutbox)
         .where(EventOutbox.id == row.id)
@@ -625,21 +650,30 @@ async def test_a_failed_start_is_queued_and_the_dispatcher_finishes_it(
     )
     await outbox.commit()
 
-    async def _retry(**kwargs: Any) -> None:
-        if kwargs["wf_id"] != other_wf:
-            raise WorkflowAlreadyStartedError("x", "y")
-
-    starts.workflow.side_effect = _retry
+    starts.workflow.side_effect = None
     result = await TriggerOutboxDispatcher().dispatch_batch()
 
     assert (result.claimed, result.delivered) == (1, 1)
     assert await _outbox_rows(outbox) == []
     retried = [c.kwargs["wf_exec_id"] for c in starts.workflow.await_args_list[2:]]
-    assert sorted(retried) == sorted(first_exec_ids)
-    # The agent's retry reuses its session and request ID.
-    first_agent, second_agent = starts.agent.await_args_list
-    assert first_agent.kwargs["request_id"] == second_agent.kwargs["request_id"]
-    assert second_agent.kwargs["text"] == first_agent.kwargs["text"]
+    assert retried == first_other_exec_ids
+    # Already-started agent was skipped on retry rather than re-invoked.
+    assert len(starts.agent.await_args_list) == 1
+    final_outcomes = {
+        outcome.binding_id: outcome.status
+        for outcome in (
+            await outbox.scalars(
+                select(TriggerDispatchOutcome).where(
+                    TriggerDispatchOutcome.outbox_id == row.id
+                )
+            )
+        ).all()
+    }
+    assert final_outcomes == {
+        setup.own_binding: "started",
+        setup.other_binding: "started",
+        setup.agent_binding: "started",
+    }
 
 
 async def test_a_stalled_request_finishes_events_the_dispatcher_has_not(
@@ -1365,4 +1399,321 @@ async def test_inline_webhook_drop_persists_outcomes_and_emits_terminal_drop_ale
         assert delivery_counts == {"partial": 1}
         assert terminal_counts == {("permanent_drop", "partial"): 1}
     finally:
+        provider.shutdown()
+
+
+async def test_retained_webhook_error_persists_inline_drop_and_classifies_partial(
+    outbox: AsyncSession,
+    triggers: TriggersService,
+    svc_workspace: Workspace,
+    plan: Plan,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When workflow A starts, agent B permanently drops, and workflow C fails
+    transiently, the retained row persists all three outcomes and alerts on B
+    immediately. Disabling B before retry still classifies the row partial."""
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    meter = provider.get_meter("tracecat.triggers")
+    monkeypatch.setattr(
+        dispatch,
+        "_DELIVERY_OUTCOMES",
+        meter.create_counter("triggers.dispatch.delivery_outcomes"),
+    )
+    monkeypatch.setattr(
+        dispatch,
+        "_TERMINAL_DROPS",
+        meter.create_counter("triggers.dispatch.terminal_drops"),
+    )
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+
+    try:
+        setup = await _webhook_with_targets(outbox, triggers, plan)
+        other_wf = WorkflowUUID.new(setup.other)
+
+        async def _flaky_other(**kwargs: Any) -> None:
+            if kwargs["wf_id"] == other_wf:
+                raise ConnectionError("temporal unavailable")
+
+        starts.workflow.side_effect = _flaky_other
+        response = await start_webhook_targets(
+            workspace_id=svc_workspace.id,
+            organization_id=svc_workspace.organization_id,
+            trigger_id=setup.trigger_id,
+            events=[WebhookEvent(body={"text": "<" * 200_000})],
+        )
+
+        assert {_target(run): run["status"] for run in response["runs"]} == {
+            _wf(setup.own): "started",
+            _wf(setup.other): "queued",
+            "agent": "dropped",
+        }
+        [row] = await _outbox_rows(outbox)
+        row_id = row.id
+
+        inline_outcomes = {
+            o.binding_id: o.status
+            for o in (
+                await outbox.scalars(
+                    select(TriggerDispatchOutcome).where(
+                        TriggerDispatchOutcome.outbox_id == row_id
+                    )
+                )
+            ).all()
+        }
+        assert inline_outcomes == {
+            setup.own_binding: "started",
+            setup.other_binding: "retryable_failed",
+            setup.agent_binding: "dropped",
+        }
+        alert_calls = [
+            call
+            for call in error_log.call_args_list
+            if call.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+        ]
+        assert len(alert_calls) == 1
+        assert alert_calls[0].kwargs["reason"] == "permanent_drop"
+        assert alert_calls[0].kwargs["dropped_binding_ids"] == [
+            str(setup.agent_binding)
+        ]
+
+        # Disable the dropped agent binding before the dispatcher retries.
+        await outbox.execute(
+            delete(TriggerBinding).where(TriggerBinding.id == setup.agent_binding)
+        )
+        await outbox.execute(
+            update(EventOutbox)
+            .where(EventOutbox.id == row_id)
+            .values(next_attempt_at=func.now() - timedelta(seconds=1))
+        )
+        await outbox.commit()
+
+        starts.workflow.side_effect = None
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+        assert (result.claimed, result.delivered, result.partial) == (1, 1, 1)
+        assert await _outbox_rows(outbox) == []
+        # Only the failed workflow was retried; already-started own was skipped.
+        assert len(starts.workflow.await_args_list) == 3
+
+        final_outcomes = {
+            o.binding_id: o.status
+            for o in (
+                await outbox.scalars(
+                    select(TriggerDispatchOutcome).where(
+                        TriggerDispatchOutcome.outbox_id == row_id
+                    )
+                )
+            ).all()
+        }
+        assert final_outcomes == {
+            setup.own_binding: "started",
+            setup.other_binding: "started",
+            setup.agent_binding: "dropped",
+        }
+        # No duplicate alert for the already-alerted agent drop.
+        final_alerts = [
+            call
+            for call in error_log.call_args_list
+            if call.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+        ]
+        assert len(final_alerts) == 1
+
+        data = reader.get_metrics_data()
+        assert data is not None
+        delivery_counts: dict[str, int] = {}
+        for resource_metrics in data.resource_metrics:
+            for scope_metrics in resource_metrics.scope_metrics:
+                for metric in scope_metrics.metrics:
+                    if metric.name != "triggers.dispatch.delivery_outcomes":
+                        continue
+                    for point in metric.data.data_points:
+                        assert isinstance(point, NumberDataPoint)
+                        attrs = point.attributes or {}
+                        delivery_counts[str(attrs["status"])] = int(point.value)
+        assert delivery_counts == {"partial": 1}
+    finally:
+        provider.shutdown()
+
+
+async def test_handed_off_webhook_persists_inline_drop_and_classifies_partial(
+    outbox: AsyncSession,
+    triggers: TriggersService,
+    svc_workspace: Workspace,
+    plan: Plan,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When an inline webhook hands off to an installed extension target after
+    starting a workflow and permanently dropping an oversized agent message,
+    persisted outcomes survive disabling the agent binding before dispatch."""
+
+    class _InlineExtDispatcher:
+        def __init__(self) -> None:
+            self.dispatched: list[uuid.UUID] = []
+
+        @property
+        def target_type(self) -> str:
+            return "ext_sink"
+
+        @property
+        def execute_scope(self) -> str | None:
+            return "workflow:execute"
+
+        async def prepare_batch(
+            self, session: AsyncSession, targets: Sequence[ExtensionTarget]
+        ) -> object:
+            del session, targets
+            return None
+
+        async def dispatch(
+            self,
+            *,
+            row: ClaimedRow,
+            target: ExtensionTarget,
+            role: Role,
+            trigger_chain: Sequence[uuid.UUID],
+            prepared: object,
+        ) -> StartOutcome:
+            del row, role, trigger_chain, prepared
+            self.dispatched.append(target.binding_id)
+            return "started"
+
+    class _InlineTriggerExtension:
+        def handlers(self) -> Sequence[Any]:
+            return ()
+
+        def target_dispatchers(self) -> Sequence[Any]:
+            return (ext_dispatcher,)
+
+    ext_dispatcher = _InlineExtDispatcher()
+    entry = SimpleNamespace(
+        name="inline_ext",
+        load=MagicMock(return_value=_InlineTriggerExtension),
+    )
+    monkeypatch.setattr(extensions, "entry_points", MagicMock(return_value=[entry]))
+    extensions.load_trigger_extensions.cache_clear()
+
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    meter = provider.get_meter("tracecat.triggers")
+    monkeypatch.setattr(
+        dispatch,
+        "_DELIVERY_OUTCOMES",
+        meter.create_counter("triggers.dispatch.delivery_outcomes"),
+    )
+    monkeypatch.setattr(
+        dispatch,
+        "_TERMINAL_DROPS",
+        meter.create_counter("triggers.dispatch.terminal_drops"),
+    )
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+
+    try:
+        setup = await _webhook_with_targets(outbox, triggers, plan)
+        ext_target_trigger = Trigger(
+            workspace_id=svc_workspace.id,
+            kind="webhook",
+            name="Ext sink target",
+            status="online",
+        )
+        outbox.add(ext_target_trigger)
+        await outbox.flush()
+        ext_binding = TriggerBinding(
+            workspace_id=svc_workspace.id,
+            trigger_id=setup.trigger_id,
+            target_type="ext_sink",
+            target_trigger_id=ext_target_trigger.id,
+        )
+        outbox.add(ext_binding)
+        await outbox.commit()
+
+        response = await start_webhook_targets(
+            workspace_id=svc_workspace.id,
+            organization_id=svc_workspace.organization_id,
+            trigger_id=setup.trigger_id,
+            events=[WebhookEvent(body={"text": "<" * 200_000})],
+        )
+        assert {_target(run): run["status"] for run in response["runs"]} == {
+            _wf(setup.own): "started",
+            _wf(setup.other): "started",
+            "agent": "dropped",
+        }
+        [row] = await _outbox_rows(outbox)
+        row_id = row.id
+        assert row.attempts == 0
+
+        inline_outcomes = {
+            o.binding_id: o.status
+            for o in (
+                await outbox.scalars(
+                    select(TriggerDispatchOutcome).where(
+                        TriggerDispatchOutcome.outbox_id == row_id
+                    )
+                )
+            ).all()
+        }
+        assert inline_outcomes == {
+            setup.own_binding: "started",
+            setup.other_binding: "started",
+            setup.agent_binding: "dropped",
+        }
+        alert_calls = [
+            call
+            for call in error_log.call_args_list
+            if call.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+        ]
+        assert len(alert_calls) == 1
+        assert alert_calls[0].kwargs["reason"] == "permanent_drop"
+        assert alert_calls[0].kwargs["dropped_binding_ids"] == [
+            str(setup.agent_binding)
+        ]
+
+        # Disable the dropped agent binding before the dispatcher picks up the hand-off.
+        await outbox.execute(
+            delete(TriggerBinding).where(TriggerBinding.id == setup.agent_binding)
+        )
+        await outbox.commit()
+
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+        assert (result.claimed, result.delivered, result.partial) == (1, 1, 1)
+        assert await _outbox_rows(outbox) == []
+        # Built-in workflows were already started inline and skipped on hand-off.
+        assert len(starts.workflow.await_args_list) == 2
+        assert ext_dispatcher.dispatched == [ext_binding.id]
+
+        final_outcomes = {
+            o.binding_id: o.status
+            for o in (
+                await outbox.scalars(
+                    select(TriggerDispatchOutcome).where(
+                        TriggerDispatchOutcome.outbox_id == row_id
+                    )
+                )
+            ).all()
+        }
+        assert final_outcomes == {
+            setup.own_binding: "started",
+            setup.other_binding: "started",
+            setup.agent_binding: "dropped",
+            ext_binding.id: "started",
+        }
+
+        data = reader.get_metrics_data()
+        assert data is not None
+        delivery_counts: dict[str, int] = {}
+        for resource_metrics in data.resource_metrics:
+            for scope_metrics in resource_metrics.scope_metrics:
+                for metric in scope_metrics.metrics:
+                    if metric.name != "triggers.dispatch.delivery_outcomes":
+                        continue
+                    for point in metric.data.data_points:
+                        assert isinstance(point, NumberDataPoint)
+                        attrs = point.attributes or {}
+                        delivery_counts[str(attrs["status"])] = int(point.value)
+        assert delivery_counts == {"partial": 1}
+    finally:
+        extensions.load_trigger_extensions.cache_clear()
         provider.shutdown()
