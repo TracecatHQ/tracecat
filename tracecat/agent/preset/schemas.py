@@ -13,10 +13,15 @@ from pydantic import (
     Field,
     StringConstraints,
     computed_field,
+    field_validator,
     model_validator,
 )
 
-from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.enums import (
+    ReasoningLevel,
+    StoredReasoningLevel,
+    read_unset_reasoning_level,
+)
 from tracecat.agent.common.types import (
     ENABLE_THINKING_ON_LEVEL,
     read_enable_thinking_as_reasoning_effort,
@@ -211,7 +216,7 @@ class AgentPresetExecutionConfigWrite(Schema):
     mcp_integrations: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig = Field(default_factory=AgentSubagentsConfig)
     retries: int = Field(default=3, ge=0)
-    reasoning_effort: ReasoningLevel = Field(default=ReasoningLevel.HIGH)
+    reasoning_effort: StoredReasoningLevel = Field(default=ReasoningLevel.HIGH)
     enable_internet_access: bool = Field(default=False)
 
     @model_validator(mode="before")
@@ -292,12 +297,17 @@ class AgentPresetUpdate(BaseModel):
             return {**data, "enable_thinking": True}
         return normalized
 
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def read_null_level(cls, value: Any) -> Any:
+        # A later release sends null for the model's default, which this release runs as high.
+        return read_unset_reasoning_level(value)
+
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> AgentPresetUpdate:
         non_nullable = {
             "use_in_chat": self.use_in_chat,
             "retries": self.retries,
-            "reasoning_effort": self.reasoning_effort,
             "enable_internet_access": self.enable_internet_access,
         }
         for field_name, value in non_nullable.items():

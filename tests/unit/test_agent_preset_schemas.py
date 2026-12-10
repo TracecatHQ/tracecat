@@ -407,13 +407,52 @@ def test_agents_config_rejects_misspelled_subagents_field(
 
 @pytest.mark.parametrize(
     "field_name",
-    ["retries", "reasoning_effort", "enable_internet_access", "use_in_chat"],
+    ["retries", "enable_internet_access", "use_in_chat"],
 )
 def test_agent_preset_update_rejects_null_for_non_nullable_fields(
     field_name: str,
 ) -> None:
     with pytest.raises(ValidationError, match="cannot be null"):
         AgentPresetUpdate.model_validate({field_name: None})
+
+
+_MODEL = {"model_name": "gpt-4o-mini", "model_provider": "openai"}
+
+
+@pytest.mark.parametrize(
+    ("schema", "payload"),
+    [
+        pytest.param(AgentPresetCreate, {"name": "Triage", **_MODEL}, id="create"),
+        pytest.param(
+            PresetCreateRequest, {"name": "Triage", **_MODEL}, id="internal-create"
+        ),
+        pytest.param(AgentPresetUpdate, {}, id="update"),
+        pytest.param(PresetUpdateRequest, {}, id="internal-update"),
+    ],
+)
+def test_preset_writes_read_a_null_level_as_high(
+    schema: type[
+        AgentPresetCreate
+        | PresetCreateRequest
+        | AgentPresetUpdate
+        | PresetUpdateRequest
+    ],
+    payload: dict[str, Any],
+) -> None:
+    # A later release sends null for the model's default.
+    written = schema.model_validate({**payload, "reasoning_effort": None})
+
+    if isinstance(written, PresetUpdateRequest):
+        written = AgentPresetUpdate(**written.model_dump(exclude_unset=True))
+    assert written.reasoning_effort == ReasoningLevel.HIGH
+    assert "reasoning_effort" in written.model_fields_set
+
+
+def test_null_level_keeps_the_write_schema_unchanged() -> None:
+    schema = AgentPresetCreate.model_json_schema()["properties"]["reasoning_effort"]
+
+    assert "anyOf" not in schema
+    assert schema["default"] == ReasoningLevel.HIGH.value
 
 
 @pytest.mark.parametrize(

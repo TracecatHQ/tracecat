@@ -31,4 +31,4 @@ def read_unset_reasoning_level(value: Any) -> Any:
 StoredReasoningLevel = Annotated[
     ReasoningLevel, BeforeValidator(read_unset_reasoning_level)
 ]
-"""A level read back from a stored payload, which may be null."""
+"""A level a later release may send or store as null, its model default; read as high."""

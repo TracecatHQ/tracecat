@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.enums import ReasoningLevel, StoredReasoningLevel
 from tracecat.agent.common.types import read_enable_thinking_as_reasoning_effort
 from tracecat.agent.preset.schemas import (
     AgentPresetCreate,
@@ -83,7 +83,7 @@ class PresetCreateRequest(BaseModel):
     mcp_integrations: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig | None = Field(default=None)
     retries: int | None = Field(default=None, ge=0)
-    reasoning_effort: ReasoningLevel = Field(default=ReasoningLevel.HIGH)
+    reasoning_effort: StoredReasoningLevel = Field(default=ReasoningLevel.HIGH)
     enable_internet_access: bool = Field(default=False)
     skills: list[AgentPresetSkillBindingBase] | None = Field(default=None)
 
