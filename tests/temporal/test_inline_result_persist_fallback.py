@@ -25,6 +25,7 @@ Invariants proven end to end against a real Temporal server:
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -1082,3 +1083,171 @@ async def test_execution_service_reads_pending_and_persisted_history_end_to_end(
         else:
             ext = await full_service.get_external_action_result(wf_exec_id, lookup_id)
             assert _external_identity(ext) == _external_identity(final_result)
+
+
+@pytest.mark.anyio
+async def test_five_parallel_deferred_one_mib_results_serialize_under_grpc_limit(
+    temporal_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Five parallel ~1 MiB deferrals serialize persist activities to stay under Temporal's 4 MiB gRPC cap."""
+    monkeypatch.setattr(
+        config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", True, raising=False
+    )
+    monkeypatch.setattr(
+        config, "TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED", True, raising=False
+    )
+    monkeypatch.setattr(
+        executor_activities_module,
+        "RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS",
+        10_000.0,
+    )
+    monkeypatch.setattr(
+        object_module,
+        "_object_storage",
+        S3ObjectStorage(bucket="test-bucket", threshold_bytes=1024),
+    )
+
+    branch_refs = [f"branch_{i}" for i in range(1, 6)]
+    # ~980 KiB each: under the 1 MiB inline cap individually, ~4.9 MiB combined (> 4 MiB gRPC cap).
+    payload_len = 980_000
+    all_branches_ready = asyncio.Event()
+    arrived = 0
+    dispatched: list[str] = []
+    failed_once_keys: set[str] = set()
+    stored_blobs: dict[str, bytes] = {}
+
+    async def _parallel_dispatch(*_args: Any, **kwargs: Any) -> dict[str, str]:
+        nonlocal arrived
+        ref: str = kwargs["input"].task.ref
+        dispatched.append(ref)
+        if ref == "start":
+            return {"ok": "start"}
+        arrived += 1
+        if arrived == len(branch_refs):
+            all_branches_ready.set()
+        await asyncio.wait_for(all_branches_ready.wait(), timeout=15)
+        return {"branch": ref, "payload": ref[-1] * payload_len}
+
+    async def _fail_first_upload_per_key(
+        *,
+        content: bytes,
+        key: str,
+        bucket: str,
+        content_type: str | None = None,
+        **_kw: Any,
+    ) -> None:
+        if key not in failed_once_keys:
+            failed_once_keys.add(key)
+            raise HTTPClientError(error="transient S3 outage during parallel fan-out")
+        stored_blobs[key] = content
+
+    wf_id = WorkflowUUID.new(uuid.uuid4())
+    run_args = DSLRunArgs(
+        wf_id=wf_id,
+        role=_role(),
+        dsl=DSLInput(
+            title="inline-persist-parallel-5mib-test",
+            description="Verify 5 parallel ~1 MiB deferred persists serialize under 4 MiB gRPC cap",
+            entrypoint=DSLEntrypoint(ref="start"),
+            actions=[
+                ActionStatement(
+                    ref="start",
+                    action="core.http_request",
+                    args={"url": "https://example.invalid/start"},
+                    retry_policy=ActionRetryPolicy(max_attempts=1, timeout=30),
+                ),
+                *[
+                    ActionStatement(
+                        ref=ref,
+                        action="core.http_request",
+                        args={"url": f"https://example.invalid/{ref}"},
+                        depends_on=["start"],
+                        retry_policy=ActionRetryPolicy(max_attempts=1, timeout=30),
+                    )
+                    for ref in branch_refs
+                ],
+            ],
+        ),
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "test"},
+            actions={"core.http_request": "tracecat_registry"},
+        ),
+        time_anchor=datetime(2026, 12, 10, tzinfo=UTC),
+    )
+
+    wf_exec_id = generate_exec_id(run_args.wf_id)
+    task_queue = f"inline-persist-parallel-5mib-{uuid.uuid4()}"
+    with (
+        patch.object(
+            blob_module, "ensure_bucket_exists_once", new=AsyncMock(return_value=None)
+        ),
+        patch.object(blob_module, "upload_file", new=_fail_first_upload_per_key),
+        patch(
+            "tracecat.executor.activities.get_executor_backend",
+            return_value=object(),
+        ),
+        patch(
+            "tracecat.executor.activities.dispatch_action",
+            new=_parallel_dispatch,
+        ),
+    ):
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            async with (
+                Worker(
+                    client=temporal_env.client,
+                    task_queue=task_queue,
+                    activities=_dsl_activities(),
+                    workflows=[DSLWorkflow],
+                    workflow_runner=new_sandbox_runner(),
+                    interceptors=[RuntimeErrorAttributionInterceptor()],
+                    activity_executor=executor,
+                ),
+                Worker(
+                    client=temporal_env.client,
+                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                    activities=ExecutorActivities.get_activities(),
+                    activity_executor=executor,
+                ),
+            ):
+                handle = await temporal_env.client.start_workflow(
+                    DSLWorkflow.run,
+                    run_args,
+                    id=wf_exec_id,
+                    task_queue=task_queue,
+                    execution_timeout=timedelta(seconds=60),
+                )
+                raw_result = await handle.result()
+                history = await handle.fetch_history()
+
+    assert isinstance(raw_result, InlineObject)
+    assert sorted(dispatched) == sorted(["start", *branch_refs])
+    assert len(stored_blobs) == len(branch_refs)
+
+    for ref in branch_refs:
+        branch_stored = StoredObjectValidator.validate_python(
+            raw_result.data["ACTIONS"][ref]["result"]
+        )
+        assert isinstance(branch_stored, ExternalObject)
+        assert branch_stored.ref.key in stored_blobs
+        persisted = orjson.loads(stored_blobs[branch_stored.ref.key])
+        assert persisted["branch"] == ref
+        assert len(persisted["payload"]) == payload_len
+
+    # Verify persist_action_result_activity executions were strictly serialized:
+    # at most one persist activity is in flight at any point in history.
+    in_flight_persist: set[int] = set()
+    max_concurrent_persist = 0
+    persist_scheduled_count = 0
+    for ev in history.events:
+        if schedules_persist_action_result(ev):
+            persist_scheduled_count += 1
+            in_flight_persist.add(ev.event_id)
+            max_concurrent_persist = max(max_concurrent_persist, len(in_flight_persist))
+        elif ev.event_type is EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED:
+            in_flight_persist.discard(
+                ev.activity_task_completed_event_attributes.scheduled_event_id
+            )
+    assert persist_scheduled_count == len(branch_refs)
+    assert max_concurrent_persist == 1
+    assert not in_flight_persist
