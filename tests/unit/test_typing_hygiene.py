@@ -212,3 +212,43 @@ def test_non_utf8_files_and_git_error_exit(
         hygiene._run_git(["rev-parse", "--verify", "nonexistent-ref-xyz"], cwd=tmp_path)
     assert exc_info.value.code == 2
     assert capsys.readouterr().err.strip() != ""
+
+
+def test_github_pr_merge_commit_ignores_newer_main_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-b", "main")
+    git("config", "user.email", "test@example.com")
+    git("config", "user.name", "Test")
+    git("config", "commit.gpgsign", "false")
+
+    (tmp_path / "tracecat").mkdir()
+    (tmp_path / "tracecat" / "base.py").write_text("x = 1\n")
+    git("add", ".")
+    git("commit", "-m", "base")
+    stale_base = git("rev-parse", "HEAD")
+
+    # Feature branch with clean edit.
+    git("checkout", "-b", "feat")
+    (tmp_path / "tracecat" / "clean.py").write_text("y = 2\n")
+    git("add", ".")
+    git("commit", "-m", "feat clean")
+
+    # Unrelated commit lands on main with a violation after stale_base.
+    git("checkout", "main")
+    (tmp_path / "tracecat" / "other.py").write_text("z = 1  # type: ignore\n")
+    git("add", ".")
+    git("commit", "-m", "other pr on main")
+
+    # Simulate GitHub's refs/pull/N/merge commit (HEAD^1=main, HEAD^2=feat).
+    git("merge", "--no-ff", "--no-edit", "feat")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    assert hygiene.main(["--diff", f"{stale_base}...HEAD"]) == 0

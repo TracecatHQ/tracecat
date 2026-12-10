@@ -22,6 +22,7 @@ import argparse
 import ast
 import builtins
 import io
+import os
 import re
 import subprocess
 import sys
@@ -737,10 +738,43 @@ def _git_diff_lines(
     return root, parse_unified_diff(_run_git(cmd, cwd=root))
 
 
+def _resolve_pr_merge_revspec(revspec: str, root: Path) -> str:
+    """Use ``HEAD^1...HEAD`` on GitHub PR merge commits when ``base`` is stale."""
+    if (
+        os.environ.get("GITHUB_ACTIONS") != "true"
+        or os.environ.get("GITHUB_EVENT_NAME") != "pull_request"
+    ):
+        return revspec
+    base, sep, head = revspec.partition("...")
+    if sep != "..." or head != "HEAD" or not base:
+        return revspec
+    has_merge = (
+        subprocess.run(
+            ["git", "rev-parse", "--verify", "HEAD^2"],
+            cwd=root,
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+    if not has_merge:
+        return revspec
+    is_ancestor = (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", base, "HEAD^1"],
+            cwd=root,
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+    return "HEAD^1...HEAD" if is_ancestor else revspec
+
+
 def _changed_lines_from_diff(revspec: str) -> tuple[Path, dict[Path, set[int]]]:
     if revspec.startswith("-"):
         raise ValueError(f"Invalid git diff revision spec: {revspec!r}")
-    return _git_diff_lines((revspec,), ("*.py",))
+    root = Path(_run_git(["rev-parse", "--show-toplevel"]).strip())
+    effective = _resolve_pr_merge_revspec(revspec, root)
+    return _git_diff_lines((effective,), ("*.py",))
 
 
 def _check_file(
