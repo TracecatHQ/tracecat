@@ -5,7 +5,7 @@ import io
 from collections.abc import Callable
 from typing import Annotated, Any, Protocol, TypedDict, cast
 
-import orjson
+import meteorjson as orjson
 from google.oauth2.credentials import Credentials as OAuthCredentials
 from google.oauth2 import service_account
 from googleapiclient.discovery import Resource, build
