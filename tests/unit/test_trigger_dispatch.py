@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, patch
 import orjson
 import pytest
 from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.testing import ActivityEnvironment
@@ -1431,23 +1432,37 @@ async def test_a_change_matching_two_triggers_starts_each_once(
 async def test_a_repeated_table_row_reuses_its_run_id(
     outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
 ) -> None:
-    """A change written twice for one trigger (or redelivered) derives the same
-    run ID, so Temporal starts it once and the repeat counts as delivered."""
+    """Duplicate ``(trigger_id, occurrence_key)`` rows for one trigger are
+    refused by the partial unique index; when the single row is retried after a
+    failed start, the retry derives the same run ID so Temporal's
+    ``WorkflowAlreadyStartedError`` counts as delivered."""
     fx = await _table_trigger(outbox, svc_workspace.id)
     await _bind_workflow(outbox, fx)
     change = secrets.token_hex(32)
-    await _enqueue_table_row(
+    row = await _enqueue_table_row(
         outbox, svc_workspace.id, fx.trigger.id, occurrence_key=change
     )
-    await _enqueue_table_row(
-        outbox, svc_workspace.id, fx.trigger.id, occurrence_key=change
-    )
+    row_id = row.id
     await outbox.commit()
-    starts.workflow.side_effect = [None, WorkflowAlreadyStartedError("id", "type")]
 
-    result = await TriggerOutboxDispatcher().dispatch_batch()
+    with pytest.raises(IntegrityError) as exc:
+        async with outbox.begin_nested():
+            await _enqueue_table_row(
+                outbox, svc_workspace.id, fx.trigger.id, occurrence_key=change
+            )
+    assert "uq_event_outbox_trigger_id_occurrence_key" in str(exc.value)
 
-    assert result.delivered == 2
+    starts.workflow.side_effect = [
+        TimeoutError("transient"),
+        WorkflowAlreadyStartedError("id", "type"),
+    ]
+    first_result = await TriggerOutboxDispatcher().dispatch_batch()
+    assert (first_result.delivered, first_result.retrying) == (0, 1)
+
+    await _expire_lease(outbox, row_id)
+    second_result = await TriggerOutboxDispatcher().dispatch_batch()
+    assert (second_result.delivered, second_result.retrying) == (1, 0)
+    assert await _row(outbox, row_id) is None
     first, second = starts.workflow_exec_ids()
     assert first == second
 
