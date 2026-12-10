@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.api.failure.v1 import Failure
 from temporalio.exceptions import ActivityError, ApplicationError
 from tracecat_ee.agent.workflows.durable import _agent_activity_classification
+from tracecat_ee.secrets.errors import SecretResolutionError
 
 from tracecat.agent.backends import registry
 from tracecat.agent.backends.default import DefaultBackend
@@ -60,6 +61,7 @@ from tracecat.dsl.error_policy import (
 from tracecat.dsl.types import ActionErrorInfo, TaskExceptionInfo
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
+    EntitlementRequired,
     PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatAuthorizationError,
@@ -72,6 +74,7 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
     RuntimeErrorOwner,
 )
+from tracecat.secrets.enums import SecretResolutionErrorCode
 from tracecat.secrets.schemas import SecretKeyValue
 from tracecat.temporal.errors import (
     ErrorTransportDetail,
@@ -2289,3 +2292,158 @@ async def test_nested_prep_error_boundaries_capture_attempt_exactly_once(
     val_capture = extract_error_capture(val_exc_info.value, val_classification)
     assert val_capture is not None
     assert val_capture.event_id == event_id
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("activity_name", "error", "expected_retryable"),
+    [
+        ("prepare", EntitlementRequired("external_secret_stores"), False),
+        ("resolve_root", EntitlementRequired("external_secret_stores"), False),
+        ("resolve_subagents", EntitlementRequired("external_secret_stores"), False),
+        (
+            "prepare",
+            SecretResolutionError(
+                SecretResolutionErrorCode.NOT_FOUND,
+                alias="agent-openai-credentials",
+                environment="default",
+                provider_label="AWS Secrets Manager",
+            ),
+            False,
+        ),
+        (
+            "prepare",
+            SecretResolutionError(
+                SecretResolutionErrorCode.ACCESS_DENIED,
+                alias="agent-openai-credentials",
+                environment="default",
+                provider_label="AWS Secrets Manager",
+            ),
+            False,
+        ),
+        (
+            "prepare",
+            SecretResolutionError(
+                SecretResolutionErrorCode.MALFORMED_JSON,
+                alias="agent-openai-credentials",
+                environment="default",
+                provider_label="Azure Key Vault",
+            ),
+            False,
+        ),
+        (
+            "resolve_root",
+            SecretResolutionError(
+                SecretResolutionErrorCode.STORE_DISABLED,
+                alias="agent-openai-credentials",
+                environment="default",
+                provider_label="AWS Secrets Manager",
+            ),
+            False,
+        ),
+        (
+            "resolve_subagents",
+            SecretResolutionError(
+                SecretResolutionErrorCode.NOT_FOUND,
+                alias="agent-openai-credentials",
+                environment="default",
+                provider_label="AWS Secrets Manager",
+            ),
+            False,
+        ),
+        (
+            "prepare",
+            SecretResolutionError(
+                SecretResolutionErrorCode.THROTTLED,
+                alias="agent-openai-credentials",
+                environment="default",
+                provider_label="AWS Secrets Manager",
+            ),
+            True,
+        ),
+        (
+            "resolve_root",
+            SecretResolutionError(
+                SecretResolutionErrorCode.TIMEOUT,
+                alias="agent-openai-credentials",
+                environment="default",
+                provider_label="Azure Key Vault",
+            ),
+            True,
+        ),
+        (
+            "resolve_subagents",
+            SecretResolutionError(
+                SecretResolutionErrorCode.UNAVAILABLE,
+                alias="agent-openai-credentials",
+                environment="default",
+                provider_label="Bitwarden Secrets Manager",
+            ),
+            True,
+        ),
+    ],
+)
+async def test_prep_activities_classify_entitlement_and_secret_resolution_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    activity_name: str,
+    error: Exception,
+    expected_retryable: bool,
+) -> None:
+    role = _role()
+    if activity_name in {"prepare", "resolve_root"}:
+        mgmt_service = SimpleNamespace(
+            session=object(),
+            with_preset_config=Mock(side_effect=error),
+        )
+        monkeypatch.setattr(
+            "tracecat.agent.preset.activities.AgentManagementService.with_session",
+            lambda **_: _AsyncContext(mgmt_service),
+        )
+    else:
+        preset_service = SimpleNamespace(session=object())
+        monkeypatch.setattr(
+            "tracecat.agent.preset.activities.AgentPresetService.with_session",
+            lambda **_: _AsyncContext(preset_service),
+        )
+        monkeypatch.setattr(
+            "tracecat.agent.preset.activities.resolve_agents_config",
+            AsyncMock(side_effect=error),
+        )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        if activity_name == "prepare":
+            await prepare_agent_run_activity(
+                PrepareAgentRunActivityInput(
+                    role=role,
+                    source=AgentPresetRef(preset_slug="triage-agent"),
+                    session_id=uuid.uuid4(),
+                )
+            )
+        elif activity_name == "resolve_root":
+            await resolve_agent_config_activity(
+                ResolveAgentConfigActivityInput(
+                    role=role,
+                    source=AgentPresetRef(preset_slug="triage-agent"),
+                )
+            )
+        else:
+            await resolve_agents_config_activity(
+                ResolveAgentsConfigActivityInput(
+                    role=role,
+                    agents=AgentSubagentsConfig(),
+                )
+            )
+
+    assert exc_info.value.non_retryable is (not expected_retryable)
+    assert "agent-openai-credentials" not in str(exc_info.value)
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.cause_type == type(error).__name__
+    if expected_retryable:
+        assert classification.owner is RuntimeErrorOwner.PLATFORM
+        assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    else:
+        assert classification.owner is RuntimeErrorOwner.USER
+        assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+        assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE

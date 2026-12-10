@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import uuid
-from typing import assert_never
+from typing import NoReturn, assert_never
 
 import sqlalchemy as sa
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio import activity
+from tracecat_ee.secrets.errors import SecretResolutionError
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.error_policy import (
@@ -41,6 +42,7 @@ from tracecat.auth.types import Role
 from tracecat.db.models import AgentCatalog
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
+    EntitlementRequired,
     PresetDefaultModelUnavailableError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
@@ -52,11 +54,29 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.secrets.enums import SecretResolutionErrorCode
 from tracecat.temporal.errors import (
     activity_error_boundary,
     raise_application_error_from_classification,
     raise_wrapped_application_error,
 )
+
+_TRANSIENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
+    {
+        SecretResolutionErrorCode.THROTTLED,
+        SecretResolutionErrorCode.TIMEOUT,
+        SecretResolutionErrorCode.UNAVAILABLE,
+    }
+)
+
+
+def _raise_secret_resolution_error(exc: SecretResolutionError) -> NoReturn:
+    """Classify external secret resolution errors by their typed error code."""
+    if exc.code in _TRANSIENT_SECRET_RESOLUTION_ERROR_CODES:
+        raise_application_error_from_classification(
+            agent_preparation_failed(exc, retryable=True)
+        )
+    raise_application_error_from_classification(invalid_agent_configuration(exc))
 
 
 def _agent_prep_platform_error(error: Exception) -> RuntimeErrorClassification:
@@ -353,7 +373,10 @@ async def resolve_agent_config_activity(
                 fallback_classification=agent_preparation_failed(exc, retryable=False),
                 include_implicit_context=False,
             )
+        except SecretResolutionError as exc:
+            _raise_secret_resolution_error(exc)
         except (
+            EntitlementRequired,
             TracecatAuthorizationError,
             TracecatNotFoundError,
             TracecatValidationError,
@@ -456,7 +479,10 @@ async def resolve_agents_config_activity(
             raise_application_error_from_classification(
                 agent_default_model_unavailable(exc)
             )
+        except SecretResolutionError as exc:
+            _raise_secret_resolution_error(exc)
         except (
+            EntitlementRequired,
             TracecatAuthorizationError,
             TracecatNotFoundError,
             TracecatValidationError,
@@ -544,7 +570,10 @@ async def prepare_agent_run_activity(
                 fallback_classification=agent_preparation_failed(exc, retryable=False),
                 include_implicit_context=False,
             )
+        except SecretResolutionError as exc:
+            _raise_secret_resolution_error(exc)
         except (
+            EntitlementRequired,
             TracecatAuthorizationError,
             TracecatNotFoundError,
             TracecatValidationError,
