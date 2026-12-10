@@ -12,6 +12,7 @@ from temporalio.api.history.v1 import HistoryEvent
 from tracecat.admission.types import NotAdmitted, parse_not_admitted
 from tracecat.dsl.action import DSLActivities
 from tracecat.executor.activities import ExecutorActivities
+from tracecat.executor.types import NotStarted, parse_not_started
 from tracecat.identifiers import ScheduleUUID, UserID, WorkflowID, WorkspaceID
 from tracecat.logger import logger
 from tracecat.storage.object import (
@@ -205,9 +206,12 @@ async def get_result(event: HistoryEvent, *, detect_not_admitted: bool = False) 
 
     result = await extract_first(payload)
     # Checked before unwrapping, so an action whose own output looks like a
-    # not-admitted answer is never mistaken for one.
-    if detect_not_admitted and (not_admitted := parse_not_admitted(result)) is not None:
-        return not_admitted
+    # not-admitted or not-started answer is never mistaken for one.
+    if detect_not_admitted:
+        if (not_admitted := parse_not_admitted(result)) is not None:
+            return not_admitted
+        if (not_started := parse_not_started(result)) is not None:
+            return not_started
     return await _unwrap_result(result)
 
 
@@ -234,6 +238,14 @@ async def get_not_admitted(event: HistoryEvent) -> NotAdmitted | None:
         return None
     result = await extract_first(event.activity_task_completed_event_attributes.result)
     return parse_not_admitted(result)
+
+
+async def get_not_started(event: HistoryEvent) -> NotStarted | None:
+    """The executor's not-started answer in a completed activity, if it is one."""
+    if event.event_type is not EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED:
+        return None
+    result = await extract_first(event.activity_task_completed_event_attributes.result)
+    return parse_not_started(result)
 
 
 async def _unwrap_result(result: Any) -> Any:

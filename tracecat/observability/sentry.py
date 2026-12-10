@@ -23,6 +23,7 @@ from temporalio.exceptions import TimeoutError as TemporalTimeoutError
 from tracecat import __version__ as APP_VERSION
 from tracecat import config
 from tracecat.agent.diagnostics import LLMErrorDiagnostics
+from tracecat.contexts import ctx_activity_capture_attempt
 from tracecat.db.exceptions import AuthPoolExhaustedError
 from tracecat.logger import logger
 from tracecat.observability.types import (
@@ -207,6 +208,7 @@ def capture_activity_failure(
     existing_capture: PlatformErrorCapture | None = None,
     proxy_context: ProxyFailureContext | None = None,
     diagnostics: Sequence[object] = (),
+    attempt: int | None = None,
 ) -> PlatformErrorCapture | None:
     """Capture a platform failure before its activity stack is serialized.
 
@@ -233,7 +235,16 @@ def capture_activity_failure(
         if not client.is_active() or client.options.get("dsn") is None:
             return None
         info = activity.info()
-        if info.attempt not in _ACTIVITY_CAPTURE_MILESTONE_ATTEMPTS:
+        effective_attempt = (
+            attempt
+            if attempt is not None
+            else (
+                ctx_attempt
+                if (ctx_attempt := ctx_activity_capture_attempt.get()) is not None
+                else info.attempt
+            )
+        )
+        if effective_attempt not in _ACTIVITY_CAPTURE_MILESTONE_ATTEMPTS:
             return None
         root = error
         for cause in iter_error_chain(error, include_implicit_context=False):
@@ -249,11 +260,11 @@ def capture_activity_failure(
             scope.set_tag(SentryTag.SERVICE_NAME.value, config.TRACECAT__SERVICE_NAME)
             scope.set_tag(SentryTag.CAPTURE_BOUNDARY.value, "activity")
             scope.set_tag(SentryTag.ACTIVITY_TYPE.value, info.activity_type)
-            scope.set_tag(SentryTag.ACTIVITY_ATTEMPT.value, str(info.attempt))
+            scope.set_tag(SentryTag.ACTIVITY_ATTEMPT.value, str(effective_attempt))
             scope.set_tag(
                 SentryTag.RETRY_SUSTAINED.value,
                 "true"
-                if info.attempt >= _RETRY_SUSTAINED_ATTEMPT_THRESHOLD
+                if effective_attempt >= _RETRY_SUSTAINED_ATTEMPT_THRESHOLD
                 else "false",
             )
             _set_diagnostic_tags(scope, diagnostics)

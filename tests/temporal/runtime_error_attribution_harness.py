@@ -58,11 +58,13 @@ from tracecat.executor.registry_artifacts import (
     RegistryArtifactExtractionError,
 )
 from tracecat.executor.schemas import ExecutorActionErrorInfo
+from tracecat.executor.service import DispatchActionContext
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.runtime.errors import RuntimeErrorKind
 from tracecat.storage.object import ExternalObject, InlineObject, ObjectRef
 from tracecat.temporal.errors import extract_error_classifications
+from tracecat.temporal.patches import WorkflowPatch
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 from tracecat.workflow.management.management import WorkflowsManagementService
 
@@ -134,9 +136,16 @@ class _DispatchFault:
     attempts: int = 0
 
     async def dispatch(
-        self, *, backend: object, input: object, max_concurrency: int | None = None
+        self,
+        *,
+        backend: object,
+        input: object,
+        max_concurrency: int | None = None,
+        ctx: DispatchActionContext | None = None,
     ) -> object:
-        del backend, input
+        del backend, input, max_concurrency
+        if ctx is not None:
+            ctx.invocations_started += 1
         self.attempts += 1
         if self.attempts <= self.failures:
             cause = self.error_factory()
@@ -165,8 +174,11 @@ class _ChildDispatch:
         backend: object,
         input: RunActionInput,
         max_concurrency: int | None = None,
+        ctx: DispatchActionContext | None = None,
     ) -> object:
-        del backend
+        del backend, max_concurrency
+        if ctx is not None:
+            ctx.invocations_started += 1
         trigger = input.exec_context.get("TRIGGER")
         mode = trigger.get("mode") if isinstance(trigger, dict) else None
         self.calls.append(mode if isinstance(mode, str) else "success")
@@ -203,8 +215,11 @@ class _ConcurrentChildDispatch:
         backend: object,
         input: RunActionInput,
         max_concurrency: int | None = None,
+        ctx: DispatchActionContext | None = None,
     ) -> object:
-        del backend
+        del backend, max_concurrency
+        if ctx is not None:
+            ctx.invocations_started += 1
         trigger = input.exec_context.get("TRIGGER")
         mode = trigger.get("mode") if isinstance(trigger, dict) else None
         self.calls.append(mode if isinstance(mode, str) else "success")
@@ -499,6 +514,18 @@ async def run_retryable_materialization_failure_sets_platform_owner(
         failures=2,
     )
     monkeypatch.setattr(action_module, "retrieve_stored_object", fault.retrieve)
+    # Exercise the non-opted-in path so a retryable pre-start failure exhausts
+    # max_attempts rather than returning NotStarted.
+    real_patched = workflow.patched
+    monkeypatch.setattr(
+        workflow,
+        "patched",
+        lambda patch_id: (
+            False
+            if patch_id == WorkflowPatch.ACTION_NOT_STARTED_RETRY
+            else real_patched(patch_id)
+        ),
+    )
     dsl_queue = f"runtime-error-attribution-{uuid.uuid4()}"
     run_args = _run_args(max_attempts=2)
 
@@ -547,6 +574,10 @@ async def run_non_retryable_materialization_failure_does_not_retry(
         failures=3,
     )
     monkeypatch.setattr(action_module, "retrieve_stored_object", fault.retrieve)
+    monkeypatch.setattr(
+        config, "TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS", 0.05
+    )
+    monkeypatch.setattr(config, "TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS", 0.1)
     dsl_queue = f"runtime-error-attribution-{uuid.uuid4()}"
     run_args = _run_args(max_attempts=3)
 
@@ -595,6 +626,10 @@ async def run_successful_materialization_retry_does_not_set_terminal_owner(
         failures=2,
     )
     monkeypatch.setattr(action_module, "retrieve_stored_object", fault.retrieve)
+    monkeypatch.setattr(
+        config, "TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS", 0.05
+    )
+    monkeypatch.setattr(config, "TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS", 0.1)
     dsl_queue = f"runtime-error-attribution-{uuid.uuid4()}"
     run_args = _run_args(max_attempts=3)
 
@@ -711,10 +746,14 @@ async def run_executor_boundary_failure_sets_owner(
         return object()
 
     async def dispatch(
-        *, backend: object, input: object, max_concurrency: int | None = None
+        *,
+        backend: object,
+        input: object,
+        max_concurrency: int | None = None,
+        ctx: DispatchActionContext | None = None,
     ) -> object:
         nonlocal attempts
-        del backend, input
+        del backend, input, max_concurrency, ctx
         if fault_point == "loop_platform":
             attempts += 1
             info = ExecutorActionErrorInfo(
@@ -754,6 +793,7 @@ async def run_executor_boundary_failure_sets_owner(
     run_args = _inline_run_args(max_attempts=3)
     storage = _Storage()
 
+    real_patched = workflow.patched
     with (
         patch(
             "tracecat.executor.activities.get_executor_backend",
@@ -770,6 +810,16 @@ async def run_executor_boundary_failure_sets_owner(
         patch(
             "tracecat.executor.activities.RESULT_STORE_RETRY_DEADLINE_MARGIN_SECONDS",
             config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT + 60.0,
+        ),
+        patch.object(
+            workflow,
+            "patched",
+            side_effect=lambda patch_id: (
+                False
+                if fault_point == "backend_initialization"
+                and patch_id == WorkflowPatch.ACTION_NOT_STARTED_RETRY
+                else real_patched(patch_id)
+            ),
         ),
     ):
         async with (

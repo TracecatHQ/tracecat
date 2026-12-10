@@ -38,7 +38,12 @@ from tracecat.admission.types import (
 )
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import backfill_legacy_role_scopes
-from tracecat.contexts import ctx_logger, ctx_role, ctx_run
+from tracecat.contexts import (
+    ctx_activity_capture_attempt,
+    ctx_logger,
+    ctx_role,
+    ctx_run,
+)
 from tracecat.dsl.action import materialize_context
 from tracecat.dsl.schemas import RunActionInput
 from tracecat.dsl.types import ActionErrorInfo
@@ -49,7 +54,8 @@ from tracecat.executor.error_policy import (
     executor_backend_initialization_error_classification,
     result_persistence_error_classification,
 )
-from tracecat.executor.service import dispatch_action
+from tracecat.executor.service import DispatchActionContext, dispatch_action
+from tracecat.executor.types import NotStarted
 from tracecat.logger import logger
 from tracecat.observability.otel import platform_span, set_current_span_attributes
 from tracecat.observability.sentry import capture_activity_failure
@@ -84,6 +90,13 @@ _ACTIONS = _METER.create_counter(
     description=(
         "Action activity attempts that returned or failed on this executor; "
         "Temporal retries count again."
+    ),
+)
+_NOT_STARTED_RETRIES = _METER.create_counter(
+    "executor.actions.not_started_retries",
+    description=(
+        "Action activity attempts returned as NotStarted after a retryable "
+        "platform failure before any invocation started."
     ),
 )
 
@@ -391,6 +404,54 @@ def _source_capture(
     return extract_error_capture(error, classification)
 
 
+def _should_return_not_started(
+    *,
+    input: RunActionInput,
+    dispatch_ctx: DispatchActionContext,
+    classification: RuntimeErrorClassification,
+) -> bool:
+    """Return True when a failure provably happened before any invocation started."""
+    return (
+        input.return_not_started
+        and dispatch_ctx.invocations_started == 0
+        and classification.owner is RuntimeErrorOwner.PLATFORM
+        and classification.retry_disposition is RetryDisposition.RETRYABLE
+    )
+
+
+def _record_and_build_not_started(
+    error: Exception,
+    *,
+    classification: RuntimeErrorClassification,
+    action_name: str,
+    act_attempt: int,
+    not_started_round: int,
+    log: Any,
+) -> NotStarted:
+    """Emit explicit retry telemetry and build a host-owned ``NotStarted`` result.
+
+    Returning a typed result skips Temporal's activity-failure counter and the
+    raise-time Sentry capture path, so we emit the retry metric and milestone
+    Sentry event (attempts 1, 5, 20; ``tracecat.retry.sustained``) before
+    returning.
+    """
+    _ACTIONS.add(1, {"outcome": "not_started"})
+    _NOT_STARTED_RETRIES.add(1, {"error_kind": classification.kind.value})
+    log.bind(
+        error_owner=classification.owner,
+        error_kind=classification.kind,
+        cause_type=classification.cause_type,
+        not_started_round=not_started_round,
+    ).warning("Action did not start due to retryable platform failure")
+    if _source_capture(error, classification, action_name=action_name) is None:
+        capture_activity_failure(
+            error,
+            classification,
+            attempt=not_started_round,
+        )
+    return NotStarted(attempt=act_attempt)
+
+
 class ExecutorActivities:
     """Container for executor activities."""
 
@@ -413,7 +474,7 @@ class ExecutorActivities:
     @activity.defn
     async def execute_action_activity(
         input: RunActionInput, role: Role
-    ) -> StoredObject | NotAdmitted:
+    ) -> StoredObject | NotAdmitted | NotStarted:
         """Execute an action on the ExecutorWorker.
 
         This activity runs on 'shared-action-queue' and handles:
@@ -545,128 +606,181 @@ class ExecutorActivities:
                 )
             )
 
-        try:
-            if input.ack_admission:
-                await _ack_admission(act_info)
-            with platform_span("tracecat.action.materialize_inputs"):
-                materialized_input = input.model_copy(
-                    update={
-                        "exec_context": await materialize_context(input.exec_context)
-                    }
-                )
-        except BaseException as e:
-            await _stop_heartbeat_and_release(heartbeat_task, lease)
-            # Already classified at the materialization boundary; only count it.
-            if isinstance(e, Exception) and not is_cancelled_exception(e):
-                _ACTIONS.add(1, {"outcome": "failed"})
-            raise
+        dispatch_ctx = DispatchActionContext(role=role)
+        not_started_round = input.not_started_attempts + 1
+        attempt_token = (
+            ctx_activity_capture_attempt.set(not_started_round)
+            if input.return_not_started
+            else None
+        )
 
         try:
-            with activity_error_boundary(
-                executor_backend_initialization_error_classification
-            ):
-                backend = get_executor_backend()
-
-            result: Any = None
-            async for attempt_manager in AsyncRetrying(
-                retry=retry_if_exception_type(RateLimitExceeded),
-                stop=stop_after_attempt(20),
-                wait=wait_exponential(min=4, max=300),
-            ):
-                with attempt_manager:
-                    log.debug(
-                        "Begin action attempt",
-                        attempt_number=attempt_manager.retry_state.attempt_number,
+            try:
+                if input.ack_admission:
+                    await _ack_admission(act_info)
+                with platform_span("tracecat.action.materialize_inputs"):
+                    materialized_input = input.model_copy(
+                        update={
+                            "exec_context": await materialize_context(
+                                input.exec_context
+                            )
+                        }
                     )
-                    with platform_span(
-                        "tracecat.action.execute",
-                        attributes={
-                            "tracecat.action.ref": task.ref,
-                            "tracecat.action.name": action_name,
-                            "tracecat.retry.attempt": (
-                                attempt_manager.retry_state.attempt_number
-                            ),
-                        },
+            except Exception as e:
+                if is_cancelled_exception(e):
+                    raise
+                if input.return_not_started:
+                    classification = classify_execute_action_error(
+                        e, action_name=action_name
+                    )
+                    if _should_return_not_started(
+                        input=input,
+                        dispatch_ctx=dispatch_ctx,
+                        classification=classification,
                     ):
-                        result = await dispatch_action(
-                            backend=backend,
-                            input=materialized_input,
-                            max_concurrency=(
-                                lease.units if lease is not None else None
-                            ),
+                        return _record_and_build_not_started(
+                            e,
+                            classification=classification,
+                            action_name=action_name,
+                            act_attempt=act_attempt,
+                            not_started_round=not_started_round,
+                            log=log,
                         )
+                # Already classified at the materialization boundary; only count it.
+                _ACTIONS.add(1, {"outcome": "failed"})
+                raise
 
-            if send_heartbeats:
-                activity.heartbeat(
-                    f"{action_name} ({task.ref}) completed, storing result"
+            try:
+                with activity_error_boundary(
+                    executor_backend_initialization_error_classification
+                ):
+                    backend = get_executor_backend()
+
+                result: Any = None
+                async for attempt_manager in AsyncRetrying(
+                    retry=retry_if_exception_type(RateLimitExceeded),
+                    stop=stop_after_attempt(20),
+                    wait=wait_exponential(min=4, max=300),
+                ):
+                    with attempt_manager:
+                        log.debug(
+                            "Begin action attempt",
+                            attempt_number=attempt_manager.retry_state.attempt_number,
+                        )
+                        with platform_span(
+                            "tracecat.action.execute",
+                            attributes={
+                                "tracecat.action.ref": task.ref,
+                                "tracecat.action.name": action_name,
+                                "tracecat.retry.attempt": (
+                                    attempt_manager.retry_state.attempt_number
+                                ),
+                            },
+                        ):
+                            result = await dispatch_action(
+                                backend=backend,
+                                input=materialized_input,
+                                max_concurrency=(
+                                    lease.units if lease is not None else None
+                                ),
+                                ctx=dispatch_ctx,
+                            )
+
+                if send_heartbeats:
+                    activity.heartbeat(
+                        f"{action_name} ({task.ref}) completed, storing result"
+                    )
+
+                # Always wrap result in StoredObject envelope
+                # - get_object_storage() returns S3ObjectStorage when externalization is enabled
+                #   (externalizes if above threshold), else InlineObjectStorage (always inline)
+                key = action_key(
+                    workspace_id=str(role.workspace_id),
+                    wf_exec_id=input.run_context.wf_exec_id,
+                    stream_id=input.stream_id,
+                    ref=task.ref,
                 )
-
-            # Always wrap result in StoredObject envelope
-            # - get_object_storage() returns S3ObjectStorage when externalization is enabled
-            #   (externalizes if above threshold), else InlineObjectStorage (always inline)
-            key = action_key(
-                workspace_id=str(role.workspace_id),
-                wf_exec_id=input.run_context.wf_exec_id,
-                stream_id=input.stream_id,
-                ref=task.ref,
-            )
-            with platform_span("tracecat.action.store_result"):
-                with activity_error_boundary(result_persistence_error_classification):
-                    stored = await _store_result_with_retry(
-                        get_object_storage(),
-                        key=key,
-                        result=result,
-                        deadline=_activity_deadline(act_info),
+                with platform_span("tracecat.action.store_result"):
+                    with activity_error_boundary(
+                        result_persistence_error_classification
+                    ):
+                        stored = await _store_result_with_retry(
+                            get_object_storage(),
+                            key=key,
+                            result=result,
+                            deadline=_activity_deadline(act_info),
+                            log=log,
+                        )
+                _ACTIONS.add(1, {"outcome": "succeeded"})
+                return stored
+            except Exception as e:
+                if is_cancelled_exception(e):
+                    raise
+                classification = classify_execute_action_error(
+                    e, action_name=action_name
+                )
+                if _should_return_not_started(
+                    input=input,
+                    dispatch_ctx=dispatch_ctx,
+                    classification=classification,
+                ):
+                    return _record_and_build_not_started(
+                        e,
+                        classification=classification,
+                        action_name=action_name,
+                        act_attempt=act_attempt,
+                        not_started_round=not_started_round,
                         log=log,
                     )
-            _ACTIONS.add(1, {"outcome": "succeeded"})
-            return stored
-        except Exception as e:
-            if is_cancelled_exception(e):
-                raise
-            _ACTIONS.add(1, {"outcome": "failed"})
-            classification = classify_execute_action_error(e, action_name=action_name)
-            log.bind(
-                error_owner=classification.owner,
-                error_kind=classification.kind,
-                cause_type=classification.cause_type,
-            ).log(
-                "ERROR"
-                if classification.owner is RuntimeErrorOwner.PLATFORM
-                else "INFO",
-                "Action execution failed",
-            )
-            # Preserve the Temporal metadata an already-classified failure carried:
-            # its own details survive only when it was explicitly classified, and a
-            # requested retry delay applies only to a retryable disposition.
-            if isinstance(e, ApplicationError):
-                detail_type = e.type or e.__class__.__name__
-                details = tuple(e.details) if extract_error_classification(e) else ()
-                next_retry_delay = e.next_retry_delay
-            else:
-                detail_type = e.__class__.__name__
-                details = ()
-                next_retry_delay = None
-            err_info = ActionErrorInfo(
-                ref=task.ref,
-                message=classification.message,
-                type=detail_type,
-                attempt=act_attempt,
-                stream_id=input.stream_id,
-            )
-            raise_application_error_from_classification(
-                classification,
-                build_error_transport_detail(classification, err_info),
-                *details,
-                capture=(
-                    _source_capture(e, classification, action_name=action_name)
-                    or capture_activity_failure(e, classification)
-                ),
-                next_retry_delay=(
-                    next_retry_delay
-                    if classification.retry_disposition is RetryDisposition.RETRYABLE
-                    else None
-                ),
-            )
+                _ACTIONS.add(1, {"outcome": "failed"})
+                log.bind(
+                    error_owner=classification.owner,
+                    error_kind=classification.kind,
+                    cause_type=classification.cause_type,
+                ).log(
+                    "ERROR"
+                    if classification.owner is RuntimeErrorOwner.PLATFORM
+                    else "INFO",
+                    "Action execution failed",
+                )
+                # Preserve the Temporal metadata an already-classified failure carried:
+                # its own details survive only when it was explicitly classified, and a
+                # requested retry delay applies only to a retryable disposition.
+                if isinstance(e, ApplicationError):
+                    detail_type = e.type or e.__class__.__name__
+                    details = (
+                        tuple(e.details) if extract_error_classification(e) else ()
+                    )
+                    next_retry_delay = e.next_retry_delay
+                else:
+                    detail_type = e.__class__.__name__
+                    details = ()
+                    next_retry_delay = None
+                err_info = ActionErrorInfo(
+                    ref=task.ref,
+                    message=classification.message,
+                    type=detail_type,
+                    attempt=act_attempt,
+                    stream_id=input.stream_id,
+                )
+                if attempt_token is not None:
+                    ctx_activity_capture_attempt.set(None)
+                raise_application_error_from_classification(
+                    classification,
+                    build_error_transport_detail(classification, err_info),
+                    *details,
+                    capture=(
+                        _source_capture(e, classification, action_name=action_name)
+                        or capture_activity_failure(e, classification)
+                    ),
+                    next_retry_delay=(
+                        next_retry_delay
+                        if classification.retry_disposition
+                        is RetryDisposition.RETRYABLE
+                        else None
+                    ),
+                )
         finally:
+            if attempt_token is not None:
+                ctx_activity_capture_attempt.reset(attempt_token)
             await _stop_heartbeat_and_release(heartbeat_task, lease)

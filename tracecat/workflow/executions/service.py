@@ -54,6 +54,7 @@ from tracecat.dsl.schemas import (
 )
 from tracecat.dsl.types import Task
 from tracecat.dsl.workflow import DSLWorkflow
+from tracecat.executor.types import NotStarted, parse_not_started
 from tracecat.identifiers import ScheduleUUID, UserID, WorkspaceID
 from tracecat.identifiers.workflow import (
     WorkflowExecutionID,
@@ -83,6 +84,7 @@ from tracecat.workflow.executions.common import (
     build_query,
     extract_first,
     get_not_admitted,
+    get_not_started,
     get_result,
     get_source_event_id,
     get_stored_result,
@@ -287,6 +289,16 @@ def _not_admitted_failure(not_admitted: NotAdmitted) -> EventFailure:
         message=(
             f"Attempt {not_admitted.attempt} was not admitted: {why}. "
             "Earlier attempts failed."
+        )
+    )
+
+
+def _not_started_failure(not_started: NotStarted) -> EventFailure:
+    """Describe an activity whose earlier attempts failed and last did not start."""
+    return EventFailure(
+        message=(
+            f"Attempt {not_started.attempt} did not start due to a transient "
+            "platform error. Earlier attempts failed."
         )
     )
 
@@ -913,6 +925,16 @@ class WorkflowExecutionsService:
                         source.close_time = event.event_time.ToDatetime(datetime.UTC)
                         source.action_error = _not_admitted_failure(raw_result)
                         continue
+                    if isinstance(raw_result, NotStarted):
+                        if raw_result.attempt == 1:
+                            # The executor failed before starting any invocation;
+                            # the workflow re-dispatches after backoff.
+                            del id2event[source_id]
+                            continue
+                        source.status = WorkflowExecutionEventStatus.FAILED
+                        source.close_time = event.event_time.ToDatetime(datetime.UTC)
+                        source.action_error = _not_started_failure(raw_result)
+                        continue
                     source.close_time = event.event_time.ToDatetime(datetime.UTC)
                     source.action_result = _sanitize_action_result(
                         source.should_mask_output, raw_result
@@ -1190,6 +1212,14 @@ class WorkflowExecutionsService:
                     # means earlier attempts of this activity ran and failed:
                     # keep it as the latest, with nothing to reuse.
                     if not_admitted.attempt == 1 and (
+                        previous := superseded.get(source_id)
+                    ):
+                        latest[source.action_ref] = previous
+                    continue
+                if source_id in executor_scheduled and (
+                    not_started := await get_not_started(event)
+                ):
+                    if not_started.attempt == 1 and (
                         previous := superseded.get(source_id)
                     ):
                         latest[source.action_ref] = previous
@@ -1640,10 +1670,15 @@ class WorkflowExecutionsService:
                     raw_result = await extract_first(
                         event.activity_task_completed_event_attributes.result
                     )
-                    if (
-                        gparent_event_id in executor_scheduled
-                        and (not_admitted := parse_not_admitted(raw_result))
-                        and not_admitted.attempt == 1
+                    if gparent_event_id in executor_scheduled and (
+                        (
+                            (not_admitted := parse_not_admitted(raw_result)) is not None
+                            and not_admitted.attempt == 1
+                        )
+                        or (
+                            (not_started := parse_not_started(raw_result)) is not None
+                            and not_started.attempt == 1
+                        )
                     ):
                         # The executor ran nothing in this activity; hide it.
                         # Later attempts keep their events: earlier ones ran.

@@ -248,6 +248,7 @@ class FakeActions:
         backend: Any,
         input: RunActionInput,
         max_concurrency: int | None = None,
+        ctx: Any = None,
     ) -> dict[str, str]:
         del backend, max_concurrency
         key = str(input.task.args.get("key", input.task.ref))

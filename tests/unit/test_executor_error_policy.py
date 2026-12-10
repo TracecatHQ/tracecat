@@ -3,14 +3,30 @@
 from __future__ import annotations
 
 import pytest
+from botocore.exceptions import EndpointConnectionError
+from cryptography.fernet import InvalidToken
+from pydantic import BaseModel, ValidationError
+from sqlalchemy.exc import OperationalError
+from tracecat_ee.secrets.errors import SecretResolutionError
+from tracecat_ee.tunnels.routing import TunnelRouteError
 
+from tracecat.db.exceptions import (
+    DatabaseCredentialUnavailableError,
+    DatabasePoolAcquisitionOrderError,
+)
 from tracecat.exceptions import (
     EntitlementRequired,
     ExecutionError,
     LoopExecutionError,
+    RegistryError,
+    TracecatCredentialsError,
     TracecatExpressionError,
 )
-from tracecat.executor.error_policy import classify_execute_action_error
+from tracecat.executor.error_policy import (
+    classify_execute_action_error,
+    classify_prepare_shared_context_error,
+    executor_backend_initialization_error_classification,
+)
 from tracecat.executor.registry_artifacts import (
     RegistryArtifactCacheLeaseContentionError,
 )
@@ -26,6 +42,7 @@ from tracecat.sandbox.exceptions import (
     raise_for_sandbox_error_code,
 )
 from tracecat.sandbox.types import SandboxErrorCode
+from tracecat.secrets.enums import SecretResolutionErrorCode
 
 
 def _iteration_error(cause: Exception, *, index: int) -> ExecutionError:
@@ -214,3 +231,149 @@ def test_invalid_for_each_expression_is_user_owned_expression_error() -> None:
     assert result.kind is RuntimeErrorKind.WORKFLOW_EXPRESSION_INVALID
     assert result.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert result.cause_type == "TracecatExpressionError"
+
+
+def test_backend_initialization_error_is_retryable_platform_error() -> None:
+    result = executor_backend_initialization_error_classification(
+        RuntimeError("backend unavailable")
+    )
+
+    assert result.owner is RuntimeErrorOwner.PLATFORM
+    assert result.kind is RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED
+    assert result.retry_disposition is RetryDisposition.RETRYABLE
+    assert result.cause_type == "RuntimeError"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            OperationalError("SELECT 1", {}, Exception("db down")),
+            id="sqlalchemy-operational",
+        ),
+        pytest.param(ConnectionResetError("connection lost"), id="oserror"),
+        pytest.param(TimeoutError("db pool timed out"), id="timeout"),
+        pytest.param(
+            DatabaseCredentialUnavailableError("sts unreachable"),
+            id="db-cred-unavailable",
+        ),
+        pytest.param(
+            EndpointConnectionError(endpoint_url="https://sts.example.com"),
+            id="botocore-endpoint",
+        ),
+    ],
+)
+def test_prepare_shared_context_classifies_platform_io_as_retryable(
+    error: Exception,
+) -> None:
+    result = classify_prepare_shared_context_error(error)
+
+    assert result is not None
+    assert result.owner is RuntimeErrorOwner.PLATFORM
+    assert result.kind is RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED
+    assert result.retry_disposition is RetryDisposition.RETRYABLE
+    assert result.cause_type == type(error).__name__
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        SecretResolutionErrorCode.UNAVAILABLE,
+        SecretResolutionErrorCode.THROTTLED,
+        SecretResolutionErrorCode.TIMEOUT,
+        SecretResolutionErrorCode.UNKNOWN,
+        SecretResolutionErrorCode.ASSUME_ROLE_FAILED,
+        SecretResolutionErrorCode.AUTH_FAILED,
+    ],
+)
+def test_prepare_shared_context_retries_transient_external_secret_errors(
+    code: SecretResolutionErrorCode,
+) -> None:
+    error = SecretResolutionError(
+        code,
+        alias="svc",
+        environment="default",
+        provider_label="AWS",
+    )
+
+    result = classify_prepare_shared_context_error(error)
+
+    assert result is not None
+    assert result.owner is RuntimeErrorOwner.PLATFORM
+    assert result.kind is RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED
+    assert result.retry_disposition is RetryDisposition.RETRYABLE
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        SecretResolutionErrorCode.STORE_DISABLED,
+        SecretResolutionErrorCode.STORE_NOT_AUTHORIZED,
+        SecretResolutionErrorCode.ACCESS_DENIED,
+        SecretResolutionErrorCode.NOT_FOUND,
+        SecretResolutionErrorCode.DECRYPTION_FAILED,
+        SecretResolutionErrorCode.BINARY_VALUE,
+        SecretResolutionErrorCode.MALFORMED_JSON,
+        SecretResolutionErrorCode.MISSING_FIELD,
+        SecretResolutionErrorCode.NON_STRING_FIELD,
+        SecretResolutionErrorCode.INVALID_MAPPING,
+        SecretResolutionErrorCode.REGION_MISMATCH,
+        SecretResolutionErrorCode.INVALID_REFERENCE,
+        SecretResolutionErrorCode.CREDENTIAL_MISSING,
+    ],
+)
+def test_prepare_shared_context_leaves_permanent_external_secret_errors_unclassified(
+    code: SecretResolutionErrorCode,
+) -> None:
+    error = SecretResolutionError(
+        code,
+        alias="svc",
+        environment="default",
+        provider_label="AWS",
+    )
+
+    assert classify_prepare_shared_context_error(error) is None
+
+
+def test_prepare_shared_context_distinguishes_tunnel_dns_from_config_errors() -> None:
+    dns_error = TunnelRouteError("Tunnel gateway host is unreachable")
+    dns_error.__cause__ = OSError("temporary failure in name resolution")
+    dns_result = classify_prepare_shared_context_error(dns_error)
+    assert dns_result is not None
+    assert dns_result.owner is RuntimeErrorOwner.PLATFORM
+    assert dns_result.kind is RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED
+    assert dns_result.retry_disposition is RetryDisposition.RETRYABLE
+
+    config_error = TunnelRouteError("Tunnel 'corp' is disabled")
+    assert classify_prepare_shared_context_error(config_error) is None
+
+
+def test_prepare_shared_context_leaves_user_and_deterministic_errors_unclassified() -> (
+    None
+):
+    class _Sample(BaseModel):
+        value: int
+
+    try:
+        _Sample.model_validate({"value": "not-an-int"})
+    except ValidationError as exc:
+        validation_error = exc
+    else:
+        raise AssertionError("expected ValidationError")
+
+    non_platform_errors: list[Exception] = [
+        EntitlementRequired("custom_registry"),
+        TracecatCredentialsError("Missing workspace secrets: svc"),
+        TracecatExpressionError("bad expression"),
+        RegistryError("Action not found in manifest"),
+        validation_error,
+        InvalidToken(),
+        ValueError("duplicate secret key"),
+        TypeError("unexpected type"),
+        KeyError("missing"),
+        DatabasePoolAcquisitionOrderError("wrong pool order"),
+    ]
+    for error in non_platform_errors:
+        assert classify_prepare_shared_context_error(error) is None, type(
+            error
+        ).__name__

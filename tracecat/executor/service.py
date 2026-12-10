@@ -11,6 +11,7 @@ from typing import Any, cast
 from aiocache import Cache
 from pydantic import ValidationError
 from sqlalchemy import and_, or_, select, union_all
+from temporalio.exceptions import is_cancelled_exception
 from tracecat_ee.tunnels.routing import (
     TunnelRouteError,
     TunnelTarget,
@@ -24,6 +25,7 @@ from tracecat.auth.executor_tokens import ExecutionOrigin, mint_executor_token
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_action_scope
 from tracecat.contexts import (
+    ctx_activity_capture_attempt,
     ctx_logical_time,
     ctx_role,
     ctx_secret_masks,
@@ -42,6 +44,7 @@ from tracecat.dsl.schemas import (
     DSLEnvironment,
     ExecutionContext,
     RunActionInput,
+    RunContext,
     TaskResult,
     TemplateExecutionContext,
 )
@@ -54,7 +57,10 @@ from tracecat.exceptions import (
 )
 from tracecat.executor import registry_resolver
 from tracecat.executor.backends.base import ExecutorBackend
-from tracecat.executor.error_policy import chained_error_classification
+from tracecat.executor.error_policy import (
+    chained_error_classification,
+    classify_prepare_shared_context_error,
+)
 from tracecat.executor.minimal_runner import ActionTimeoutError
 from tracecat.executor.schemas import (
     ActionImplementation,
@@ -84,14 +90,20 @@ from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
 from tracecat.observability.otel import platform_span
 from tracecat.observability.sentry import capture_activity_failure
+from tracecat.observability.types import PlatformErrorCapture
 from tracecat.registry.actions.schemas import TemplateActionDefinition
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
-from tracecat.runtime.errors import RuntimeErrorClassification, RuntimeErrorOwner
+from tracecat.registry.lock.types import RegistryLock
+from tracecat.runtime.errors import (
+    RuntimeErrorClassification,
+    RuntimeErrorOwner,
+    TracecatRuntimeError,
+)
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.common import (
     apply_masks_object,
-    await_with_masked_errors,
     call_with_masked_errors,
+    mask_exception,
 )
 from tracecat.secrets.masking import SecretMaskCollector
 from tracecat.variables.schemas import VariableSearch
@@ -181,6 +193,83 @@ def _mint_action_executor_token(input: RunActionInput, role: Role) -> str:
 @dataclass
 class DispatchActionContext:
     role: Role
+    invocations_started: int = 0
+
+
+class _PreparePlatformError(TracecatRuntimeError):
+    """Chainless platform I/O failure from the action prepare boundary.
+
+    Raised after exiting the catching handler so secret-bearing frames or
+    raw diagnostics cannot stay attached via ``__cause__`` / ``__context__``.
+    """
+
+    def __init__(
+        self,
+        classification: RuntimeErrorClassification,
+        *,
+        sentry_capture: PlatformErrorCapture | None = None,
+    ) -> None:
+        super().__init__(classification)
+        self.sentry_capture = sentry_capture
+
+
+def _wrap_prepare_io_error(error: Exception) -> _PreparePlatformError | None:
+    """Classify a prepare-stage platform I/O failure while its traceback is intact."""
+    classification = classify_prepare_shared_context_error(error)
+    if classification is None:
+        return None
+    return _PreparePlatformError(
+        classification,
+        sentry_capture=capture_activity_failure(error, classification),
+    )
+
+
+async def _prefetch_lock_with_boundary(
+    lock: RegistryLock, organization_id: OrganizationID
+) -> None:
+    """Prefetch registry lock manifests, classifying platform I/O failures."""
+    platform_error: _PreparePlatformError | None = None
+    try:
+        await registry_resolver.prefetch_lock(lock, organization_id)
+        return
+    except Exception as e:
+        if is_cancelled_exception(e):
+            raise
+        if (platform_error := _wrap_prepare_io_error(e)) is None:
+            raise
+    raise platform_error
+
+
+async def _project_secret_env_with_boundary(
+    *,
+    secrets: dict[str, Any],
+    role: Role,
+    run_context: RunContext,
+    masks: set[str],
+) -> SecretEnvProjection:
+    """Project secret env, classifying platform I/O failures without leaking secrets.
+
+    Preprocessors handle live credentials (e.g. AWS STS), so their errors can
+    carry secret-derived values. Platform transport errors become a chainless
+    neutral ``_PreparePlatformError``; user/config errors become a chainless
+    masked copy via ``mask_exception``. Both are raised only after the handler
+    exits so Python does not attach the plaintext original as ``__context__``.
+    """
+    platform_error: _PreparePlatformError | None = None
+    masked_error: Exception | None = None
+    try:
+        return await project_secret_env(
+            secrets=secrets, role=role, run_context=run_context
+        )
+    except Exception as e:
+        if is_cancelled_exception(e):
+            raise
+        if (platform_error := _wrap_prepare_io_error(e)) is None:
+            masked_error = mask_exception(e, masks)
+    if platform_error is not None:
+        raise platform_error
+    assert masked_error is not None
+    raise masked_error
 
 
 @dataclass
@@ -855,9 +944,11 @@ async def resolve_shared_action_context(
 
     # Preprocessors handle live credentials (e.g. AWS STS), so their errors can
     # carry secret-derived values. invoke_once() has no mask set until the
-    # prepared context is returned, so fail closed here instead.
-    secret_projection = await await_with_masked_errors(
-        project_secret_env(secrets=secrets, role=role, run_context=input.run_context),
+    # prepared context is returned, so classify platform I/O or mask here.
+    secret_projection = await _project_secret_env_with_boundary(
+        secrets=secrets,
+        role=role,
+        run_context=input.run_context,
         masks=early_mask_values,
     )
 
@@ -1003,6 +1094,22 @@ def bind_action_context(
     )
 
 
+async def _resolve_shared_action_context_with_boundary(
+    input: RunActionInput,
+    role: Role,
+) -> SharedActionContext:
+    """Resolve shared action context, classifying platform I/O failures."""
+    platform_error: _PreparePlatformError | None = None
+    try:
+        return await resolve_shared_action_context(input, role)
+    except Exception as e:
+        if is_cancelled_exception(e):
+            raise
+        if (platform_error := _wrap_prepare_io_error(e)) is None:
+            raise
+    raise platform_error
+
+
 async def prepare_resolved_context(
     input: RunActionInput,
     role: Role,
@@ -1016,7 +1123,7 @@ async def prepare_resolved_context(
     Returns:
         PreparedContext containing ResolvedContext and mask_values for post-processing.
     """
-    shared = await resolve_shared_action_context(input, role)
+    shared = await _resolve_shared_action_context_with_boundary(input, role)
     return bind_action_context(shared, input, role)
 
 
@@ -1054,7 +1161,9 @@ class LoopActionContext:
     async def _resolve(self, input: RunActionInput) -> SharedActionContext:
         """Resolve a fresh context and cache it if later items can reuse it."""
         try:
-            shared = await resolve_shared_action_context(input, self.role)
+            shared = await _resolve_shared_action_context_with_boundary(
+                input, self.role
+            )
         except Exception:
             self._unshareable = True
             raise
@@ -1100,7 +1209,7 @@ async def invoke_once(
         # normalized into ExecutionError and then ApplicationError at activity
         # boundaries.
         with platform_span("tracecat.action.prepare_context"):
-            await registry_resolver.prefetch_lock(
+            await _prefetch_lock_with_boundary(
                 input.registry_lock, role.organization_id
             )
 
@@ -1127,6 +1236,11 @@ async def invoke_once(
         template_scope = asyncio.timeout(
             timeout if resolved_context.action_impl.type == "template" else None
         )
+        # Mark that an invocation is starting before entering _invoke_step so
+        # any failure from this point on cannot return NotStarted. Clear any
+        # pre-start Sentry attempt override so started failures use info.attempt.
+        ctx.invocations_started += 1
+        started_attempt_token = ctx_activity_capture_attempt.set(None)
         try:
             async with template_scope:
                 # Delegate execution to _invoke_step (shared logic for template/udf)
@@ -1144,6 +1258,8 @@ async def invoke_once(
             if template_scope.expired():
                 raise ActionTimeoutError(_timeout_message(timeout)) from None
             raise
+        finally:
+            ctx_activity_capture_attempt.reset(started_attempt_token)
         # Synchronous work after the last await can cross the deadline before
         # the scope fires. A template that finishes late is still a timeout.
         deadline = template_scope.when()
@@ -1163,6 +1279,8 @@ async def invoke_once(
             sentry_capture=e.sentry_capture,
         )
     except Exception as e:
+        if is_cancelled_exception(e):
+            raise
         # Infrastructure errors need to be wrapped for consistent error handling
         exec_result = ExecutorActionErrorInfo.from_exc(e, action_name=action_name)
         classification = chained_error_classification(e)
@@ -1179,14 +1297,19 @@ async def invoke_once(
         # Drop the cause AND the context even with no masks: secret-derived
         # ACTIONS/var inputs mean the original can carry plaintext, and a
         # chained __cause__/__context__ is re-serialized downstream.
-        safe_error = ExecutionError(
-            info=exec_result,
-            classification=classification,
-            sentry_capture=(
+        sentry_capture = (
+            e.sentry_capture
+            if isinstance(e, _PreparePlatformError)
+            else (
                 capture_activity_failure(e, classification)
                 if classification is not None
                 else None
-            ),
+            )
+        )
+        safe_error = ExecutionError(
+            info=exec_result,
+            classification=classification,
+            sentry_capture=sentry_capture,
         )
     else:
         # Apply secret masking at root level only. Large action results can make
@@ -1213,6 +1336,7 @@ async def dispatch_action(
     input: RunActionInput,
     *,
     max_concurrency: int | None = None,
+    ctx: DispatchActionContext | None = None,
 ) -> Any:
     """Dispatch action for execution.
 
@@ -1226,6 +1350,9 @@ async def dispatch_action(
         input: The RunActionInput containing the task definition and execution context
         max_concurrency: Most for_each items to run at once, when a concurrency
             lease admitted fewer than the configured width.
+        ctx: Optional shared dispatch context owned by the caller so
+            ``invocations_started`` spans ``for_each`` workers and rate-limit
+            re-dispatches.
 
     Returns:
         Any: For single actions, returns the ExecutionResult. For for_each loops, returns
@@ -1236,10 +1363,11 @@ async def dispatch_action(
         ExecutionError: If there are errors from the executor itself
         LoopExecutionError: If there are errors in for_each loop execution
     """
-    role = ctx_role.get()
+    role = ctx.role if ctx is not None else ctx_role.get()
     if role is None:
         raise ValueError("Role is required to dispatch actions")
-    ctx = DispatchActionContext(role=role)
+    if ctx is None:
+        ctx = DispatchActionContext(role=role)
     task = input.task
 
     # Enforce action execution scope

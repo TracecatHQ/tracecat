@@ -594,6 +594,16 @@ class RunActionInput(BaseModel):
     """Signal the run when this attempt is admitted (set on admission probes only)."""
     wake_on_release: bool = False
     """If not admitted, queue the run to be woken when units free (actions only)."""
+    return_not_started: bool = False
+    """Return ``NotStarted`` on retryable platform failures before any invocation starts."""
+    not_started_attempts: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Number of prior ``NotStarted`` rounds for this action dispatch; "
+            "used for milestone Sentry telemetry across workflow-level re-dispatches."
+        ),
+    )
     registry_lock: RegistryLock
     """Registry version lock from workflow definition. Required and must be non-empty."""
 

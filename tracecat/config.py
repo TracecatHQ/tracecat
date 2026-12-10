@@ -247,6 +247,20 @@ TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL = int(
 
 Should be less than TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT (recommended: half)."""
 
+TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS = bound_env(
+    "TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS",
+    2.0,
+    lower=0.1,
+)
+"""Initial backoff (seconds) before re-dispatching an action that returned NotStarted."""
+
+TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS = bound_env(
+    "TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS",
+    300.0,
+    lower=1.0,
+)
+"""Maximum backoff (seconds) before re-dispatching an action that returned NotStarted (5 minutes)."""
+
 TRACECAT__EXECUTOR_REGISTRY_CACHE_DIR = os.environ.get(
     "TRACECAT__EXECUTOR_REGISTRY_CACHE_DIR", "/tmp/tracecat/registry-cache"
 )

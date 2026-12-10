@@ -47,7 +47,7 @@ with workflow.unsafe.imports_passed_through():
         ADMISSION_WAKE_SIGNAL,
         ConcurrencyResource,
     )
-    from tracecat.admission.waiting import RunAdmission
+    from tracecat.admission.waiting import RunAdmission, remaining_attempts_after_busy
     from tracecat.agent.aliases import build_agent_alias
     from tracecat.agent.channel_notifier import ChannelDestinationRef
     from tracecat.agent.preset.activities import (
@@ -137,6 +137,7 @@ with workflow.unsafe.imports_passed_through():
         TracecatExpressionError,
         TracecatNotFoundError,
     )
+    from tracecat.executor.types import parse_not_started
     from tracecat.expressions.eval import is_template_only
     from tracecat.identifiers.workflow import (
         WorkflowExecutionID,
@@ -2091,53 +2092,138 @@ class DSLWorkflow:
             return workflow.patched(WorkflowPatch.ACTION_WORKER_SHUTDOWN_RETRY)
         return False
 
+    @staticmethod
+    def _not_started_backoff(step: int) -> timedelta:
+        """Compute bounded exponential backoff with deterministic jitter for NotStarted retries."""
+        base = max(0.0, config.TRACECAT__ACTION_NOT_STARTED_INITIAL_BACKOFF_SECONDS)
+        cap = max(base, config.TRACECAT__ACTION_NOT_STARTED_MAX_BACKOFF_SECONDS)
+        exponential = base * (2 ** min(step, 10))
+        capped = min(exponential, cap)
+        return timedelta(seconds=capped * workflow.random().uniform(0.8, 1.0))
+
     async def _execute_action_activity_once(
         self, task: ActionStatement, arg: RunActionInput
     ) -> Any:
-        """Dispatch to the executor, waiting durably while the org is at its limit."""
+        """Dispatch to the executor, waiting durably while the org is at its limit.
 
-        async def dispatch(max_attempts: int, probe_id: str | None) -> Any:
-            # A probe asks the executor to signal its admission, and a run that
-            # handles the wake asks to be queued if refused (see RunAdmission).
-            update: dict[str, bool] = {}
-            if probe_id is not None:
-                update["ack_admission"] = True
-            if self._admission_wake_enabled:
-                update["wake_on_release"] = True
-            run_input = arg.model_copy(update=update) if update else arg
-            # Dispatch to ExecutorWorker on shared-action-queue
-            # Using string activity name since it's registered on a different worker
-            return await workflow.execute_activity(
-                "execute_action_activity",
-                args=(run_input, self.role),
-                activity_id=probe_id,
-                task_queue=config.TRACECAT__EXECUTOR_QUEUE,
-                # The executor enforces the action timeout around the function call.
-                # This ceiling also allows for platform work in the activity.
-                start_to_close_timeout=timedelta(
-                    seconds=task.retry_policy.timeout
-                    + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
-                ),
-                heartbeat_timeout=timedelta(
-                    seconds=config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT
+        On patched runs, re-dispatches when the executor returns ``NotStarted``
+        (a retryable platform failure provably before any invocation started)
+        with bounded exponential backoff outside admission waits and the run
+        throttle so sibling actions are never blocked.
+        """
+        if not workflow.patched(WorkflowPatch.ACTION_NOT_STARTED_RETRY):
+
+            async def legacy_dispatch(max_attempts: int, probe_id: str | None) -> Any:
+                # A probe asks the executor to signal its admission, and a run that
+                # handles the wake asks to be queued if refused (see RunAdmission).
+                update: dict[str, bool] = {}
+                if probe_id is not None:
+                    update["ack_admission"] = True
+                if self._admission_wake_enabled:
+                    update["wake_on_release"] = True
+                run_input = arg.model_copy(update=update) if update else arg
+                return await workflow.execute_activity(
+                    "execute_action_activity",
+                    args=(run_input, self.role),
+                    activity_id=probe_id,
+                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                    start_to_close_timeout=timedelta(
+                        seconds=task.retry_policy.timeout
+                        + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
+                    ),
+                    heartbeat_timeout=timedelta(
+                        seconds=config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT
+                    )
+                    if config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT > 0
+                    else None,
+                    retry_policy=RetryPolicy(maximum_attempts=max_attempts),
                 )
-                if config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT > 0
-                else None,
-                retry_policy=RetryPolicy(maximum_attempts=max_attempts),
-            )
 
-        if self._run_throttle is None:
-            return await self._action_admission.execute(
-                dispatch, max_attempts=task.retry_policy.max_attempts
+            if self._run_throttle is None:
+                return await self._action_admission.execute(
+                    legacy_dispatch, max_attempts=task.retry_policy.max_attempts
+                )
+            async with self._run_throttle:
+                return await self._action_admission.execute(
+                    legacy_dispatch, max_attempts=task.retry_policy.max_attempts
+                )
+
+        remaining = task.retry_policy.max_attempts
+        not_started_attempts = 0
+        while True:
+            dispatched_max_attempts = remaining
+            prior_not_started_attempts = not_started_attempts
+
+            async def dispatch(
+                max_attempts: int,
+                probe_id: str | None,
+                *,
+                _prior_not_started: int = prior_not_started_attempts,
+            ) -> Any:
+                nonlocal dispatched_max_attempts
+                dispatched_max_attempts = max_attempts
+                # A probe asks the executor to signal its admission, and a run that
+                # handles the wake asks to be queued if refused (see RunAdmission).
+                update: dict[str, Any] = {"return_not_started": True}
+                if _prior_not_started > 0:
+                    update["not_started_attempts"] = _prior_not_started
+                if probe_id is not None:
+                    update["ack_admission"] = True
+                if self._admission_wake_enabled:
+                    update["wake_on_release"] = True
+                run_input = arg.model_copy(update=update)
+                # Dispatch to ExecutorWorker on shared-action-queue
+                # Using string activity name since it's registered on a different worker
+                return await workflow.execute_activity(
+                    "execute_action_activity",
+                    args=(run_input, self.role),
+                    activity_id=probe_id,
+                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                    # The executor enforces the action timeout around the function call.
+                    # This ceiling also allows for platform work in the activity.
+                    start_to_close_timeout=timedelta(
+                        seconds=task.retry_policy.timeout
+                        + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
+                    ),
+                    heartbeat_timeout=timedelta(
+                        seconds=config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT
+                    )
+                    if config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT > 0
+                    else None,
+                    retry_policy=RetryPolicy(maximum_attempts=max_attempts),
+                )
+
+            if self._run_throttle is None:
+                result = await self._action_admission.execute(
+                    dispatch, max_attempts=remaining
+                )
+            else:
+                # Run throttle: hold one place from dispatch to result, including any
+                # wait for capacity. Release before any NotStarted backoff sleep so
+                # sibling actions are never throttled while this action waits.
+                async with self._run_throttle:
+                    result = await self._action_admission.execute(
+                        dispatch, max_attempts=remaining
+                    )
+
+            not_started = parse_not_started(result)
+            if not_started is None:
+                return result
+
+            remaining = remaining_attempts_after_busy(
+                dispatched_max_attempts, not_started.attempt
             )
-        # Run throttle: hold one place from dispatch to result, including any
-        # wait for capacity. The executor frees its lease before the result
-        # arrives, so the next dispatch here is admitted unless another run
-        # took the unit.
-        async with self._run_throttle:
-            return await self._action_admission.execute(
-                dispatch, max_attempts=task.retry_policy.max_attempts
+            delay = self._not_started_backoff(not_started_attempts)
+            not_started_attempts += 1
+            self.logger.warning(
+                "Action did not start; re-dispatching after backoff",
+                task_ref=task.ref,
+                attempt=not_started.attempt,
+                not_started_attempts=not_started_attempts,
+                remaining_attempts=remaining,
+                delay_seconds=round(delay.total_seconds(), 3),
             )
+            await workflow.sleep(delay)
 
     async def _run_child_workflow(
         self, task: ActionStatement, run_args: DSLRunArgs, loop_index: int | None = None

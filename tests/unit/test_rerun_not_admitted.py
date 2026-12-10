@@ -22,6 +22,7 @@ from tracecat.dsl.schemas import (
     RunActionInput,
     RunContext,
 )
+from tracecat.executor.types import NotStarted
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.storage.object import InlineObject
@@ -248,6 +249,121 @@ async def test_history_shows_a_later_attempt_not_admitted_as_failed() -> None:
     assert row.action_result is None
 
     events = await _detailed(2)
+    assert [e.event_type for e in events] == [
+        WorkflowEventType.ACTIVITY_TASK_SCHEDULED,
+        WorkflowEventType.ACTIVITY_TASK_COMPLETED,
+    ]
+
+
+async def _not_started_rerun_source(attempt: int) -> Any:
+    ran = _scheduled(1)
+    not_started = _scheduled(3)
+    history = [
+        ran,
+        _completed(2, 1, InlineObject(data={"status": "loading"})),
+        not_started,
+        _completed(4, 3, NotStarted(attempt=attempt)),
+    ]
+
+    async def fetch_history_events(**_: Any) -> AsyncIterator[HistoryEvent]:
+        for event in history:
+            yield event
+
+    handle = MagicMock()
+    handle.fetch_history_events = fetch_history_events
+    service = _service()
+    exec_id = generate_exec_id(WorkflowUUID.new_uuid4())
+    with (
+        patch.object(service, "require_execution", new=AsyncMock()),
+        patch.object(service, "handle", return_value=handle),
+        patch.object(
+            WorkflowExecutionEventCompact,
+            "from_source_event",
+            new=AsyncMock(side_effect=[_source(ran), _source(not_started)]),
+        ),
+    ):
+        return await service.get_rerun_source(exec_id)
+
+
+async def _not_started_compact(attempt: int) -> list[WorkflowExecutionEventCompact]:
+    history = [_scheduled(1), _completed(2, 1, NotStarted(attempt=attempt))]
+
+    async def fetch_history_events(**_: Any) -> AsyncIterator[HistoryEvent]:
+        for event in history:
+            yield event
+
+    handle = MagicMock()
+    handle.fetch_history_events = fetch_history_events
+    handle.describe = AsyncMock(
+        return_value=MagicMock(raw_description=MagicMock(pending_activities=[]))
+    )
+    service = _service()
+    with (
+        patch.object(service, "require_execution", new=AsyncMock()),
+        patch.object(service, "handle", return_value=handle),
+        patch.object(
+            WorkflowExecutionEventCompact,
+            "from_source_event",
+            new=AsyncMock(return_value=_source(history[0])),
+        ),
+    ):
+        return await service.list_workflow_execution_events_compact(
+            generate_exec_id(WorkflowUUID.new_uuid4())
+        )
+
+
+async def _not_started_detailed(attempt: int) -> list[Any]:
+    history = MagicMock(
+        events=[_scheduled(1), _completed(2, 1, NotStarted(attempt=attempt))]
+    )
+    handle = MagicMock()
+    handle.fetch_history = AsyncMock(return_value=history)
+    group = EventGroup.model_construct(
+        event_id=1,
+        udf_namespace="core.transform",
+        udf_name="reshape",
+        udf_key="core.transform.reshape",
+        action_ref="poll",
+        action_input=_run_action_input(),
+    )
+    service = _service()
+    with (
+        patch.object(service, "require_execution", new=AsyncMock()),
+        patch.object(service, "handle", return_value=handle),
+        patch.object(
+            EventGroup, "from_scheduled_activity", new=AsyncMock(return_value=group)
+        ),
+    ):
+        return await service.list_workflow_execution_events(
+            generate_exec_id(WorkflowUUID.new_uuid4())
+        )
+
+
+@pytest.mark.anyio
+async def test_first_attempt_not_started_keeps_earlier_execution_and_hides_event() -> (
+    None
+):
+    source = await _not_started_rerun_source(attempt=1)
+    assert source.actions["poll"].fixed is not None
+    assert source.actions["poll"].fixed.source_event_id == 1
+    assert [e for e in await _not_started_compact(1) if e.action_ref == "poll"] == []
+    assert await _not_started_detailed(1) == []
+
+
+@pytest.mark.anyio
+async def test_later_attempt_not_started_shows_failed_and_offers_no_stale_result() -> (
+    None
+):
+    source = await _not_started_rerun_source(attempt=2)
+    assert source.actions["poll"].fixed is None
+
+    (row,) = [e for e in await _not_started_compact(2) if e.action_ref == "poll"]
+    assert row.status is WorkflowExecutionEventStatus.FAILED
+    assert row.action_error is not None
+    assert "Attempt 2 did not start" in row.action_error.message
+    assert row.action_result is None
+
+    events = await _not_started_detailed(2)
     assert [e.event_type for e in events] == [
         WorkflowEventType.ACTIVITY_TASK_SCHEDULED,
         WorkflowEventType.ACTIVITY_TASK_COMPLETED,

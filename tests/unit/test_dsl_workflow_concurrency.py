@@ -789,9 +789,12 @@ async def test_run_throttle_keeps_a_fan_out_at_the_org_limit_without_bounces() -
     task = ActionStatement(ref="item", action="core.transform.reshape")
     arg = cast(RunActionInput, MagicMock())
 
-    with patch(
-        "tracecat.dsl.workflow.workflow.execute_activity",
-        new=executor.execute_activity,
+    with (
+        patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
+        patch(
+            "tracecat.dsl.workflow.workflow.execute_activity",
+            new=executor.execute_activity,
+        ),
     ):
         results = await asyncio.gather(
             *(workflow._execute_action_activity_once(task, arg) for _ in range(200))
@@ -854,7 +857,10 @@ async def test_only_a_waking_run_asks_to_be_queued(wake_enabled: bool) -> None:
     execute_activity = AsyncMock(return_value={"ok": True})
     task = ActionStatement(ref="item", action="core.transform.reshape")
 
-    with patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity):
+    with (
+        patch("tracecat.dsl.workflow.workflow.patched", return_value=False),
+        patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity),
+    ):
         await workflow._execute_action_activity_once(task, cast(RunActionInput, arg))
 
     sent_call = execute_activity.await_args

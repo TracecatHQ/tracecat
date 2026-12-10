@@ -219,15 +219,15 @@ ATTRIBUTION_SCENARIOS: tuple[_AttributionScenario, ...] = (
         ),
     ),
     _AttributionScenario(
-        id="executor.backend_initialization.non_retryable",
+        id="executor.backend_initialization.retryable",
         topology=_Topology.SINGLE_ACTION,
         fault_point=_FaultPoint.EXECUTOR_BACKEND,
         fault="RuntimeError",
         root=_ExecutionExpectation(_FAILED, RuntimeErrorOwner.PLATFORM),
         envelope_owners=frozenset({RuntimeErrorOwner.PLATFORM}),
         kind=RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED,
-        retry_disposition=RetryDisposition.NON_RETRYABLE,
-        attempts=1,
+        retry_disposition=RetryDisposition.RETRYABLE,
+        attempts=3,
         runner=_executor_boundary_runner("backend_initialization"),
     ),
     _AttributionScenario(

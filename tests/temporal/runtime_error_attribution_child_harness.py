@@ -312,9 +312,13 @@ async def run_missing_subflow_with_cancelled_sibling_preserves_causal_owner(
     slow_cancelled = asyncio.Event()
 
     async def dispatch_slow_action(
-        *, backend: object, input: object, max_concurrency: int | None = None
+        *,
+        backend: object,
+        input: object,
+        max_concurrency: int | None = None,
+        ctx: object | None = None,
     ) -> object:
-        del backend, input
+        del backend, input, max_concurrency, ctx
         slow_started.set()
         try:
             await asyncio.Event().wait()

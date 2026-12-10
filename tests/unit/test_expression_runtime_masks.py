@@ -356,7 +356,7 @@ async def test_invocations_isolate_masks_and_restore_parent(
                         retry_policy=ActionRetryPolicy(),
                     )
                 ),
-                Mock(role=Mock(organization_id="synthetic")),
+                service.DispatchActionContext(role=Mock(organization_id="synthetic")),
             )
         assert ctx_secret_masks.get() is masks
         return str(caught.value)
@@ -402,7 +402,7 @@ async def test_invocation_preserves_derived_masks_on_failure(
         await service.invoke_once(
             backend,
             Mock(task=Mock(action="testing.probe", retry_policy=ActionRetryPolicy())),
-            Mock(role=Mock(organization_id="synthetic")),
+            service.DispatchActionContext(role=Mock(organization_id="synthetic")),
         )
     assert ENCODED not in str(caught.value)
     assert SECRET not in str(caught.value)

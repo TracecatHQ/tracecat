@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+from cryptography.fernet import InvalidToken
+from pydantic import ValidationError
 from temporalio.exceptions import ApplicationError
+from tracecat_ee.secrets.errors import SecretResolutionError
+from tracecat_ee.tunnels.routing import TunnelRouteError
 
 from tracecat import config
+from tracecat.db.exceptions import DatabasePoolAcquisitionOrderError
 from tracecat.exceptions import (
     EntitlementRequired,
     ExecutionError,
     LoopExecutionError,
     ScopeDeniedError,
+    TracecatException,
     TracecatExpressionError,
 )
 from tracecat.executor.registry_artifacts import (
@@ -21,6 +27,7 @@ from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorClassification,
     RuntimeErrorKind,
+    TracecatRuntimeError,
     select_error_classification,
 )
 from tracecat.sandbox.exceptions import (
@@ -29,6 +36,7 @@ from tracecat.sandbox.exceptions import (
     sandbox_resource_limit_message,
 )
 from tracecat.sandbox.types import SandboxErrorCode
+from tracecat.secrets.enums import SecretResolutionErrorCode
 from tracecat.storage.utils import is_retryable_storage_transport_error
 from tracecat.temporal.errors import (
     extract_error_classification,
@@ -49,6 +57,8 @@ def chained_error_classification(
     ``RegistryArtifactCacheCapacityError``, so it must be matched first.
     """
     for cause in iter_error_chain(error):
+        if isinstance(cause, TracecatRuntimeError):
+            return cause.classification
         if isinstance(cause, ExecutionError) and cause.classification is not None:
             return cause.classification
         if isinstance(cause, EntitlementRequired):
@@ -227,6 +237,80 @@ def classify_execute_action_error(
     )
 
 
+# Explicit permanent external-secret failure codes (mirrors agent prep policy).
+# Unmapped, new, or ambiguous codes (e.g. ASSUME_ROLE_FAILED, AUTH_FAILED,
+# UNKNOWN) are treated as retryable platform I/O failures.
+_PERMANENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
+    {
+        SecretResolutionErrorCode.STORE_DISABLED,
+        SecretResolutionErrorCode.STORE_NOT_AUTHORIZED,
+        SecretResolutionErrorCode.ACCESS_DENIED,
+        SecretResolutionErrorCode.NOT_FOUND,
+        SecretResolutionErrorCode.DECRYPTION_FAILED,
+        SecretResolutionErrorCode.BINARY_VALUE,
+        SecretResolutionErrorCode.MALFORMED_JSON,
+        SecretResolutionErrorCode.MISSING_FIELD,
+        SecretResolutionErrorCode.NON_STRING_FIELD,
+        SecretResolutionErrorCode.INVALID_MAPPING,
+        SecretResolutionErrorCode.REGION_MISMATCH,
+        SecretResolutionErrorCode.INVALID_REFERENCE,
+        SecretResolutionErrorCode.CREDENTIAL_MISSING,
+    }
+)
+
+_NON_PLATFORM_PREPARE_EXCEPTIONS: tuple[type[Exception], ...] = (
+    TracecatException,
+    ValidationError,
+    InvalidToken,
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    LookupError,
+    DatabasePoolAcquisitionOrderError,
+)
+
+
+def classify_prepare_shared_context_error(
+    error: Exception,
+) -> RuntimeErrorClassification | None:
+    """Classify platform I/O failures during action context preparation.
+
+    Returns a retryable platform classification for transient I/O faults (DB,
+    pool, network, external secret store transport, AWS STS transport, or tunnel
+    gateway DNS lookup), and ``None`` for user, configuration, validation, or
+    already-classified errors so they keep their existing failure behavior.
+    """
+    if chained_error_classification(error) is not None:
+        return None
+    if isinstance(error, SecretResolutionError):
+        if error.code in _PERMANENT_SECRET_RESOLUTION_ERROR_CODES:
+            return None
+        return RuntimeErrorClassification.platform(
+            kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
+            message="Tracecat could not prepare the action context",
+            retry_disposition=RetryDisposition.RETRYABLE,
+            cause=error,
+        )
+    if isinstance(error, TunnelRouteError):
+        if isinstance(error.__cause__, OSError):
+            return RuntimeErrorClassification.platform(
+                kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
+                message="Tracecat could not prepare the action context",
+                retry_disposition=RetryDisposition.RETRYABLE,
+                cause=error,
+            )
+        return None
+    if isinstance(error, _NON_PLATFORM_PREPARE_EXCEPTIONS):
+        return None
+    return RuntimeErrorClassification.platform(
+        kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
+        message="Tracecat could not prepare the action context",
+        retry_disposition=RetryDisposition.RETRYABLE,
+        cause=error,
+    )
+
+
 def executor_backend_initialization_error_classification(
     error: Exception,
 ) -> RuntimeErrorClassification:
@@ -234,7 +318,7 @@ def executor_backend_initialization_error_classification(
     return RuntimeErrorClassification.platform(
         kind=RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED,
         message="Tracecat could not initialize the action executor",
-        retry_disposition=RetryDisposition.NON_RETRYABLE,
+        retry_disposition=RetryDisposition.RETRYABLE,
         cause=error,
     )
 

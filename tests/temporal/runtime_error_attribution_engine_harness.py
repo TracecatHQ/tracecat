@@ -123,9 +123,13 @@ async def run_engine_terminal_status_does_not_set_error_owner(
     started = asyncio.Event()
 
     async def blocking_dispatch(
-        *, backend: object, input: object, max_concurrency: int | None = None
+        *,
+        backend: object,
+        input: object,
+        max_concurrency: int | None = None,
+        ctx: object | None = None,
     ) -> object:
-        del backend, input, max_concurrency
+        del backend, input, max_concurrency, ctx
         started.set()
         await asyncio.Future[None]()
         raise AssertionError("Blocking dispatch unexpectedly resumed")

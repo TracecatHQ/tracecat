@@ -161,6 +161,7 @@ class FakeActions:
         backend: Any,
         input: RunActionInput,
         max_concurrency: int | None = None,
+        ctx: Any = None,
     ) -> dict[str, str]:
         del backend
         role = ctx_role.get()

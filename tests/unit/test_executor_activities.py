@@ -14,14 +14,18 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import sentry_sdk
 from aiohttp import ClientPayloadError
-from botocore.exceptions import HTTPClientError
+from botocore.exceptions import EndpointConnectionError, HTTPClientError
 from opentelemetry.propagate import get_global_textmap, set_global_textmap
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
+from sentry_sdk.transport import Transport
+from sentry_sdk.types import Event
+from sqlalchemy.exc import OperationalError
 from temporalio.exceptions import (
     ActivityError,
     ApplicationError,
@@ -29,6 +33,7 @@ from temporalio.exceptions import (
 from temporalio.exceptions import (
     CancelledError as TemporalCancelledError,
 )
+from tracecat_ee.secrets.errors import SecretResolutionError
 
 from tracecat import config
 from tracecat.agent.backends.default import DefaultBackend
@@ -61,21 +66,29 @@ from tracecat.exceptions import (
     EntitlementRequired,
     ExecutionError,
     LoopExecutionError,
+    RateLimitExceeded,
     TracecatNotFoundError,
     TracecatValidationError,
 )
 from tracecat.executor import activities as executor_activities
+from tracecat.executor import service as executor_service
 from tracecat.executor.activities import ExecutorActivities
 from tracecat.executor.registry_artifacts import (
     RegistryArtifactExtractionError,
 )
-from tracecat.executor.schemas import ExecutorActionErrorInfo
+from tracecat.executor.schemas import (
+    ActionImplementation,
+    ExecutorActionErrorInfo,
+    ExecutorResultSuccess,
+)
+from tracecat.executor.types import NotStarted, parse_not_started
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.observability.otel import (
     initialize_platform_tracing,
     shutdown_platform_tracing,
 )
+from tracecat.observability.sentry import SentryTag, initialize_worker_sentry
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.runtime.errors import (
     RetryDisposition,
@@ -83,6 +96,8 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
     RuntimeErrorOwner,
 )
+from tracecat.secrets.enums import SecretResolutionErrorCode
+from tracecat.secrets.types import ActionSecrets
 from tracecat.storage.backends import s3 as s3_storage_module
 from tracecat.storage.backends.s3 import S3ObjectStorage
 from tracecat.storage.blob import StorageUploadError
@@ -498,7 +513,7 @@ class TestExecuteActionActivity:
             classification.kind
             is RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED
         )
-        assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
         assert exc_info.value.type == classification.kind.value
         assert "backend diagnostic" not in exc_info.value.message
         activity_mocks.dispatch.assert_not_awaited()
@@ -1723,3 +1738,727 @@ class TestProbeStdioMCPConnectionActivity:
 
         assert result.success is False
         assert result.message == "MCP integration probe result could not be persisted"
+
+
+class _CapturingSentryTransport(Transport):
+    """In-memory Sentry transport for verifying milestone event capture."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list[Event] = []
+
+    def capture_envelope(self, envelope: object) -> None:
+        items = getattr(envelope, "items", ())
+        for item in items:
+            if getattr(item, "type", None) == "event":
+                event = item.get_event()
+                if event is not None:
+                    self.events.append(event)
+
+
+class TestExecuteActionNotStarted:
+    """Tests for typed NotStarted returns, counter boundaries, and telemetry."""
+
+    @pytest.mark.anyio
+    async def test_failure_before_dispatch_returns_not_started_when_opted_in(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+    ) -> None:
+        """Backend initialization failure with opt-in returns NotStarted(attempt)."""
+        activity_mocks.activity.info.return_value = MagicMock(
+            attempt=2,
+            task_queue="shared-action-queue",
+            start_to_close_timeout=None,
+            schedule_to_close_timeout=None,
+        )
+        activity_mocks.backend.side_effect = RuntimeError("backend unavailable")
+        opted_in = mock_run_action_input.model_copy(update={"return_not_started": True})
+
+        result = await ExecutorActivities.execute_action_activity(opted_in, mock_role)
+
+        assert result == NotStarted(attempt=2)
+        activity_mocks.dispatch.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_materialize_transport_error_returns_not_started_when_opted_in(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Retryable storage transport error during input materialization returns NotStarted."""
+        from tracecat.temporal.errors import application_error_from_classification
+
+        classification = RuntimeErrorClassification.platform(
+            kind=RuntimeErrorKind.STORAGE_MATERIALIZATION_TRANSPORT_UNAVAILABLE,
+            message="Tracecat could not retrieve stored workflow data",
+            retry_disposition=RetryDisposition.RETRYABLE,
+        )
+        monkeypatch.setattr(
+            executor_activities,
+            "materialize_context",
+            AsyncMock(
+                side_effect=application_error_from_classification(classification)
+            ),
+        )
+        opted_in = mock_run_action_input.model_copy(update={"return_not_started": True})
+
+        result = await ExecutorActivities.execute_action_activity(opted_in, mock_role)
+
+        assert result == NotStarted(attempt=1)
+        activity_mocks.dispatch.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_materialize_non_retryable_error_still_raises_when_opted_in(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Non-retryable storage integrity error during materialization raises as today."""
+        from tracecat.temporal.errors import application_error_from_classification
+
+        classification = RuntimeErrorClassification.platform(
+            kind=RuntimeErrorKind.STORAGE_MATERIALIZATION_INVALID_DATA,
+            message="Tracecat could not retrieve stored workflow data",
+            retry_disposition=RetryDisposition.NON_RETRYABLE,
+        )
+        monkeypatch.setattr(
+            executor_activities,
+            "materialize_context",
+            AsyncMock(
+                side_effect=application_error_from_classification(classification)
+            ),
+        )
+        opted_in = mock_run_action_input.model_copy(update={"return_not_started": True})
+
+        with pytest.raises(ApplicationError) as exc_info:
+            await ExecutorActivities.execute_action_activity(opted_in, mock_role)
+
+        assert exc_info.value.non_retryable is True
+
+    @pytest.mark.anyio
+    async def test_caller_not_opted_in_raises_error_instead_of_not_started(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        activity_mocks: SimpleNamespace,
+    ) -> None:
+        """Callers that do not set return_not_started get the existing ApplicationError."""
+        assert mock_run_action_input.return_not_started is False
+        activity_mocks.backend.side_effect = RuntimeError("backend unavailable")
+
+        with pytest.raises(ApplicationError) as exc_info:
+            await ExecutorActivities.execute_action_activity(
+                mock_run_action_input, mock_role
+            )
+
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert (
+            classification.kind
+            is RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED
+        )
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
+
+    @pytest.mark.anyio
+    async def test_prepare_shared_context_io_failure_returns_not_started(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """DB outage during resolve_shared_action_context returns NotStarted."""
+        mock_activity = MagicMock()
+        mock_activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            start_to_close_timeout=None,
+            schedule_to_close_timeout=None,
+        )
+        monkeypatch.setattr(executor_activities, "activity", mock_activity)
+        monkeypatch.setattr(
+            executor_activities,
+            "get_executor_backend",
+            MagicMock(return_value=MagicMock()),
+        )
+        monkeypatch.setattr(
+            executor_service.registry_resolver, "prefetch_lock", AsyncMock()
+        )
+        monkeypatch.setattr(
+            executor_service,
+            "resolve_shared_action_context",
+            AsyncMock(
+                side_effect=OperationalError("SELECT 1", {}, Exception("db down"))
+            ),
+        )
+        opted_in = mock_run_action_input.model_copy(update={"return_not_started": True})
+
+        result = await ExecutorActivities.execute_action_activity(opted_in, mock_role)
+
+        assert result == NotStarted(attempt=1)
+
+    @pytest.mark.anyio
+    async def test_project_secret_env_sts_transport_error_returns_not_started_without_leaking_secret(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Transient AWS STS transport error inside project_secret_env returns NotStarted."""
+        secret_canary = "super-secret-sts-canary-value"
+        mock_activity = MagicMock()
+        mock_activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            start_to_close_timeout=None,
+            schedule_to_close_timeout=None,
+        )
+        monkeypatch.setattr(executor_activities, "activity", mock_activity)
+        monkeypatch.setattr(
+            executor_activities,
+            "get_executor_backend",
+            MagicMock(return_value=MagicMock()),
+        )
+        monkeypatch.setattr(
+            executor_service.registry_resolver, "prefetch_lock", AsyncMock()
+        )
+        monkeypatch.setattr(
+            executor_service.registry_resolver,
+            "resolve_action",
+            AsyncMock(
+                return_value=ActionImplementation(
+                    type="udf", action_name="core.http_request"
+                )
+            ),
+        )
+        monkeypatch.setattr(
+            executor_service.registry_resolver,
+            "collect_action_secrets_from_manifest",
+            AsyncMock(return_value=set()),
+        )
+        monkeypatch.setattr(
+            executor_service.secrets_manager,
+            "resolve_action_secrets",
+            AsyncMock(
+                return_value=ActionSecrets(values={"aws": {"TOKEN": secret_canary}})
+            ),
+        )
+        monkeypatch.setattr(
+            executor_service,
+            "get_workspace_variables",
+            AsyncMock(return_value={}),
+        )
+        monkeypatch.setattr(
+            executor_service,
+            "project_secret_env",
+            AsyncMock(
+                side_effect=EndpointConnectionError(
+                    endpoint_url=f"https://sts.example.com/{secret_canary}"
+                )
+            ),
+        )
+
+        # Opted in -> NotStarted
+        opted_in = mock_run_action_input.model_copy(update={"return_not_started": True})
+        result = await ExecutorActivities.execute_action_activity(opted_in, mock_role)
+        assert result == NotStarted(attempt=1)
+
+        # Not opted in -> raises classified platform error without leaking the canary
+        with pytest.raises(ApplicationError) as exc_info:
+            await ExecutorActivities.execute_action_activity(
+                mock_run_action_input, mock_role
+            )
+        assert secret_canary not in str(exc_info.value)
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert classification.owner is RuntimeErrorOwner.PLATFORM
+        assert classification.kind is RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
+
+    @pytest.mark.anyio
+    async def test_bind_action_context_and_permanent_prepare_errors_never_return_not_started(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """bind_action_context and permanent/user prepare failures raise even when opted in."""
+        mock_activity = MagicMock()
+        mock_activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            start_to_close_timeout=None,
+            schedule_to_close_timeout=None,
+        )
+        monkeypatch.setattr(executor_activities, "activity", mock_activity)
+        monkeypatch.setattr(
+            executor_activities,
+            "get_executor_backend",
+            MagicMock(return_value=MagicMock()),
+        )
+        monkeypatch.setattr(
+            executor_service.registry_resolver, "prefetch_lock", AsyncMock()
+        )
+        opted_in = mock_run_action_input.model_copy(update={"return_not_started": True})
+
+        # 1. Permanent SecretResolutionError -> raises (USER)
+        monkeypatch.setattr(
+            executor_service,
+            "resolve_shared_action_context",
+            AsyncMock(
+                side_effect=SecretResolutionError(
+                    SecretResolutionErrorCode.NOT_FOUND,
+                    alias="svc",
+                    environment="test",
+                    provider_label="AWS",
+                )
+            ),
+        )
+        with pytest.raises(ApplicationError) as exc_info:
+            await ExecutorActivities.execute_action_activity(opted_in, mock_role)
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert classification.owner is RuntimeErrorOwner.USER
+
+        # 2. bind_action_context failure -> raises (USER)
+        monkeypatch.setattr(
+            executor_service,
+            "resolve_shared_action_context",
+            AsyncMock(return_value=MagicMock()),
+        )
+        monkeypatch.setattr(
+            executor_service,
+            "bind_action_context",
+            MagicMock(side_effect=RuntimeError("expression eval error")),
+        )
+        with pytest.raises(ApplicationError) as bind_exc:
+            await ExecutorActivities.execute_action_activity(opted_in, mock_role)
+        bind_classification = extract_error_classification(bind_exc.value)
+        assert bind_classification is not None
+        assert bind_classification.owner is RuntimeErrorOwner.USER
+
+    @pytest.mark.anyio
+    async def test_for_each_iteration_0_prepare_failure_returns_not_started(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """for_each failure in prepare before any worker starts returns NotStarted."""
+        mock_activity = MagicMock()
+        mock_activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            start_to_close_timeout=None,
+            schedule_to_close_timeout=None,
+        )
+        monkeypatch.setattr(executor_activities, "activity", mock_activity)
+        backend = MagicMock(execute=AsyncMock())
+        monkeypatch.setattr(
+            executor_activities, "get_executor_backend", MagicMock(return_value=backend)
+        )
+        monkeypatch.setattr(
+            executor_service.registry_resolver, "prefetch_lock", AsyncMock()
+        )
+        monkeypatch.setattr(
+            executor_service,
+            "resolve_shared_action_context",
+            AsyncMock(
+                side_effect=OperationalError("SELECT 1", {}, Exception("db down"))
+            ),
+        )
+        loop_input = mock_run_action_input.model_copy(
+            update={
+                "return_not_started": True,
+                "task": mock_run_action_input.task.model_copy(
+                    update={"for_each": "${{ for var.item in TRIGGER.items }}"}
+                ),
+                "exec_context": {
+                    **mock_run_action_input.exec_context,
+                    "TRIGGER": InlineObject(data={"items": [0, 1, 2, 3]}),
+                },
+            }
+        )
+
+        result = await ExecutorActivities.execute_action_activity(loop_input, mock_role)
+
+        assert result == NotStarted(attempt=1)
+        backend.execute.assert_not_awaited()
+
+    @pytest.mark.anyio
+    async def test_for_each_iteration_3_failure_raises_error_not_not_started(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Once iterations 0..2 started, a platform failure at iteration 3 raises."""
+        mock_activity = MagicMock()
+        mock_activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            start_to_close_timeout=None,
+            schedule_to_close_timeout=None,
+        )
+        monkeypatch.setattr(executor_activities, "activity", mock_activity)
+        monkeypatch.setattr(config, "TRACECAT__EXECUTOR_FOR_EACH_MAX_CONCURRENCY", 1)
+        monkeypatch.setattr(
+            executor_service.registry_resolver, "prefetch_lock", AsyncMock()
+        )
+
+        # Force each iteration to re-resolve shared context (refresh_at in the past)
+        # so iteration 3 hits a prepare-stage platform error after 0..2 ran.
+        resolve_calls = 0
+
+        async def resolve_shared(
+            inp: RunActionInput, role: Role
+        ) -> executor_service.SharedActionContext:
+            nonlocal resolve_calls
+            resolve_calls += 1
+            if resolve_calls == 4:
+                raise OperationalError("SELECT 1", {}, Exception("db down"))
+            return executor_service.SharedActionContext(
+                action_impl=ActionImplementation(
+                    type="udf", action_name="core.http_request"
+                ),
+                argument_plan=executor_service.ActionArgumentPlan.build(
+                    "core.http_request", inp.task.args
+                ),
+                provenance=None,
+                secrets={},
+                variables={},
+                secret_projection=executor_service.SecretEnvProjection(
+                    env={}, mask_values=set()
+                ),
+                mask_values=None,
+                tunnel_target=None,
+                refresh_at=datetime(2000, 1, 1, tzinfo=UTC),
+            )
+
+        monkeypatch.setattr(
+            executor_service, "resolve_shared_action_context", resolve_shared
+        )
+        monkeypatch.setattr(
+            executor_service,
+            "_mint_action_executor_token",
+            MagicMock(return_value="tok"),
+        )
+        backend = MagicMock(
+            execute=AsyncMock(return_value=ExecutorResultSuccess(result={"ok": True}))
+        )
+        monkeypatch.setattr(
+            executor_activities, "get_executor_backend", MagicMock(return_value=backend)
+        )
+        loop_input = mock_run_action_input.model_copy(
+            update={
+                "return_not_started": True,
+                "task": mock_run_action_input.task.model_copy(
+                    update={"for_each": "${{ for var.item in TRIGGER.items }}"}
+                ),
+                "exec_context": {
+                    **mock_run_action_input.exec_context,
+                    "TRIGGER": InlineObject(data={"items": [0, 1, 2, 3]}),
+                },
+            }
+        )
+
+        with pytest.raises(ApplicationError) as exc_info:
+            await ExecutorActivities.execute_action_activity(loop_input, mock_role)
+
+        assert backend.execute.await_count == 3
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert classification.owner is RuntimeErrorOwner.PLATFORM
+        assert classification.kind is RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED
+
+    @pytest.mark.anyio
+    async def test_rate_limit_redispatch_after_start_does_not_return_not_started(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """One DispatchActionContext spans rate-limit re-dispatches."""
+        mock_activity = MagicMock()
+        mock_activity.info.return_value = MagicMock(
+            attempt=1,
+            task_queue="shared-action-queue",
+            start_to_close_timeout=None,
+            schedule_to_close_timeout=None,
+        )
+        monkeypatch.setattr(executor_activities, "activity", mock_activity)
+        monkeypatch.setattr(
+            executor_activities,
+            "wait_exponential",
+            lambda **_kwargs: lambda _state: 0.0,
+        )
+        monkeypatch.setattr(
+            executor_activities,
+            "get_executor_backend",
+            MagicMock(return_value=MagicMock()),
+        )
+
+        calls = 0
+
+        async def fake_dispatch(
+            *,
+            backend: object,
+            input: RunActionInput,
+            max_concurrency: int | None = None,
+            ctx: executor_service.DispatchActionContext | None = None,
+        ) -> object:
+            nonlocal calls
+            del backend, input, max_concurrency
+            assert ctx is not None
+            calls += 1
+            if calls == 1:
+                ctx.invocations_started += 1
+                raise RateLimitExceeded()
+            raise executor_service._PreparePlatformError(
+                RuntimeErrorClassification.platform(
+                    kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
+                    message="Tracecat could not prepare the action context",
+                    retry_disposition=RetryDisposition.RETRYABLE,
+                )
+            )
+
+        monkeypatch.setattr(executor_activities, "dispatch_action", fake_dispatch)
+        opted_in = mock_run_action_input.model_copy(update={"return_not_started": True})
+
+        with pytest.raises(ApplicationError):
+            await ExecutorActivities.execute_action_activity(opted_in, mock_role)
+        assert calls == 2
+
+    @pytest.mark.anyio
+    async def test_not_started_emits_retry_metric_and_milestone_sentry_events(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """NotStarted emits metrics on every round and Sentry only at rounds 1, 5, 20."""
+        reader = InMemoryMetricReader()
+        meter = MeterProvider(metric_readers=[reader]).get_meter("test")
+        monkeypatch.setattr(
+            executor_activities, "_ACTIONS", meter.create_counter("executor.actions")
+        )
+        monkeypatch.setattr(
+            executor_activities,
+            "_NOT_STARTED_RETRIES",
+            meter.create_counter("executor.actions.not_started_retries"),
+        )
+        transport = _CapturingSentryTransport()
+        initialize_worker_sentry(
+            dsn="https://public@example.com/1",
+            environment="test",
+            release="0.0.0-test",
+            transport=transport,
+        )
+        try:
+            mock_activity = MagicMock()
+            mock_activity.in_activity.return_value = True
+            mock_activity.info.return_value = MagicMock(
+                attempt=1,
+                activity_type="execute_action_activity",
+                workflow_type="DSLWorkflow",
+                task_queue="shared-action-queue",
+                start_to_close_timeout=None,
+                schedule_to_close_timeout=None,
+            )
+            monkeypatch.setattr(executor_activities, "activity", mock_activity)
+            monkeypatch.setattr("tracecat.observability.sentry.activity", mock_activity)
+            monkeypatch.setattr(
+                executor_activities,
+                "get_executor_backend",
+                MagicMock(side_effect=RuntimeError("backend down")),
+            )
+
+            # Rounds 1 (milestone), 2 (suppressed), 5 (milestone + sustained),
+            # 6 (suppressed), 20 (milestone + sustained).
+            for prior_attempts in (0, 1, 4, 5, 19):
+                opted_in = mock_run_action_input.model_copy(
+                    update={
+                        "return_not_started": True,
+                        "not_started_attempts": prior_attempts,
+                    }
+                )
+                result = await ExecutorActivities.execute_action_activity(
+                    opted_in, mock_role
+                )
+                assert result == NotStarted(attempt=1)
+        finally:
+            sentry_sdk.flush()
+            sentry_sdk.init(
+                dsn=None,
+                default_integrations=False,
+                auto_enabling_integrations=False,
+            )
+
+        data = reader.get_metrics_data()
+        metric_values: dict[tuple[str, tuple[tuple[str, str], ...]], int | float] = {}
+        for resource in data.resource_metrics if data else []:
+            for scope in resource.scope_metrics:
+                for metric in scope.metrics:
+                    for point in metric.data.data_points:
+                        if isinstance(point, NumberDataPoint):
+                            attrs = tuple(
+                                sorted(
+                                    (k, str(v))
+                                    for k, v in (point.attributes or {}).items()
+                                )
+                            )
+                            metric_values[(metric.name, attrs)] = point.value
+
+        assert metric_values[("executor.actions", (("outcome", "not_started"),))] == 5
+        assert (
+            metric_values[
+                (
+                    "executor.actions.not_started_retries",
+                    (
+                        (
+                            "error_kind",
+                            RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED.value,
+                        ),
+                    ),
+                )
+            ]
+            == 5
+        )
+
+        # Exactly 3 milestone events: rounds 1, 5, 20 (no double-captures, no spam).
+        assert len(transport.events) == 3
+        captured_tags: list[tuple[str, str, str]] = []
+        for event in transport.events:
+            tags = event.get("tags")
+            assert isinstance(tags, dict)
+            captured_tags.append(
+                (
+                    str(tags[SentryTag.ACTIVITY_ATTEMPT.value]),
+                    str(tags[SentryTag.RETRY_SUSTAINED.value]),
+                    str(tags[SentryTag.ERROR_KIND.value]),
+                )
+            )
+        assert captured_tags == [
+            (
+                "1",
+                "false",
+                RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED.value,
+            ),
+            (
+                "5",
+                "true",
+                RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED.value,
+            ),
+            (
+                "20",
+                "true",
+                RuntimeErrorKind.EXECUTOR_BACKEND_INITIALIZATION_FAILED.value,
+            ),
+        ]
+
+    @pytest.mark.anyio
+    async def test_sibling_action_runs_unblocked_during_not_started_wait(
+        self,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """NotStarted waits outside RunAdmission._on_busy and _run_throttle."""
+        from tracecat.admission.types import ConcurrencyResource
+        from tracecat.admission.waiting import RunAdmission
+        from tracecat.dsl import workflow as workflow_module
+        from tracecat.dsl.workflow import DSLWorkflow
+
+        wf = DSLWorkflow.__new__(DSLWorkflow)
+        wf.role = mock_role
+        wf.logger = MagicMock()
+        wf._admission_wake_enabled = False
+        wf._action_admission = RunAdmission(
+            resource=ConcurrencyResource.ACTIONS,
+            logger=wf.logger,
+        )
+        # Throttle width = 1: holding the semaphore during sleep would block the sibling.
+        wf._run_throttle = asyncio.Semaphore(1)
+
+        sleep_started = asyncio.Event()
+        release_sleep = asyncio.Event()
+        sibling_finished_during_wait = False
+
+        async def fake_sleep(_delay: timedelta) -> None:
+            sleep_started.set()
+            await release_sleep.wait()
+
+        first_calls = 0
+
+        async def fake_execute_activity(
+            _name: str, *, args: tuple[RunActionInput, Role], **_kwargs: object
+        ) -> object:
+            nonlocal first_calls
+            run_input = args[0]
+            if run_input.task.ref == "stalled":
+                first_calls += 1
+                if first_calls == 1:
+                    return NotStarted(attempt=1).model_dump(mode="json")
+                return InlineObject(data={"ref": "stalled"}).model_dump(mode="json")
+            return InlineObject(data={"ref": "sibling"}).model_dump(mode="json")
+
+        monkeypatch.setattr(workflow_module.workflow, "patched", lambda _patch: True)
+        monkeypatch.setattr(
+            workflow_module.workflow, "execute_activity", fake_execute_activity
+        )
+        monkeypatch.setattr(workflow_module.workflow, "sleep", fake_sleep)
+        monkeypatch.setattr(
+            workflow_module.workflow,
+            "random",
+            lambda: SimpleNamespace(uniform=lambda a, _b: a),
+        )
+
+        stalled_task = mock_run_action_input.task.model_copy(update={"ref": "stalled"})
+        sibling_task = mock_run_action_input.task.model_copy(update={"ref": "sibling"})
+        stalled_input = mock_run_action_input.model_copy(update={"task": stalled_task})
+        sibling_input = mock_run_action_input.model_copy(update={"task": sibling_task})
+
+        stalled_fut = asyncio.create_task(
+            wf._execute_action_activity_once(stalled_task, stalled_input)
+        )
+        await sleep_started.wait()
+        # Admission must NOT be marked blocked, and the sibling must finish while
+        # the stalled action is still waiting in NotStarted backoff.
+        assert wf._action_admission._blocked is False
+        sibling_result = await wf._execute_action_activity_once(
+            sibling_task, sibling_input
+        )
+        sibling_finished_during_wait = not stalled_fut.done()
+        release_sleep.set()
+        stalled_result = await stalled_fut
+
+        assert sibling_finished_during_wait is True
+        assert sibling_result == InlineObject(data={"ref": "sibling"}).model_dump(
+            mode="json"
+        )
+        assert stalled_result == InlineObject(data={"ref": "stalled"}).model_dump(
+            mode="json"
+        )
+
+    def test_parse_not_started_rejects_malformed_and_inline_action_outputs(
+        self,
+    ) -> None:
+        """Only host-built top-level NotStarted payloads parse; user InlineObjects do not."""
+        assert parse_not_started(NotStarted(attempt=2)) == NotStarted(attempt=2)
+        assert parse_not_started(
+            {"type": "tracecat.executor.not_started", "attempt": 1}
+        ) == NotStarted(attempt=1)
+        assert (
+            parse_not_started({"type": "tracecat.executor.not_started", "attempt": 0})
+            is None
+        )
+        assert parse_not_started({"type": "tracecat.executor.not_started"}) is None
+        spoofed_action_output = InlineObject(
+            data={"type": "tracecat.executor.not_started", "attempt": 1}
+        ).model_dump(mode="json")
+        assert parse_not_started(spoofed_action_output) is None
