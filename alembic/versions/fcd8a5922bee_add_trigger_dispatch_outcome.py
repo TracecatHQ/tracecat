@@ -1,7 +1,7 @@
 """Add trigger_dispatch_outcome table for per-binding dispatch outcomes.
 
 Revision ID: fcd8a5922bee
-Revises: 3c1877c71824
+Revises: cf7e138f8f96
 Create Date: 2026-12-10 05:00:00.000000
 
 Expand-only, idempotent migration. Adds workspace-RLS table
@@ -20,7 +20,7 @@ from alembic import op
 from tracecat.db.tenant_rls import enable_workspace_table_rls, policy_name
 
 revision: str = "fcd8a5922bee"
-down_revision: str | None = "3c1877c71824"
+down_revision: str | None = "cf7e138f8f96"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

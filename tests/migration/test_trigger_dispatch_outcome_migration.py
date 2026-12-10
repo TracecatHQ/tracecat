@@ -26,7 +26,7 @@ from tracecat.db.models import (
 )
 
 MIGRATION_REVISION = "fcd8a5922bee"
-PREVIOUS_REVISION = "3c1877c71824"
+PREVIOUS_REVISION = "cf7e138f8f96"
 TABLE = "trigger_dispatch_outcome"
 _POSTGRESQL_ENUM_DIFFS = frozenset({"create_enum", "drop_enum", "change_enum_variants"})
 
