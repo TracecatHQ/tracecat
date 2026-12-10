@@ -101,8 +101,8 @@ jobs:
             BASE_SHA="HEAD~1"
           fi
           git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null
-          # Run the base-branch checker once it exists on BASE_SHA so a PR cannot
-          # weaken the gate in the same change that violates it.
+          # Prefer the base-branch checker once it exists on BASE_SHA so edits
+          # to the script itself cannot weaken the check in the same PR.
           if git cat-file -e "${BASE_SHA}:scripts/check_typing_hygiene.py" 2>/dev/null; then
             git show "${BASE_SHA}:scripts/check_typing_hygiene.py" > "${RUNNER_TEMP}/check_typing_hygiene.py"
             python -P "${RUNNER_TEMP}/check_typing_hygiene.py" --diff "${BASE_SHA}...HEAD"
