@@ -435,6 +435,112 @@ class TestErrorStringControlFlow:
             (60, "error-string-control-flow"),
         ]
 
+    def test_finally_loop_exits_pending_return_unmatched_throw_loop_carried_and_comp_boolop(
+        self,
+    ) -> None:
+        source = (
+            "def finally_taints_break(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    for _ in [1]:\n"
+            "        try:\n"
+            "            break\n"
+            "        finally:\n"
+            "            msg = str(exc)\n"
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+            "\n"
+            "def finally_clears_break(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    for _ in [1]:\n"
+            "        try:\n"
+            "            msg = str(exc)\n"
+            "            break\n"
+            "        finally:\n"
+            '            msg = "ok"\n'
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+            "\n"
+            "def finally_pending_return_no_normal_leak(exc: Exception, flag: bool) -> int:\n"
+            '    msg = "ok"\n'
+            "    try:\n"
+            "        if flag:\n"
+            "            msg = str(exc)\n"
+            "            return 500\n"
+            "    finally:\n"
+            "        pass\n"
+            '    if "timeout" in msg:\n'
+            "        return 504\n"
+            "    return 200\n"
+            "\n"
+            "def unmatched_exception_reaches_finally(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    try:\n"
+            "        msg = str(exc)\n"
+            "        work()\n"
+            '        msg = "ok"\n'
+            "    except KeyError:\n"
+            '        msg = "ok"\n'
+            "        return 400\n"
+            "    finally:\n"
+            '        if "timeout" in msg:\n'
+            "            return 504\n"
+            "    return 200\n"
+            "\n"
+            "def loop_carried_for_and_while(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    for _ in range(2):\n"
+            '        if "timeout" in msg:\n'
+            "            return 504\n"
+            "        msg = str(exc)\n"
+            '    other = "ok"\n'
+            '    while "timeout" not in other:\n'
+            "        other = str(exc)\n"
+            "    return 200\n"
+            "\n"
+            "def comp_short_circuit_and_ifexp(exc: Exception, enabled: bool) -> int:\n"
+            "    msg = str(exc)\n"
+            "    if [i for i in [1] if (enabled and (msg := 'ok')) or 'timeout' in msg]:\n"
+            "        return 504\n"
+            "    msg2 = str(exc)\n"
+            "    if [i for i in [1] if ((msg2 := 'ok') if enabled else True) and 'timeout' in msg2]:\n"
+            "        return 504\n"
+            "    return 200\n"
+            "\n"
+            "def finally_taints_continue_next_iter(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    for _ in range(2):\n"
+            "        try:\n"
+            '            if "timeout" in msg:\n'
+            "                return 504\n"
+            "            continue\n"
+            "        finally:\n"
+            "            msg = str(exc)\n"
+            "    return 200\n"
+            "\n"
+            "def catchall_base_exception_clears_finally(exc: Exception) -> int:\n"
+            '    msg = "ok"\n'
+            "    try:\n"
+            "        msg = str(exc)\n"
+            '        raise ValueError("boom")\n'
+            "    except BaseException:\n"
+            '        msg = "ok"\n'
+            "    finally:\n"
+            '        if "timeout" in msg:\n'
+            "            return 504\n"
+            "    return 200\n"
+        )
+        assert _rules(source) == [
+            (8, "error-string-control-flow"),
+            (46, "error-string-control-flow"),
+            (53, "error-string-control-flow"),
+            (57, "error-string-control-flow"),
+            (63, "error-string-control-flow"),
+            (66, "error-string-control-flow"),
+            (74, "error-string-control-flow"),
+        ]
+
     def test_ignores_logging_and_non_error_conditionals_and_tests(self) -> None:
         source = (
             "def f(name: str) -> None:\n"
