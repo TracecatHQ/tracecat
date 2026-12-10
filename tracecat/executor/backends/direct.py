@@ -14,6 +14,7 @@ from tracecat.auth.types import Role
 from tracecat.dsl.schemas import RunActionInput
 from tracecat.executor.action_runner import get_action_runner
 from tracecat.executor.backends.ephemeral import EphemeralBackend
+from tracecat.executor.platform_errors import RegistryArtifactLoadError
 from tracecat.executor.schemas import (
     ExecutorActionErrorInfo,
     ExecutorResult,
@@ -51,15 +52,9 @@ class DirectBackend(EphemeralBackend):
                 action=action_name,
                 action_origin=resolved_context.action_impl.origin,
             )
-            return ExecutorResultFailure(
-                error=ExecutorActionErrorInfo(
-                    type="RegistryError",
-                    message="No registry artifacts available for execution. "
-                    "Check that the registry is synced and the registry_lock is valid.",
-                    action_name=action_name,
-                    filename="<direct>",
-                    function="execute",
-                )
+            raise RegistryArtifactLoadError(
+                "No registry artifacts available for execution",
+                retryable=False,
             )
 
         if artifact_uris:

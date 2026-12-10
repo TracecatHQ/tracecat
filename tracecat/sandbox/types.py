@@ -15,6 +15,7 @@ class SandboxErrorCode(StrEnum):
     RESOURCE_LIMIT_EXCEEDED = "resource_limit_exceeded"
     WORKLOAD_FAILURE = "workload_failure"
     INFRASTRUCTURE_FAILURE = "infrastructure_failure"
+    PLATFORM_GATEWAY_UNAVAILABLE = "platform_gateway_unavailable"
 
 
 type IPNetwork = IPv4Network | IPv6Network

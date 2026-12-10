@@ -16,11 +16,13 @@ from tracecat.executor.registry_artifacts import (
     RegistryArtifactCacheCapacityError,
     RegistryArtifactCacheLeaseContentionError,
     RegistryArtifactExtractionError,
+    RegistryArtifactUriError,
 )
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorClassification,
     RuntimeErrorKind,
+    TracecatRuntimeError,
     select_error_classification,
 )
 from tracecat.sandbox.exceptions import (
@@ -49,6 +51,8 @@ def chained_error_classification(
     ``RegistryArtifactCacheCapacityError``, so it must be matched first.
     """
     for cause in iter_error_chain(error):
+        if isinstance(cause, TracecatRuntimeError):
+            return cause.classification
         if isinstance(cause, ExecutionError) and cause.classification is not None:
             return cause.classification
         if isinstance(cause, EntitlementRequired):
@@ -75,6 +79,13 @@ def chained_error_classification(
         if isinstance(cause, RegistryArtifactExtractionError):
             return RuntimeErrorClassification.platform(
                 kind=RuntimeErrorKind.EXECUTOR_REGISTRY_EXTRACTION_FAILED,
+                message="Tracecat could not load the action runtime",
+                retry_disposition=RetryDisposition.NON_RETRYABLE,
+                cause=cause,
+            )
+        if isinstance(cause, RegistryArtifactUriError):
+            return RuntimeErrorClassification.platform(
+                kind=RuntimeErrorKind.EXECUTOR_REGISTRY_ARTIFACT_UNAVAILABLE,
                 message="Tracecat could not load the action runtime",
                 retry_disposition=RetryDisposition.NON_RETRYABLE,
                 cause=cause,

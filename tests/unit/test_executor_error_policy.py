@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncpg
+import httpx
 import pytest
+from botocore.exceptions import EndpointConnectionError
+from sqlalchemy.exc import OperationalError
 
 from tracecat.exceptions import (
     EntitlementRequired,
@@ -11,8 +15,16 @@ from tracecat.exceptions import (
     TracecatExpressionError,
 )
 from tracecat.executor.error_policy import classify_execute_action_error
+from tracecat.executor.platform_errors import (
+    ActionGatewayUnavailableError,
+    PlatformConfigurationError,
+    PlatformDatabaseUnavailableError,
+    RegistryArtifactLoadError,
+    is_transient_db_error,
+)
 from tracecat.executor.registry_artifacts import (
     RegistryArtifactCacheLeaseContentionError,
+    RegistryArtifactUriError,
 )
 from tracecat.executor.schemas import ExecutorActionErrorInfo
 from tracecat.expressions.eval import get_iterables_from_expression
@@ -214,3 +226,117 @@ def test_invalid_for_each_expression_is_user_owned_expression_error() -> None:
     assert result.kind is RuntimeErrorKind.WORKFLOW_EXPRESSION_INVALID
     assert result.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert result.cause_type == "TracecatExpressionError"
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_kind", "expected_retry"),
+    [
+        pytest.param(
+            PlatformDatabaseUnavailableError(cause=TimeoutError("pool")),
+            RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
+            RetryDisposition.RETRYABLE,
+            id="platform-db",
+        ),
+        pytest.param(
+            PlatformConfigurationError("missing service key"),
+            RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,
+            RetryDisposition.NON_RETRYABLE,
+            id="platform-config",
+        ),
+        pytest.param(
+            RegistryArtifactLoadError(retryable=True),
+            RuntimeErrorKind.EXECUTOR_REGISTRY_ARTIFACT_UNAVAILABLE,
+            RetryDisposition.RETRYABLE,
+            id="artifact-load-retryable",
+        ),
+        pytest.param(
+            RegistryArtifactLoadError(retryable=False),
+            RuntimeErrorKind.EXECUTOR_REGISTRY_ARTIFACT_UNAVAILABLE,
+            RetryDisposition.NON_RETRYABLE,
+            id="artifact-load-non-retryable",
+        ),
+        pytest.param(
+            RegistryArtifactUriError("Invalid registry artifact URI"),
+            RuntimeErrorKind.EXECUTOR_REGISTRY_ARTIFACT_UNAVAILABLE,
+            RetryDisposition.NON_RETRYABLE,
+            id="artifact-uri-error",
+        ),
+        pytest.param(
+            ActionGatewayUnavailableError(),
+            RuntimeErrorKind.EXECUTOR_ACTION_GATEWAY_UNAVAILABLE,
+            RetryDisposition.RETRYABLE,
+            id="action-gateway-unavailable",
+        ),
+    ],
+)
+def test_typed_platform_errors_classify_as_platform(
+    error: Exception,
+    expected_kind: RuntimeErrorKind,
+    expected_retry: RetryDisposition,
+) -> None:
+    result = classify_execute_action_error(
+        _iteration_error(error, index=0),
+        action_name="core.noop",
+    )
+
+    assert result.owner is RuntimeErrorOwner.PLATFORM
+    assert result.kind is expected_kind
+    assert result.retry_disposition is expected_retry
+
+
+@pytest.mark.parametrize(
+    "third_party_error",
+    [
+        EndpointConnectionError(endpoint_url="https://example.invalid"),
+        httpx.ConnectError("connect refused"),
+        OSError("host io"),
+    ],
+    ids=["botocore", "httpx", "oserror"],
+)
+def test_third_party_exceptions_in_execution_error_stay_user_owned(
+    third_party_error: Exception,
+) -> None:
+    """Boundary rule: invoke/activity policy never type-sniffs third-party exceptions."""
+    result = classify_execute_action_error(
+        _iteration_error(third_party_error, index=0),
+        action_name="custom.action",
+    )
+
+    assert result.owner is RuntimeErrorOwner.USER
+    assert result.kind is RuntimeErrorKind.ACTION_EXECUTION_FAILED
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(
+            OperationalError(
+                "SELECT 1", {}, asyncpg.ConnectionFailureError("lost conn")
+            ),
+            True,
+            id="operational-wrapping-connection-failure",
+        ),
+        pytest.param(
+            asyncpg.CannotConnectNowError("starting up"),
+            True,
+            id="cannot-connect-now",
+        ),
+        pytest.param(
+            OperationalError(
+                "SELECT 1", {}, asyncpg.InvalidPasswordError("bad password")
+            ),
+            False,
+            id="operational-wrapping-invalid-password",
+        ),
+        pytest.param(
+            asyncpg.QueryCanceledError("statement timeout"),
+            False,
+            id="query-canceled-statement-timeout",
+        ),
+    ],
+)
+def test_is_transient_db_error_excludes_auth_and_statement_timeouts(
+    error: Exception,
+    expected: bool,
+) -> None:
+    assert is_transient_db_error(error) is expected
