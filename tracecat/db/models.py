@@ -2714,6 +2714,12 @@ class TriggerDispatchOutcome(Base):
     terminal drops with no matched bindings (paused trigger, no online
     bindings, or permanent matcher failure) persist a ``dropped`` record with
     ``binding_id IS NULL``.
+
+    Growth & retention: writes one row per matched ``(outbox_id, binding_id)``
+    (or one row-level drop row when no bindings matched). Rows are reclaimed on
+    workspace deletion via ``workspace_id`` ``ON DELETE CASCADE`` and indexed
+    by ``(workspace_id, created_at)`` for a follow-up scheduled retention/pruning
+    job.
     """
 
     __tablename__ = "trigger_dispatch_outcome"

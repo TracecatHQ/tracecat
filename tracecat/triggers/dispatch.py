@@ -500,13 +500,24 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
             ) in stopped_rows
         ]
         stopped_skipped: dict[int, list[BindingOutcome]] = {}
-        matched_stopped = await _matching_targets(
-            session,
-            stopped_ids,
-            rows=stopped_stubs,
-            match_errors={},
-            skipped_outcomes=stopped_skipped,
-        )
+        try:
+            async with session.begin_nested():
+                matched_stopped = await _matching_targets(
+                    session,
+                    stopped_ids,
+                    rows=stopped_stubs,
+                    match_errors={},
+                    skipped_outcomes=stopped_skipped,
+                )
+        except Exception as exc:
+            logger.warning(
+                "Matching targets for lease-expired stopped rows failed;"
+                " recording fallback lease-expired outcomes",
+                outbox_ids=stopped_ids,
+                error=_error_text(exc),
+            )
+            matched_stopped = {}
+            stopped_skipped = {}
         stopped_finalizations = [
             build_lease_expired_finalization(
                 stub,

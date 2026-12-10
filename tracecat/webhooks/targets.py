@@ -61,6 +61,7 @@ from tracecat.triggers.dispatch import (
 from tracecat.triggers.dispatch_outcomes import (
     NO_ONLINE_BINDINGS_ERROR,
     build_row_finalization,
+    payload_sensitive_values,
     persist_finalizations,
 )
 from tracecat.triggers.dispatch_types import (
@@ -217,7 +218,7 @@ async def start_webhook_targets(
         if isinstance(result, BaseException):
             if not isinstance(result, Exception):
                 raise result
-            error = _error_text(result)
+            error = _error_text(result, payload=event.payload)
             logger.warning(
                 "Webhook target did not start in the request; the dispatcher"
                 " retries it",
@@ -477,7 +478,7 @@ async def _start(
         except RETRYABLE_START_ERRORS:
             raise
         except PERMANENT_START_ERRORS as e:
-            err = _error_text(e)
+            err = _error_text(e, payload=event.payload)
             logger.error(
                 "Dropping webhook target that cannot start",
                 outbox_id=event.id,
@@ -671,6 +672,14 @@ def _run_entry(
     )
 
 
-def _error_text(error: BaseException) -> str:
-    """An error for logs and ``last_error``, with credentials redacted."""
-    return redact_sensitive_text(f"{type(error).__name__}: {error}")
+def _error_text(
+    error: BaseException,
+    *,
+    payload: dict[str, object] | None = None,
+) -> str:
+    """An error for logs and ``last_error``, with credentials and payload values redacted."""
+    sensitive_values = payload_sensitive_values(payload) if payload is not None else ()
+    return redact_sensitive_text(
+        f"{type(error).__name__}: {error}",
+        sensitive_values=sensitive_values,
+    )

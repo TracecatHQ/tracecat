@@ -44,6 +44,7 @@ from tracecat.db.models import (
     Trigger,
     TriggerBinding,
     TriggerDispatchOutcome,
+    Webhook,
     Workflow,
     WorkflowDefinition,
     Workspace,
@@ -83,6 +84,8 @@ from tracecat.triggers.dispatcher import (
     wait_for_trigger_events,
 )
 from tracecat.triggers.extensions import load_trigger_extensions
+from tracecat.triggers.handlers import webhook as webhook_handler
+from tracecat.triggers.handlers.webhook import WebhookEvent, store_webhook_event
 from tracecat.triggers.start import (
     AGENT_EVENT_NOTICE,
     AGENT_TABLE_ROW_NOTICE,
@@ -2740,16 +2743,58 @@ async def test_permanent_start_errors_chain_cap_and_oversize_record_dropped_and_
     starts: Starts,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Permanent start errors (full trigger chain and oversize payload ValueError)
-    persist dropped binding outcomes, classify undelivered, and emit owner alerts."""
-    fx = await _source_and_trigger(outbox, svc_workspace.id)
-    binding = await _bind_workflow(outbox, fx)
+    """Permanent start errors (full trigger chain and real oversized webhook
+    agent-event ValueError) persist dropped binding outcomes, classify
+    undelivered, and emit owner alerts."""
+    chain_fx = await _source_and_trigger(outbox, svc_workspace.id, prefix="chain/")
+    wf_binding = await _bind_workflow(outbox, chain_fx)
     full_chain = [uuid.uuid4() for _ in range(TRIGGER_CHAIN_MAX_LENGTH)]
-    chain_row = await _enqueue(outbox, fx, "in/chain-cap", chain=full_chain)
-    oversize_row = await _enqueue(outbox, fx, "in/oversize")
+    chain_row = await _enqueue(outbox, chain_fx, "chain/cap", chain=full_chain)
+
+    wh_trigger = Trigger(
+        workspace_id=svc_workspace.id,
+        kind="webhook",
+        name="Oversize webhook",
+        status="online",
+    )
+    preset = AgentPreset(
+        workspace_id=svc_workspace.id,
+        name="Oversize Triage",
+        slug=f"oversize-{uuid.uuid4().hex[:8]}",
+        model_name="m",
+        model_provider="p",
+    )
+    outbox.add_all([wh_trigger, preset])
+    await outbox.flush()
+    assert wf_binding.workflow_id is not None
+    outbox.add(
+        Webhook(
+            workspace_id=svc_workspace.id,
+            workflow_id=wf_binding.workflow_id,
+            trigger_id=wh_trigger.id,
+            awaitable=False,
+        )
+    )
+    agent_binding = TriggerBinding(
+        workspace_id=svc_workspace.id,
+        trigger_id=wh_trigger.id,
+        target_type="agent",
+        agent_preset_id=preset.id,
+        instruction="Triage this webhook.",
+    )
+    oversize_row = EventOutbox(
+        workspace_id=svc_workspace.id,
+        kind="webhook",
+        trigger_id=wh_trigger.id,
+        occurrence_key=secrets.token_hex(16),
+        payload=store_webhook_event(WebhookEvent(body={"text": "<" * 200_000})),
+    )
+    outbox.add_all([agent_binding, oversize_row])
     await outbox.commit()
 
-    starts.workflow.side_effect = ValueError("agent payload exceeds size limit")
+    monkeypatch.setattr(
+        webhook_handler, "is_org_entitled", AsyncMock(return_value=True)
+    )
     error_log = MagicMock()
     monkeypatch.setattr(dispatch.logger, "error", error_log)
     with _capture_outcome_metrics(monkeypatch) as reader:
@@ -2758,16 +2803,19 @@ async def test_permanent_start_errors_chain_cap_and_oversize_record_dropped_and_
     assert (result.delivered, result.partial, result.undelivered) == (2, 0, 2)
     assert await _row(outbox, chain_row.id) is None
     assert await _row(outbox, oversize_row.id) is None
+    starts.workflow.assert_not_awaited()
+    starts.agent.assert_not_awaited()
 
-    chain_rec = (await _outcomes(outbox, chain_row.id))[binding.id]
+    chain_rec = (await _outcomes(outbox, chain_row.id))[wf_binding.id]
     assert chain_rec.status == BindingOutcomeStatus.DROPPED.value
     assert chain_rec.last_error is not None and "TriggerChain" in chain_rec.last_error
 
-    oversize_rec = (await _outcomes(outbox, oversize_row.id))[binding.id]
+    oversize_rec = (await _outcomes(outbox, oversize_row.id))[agent_binding.id]
     assert oversize_rec.status == BindingOutcomeStatus.DROPPED.value
     assert (
         oversize_rec.last_error is not None
-        and "ValueError: agent payload exceeds size limit" in oversize_rec.last_error
+        and "ValueError:" in oversize_rec.last_error
+        and "too large for an agent message" in oversize_rec.last_error
     )
 
     assert _read_counter(
@@ -2781,6 +2829,65 @@ async def test_permanent_start_errors_chain_cap_and_oversize_record_dropped_and_
     assert len(alert_calls) == 2
     assert all(c.kwargs["reason"] == "permanent_drop" for c in alert_calls)
     assert all(c.kwargs["delivery_status"] == "undelivered" for c in alert_calls)
+
+
+async def test_claim_rows_falls_back_when_stopped_row_matching_fails(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If matching targets raises while finalizing a lease-expired final-attempt
+    row inside claim_rows, the savepoint rolls back only matching so the row is
+    still stopped with a fallback dropped outcome/alert and other rows still claim."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    expired_row = await _enqueue(
+        outbox,
+        fx,
+        "in/expired",
+        attempts=MAX_ATTEMPTS,
+        next_attempt_at=func.now() - timedelta(seconds=5),
+        last_error="previous timeout",
+    )
+    ready_row = await _enqueue(outbox, fx, "in/ready")
+    await outbox.commit()
+    expired_id = expired_row.id
+    ready_id = ready_row.id
+
+    async def _boom(*_args: Any, **_kwargs: Any) -> dict[int, list[Any]]:
+        raise RuntimeError("matcher blew up")
+
+    monkeypatch.setattr(dispatch, "_matching_targets", _boom)
+    error_log = MagicMock()
+    monkeypatch.setattr(dispatch.logger, "error", error_log)
+
+    with _capture_outcome_metrics(monkeypatch) as reader:
+        claimed = await claim_rows(outbox, [expired_id, ready_id])
+
+    assert [row.id for row in claimed] == [ready_id]
+    stopped = await _row(outbox, expired_id)
+    assert stopped is not None and stopped.next_attempt_at is None
+
+    (fallback_rec,) = await _all_outcomes(outbox, expired_id)
+    assert fallback_rec.binding_id is None
+    assert fallback_rec.status == BindingOutcomeStatus.DROPPED.value
+    assert fallback_rec.last_error == "previous timeout"
+
+    assert _read_counter(
+        reader, "triggers.dispatch.delivery_outcomes", ("status",)
+    ) == {("undelivered",): 1}
+    assert _read_counter(
+        reader, "triggers.dispatch.terminal_drops", ("reason", "delivery_status")
+    ) == {("lease_expired_at_cap", "undelivered"): 1}
+    alert_calls = [
+        c
+        for c in error_log.call_args_list
+        if c.kwargs.get("alert_type") == "trigger_dispatch_terminal_drop"
+    ]
+    assert len(alert_calls) == 1
+    assert alert_calls[0].kwargs["outbox_id"] == expired_id
+    assert alert_calls[0].kwargs["reason"] == "lease_expired_at_cap"
 
 
 async def test_object_storage_prefix_exclusion_does_not_alert_while_offline_match_does(
