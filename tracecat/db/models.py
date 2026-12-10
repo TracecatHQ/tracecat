@@ -5940,7 +5940,7 @@ class AgentUsageRollupCursor(Base):
     __tablename__ = "agent_usage_rollup_cursor"
     __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     last_seq: Mapped[int] = mapped_column(
         BigInteger,
         nullable=False,

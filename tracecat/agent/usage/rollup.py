@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from itertools import takewhile
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
@@ -50,6 +50,8 @@ async def roll_up_usage_batch(session: AsyncSession) -> int:
         The number of ledger rows added.
     """
     cursor = await _lock_cursor(session)
+    # Fail fast on a busy session row; the pass retries with the cursor unmoved.
+    await session.execute(text("SET LOCAL lock_timeout = '500ms'"))
     rows = (
         await session.execute(
             select(

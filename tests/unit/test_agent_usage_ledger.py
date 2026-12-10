@@ -263,6 +263,29 @@ async def test_concurrent_passes_wait_on_the_cursor_and_never_double_count(
     assert await _totals(usage_db, session_id) == (30, 15, 6, 3, Decimal("1.5"), 0)
 
 
+async def test_a_pass_blocked_on_a_session_row_times_out_and_retries(
+    usage_db: async_sessionmaker[AsyncSession],
+) -> None:
+    session_id = uuid.uuid4()
+    await _add_sessions(usage_db, session_id)
+    await _record(usage_db, session_id)
+    before = await _last_seq(usage_db)
+
+    async with usage_db() as holder:
+        await holder.execute(
+            sa.select(AgentSession.id)
+            .where(AgentSession.id == session_id)
+            .with_for_update()
+        )
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            await _pass(usage_db)
+        assert await _last_seq(usage_db) == before
+        await holder.rollback()
+
+    assert await _pass(usage_db) == 1
+    assert await _totals(usage_db, session_id) == (10, 5, 2, 1, Decimal("0.5"), 0)
+
+
 async def _partitions(session: AsyncSession) -> set[str]:
     rows = await session.execute(
         sa.text(

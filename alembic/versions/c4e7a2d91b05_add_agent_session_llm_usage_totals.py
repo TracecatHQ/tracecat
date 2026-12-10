@@ -256,7 +256,7 @@ def _create_agent_usage() -> None:
     op.execute(CREATE_PARTITIONS_SQL)
     op.create_table(
         "agent_usage_rollup_cursor",
-        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("id", sa.Integer(), autoincrement=False, nullable=False),
         sa.Column("last_seq", sa.BigInteger(), server_default="0", nullable=False),
         sa.Column(
             "updated_at",
