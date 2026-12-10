@@ -422,9 +422,20 @@ async def test_call_for_a_missing_session_is_recorded_without_totals(
         assert await _session_totals(session, session_id) is None
 
 
-async def _wait_until_blocked_by(session: AsyncSession, blocker_pid: int) -> None:
-    """Return once a backend waits on a lock held by ``blocker_pid``."""
-    for _ in range(200):
+async def _wait_until_blocked_by(
+    session: AsyncSession, blocker_pid: int, blocked: asyncio.Task[None]
+) -> None:
+    """Return once a backend waits on a lock held by ``blocker_pid``.
+
+    Fails when ``blocked`` finishes first, reporting the lock waits last seen
+    in this database so the failure names what it was waiting on instead.
+    """
+    lock_waits: list[tuple[int, list[int], str | None, str]] = []
+    while True:
+        # pg_stat_activity is cached for the rest of a transaction once read,
+        # so without this a backend that connects after the first poll (the
+        # recorder opens a new connection) is never seen waiting.
+        await session.execute(sa.text("SELECT pg_stat_clear_snapshot()"))
         waiting = await session.scalar(
             sa.text(
                 "SELECT count(*) FROM pg_stat_activity "
@@ -434,8 +445,21 @@ async def _wait_until_blocked_by(session: AsyncSession, blocker_pid: int) -> Non
         )
         if waiting:
             return
+        if blocked.done():
+            raise AssertionError(
+                "The recorder never waited on the session delete "
+                f"(deleter pid {blocker_pid}); last lock waits seen: {lock_waits}"
+            )
+        seen = await session.execute(
+            sa.text(
+                "SELECT pid, pg_blocking_pids(pid), wait_event, left(query, 200) "
+                "FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+        )
+        if rows := [tuple(row) for row in seen.tuples().all()]:
+            lock_waits = rows
         await asyncio.sleep(0.05)
-    raise AssertionError("The recorder never waited on the session delete")
 
 
 async def test_session_deleted_mid_write_keeps_the_ledger_row(
@@ -454,7 +478,7 @@ async def test_session_deleted_mid_write_keeps_the_ledger_row(
         recording = asyncio.create_task(
             _record_call(session_id, LLMUsage(input_tokens=5))
         )
-        await _wait_until_blocked_by(observer, deleter_pid)
+        await _wait_until_blocked_by(observer, deleter_pid, recording)
         await deleter.commit()
         await recording
 
