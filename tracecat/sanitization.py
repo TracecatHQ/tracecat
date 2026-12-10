@@ -8,10 +8,7 @@ from collections.abc import Iterable
 
 _URL_PATTERN = re.compile(r"\bhttps?://\S+", re.IGNORECASE)
 _URL_USERINFO_PATTERN = re.compile(r"^(https?://)[^/@]*@", re.IGNORECASE)
-_EMAIL_PATTERN = re.compile(
-    r"(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
-    re.I,
-)
+_EMAIL_RUN_PATTERN = re.compile(r"[A-Za-z0-9._%+@-]+")
 _BEARER_TOKEN_PATTERN = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]+")
 _BASIC_AUTH_PATTERN = re.compile(
     r"\b((?i:Basic)[ \t]+)([A-Za-z0-9+/]{2,}={0,2})(?![A-Za-z0-9+/=])"
@@ -32,9 +29,7 @@ _PEM_END_PATTERN = re.compile(
     r"-----END (?P<label>[A-Z0-9][A-Z0-9 ._/-]{0,63}?)-----",
     re.IGNORECASE,
 )
-_JWT_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])"
-)
+_JWT_RUN_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
 _SENSITIVE_VALUE_PATTERN = re.compile(
     r"(?i)(?P<prefix>['\"]?\b(?:api[ _-]?key|access[ _-]?token|refresh[ _-]?token|"
     r"id[ _-]?token|oauth[ _-]?token|client[ _-]?secret|private[ _-]?key|"
@@ -105,7 +100,7 @@ def redact_sensitive_text(
     sanitized = _BEARER_TOKEN_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _AUTHORIZATION_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
     sanitized = _COOKIE_VALUE_PATTERN.sub(r"\1[redacted]", sanitized)
-    sanitized = _JWT_PATTERN.sub("[redacted token]", sanitized)
+    sanitized = _redact_jwts(sanitized)
     # After JWT masking so `Basic <jwt>` does not strip the JWT header first,
     # and before key-value masking so `secret=Basic <b64>` redacts the token too.
     sanitized = _BASIC_AUTH_PATTERN.sub(_redact_basic_auth, sanitized)
@@ -113,7 +108,7 @@ def redact_sensitive_text(
     # After key-value masking, so a placeholder space cannot split a value.
     sanitized = _TRACECAT_API_KEY_PATTERN.sub("[redacted token]", sanitized)
     if redact_emails:
-        sanitized = _EMAIL_PATTERN.sub("[redacted email]", sanitized)
+        sanitized = _redact_emails(sanitized)
     return sanitized
 
 
@@ -150,6 +145,128 @@ def _redact_pem_blocks(text: str) -> str:
         return text
     parts.append(text[pos:])
     return "".join(parts)
+
+
+def _redact_jwts(text: str) -> str:
+    """Redact JWT-shaped tokens in O(n) time without polynomial regexes."""
+    if "eyJ" not in text:
+        return text
+    return _JWT_RUN_PATTERN.sub(_replace_jwt_run, text)
+
+
+def _replace_jwt_run(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if "eyJ" not in token or "." not in token:
+        return token
+    parts = token.split(".")
+    if len(parts) < 3:
+        return token
+    out: list[str] = []
+    i = 0
+    changed = False
+    while i < len(parts):
+        if i + 2 < len(parts) and parts[i + 1] and parts[i + 2]:
+            header = parts[i]
+            prefix = ""
+            matched = False
+            if header.startswith("eyJ") and len(header) > 3:
+                matched = True
+            else:
+                marker = header.find("-eyJ")
+                while marker != -1:
+                    if marker + 4 < len(header):
+                        prefix = header[: marker + 1]
+                        matched = True
+                        break
+                    marker = header.find("-eyJ", marker + 1)
+            if matched:
+                out.append(f"{prefix}[redacted token]")
+                i += 3
+                changed = True
+                continue
+        out.append(parts[i])
+        i += 1
+    return ".".join(out) if changed else token
+
+
+def _is_word_char(ch: str) -> bool:
+    return ch.isascii() and (ch.isalnum() or ch == "_")
+
+
+def _find_email_domain_end(domain: str) -> int | None:
+    """Return end index of the longest valid email domain prefix, or None."""
+    limit = len(domain)
+    for idx, ch in enumerate(domain):
+        if ch in "%+":
+            limit = idx
+            break
+    candidate = domain[:limit]
+    search_end = len(candidate)
+    while True:
+        dot = candidate.rfind(".", 0, search_end)
+        if dot <= 0:
+            return None
+        tld_start = dot + 1
+        tld_end = tld_start
+        while (
+            tld_end < len(candidate)
+            and candidate[tld_end].isascii()
+            and candidate[tld_end].isalpha()
+        ):
+            tld_end += 1
+        if tld_end - tld_start >= 2 and (
+            tld_end == len(domain) or not _is_word_char(domain[tld_end])
+        ):
+            return tld_end
+        search_end = dot
+
+
+def _redact_emails(text: str) -> str:
+    """Redact email-shaped values in O(n) time without polynomial regexes."""
+    if "@" not in text:
+        return text
+    return _EMAIL_RUN_PATTERN.sub(_replace_email_run, text)
+
+
+def _replace_email_run(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if "@" not in token or "." not in token:
+        return token
+    parts = token.split("@")
+    chunks: list[str] = []
+    i = 0
+    changed = False
+    while i < len(parts):
+        if i + 1 < len(parts):
+            local = parts[i]
+            start = 0
+            while start < len(local) and not _is_word_char(local[start]):
+                start += 1
+            if start < len(local):
+                domain = parts[i + 1]
+                domain_end = _find_email_domain_end(domain)
+                if domain_end is not None:
+                    prefix = local[:start]
+                    suffix = domain[domain_end:]
+                    chunks.append(f"{prefix}[redacted email]")
+                    changed = True
+                    if i + 2 < len(parts):
+                        if suffix:
+                            parts[i + 1] = suffix
+                            i += 1
+                        else:
+                            chunks.append("@")
+                            i += 2
+                    else:
+                        if suffix:
+                            chunks.append(suffix)
+                        i += 2
+                    continue
+        chunks.append(parts[i])
+        if i + 1 < len(parts):
+            chunks.append("@")
+        i += 1
+    return "".join(chunks) if changed else token
 
 
 def _redact_basic_auth(match: re.Match[str]) -> str:

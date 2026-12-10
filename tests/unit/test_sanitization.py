@@ -192,3 +192,23 @@ def test_redact_sensitive_text_redacts_pem_block_with_trailing_dashes() -> None:
 
     assert "synthetic-private-key-body" not in sanitized
     assert sanitized == "[redacted PEM block]--trailing"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "x-trace-id-eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.synthetic_sig",
+            "x-trace-id-[redacted token]",
+        ),
+        (
+            "Contact ops@example.com. or foo@bar@baz.com-extra",
+            "Contact [redacted email]. or foo@[redacted email]-extra",
+        ),
+    ],
+)
+def test_redact_sensitive_text_handles_hyphen_adjacent_jwt_and_email_boundaries(
+    text: str,
+    expected: str,
+) -> None:
+    assert redact_sensitive_text(text, redact_emails=True) == expected
