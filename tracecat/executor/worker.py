@@ -107,9 +107,15 @@ def new_sandbox_runner() -> SandboxedWorkflowRunner:
     )
     del invalid_module_member_children["datetime"]
 
-    # Add beartype to passthrough modules to avoid circular import issues
-    # with its custom import hooks conflicting with Temporal's sandbox.
+    # Pass through Tracecat packages (matching tracecat/dsl/worker.py and
+    # tracecat/agent/worker.py) so Temporal's sandbox does not re-import the
+    # package tree on every workflow activation, and beartype to avoid circular
+    # import issues with its custom import hooks conflicting with Temporal's
+    # sandbox.
     passthrough_modules = SandboxRestrictions.passthrough_modules_default | {
+        "tracecat",
+        "tracecat_ee",
+        "tracecat_registry",
         "beartype",
     }
 

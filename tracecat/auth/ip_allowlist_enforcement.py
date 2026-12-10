@@ -12,8 +12,12 @@ import orjson
 from async_lru import alru_cache
 from fastapi import HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
+from tracecat.audit.enums import AuditEventStatus
+from tracecat.audit.service import AuditService
+from tracecat.audit.types import AuditSink
 from tracecat.auth.ip_allowlist import (
     IP_ALLOWLIST_CACHE_TTL_SECONDS,
     IP_ALLOWLIST_DENIED_DETAIL,
@@ -27,6 +31,7 @@ from tracecat.auth.ip_allowlist import (
     compile_allowlist,
     parse_client_ip,
 )
+from tracecat.auth.types import PlatformRole, Role
 from tracecat.contexts import ctx_request_audit
 from tracecat.db.engine import get_async_session_auth_context_manager
 from tracecat.db.models import PlatformSetting
@@ -120,16 +125,65 @@ def _admits(allowlist: OrgIPAllowlist, client_ip: IPAddress | None) -> bool:
     return allowlist.match(client_ip) is not None
 
 
+async def emit_ip_allowlist_denial_audit(
+    *,
+    role: Role | PlatformRole | None,
+    organization_id: OrganizationID | None = None,
+    operation: str,
+    auth_method: str | None = None,
+    audit_sink: AuditSink | None = None,
+    session: AsyncSession | None = None,
+) -> None:
+    """Emit a best-effort audit event when an IP allowlist denies a request."""
+    if role is None or role.actor_id is None:
+        return
+    data: dict[str, str] = {"operation": operation}
+    if auth_method is not None:
+        data["auth_method"] = auth_method
+    request_audit = ctx_request_audit.get()
+    if request_audit is not None:
+        if request_audit.http_method:
+            data["http_method"] = request_audit.http_method
+        if request_audit.request_path:
+            data["request_path"] = request_audit.request_path
+    try:
+        async with AuditService.with_session(
+            role=role,
+            session=session,
+            audit_sink=audit_sink,
+        ) as audit_svc:
+            await audit_svc.create_event(
+                resource_type="ip_allowlist",
+                action="deny",
+                resource_id=organization_id,
+                status=AuditEventStatus.FAILURE,
+                data=data,
+            )
+    except Exception as exc:
+        logger.warning(
+            "Failed to emit IP allowlist denial audit event",
+            organization_id=str(organization_id) if organization_id else None,
+            operation=operation,
+            error_type=type(exc).__name__,
+        )
+
+
 async def enforce_org_ip_allowlist(
     organization_id: OrganizationID,
     *,
     bypass: bool = False,
+    role: Role | None = None,
+    operation: str = "api_request",
+    session: AsyncSession | None = None,
 ) -> None:
     """Reject the current request if the org allowlist excludes its client IP.
 
     Args:
         organization_id: Organization the request is scoped to.
         bypass: Skip enforcement (platform superusers, break-glass access).
+        role: Authenticated actor role for audit logging on denial.
+        operation: Enforcement surface label for audit metadata.
+        session: Optional existing DB session to reuse for audit emission.
 
     Raises:
         HTTPException(403): If the client IP is not in the allowlist.
@@ -144,16 +198,31 @@ async def enforce_org_ip_allowlist(
         organization_id=organization_id,
         client_ip=str(client_ip) if client_ip else None,
     )
+    await emit_ip_allowlist_denial_audit(
+        role=role,
+        organization_id=organization_id,
+        operation=operation,
+        audit_sink="organization",
+        session=session,
+    )
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=IP_ALLOWLIST_DENIED_DETAIL,
     )
 
 
-async def enforce_platform_admin_ip_allowlist() -> None:
+async def enforce_platform_admin_ip_allowlist(
+    *,
+    role: PlatformRole | None = None,
+    operation: str = "platform_admin_request",
+) -> None:
     """Reject the current platform admin request if its client IP is excluded.
 
     Platforms without an enforced platform admin allowlist admit every address.
+
+    Args:
+        role: Authenticated platform actor role for audit logging on denial.
+        operation: Enforcement surface label for audit metadata.
 
     Raises:
         HTTPException(403): If the client IP is not in the allowlist.
@@ -167,6 +236,12 @@ async def enforce_platform_admin_ip_allowlist() -> None:
     logger.warning(
         "Request denied by platform admin IP allowlist",
         client_ip=str(client_ip) if client_ip else None,
+    )
+    await emit_ip_allowlist_denial_audit(
+        role=role,
+        organization_id=None,
+        operation=operation,
+        audit_sink="platform",
     )
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

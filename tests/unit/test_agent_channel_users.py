@@ -603,7 +603,9 @@ async def test_link_routes_enforce_the_org_ip_allowlist(
     state = _sign_in(org, "U12", user)
     checked: list[uuid.UUID] = []
 
-    async def _deny(organization_id: uuid.UUID, *, bypass: bool = False) -> None:
+    async def _deny(
+        organization_id: uuid.UUID, *, bypass: bool = False, **_kwargs: object
+    ) -> None:
         checked.append(organization_id)
         raise HTTPException(status_code=403, detail="blocked")
 

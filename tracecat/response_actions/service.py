@@ -51,6 +51,7 @@ from tracecat.registry.actions.types import IndexEntry
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.response_actions.calls import (
+    AGENT_PROMPT_ARG,
     agent_call_args,
     validate_call_args,
     validate_prompt,
@@ -1145,15 +1146,14 @@ class ResponseActionsService(BaseWorkspaceService):
         kind: ResponseActionCallKind,
         *,
         action_args: dict[str, Any] | None = None,
-        prompt: str | None = None,
         case_id: uuid.UUID | None = None,
     ) -> ResponseActionRunTarget:
         """Resolve what to start for a revert or a check of this response action.
 
         Args:
             action_args: Arguments of an action target, in place of the saved
-                ones.
-            prompt: Prompt of an agent target, in place of the saved one.
+                ones. For an agent target, its prompt under ``user_prompt``
+                replaces the saved prompt.
             case_id: The case the run is for. An agent's session is listed
                 under it.
 
@@ -1163,13 +1163,16 @@ class ResponseActionsService(BaseWorkspaceService):
         target = call_of(response_action, kind)
         if not target.is_set:
             raise TracecatValidationError(f"The response action has no {kind.value}")
+        prompt = target.prompt
+        if action_args is not None and target.agent_preset_id is not None:
+            prompt = action_args[AGENT_PROMPT_ARG]
         return await self._build_target(
             response_action,
             ResponseActionTarget(
                 workflow_id=target.workflow_id,
                 action_name=target.action_name,
                 agent_preset_id=target.agent_preset_id,
-                prompt=target.prompt if prompt is None else prompt,
+                prompt=prompt,
                 args=target.args if action_args is None else action_args,
             ),
             case_id=case_id,

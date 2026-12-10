@@ -10715,8 +10715,7 @@ export const editorFieldSchema = (
  * Get Feature Flags
  * Get the list of enabled feature flags.
  *
- * This endpoint is public and doesn't require authentication,
- * as feature flags are not sensitive information.
+ * Requires an authenticated user; no organization or workspace scope is needed.
  * @returns FeatureFlagsRead Successful Response
  * @throws ApiError
  */

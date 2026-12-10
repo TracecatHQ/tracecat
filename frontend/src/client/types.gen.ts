@@ -18174,7 +18174,7 @@ export type WebhookTriggerConfig = {
    */
   methods?: Array<WebhookMethod>
   /**
-   * IPv4 addresses or CIDR ranges allowed to call the webhook. Empty allows every address.
+   * IPv4 or IPv6 addresses or CIDR ranges allowed to call the webhook. Empty allows every address.
    */
   allowlisted_cidrs?: Array<string>
   /**

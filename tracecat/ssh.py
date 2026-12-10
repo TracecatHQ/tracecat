@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import aiofiles
-import paramiko
 from pydantic import SecretStr
 from slugify import slugify
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -261,7 +260,9 @@ def add_ssh_key_to_agent_sync(
     # Ensure key ends with newline (required by ssh-add)
     key_with_newline = key_data if key_data.endswith("\n") else key_data + "\n"
 
-    # Validate the key using paramiko (reads from string, no disk)
+    # Lazy: keeps paramiko out of pods that never validate SSH keys.
+    import paramiko
+
     try:
         paramiko.Ed25519Key.from_private_key(StringIO(key_with_newline))
     except paramiko.SSHException as e:
