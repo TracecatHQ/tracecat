@@ -23,6 +23,7 @@ def test_build_gunicorn_options_uses_safe_defaults(
         "TRACECAT__LITELLM_PORT",
         "TRACECAT__LITELLM_NUM_WORKERS",
         "TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS",
+        "GRACEFUL_SHUTDOWN_TIMEOUT",
     ):
         monkeypatch.delenv(env_var, raising=False)
 
@@ -30,17 +31,50 @@ def test_build_gunicorn_options_uses_safe_defaults(
 
     assert options["bind"] == "0.0.0.0:4000"
     assert options["workers"] == 2
-    assert options["worker_class"] == "uvicorn.workers.UvicornWorker"
+    assert options["worker_class"] == "tracecat.agent.litellm.GatewayUvicornWorker"
+    assert litellm_launcher.GatewayUvicornWorker.CONFIG_KWARGS["server_header"] is False
     assert options["preload_app"] is True
     assert options["graceful_timeout"] == 1840
     assert options["on_starting"] is litellm_launcher.on_starting
     assert options["post_fork"] is litellm_launcher.post_fork
 
 
+def test_graceful_timeout_scales_with_longer_drain_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Longer GRACEFUL_SHUTDOWN_TIMEOUT raises the default grace; explicit override wins."""
+    monkeypatch.delenv("TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.setenv("GRACEFUL_SHUTDOWN_TIMEOUT", "3600")
+    assert litellm_launcher.get_graceful_timeout_seconds() == 3640
+
+    # Shorter drain budgets keep the 1840s chart floor.
+    monkeypatch.setenv("GRACEFUL_SHUTDOWN_TIMEOUT", "30")
+    assert litellm_launcher.get_graceful_timeout_seconds() == 1840
+
+    # Explicit TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS takes precedence.
+    monkeypatch.setenv("TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS", "600")
+    monkeypatch.setenv("GRACEFUL_SHUTDOWN_TIMEOUT", "3600")
+    assert litellm_launcher.get_graceful_timeout_seconds() == 600
+
+
+def test_scrub_prefork_state_fails_closed_if_db_engine_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preload refuses to fork if an async DB engine was materialized in master."""
+    from tracecat.db import engine as db_engine
+
+    monkeypatch.setattr(db_engine, "_async_engine", object())
+    with pytest.raises(
+        RuntimeError, match="Async database engine must not be initialized"
+    ):
+        litellm_launcher.scrub_prefork_state()
+
+
 def test_env_overrides_and_blank_fallbacks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Blank env vars fall back to defaults; explicit overrides are honored."""
+    monkeypatch.delenv("GRACEFUL_SHUTDOWN_TIMEOUT", raising=False)
     monkeypatch.setenv("TRACECAT__LITELLM_PORT", "")
     monkeypatch.setenv("TRACECAT__LITELLM_NUM_WORKERS", "   ")
     monkeypatch.setenv("TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS", "")
@@ -135,7 +169,8 @@ def test_gunicorn_application_loads_config_and_rejects_unknown_keys() -> None:
     assert app.cfg is not None
     assert app.cfg.bind == ["127.0.0.1:4567"]
     assert app.cfg.workers == 4
-    assert app.cfg.worker_class_str == "uvicorn.workers.UvicornWorker"
+    assert app.cfg.worker_class_str == "tracecat.agent.litellm.GatewayUvicornWorker"
+    assert app.cfg.worker_class is litellm_launcher.GatewayUvicornWorker
     assert app.cfg.preload_app is True
     assert app.cfg.graceful_timeout == 900
     assert app.cfg.on_starting is litellm_launcher.on_starting

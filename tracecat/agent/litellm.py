@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import json
+import math
 import os
 import sys
 from collections.abc import Callable, Mapping
@@ -33,16 +34,26 @@ from typing import Any, TypedDict
 from urllib.parse import urlparse
 
 from gunicorn.app.base import BaseApplication
+from uvicorn.workers import UvicornWorker
 
 DEFAULT_PORT = 4000
 DEFAULT_NUM_WORKERS = 2
 # Matches Helm chart tracecat.litellm.terminationGracePeriodSeconds default:
 # preStopSleepSeconds (10) + drainTimeoutSeconds (1800) + cleanup margin (30).
 DEFAULT_GRACEFUL_TIMEOUT_SECONDS = 1840
+_GRACEFUL_SHUTDOWN_MARGIN_SECONDS = 40
 DEFAULT_WORKER_TIMEOUT_SECONDS = 120
 DEFAULT_KEEPALIVE_SECONDS = 5
-WORKER_CLASS = "uvicorn.workers.UvicornWorker"
+WORKER_CLASS = "tracecat.agent.litellm.GatewayUvicornWorker"
 DRAIN_STARTUP_HOOK = "tracecat.agent.gateway_drain:install_drain_logging"
+
+
+class GatewayUvicornWorker(UvicornWorker):
+    """UvicornWorker preserving LiteLLM CLI's disabled ``Server`` header."""
+
+    CONFIG_KWARGS = {**UvicornWorker.CONFIG_KWARGS, "server_header": False}
+
+
 _APP_PATHS = (
     "/app",
     "/app/packages/tracecat-registry",
@@ -128,11 +139,33 @@ def get_num_workers() -> int:
 
 
 def get_graceful_timeout_seconds() -> int:
-    """Return Gunicorn's graceful shutdown timeout in seconds."""
-    return _parse_positive_int_env(
-        "TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS",
-        DEFAULT_GRACEFUL_TIMEOUT_SECONDS,
-    )
+    """Return Gunicorn's graceful shutdown timeout in seconds.
+
+    Honors ``TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS`` when explicitly set.
+    Otherwise keeps at least ``DEFAULT_GRACEFUL_TIMEOUT_SECONDS`` (1840 s) and
+    scales up to ``ceil(GRACEFUL_SHUTDOWN_TIMEOUT) + 40`` if a deployment
+    configures a longer LiteLLM drain budget.
+    """
+    explicit = os.environ.get("TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS")
+    if explicit is not None and explicit.strip():
+        return _parse_positive_int_env(
+            "TRACECAT__LITELLM_GRACEFUL_TIMEOUT_SECONDS",
+            DEFAULT_GRACEFUL_TIMEOUT_SECONDS,
+        )
+
+    raw_drain = os.environ.get("GRACEFUL_SHUTDOWN_TIMEOUT")
+    if raw_drain is not None and raw_drain.strip():
+        try:
+            drain_seconds = float(raw_drain)
+        except ValueError:
+            drain_seconds = 0.0
+        if math.isfinite(drain_seconds) and drain_seconds > 0:
+            return max(
+                DEFAULT_GRACEFUL_TIMEOUT_SECONDS,
+                math.ceil(drain_seconds) + _GRACEFUL_SHUTDOWN_MARGIN_SECONDS,
+            )
+
+    return DEFAULT_GRACEFUL_TIMEOUT_SECONDS
 
 
 def build_worker_config(config_path: Path) -> str:
@@ -187,6 +220,23 @@ def configure_process_environment(config_path: Path) -> None:
     )
 
 
+def _assert_no_prefork_db_engines() -> None:
+    """Fail closed if any async DB engine was initialized before ``fork()``."""
+    from tracecat.db import engine as db_engine
+
+    if any(
+        eng is not None
+        for eng in (
+            db_engine._async_engine,
+            db_engine._async_auth_engine,
+            db_engine._async_cancel_engine,
+        )
+    ):
+        raise RuntimeError(
+            "Async database engine must not be initialized in the Gunicorn master before fork()"
+        )
+
+
 def scrub_prefork_state() -> None:
     """Drop pre-fork HTTP clients, SSL contexts, and caches before ``fork()``.
 
@@ -203,8 +253,9 @@ def scrub_prefork_state() -> None:
     from litellm.proxy import proxy_server
 
     from tracecat.agent import gateway
-    from tracecat.db.engine import reset_async_engine
     from tracecat.outbound import _cached_default_ssl_context
+
+    _assert_no_prefork_db_engines()
 
     license_check = proxy_server._license_check
     if license_check.http_handler is not None:
@@ -227,7 +278,6 @@ def scrub_prefork_state() -> None:
     litellm.__dict__.pop("module_level_aclient", None)
 
     gateway.callback_handler._outbound_http_handler = None
-    reset_async_engine()
 
 
 def rehydrate_worker_state() -> None:
@@ -247,10 +297,10 @@ def rehydrate_worker_state() -> None:
     from litellm.types.llms.custom_http import httpxSpecialProvider
 
     from tracecat.agent import gateway
-    from tracecat.db.engine import reset_async_engine
     from tracecat.outbound import _cached_default_ssl_context
 
-    reset_async_engine()
+    _assert_no_prefork_db_engines()
+
     gateway.callback_handler._outbound_http_handler = None
 
     litellm.__dict__.pop("module_level_client", None)
