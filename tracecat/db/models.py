@@ -5933,6 +5933,32 @@ class AgentUsage(Base):
     )
 
 
+class AgentUsageRollupCursor(Base):
+    """The one row holding how far ``agent_usage`` is added to session totals.
+
+    The rollup locks it for each pass, so one pass runs at a time across
+    replicas. Retention never drops usage past ``last_seq``.
+    """
+
+    __tablename__ = "agent_usage_rollup_cursor"
+    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    last_seq: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        default=0,
+        server_default="0",
+        doc="Highest agent_usage.seq added to session totals.",
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
 class AgentModelAccess(OrganizationModel):
     """Organization- and workspace-scoped access to catalog models."""
 
@@ -6209,8 +6235,7 @@ class AgentSession(WorkspaceModel):
         nullable=True,
         doc="Native source identity captured at fork creation",
     )
-    # Running LLM usage totals; incremented in SQL by the gateway, the proxy,
-    # and the llm.py passthrough completion.
+    # Running LLM usage totals, added by the background rollup of agent_usage.
     input_tokens: Mapped[int] = mapped_column(
         BigInteger,
         nullable=False,

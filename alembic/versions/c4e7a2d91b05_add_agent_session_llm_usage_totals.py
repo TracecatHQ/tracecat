@@ -1,8 +1,9 @@
 """Add running LLM usage totals to agent sessions, catalog pricing and the usage ledger.
 
 Expand-only: new NOT NULL columns on ``agent_session`` carry a server default of
-0, and ``agent_catalog_pricing`` and ``agent_usage`` are new tables, so the
-previous app version keeps reading and writing existing tables unchanged.
+0, and ``agent_catalog_pricing``, ``agent_usage`` and
+``agent_usage_rollup_cursor`` are new tables, so the previous app version keeps
+reading and writing existing tables unchanged.
 
 ``agent_usage`` holds one row per completed LLM call. It is partitioned by
 month on ``created_at``, like ``table_row_change``: this revision creates a
@@ -12,7 +13,9 @@ to stay ahead and to drop months past retention. Each partition gets the
 parent's org-with-optional-workspace policy, so a query naming a partition
 directly cannot read around it. The only foreign key is to ``organization``
 with ON DELETE CASCADE; session, user and preset identifiers are copied without
-one so usage outlives their deletes.
+one so usage outlives their deletes. The background worker adds each row to
+its session's running totals once, tracking how far it got
+in the one-row ``agent_usage_rollup_cursor``.
 
 The maintenance function is SECURITY DEFINER because creating or dropping a
 partition needs to own the parent. Only the owner keyring and the app role
@@ -47,6 +50,7 @@ _COUNT_COLUMNS = (
     "cache_write_tokens",
     "unpriced_call_count",
 )
+
 
 # tests/conftest.py installs the SQL below on the test schema, so keep it
 # standalone. The policy matches tenant_rls.enable_org_optional_workspace_table_rls.
@@ -238,6 +242,22 @@ def _create_agent_usage() -> None:
     op.execute(PARTITION_FUNCTION_SQL)
     op.execute(PARTITION_FUNCTION_PRIVILEGES_SQL)
     op.execute(CREATE_PARTITIONS_SQL)
+    op.create_table(
+        "agent_usage_rollup_cursor",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("last_seq", sa.BigInteger(), server_default="0", nullable=False),
+        sa.Column(
+            "updated_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.CheckConstraint(
+            "id = 1", name=op.f("ck_agent_usage_rollup_cursor_single_row")
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_agent_usage_rollup_cursor")),
+    )
+    op.execute("INSERT INTO agent_usage_rollup_cursor (id) VALUES (1)")
 
 
 def upgrade() -> None:
@@ -351,6 +371,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Destructive: deletes all recorded usage. Restore a backup to recover it.
+    op.drop_table("agent_usage_rollup_cursor")
     op.execute(
         "DROP FUNCTION IF EXISTS public.maintain_agent_usage_partitions(integer, integer)"
     )

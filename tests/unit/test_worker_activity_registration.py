@@ -24,6 +24,7 @@ from tracecat.agent.preset.activities import (
     resolve_agent_preset_config_activity,
     resolve_agent_preset_version_ref_activity,
 )
+from tracecat.agent.usage import rollup as usage_rollup
 from tracecat.agent.worker import get_activities as get_agent_worker_activities
 from tracecat.cases.durations import move as case_duration_move
 from tracecat.cases.triggers import dispatcher as case_trigger_dispatcher
@@ -82,7 +83,13 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
 
     def _started(name: str) -> None:
         started.add(name)
-        if started == {"search", "case_triggers", "trigger_events", "partitions"}:
+        if started == {
+            "search",
+            "case_triggers",
+            "trigger_events",
+            "partitions",
+            "usage_rollup",
+        }:
             shutdown_event.set()
 
     schedule = AsyncMock(side_effect=lambda *_: _started("search"))
@@ -104,6 +111,9 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     monkeypatch.setattr(
         case_duration_move, "start_move_unless_done", AsyncMock(return_value=False)
     )
+    # So is the usage rollup.
+    rollup = AsyncMock(side_effect=lambda *_: _started("usage_rollup"))
+    monkeypatch.setattr(usage_rollup, "roll_up_usage", rollup)
     captured: dict[str, object] = {}
 
     class _FakeWorker:
@@ -136,6 +146,7 @@ async def test_background_worker_runs_search_and_trigger_dispatchers_on_backgrou
     assert event_dispatcher.await_args is not None
     assert event_dispatcher.await_args.args[1] == "test-bg-queue"
     partitions.assert_awaited_once()
+    rollup.assert_awaited()
     workflows = cast(Sequence[type], captured["workflows"])
     assert SearchIndexDispatcher in workflows
     assert CaseTriggerDispatcher in workflows
