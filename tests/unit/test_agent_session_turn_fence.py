@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 from temporalio.client import Client, WorkflowExecutionStatus
 from temporalio.exceptions import ApplicationError
+from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import ActivityEnvironment
 
 from tests.database import TEST_DB_CONFIG
@@ -162,9 +163,17 @@ async def _fetch_session(
         return row
 
 
-def _activity_env(workflow_run_id: str) -> ActivityEnvironment:
+def _activity_env(
+    workflow_run_id: str,
+    *,
+    workflow_id: str = "agent/test-workflow-id",
+) -> ActivityEnvironment:
     env = ActivityEnvironment()
-    env.info = replace(env.info, workflow_run_id=workflow_run_id)
+    env.info = replace(
+        env.info,
+        workflow_id=workflow_id,
+        workflow_run_id=workflow_run_id,
+    )
     return env
 
 
@@ -452,18 +461,40 @@ async def test_create_session_active_claim_blocks_competitor_without_clobbering(
 
 async def test_dsl_turn_takes_over_after_dead_run_and_late_finalizer_cannot_clear_it(
     seeded: SeededFence,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """DSL turns continuing a session reuse the same workflow-id curr_run_id token.
-    If an earlier run is terminated/timed out without running finally, the next
-    DSL run carrying the same curr_run_id takes over turn_claim_run_id cleanly,
-    and a late finalize_turn_activity from the dead run cannot clear the new claim."""
+    When an earlier run dies without finalizing, the live successor (Temporal status
+    RUNNING) takes over turn_claim_run_id cleanly, and a late finalizer from the dead
+    run cannot clear the new claim."""
     dsl_token = seeded.session_id
+    workflow_id = f"agent/{dsl_token}"
     dead_wf_run = f"wf-dsl-r1-{uuid.uuid4()}"
     next_wf_run = f"wf-dsl-r2-{uuid.uuid4()}"
     next_chain = [uuid.uuid4()]
 
-    # Run 1 claims the session and then terminates without finalizing.
-    first = await _activity_env(dead_wf_run).run(
+    described_calls: list[tuple[str, str | None]] = []
+
+    def _fake_handle(wf_id: str, *, run_id: str | None = None) -> MagicMock:
+        described_calls.append((wf_id, run_id))
+        handle = MagicMock()
+        status = (
+            WorkflowExecutionStatus.RUNNING
+            if run_id == next_wf_run
+            else WorkflowExecutionStatus.TERMINATED
+        )
+        handle.describe = AsyncMock(return_value=MagicMock(status=status))
+        return handle
+
+    fake_client = MagicMock()
+    fake_client.get_workflow_handle = MagicMock(side_effect=_fake_handle)
+    monkeypatch.setattr(
+        "tracecat.agent.session.activities.get_temporal_client",
+        AsyncMock(return_value=fake_client),
+    )
+
+    # Run 1 claims the session (fast path: zero Temporal RPCs) and dies without finalizing.
+    first = await _activity_env(dead_wf_run, workflow_id=workflow_id).run(
         create_session_activity,
         _create_input(
             seeded,
@@ -474,12 +505,13 @@ async def test_dsl_turn_takes_over_after_dead_run_and_late_finalizer_cannot_clea
         ),
     )
     assert first.success is True
+    assert described_calls == []
     after_r1 = await _fetch_session(seeded, seeded.session_id)
     assert after_r1.curr_run_id == dsl_token
     assert after_r1.turn_claim_run_id == dead_wf_run
 
-    # Next DSL run on the same session carries the same curr_run_id token and takes over.
-    second = await _activity_env(next_wf_run).run(
+    # Live successor r2 carries the same curr_run_id token, verifies RUNNING, and takes over.
+    second = await _activity_env(next_wf_run, workflow_id=workflow_id).run(
         create_session_activity,
         _create_input(
             seeded,
@@ -490,6 +522,7 @@ async def test_dsl_turn_takes_over_after_dead_run_and_late_finalizer_cannot_clea
         ),
     )
     assert second.success is True
+    assert described_calls == [(workflow_id, next_wf_run)]
     after_r2 = await _fetch_session(seeded, seeded.session_id)
     assert after_r2.curr_run_id == dsl_token
     assert after_r2.turn_claim_run_id == next_wf_run
@@ -497,7 +530,7 @@ async def test_dsl_turn_takes_over_after_dead_run_and_late_finalizer_cannot_clea
     assert after_r2.source_wf_exec_id == "exec-live-r2"
 
     # A late finalizer from the dead run cannot clear r2's claim.
-    await _activity_env(dead_wf_run).run(
+    await _activity_env(dead_wf_run, workflow_id=workflow_id).run(
         finalize_turn_activity,
         FinalizeTurnInput(
             role=seeded.role,
@@ -511,7 +544,7 @@ async def test_dsl_turn_takes_over_after_dead_run_and_late_finalizer_cannot_clea
     assert still_owned.turn_claim_run_id == next_wf_run
 
     # r2's own finalizer releases the session cleanly.
-    await _activity_env(next_wf_run).run(
+    await _activity_env(next_wf_run, workflow_id=workflow_id).run(
         finalize_turn_activity,
         FinalizeTurnInput(
             role=seeded.role,
@@ -523,6 +556,134 @@ async def test_dsl_turn_takes_over_after_dead_run_and_late_finalizer_cannot_clea
     released = await _fetch_session(seeded, seeded.session_id)
     assert released.curr_run_id is None
     assert released.turn_claim_run_id is None
+
+
+@pytest.mark.parametrize(
+    "describe_outcome",
+    [
+        WorkflowExecutionStatus.TERMINATED,
+        RPCError("not found", RPCStatusCode.NOT_FOUND, b""),
+    ],
+    ids=["terminated", "not-found"],
+)
+async def test_delayed_predecessor_claim_cannot_overwrite_live_successor_on_same_dsl_token(
+    seeded: SeededFence,
+    monkeypatch: pytest.MonkeyPatch,
+    describe_outcome: WorkflowExecutionStatus | RPCError,
+) -> None:
+    """A stalled create_session_activity from a closed predecessor (r1) resuming
+    after live successor (r2) has claimed the same DSL curr_run_id token must be
+    rejected without overwriting r2's claim or provenance."""
+    dsl_token = seeded.session_id
+    workflow_id = f"agent/{dsl_token}"
+    dead_wf_run = f"wf-dsl-r1-{uuid.uuid4()}"
+    live_wf_run = f"wf-dsl-r2-{uuid.uuid4()}"
+    live_chain = [uuid.uuid4()]
+
+    # Live successor r2 claims the session first.
+    claimed = await _activity_env(live_wf_run, workflow_id=workflow_id).run(
+        create_session_activity,
+        _create_input(
+            seeded,
+            curr_run_id=dsl_token,
+            require_existing=True,
+            trigger_chain=live_chain,
+            source_wf_exec_id="exec-live-r2",
+        ),
+    )
+    assert claimed.success is True
+
+    # Stalled predecessor r1 resumes after r1 was terminated/closed.
+    handle = MagicMock()
+    if isinstance(describe_outcome, RPCError):
+        handle.describe = AsyncMock(side_effect=describe_outcome)
+    else:
+        handle.describe = AsyncMock(return_value=MagicMock(status=describe_outcome))
+    fake_client = MagicMock()
+    fake_client.get_workflow_handle = MagicMock(return_value=handle)
+    monkeypatch.setattr(
+        "tracecat.agent.session.activities.get_temporal_client",
+        AsyncMock(return_value=fake_client),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await _activity_env(dead_wf_run, workflow_id=workflow_id).run(
+            create_session_activity,
+            _create_input(
+                seeded,
+                curr_run_id=dsl_token,
+                require_existing=True,
+                trigger_chain=[uuid.uuid4()],
+                source_wf_exec_id="exec-zombie-r1",
+            ),
+        )
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.AGENT_SESSION_BUSY
+    fake_client.get_workflow_handle.assert_called_once_with(
+        workflow_id, run_id=dead_wf_run
+    )
+
+    # r2's claim and provenance stay intact, and r2 can finalize cleanly.
+    row = await _fetch_session(seeded, seeded.session_id)
+    assert row.curr_run_id == dsl_token
+    assert row.turn_claim_run_id == live_wf_run
+    assert row.trigger_chain == live_chain
+    assert row.source_wf_exec_id == "exec-live-r2"
+
+    await _activity_env(live_wf_run, workflow_id=workflow_id).run(
+        finalize_turn_activity,
+        FinalizeTurnInput(
+            role=seeded.role,
+            session_id=seeded.session_id,
+            run_id=dsl_token,
+            emit_terminal_done=True,
+        ),
+    )
+    released = await _fetch_session(seeded, seeded.session_id)
+    assert released.curr_run_id is None
+    assert released.turn_claim_run_id is None
+
+
+async def test_same_token_takeover_temporal_rpc_outage_raises_retryable_platform_error(
+    seeded: SeededFence,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Transient Temporal RPC failure during same-token takeover verification
+    surfaces as a retryable platform error instead of falsely rejecting as busy."""
+    dsl_token = seeded.session_id
+    workflow_id = f"agent/{dsl_token}"
+    await _activity_env(f"wf-r1-{uuid.uuid4()}", workflow_id=workflow_id).run(
+        create_session_activity,
+        _create_input(seeded, curr_run_id=dsl_token, require_existing=True),
+    )
+
+    handle = MagicMock()
+    handle.describe = AsyncMock(
+        side_effect=RPCError("temporal unavailable", RPCStatusCode.UNAVAILABLE, b"")
+    )
+    fake_client = MagicMock()
+    fake_client.get_workflow_handle = MagicMock(return_value=handle)
+    monkeypatch.setattr(
+        "tracecat.agent.session.activities.get_temporal_client",
+        AsyncMock(return_value=fake_client),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await _activity_env(f"wf-r2-{uuid.uuid4()}", workflow_id=workflow_id).run(
+            create_session_activity,
+            _create_input(seeded, curr_run_id=dsl_token, require_existing=True),
+        )
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_SESSION_INITIALIZATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
 
 
 async def test_concurrent_claims_leave_single_winner_and_loser_clear_cannot_clear_winner(

@@ -12,9 +12,11 @@ from collections.abc import Awaitable
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import or_, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from temporalio import activity
+from temporalio.client import WorkflowExecutionStatus
+from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat.agent.backends.registry import DEFAULT_AGENT_BACKEND
 from tracecat.agent.channel_notifier import (
@@ -54,6 +56,7 @@ from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
 from tracecat.contexts import ctx_role
 from tracecat.db.models import AgentSession
+from tracecat.dsl.client import get_temporal_client
 from tracecat.exceptions import (
     TracecatAuthorizationError,
     TracecatNotFoundError,
@@ -186,6 +189,27 @@ def _require_workflow_run_id() -> str:
     return workflow_run_id
 
 
+async def _is_current_workflow_run_open(workflow_id: str, workflow_run_id: str) -> bool:
+    """Return True only while Temporal reports this exact execution as RUNNING.
+
+    Temporal permits at most one open execution per ``workflow_id``, so a
+    RUNNING verdict for this execution guarantees any prior ``turn_claim_run_id``
+    on the same ``curr_run_id`` token belongs to a closed predecessor, while a
+    delayed zombie activity from a closed predecessor sees a non-RUNNING status
+    and refuses to overwrite the live successor's claim.
+    """
+    client = await get_temporal_client()
+    try:
+        description = await client.get_workflow_handle(
+            workflow_id, run_id=workflow_run_id
+        ).describe()
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            return False
+        raise
+    return description.status == WorkflowExecutionStatus.RUNNING
+
+
 async def _best_effort[T](
     label: str,
     coro: Awaitable[T],
@@ -265,7 +289,13 @@ async def _claim_turn(
             AgentSession.workspace_id == service.workspace_id,
             or_(
                 AgentSession.curr_run_id.is_(None),
-                AgentSession.curr_run_id == curr_run_id,
+                and_(
+                    AgentSession.curr_run_id == curr_run_id,
+                    or_(
+                        AgentSession.turn_claim_run_id.is_(None),
+                        AgentSession.turn_claim_run_id == claim_run_id,
+                    ),
+                ),
             ),
         )
         .values(**claim_values)
@@ -275,6 +305,54 @@ async def _claim_turn(
     await service.session.commit()
     if claimed_row is not None:
         return (claimed_row.workspace_id, claimed_row.active_stream_id)
+
+    holder = (
+        await service.session.execute(
+            select(
+                AgentSession.curr_run_id,
+                AgentSession.turn_claim_run_id,
+            ).where(
+                AgentSession.id == input.session_id,
+                AgentSession.workspace_id == service.workspace_id,
+            )
+        )
+    ).one_or_none()
+    # End the read transaction before any Temporal RPC so no DB transaction stays open.
+    await service.session.rollback()
+    if (
+        holder is not None
+        and holder.curr_run_id == curr_run_id
+        and holder.turn_claim_run_id is not None
+        and holder.turn_claim_run_id != claim_run_id
+    ):
+        workflow_id = activity.info().workflow_id
+        if not workflow_id:
+            raise RuntimeError("Missing workflow_id in Temporal activity context")
+        if await _is_current_workflow_run_open(workflow_id, claim_run_id):
+            takeover_stmt = (
+                update(AgentSession)
+                .where(
+                    AgentSession.id == input.session_id,
+                    AgentSession.workspace_id == service.workspace_id,
+                    or_(
+                        AgentSession.curr_run_id.is_(None),
+                        and_(
+                            AgentSession.curr_run_id == curr_run_id,
+                            or_(
+                                AgentSession.turn_claim_run_id.is_(None),
+                                AgentSession.turn_claim_run_id
+                                == holder.turn_claim_run_id,
+                            ),
+                        ),
+                    ),
+                )
+                .values(**claim_values)
+                .returning(AgentSession.workspace_id, AgentSession.active_stream_id)
+            )
+            taken_row = (await service.session.execute(takeover_stmt)).one_or_none()
+            await service.session.commit()
+            if taken_row is not None:
+                return (taken_row.workspace_id, taken_row.active_stream_id)
 
     raise_application_error_from_classification(agent_session_busy())
 
