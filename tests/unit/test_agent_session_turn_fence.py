@@ -1,12 +1,15 @@
 """Postgres-backed tests for atomic agent session turn fencing (PR 5 / ENG-2878).
 
-Covers every session claimer, clearer, atomic claim outcome, ``clear_turn_pointers``
-fencing, ``load_session_metadata`` generation reporting, and the best-effort tail /
-error boundary of ``create_session_activity``.
+Covers Layers 1 and 2 (fenced ``curr_run_id`` writes and ``turn_claim_run_id``):
+every session claimer and clearer, concurrent claims leaving a single winner
+whose claim cannot be cleared by a loser, same-run ambiguous-commit retries,
+``clear_turn_pointers`` fencing, mixed-version idle recovery, and the
+best-effort tail / error boundary of ``create_session_activity``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -16,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -35,7 +38,6 @@ from tracecat.agent.session.activities import (
     FinalizeTurnInput,
     create_session_activity,
     finalize_turn_activity,
-    load_session_metadata,
 )
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity
@@ -96,8 +98,13 @@ async def seeded(
     )
     stream = MagicMock()
     stream.clear_buffer = AsyncMock()
+    stream.done = AsyncMock()
     monkeypatch.setattr(
         "tracecat.agent.session.activities.AgentStream.new",
+        AsyncMock(return_value=stream),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.session.service.AgentStream.new",
         AsyncMock(return_value=stream),
     )
     monkeypatch.setattr(
@@ -166,7 +173,6 @@ def _create_input(
     *,
     session_id: uuid.UUID | None = None,
     curr_run_id: uuid.UUID | None = None,
-    expected_turn_generation: int | None = 0,
     require_existing: bool = False,
     trigger_chain: list[uuid.UUID] | None = None,
     source_wf_exec_id: str | None = None,
@@ -178,45 +184,21 @@ def _create_input(
         entity_type=AgentSessionEntity.WORKFLOW,
         entity_id=seeded.workspace_id,
         curr_run_id=curr_run_id or uuid.uuid4(),
-        expected_turn_generation=expected_turn_generation,
         trigger_chain=trigger_chain or [],
         source_wf_exec_id=source_wf_exec_id,
     )
 
 
-async def test_load_session_metadata_reports_zero_for_missing_and_stored_generation(
+async def test_create_session_fresh_claims_atomically_and_rejects_missing_when_required(
     seeded: SeededFence,
 ) -> None:
-    """Missing rows report turn_generation=0; existing rows report their stored counter."""
-    missing_id = uuid.uuid4()
-    async with seeded.sessions() as db:
-        service = AgentSessionService(db, role=seeded.role)
-        missing = await load_session_metadata(service, missing_id)
-        assert missing.found is False
-        assert missing.turn_generation == 0
-
-        await db.execute(
-            sa.update(AgentSession)
-            .where(AgentSession.id == seeded.session_id)
-            .values(turn_generation=7)
-        )
-        await db.commit()
-
-        found = await load_session_metadata(service, seeded.session_id)
-        assert found.found is True
-        assert found.turn_generation == 7
-
-
-async def test_create_session_fresh_zero_claims_and_rejects_missing_nonzero(
-    seeded: SeededFence,
-) -> None:
-    """Fresh session (expected_turn_generation=0) creates and claims atomically
-    at generation 1; a non-zero generation for a missing row rejects without inserting."""
+    """Fresh session inserts with curr_run_id and turn_claim_run_id atomically;
+    require_existing=True on a missing row rejects without inserting."""
     missing_id = uuid.uuid4()
     with pytest.raises(ApplicationError) as exc_info:
-        await _activity_env("wf-missing-nonzero").run(
+        await _activity_env("wf-missing-required").run(
             create_session_activity,
-            _create_input(seeded, session_id=missing_id, expected_turn_generation=2),
+            _create_input(seeded, session_id=missing_id, require_existing=True),
         )
     assert exc_info.value.non_retryable is True
     async with seeded.sessions() as db:
@@ -237,15 +219,12 @@ async def test_create_session_fresh_zero_claims_and_rejects_missing_nonzero(
             seeded,
             session_id=new_session_id,
             curr_run_id=run_id,
-            expected_turn_generation=0,
         ),
     )
 
     assert result.success is True
-    assert result.claim_run_id == wf_run_id
     row = await _fetch_session(seeded, new_session_id)
     assert row.curr_run_id == run_id
-    assert row.turn_generation == 1
     assert row.turn_claim_run_id == wf_run_id
     assert row.last_error is None
 
@@ -254,7 +233,8 @@ async def test_create_session_pre_claim_upgrade_from_prepare_new_turn(
     seeded: SeededFence,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """prepare_new_turn bumps generation (turn_claim_run_id=NULL); create_session_activity upgrades it."""
+    """prepare_new_turn sets curr_run_id with turn_claim_run_id=NULL;
+    create_session_activity upgrades it atomically and retry adoption preserves it."""
     monkeypatch.setattr(
         "tracecat.agent.session.service.require_backend_entitlement",
         AsyncMock(),
@@ -277,21 +257,7 @@ async def test_create_session_pre_claim_upgrade_from_prepare_new_turn(
 
     pre_claimed = await _fetch_session(seeded, seeded.session_id)
     assert pre_claimed.curr_run_id == prepared.run_id == caller_run_id
-    assert pre_claimed.turn_generation == 1
     assert pre_claimed.turn_claim_run_id is None
-
-    # A retry of prepare_new_turn adopting the same caller_run_id must NOT bump again.
-    async with seeded.sessions() as db:
-        service = AgentSessionService(db, role=seeded.role)
-        await service.prepare_new_turn(
-            seeded.session_id,
-            "investigate",
-            config=agent_cfg,
-            caller_run_id=caller_run_id,
-        )
-    still_pre_claimed = await _fetch_session(seeded, seeded.session_id)
-    assert still_pre_claimed.turn_generation == 1
-    assert still_pre_claimed.turn_claim_run_id is None
 
     # Now create_session_activity upgrades the pre-claim atomically.
     wf_run_id = f"wf-run-{uuid.uuid4()}"
@@ -301,7 +267,6 @@ async def test_create_session_pre_claim_upgrade_from_prepare_new_turn(
         _create_input(
             seeded,
             curr_run_id=caller_run_id,
-            expected_turn_generation=1,
             trigger_chain=chain,
             source_wf_exec_id="exec-123",
         ),
@@ -310,17 +275,29 @@ async def test_create_session_pre_claim_upgrade_from_prepare_new_turn(
     assert result.success is True
     upgraded = await _fetch_session(seeded, seeded.session_id)
     assert upgraded.curr_run_id == caller_run_id
-    assert upgraded.turn_generation == 2
     assert upgraded.turn_claim_run_id == wf_run_id
     assert upgraded.trigger_chain == chain
     assert upgraded.source_wf_exec_id == "exec-123"
 
+    # A retry of prepare_new_turn adopting the same caller_run_id must preserve turn_claim_run_id.
+    async with seeded.sessions() as db:
+        service = AgentSessionService(db, role=seeded.role)
+        await service.prepare_new_turn(
+            seeded.session_id,
+            "investigate",
+            config=agent_cfg,
+            caller_run_id=caller_run_id,
+        )
+    after_adopt = await _fetch_session(seeded, seeded.session_id)
+    assert after_adopt.curr_run_id == caller_run_id
+    assert after_adopt.turn_claim_run_id == wf_run_id
 
-async def test_backend_prepare_and_dispatch_bumps_generation_and_reissue_preserves_it(
+
+async def test_backend_prepare_and_dispatch_clears_claim_and_reissue_preserves_it(
     seeded: SeededFence,
     temporal_start_client: tuple[Client, AsyncMock],
 ) -> None:
-    """Direct dispatch bumps turn_generation (leaving turn_claim_run_id=NULL); reissue does not."""
+    """Direct dispatch leaves turn_claim_run_id=NULL for upgrade; reissue preserves it."""
     client, _rpc = temporal_start_client
     backend = DefaultBackend()
     run_id = uuid.uuid4()
@@ -353,17 +330,15 @@ async def test_backend_prepare_and_dispatch_bumps_generation_and_reissue_preserv
 
     after_dispatch = await _fetch_session(seeded, seeded.session_id)
     assert after_dispatch.curr_run_id == run_id
-    assert after_dispatch.turn_generation == 1
     assert after_dispatch.turn_claim_run_id is None
 
     # Simulate workflow upgrading the claim, then an HTTP retry re-issuing the start RPC.
     wf_run_id = f"wf-run-{uuid.uuid4()}"
     await _activity_env(wf_run_id).run(
         create_session_activity,
-        _create_input(seeded, curr_run_id=run_id, expected_turn_generation=1),
+        _create_input(seeded, curr_run_id=run_id),
     )
     upgraded = await _fetch_session(seeded, seeded.session_id)
-    assert upgraded.turn_generation == 2
     assert upgraded.turn_claim_run_id == wf_run_id
 
     async with seeded.sessions() as db:
@@ -387,13 +362,18 @@ async def test_backend_prepare_and_dispatch_bumps_generation_and_reissue_preserv
         )
 
     after_reissue = await _fetch_session(seeded, seeded.session_id)
-    assert after_reissue.turn_generation == 2
+    assert after_reissue.curr_run_id == run_id
     assert after_reissue.turn_claim_run_id == wf_run_id
 
 
+@pytest.mark.parametrize(
+    "fresh", [False, True], ids=["existing-session", "fresh-insert"]
+)
 async def test_create_session_same_run_retry_returns_recorded_success(
     seeded: SeededFence,
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    fresh: bool,
 ) -> None:
     """Ambiguous-commit retry by the same workflow_run_id returns recorded success idempotently."""
     monkeypatch.setattr(
@@ -404,29 +384,36 @@ async def test_create_session_same_run_retry_returns_recorded_success(
         "tracecat.agent.session.activities.push_updates",
         AsyncMock(),
     )
+    session_id = uuid.uuid4() if fresh else seeded.session_id
     run_id = uuid.uuid4()
     wf_run_id = f"wf-run-{uuid.uuid4()}"
-    inp = _create_input(seeded, curr_run_id=run_id, expected_turn_generation=0)
+    inp = _create_input(seeded, session_id=session_id, curr_run_id=run_id)
 
     first = await _activity_env(wf_run_id).run(create_session_activity, inp)
     assert first.success is True
     assert first.channel_linked is True
 
-    # Retry with the same frozen expected_turn_generation=0 and same workflow_run_id.
+    # Retry with the same workflow_run_id after an ambiguous commit.
     second = await _activity_env(wf_run_id).run(create_session_activity, inp)
     assert second.success is True
     assert second.channel_linked is True
 
-    row = await _fetch_session(seeded, seeded.session_id)
-    assert row.turn_generation == 1
+    row = await _fetch_session(seeded, session_id)
     assert row.turn_claim_run_id == wf_run_id
     assert row.curr_run_id == run_id
 
 
-async def test_create_session_stale_generation_raises_non_retryable_without_clobbering(
+@pytest.mark.parametrize(
+    "same_curr_run_id",
+    [False, True],
+    ids=["different-run-id", "same-run-id-different-workflow-run"],
+)
+async def test_create_session_active_claim_blocks_competitor_without_clobbering(
     seeded: SeededFence,
+    *,
+    same_curr_run_id: bool,
 ) -> None:
-    """A stale turn fails non-retryably and does not overwrite the newer turn's claim or chain."""
+    """A competing execution fails non-retryably and does not clobber the active claim."""
     winner_run = uuid.uuid4()
     winner_wf_run = f"wf-winner-{uuid.uuid4()}"
     winner_chain = [uuid.uuid4()]
@@ -435,13 +422,12 @@ async def test_create_session_stale_generation_raises_non_retryable_without_clob
         _create_input(
             seeded,
             curr_run_id=winner_run,
-            expected_turn_generation=0,
             trigger_chain=winner_chain,
             source_wf_exec_id="exec-winner",
         ),
     )
 
-    loser_run = uuid.uuid4()
+    loser_run = winner_run if same_curr_run_id else uuid.uuid4()
     loser_wf_run = f"wf-loser-{uuid.uuid4()}"
     with pytest.raises(ApplicationError) as exc_info:
         await _activity_env(loser_wf_run).run(
@@ -449,7 +435,6 @@ async def test_create_session_stale_generation_raises_non_retryable_without_clob
             _create_input(
                 seeded,
                 curr_run_id=loser_run,
-                expected_turn_generation=0,
                 trigger_chain=[uuid.uuid4()],
                 source_wf_exec_id="exec-loser",
             ),
@@ -464,10 +449,86 @@ async def test_create_session_stale_generation_raises_non_retryable_without_clob
 
     row = await _fetch_session(seeded, seeded.session_id)
     assert row.curr_run_id == winner_run
-    assert row.turn_generation == 1
     assert row.turn_claim_run_id == winner_wf_run
     assert row.trigger_chain == winner_chain
     assert row.source_wf_exec_id == "exec-winner"
+
+
+async def test_concurrent_claims_leave_single_winner_and_loser_clear_cannot_clear_winner(
+    seeded: SeededFence,
+) -> None:
+    """Two concurrent claims on the same session leave exactly one winner, and
+    the loser's finalize/clear cannot clear the winner's claim."""
+    run_a, run_b = uuid.uuid4(), uuid.uuid4()
+    wf_a, wf_b = f"wf-concurrent-a-{uuid.uuid4()}", f"wf-concurrent-b-{uuid.uuid4()}"
+
+    outcomes = await asyncio.gather(
+        _activity_env(wf_a).run(
+            create_session_activity,
+            _create_input(seeded, curr_run_id=run_a),
+        ),
+        _activity_env(wf_b).run(
+            create_session_activity,
+            _create_input(seeded, curr_run_id=run_b),
+        ),
+        return_exceptions=True,
+    )
+
+    candidates = [(run_a, wf_a, outcomes[0]), (run_b, wf_b, outcomes[1])]
+    winners = [c for c in candidates if not isinstance(c[2], BaseException)]
+    losers = [c for c in candidates if isinstance(c[2], BaseException)]
+    assert len(winners) == 1
+    assert len(losers) == 1
+
+    winner_run, winner_wf, winner_result = winners[0]
+    loser_run, loser_wf, loser_exc = losers[0]
+    assert not isinstance(winner_result, BaseException)
+    assert winner_result.success is True
+    assert isinstance(loser_exc, ApplicationError)
+    assert loser_exc.non_retryable is True
+
+    row = await _fetch_session(seeded, seeded.session_id)
+    assert row.curr_run_id == winner_run
+    assert row.turn_claim_run_id == winner_wf
+
+    # Loser's own finalize_turn_activity (different curr_run_id) cannot clear winner.
+    await _activity_env(loser_wf).run(
+        finalize_turn_activity,
+        FinalizeTurnInput(
+            role=seeded.role,
+            session_id=seeded.session_id,
+            run_id=loser_run,
+            emit_terminal_done=True,
+        ),
+    )
+    # Even a clear carrying winner's curr_run_id under loser's workflow_run_id cannot clear winner.
+    await _activity_env(loser_wf).run(
+        finalize_turn_activity,
+        FinalizeTurnInput(
+            role=seeded.role,
+            session_id=seeded.session_id,
+            run_id=winner_run,
+            emit_terminal_done=True,
+        ),
+    )
+
+    still_claimed = await _fetch_session(seeded, seeded.session_id)
+    assert still_claimed.curr_run_id == winner_run
+    assert still_claimed.turn_claim_run_id == winner_wf
+
+    # Winner's finalize_turn_activity cleanly releases the session.
+    await _activity_env(winner_wf).run(
+        finalize_turn_activity,
+        FinalizeTurnInput(
+            role=seeded.role,
+            session_id=seeded.session_id,
+            run_id=winner_run,
+            emit_terminal_done=True,
+        ),
+    )
+    released = await _fetch_session(seeded, seeded.session_id)
+    assert released.curr_run_id is None
+    assert released.turn_claim_run_id is None
 
 
 _ALL_CLEARERS = (
@@ -564,12 +625,13 @@ async def _invoke_clearer(
 
 
 @pytest.mark.parametrize("clearer", _ALL_CLEARERS)
-async def test_post_clear_retry_raises_non_retryable_for_every_clearer(
+async def test_every_clearer_nulls_turn_claim_run_id_and_blocks_reclaim_once_taken(
     seeded: SeededFence,
     monkeypatch: pytest.MonkeyPatch,
     clearer: str,
 ) -> None:
-    """Every clearer nulls turn_claim_run_id so a delayed retry of the cleared run cannot reclaim."""
+    """Every clearer nulls turn_claim_run_id; once another turn holds the session,
+    a delayed retry of the cleared run fails non-retryably."""
     run_id = uuid.uuid4()
     stream_id = uuid.uuid4()
     wf_run_id = f"wf-run-{uuid.uuid4()}"
@@ -586,10 +648,9 @@ async def test_post_clear_retry_raises_non_retryable_for_every_clearer(
         )
         await db.commit()
 
-    claim_input = _create_input(seeded, curr_run_id=run_id, expected_turn_generation=0)
+    claim_input = _create_input(seeded, curr_run_id=run_id)
     await _activity_env(wf_run_id).run(create_session_activity, claim_input)
     claimed = await _fetch_session(seeded, seeded.session_id)
-    assert claimed.turn_generation == 1
     assert claimed.turn_claim_run_id == wf_run_id
 
     await _invoke_clearer(
@@ -603,8 +664,18 @@ async def test_post_clear_retry_raises_non_retryable_for_every_clearer(
 
     after_clear = await _fetch_session(seeded, seeded.session_id)
     assert after_clear.turn_claim_run_id is None
-    assert after_clear.turn_generation == 2
 
+    if clearer != "prepare_new_turn_takeover":
+        assert after_clear.curr_run_id is None
+        # Another turn claims the idle session.
+        next_run_id = uuid.uuid4()
+        next_wf_run_id = f"wf-next-{uuid.uuid4()}"
+        await _activity_env(next_wf_run_id).run(
+            create_session_activity,
+            _create_input(seeded, curr_run_id=next_run_id),
+        )
+
+    # Delayed retry of the cleared run cannot reclaim the session.
     with pytest.raises(ApplicationError) as exc_info:
         await _activity_env(wf_run_id).run(create_session_activity, claim_input)
 
@@ -625,7 +696,7 @@ async def test_clear_turn_pointers_fences_on_turn_claim_run_id_when_set(
 
     await _activity_env(owner_wf_run).run(
         create_session_activity,
-        _create_input(seeded, curr_run_id=run_id, expected_turn_generation=0),
+        _create_input(seeded, curr_run_id=run_id),
     )
 
     # Mismatched claim_run_id must NOT clear the owner's pointers.
@@ -671,32 +742,30 @@ async def test_clear_turn_pointers_fences_on_turn_claim_run_id_when_set(
     assert cleared_legacy.turn_claim_run_id is None
 
 
-async def test_create_session_legacy_none_generation_keeps_unconditional_write(
+async def test_mixed_rollout_idle_row_with_stale_turn_claim_run_id_is_claimable(
     seeded: SeededFence,
 ) -> None:
-    """Pre-patch replay (expected_turn_generation=None) preserves the legacy write path."""
+    """During a rolling deploy, an older worker may clear curr_run_id without
+    nulling turn_claim_run_id. The next turn still claims the idle row cleanly."""
     async with seeded.sessions() as db:
         await db.execute(
             sa.update(AgentSession)
             .where(AgentSession.id == seeded.session_id)
-            .values(turn_generation=5, turn_claim_run_id="older-run")
+            .values(curr_run_id=None, turn_claim_run_id="wf-older-worker")
         )
         await db.commit()
 
     run_id = uuid.uuid4()
-    result = await create_session_activity(
-        _create_input(
-            seeded,
-            curr_run_id=run_id,
-            expected_turn_generation=None,
-        )
+    wf_run_id = f"wf-new-{uuid.uuid4()}"
+    result = await _activity_env(wf_run_id).run(
+        create_session_activity,
+        _create_input(seeded, curr_run_id=run_id),
     )
 
     assert result.success is True
     row = await _fetch_session(seeded, seeded.session_id)
     assert row.curr_run_id == run_id
-    assert row.turn_generation == 6
-    assert row.turn_claim_run_id is None
+    assert row.turn_claim_run_id == wf_run_id
 
 
 @pytest.mark.parametrize(
@@ -729,7 +798,7 @@ async def test_create_session_db_failure_raises_retryable_platform_error(
     with pytest.raises(ApplicationError) as exc_info:
         await _activity_env("wf-db-fail").run(
             create_session_activity,
-            _create_input(seeded, expected_turn_generation=0),
+            _create_input(seeded),
         )
 
     assert exc_info.value.non_retryable is False
@@ -753,7 +822,7 @@ async def test_create_session_is_channel_linked_stays_inside_retried_block(
     with pytest.raises(ApplicationError) as exc_info:
         await _activity_env("wf-link-fail").run(
             create_session_activity,
-            _create_input(seeded, expected_turn_generation=0),
+            _create_input(seeded),
         )
 
     assert exc_info.value.non_retryable is False
@@ -805,7 +874,6 @@ async def test_create_session_best_effort_tail_logs_and_continues(
                 entity_type=AgentSessionEntity.CASE,
                 entity_id=seeded.workspace_id,
                 curr_run_id=run_id,
-                expected_turn_generation=0,
                 initial_user_prompt="Investigate alert",
             ),
         )
@@ -813,75 +881,26 @@ async def test_create_session_best_effort_tail_logs_and_continues(
     assert result.success is True
     assert result.channel_linked is True
     row = await _fetch_session(seeded, new_session_id)
-    assert row.turn_generation == 1
+    assert row.curr_run_id == run_id
     assert row.turn_claim_run_id == wf_run_id
-
-
-@pytest.mark.parametrize("clearer", _ALL_CLEARERS)
-async def test_pre_claim_cleared_before_create_blocks_timed_out_resurrection(
-    seeded: SeededFence,
-    monkeypatch: pytest.MonkeyPatch,
-    clearer: str,
-) -> None:
-    """Cleanup after a pre-claim (before create_session_activity runs its UPDATE)
-    advances turn_generation so a timed-out attempt cannot resurrect the ended run."""
-    run_id = uuid.uuid4()
-    stream_id = uuid.uuid4()
-    wf_run_id = f"wf-zombie-{uuid.uuid4()}"
-
-    async with seeded.sessions() as db:
-        await db.execute(
-            sa.update(AgentSession)
-            .where(AgentSession.id == seeded.session_id)
-            .values(
-                curr_run_id=run_id,
-                active_stream_id=stream_id,
-                reserved_run_id=run_id,
-                reserved_at=datetime.now(UTC) - timedelta(minutes=5),
-                turn_generation=1,
-                turn_claim_run_id=None,
-            )
-        )
-        await db.commit()
-
-    await _invoke_clearer(
-        seeded,
-        monkeypatch,
-        clearer,
-        run_id=run_id,
-        stream_id=stream_id,
-        wf_run_id=wf_run_id,
-    )
-
-    after_clear = await _fetch_session(seeded, seeded.session_id)
-    assert after_clear.turn_generation == 2
-    assert after_clear.turn_claim_run_id is None
-    if clearer != "prepare_new_turn_takeover":
-        assert after_clear.curr_run_id is None
-
-    with pytest.raises(ApplicationError) as exc_info:
-        await _activity_env(wf_run_id).run(
-            create_session_activity,
-            _create_input(seeded, curr_run_id=run_id, expected_turn_generation=1),
-        )
-
-    assert exc_info.value.non_retryable is True
-    after_zombie = await _fetch_session(seeded, seeded.session_id)
-    assert after_zombie.turn_generation == 2
-    assert after_zombie.turn_claim_run_id is None
-    if clearer != "prepare_new_turn_takeover":
-        assert after_zombie.curr_run_id is None
 
 
 async def test_stale_claim_does_not_commit_agents_binding_backfill(
     seeded: SeededFence,
 ) -> None:
-    """A rejected stale claim must not commit agents_binding backfill before the fence check."""
+    """A rejected claim while another run holds the session must not commit
+    agents_binding backfill before the fence check."""
+    holder_run_id = uuid.uuid4()
+    holder_wf_run = "wf-holder"
     async with seeded.sessions() as db:
         await db.execute(
             sa.update(AgentSession)
             .where(AgentSession.id == seeded.session_id)
-            .values(turn_generation=2, agents_binding=None)
+            .values(
+                curr_run_id=holder_run_id,
+                turn_claim_run_id=holder_wf_run,
+                agents_binding=None,
+            )
         )
         await db.commit()
 
@@ -903,7 +922,6 @@ async def test_stale_claim_does_not_commit_agents_binding_backfill(
                 entity_type=AgentSessionEntity.WORKFLOW,
                 entity_id=seeded.workspace_id,
                 curr_run_id=uuid.uuid4(),
-                expected_turn_generation=1,
                 agents_binding=stale_binding,
                 enforce_session_agents_binding=True,
             ),
@@ -912,7 +930,15 @@ async def test_stale_claim_does_not_commit_agents_binding_backfill(
     assert exc_info.value.non_retryable is True
     after_stale = await _fetch_session(seeded, seeded.session_id)
     assert after_stale.agents_binding is None
-    assert after_stale.turn_generation == 2
+    assert after_stale.curr_run_id == holder_run_id
+    assert after_stale.turn_claim_run_id == holder_wf_run
+
+    # Once the holder releases the session, the live claim commits agents_binding atomically.
+    async with seeded.sessions() as db:
+        service = AgentSessionService(db, role=seeded.role)
+        await service.clear_turn_pointers(
+            seeded.session_id, holder_run_id, claim_run_id=holder_wf_run
+        )
 
     live_binding = ResolvedAgentsConfig(
         subagents=[
@@ -931,7 +957,6 @@ async def test_stale_claim_does_not_commit_agents_binding_backfill(
             entity_type=AgentSessionEntity.WORKFLOW,
             entity_id=seeded.workspace_id,
             curr_run_id=uuid.uuid4(),
-            expected_turn_generation=2,
             agents_binding=live_binding,
             enforce_session_agents_binding=True,
         ),
@@ -939,50 +964,15 @@ async def test_stale_claim_does_not_commit_agents_binding_backfill(
     assert result.success is True
     after_live = await _fetch_session(seeded, seeded.session_id)
     assert after_live.agents_binding == live_binding.model_dump(mode="json")
-    assert after_live.turn_generation == 3
     assert after_live.turn_claim_run_id == "wf-live-binding"
 
 
-async def test_reset_workflow_finalizer_releases_session_using_recorded_claim_run_id(
+async def test_create_session_integrity_error_raises_non_retryable_or_recovers_own_insert(
     seeded: SeededFence,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """After a Temporal reset past create_session_activity, the reset execution (run B)
-    passes the recorded claim_run_id (run A) to finalize_turn_activity and cleanly
-    releases the session."""
-    run_id = uuid.uuid4()
-    original_wf_run = f"wf-orig-{uuid.uuid4()}"
-    reset_wf_run = f"wf-reset-{uuid.uuid4()}"
-
-    created = await _activity_env(original_wf_run).run(
-        create_session_activity,
-        _create_input(seeded, curr_run_id=run_id, expected_turn_generation=0),
-    )
-    assert created.success is True
-    assert created.claim_run_id == original_wf_run
-
-    finalized = await _activity_env(reset_wf_run).run(
-        finalize_turn_activity,
-        FinalizeTurnInput(
-            role=seeded.role,
-            session_id=seeded.session_id,
-            run_id=run_id,
-            emit_terminal_done=False,
-            claim_run_id=created.claim_run_id,
-        ),
-    )
-    assert finalized is None
-
-    released = await _fetch_session(seeded, seeded.session_id)
-    assert released.curr_run_id is None
-    assert released.turn_claim_run_id is None
-    assert released.turn_generation == 2
-
-
-async def test_create_session_integrity_error_raises_non_retryable(
-    seeded: SeededFence,
-) -> None:
-    """Permanent INSERT IntegrityError (e.g. session ID already owned by another
-    workspace or deleted FK user) fails non-retryably as AGENT_CONFIGURATION_INVALID."""
+    """Permanent INSERT IntegrityError (cross-workspace collision or deleted FK user)
+    fails non-retryably, while a same-run overlapping INSERT race recovers idempotently."""
     other_workspace_id = uuid.uuid4()
     other_role = seeded.role.model_copy(
         update={"workspace_id": other_workspace_id}, deep=True
@@ -1009,7 +999,6 @@ async def test_create_session_integrity_error_raises_non_retryable(
                     entity_type=AgentSessionEntity.WORKFLOW,
                     entity_id=other_workspace_id,
                     curr_run_id=uuid.uuid4(),
-                    expected_turn_generation=0,
                 ),
             )
         assert exc_info.value.non_retryable is True
@@ -1032,13 +1021,41 @@ async def test_create_session_integrity_error_raises_non_retryable(
                     entity_type=AgentSessionEntity.WORKFLOW,
                     entity_id=seeded.workspace_id,
                     curr_run_id=uuid.uuid4(),
-                    expected_turn_generation=0,
                 ),
             )
         assert fk_exc_info.value.non_retryable is True
         fk_classification = extract_error_classification(fk_exc_info.value)
         assert fk_classification is not None
         assert fk_classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+
+        # Overlapping same-run INSERT race: attempt 1 committed while attempt 2
+        # already saw get_session() == None and hit PK IntegrityError -> recovers.
+        race_session_id = uuid.uuid4()
+        race_run_id = uuid.uuid4()
+        race_wf_run_id = f"wf-insert-race-{uuid.uuid4()}"
+        await _activity_env(race_wf_run_id).run(
+            create_session_activity,
+            _create_input(seeded, session_id=race_session_id, curr_run_id=race_run_id),
+        )
+        original_get_or_create = AgentSessionService.get_or_create_session
+
+        async def _raise_pk_collision(
+            self: AgentSessionService, *args: object, **kwargs: object
+        ) -> tuple[AgentSession, bool]:
+            del self, args, kwargs
+            raise IntegrityError("INSERT INTO agent_session", {}, Exception("pk"))
+
+        monkeypatch.setattr(
+            AgentSessionService, "get_or_create_session", _raise_pk_collision
+        )
+        recovered = await _activity_env(race_wf_run_id).run(
+            create_session_activity,
+            _create_input(seeded, session_id=race_session_id, curr_run_id=race_run_id),
+        )
+        monkeypatch.setattr(
+            AgentSessionService, "get_or_create_session", original_get_or_create
+        )
+        assert recovered.success is True
     finally:
         async with seeded.sessions() as cleanup:
             await cleanup.execute(

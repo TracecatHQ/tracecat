@@ -99,16 +99,13 @@ async def test_finalize_turn_activity_bridges_workflow_versions(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("emit_terminal_done", [False, True])
-@pytest.mark.parametrize("claim_run_id", [None, "wf-claim-recorded-1"])
-async def test_finalize_turn_activity_forwards_claim_run_id_without_fallback(
+async def test_finalize_turn_activity_passes_workflow_run_id_from_activity_context(
     monkeypatch: pytest.MonkeyPatch,
     *,
     emit_terminal_done: bool,
-    claim_run_id: str | None,
 ) -> None:
-    """finalize_turn_activity forwards input.claim_run_id as-is without falling back
-    to activity.info().workflow_run_id (which would strand pre-patch turns during
-    mixed-version rollouts)."""
+    """Inside a Temporal activity, finalize_turn_activity forwards workflow_run_id
+    so clear_turn_pointers fences cleanup on turn_claim_run_id."""
     service = AsyncMock()
     ctx = AsyncMock()
     ctx.__aenter__.return_value = service
@@ -135,22 +132,23 @@ async def test_finalize_turn_activity_forwards_claim_run_id_without_fallback(
             run_id=run_id,
             active_stream_id=active_stream_id,
             emit_terminal_done=emit_terminal_done,
-            claim_run_id=claim_run_id,
         ),
     )
 
+    expected_claim_run_id = env.info.workflow_run_id
+    assert expected_claim_run_id
     if emit_terminal_done:
         service.finalize_turn.assert_awaited_once_with(
             session_id,
             run_id,
             active_stream_id=active_stream_id,
-            claim_run_id=claim_run_id,
+            claim_run_id=expected_claim_run_id,
         )
     else:
         service.clear_turn_pointers.assert_awaited_once_with(
             session_id,
             run_id,
-            claim_run_id=claim_run_id,
+            claim_run_id=expected_claim_run_id,
         )
 
 

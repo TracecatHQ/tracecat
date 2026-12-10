@@ -86,7 +86,6 @@ def test_durable_agent_workflow_patch_ids_are_history_stable() -> None:
         ),
         "BATCH_PREP_ACTIVITIES": "durable-agent-batch-prep-activities-v1",
         "PREP_PLATFORM_RETRY_CANCEL": "durable-agent-prep-platform-retry-cancel-v1",
-        "SESSION_TURN_FENCE": "durable-agent-session-turn-fence-v1",
     }
 
 

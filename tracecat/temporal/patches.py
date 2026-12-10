@@ -78,4 +78,3 @@ class DurableAgentWorkflowPatch(StrEnum):
     # The mist pin must move past this PR before any mist release or staging deploy.
     BATCH_PREP_ACTIVITIES = "durable-agent-batch-prep-activities-v1"
     PREP_PLATFORM_RETRY_CANCEL = "durable-agent-prep-platform-retry-cancel-v1"
-    SESSION_TURN_FENCE = "durable-agent-session-turn-fence-v1"

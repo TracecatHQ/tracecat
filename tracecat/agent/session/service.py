@@ -713,7 +713,6 @@ class AgentSessionService(BaseWorkspaceService):
         trigger_chain: Sequence[uuid.UUID] = (),
         source_wf_exec_id: str | None = None,
         curr_run_id: uuid.UUID | None = None,
-        turn_generation: int = 0,
         turn_claim_run_id: str | None = None,
     ) -> AgentSession:
         """Create a new agent session.
@@ -806,7 +805,6 @@ class AgentSessionService(BaseWorkspaceService):
             backend_id=args.backend_id,
             harness_type=args.harness_type or backend.default_harness,
             curr_run_id=curr_run_id,
-            turn_generation=turn_generation,
             turn_claim_run_id=turn_claim_run_id,
             spawned_by_session_id=args.spawned_by_session_id,
             trigger_chain=list(trigger_chain),
@@ -1165,7 +1163,6 @@ class AgentSessionService(BaseWorkspaceService):
         trigger_chain: Sequence[uuid.UUID] = (),
         source_wf_exec_id: str | None = None,
         curr_run_id: uuid.UUID | None = None,
-        turn_generation: int = 0,
         turn_claim_run_id: str | None = None,
     ) -> tuple[AgentSession, bool]:
         """Get an existing session or create a new one.
@@ -1191,7 +1188,6 @@ class AgentSessionService(BaseWorkspaceService):
             trigger_chain=trigger_chain,
             source_wf_exec_id=source_wf_exec_id,
             curr_run_id=curr_run_id,
-            turn_generation=turn_generation,
             turn_claim_run_id=turn_claim_run_id,
         )
         return new_session, True
@@ -1582,7 +1578,6 @@ class AgentSessionService(BaseWorkspaceService):
                 reserved_run_id=None,
                 reserved_at=None,
                 turn_claim_run_id=None,
-                turn_generation=AgentSession.turn_generation + 1,
             )
             .returning(AgentSession.id)
         )
@@ -1723,7 +1718,6 @@ class AgentSessionService(BaseWorkspaceService):
                 reserved_run_id=None,
                 reserved_at=None,
                 turn_claim_run_id=None,
-                turn_generation=AgentSession.turn_generation + 1,
             )
             .returning(AgentSession.id)
         )
@@ -2428,7 +2422,6 @@ class AgentSessionService(BaseWorkspaceService):
             agent_session.active_stream_id = stream_id
             agent_session.last_error = None
             if not adopted_run:
-                agent_session.turn_generation = AgentSession.turn_generation + 1
                 agent_session.turn_claim_run_id = None
             self.session.add(agent_session)
             # The caller's child start has no deadline, so recovery must never

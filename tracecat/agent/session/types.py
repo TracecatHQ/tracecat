@@ -7,8 +7,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, NamedTuple, NotRequired, TypedDict
 
-from sqlalchemy import ColumnElement
-
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
 from tracecat.identifiers import UserID
@@ -150,7 +148,6 @@ class _CreateClaimKwargs(TypedDict, total=False):
     """Optional atomic claim columns passed when inserting a new session."""
 
     curr_run_id: uuid.UUID
-    turn_generation: int
     turn_claim_run_id: str
 
 
@@ -159,7 +156,6 @@ class _TurnClaimValues(TypedDict):
 
     curr_run_id: uuid.UUID
     last_error: None
-    turn_generation: ColumnElement[int]
     turn_claim_run_id: str
     agents_binding: NotRequired[dict[str, Any]]
     trigger_chain: NotRequired[list[uuid.UUID]]
