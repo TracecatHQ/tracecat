@@ -136,6 +136,8 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "response_action_check",
     "case_response_execution",
     "response_action_revert",
+    "trigger_extension_config",
+    "trigger_emission_receipt",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (

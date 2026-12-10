@@ -132,6 +132,7 @@ async def test_starts_pass_the_trigger_chain_through() -> None:
         trigger_chain=chain,
     )
     assert sessions.get_or_create_session.await_args.kwargs["trigger_chain"] == chain
+    assert sessions.start_message.await_args.kwargs["trigger_chain"] == chain
 
 
 async def test_a_repeated_workflow_start_counts_as_done() -> None:
@@ -175,6 +176,7 @@ async def test_an_agent_start_uses_the_bindings_session_and_request_id() -> None
         request_id=KEY,
         origin=UserMessageOrigin.TRACECAT,
         trigger_id=target.trigger_id,
+        trigger_chain=(),
     )
 
 

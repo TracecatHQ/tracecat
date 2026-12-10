@@ -42,6 +42,8 @@ class ClaimedRow:
     chain: tuple[uuid.UUID, ...] = ()
     """The triggers that led to the event (``tracecat.triggers.chain``). Each
     target starts with this chain plus its own trigger."""
+    trigger_id: uuid.UUID | None = None
+    """The trigger the event was queued for; None for an event from a source."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +62,23 @@ class AgentTarget:
     trigger_id: uuid.UUID
 
 
-type Target = WorkflowTarget | AgentTarget
+@dataclass(frozen=True, slots=True)
+class ExtensionTarget:
+    """A binding of a trigger extension's target type: it feeds another trigger.
+
+    The extension that registered ``target_type`` starts it
+    (``tracecat.triggers.extensions.TargetDispatcher``).
+    """
+
+    binding_id: uuid.UUID
+    workspace_id: uuid.UUID
+    target_type: str
+    target_trigger_id: uuid.UUID
+    trigger_name: str
+    trigger_id: uuid.UUID
+
+
+type Target = WorkflowTarget | AgentTarget | ExtensionTarget
 
 
 @dataclass(frozen=True, slots=True)

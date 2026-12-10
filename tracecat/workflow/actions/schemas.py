@@ -1,7 +1,6 @@
 from collections.abc import Iterable
 from typing import Literal, NotRequired, Self, TypedDict
 
-import dateparser
 import yaml
 from pydantic import (
     Field,
@@ -91,6 +90,9 @@ class ActionControlFlow(Schema):
     @field_validator("wait_until", mode="before")
     def validate_wait_until(cls, v: str | None) -> str | None:
         if v is not None:
+            # Lazy: keeps dateparser's locale tables out of roles that never parse wait_until.
+            import dateparser
+
             if (
                 dateparser.parse(
                     v, settings={"TIMEZONE": "UTC", "RETURN_AS_TIMEZONE_AWARE": True}

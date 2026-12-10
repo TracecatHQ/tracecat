@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from ipaddress import ip_address, ip_network
+from ipaddress import ip_network
 from typing import Any, Literal, NotRequired, Self, TypedDict
 
 from pydantic import BaseModel, Field, JsonValue, field_validator, model_validator
@@ -211,22 +211,14 @@ def normalize_cidrs(cidrs: list[str]) -> list[str]:
     normalized: list[str] = []
     seen: set[str] = set()
     for cidr in cidrs:
-        network = None
+        stripped = cidr.strip()
+        if not stripped:
+            raise ValueError(f"Invalid IP allowlist entry: {cidr}")
         try:
-            network = ip_network(cidr, strict=False)
-        except ValueError:
-            try:
-                address = ip_address(cidr)
-                if address.version != 4:
-                    raise ValueError(f"Only IPv4 addresses are supported: {cidr}")
-            except ValueError as second_error:
-                raise ValueError(
-                    f"Invalid IP allowlist entry: {cidr}"
-                ) from second_error
-            network = ip_network(f"{address}/{address.max_prefixlen}", strict=False)
-        if network.version != 4:
-            raise ValueError(f"Only IPv4 CIDR ranges are supported: {cidr}")
-        stringified = str(network)
+            network = ip_network(stripped, strict=False)
+        except ValueError as exc:
+            raise ValueError(f"Invalid IP allowlist entry: {cidr}") from exc
+        stringified = network.with_prefixlen
         if stringified not in seen:
             seen.add(stringified)
             normalized.append(stringified)

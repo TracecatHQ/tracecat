@@ -99,4 +99,5 @@ class DefaultBackend(AgentBackend[AgentWorkflowArgs, AgentOutput]):
             agent_preset_id=context.agent_preset_id,
             agent_preset_version_id=context.agent_preset_version_id,
             prompt_run_id=context.prompt_run_id,
+            trigger_chain=list(context.trigger_chain),
         )
