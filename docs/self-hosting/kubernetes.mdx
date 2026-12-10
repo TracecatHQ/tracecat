@@ -462,7 +462,7 @@ tracecat:
 Once deployed, access your instance at:
 
 - UI: `https://<your-domain>`
-- OpenAPI schema: `https://<your-domain>/api/openapi.json` (Swagger UI at `/api/docs` and ReDoc at `/api/redoc` are off by default; set `TRACECAT__API_DOCS_ENABLED=true` to enable them. The served schema is built at image build time with default settings; if you override settings that change the schema (for example `TRACECAT__COOKIE_NAME` or aggregation limits) and need `/openapi.json` to reflect them exactly, set `TRACECAT__API_DOCS_ENABLED=true` to build it in process.)
+- OpenAPI schema: `https://<your-domain>/api/openapi.json` (Swagger UI at `/api/docs` and ReDoc at `/api/redoc` are off by default; set `TRACECAT__API_DOCS_ENABLED=true` to enable them. The base schema is built at image build time with default settings and trimmed or extended to the API's own routes and server URL at startup; if you override settings that change the schema (for example `TRACECAT__LIMIT_AGG_GROUPS_DEFAULT` or `TRACECAT__LIMIT_AGG_GROUPS_MAX`) and need `/openapi.json` to reflect them exactly, set `TRACECAT__API_DOCS_ENABLED=true` to build it in process.)
 - MCP: `https://<your-domain>/mcp`
 
 ## First login
