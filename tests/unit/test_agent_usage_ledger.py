@@ -190,17 +190,6 @@ async def test_partition_maintenance_adds_months_and_drops_expired_ones(
             )
         ).one()
         assert tuple(secured) == (True, 1)
-        # And the parent's per-session index.
-        assert (
-            await session.scalar(
-                sa.text(
-                    "SELECT count(*) FROM pg_indexes "
-                    "WHERE tablename = :name AND indexdef LIKE '%(session_id)'"
-                ),
-                {"name": f"agent_usage_p{later:%Y%m}"},
-            )
-            == 1
-        )
 
         # Deleting the organization deletes its usage, in every partition.
         await _delete_tenant(session)

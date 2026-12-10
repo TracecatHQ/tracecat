@@ -5871,8 +5871,6 @@ class AgentUsage(Base):
             "organization_id",
             "created_at",
         ),
-        # A session's calls.
-        Index("ix_agent_usage_session_id", "session_id"),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 

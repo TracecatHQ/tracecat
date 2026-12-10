@@ -222,8 +222,6 @@ def _create_agent_usage() -> None:
         "agent_usage",
         ["organization_id", "created_at"],
     )
-    # On the parent, so every partition gets it.
-    op.create_index("ix_agent_usage_session_id", "agent_usage", ["session_id"])
     op.execute(enable_org_optional_workspace_table_rls("agent_usage"))
     op.execute(DEFAULT_PARTITION_SQL)
     op.execute(PARTITION_FUNCTION_SQL)
