@@ -84,7 +84,7 @@ from tracecat.triggers.dispatch_types import (
     WorkflowTarget,
 )
 from tracecat.triggers.enums import TriggerStatus, TriggerTargetType
-from tracecat.triggers.handlers.base import KNOWN_TARGET_TYPES
+from tracecat.triggers.types import KNOWN_TARGET_TYPES
 from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService

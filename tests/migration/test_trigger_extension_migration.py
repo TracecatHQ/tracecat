@@ -532,6 +532,39 @@ def test_extension_tables_fks_and_outbox_partial_unique_index(engine: Engine) ->
         )
 
 
+def test_retry_upgrade_preserves_valid_unique_indexes(
+    db_url: str, engine: Engine
+) -> None:
+    """Retrying upgrade after step 2 leaves already-valid indexes in place."""
+    index_names = (
+        "uq_event_outbox_trigger_id_occurrence_key",
+        "uq_trigger_binding_trigger_id_target_trigger_id",
+        "ix_trigger_binding_target_trigger_id",
+    )
+
+    def _oids() -> dict[str, int]:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT relname, oid::bigint FROM pg_class"
+                    " WHERE relname = ANY(:names) AND pg_table_is_visible(oid)"
+                ),
+                {"names": list(index_names)},
+            ).all()
+            return {name: int(oid) for name, oid in rows}
+
+    before = _oids()
+    assert set(before) == set(index_names)
+
+    # Simulate a retry after step 2 built valid indexes: stamp back to previous
+    # revision and re-run upgrade.
+    _alembic_ok(db_url, "stamp", PREVIOUS_REVISION)
+    _alembic_ok(db_url, "upgrade", MIGRATION_REVISION)
+
+    assert _oids() == before
+    assert _model_drift(engine) == []
+
+
 def test_downgrade_refuses_active_trigger_bindings_and_round_trips(
     db_url: str, engine: Engine
 ) -> None:

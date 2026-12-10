@@ -451,13 +451,9 @@ class TriggerOutboxDispatcher:
             ]
             if not entitled_kinds:
                 continue
-            role = trigger_service_role(workspace_id, organization_id)
             context.entitled.update((workspace_id, kind) for kind in entitled_kinds)
-            context.roles[workspace_id] = role
-            # Reads the workspace's run settings now, on this session, so the
-            # starts later never open a connection for them.
-            context.executions[workspace_id] = await WorkflowExecutionsService.connect(
-                role=role, session=session
+            context.roles[workspace_id] = trigger_service_role(
+                workspace_id, organization_id
             )
         live_targets = [
             target
@@ -465,6 +461,21 @@ class TriggerOutboxDispatcher:
             if (row.workspace_id, row.kind) in context.entitled
             for target in context.targets.get(row.id, [])
         ]
+        workflow_workspaces = {
+            row.workspace_id
+            for row in rows
+            if (row.workspace_id, row.kind) in context.entitled
+            and any(
+                isinstance(target, WorkflowTarget)
+                for target in context.targets.get(row.id, [])
+            )
+        }
+        for workspace_id in workflow_workspaces:
+            # Reads the workspace's run settings now, on this session, so the
+            # starts later never open a connection for them.
+            context.executions[workspace_id] = await WorkflowExecutionsService.connect(
+                role=context.roles[workspace_id], session=session
+            )
         context.workflows = await published_workflows(
             session,
             {t.workflow_id for t in live_targets if isinstance(t, WorkflowTarget)},

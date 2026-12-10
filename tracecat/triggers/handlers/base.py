@@ -60,9 +60,6 @@ from tracecat.workflow.executions.enums import TriggerType
 # ``trigger`` table keeps to these kinds, so such rows are left out of lists
 # and answer not found, instead of failing in ``TriggerKind(...)``.
 KNOWN_TRIGGER_KINDS = tuple(kind.value for kind in TriggerKind)
-# Likewise for bindings: a binding of a trigger extension's target type feeds
-# another trigger, and readers of built-in targets keep to these.
-KNOWN_TARGET_TYPES = tuple(target.value for target in TriggerTargetType)
 
 STOPPED_ERROR_MAX_LENGTH = 1_000
 

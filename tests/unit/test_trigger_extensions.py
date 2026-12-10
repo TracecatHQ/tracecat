@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.db.models import (
+    CaseTrigger,
     EventOutbox,
     Table,
     TableTrigger,
@@ -53,6 +54,7 @@ from tracecat.triggers.start import trigger_exec_id
 from tracecat.webhooks import service as webhook_service
 from tracecat.webhooks import targets as webhook_targets
 from tracecat.webhooks.targets import start_webhook_targets
+from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.executions.enums import TriggerType
 
 
@@ -866,3 +868,121 @@ async def test_webhook_hands_off_to_dispatcher_when_extension_target_is_installe
     assert len(dispatcher.dispatch_calls) == 1
     assert dispatcher.dispatch_calls[0].target.target_trigger_id == ext_trig.id
     assert list((await outbox.scalars(select(EventOutbox))).all()) == []
+
+
+@pytest.mark.usefixtures("db")
+@pytest.mark.anyio
+async def test_extension_only_batch_skips_workflow_executions_connect(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    patched_starts: _Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An extension-only batch must not connect WorkflowExecutionsService."""
+    del patched_starts
+    handler = FakeOutboxHandler("ext_custom")
+    dispatcher = FakeTargetDispatcher("ext_sink")
+    _install(
+        monkeypatch,
+        _entry(
+            "sample_ext",
+            lambda: FakeTriggerExtension(handlers=[handler], dispatchers=[dispatcher]),
+        ),
+    )
+
+    ws = svc_workspace.id
+    src = Trigger(workspace_id=ws, kind="ext_custom", name="Src", status="online")
+    dst = Trigger(workspace_id=ws, kind="ext_custom", name="Dst", status="online")
+    outbox.add_all([src, dst])
+    await outbox.flush()
+    outbox.add(
+        TriggerBinding(
+            workspace_id=ws,
+            trigger_id=src.id,
+            target_type="ext_sink",
+            target_trigger_id=dst.id,
+        )
+    )
+    outbox.add(
+        EventOutbox(
+            workspace_id=ws,
+            kind="ext_custom",
+            trigger_id=src.id,
+            occurrence_key=secrets.token_hex(16),
+            payload={"ok": True},
+        )
+    )
+    await outbox.commit()
+
+    connect_mock = AsyncMock(side_effect=AssertionError("Temporal not needed"))
+    with patch.object(dispatch.WorkflowExecutionsService, "connect", connect_mock):
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.claimed, result.delivered) == (1, 1)
+    connect_mock.assert_not_awaited()
+    assert len(dispatcher.dispatch_calls) == 1
+
+
+@pytest.mark.usefixtures("db")
+@pytest.mark.anyio
+async def test_case_trigger_and_builtin_only_scope_checks_skip_extension_bindings(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Case triggers never dispatch extension targets, so scope checks ignore them."""
+    dispatcher = FakeTargetDispatcher("ext_sink", execute_scope="agent:execute")
+    _install(
+        monkeypatch,
+        _entry("sample_ext", lambda: FakeTriggerExtension(dispatchers=[dispatcher])),
+    )
+
+    ws = svc_workspace.id
+    wf = await _add_published_workflow(outbox, ws)
+    ct_trigger = Trigger(
+        workspace_id=ws,
+        kind=TriggerKind.CASE_TRIGGER.value,
+        name="Case trigger",
+        status=TriggerStatus.ONLINE.value,
+    )
+    dst = Trigger(workspace_id=ws, kind="ext_custom", name="Sink", status="online")
+    outbox.add_all([ct_trigger, dst])
+    await outbox.flush()
+    case_trigger = CaseTrigger(
+        workspace_id=ws,
+        workflow_id=wf.id,
+        trigger_id=ct_trigger.id,
+        event_types=["case.created"],
+        status=TriggerStatus.ONLINE.value,
+    )
+    outbox.add_all(
+        [
+            case_trigger,
+            TriggerBinding(
+                workspace_id=ws,
+                trigger_id=ct_trigger.id,
+                target_type="ext_sink",
+                target_trigger_id=dst.id,
+            ),
+        ]
+    )
+    await outbox.commit()
+
+    # Role lacks both agent:execute and case:read, yet passes because the case
+    # trigger has no built-in non-own-workflow targets that can run.
+    limited_role = Role(
+        type="user",
+        workspace_id=ws,
+        organization_id=svc_workspace.organization_id,
+        user_id=uuid.uuid4(),
+        service_id="tracecat-api",
+        scopes=frozenset({"workflow:update"}),
+    )
+    ct_svc = CaseTriggersService(session=outbox, role=limited_role)
+    with patch.object(ct_svc, "has_entitlement", AsyncMock(return_value=True)):
+        await ct_svc._check_can_run_other_targets(case_trigger)
+
+    trig_svc = TriggersService(session=outbox, role=limited_role)
+    await trig_svc._check_can_run_bound([ct_trigger.id], builtin_targets_only=True)
+    with pytest.raises(ScopeDeniedError):
+        await trig_svc._check_can_run_bound([ct_trigger.id], builtin_targets_only=False)

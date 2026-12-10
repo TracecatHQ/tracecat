@@ -153,9 +153,11 @@ async def start_webhook_targets(
     (``WebhookTriggerHandler.match_outbox_rows``), so a retry sees the same.
 
     Returns:
-        One entry per (event, target): ``started``, ``queued`` (the dispatcher
-        retries it) or ``dropped`` (it can never start, such as a workflow
-        that was never published).
+        One entry per (event, built-in target) started inline: ``started``,
+        ``queued`` (the dispatcher retries it) or ``dropped`` (it can never
+        start, such as a workflow that was never published). Installed trigger
+        extension targets are handed off to the outbox dispatcher and omitted
+        from ``runs``.
 
     Raises:
         WebhookEventsTooLargeError: The events exceed the request limits

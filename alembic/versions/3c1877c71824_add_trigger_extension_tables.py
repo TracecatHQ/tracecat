@@ -220,10 +220,24 @@ def upgrade() -> None:
         try:
             for name in (_BINDING_FK, _NEW_CHECK):
                 op.execute(f'ALTER TABLE trigger_binding VALIDATE CONSTRAINT "{name}"')
+            bind = op.get_bind()
             for name, definition in _INDEXES:
-                # A failed concurrent build leaves an invalid index; rebuild it
-                # so a retry never adopts one.
-                op.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{name}"')
+                # Inspect pg_index so a retry keeps valid unique indexes intact
+                # (no duplicate window) and rebuilds only an invalid leftover.
+                valid = bind.scalar(
+                    sa.text(
+                        "SELECT i.indisvalid"
+                        " FROM pg_index i"
+                        " JOIN pg_class c ON c.oid = i.indexrelid"
+                        " WHERE c.relname = :name"
+                        " AND pg_table_is_visible(c.oid)"
+                    ),
+                    {"name": name},
+                )
+                if valid is True:
+                    continue
+                if valid is False:
+                    op.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{name}"')
                 op.execute(definition.format(name=f'"{name}"'))
         finally:
             op.execute("RESET lock_timeout")
