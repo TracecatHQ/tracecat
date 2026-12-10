@@ -75,11 +75,12 @@ ACTIVE_ORG_COOKIE = "tracecat:active-org-id"
 
 _STEP_UP_DEPENDENCY = get_args(SuperuserStepUpRole)[1].dependency
 
-# Mutating platform admin routes that change no stored data, so they skip
-# step-up. Every other mutating /admin route must require it.
+# Mutating platform admin routes that skip step-up because they change
+# nothing security-sensitive. Every other mutating /admin route must require it.
 _STEP_UP_EXEMPT_ADMIN_ROUTES = {
+    # Evaluates an allowlist without storing anything.
     ("POST", "/admin/settings/security/ip-allowlist/check"),
-    # An admin's setup notes, not credentials (see the route).
+    # Stores which setup steps an admin ticked off: notes, not credentials.
     ("PATCH", "/admin/slack-app/setup"),
 }
 
