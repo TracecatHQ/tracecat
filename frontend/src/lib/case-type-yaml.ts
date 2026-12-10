@@ -245,7 +245,7 @@ export function caseTypeDraftToYaml(
   return doc.toString({ lineWidth: 0 })
 }
 
-/** Read draft values without validation or normalization. */
+/** Read draft values without normalizing metadata; validates definition lists and returns `null` if invalid. */
 export function readCaseTypeYamlDraft(text: string): CaseTypeDraft | null {
   const document = parseDocument(text)
   if (document.errors.length > 0 || !isMap(document.contents)) {

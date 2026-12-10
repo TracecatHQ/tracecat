@@ -356,17 +356,17 @@ function CaseTypeYamlEditor({
     : ""
   // Keep one object identity per serialized definition so editing top-level
   // metadata (name, description, icon) does not reset the preview debounce.
-  const latestCheckRef = useRef<{
+  const [latestCheck, setLatestCheck] = useState<{
     key: string
     definition: CaseTypeDefinition_Input | null
   }>({ key: definitionKey, definition: currentDefinition })
-  if (latestCheckRef.current.key !== definitionKey) {
-    latestCheckRef.current = {
+  if (latestCheck.key !== definitionKey) {
+    setLatestCheck({
       key: definitionKey,
       definition: currentDefinition,
-    }
+    })
   }
-  const [settledCheck] = useDebounce(latestCheckRef.current, CHECK_DEBOUNCE_MS)
+  const [settledCheck] = useDebounce(latestCheck, CHECK_DEBOUNCE_MS)
   const settledKey = settledCheck.key
   const settledDefinition = settledCheck.definition
 
