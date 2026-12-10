@@ -5840,12 +5840,16 @@ class AgentUsageEvent(Base):
     cost_usd: Mapped[Decimal | None] = mapped_column(
         Numeric(20, 10),
         nullable=True,
-        doc="Null when the catalog row has no input and output rates.",
+        doc=(
+            "Null without a catalog row (no catalog_id, missing, or not visible to "
+            "the org) or when the row lacks input and output rates."
+        ),
     )
 
 
 class AgentSessionUsage(Base):
-    """A session's running LLM usage totals, updated with each ledger insert.
+    """A session's running LLM usage totals, updated with each ledger row while the
+    session exists.
 
     They include rows that retention later drops. Deleted with the session.
     """
@@ -5882,13 +5886,20 @@ class AgentSessionUsage(Base):
         Numeric(20, 10),
         nullable=False,
         server_default="0",
-        doc="Cost of the priced calls; a lower bound when unpriced_calls > 0.",
+        doc=(
+            "Cost of the priced calls; a lower bound when unpriced_calls > 0. "
+            "Calls without a visible catalog row or its input and output rates "
+            "are unpriced."
+        ),
     )
     unpriced_calls: Mapped[int] = mapped_column(
         BigInteger,
         nullable=False,
         server_default="0",
-        doc="Calls whose catalog row has no input and output rates.",
+        doc=(
+            "Calls without a catalog row (no catalog_id, missing, or not visible "
+            "to the org) or whose row lacks input and output rates."
+        ),
     )
 
 
