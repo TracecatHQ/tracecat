@@ -120,8 +120,16 @@ def test_lockfile_and_dockerfile_pin_meteorjson_and_exclude_orjson() -> None:
         in sandbox_stage
     )
 
+    requirements_block = sandbox_stage.split('req="$(mktemp)"', 1)[1].split(
+        '> "${req}"', 1
+    )[0]
+    meteorjson_req, shim_req = requirements_block.split(
+        f"meteorjson-orjson=={packages['meteorjson-orjson']['version']}", 1
+    )
+    assert f"meteorjson=={packages['meteorjson']['version']}" in meteorjson_req
+
     # Verify the two cp312 manylinux wheel hashes (x86_64 and aarch64) and the
-    # meteorjson-orjson wheel hash from uv.lock match the sandbox-rootfs stage.
+    # meteorjson-orjson wheel hash from uv.lock are attached to the right entries.
     meteorjson_wheels = packages["meteorjson"].get("wheels", [])
     cp312_manylinux_hashes = [
         wheel["hash"]
@@ -134,11 +142,11 @@ def test_lockfile_and_dockerfile_pin_meteorjson_and_exclude_orjson() -> None:
     ]
     assert len(cp312_manylinux_hashes) == 2
     for wheel_hash in cp312_manylinux_hashes:
-        assert f"--hash={wheel_hash}" in sandbox_stage
+        assert f"--hash={wheel_hash}" in meteorjson_req
 
     shim_wheels = packages["meteorjson-orjson"].get("wheels", [])
     assert len(shim_wheels) == 1
-    assert f"--hash={shim_wheels[0]['hash']}" in sandbox_stage
+    assert f"--hash={shim_wheels[0]['hash']}" in shim_req
 
 
 def test_preupgrade_artifact_with_legacy_orjson_still_resolves_to_meteorjson(
