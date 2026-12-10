@@ -1,15 +1,15 @@
-"""Add trigger_dispatch_outcome table for per-binding dispatch outcomes.
+"""Add trigger_dispatch_outcome table for durable trigger dispatch drop records.
 
 Revision ID: fcd8a5922bee
 Revises: cf7e138f8f96
 Create Date: 2026-12-10 05:00:00.000000
 
-Expand-only, idempotent migration. Adds workspace-RLS table
-``trigger_dispatch_outcome`` keyed by ``(outbox_id, binding_id)`` so the
-trigger dispatcher durably records per-binding start outcomes
-(``started`` / ``retryable_failed`` / ``dropped``) in the same transaction
-that finishes, retries, or stops an ``event_outbox`` row, without altering
-any existing table.
+Expand-only, idempotent migration. Adds workspace-RLS drop-only table
+``trigger_dispatch_outcome`` keyed by ``(outbox_id, binding_id)`` (or
+``(outbox_id)`` when ``binding_id IS NULL``) so the trigger dispatcher and
+inline webhook path durably record permanent drops and attempt-cap stops in
+the same transaction that finishes or stops an ``event_outbox`` row, without
+altering any existing table.
 """
 
 from collections.abc import Sequence
@@ -25,17 +25,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _TABLE = "trigger_dispatch_outcome"
-_STATUS_CHECK_SQL = "status IN ('started', 'retryable_failed', 'dropped')"
-_ROW_LEVEL_CHECK_SQL = "binding_id IS NOT NULL OR status = 'dropped'"
-
-
-def _timestamp(name: str) -> sa.Column:
-    return sa.Column(
-        name,
-        sa.TIMESTAMP(timezone=True),
-        server_default=sa.text("now()"),
-        nullable=False,
-    )
+_STATUS_CHECK_SQL = "status = 'dropped'"
 
 
 def upgrade() -> None:
@@ -53,11 +43,20 @@ def upgrade() -> None:
             sa.Column("occurrence_key", sa.String(length=64), nullable=False),
             sa.Column("kind", sa.String(length=32), nullable=False),
             sa.Column("target_type", sa.String(length=32), nullable=False),
-            sa.Column("status", sa.String(length=32), nullable=False),
+            sa.Column(
+                "status",
+                sa.String(length=32),
+                server_default="dropped",
+                nullable=False,
+            ),
             sa.Column("attempts", sa.Integer(), server_default="1", nullable=False),
             sa.Column("last_error", sa.Text(), nullable=True),
-            _timestamp("created_at"),
-            _timestamp("updated_at"),
+            sa.Column(
+                "created_at",
+                sa.TIMESTAMP(timezone=True),
+                server_default=sa.text("now()"),
+                nullable=False,
+            ),
             sa.ForeignKeyConstraint(
                 ["workspace_id"],
                 ["workspace.id"],
@@ -67,10 +66,6 @@ def upgrade() -> None:
             sa.CheckConstraint(
                 _STATUS_CHECK_SQL,
                 name=op.f(f"ck_{_TABLE}_status"),
-            ),
-            sa.CheckConstraint(
-                _ROW_LEVEL_CHECK_SQL,
-                name=op.f(f"ck_{_TABLE}_row_level_drop"),
             ),
             sa.CheckConstraint(
                 "attempts >= 1",

@@ -17,13 +17,21 @@ type TerminalDropReason = Literal[
     "attempt_cap_reached",
     "lease_expired_at_cap",
     "permanent_match_error",
-    "no_online_bindings",
+    "no_installed_handler",
     "entitlement_missing",
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class StartAttempt:
+    """Outcome of starting one binding, carrying a redacted reason on drop."""
+
+    outcome: StartOutcome
+    error: str | None = None
+
+
 class BindingOutcomeStatus(StrEnum):
-    """Per-binding start status recorded in ``trigger_dispatch_outcome``."""
+    """Per-binding start status used to classify one dispatch attempt."""
 
     STARTED = "started"
     RETRYABLE_FAILED = "retryable_failed"
@@ -56,7 +64,6 @@ class RowOutcome:
     error: str | None = None
     deferred: bool = False
     binding_outcomes: tuple[BindingOutcome, ...] = ()
-    deferred_targets: tuple[Target, ...] = ()
     terminal_drop_reason: TerminalDropReason | None = None
     terminal_drop_error: str | None = None
 

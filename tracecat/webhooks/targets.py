@@ -9,19 +9,17 @@ target of its trigger, Workflows and Agents alike (decision 3c):
 2. Start every target in the request through the shared start step, with run
    IDs fixed by the binding and the event's random occurrence key, within
    ``START_TIMEOUT_SECONDS``.
-3. Delete each row whose starts all landed. A row with a start that failed or
-   ran out of time stays; the trigger dispatcher retries it once the lease
-   runs out, with the same backoff and attempt cap as object storage. Per-binding
-   outcomes are persisted in ``trigger_dispatch_outcome`` in the same
-   transaction so retries skip already-terminal targets and preserve permanent
-   drops even if a binding is later disabled; the shared run IDs also make any
-   pre-commit crash retry a no-op for targets that already started.
+3. Delete each row whose starts all landed, persisting drop-only outcome rows
+   and emitting terminal-drop alerts if any binding permanently dropped. A row
+   with a start that failed or ran out of time stays; the trigger dispatcher
+   retries it once the lease runs out, with the same backoff and attempt cap as
+   object storage. Its retry derives the same run IDs, so a target that did
+   start is not started twice.
 
 A trigger extension's targets are never started here. A row with one is
 handed to the trigger dispatcher once the request's own starts landed
-(``_finish``), with inline binding outcomes persisted so the dispatcher starts
-only the remaining targets and classifies the final row status across all of
-them.
+(``_finish``), and the dispatcher starts the extension's targets; the run IDs
+make its repeat of the others a no-op.
 
 A request carries no identity of its own: a sender that sends it again makes a
 new event with a new occurrence key, and its targets run again, as today.
@@ -59,9 +57,9 @@ from tracecat.triggers.dispatch import (
     report_finalizations,
 )
 from tracecat.triggers.dispatch_outcomes import (
-    NO_ONLINE_BINDINGS_ERROR,
     build_row_finalization,
     persist_finalizations,
+    target_type_name,
 )
 from tracecat.triggers.dispatch_types import (
     AgentTarget,
@@ -71,7 +69,7 @@ from tracecat.triggers.dispatch_types import (
     ExtensionTarget,
     PublishedWorkflow,
     RowOutcome,
-    StartOutcome,
+    StartAttempt,
     WorkflowTarget,
 )
 from tracecat.triggers.enums import TriggerKind, TriggerTargetType
@@ -139,12 +137,6 @@ class _RecordedEvent:
 type _InlineTarget = WorkflowTarget | AgentTarget
 
 
-@dataclass(frozen=True, slots=True)
-class _StartAttempt:
-    outcome: StartOutcome
-    error: str | None = None
-
-
 @dataclass(slots=True)
 class _Context:
     """What the starts need, read once."""
@@ -209,11 +201,7 @@ async def start_webhook_targets(
         event.id: list(context.skipped_outcomes) for event in recorded
     }
     for (event, target), result in zip(starts, results, strict=True):
-        target_type = (
-            TriggerTargetType.WORKFLOW
-            if isinstance(target, WorkflowTarget)
-            else TriggerTargetType.AGENT
-        )
+        target_type = target_type_name(target)
         if isinstance(result, BaseException):
             if not isinstance(result, Exception):
                 raise result
@@ -227,15 +215,6 @@ async def start_webhook_targets(
             )
             errors.setdefault(event.id, []).append(
                 f"binding {target.binding_id}: {error}"
-            )
-            binding_outcomes[event.id].append(
-                BindingOutcome(
-                    binding_id=target.binding_id,
-                    trigger_id=target.trigger_id,
-                    target_type=target_type,
-                    status=BindingOutcomeStatus.RETRYABLE_FAILED,
-                    error=error[:LAST_ERROR_MAX_LENGTH],
-                )
             )
             status: WebhookTargetRunStatus = "queued"
         elif result.outcome == "dropped":
@@ -265,15 +244,12 @@ async def start_webhook_targets(
         runs.append(_run_entry(event, target, status))
 
     row_outcomes: dict[int, RowOutcome] = {}
-    for event in recorded:
-        per_event = binding_outcomes[event.id]
-        if per_event:
-            row_outcomes[event.id] = RowOutcome(binding_outcomes=tuple(per_event))
-        elif not context.hand_off and event.id not in errors:
-            row_outcomes[event.id] = RowOutcome(
-                terminal_drop_reason="no_online_bindings",
-                terminal_drop_error=NO_ONLINE_BINDINGS_ERROR,
-            )
+    if not context.hand_off:
+        for event in recorded:
+            if event.id not in errors:
+                row_outcomes[event.id] = RowOutcome(
+                    binding_outcomes=tuple(binding_outcomes[event.id])
+                )
 
     async with get_async_session_bypass_rls_context_manager() as session:
         await _finish(
@@ -462,7 +438,7 @@ async def _start(
     context: _Context,
     slots: asyncio.Semaphore,
     deadline: float,
-) -> _StartAttempt:
+) -> StartAttempt:
     """Start one target, as the dispatcher does, before the request's deadline.
 
     Raises:
@@ -484,12 +460,12 @@ async def _start(
                 binding_id=str(target.binding_id),
                 error=err,
             )
-            return _StartAttempt("dropped", err)
+            return StartAttempt("dropped", err)
 
 
 async def _start_workflow(
     event: _RecordedEvent, target: WorkflowTarget, context: _Context
-) -> _StartAttempt:
+) -> StartAttempt:
     published = context.workflows.get(target.workflow_id)
     if published is None:
         logger.warning(
@@ -498,7 +474,7 @@ async def _start_workflow(
             binding_id=str(target.binding_id),
             workflow_id=str(target.workflow_id),
         )
-        return _StartAttempt("dropped", "Workflow has no valid published definition")
+        return StartAttempt("dropped", "Workflow has no valid published definition")
     outcome = await start_workflow_target(
         context.executions,
         target=target,
@@ -510,12 +486,12 @@ async def _start_workflow(
         trigger_type=_HANDLER.trigger_type,
         trigger_chain=extend_trigger_chain((), target.trigger_id),
     )
-    return _StartAttempt(outcome)
+    return StartAttempt(outcome)
 
 
 async def _start_agent(
     event: _RecordedEvent, target: AgentTarget, context: _Context
-) -> _StartAttempt:
+) -> StartAttempt:
     if target.agent_preset_id not in context.live_presets:
         logger.warning(
             "Dropping webhook run; the agent preset was deleted",
@@ -523,7 +499,7 @@ async def _start_agent(
             binding_id=str(target.binding_id),
             agent_preset_id=str(target.agent_preset_id),
         )
-        return _StartAttempt("dropped", "Agent preset was deleted")
+        return StartAttempt("dropped", "Agent preset was deleted")
     message = build_agent_message(
         target.instruction,
         _HANDLER.agent_event(event.payload),
@@ -540,7 +516,7 @@ async def _start_agent(
             message=message,
             trigger_chain=extend_trigger_chain((), target.trigger_id),
         )
-    return _StartAttempt(outcome)
+    return StartAttempt(outcome)
 
 
 async def _finish(
@@ -559,32 +535,19 @@ async def _finish(
     ready now, with its attempt given back, for the dispatcher to start the
     extension targets. Fenced on this request's lease, like the dispatcher's
     finish: a row the dispatcher claimed since (only after the lease ran out)
-    is its now. All fenced rows (deleted, handed off, or retained for retry)
-    persist their known per-binding outcomes in the same transaction and emit
-    delivery metrics (for deleted rows) and terminal-drop alerts after commit.
+    is its now. Rows deleted inline persist drop-only outcomes in the same
+    transaction and emit delivery metrics and terminal-drop alerts after commit.
     """
     delivered = [
         (event.id, event.lease_until) for event in recorded if event.id not in errors
     ]
     fenced_deleted: set[int] = set()
-    fenced_retained: set[int] = set()
     if delivered and hand_off:
-        fenced_retained.update(
-            (
-                await session.scalars(
-                    update(EventOutbox)
-                    .where(
-                        tuple_(EventOutbox.id, EventOutbox.next_attempt_at).in_(
-                            delivered
-                        )
-                    )
-                    .values(
-                        attempts=EventOutbox.attempts - 1, next_attempt_at=func.now()
-                    )
-                    .returning(EventOutbox.id)
-                    .execution_options(synchronize_session=False)
-                )
-            ).all()
+        await session.execute(
+            update(EventOutbox)
+            .where(tuple_(EventOutbox.id, EventOutbox.next_attempt_at).in_(delivered))
+            .values(attempts=EventOutbox.attempts - 1, next_attempt_at=func.now())
+            .execution_options(synchronize_session=False)
         )
     elif delivered:
         fenced_deleted = set(
@@ -607,17 +570,14 @@ async def _finish(
         # The row keeps its lease: the dispatcher picks it up when it runs
         # out, about a minute after the request, as after a first failed
         # attempt.
-        updated_id = await session.scalar(
+        await session.execute(
             update(EventOutbox)
             .where(
                 EventOutbox.id == event.id,
                 EventOutbox.next_attempt_at == event.lease_until,
             )
             .values(last_error="; ".join(event_errors)[:LAST_ERROR_MAX_LENGTH])
-            .returning(EventOutbox.id)
         )
-        if updated_id is not None:
-            fenced_retained.add(updated_id)
     finalizations = [
         build_row_finalization(
             ClaimedRow(
@@ -632,13 +592,10 @@ async def _finish(
                 trigger_id=trigger_id,
             ),
             row_outcomes[event.id],
-            {},
-            is_deleted=event.id in fenced_deleted,
             is_stopped=False,
         )
         for event in recorded
-        if event.id in row_outcomes
-        and (event.id in fenced_deleted or event.id in fenced_retained)
+        if event.id in fenced_deleted and event.id in row_outcomes
     ]
     if finalizations:
         await persist_finalizations(session, finalizations)

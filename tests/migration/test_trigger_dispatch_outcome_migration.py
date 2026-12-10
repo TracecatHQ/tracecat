@@ -150,7 +150,7 @@ def _outcome(
     *,
     outbox_id: int = 1,
     binding_id: uuid.UUID | None = None,
-    status: str = "started",
+    status: str = "dropped",
     attempts: int = 1,
 ) -> TriggerDispatchOutcome:
     return TriggerDispatchOutcome(
@@ -177,8 +177,8 @@ def test_rls_isolates_dispatch_outcomes_by_workspace(engine: Engine) -> None:
     with Session(engine) as db, db.begin():
         db.add_all(
             [
-                _outcome(ws_a, outbox_id=101, binding_id=binding_a, status="started"),
-                _outcome(ws_b, outbox_id=102, binding_id=binding_b, status="dropped"),
+                _outcome(ws_a, outbox_id=101, binding_id=binding_a),
+                _outcome(ws_b, outbox_id=102, binding_id=binding_b),
             ]
         )
 
@@ -216,7 +216,7 @@ def test_rls_isolates_dispatch_outcomes_by_workspace(engine: Engine) -> None:
                         f'INSERT INTO "{TABLE}"'
                         " (workspace_id, outbox_id, trigger_id, binding_id,"
                         "  occurrence_key, kind, target_type, status)"
-                        " VALUES (:ws, 999, :tid, :bid, 'k', 'table', 'workflow', 'started')"
+                        " VALUES (:ws, 999, :tid, :bid, 'k', 'table', 'workflow', 'dropped')"
                     ),
                     {"ws": ws_b, "tid": uuid.uuid4(), "bid": uuid.uuid4()},
                 )
@@ -235,13 +235,7 @@ def test_constraints_enforce_status_attempts_uniqueness_and_workspace_cascade(
     ws_a, _ = _workspaces(engine)
     binding_id = uuid.uuid4()
     with Session(engine) as db, db.begin():
-        db.add_all(
-            [
-                _outcome(ws_a, outbox_id=201, binding_id=binding_id, status="started"),
-                _outcome(ws_a, outbox_id=202, status="retryable_failed"),
-                _outcome(ws_a, outbox_id=203, status="dropped"),
-            ]
-        )
+        db.add(_outcome(ws_a, outbox_id=201, binding_id=binding_id, status="dropped"))
 
     # Duplicate (outbox_id, binding_id) is refused.
     with pytest.raises(IntegrityError) as exc, Session(engine) as db, db.begin():
@@ -249,9 +243,9 @@ def test_constraints_enforce_status_attempts_uniqueness_and_workspace_cascade(
         db.flush()
     assert _violated(exc) == "uq_trigger_dispatch_outcome_outbox_id_binding_id"
 
-    # Invalid status is refused.
+    # Drop-only status check refuses non-'dropped' statuses.
     with pytest.raises(IntegrityError) as exc, Session(engine) as db, db.begin():
-        db.add(_outcome(ws_a, outbox_id=204, status="unknown"))
+        db.add(_outcome(ws_a, outbox_id=204, status="started"))
         db.flush()
     assert _violated(exc) == "ck_trigger_dispatch_outcome_status"
 
@@ -261,16 +255,7 @@ def test_constraints_enforce_status_attempts_uniqueness_and_workspace_cascade(
         db.flush()
     assert _violated(exc) == "ck_trigger_dispatch_outcome_attempts_positive"
 
-    # Row-level outcome (binding_id IS NULL) requires status='dropped' and is
-    # unique per outbox_id.
-    with pytest.raises(IntegrityError) as exc, Session(engine) as db, db.begin():
-        row = _outcome(ws_a, outbox_id=206, status="started")
-        row.binding_id = None
-        row.trigger_id = None
-        db.add(row)
-        db.flush()
-    assert _violated(exc) == "ck_trigger_dispatch_outcome_row_level_drop"
-
+    # Row-level drop (binding_id IS NULL) is unique per outbox_id.
     with Session(engine) as db, db.begin():
         row = _outcome(ws_a, outbox_id=206, status="dropped")
         row.binding_id = None
