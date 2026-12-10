@@ -5548,6 +5548,39 @@ class AgentCatalogPricing(Base, TimestampMixin):
             "(cache_creation_input_token_cost >= 0 AND cache_creation_input_token_cost <= 1)",
             name="cache_creation_range",
         ),
+        CheckConstraint(
+            # Only list rows set a threshold; customer rows override its rates.
+            "(source = 'customer' AND long_context_threshold_tokens IS NULL)"
+            " OR (source = 'list' AND long_context_threshold_tokens IS NOT NULL"
+            " AND long_context_threshold_tokens > 0"
+            " AND long_context_input_cost_per_token IS NOT NULL)"
+            " OR (long_context_threshold_tokens IS NULL"
+            " AND long_context_input_cost_per_token IS NULL"
+            " AND long_context_output_cost_per_token IS NULL"
+            " AND long_context_cache_read_input_token_cost IS NULL"
+            " AND long_context_cache_creation_input_token_cost IS NULL)",
+            name="long_context_threshold_from_list",
+        ),
+        CheckConstraint(
+            "long_context_input_cost_per_token IS NULL OR "
+            "(long_context_input_cost_per_token >= 0 AND long_context_input_cost_per_token <= 1)",
+            name="long_context_input_range",
+        ),
+        CheckConstraint(
+            "long_context_output_cost_per_token IS NULL OR "
+            "(long_context_output_cost_per_token >= 0 AND long_context_output_cost_per_token <= 1)",
+            name="long_context_output_range",
+        ),
+        CheckConstraint(
+            "long_context_cache_read_input_token_cost IS NULL OR "
+            "(long_context_cache_read_input_token_cost >= 0 AND long_context_cache_read_input_token_cost <= 1)",
+            name="long_context_cache_read_range",
+        ),
+        CheckConstraint(
+            "long_context_cache_creation_input_token_cost IS NULL OR "
+            "(long_context_cache_creation_input_token_cost >= 0 AND long_context_cache_creation_input_token_cost <= 1)",
+            name="long_context_cache_creation_range",
+        ),
         Index(
             "uq_agent_catalog_pricing_catalog_org_source",
             "catalog_id",
@@ -5590,6 +5623,22 @@ class AgentCatalogPricing(Base, TimestampMixin):
     cache_creation_input_token_cost: Mapped[Decimal | None] = mapped_column(
         Numeric(20, 12),
         nullable=True,
+    )
+    # One long-context tier: rates for calls whose total input exceeds the threshold.
+    long_context_threshold_tokens: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    long_context_input_cost_per_token: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 12), nullable=True
+    )
+    long_context_output_cost_per_token: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 12), nullable=True
+    )
+    long_context_cache_read_input_token_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 12), nullable=True
+    )
+    long_context_cache_creation_input_token_cost: Mapped[Decimal | None] = (
+        mapped_column(Numeric(20, 12), nullable=True)
     )
 
 

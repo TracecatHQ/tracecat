@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from decimal import Decimal
+from typing import cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -10,48 +11,111 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import Insert, insert
 
 from tracecat.agent.catalog.enums import PricingSource
-from tracecat.agent.catalog.pricing import lookup_list_rates
-from tracecat.agent.catalog.schemas import AgentCatalogAdminRead
+from tracecat.agent.catalog.pricing import resolve_list_rates
+from tracecat.agent.catalog.schemas import AgentCatalogAdminRead, AgentCatalogRead
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
+    TOKEN_RATE_FIELDS,
+    AgentCatalogCustomerRates,
+    AgentCatalogLongContextRates,
     AgentCatalogTokenRates,
     CatalogCallPricing,
     PricingRowValues,
 )
 from tracecat.authz.controls import check_scopes
 from tracecat.db.models import AgentCatalog, AgentCatalogPricing
+from tracecat.exceptions import TracecatValidationError
 from tracecat.service import BaseService
 
 # Reserved to org roles, so workspace roles granted org-wide never hold it.
 CUSTOMER_RATES_SCOPE = "org:update"
 
 
+class MissingListLongContextTierError(TracecatValidationError):
+    """Customer long-context rates on a model whose list rates have no long-context tier."""
+
+
+# A catalog row's list rates are the ones stored under its own organization.
+_OWN_LIST_PRICING = sa.and_(
+    AgentCatalogPricing.source == PricingSource.LIST,
+    AgentCatalogPricing.organization_id.is_not_distinct_from(
+        AgentCatalog.organization_id
+    ),
+)
+# Each tier rate's column, keyed by the rate name.
+_LONG_CONTEXT_COLUMNS = {field: f"long_context_{field}" for field in TOKEN_RATE_FIELDS}
+# Columns an upsert overwrites when a row already exists.
+_RATE_COLUMNS = (
+    *TOKEN_RATE_FIELDS,
+    "long_context_threshold_tokens",
+    *_LONG_CONTEXT_COLUMNS.values(),
+)
+
+
+def _decimal(rate: float | None) -> Decimal | None:
+    return None if rate is None else Decimal(str(rate))
+
+
+# getattr: the rate models and the pricing columns share the names in
+# TOKEN_RATE_FIELDS, so one tuple keeps every rate read and write in step.
 def _row_values(
     *,
     catalog_id: UUID,
     organization_id: UUID | None,
     source: PricingSource,
-    rates: AgentCatalogTokenRates,
+    rates: AgentCatalogTokenRates | AgentCatalogCustomerRates,
 ) -> PricingRowValues:
-    cache_read = rates.cache_read_input_token_cost
-    cache_write = rates.cache_creation_input_token_cost
+    """Row values for ``insert(AgentCatalogPricing)``."""
+    tier = rates.long_context
+    # cast: rate keys come from TOKEN_RATE_FIELDS; a unit test pins them to the TypedDict.
+    return cast(
+        PricingRowValues,
+        {
+            "organization_id": organization_id,
+            "catalog_id": catalog_id,
+            "source": source,
+            **{field: _decimal(getattr(rates, field)) for field in TOKEN_RATE_FIELDS},
+            # Customer rows store no threshold; pricing uses the list tier's.
+            "long_context_threshold_tokens": tier.threshold_tokens
+            if isinstance(tier, AgentCatalogLongContextRates)
+            else None,
+            **{
+                column: _decimal(getattr(tier, field)) if tier else None
+                for field, column in _LONG_CONTEXT_COLUMNS.items()
+            },
+        },
+    )
+
+
+def _tier_rates(row: AgentCatalogPricing) -> dict[str, Decimal | None]:
     return {
-        "organization_id": organization_id,
-        "catalog_id": catalog_id,
-        "source": source,
-        "input_cost_per_token": Decimal(str(rates.input_cost_per_token)),
-        "output_cost_per_token": Decimal(str(rates.output_cost_per_token)),
-        "cache_read_input_token_cost": None
-        if cache_read is None
-        else Decimal(str(cache_read)),
-        "cache_creation_input_token_cost": None
-        if cache_write is None
-        else Decimal(str(cache_write)),
+        field: getattr(row, column) for field, column in _LONG_CONTEXT_COLUMNS.items()
     }
 
 
+def _base_rates(row: AgentCatalogPricing) -> dict[str, Decimal | None]:
+    return {field: getattr(row, field) for field in TOKEN_RATE_FIELDS}
+
+
 def _token_rates(row: AgentCatalogPricing) -> AgentCatalogTokenRates:
-    return AgentCatalogTokenRates.model_validate(row, from_attributes=True)
+    threshold = row.long_context_threshold_tokens
+    return AgentCatalogTokenRates.model_validate(
+        {
+            **_base_rates(row),
+            "long_context": {"threshold_tokens": threshold, **_tier_rates(row)}
+            if threshold is not None
+            else None,
+        }
+    )
+
+
+def _customer_rates(row: AgentCatalogPricing) -> AgentCatalogCustomerRates:
+    return AgentCatalogCustomerRates.model_validate(
+        {
+            **_base_rates(row),
+            "long_context": _tier_rates(row),
+        }
+    )
 
 
 def _upsert(rows: Sequence[PricingRowValues]) -> Insert:
@@ -59,10 +123,7 @@ def _upsert(rows: Sequence[PricingRowValues]) -> Insert:
     return stmt.on_conflict_do_update(
         index_elements=["catalog_id", "organization_id", "source"],
         set_={
-            "input_cost_per_token": stmt.excluded.input_cost_per_token,
-            "output_cost_per_token": stmt.excluded.output_cost_per_token,
-            "cache_read_input_token_cost": stmt.excluded.cache_read_input_token_cost,
-            "cache_creation_input_token_cost": stmt.excluded.cache_creation_input_token_cost,
+            **{column: stmt.excluded[column] for column in _RATE_COLUMNS},
             "updated_at": sa.func.now(),
         },
     )
@@ -94,9 +155,40 @@ class AgentCatalogPricingService(BaseService):
             )
         )
 
+    async def get_list_rates(
+        self, rows: Sequence[AgentCatalog]
+    ) -> dict[UUID, AgentCatalogTokenRates | None]:
+        """Return each row's list rates keyed by id, as pricing reads them.
+
+        The stored list rates win; a row without them resolves them live, as
+        its next priced call would.
+        """
+        if not rows:
+            return {}
+        stored = await self.session.scalars(
+            select(AgentCatalogPricing)
+            .join(AgentCatalog, AgentCatalog.id == AgentCatalogPricing.catalog_id)
+            .where(
+                AgentCatalogPricing.catalog_id.in_([row.id for row in rows]),
+                _OWN_LIST_PRICING,
+            )
+        )
+        stored_by_id = {pricing.catalog_id: _token_rates(pricing) for pricing in stored}
+        return {
+            row.id: stored_by_id[row.id]
+            if row.id in stored_by_id
+            else resolve_list_rates(
+                organization_id=row.organization_id,
+                model_provider=row.model_provider,
+                model_name=row.model_name,
+                metadata=row.model_metadata or {},
+            )
+            for row in rows
+        }
+
     async def get_customer_rates(
         self, *, org_id: UUID, catalog_ids: Sequence[UUID]
-    ) -> dict[UUID, AgentCatalogTokenRates]:
+    ) -> dict[UUID, AgentCatalogCustomerRates]:
         """Return an organization's customer rates keyed by ``catalog_id``."""
         if not catalog_ids:
             return {}
@@ -107,7 +199,7 @@ class AgentCatalogPricingService(BaseService):
                 AgentCatalogPricing.source == PricingSource.CUSTOMER,
             )
         )
-        return {row.catalog_id: _token_rates(row) for row in rows}
+        return {row.catalog_id: _customer_rates(row) for row in rows}
 
     async def read_with_customer_rates(
         self, rows: Sequence[AgentCatalog], *, org_id: UUID
@@ -121,33 +213,55 @@ class AgentCatalogPricingService(BaseService):
         rates = await self.get_customer_rates(
             org_id=org_id, catalog_ids=[row.id for row in rows]
         )
-        return [
-            AgentCatalogAdminRead.model_validate(row).model_copy(
-                update={"customer_rates": rates.get(row.id)}
+        list_rates_by_id = await self.get_list_rates(rows)
+        reads: list[AgentCatalogAdminRead] = []
+        for row in rows:
+            list_rates = list_rates_by_id[row.id]
+            list_tier = list_rates.long_context if list_rates else None
+            reads.append(
+                AgentCatalogAdminRead(
+                    **AgentCatalogRead.model_validate(row).model_dump(),
+                    customer_rates=rates.get(row.id),
+                    has_list_rates=list_rates is not None,
+                    list_long_context_threshold_tokens=list_tier.threshold_tokens
+                    if list_tier
+                    else None,
+                )
             )
-            for row in rows
-        ]
+        return reads
 
     async def set_customer_rates(
         self,
         *,
         org_id: UUID,
-        catalog_id: UUID,
-        customer_rates: AgentCatalogTokenRates | None,
+        row: AgentCatalog,
+        customer_rates: AgentCatalogCustomerRates | None,
     ) -> None:
-        """Upsert an organization's customer rates, or delete them when ``None``."""
+        """Upsert an organization's customer rates on ``row``, or delete them when ``None``.
+
+        Raises:
+            MissingListLongContextTierError: The rates set long-context rates
+                but ``row``'s list rates have no long-context tier.
+        """
         if customer_rates is None:
             await self._delete_rates(
                 source=PricingSource.CUSTOMER,
                 organization_id=org_id,
-                catalog_ids=[catalog_id],
+                catalog_ids=[row.id],
             )
             return
+        if customer_rates.long_context is not None:
+            list_rates = (await self.get_list_rates([row]))[row.id]
+            if list_rates is None or list_rates.long_context is None:
+                raise MissingListLongContextTierError(
+                    f"Model {row.model_name!r} has no list long-context tier, so "
+                    "it takes no long-context rates."
+                )
         await self.session.execute(
             _upsert(
                 [
                     _row_values(
-                        catalog_id=catalog_id,
+                        catalog_id=row.id,
                         organization_id=org_id,
                         source=PricingSource.CUSTOMER,
                         rates=customer_rates,
@@ -198,12 +312,7 @@ class AgentCatalogPricingService(BaseService):
                     AgentCatalogPricing.source == PricingSource.CUSTOMER,
                     AgentCatalogPricing.organization_id == org_id,
                 ),
-                sa.and_(
-                    AgentCatalogPricing.source == PricingSource.LIST,
-                    AgentCatalogPricing.organization_id.is_not_distinct_from(
-                        AgentCatalog.organization_id
-                    ),
-                ),
+                _OWN_LIST_PRICING,
             ),
         )
         rows = (
@@ -212,6 +321,7 @@ class AgentCatalogPricingService(BaseService):
                     select(
                         AgentCatalog.organization_id,
                         AgentCatalog.model_provider,
+                        AgentCatalog.model_name,
                         AgentCatalog.model_metadata,
                         AgentCatalogPricing,
                     )
@@ -230,19 +340,22 @@ class AgentCatalogPricingService(BaseService):
         )
         if not rows:
             return None
-        rates = {
-            pricing.source: _token_rates(pricing)
-            for *_, pricing in rows
-            if pricing is not None
+        pricing_by_source = {
+            pricing.source: pricing for *_, pricing in rows if pricing is not None
         }
-        catalog_org_id, model_provider, metadata, _ = rows[0]
+        list_pricing = pricing_by_source.get(PricingSource.LIST)
+        customer_pricing = pricing_by_source.get(PricingSource.CUSTOMER)
+        catalog_org_id, model_provider, model_name, metadata, _ = rows[0]
         return CatalogCallPricing(
             catalog_id=catalog_id,
             catalog_organization_id=catalog_org_id,
             model_provider=model_provider,
+            model_name=model_name,
             model_metadata=metadata or {},
-            list_rates=rates.get(PricingSource.LIST),
-            customer_rates=rates.get(PricingSource.CUSTOMER),
+            list_rates=_token_rates(list_pricing) if list_pricing else None,
+            customer_rates=_customer_rates(customer_pricing)
+            if customer_pricing
+            else None,
         )
 
     async def write_back_list_rates(
@@ -294,12 +407,18 @@ class AgentCatalogPricingService(BaseService):
     ) -> CatalogCallPricing | None:
         """Return a visible catalog row's rates for one priced call.
 
-        An org row without stored list rates looks them up and writes them back.
+        A row without stored list rates resolves them as ``get_list_rates`` does;
+        an org row then writes them back.
         """
         pricing = await self.get_call_pricing(org_id=org_id, catalog_id=catalog_id)
         if pricing is None or pricing.list_rates is not None:
             return pricing
-        list_rates = lookup_list_rates(pricing.model_provider, pricing.model_metadata)
+        list_rates = resolve_list_rates(
+            organization_id=pricing.catalog_organization_id,
+            model_provider=pricing.model_provider,
+            model_name=pricing.model_name,
+            metadata=pricing.model_metadata,
+        )
         if list_rates is None:
             return pricing
         await self.write_back_list_rates(pricing, list_rates)

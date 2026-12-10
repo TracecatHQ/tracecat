@@ -127,17 +127,23 @@ Needs the `org:read` scope. There is no write tool: the platform sets limits.
 Sets or clears negotiated per-token USD rates on an organization catalog model
 (cloud, gateway, or custom-provider rows, not platform models) through the same
 catalog service method as the API. Agent session cost totals use a cost the
-provider reports first (OpenRouter), then these rates, then list rates. Model
-refreshes never overwrite them. Needs the `agent:update` and `org:update`
-scopes.
+provider reports first (OpenRouter), then these rates, each rate overriding
+only its list counterpart. Model refreshes never overwrite them. Needs the
+`agent:update` and `org:update` scopes.
 
 - `customer_rates` (required; pass null to clear): an object of USD per-token
   rates, each between 0 and 1. `input_cost_per_token` and
   `output_cost_per_token` are required. `cache_read_input_token_cost` and
   `cache_creation_input_token_cost` are optional; a missing one falls back to
   the list cache rate, then the input rate.
+- `customer_rates.long_context` (optional): rates for calls whose input, cache
+  reads and writes included, exceeds the list threshold. The whole call is
+  priced at these rates; a missing one uses the list tier rate. The threshold
+  comes only from the list price, so models without one
+  (`list_long_context_threshold_tokens` null, e.g. gateway models) reject it.
 - `org_id`: required when the connection covers more than one organization.
-- Returns the catalog entry with its stored `customer_rates`.
+- Returns the catalog entry with its stored `customer_rates`,
+  `has_list_rates`, and `list_long_context_threshold_tokens`.
 
 ## Action discovery and authoring context
 

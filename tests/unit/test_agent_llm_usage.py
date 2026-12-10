@@ -14,7 +14,8 @@ import orjson
 import pytest
 from litellm.caching.dual_cache import DualCache
 from litellm.proxy._types import UserAPIKeyAuth
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.unit.test_agent_llm_proxy import _direct_plan, _forward, _request
@@ -26,7 +27,7 @@ from tracecat.agent.catalog.pricing import (
     price_usage,
 )
 from tracecat.agent.catalog.pricing_service import AgentCatalogPricingService
-from tracecat.agent.catalog.types import AgentCatalogTokenRates
+from tracecat.agent.catalog.types import AgentCatalogCustomerRates
 from tracecat.agent.gateway import TracecatCallbackHandler
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageMeter,
@@ -87,15 +88,15 @@ async def _catalog(
     if organization_id is None:
         # Mirrors the startup platform sync.
         await pricing_service.sync_platform_list_rates(
-            {row.id: parse_token_rates(metadata)}
+            {row.id: parse_token_rates(metadata, model_name=row.model_name)}
         )
     if customer_rates is not None:
         org_for_rate = rate_organization_id or organization_id
         assert org_for_rate is not None
         await pricing_service.set_customer_rates(
             org_id=org_for_rate,
-            catalog_id=row.id,
-            customer_rates=AgentCatalogTokenRates.model_validate(customer_rates),
+            row=row,
+            customer_rates=AgentCatalogCustomerRates.model_validate(customer_rates),
         )
     await session.commit()
     return row
@@ -293,8 +294,44 @@ async def test_first_priced_call_writes_list_rates_back_to_cloud_row(
     assert stored_list.output_cost_per_token == Decimal(
         str(list_rates["output_cost_per_token"])
     )
+    assert stored_list.long_context_threshold_tokens == 200_000
+    assert stored_list.long_context_input_cost_per_token == Decimal(
+        str(list_rates["input_cost_per_token_above_200k_tokens"])
+    )
     expected = 1000 * Decimal(str(list_rates["input_cost_per_token"]))
     assert (await _totals(session, mock_agent_session.id))[4] == expected
+
+
+@pytest.mark.anyio
+async def test_platform_row_prices_long_calls_at_synced_tier_rates(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+) -> None:
+    catalog = await _catalog(
+        session,
+        {
+            **_LIST,
+            "input_cost_per_token_above_100k_tokens": 3e-6,
+            "output_cost_per_token_above_100k_tokens": 5e-6,
+        },
+    )
+
+    for input_tokens in (100_000, 100_001):
+        await record_llm_usage(
+            _attribution(svc_workspace, mock_agent_session.id),
+            service_id="tracecat-agent-executor",
+            model_provider="openai",
+            catalog_id=catalog.id,
+            usage=LLMUsage(input_tokens=input_tokens, output_tokens=10),
+        )
+
+    at_threshold = 100_000 * Decimal("1E-6") + 10 * Decimal("2E-6")
+    above_threshold = 100_001 * Decimal("3E-6") + 10 * Decimal("5E-6")
+    assert (await _totals(session, mock_agent_session.id))[4] == (
+        at_threshold + above_threshold
+    )
 
 
 @pytest.mark.anyio
@@ -316,13 +353,13 @@ async def test_list_rate_write_back_skips_row_retargeted_mid_call(
         "inference_profile_id": f"us.{_BEDROCK_MODEL_ID}",
     }
 
-    def retarget_then_lookup(*_: object) -> Any:
+    def retarget_then_lookup(**_: object) -> Any:
         # The retarget keeps model_id and flushes before the write-back runs.
         catalog.model_metadata = retargeted
-        return parse_token_rates(_LIST)
+        return parse_token_rates(_LIST, model_name=_BEDROCK_MODEL_ID)
 
     monkeypatch.setattr(
-        pricing_service_module, "lookup_list_rates", retarget_then_lookup
+        pricing_service_module, "resolve_list_rates", retarget_then_lookup
     )
     await record_llm_usage(
         _attribution(svc_workspace, mock_agent_session.id),
@@ -335,6 +372,45 @@ async def test_list_rate_write_back_skips_row_retargeted_mid_call(
     await session.refresh(catalog)
     assert catalog.model_metadata == retargeted
     assert await _stored_list_rates(session, catalog.id) is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("source", "tier_columns"),
+    [
+        (PricingSource.LIST, {"long_context_input_cost_per_token": Decimal("3E-6")}),
+        (
+            PricingSource.CUSTOMER,
+            {
+                "long_context_threshold_tokens": 1,
+                "long_context_input_cost_per_token": Decimal("3E-6"),
+            },
+        ),
+    ],
+    ids=["list-tier-without-threshold", "customer-threshold"],
+)
+async def test_only_list_rows_set_a_tier_threshold(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    source: PricingSource,
+    tier_columns: dict[str, Any],
+) -> None:
+    catalog = await _catalog(
+        session,
+        _LIST,
+        customer_rates=_CUSTOMER,
+        rate_organization_id=svc_workspace.organization_id,
+    )
+
+    with pytest.raises(IntegrityError, match="long_context_threshold_from_list"):
+        await session.execute(
+            update(AgentCatalogPricing)
+            .where(
+                AgentCatalogPricing.catalog_id == catalog.id,
+                AgentCatalogPricing.source == source,
+            )
+            .values(**tier_columns)
+        )
 
 
 @pytest.mark.parametrize(
@@ -368,8 +444,10 @@ def test_missing_cache_rates_fall_back_to_list_cache_then_input_rate(
     def price(usage: LLMUsage) -> Decimal | None:
         return price_usage(
             usage,
-            customer_rates=parse_token_rates(customer_rates),
-            list_rates=parse_token_rates(list_rates),
+            customer_rates=AgentCatalogCustomerRates.model_validate(customer_rates)
+            if customer_rates
+            else None,
+            list_rates=parse_token_rates(list_rates, model_name="list"),
         )
 
     assert (

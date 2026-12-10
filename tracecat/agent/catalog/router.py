@@ -12,6 +12,7 @@ from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.catalog.pricing_service import (
     CUSTOMER_RATES_SCOPE,
     AgentCatalogPricingService,
+    MissingListLongContextTierError,
 )
 from tracecat.agent.catalog.schemas import (
     AgentCatalogAdminListResponse,
@@ -158,6 +159,11 @@ async def create_catalog_entry(
             metadata=metadata,
             customer_rates=params.customer_rates,
         )
+    except MissingListLongContextTierError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        ) from e
     except TracecatValidationError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

@@ -1518,12 +1518,31 @@ export const $AgentCatalogAdminRead = {
     customer_rates: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AgentCatalogTokenRates",
+          $ref: "#/components/schemas/AgentCatalogCustomerRates",
         },
         {
           type: "null",
         },
       ],
+    },
+    has_list_rates: {
+      type: "boolean",
+      title: "Has List Rates",
+      description:
+        "Whether the model has list rates; without them only customer rates price it.",
+    },
+    list_long_context_threshold_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "List Long Context Threshold Tokens",
+      description:
+        "Input tokens above which list long-context rates apply; customer long-context rates need it.",
     },
     lifecycle: {
       anyOf: [
@@ -1564,12 +1583,136 @@ export const $AgentCatalogAdminRead = {
     "model_provider",
     "model_name",
     "model_metadata",
+    "has_list_rates",
     "lifecycle",
     "reasoning_levels",
   ],
   title: "AgentCatalogAdminRead",
   description:
     "Catalog entry with the negotiated rates only org admins may read.",
+} as const
+
+export const $AgentCatalogCustomerLongContextRates = {
+  properties: {
+    input_cost_per_token: {
+      anyOf: [
+        {
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Input Cost Per Token",
+    },
+    output_cost_per_token: {
+      anyOf: [
+        {
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Output Cost Per Token",
+    },
+    cache_read_input_token_cost: {
+      anyOf: [
+        {
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cache Read Input Token Cost",
+    },
+    cache_creation_input_token_cost: {
+      anyOf: [
+        {
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cache Creation Input Token Cost",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "AgentCatalogCustomerLongContextRates",
+  description:
+    "Negotiated rates for the list long-context tier; a missing one uses the list tier rate.",
+} as const
+
+export const $AgentCatalogCustomerRates = {
+  properties: {
+    input_cost_per_token: {
+      type: "number",
+      maximum: 1,
+      minimum: 0,
+      title: "Input Cost Per Token",
+    },
+    output_cost_per_token: {
+      type: "number",
+      maximum: 1,
+      minimum: 0,
+      title: "Output Cost Per Token",
+    },
+    cache_read_input_token_cost: {
+      anyOf: [
+        {
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cache Read Input Token Cost",
+    },
+    cache_creation_input_token_cost: {
+      anyOf: [
+        {
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cache Creation Input Token Cost",
+    },
+    long_context: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentCatalogCustomerLongContextRates",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Rates for the list long-context tier; rejected when the list price has none.",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["input_cost_per_token", "output_cost_per_token"],
+  title: "AgentCatalogCustomerRates",
+  description:
+    "Negotiated USD per-token rates, each overriding only its list counterpart.",
 } as const
 
 export const $AgentCatalogListResponse = {
@@ -1694,54 +1837,6 @@ export const $AgentCatalogRead = {
   ],
   title: "AgentCatalogRead",
   description: "Single catalog model entry.",
-} as const
-
-export const $AgentCatalogTokenRates = {
-  properties: {
-    input_cost_per_token: {
-      type: "number",
-      maximum: 1,
-      minimum: 0,
-      title: "Input Cost Per Token",
-    },
-    output_cost_per_token: {
-      type: "number",
-      maximum: 1,
-      minimum: 0,
-      title: "Output Cost Per Token",
-    },
-    cache_read_input_token_cost: {
-      anyOf: [
-        {
-          type: "number",
-          maximum: 1,
-          minimum: 0,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Cache Read Input Token Cost",
-    },
-    cache_creation_input_token_cost: {
-      anyOf: [
-        {
-          type: "number",
-          maximum: 1,
-          minimum: 0,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Cache Creation Input Token Cost",
-    },
-  },
-  additionalProperties: false,
-  type: "object",
-  required: ["input_cost_per_token", "output_cost_per_token"],
-  title: "AgentCatalogTokenRates",
-  description: "USD per-token rates.",
 } as const
 
 export const $AgentChannelBotCreate = {
@@ -9236,7 +9331,7 @@ export const $AzureAICatalogCreate = {
     customer_rates: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AgentCatalogTokenRates",
+          $ref: "#/components/schemas/AgentCatalogCustomerRates",
         },
         {
           type: "null",
@@ -9284,7 +9379,7 @@ export const $AzureAICatalogUpdate = {
     customer_rates: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AgentCatalogTokenRates",
+          $ref: "#/components/schemas/AgentCatalogCustomerRates",
         },
         {
           type: "null",
@@ -9440,7 +9535,7 @@ export const $AzureOpenAICatalogCreate = {
     customer_rates: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AgentCatalogTokenRates",
+          $ref: "#/components/schemas/AgentCatalogCustomerRates",
         },
         {
           type: "null",
@@ -9488,7 +9583,7 @@ export const $AzureOpenAICatalogUpdate = {
     customer_rates: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AgentCatalogTokenRates",
+          $ref: "#/components/schemas/AgentCatalogCustomerRates",
         },
         {
           type: "null",
@@ -9554,7 +9649,7 @@ export const $BedrockCatalogCreate = {
     customer_rates: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AgentCatalogTokenRates",
+          $ref: "#/components/schemas/AgentCatalogCustomerRates",
         },
         {
           type: "null",
@@ -9627,7 +9722,7 @@ export const $BedrockCatalogUpdate = {
     customer_rates: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AgentCatalogTokenRates",
+          $ref: "#/components/schemas/AgentCatalogCustomerRates",
         },
         {
           type: "null",
@@ -55775,7 +55870,7 @@ export const $VertexAICatalogCreate = {
     customer_rates: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AgentCatalogTokenRates",
+          $ref: "#/components/schemas/AgentCatalogCustomerRates",
         },
         {
           type: "null",
@@ -55823,7 +55918,7 @@ export const $VertexAICatalogUpdate = {
     customer_rates: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AgentCatalogTokenRates",
+          $ref: "#/components/schemas/AgentCatalogCustomerRates",
         },
         {
           type: "null",

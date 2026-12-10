@@ -7,6 +7,7 @@ import { useForm } from "react-hook-form"
 import { z } from "zod"
 import {
   type AgentCatalogAdminRead,
+  type AgentCatalogRead,
   type AgentCustomProviderCreate,
   type AgentCustomProviderRead,
   type AgentCustomProviderUpdate,
@@ -126,6 +127,15 @@ import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 import { cn } from "@/lib/utils"
 
 const CURSOR_PAGE_SIZE = 100
+
+/** A listed catalog entry; only org admins receive the rate fields. */
+type CatalogEntry = AgentCatalogRead &
+  Partial<
+    Pick<
+      AgentCatalogAdminRead,
+      "customer_rates" | "has_list_rates" | "list_long_context_threshold_tokens"
+    >
+  >
 
 const customProviderSchema = z
   .object({
@@ -274,17 +284,20 @@ function getCatalogMetadataString(
 
 function buildCloudCatalogDefaults(
   provider: CloudCatalogProvider,
-  entry: AgentCatalogAdminRead | null
+  entry: CatalogEntry | null
 ): CloudCatalogModelFormValues {
   return {
     ...buildCloudProviderDefaults(provider, entry),
-    customer_rates: customerRatesFormDefaults(entry?.customer_rates),
+    customer_rates: customerRatesFormDefaults(
+      entry?.customer_rates,
+      entry?.list_long_context_threshold_tokens
+    ),
   }
 }
 
 function buildCloudProviderDefaults(
   provider: CloudCatalogProvider,
-  entry: AgentCatalogAdminRead | null
+  entry: CatalogEntry | null
 ): z.infer<typeof cloudProviderModelSchema> {
   const metadata = entry?.model_metadata ?? null
   const displayName = getCatalogMetadataString(metadata, "display_name")
@@ -936,8 +949,8 @@ async function fetchAllProviders(): Promise<AgentCustomProviderRead[]> {
   return items
 }
 
-async function fetchAllCatalogEntries(): Promise<AgentCatalogAdminRead[]> {
-  const items: AgentCatalogAdminRead[] = []
+async function fetchAllCatalogEntries(): Promise<CatalogEntry[]> {
+  const items: CatalogEntry[] = []
   let cursor: string | undefined
 
   do {
@@ -1857,7 +1870,7 @@ function ProviderConnectionItem({
 
 interface CloudCatalogModelDialogProps {
   provider: CloudCatalogProvider | null
-  entry: AgentCatalogAdminRead | null
+  entry: CatalogEntry | null
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -1876,6 +1889,9 @@ function CloudCatalogModelDialog({
   // Only org admins read or write customer rates.
   const canManageRates = useScopeCheck("org:update") === true
   const activeProvider = provider ?? "bedrock"
+  // Known once the row exists; an Azure OpenAI deployment is never list-priced.
+  const hasListRates =
+    entry?.has_list_rates ?? activeProvider !== "azure_openai"
   const form = useForm<CloudCatalogModelFormValues>({
     resolver: zodResolver(cloudCatalogModelSchema),
     mode: "onBlur",
@@ -2124,7 +2140,14 @@ function CloudCatalogModelDialog({
                 />
               ) : null}
 
-              {canManageRates ? <CustomerRatesFields /> : null}
+              {canManageRates ? (
+                <CustomerRatesFields
+                  hasListRates={hasListRates}
+                  listThresholdTokens={
+                    entry?.list_long_context_threshold_tokens
+                  }
+                />
+              ) : null}
             </DialogBody>
             <DialogFooter>
               <Button size="sm" type="submit" disabled={saveMutation.isPending}>
@@ -2161,10 +2184,10 @@ export function OrgSettingsAgentForm() {
     useState(false)
   const [cloudModelDialog, setCloudModelDialog] = useState<{
     provider: CloudCatalogProvider
-    entry: AgentCatalogAdminRead | null
+    entry: CatalogEntry | null
   } | null>(null)
   const [deletingCatalogEntry, setDeletingCatalogEntry] =
-    useState<AgentCatalogAdminRead | null>(null)
+    useState<CatalogEntry | null>(null)
 
   const { providerConfigs, providerConfigsLoading, providerConfigsError } =
     useProviderCredentialConfigs()
@@ -2197,7 +2220,7 @@ export function OrgSettingsAgentForm() {
     data: catalogEntries,
     isLoading: catalogEntriesLoading,
     error: catalogEntriesError,
-  } = useQuery<AgentCatalogAdminRead[], ApiError>({
+  } = useQuery<CatalogEntry[], ApiError>({
     queryKey: ["organization", "agent-catalog"],
     queryFn: fetchAllCatalogEntries,
     retry: retryHandler,
@@ -2283,7 +2306,7 @@ export function OrgSettingsAgentForm() {
     [catalogEntries]
   )
   const builtInProviders = useMemo(() => {
-    const entriesByProvider = new Map<string, AgentCatalogAdminRead[]>()
+    const entriesByProvider = new Map<string, CatalogEntry[]>()
 
     for (const entry of builtInCatalogEntries) {
       const current = entriesByProvider.get(entry.model_provider)
@@ -2377,7 +2400,7 @@ export function OrgSettingsAgentForm() {
     [builtInProviders]
   )
   const customSourceCards = useMemo(() => {
-    const catalogByProviderId = new Map<string, AgentCatalogAdminRead[]>()
+    const catalogByProviderId = new Map<string, CatalogEntry[]>()
 
     for (const entry of catalogEntries ?? []) {
       if (!entry.custom_provider_id) {
@@ -2829,7 +2852,7 @@ export function OrgSettingsAgentForm() {
     setDeletingCatalogEntry(source)
   }
 
-  async function handleConfirmDeleteCatalogEntry(entry: AgentCatalogAdminRead) {
+  async function handleConfirmDeleteCatalogEntry(entry: CatalogEntry) {
     try {
       await deleteCatalogEntryMutation.mutateAsync(entry.id)
       toast({

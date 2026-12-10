@@ -13196,8 +13196,8 @@ async def _org_catalog_row(
     await session.flush()
     await AgentCatalogPricingService(session).set_customer_rates(
         org_id=organization_id,
-        catalog_id=row.id,
-        customer_rates=mcp_server.AgentCatalogTokenRates(
+        row=row,
+        customer_rates=mcp_server.AgentCatalogCustomerRates(
             input_cost_per_token=2e-6, output_cost_per_token=8e-6
         ),
     )
@@ -13207,7 +13207,7 @@ async def _org_catalog_row(
 
 async def _stored_customer_rates(
     session: AsyncSession, organization_id: uuid.UUID, catalog_id: uuid.UUID
-) -> mcp_server.AgentCatalogTokenRates | None:
+) -> mcp_server.AgentCatalogCustomerRates | None:
     rates = await AgentCatalogPricingService(session).get_customer_rates(
         org_id=organization_id, catalog_ids=[catalog_id]
     )
@@ -13222,8 +13222,11 @@ async def test_set_agent_catalog_customer_rates_sets_and_clears(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     row = await _org_catalog_row(session, svc_organization.id)
-    rates = mcp_server.AgentCatalogTokenRates(
-        input_cost_per_token=1e-6, output_cost_per_token=4e-6
+    rates = mcp_server.AgentCatalogCustomerRates.model_validate(
+        {
+            "input_cost_per_token": 1e-6,
+            "output_cost_per_token": 4e-6,
+        }
     )
     set_rates = _tool(mcp_server.set_agent_catalog_customer_rates)
 
@@ -13242,9 +13245,40 @@ async def test_set_agent_catalog_customer_rates_sets_and_clears(
         await session.refresh(row)
 
     assert _payload(result)["customer_rates"] == rates.model_dump()
+    assert _payload(result)["has_list_rates"] is False
+    assert _payload(result)["list_long_context_threshold_tokens"] is None
     assert _payload(cleared)["customer_rates"] is None
     assert await _stored_customer_rates(session, svc_organization.id, row.id) is None
     assert row.model_metadata == {"deployment_name": "gpt-4o"}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_set_agent_catalog_customer_rates_rejects_a_tier_without_a_list_tier(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = await _org_catalog_row(session, svc_organization.id)
+    rates = mcp_server.AgentCatalogCustomerRates.model_validate(
+        {
+            "input_cost_per_token": 1e-6,
+            "output_cost_per_token": 4e-6,
+            "long_context": {"input_cost_per_token": 2e-6},
+        }
+    )
+    set_rates = _tool(mcp_server.set_agent_catalog_customer_rates)
+
+    with (
+        _catalog_rates_tool_as(
+            monkeypatch,
+            session,
+            scopes=frozenset({"agent:update", "org:update"}),
+            organization_id=svc_organization.id,
+        ),
+        pytest.raises(ToolError, match="no list long-context tier"),
+    ):
+        await set_rates(catalog_id=row.id, customer_rates=rates)
 
 
 @pytest.mark.anyio
