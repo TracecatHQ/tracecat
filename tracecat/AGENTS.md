@@ -68,7 +68,7 @@ Keep type layers separate to avoid circular imports and make reviews easier.
 - Never inspect exception or error-message strings to decide API behavior,
   status codes, retries, or control flow. Use explicit exception types,
   `StrEnum`/`Literal` error codes in exception details, or typed structured
-  errors instead. *(lint: enforced on conditionals in non-test code by
+  errors instead. *(lint: enforced on new/edited conditionals in non-test code by
   `scripts/check_typing_hygiene.py`.)*
 - Keep router, service, schema, and type responsibilities separate:
   router for transport, service for business logic, schema for API contracts,

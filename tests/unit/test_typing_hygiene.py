@@ -99,6 +99,18 @@ class TestCastAndGetattr:
         )
         assert _rules(source) == []
 
+    def test_class_attribute_does_not_hide_module_cast_in_methods(self) -> None:
+        source = (
+            "from typing import cast\n"
+            "\n"
+            "class Query:\n"
+            "    cast: int = 1\n"
+            "\n"
+            "    def value(self, x: object) -> int:\n"
+            "        return cast(int, x)\n"
+        )
+        assert _rules(source) == [(7, "unjustified-cast")]
+
     def test_ignores_sqlalchemy_cast_and_test_files(self) -> None:
         sa_source = (
             "import sqlalchemy as sa\n"
@@ -228,6 +240,28 @@ class TestErrorStringControlFlow:
             (2, "error-string-control-flow"),
             (4, "error-string-control-flow"),
         ]
+
+    def test_api_error_typeddict_passes_and_conditional_generator_flags(self) -> None:
+        source = (
+            "from typing import TypedDict\n"
+            "\n"
+            "class APIError(TypedDict):\n"
+            "    code: str\n"
+            "\n"
+            "def status(err: APIError) -> int:\n"
+            '    if "code" in err:\n'
+            "        return 400\n"
+            "    return 500\n"
+            "\n"
+            "def check_attempts(attempts: list[int]) -> int:\n"
+            "    try:\n"
+            "        work()\n"
+            "    except Exception as exc:\n"
+            '        if any("timeout" in str(exc) for attempt in attempts):\n'
+            "            return 504\n"
+            "    return 200\n"
+        )
+        assert _rules(source) == [(15, "error-string-control-flow")]
 
     def test_ignores_logging_and_non_error_conditionals_and_tests(self) -> None:
         source = (
