@@ -2,20 +2,117 @@
 
 import asyncio
 import multiprocessing
+import ssl
 import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from multiprocessing.connection import Connection
+from typing import Any, cast
 
 import pytest
-from aiohttp import ClientPayloadError
-from botocore.exceptions import ClientError, HTTPClientError
+from aiobotocore.response import AioReadTimeoutError
+from aiohttp import (
+    ClientConnectionError,
+    ClientConnectorDNSError,
+    ClientConnectorError,
+    ClientPayloadError,
+    ClientSSLError,
+    ServerDisconnectedError,
+    ServerFingerprintMismatch,
+    ServerTimeoutError,
+    SocketTimeoutError,
+)
+from aiohttp.client_reqrep import ConnectionKey
+from botocore.exceptions import (
+    ClientError,
+    ConnectionClosedError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+    HTTPClientError,
+    IncompleteReadError,
+    ProxyConnectionError,
+    ReadTimeoutError,
+    ResponseStreamingError,
+    SSLError,
+)
 
 from tracecat.storage.utils import (
     SizedMemoryCache,
     cached_blob_download,
     is_retryable_storage_transport_error,
 )
+
+_S3_ENDPOINT = "https://s3.us-east-1.amazonaws.com"
+_CONN_KEY = ConnectionKey(
+    "s3.us-east-1.amazonaws.com", 443, True, True, None, None, None
+)
+
+
+def _s3_client_error(
+    *,
+    status_code: int | None = None,
+    code: str | None = None,
+    response_metadata: object = ...,
+) -> ClientError:
+    response: dict[str, Any] = {}
+    if status_code is not None:
+        response["ResponseMetadata"] = {
+            "RequestId": "test-request-id",
+            "HostId": "test-host-id",
+            "HTTPStatusCode": status_code,
+            "HTTPHeaders": {},
+            "RetryAttempts": 0,
+        }
+    if code is not None:
+        response["Error"] = {"Code": code}
+    err = ClientError(error_response=cast(Any, response), operation_name="GetObject")
+    if response_metadata is not ...:
+        cast(dict[str, Any], err.response)["ResponseMetadata"] = response_metadata
+    return err
+
+
+def _ssl_error_with_aiohttp_context() -> SSLError:
+    try:
+        try:
+            raise ClientSSLError(_CONN_KEY, OSError("certificate verify failed"))
+        except ClientSSLError as cause:
+            raise SSLError(endpoint_url=_S3_ENDPOINT, error=cause)  # noqa: B904
+    except SSLError as exc:
+        return exc
+
+
+def _endpoint_error_wrapping_fingerprint_mismatch() -> EndpointConnectionError:
+    """Build the aiobotocore chain when ServerFingerprintMismatch hits ClientConnectionError."""
+    try:
+        try:
+            raise ServerFingerprintMismatch(
+                b"expected", b"got", "s3.us-east-1.amazonaws.com", 443
+            )
+        except ServerFingerprintMismatch as cause:
+            raise EndpointConnectionError(endpoint_url=_S3_ENDPOINT) from cause
+    except EndpointConnectionError as exc:
+        return exc
+
+
+def _streaming_error_wrapping_client_ssl() -> ResponseStreamingError:
+    """Build the aiobotocore chain when ClientSSLError occurs mid-stream."""
+    try:
+        try:
+            raise ClientSSLError(_CONN_KEY, OSError("tls renegotiation failed"))
+        except ClientSSLError as cause:
+            raise ResponseStreamingError(error=cause)  # noqa: B904
+    except ResponseStreamingError as exc:
+        return exc
+
+
+def _http_client_error_wrapping_stdlib_ssl() -> HTTPClientError:
+    try:
+        try:
+            raise ssl.SSLError("TLSV1_ALERT_UNKNOWN_CA")
+        except ssl.SSLError as cause:
+            raise HTTPClientError(error=cause)  # noqa: B904
+    except HTTPClientError as exc:
+        return exc
 
 
 def _run_shared_cache_lock_contention_probe(result_connection: Connection) -> None:
@@ -86,8 +183,23 @@ class TestBlobStorageTransportRetries:
         [
             HTTPClientError(error=RuntimeError("Connection reset")),
             ClientPayloadError("Response payload is not completed"),
+            EndpointConnectionError(endpoint_url=_S3_ENDPOINT),
+            ConnectTimeoutError(endpoint_url=_S3_ENDPOINT),
+            ReadTimeoutError(endpoint_url=_S3_ENDPOINT),
+            SocketTimeoutError("Socket read timeout"),
+            IncompleteReadError(actual_bytes=10, expected_bytes=100),
+            _s3_client_error(status_code=503, code="ServiceUnavailable"),
         ],
-        ids=["http-client", "payload"],
+        ids=[
+            "http-client",
+            "payload",
+            "endpoint-connection",
+            "connect-timeout",
+            "read-timeout",
+            "socket-timeout",
+            "incomplete-read",
+            "s3-503",
+        ],
     )
     async def test_cached_blob_download_retries_transport_errors(
         self, monkeypatch: pytest.MonkeyPatch, transport_error: Exception
@@ -207,6 +319,210 @@ class TestBlobStorageTransportRetries:
         )
 
         assert is_retryable_storage_transport_error(group) is True
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(
+                EndpointConnectionError(endpoint_url=_S3_ENDPOINT),
+                id="endpoint-connection",
+            ),
+            pytest.param(
+                ConnectTimeoutError(endpoint_url=_S3_ENDPOINT),
+                id="connect-timeout",
+            ),
+            pytest.param(
+                ProxyConnectionError(proxy_url="http://proxy.example.com:8080"),
+                id="proxy-connection",
+            ),
+            pytest.param(
+                ReadTimeoutError(endpoint_url=_S3_ENDPOINT),
+                id="read-timeout",
+            ),
+            pytest.param(
+                AioReadTimeoutError(
+                    endpoint_url=_S3_ENDPOINT, error=TimeoutError("read timed out")
+                ),
+                id="aio-read-timeout",
+            ),
+            pytest.param(
+                ConnectionClosedError(endpoint_url=_S3_ENDPOINT),
+                id="connection-closed",
+            ),
+            pytest.param(
+                ResponseStreamingError(error=RuntimeError("stream reset")),
+                id="response-streaming",
+            ),
+            pytest.param(
+                IncompleteReadError(actual_bytes=16, expected_bytes=128),
+                id="incomplete-read",
+            ),
+            pytest.param(
+                ClientConnectionError("connection dropped"),
+                id="aiohttp-client-connection",
+            ),
+            pytest.param(
+                ClientConnectorError(_CONN_KEY, OSError("connection refused")),
+                id="aiohttp-client-connector",
+            ),
+            pytest.param(
+                ClientConnectorDNSError(_CONN_KEY, OSError("dns lookup failed")),
+                id="aiohttp-dns",
+            ),
+            pytest.param(
+                ServerDisconnectedError("server disconnected"),
+                id="aiohttp-server-disconnected",
+            ),
+            pytest.param(
+                ServerTimeoutError("read timeout"),
+                id="aiohttp-server-timeout",
+            ),
+            pytest.param(
+                SocketTimeoutError("socket read timeout"),
+                id="aiohttp-socket-timeout",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=500, code="InternalError"),
+                id="s3-500-internal-error",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=502),
+                id="s3-502-bad-gateway",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=503, code="ServiceUnavailable"),
+                id="s3-503-service-unavailable",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=504),
+                id="s3-504-gateway-timeout",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=429, code="SlowDown"),
+                id="s3-429-slowdown",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=408),
+                id="s3-408-request-timeout",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=400, code="RequestTimeout"),
+                id="s3-400-request-timeout-code",
+            ),
+            pytest.param(
+                _s3_client_error(code="SlowDown"),
+                id="s3-slowdown-code-only",
+            ),
+            pytest.param(
+                _s3_client_error(code="PriorRequestNotComplete"),
+                id="s3-prior-request-not-complete",
+            ),
+            pytest.param(
+                _s3_client_error(response_metadata=None, code="ServiceUnavailable"),
+                id="s3-none-response-metadata",
+            ),
+        ],
+    )
+    def test_retryable_storage_transport_errors_match(self, error: Exception) -> None:
+        assert is_retryable_storage_transport_error(error) is True
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(
+                SSLError(
+                    endpoint_url=_S3_ENDPOINT, error=RuntimeError("cert verify failed")
+                ),
+                id="botocore-ssl-error",
+            ),
+            pytest.param(
+                _ssl_error_with_aiohttp_context(),
+                id="botocore-ssl-error-with-aiohttp-context",
+            ),
+            pytest.param(
+                _endpoint_error_wrapping_fingerprint_mismatch(),
+                id="endpoint-error-wrapping-fingerprint-mismatch",
+            ),
+            pytest.param(
+                _streaming_error_wrapping_client_ssl(),
+                id="streaming-error-wrapping-client-ssl",
+            ),
+            pytest.param(
+                _http_client_error_wrapping_stdlib_ssl(),
+                id="http-client-error-wrapping-stdlib-ssl",
+            ),
+            pytest.param(
+                ClientSSLError(_CONN_KEY, OSError("cert verify failed")),
+                id="aiohttp-client-ssl-error",
+            ),
+            pytest.param(
+                ServerFingerprintMismatch(
+                    b"a", b"b", "s3.us-east-1.amazonaws.com", 443
+                ),
+                id="aiohttp-fingerprint-mismatch",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=403, code="AccessDenied"),
+                id="s3-403-access-denied",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=404, code="NoSuchKey"),
+                id="s3-404-no-such-key",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=404, code="NoSuchBucket"),
+                id="s3-404-no-such-bucket",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=400, code="InvalidRequest"),
+                id="s3-400-invalid-request",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=501, code="NotImplemented"),
+                id="s3-501-not-implemented",
+            ),
+            pytest.param(
+                _s3_client_error(status_code=501, code="InternalError"),
+                id="s3-501-overrides-transient-code",
+            ),
+            pytest.param(
+                _s3_client_error(),
+                id="s3-empty-client-error",
+            ),
+            pytest.param(
+                TimeoutError("activity deadline exceeded"),
+                id="bare-timeout-error",
+            ),
+            pytest.param(
+                FileNotFoundError("missing object"),
+                id="file-not-found",
+            ),
+        ],
+    )
+    def test_non_retryable_storage_errors_do_not_match(self, error: Exception) -> None:
+        assert is_retryable_storage_transport_error(error) is False
+
+    def test_exception_group_with_ssl_and_retryable_sibling_still_retries(self) -> None:
+        group = ExceptionGroup(
+            "group",
+            [
+                _ssl_error_with_aiohttp_context(),
+                EndpointConnectionError(endpoint_url=_S3_ENDPOINT),
+            ],
+        )
+        assert is_retryable_storage_transport_error(group) is True
+
+    def test_exception_group_with_only_non_retryable_errors_does_not_retry(
+        self,
+    ) -> None:
+        group = ExceptionGroup(
+            "group",
+            [
+                _ssl_error_with_aiohttp_context(),
+                _s3_client_error(status_code=403, code="AccessDenied"),
+            ],
+        )
+        assert is_retryable_storage_transport_error(group) is False
 
 
 class TestSizedMemoryCache:
