@@ -611,16 +611,19 @@ def owner_statements(roles: RoleNames = DEFAULT_ROLES) -> list[str]:
             "  END IF;"
         ),
         f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {app};",
-        # The background worker adds and drops table_row_change partitions
-        # through this owner-run function; nobody else may call it.
-        _do(
-            "  IF pg_catalog.to_regprocedure("
-            "'public.maintain_table_row_change_partitions(integer, integer)') "
-            "IS NOT NULL THEN\n"
-            "    EXECUTE format('GRANT EXECUTE ON FUNCTION "
-            "public.maintain_table_row_change_partitions(integer, integer) TO %I', "
-            f"{quote_literal(roles.app)});\n"
-            "  END IF;"
+        # The background worker adds and drops partitions through these
+        # owner-run functions; nobody else may call them.
+        *(
+            _do(
+                f"  IF pg_catalog.to_regprocedure('{function}') IS NOT NULL THEN\n"
+                f"    EXECUTE format('GRANT EXECUTE ON FUNCTION {function} TO %I', "
+                f"{quote_literal(roles.app)});\n"
+                "  END IF;"
+            )
+            for function in (
+                "public.maintain_table_row_change_partitions(integer, integer)",
+                "public.maintain_agent_usage_event_partitions(integer, integer)",
+            )
         ),
         f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {ro};",
         _hide_readonly_columns(roles.readonly),

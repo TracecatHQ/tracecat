@@ -335,6 +335,40 @@ async def test_custom_field_reads_never_take_the_schema_lock(
             await session.commit()
 
 
+@pytest.mark.parametrize("schema_exists", [True, False])
+async def test_schema_drop_locks_the_case_table_before_the_workspace_table(
+    svc_role: Role, schema_exists: bool
+) -> None:
+    """A case delete locks ``case`` and then every workspace's fields table.
+
+    The drop has to take them in the same order, or the two deadlock. Without
+    a workspace table there is nothing to order, and ``case`` stays unlocked.
+    """
+    statements: list[str] = []
+
+    def record(_conn: object, _cursor: object, statement: str, *_args: object) -> None:
+        statements.append(statement)
+
+    async with get_async_session_bypass_rls_context_manager() as session:
+        service = CaseFieldsService(session, svc_role)
+        if schema_exists:
+            await service.initialize_workspace_schema()
+            await session.commit()
+        connection = (await session.connection()).sync_connection
+        assert connection is not None
+        event.listen(connection, "before_cursor_execute", record)
+        try:
+            await service.drop_workspace_schema()
+        finally:
+            event.remove(connection, "before_cursor_execute", record)
+        await session.commit()
+
+    ddl = [s for s in statements if s.startswith(("LOCK TABLE", "DROP SCHEMA"))]
+    locks = ['LOCK TABLE "case" IN ACCESS EXCLUSIVE MODE'] if schema_exists else []
+    assert ddl[:-1] == locks
+    assert ddl[-1].startswith("DROP SCHEMA")
+
+
 async def test_case_field_columns_stay_valid_until_the_read_ends(
     svc_role: Role,
 ) -> None:

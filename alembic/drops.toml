@@ -21,3 +21,8 @@
 # table = "example_table"
 # columns = ["old_column"]
 # reason = "Unused since the release that moved reads to new_column."
+
+[[drop]]
+revision = "c4e7a2d91b05"
+table = "agent_usage_event_pYYYYMM"
+reason = "maintain_agent_usage_event_partitions drops expired monthly partitions at runtime; never a live table."

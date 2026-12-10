@@ -60,6 +60,7 @@ with workflow.unsafe.imports_passed_through():
         AgentExecutorResult,
         ApprovedToolCall,
         DeniedToolCall,
+        resolve_prompt_author_id,
         run_agent_activity,
     )
     from tracecat.agent.executor.schemas import ToolExecutionResult
@@ -95,6 +96,7 @@ with workflow.unsafe.imports_passed_through():
         ResolvedAgentsRuntimeConfig,
         ResolvedSubagentConfig,
     )
+    from tracecat.agent.preset.types import AgentPresetVersionRef
     from tracecat.agent.schemas import AgentOutput, RunUsage, ToolFilters
     from tracecat.agent.session.activities import (
         CreateSessionInput,
@@ -135,6 +137,7 @@ with workflow.unsafe.imports_passed_through():
         apply_preset_overrides,
         clamp_agent_timeout_seconds,
     )
+    from tracecat.agent.usage.types import LLMUsageClaim
     from tracecat.agent.workflow_config import (
         agent_config_from_payload,
         agent_config_to_payload,
@@ -617,6 +620,9 @@ class DurableAgentWorkflow:
     # Instance variables initialized in run() before _run_with_agent_executor()
     workspace_id: uuid.UUID
     organization_id: uuid.UUID
+    # Set once at the start of _run_with_agent_executor(); every LLM gateway
+    # token the run mints carries it.
+    _llm_usage_claim: LLMUsageClaim
 
     @workflow.init
     def __init__(self, args: AgentWorkflowArgs):
@@ -1148,7 +1154,15 @@ class DurableAgentWorkflow:
                 scope_spec.name,
                 route_resolution.route_model,
             )
-            llm_routes[scoped_route_model] = route_resolution.claim
+            binding = subagent_spec.resolved.binding
+            llm_routes[scoped_route_model] = route_resolution.claim.model_copy(
+                update={
+                    "agent_preset": AgentPresetVersionRef(
+                        preset_id=binding.preset_id,
+                        preset_version_id=binding.preset_version_id,
+                    )
+                }
+            )
 
             compiled_subagents.append(
                 CompiledSubagentScope(
@@ -1630,6 +1644,19 @@ class DurableAgentWorkflow:
         curr_run_id = AgentWorkflowID.from_workflow_id(
             workflow.info().workflow_id
         ).session_id
+        self._llm_usage_claim = LLMUsageClaim(
+            run_id=curr_run_id,
+            user_id=resolve_prompt_author_id(
+                author_id=args.agent_args.author_id,
+                origin=args.agent_args.origin,
+                from_session_id=args.agent_args.from_session_id,
+                role=self.role,
+            ),
+            agent_preset_id=args.agent_preset_id,
+            agent_preset_version_id=args.agent_preset_version_id,
+            entity_type=args.entity_type,
+            entity_id=args.entity_id,
+        )
         load_result: LoadSessionResult | None = None
         if prep_result is not None:
             resolve_agents_per_turn = False
@@ -1752,17 +1779,8 @@ class DurableAgentWorkflow:
         info = workflow.info()
         # Mint the LLM gateway token after compiling subagent routes. MCP tokens
         # are scoped and minted as part of the compiled agent run.
-        llm_gateway_auth_token = mint_llm_token(
-            workspace_id=self.workspace_id,
-            organization_id=self.organization_id,
-            session_id=self.session_id,
-            model=cfg.model_name,
-            provider=cfg.model_provider,
-            catalog_id=cfg.catalog_id,
-            base_url=cfg.base_url,
-            model_settings=cfg.model_settings,
-            routes=compiled_run.llm_routes,
-            ttl_seconds=token_ttl_seconds,
+        llm_gateway_auth_token = self._mint_llm_gateway_token(
+            cfg, compiled_run.llm_routes, ttl_seconds=token_ttl_seconds
         )
         # Replay bridge for histories that recorded the v2 marker. Keep this
         # until those histories have drained. This does not make pre-v2
@@ -1904,17 +1922,8 @@ class DurableAgentWorkflow:
                         internal_tool_context=internal_tool_context,
                         ttl_seconds=token_ttl_seconds,
                     )
-                    llm_gateway_auth_token = mint_llm_token(
-                        workspace_id=self.workspace_id,
-                        organization_id=self.organization_id,
-                        session_id=self.session_id,
-                        model=cfg.model_name,
-                        provider=cfg.model_provider,
-                        catalog_id=cfg.catalog_id,
-                        base_url=cfg.base_url,
-                        model_settings=cfg.model_settings,
-                        routes=compiled_run.llm_routes,
-                        ttl_seconds=token_ttl_seconds,
+                    llm_gateway_auth_token = self._mint_llm_gateway_token(
+                        cfg, compiled_run.llm_routes, ttl_seconds=token_ttl_seconds
                     )
                     agent_otel_auth_token = mint_agent_otel_token(
                         workspace_id=self.workspace_id,
@@ -1999,17 +2008,8 @@ class DurableAgentWorkflow:
                     internal_tool_context=internal_tool_context,
                     ttl_seconds=token_ttl_seconds,
                 )
-                llm_gateway_auth_token = mint_llm_token(
-                    workspace_id=self.workspace_id,
-                    organization_id=self.organization_id,
-                    session_id=self.session_id,
-                    model=cfg.model_name,
-                    provider=cfg.model_provider,
-                    catalog_id=cfg.catalog_id,
-                    base_url=cfg.base_url,
-                    model_settings=cfg.model_settings,
-                    routes=compiled_run.llm_routes,
-                    ttl_seconds=token_ttl_seconds,
+                llm_gateway_auth_token = self._mint_llm_gateway_token(
+                    cfg, compiled_run.llm_routes, ttl_seconds=token_ttl_seconds
                 )
 
                 # Update executor input for resume. Reconcile has replaced the
@@ -2286,6 +2286,28 @@ class DurableAgentWorkflow:
                 return _TurnCancelledInFlight()
             raise
 
+    def _mint_llm_gateway_token(
+        self,
+        cfg: AgentConfig,
+        routes: dict[str, LLMRouteClaim],
+        *,
+        ttl_seconds: int | None,
+    ) -> str:
+        """Mint the turn's LLM gateway token, with its usage attribution."""
+        return mint_llm_token(
+            workspace_id=self.workspace_id,
+            organization_id=self.organization_id,
+            session_id=self.session_id,
+            model=cfg.model_name,
+            provider=cfg.model_provider,
+            catalog_id=cfg.catalog_id,
+            base_url=cfg.base_url,
+            model_settings=cfg.model_settings,
+            routes=routes,
+            usage=self._llm_usage_claim,
+            ttl_seconds=ttl_seconds,
+        )
+
     def _refresh_turn_tokens(
         self,
         turn: _PendingTurn,
@@ -2300,17 +2322,8 @@ class DurableAgentWorkflow:
             internal_tool_context=internal_tool_context,
             ttl_seconds=token_ttl_seconds,
         )
-        llm_gateway_auth_token = mint_llm_token(
-            workspace_id=self.workspace_id,
-            organization_id=self.organization_id,
-            session_id=self.session_id,
-            model=cfg.model_name,
-            provider=cfg.model_provider,
-            catalog_id=cfg.catalog_id,
-            base_url=cfg.base_url,
-            model_settings=cfg.model_settings,
-            routes=compiled_run.llm_routes,
-            ttl_seconds=token_ttl_seconds,
+        llm_gateway_auth_token = self._mint_llm_gateway_token(
+            cfg, compiled_run.llm_routes, ttl_seconds=token_ttl_seconds
         )
         agent_otel_auth_token = mint_agent_otel_token(
             workspace_id=self.workspace_id,

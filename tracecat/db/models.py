@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -35,6 +36,7 @@ from sqlalchemy import (
     Interval,
     LargeBinary,
     MetaData,
+    Numeric,
     PrimaryKeyConstraint,
     Select,
     String,
@@ -5765,6 +5767,125 @@ class AgentCatalog(Base, TimestampMixin):
         "AgentModelAccess",
         back_populates="catalog",
         cascade="all, delete-orphan",
+    )
+
+
+class AgentUsageEvent(Base):
+    """One measured unit of agent usage: today, one completed LLM call.
+
+    Immutable; each writer inserts one row per call. Partitioned by month on
+    ``created_at``: the migration creates the first partitions and a daily
+    background job adds and drops them. The only foreign key is to the
+    organization, so deleting it deletes its usage. Session, run, user, preset
+    and catalog identifiers are copied at write time with no foreign key, so
+    the history outlives their deletes until retention drops it. The insert
+    also adds the call to its session's ``agent_session_usage`` totals.
+    """
+
+    __tablename__ = "agent_usage_event"
+    __table_args__ = (
+        # Org-wide time series; leads with the organization for its cascade.
+        Index(
+            "ix_agent_usage_event_organization_id_created_at",
+            "organization_id",
+            "created_at",
+        ),
+        {"postgresql_partition_by": "RANGE (created_at)"},
+    )
+
+    seq: Mapped[int] = mapped_column(
+        BigInteger,
+        Identity(always=True),
+        primary_key=True,
+        doc="Write order; a stable key for paging the ledger.",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), primary_key=True, server_default=func.now()
+    )
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[WorkspaceID] = mapped_column(UUID, nullable=False)
+    session_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True, doc="The agent run (turn) that made the call."
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True, doc="Author of the prompt the call answered."
+    )
+    agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True, doc="Preset of the agent, root or subagent, that called."
+    )
+    agent_preset_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, nullable=True
+    )
+    entity_type: Mapped[str | None] = mapped_column(
+        String, nullable=True, doc="Surface the session belongs to."
+    )
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    model_provider: Mapped[str] = mapped_column(String, nullable=False)
+    model_name: Mapped[str] = mapped_column(String, nullable=False)
+    catalog_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    service_id: Mapped[str] = mapped_column(
+        String(64), nullable=False, doc="The internal service that recorded the call."
+    )
+    input_tokens: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        doc="Input tokens billed at the input rate, excluding cache reads and writes",
+    )
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cache_write_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cost_usd: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 10),
+        nullable=True,
+        doc=(
+            "Null without a catalog row (no catalog_id, missing, or not visible to "
+            "the org) or when the row lacks input and output rates."
+        ),
+    )
+
+
+class AgentSessionUsage(Base):
+    """A session's running LLM usage totals, updated with each ledger row while the
+    session exists.
+
+    They include rows that retention later drops. Deleted with the session.
+    """
+
+    __tablename__ = "agent_session_usage"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["session_id", "workspace_id"],
+            ["agent_session.id", "agent_session.workspace_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    session_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, nullable=False, doc="Copied from the session for RLS."
+    )
+    input_tokens: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        server_default="0",
+        doc="Input tokens billed at the input rate, excluding cache reads and writes",
+    )
+    output_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cache_read_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cache_write_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cost_usd: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 10),
+        nullable=True,
+        doc="Sum of the session's priced calls; null until a call is priced.",
     )
 
 

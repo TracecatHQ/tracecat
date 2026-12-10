@@ -178,6 +178,7 @@ def test_fastapi_request_emits_sanitized_span_and_trace_headers(
     assert span.attributes["url.query"] == "[REDACTED]"
     assert span.attributes["http.user_agent"] == "[REDACTED]"
     assert span.attributes["user_agent.original"] == "[REDACTED]"
+    assert span.attributes["user_agent.name"] == "other"
     assert "do-not-export" not in str(span.attributes)
     assert "synthetic-user-agent-secret" not in str(span.attributes)
     assert "authorization" not in str(span.attributes).lower()
@@ -518,3 +519,24 @@ def test_platform_metrics_endpoint_follows_traces_endpoint(
     else:
         assert exporter is not None
         assert exporter._endpoint == expected
+
+
+def test_fastapi_span_records_the_normalized_user_agent_family(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__PLATFORM_OTEL_ENABLED", True)
+    exporter = InMemorySpanExporter()
+    initialize_platform_tracing("tracecat-api", exporter=exporter)
+    app = FastAPI()
+    app.add_api_route("/items", lambda: {"status": "ok"})
+
+    instrument_fastapi_app(app, service_name="tracecat-api")
+
+    with TestClient(app) as client:
+        client.get("/items", headers={"User-Agent": "curl/8.23.0 synthetic-tail"})
+
+    [span] = exporter.get_finished_spans()
+    assert span.attributes is not None
+    assert span.attributes["user_agent.name"] == "curl/8.23.0"
+    assert span.attributes["user_agent.original"] == "[REDACTED]"
+    assert "synthetic-tail" not in str(span.attributes)

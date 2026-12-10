@@ -27,11 +27,14 @@ def main():
     assert ssl.create_default_context().get_ca_certs()
     subprocess.run(['/usr/local/bin/node', '--version'], check=True)
     subprocess.run(['/usr/bin/jq', '--version'], check=True)
-    output = subprocess.check_output(
+    duckdb = subprocess.run(
         ['/usr/local/bin/duckdb', '-csv', '-noheader', '-c', 'SELECT 42;'],
+        capture_output=True,
         text=True,
     )
-    assert output.strip() == '42'
+    # A bare CalledProcessError hides why DuckDB died; keep its own message.
+    assert duckdb.returncode == 0, (duckdb.returncode, duckdb.stderr)
+    assert duckdb.stdout.strip() == '42'
     for command in (
         ['/usr/local/bin/rg', '--version'],
         ['/usr/local/bin/yq', '--version'],
