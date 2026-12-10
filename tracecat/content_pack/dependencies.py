@@ -23,21 +23,25 @@ import functools
 import importlib
 import pkgutil
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol, runtime_checkable
 
 import tracecat_registry
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 
 from tracecat.content_pack.manifest import load_workflow_spec
 from tracecat.content_pack.types import (
     ContentPackManifest,
     ContentPackWorkflow,
+    NamedSecret,
+    PackageModule,
     RegistryTemplateSummary,
     SecretAuth,
+    TemplateDefinitionSpec,
+    TemplateFileSpec,
+    UdfMetadata,
     WorkflowDependencyDiagnostic,
     WorkflowDependencyErrorCode,
 )
@@ -73,41 +77,7 @@ def _record_error(
     diagnostics.append(WorkflowDependencyDiagnostic(code=code, message=message))
 
 
-class _TemplateDefinitionSpec(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    namespace: str
-    name: str
-    secrets: list[object] | None = Field(default=None)
-    steps: list[object] | None = Field(default=None)
-    returns: object = Field(default=None)
-
-
-class _TemplateFileSpec(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    definition: _TemplateDefinitionSpec
-
-
-@runtime_checkable
-class _PackageModule(Protocol):
-    __path__: Iterable[str]
-
-
-@runtime_checkable
-class _NamedSecret(Protocol):
-    name: object
-
-
-@dataclass(frozen=True, slots=True)
-class _UdfMetadata:
-    """Dependency-relevant metadata read from a Python registry UDF."""
-
-    action_key: str
-    secret_names: frozenset[str]
-
-
-def _extract_udf_metadata(obj: object) -> _UdfMetadata | None:
+def _extract_udf_metadata(obj: object) -> UdfMetadata | None:
     """Extract registry UDF metadata when ``obj`` is a registered Python action.
 
     ``tracecat_registry._internal.registry`` attaches unmangled
@@ -131,13 +101,13 @@ def _extract_udf_metadata(obj: object) -> _UdfMetadata | None:
                 secret_name = secret.get("name")
                 if isinstance(secret_name, str) and secret_name:
                     names.add(secret_name)
-            elif isinstance(secret, _NamedSecret) and secret.name:
+            elif isinstance(secret, NamedSecret) and secret.name:
                 names.add(str(secret.name))
-    return _UdfMetadata(action_key=action_key, secret_names=frozenset(names))
+    return UdfMetadata(action_key=action_key, secret_names=frozenset(names))
 
 
 def parse_registry_template(
-    definition: _TemplateDefinitionSpec,
+    definition: TemplateDefinitionSpec,
 ) -> RegistryTemplateSummary:
     """Extract declared/referenced secrets and step action names from a template."""
     raw_secrets = definition.secrets or ()
@@ -210,7 +180,7 @@ def load_registry_catalog(templates_dir: Path | None = None) -> RegistryCatalog:
             if not isinstance(loaded, dict):
                 continue
             try:
-                parsed = _TemplateFileSpec.model_validate(loaded)
+                parsed = TemplateFileSpec.model_validate(loaded)
             except ValidationError:
                 continue
             defn = parsed.definition
@@ -226,7 +196,7 @@ def load_registry_catalog(templates_dir: Path | None = None) -> RegistryCatalog:
         "tracecat_registry.integrations",
     ):
         pkg = importlib.import_module(pkg_name)
-        if not isinstance(pkg, _PackageModule) or not pkg.__path__:
+        if not isinstance(pkg, PackageModule) or not pkg.__path__:
             continue
         for modinfo in pkgutil.walk_packages(pkg.__path__, prefix=f"{pkg_name}."):
             module = importlib.import_module(modinfo.name)

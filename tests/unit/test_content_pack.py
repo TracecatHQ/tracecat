@@ -2448,3 +2448,16 @@ def test_load_registry_catalog_accepts_null_secrets_and_extracts_udf_secrets(
     meta = _extract_udf_metadata(_fake_udf)
     assert meta is not None
     assert meta.secret_names == frozenset({"custom_api"})
+
+    # SavedCredentials must never expose decrypted secrets or tokens in repr().
+    from tracecat.content_pack.types import SavedCredentials
+
+    rendered = repr(
+        SavedCredentials(
+            secrets={"API_KEY": "secret-value-123"},
+            settings={"base_url": "https://example.com"},
+            oauth_token="oauth-token-456",
+        )
+    )
+    assert "secret-value-123" not in rendered
+    assert "oauth-token-456" not in rendered

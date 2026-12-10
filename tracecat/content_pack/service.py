@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from typing import Any, Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from temporalio.service import RPCError, RPCStatusCode
@@ -31,6 +31,7 @@ from tracecat.content_pack.schemas import (
     ContentPackRead,
     InstallStatusRead,
     ModelStatusRead,
+    StoredConnectionTest,
     WorkflowScheduleStatusRead,
 )
 from tracecat.content_pack.snapshot import (
@@ -111,15 +112,6 @@ _IS_PACK_ROW = ManagedResource.source_id.startswith(CONTENT_PACK_SOURCE_ID_PREFI
 """Selects ``managed_resource`` rows owned by the content pack."""
 
 type _ApplyTrigger = Literal["startup", "install"]
-
-
-class StoredConnectionTest(BaseModel):
-    """Persisted advisory connection test paired with its credential fingerprint."""
-
-    model_config = ConfigDict(frozen=True)
-
-    result: ConnectionTestRead
-    fingerprint: str
 
 
 class ContentPackDisabledError(TracecatAuthorizationError):

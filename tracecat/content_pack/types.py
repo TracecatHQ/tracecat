@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -248,9 +248,9 @@ class ConnectionFacts:
 class SavedCredentials:
     """Saved credentials and settings loaded for a content-pack connection test."""
 
-    secrets: Mapping[str, str] = field(default_factory=dict)
+    secrets: Mapping[str, str] = field(default_factory=dict, repr=False)
     settings: Mapping[str, str] = field(default_factory=dict)
-    oauth_token: str | None = None
+    oauth_token: str | None = field(default=None, repr=False)
     has_external_secret: bool = False
 
 
@@ -304,3 +304,45 @@ class RegistryTemplateSummary:
 
     secrets: frozenset[str] = frozenset()
     step_actions: tuple[str, ...] = ()
+
+
+class TemplateDefinitionSpec(BaseModel):
+    """Subset of a registry YAML template definition inspected for dependencies."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    namespace: str
+    name: str
+    secrets: list[object] | None = Field(default=None)
+    steps: list[object] | None = Field(default=None)
+    returns: object = Field(default=None)
+
+
+class TemplateFileSpec(BaseModel):
+    """Top-level wrapper for a registry YAML template file."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    definition: TemplateDefinitionSpec
+
+
+@runtime_checkable
+class PackageModule(Protocol):
+    """Structural protocol for Python package modules exposing ``__path__``."""
+
+    __path__: Iterable[str]
+
+
+@runtime_checkable
+class NamedSecret(Protocol):
+    """Structural protocol for secret declarations exposing a ``name`` attribute."""
+
+    name: object
+
+
+@dataclass(frozen=True, slots=True)
+class UdfMetadata:
+    """Dependency-relevant metadata read from a Python registry UDF."""
+
+    action_key: str
+    secret_names: frozenset[str]
