@@ -1442,18 +1442,16 @@ async def test_proxy_direct_child_token_writes_child_ledger_and_session_totals(
                             )
 
                         async def call_dropped() -> bool:
-                            try:
-                                resp = await call(
-                                    "/v1/messages",
-                                    child_token,
-                                    "child-dropped",
-                                    stream=True,
-                                )
-                            except httpx.HTTPError:
-                                return True
-                            # Proxy ends an aborted SSE stream with an error event and no message_stop.
+                            resp = await call(
+                                "/v1/messages",
+                                child_token,
+                                "child-dropped",
+                                stream=True,
+                            )
+                            # Proxy converts a mid-stream ReadError into an SSE error event without message_stop.
                             return (
                                 resp.status_code == 200
+                                and b"event: error" in resp.content
                                 and b"message_stop" not in resp.content
                             )
 
