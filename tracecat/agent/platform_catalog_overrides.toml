@@ -28,6 +28,26 @@ model_provider = "mistral"
 model_name = "voxtral-small-latest"
 reason = "Speech-understanding model with a 32k context, below the agent context window"
 
+[[exclude]]
+model_provider = "openai"
+model_name = "gpt-6-astra-healthcare"
+reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
+
+[[exclude]]
+model_provider = "openai"
+model_name = "gpt-6.1-sol-healthcare"
+reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
+
+[[exclude]]
+model_provider = "openai"
+model_name = "gpt-6.2-astra-healthcare"
+reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
+
+[[exclude]]
+model_provider = "openai"
+model_name = "gpt-6.2-sol-healthcare"
+reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
+
 # Provider logos that fail the generator's SVG checks; matching data shows these providers without one.
 [[exclude_logo]]
 provider = "amd-tokenlab"
