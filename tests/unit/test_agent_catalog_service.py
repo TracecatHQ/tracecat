@@ -1419,3 +1419,181 @@ async def test_cloud_catalog_create_and_retarget_enrich_and_clear_facts(
         assert "input_cost_per_token" not in retargeted.model_metadata
         assert "reasoning_levels" not in retargeted.model_metadata
         assert "base_model" not in retargeted.model_metadata
+
+
+@pytest.mark.anyio
+async def test_custom_model_match_lifecycle_and_refresh_preservation(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    from tracecat.agent.catalog.enums import ModelMatchSource, ReasoningLevel
+    from tracecat.agent.catalog.model_lookup import query_selected_model_facts
+    from tracecat.agent.catalog.types import ModelSelection
+    from tracecat.exceptions import TracecatValidationError
+
+    service = AgentCatalogService(session=session)
+
+    # Initial discovery auto-suggests base models for OpenRouter and vLLM.
+    await service.upsert_discovered_models(
+        org_id=svc_organization.id,
+        custom_provider_id=None,
+        model_provider="openrouter",
+        models=[
+            {
+                "id": "anthropic/claude-sonnet-4.6",
+                "context_length": 100_000,
+            }
+        ],
+    )
+    await service.upsert_discovered_models(
+        org_id=svc_organization.id,
+        custom_provider_id=None,
+        model_provider="vllm",
+        models=[
+            {
+                "id": "prod-qwen",
+                "root": "Qwen/Qwen3-32B",
+                "max_model_len": 65_536,
+            }
+        ],
+    )
+    await session.commit()
+
+    or_row = (
+        await session.execute(
+            select(AgentCatalog).where(
+                AgentCatalog.organization_id == svc_organization.id,
+                AgentCatalog.model_provider == "openrouter",
+                AgentCatalog.model_name == "anthropic/claude-sonnet-4.6",
+            )
+        )
+    ).scalar_one()
+    vllm_row = (
+        await session.execute(
+            select(AgentCatalog).where(
+                AgentCatalog.organization_id == svc_organization.id,
+                AgentCatalog.model_provider == "vllm",
+                AgentCatalog.model_name == "prod-qwen",
+            )
+        )
+    ).scalar_one()
+
+    assert or_row.matched_base_model == "anthropic/claude-sonnet-4-6"
+    assert or_row.matched_base_model_source == ModelMatchSource.AUTO.value
+    assert vllm_row.matched_base_model == "alibaba/qwen3-32b"
+    assert vllm_row.matched_base_model_source == ModelMatchSource.AUTO.value
+
+    # Linked models.dev facts win over server-reported metadata.
+    (vllm_facts,) = await query_selected_model_facts(
+        session,
+        org_id=svc_organization.id,
+        selections=[ModelSelection(vllm_row.id, "vllm", "prod-qwen")],
+    )
+    assert vllm_facts.max_input_tokens is not None
+    assert vllm_facts.max_input_tokens != 65_536
+
+    with _acting_as(svc_organization.id):
+        # Suggest returns current state + ranked candidates.
+        suggested = await service.suggest_catalog_model_match(
+            org_id=svc_organization.id,
+            catalog_id=vllm_row.id,
+            limit=5,
+        )
+        assert suggested.matched_base_model == "alibaba/qwen3-32b"
+        assert suggested.matched_base_model_source == ModelMatchSource.AUTO
+        assert len(suggested.suggestions) >= 1
+
+        # Admin confirms a different canonical model on the OpenRouter row.
+        confirmed = await service.set_catalog_model_match(
+            org_id=svc_organization.id,
+            catalog_id=or_row.id,
+            base_model="anthropic/claude-opus-4-6",
+        )
+        assert confirmed.matched_base_model == "anthropic/claude-opus-4-6"
+        assert confirmed.matched_base_model_source == ModelMatchSource.MANUAL.value
+
+        # Admin clears the vLLM link.
+        cleared = await service.clear_catalog_model_match(
+            org_id=svc_organization.id,
+            catalog_id=vllm_row.id,
+        )
+        assert cleared.matched_base_model is None
+        assert cleared.matched_base_model_source == ModelMatchSource.CLEARED.value
+        await session.commit()
+
+        # Unknown base_model is rejected.
+        with pytest.raises(TracecatValidationError, match="Unknown canonical"):
+            await service.set_catalog_model_match(
+                org_id=svc_organization.id,
+                catalog_id=vllm_row.id,
+                base_model="not-a-lab/nonexistent-model",
+            )
+
+        # Platform and cloud rows are rejected.
+        cloud_row = await service.create_catalog_entry(
+            org_id=svc_organization.id,
+            model_provider="vertex_ai",
+            model_name="cloud-claude",
+            metadata={"vertex_model": "claude-sonnet-4-6"},
+        )
+        with pytest.raises(TracecatValidationError, match="matched automatically"):
+            await service.set_catalog_model_match(
+                org_id=svc_organization.id,
+                catalog_id=cloud_row.id,
+                base_model="anthropic/claude-sonnet-4-6",
+            )
+
+    # Refresh updates model_metadata but preserves manual and cleared links.
+    await service.upsert_discovered_models(
+        org_id=svc_organization.id,
+        custom_provider_id=None,
+        model_provider="openrouter",
+        models=[
+            {
+                "id": "anthropic/claude-sonnet-4.6",
+                "context_length": 250_000,
+                "refreshed": True,
+            }
+        ],
+    )
+    await service.upsert_discovered_models(
+        org_id=svc_organization.id,
+        custom_provider_id=None,
+        model_provider="vllm",
+        models=[
+            {
+                "id": "prod-qwen",
+                "root": "Qwen/Qwen3-32B",
+                "max_model_len": 98_304,
+            }
+        ],
+    )
+    await session.commit()
+    await session.refresh(or_row)
+    await session.refresh(vllm_row)
+
+    assert or_row.model_metadata is not None
+    assert or_row.model_metadata["refreshed"] is True
+    assert or_row.matched_base_model == "anthropic/claude-opus-4-6"
+    assert or_row.matched_base_model_source == ModelMatchSource.MANUAL.value
+
+    assert vllm_row.model_metadata is not None
+    assert vllm_row.model_metadata["max_model_len"] == 98_304
+    assert vllm_row.matched_base_model is None
+    assert vllm_row.matched_base_model_source == ModelMatchSource.CLEARED.value
+
+    # Cleared row falls back to server-reported max_model_len.
+    (cleared_facts, manual_facts) = await query_selected_model_facts(
+        session,
+        org_id=svc_organization.id,
+        selections=[
+            ModelSelection(vllm_row.id, "vllm", "prod-qwen"),
+            ModelSelection(or_row.id, "openrouter", "anthropic/claude-sonnet-4.6"),
+        ],
+    )
+    assert cleared_facts.max_input_tokens == 98_304
+    assert cleared_facts.max_output_tokens is None
+
+    # Confirmed manual row inherits linked models.dev reasoning levels.
+    assert manual_facts.reasoning_levels is not None
+    assert ReasoningLevel.HIGH in manual_facts.reasoning_levels

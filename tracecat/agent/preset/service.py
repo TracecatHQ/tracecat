@@ -20,6 +20,7 @@ from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.backends.registry import subagent_approvals_available
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.matching import resolve_catalog_row_facts
 from tracecat.agent.catalog.model_lookup import (
     MIN_AGENT_CONTEXT_WINDOW_TOKENS,
     query_selected_model_facts,
@@ -27,7 +28,7 @@ from tracecat.agent.catalog.model_lookup import (
     visible_to_organization,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
-from tracecat.agent.catalog.types import CatalogModelFacts, ModelSelection
+from tracecat.agent.catalog.types import ModelSelection
 from tracecat.agent.channels.bots.platform_app import is_live_platform_install
 from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.agent.common.config import AGENT_RUNTIME_PROTECTED_ENV_VARS
@@ -909,7 +910,11 @@ class AgentPresetService(BaseWorkspaceService):
         the model is read.
         """
         if catalog_entry is not None:
-            facts = CatalogModelFacts.from_metadata(catalog_entry.model_metadata)
+            facts = resolve_catalog_row_facts(
+                catalog_entry.model_provider,
+                catalog_entry.model_metadata,
+                matched_base_model=catalog_entry.matched_base_model,
+            )
         else:
             [facts] = await query_selected_model_facts(
                 self.session,

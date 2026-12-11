@@ -16,6 +16,7 @@ from tracecat.agent.bedrock import (
     resolve_foundation_model_id,
 )
 from tracecat.agent.catalog.enums import ReasoningLevel
+from tracecat.agent.catalog.types import CatalogModelFacts
 
 _MATCHING_DIR = Path(__file__).resolve().parents[1] / "platform_catalog_matching"
 _BASE_MODELS_PATH = _MATCHING_DIR / "base_models.json"
@@ -569,4 +570,387 @@ def needs_bedrock_profile_resolution(metadata: Mapping[str, Any]) -> bool:
     return (
         BEDROCK_FOUNDATION_MODEL_METADATA_KEY not in metadata
         and is_bedrock_application_profile_arn(metadata.get("inference_profile_id"))
+    )
+
+
+# ---------------------------------------------------------------------------
+# Custom-provider matching & server-reported fact extraction (ENG-2801)
+# ---------------------------------------------------------------------------
+
+_AUTO_SUGGEST_MIN_SCORE = 0.85
+_CANDIDATE_MIN_SCORE = 0.45
+_SIZE_TOKEN_RE = re.compile(r"^\d+(?:\.\d+)?[bm]$")
+_OLLAMA_QUANT_RE = re.compile(
+    r"^(?:q\d[_a-z0-9]*|fp16|fp8|bf16|f16|f32|int\d+|awq|gptq|gguf|latest|text|cloud)$"
+)
+_FAMILY_VERSION_JOIN_RE = re.compile(r"([a-z])(\d+(?:\.\d+)?)")
+_TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9.]+")
+_NOISE_TOKENS = frozenset(
+    {"instruct", "chat", "it", "hf", "gguf", "fp8", "fp16", "bf16"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ModelMatchCandidate:
+    """One ranked models.dev base-model suggestion for a custom-provider row."""
+
+    base_model: str
+    name: str | None
+    score: float
+
+
+def _normalize_slug(raw: str) -> str:
+    """Normalize a model identifier into comparable lowercase dash-separated form."""
+    text = raw.strip().lower()
+    # Handle Ollama name:tag (keep parameter size tags like 32b/70b, drop quant/latest tags).
+    if ":" in text:
+        base, _, tag = text.partition(":")
+        tag_parts = [
+            p for p in re.split(r"[-_]", tag) if p and not _OLLAMA_QUANT_RE.match(p)
+        ]
+        text = f"{base}-{'-'.join(tag_parts)}" if tag_parts else base
+    # Drop leading HuggingFace / provider org prefix for suffix comparison.
+    if "/" in text:
+        text = text.rsplit("/", 1)[1]
+    # Normalize dotted minor versions on Anthropic-style slugs (claude-sonnet-4.6 -> claude-sonnet-4-6)
+    # while keeping llama-3.3 / qwen-2.5 tokens split cleanly during tokenization.
+    text = text.replace("_", "-")
+    return text
+
+
+def _tokenize_model_name(raw: str) -> tuple[frozenset[str], frozenset[str]]:
+    """Return (all_tokens, size_tokens) for fuzzy matching."""
+    normalized = _normalize_slug(raw)
+    # Split joined family+version like "llama3.3" -> "llama 3.3", "qwen3" -> "qwen 3".
+    expanded = _FAMILY_VERSION_JOIN_RE.sub(r"\1-\2", normalized)
+    raw_tokens = [tok for tok in _TOKEN_SPLIT_RE.split(expanded) if tok]
+    tokens: set[str] = set()
+    sizes: set[str] = set()
+    for tok in raw_tokens:
+        if _SIZE_TOKEN_RE.match(tok):
+            sizes.add(tok)
+            tokens.add(tok)
+        elif "." in tok:
+            # Keep both dotted ("3.3") and split ("3", "3") so "4.6" matches "4-6".
+            tokens.add(tok)
+            parts = [p for p in tok.split(".") if p]
+            tokens.update(parts)
+        else:
+            tokens.add(tok)
+    return frozenset(tokens), frozenset(sizes)
+
+
+@functools.cache
+def _normalized_base_model_index() -> tuple[
+    Mapping[str, str],
+    tuple[tuple[str, str | None, frozenset[str], frozenset[str], bool], ...],
+]:
+    """Precompute exact normalized lookups and tokenized entries for ``base_models.json``."""
+    exact_map: dict[str, str] = {}
+    entries: list[tuple[str, str | None, frozenset[str], frozenset[str], bool]] = []
+    for base_id, facts in load_base_models().items():
+        if facts.model_type != "chat":
+            continue
+        suffix = base_id.partition("/")[2].lower()
+        exact_map.setdefault(base_id.lower(), base_id)
+        exact_map.setdefault(suffix, base_id)
+        dashed = suffix.replace(".", "-")
+        exact_map.setdefault(dashed, base_id)
+        # Also index without trailing -instruct for Ollama/vLLM short tags (e.g. llama-3.3-70b).
+        for trim in ("-instruct", "-it"):
+            if suffix.endswith(trim):
+                trimmed = suffix[: -len(trim)]
+                exact_map.setdefault(trimmed, base_id)
+                exact_map.setdefault(trimmed.replace(".", "-"), base_id)
+        tokens, sizes = _tokenize_model_name(base_id)
+        is_instruct = "instruct" in tokens or "it" in tokens
+        entries.append((base_id, facts.name, tokens, sizes, is_instruct))
+    return exact_map, tuple(entries)
+
+
+def _match_openrouter_slug(raw: str) -> str | None:
+    """Resolve an OpenRouter model slug to its canonical ``base_model``."""
+    candidates = [raw.strip()]
+    if ":" in raw:
+        # OpenRouter modifiers like ``:free`` or ``:thinking``.
+        candidates.append(raw.strip().partition(":")[0])
+    for candidate in candidates:
+        if match := _lookup_provider("openrouter", candidate):
+            if match.base_model and match.base_model in load_base_models():
+                return match.base_model
+    return None
+
+
+def _score_candidate(
+    query_tokens: frozenset[str],
+    query_sizes: frozenset[str],
+    entry_tokens: frozenset[str],
+    entry_sizes: frozenset[str],
+    is_instruct: bool,
+) -> float:
+    # Size tokens (e.g. 32b vs 8b, 70b vs 8b) must not conflict.
+    if query_sizes and entry_sizes and not (query_sizes & entry_sizes):
+        return 0.0
+    q_core = query_tokens - _NOISE_TOKENS
+    e_core = entry_tokens - _NOISE_TOKENS
+    if not q_core or not e_core:
+        return 0.0
+    overlap = len(q_core & e_core)
+    if overlap == 0:
+        return 0.0
+    union = len(q_core | e_core)
+    jaccard = overlap / union
+    # Strong bonus when every core query token appears in the candidate (e.g. llama-3.3-70b -> llama-3.3-70b-instruct).
+    if q_core == e_core:
+        return 0.96 if is_instruct else 0.98
+    coverage = overlap / len(q_core)
+    score = 0.6 * jaccard + 0.4 * coverage
+    if query_sizes and entry_sizes and query_sizes == entry_sizes:
+        score = min(0.95, score + 0.05)
+    return score
+
+
+def suggest_custom_base_model_candidates(
+    model_provider: str,
+    model_name: str,
+    metadata: Mapping[str, Any] | None = None,
+    *,
+    limit: int = 5,
+) -> list[ModelMatchCandidate]:
+    """Return ranked models.dev base-model suggestions for a custom-provider row."""
+    meta = metadata or {}
+    base_models = load_base_models()
+    exact_map, indexed_entries = _normalized_base_model_index()
+
+    raw_queries: list[str] = []
+    # Prefer vLLM ``root`` (HF repo) first when present, then model_name / id.
+    for value in (meta.get("root"), model_name, meta.get("id"), meta.get("model_name")):
+        if text := _non_empty_str(value):
+            raw_queries.append(text)
+    raw_queries = list(dict.fromkeys(raw_queries))
+    if not raw_queries:
+        return []
+
+    best_scores: dict[str, float] = {}
+
+    def record(base_id: str, score: float) -> None:
+        if base_id in base_models and score > best_scores.get(base_id, 0.0):
+            best_scores[base_id] = score
+
+    # 1. Exact OpenRouter provider lookup.
+    if model_provider == "openrouter":
+        for query in raw_queries:
+            if found := _match_openrouter_slug(query):
+                record(found, 1.0)
+
+    # 2. Exact / normalized slug matches against base_models.json.
+    for query in raw_queries:
+        lower = query.lower()
+        if found := exact_map.get(lower):
+            record(found, 1.0)
+        normalized = _normalize_slug(query)
+        for variant in (
+            normalized,
+            normalized.replace(".", "-"),
+            _FAMILY_VERSION_JOIN_RE.sub(r"\1-\2", normalized),
+        ):
+            if found := exact_map.get(variant):
+                record(found, 0.97)
+        # Also try OpenRouter slug lookup for LiteLLM/custom rows carrying vendor/model IDs.
+        if "/" in query and (found := _match_openrouter_slug(query)):
+            record(found, 0.96)
+
+    # 3. Token-overlap fuzzy matching over chat base models.
+    for query in raw_queries:
+        q_tokens, q_sizes = _tokenize_model_name(query)
+        if not q_tokens:
+            continue
+        for base_id, _name, e_tokens, e_sizes, is_instruct in indexed_entries:
+            score = _score_candidate(q_tokens, q_sizes, e_tokens, e_sizes, is_instruct)
+            if score >= _CANDIDATE_MIN_SCORE:
+                record(base_id, score)
+
+    ranked = sorted(
+        best_scores.items(),
+        key=lambda item: (-item[1], item[0]),
+    )[:limit]
+    return [
+        ModelMatchCandidate(
+            base_model=base_id,
+            name=base_models[base_id].name,
+            score=round(score, 4),
+        )
+        for base_id, score in ranked
+    ]
+
+
+def suggest_custom_base_model(
+    model_provider: str,
+    model_name: str,
+    metadata: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Return a high-confidence models.dev base model ID for auto-linking, else None."""
+    candidates = suggest_custom_base_model_candidates(
+        model_provider, model_name, metadata, limit=1
+    )
+    if candidates and candidates[0].score >= _AUTO_SUGGEST_MIN_SCORE:
+        return candidates[0].base_model
+    return None
+
+
+def _positive_int(value: object) -> int | None:
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0
+        else None
+    )
+
+
+def extract_server_reported_facts(
+    model_provider: str, metadata: Mapping[str, Any] | None
+) -> CatalogModelFacts:
+    """Extract server-reported limits and capabilities from raw provider metadata.
+
+    Supports standard LiteLLM-keyed metadata plus raw payloads from OpenRouter,
+    vLLM, LiteLLM ``/model/info``, and Ollama ``/api/show``.
+    """
+    if not metadata:
+        return CatalogModelFacts()
+    base = CatalogModelFacts.from_metadata(metadata)
+    max_input = base.max_input_tokens
+    max_output = base.max_output_tokens
+    supports_reasoning = base.supports_reasoning
+    supports_vision = base.supports_vision
+    reasoning_levels = base.reasoning_levels
+    default_reasoning_level = base.default_reasoning_level
+
+    # vLLM / OpenAI-compatible ``max_model_len``.
+    if max_input is None:
+        max_input = _positive_int(metadata.get("max_model_len"))
+
+    # OpenRouter ``/api/v1/models`` fields.
+    if max_input is None:
+        max_input = _positive_int(metadata.get("context_length"))
+    top_provider = metadata.get("top_provider")
+    if isinstance(top_provider, Mapping):
+        if max_input is None:
+            max_input = _positive_int(top_provider.get("context_length"))
+        if max_output is None:
+            max_output = _positive_int(top_provider.get("max_completion_tokens"))
+    architecture = metadata.get("architecture")
+    if supports_vision is None and isinstance(architecture, Mapping):
+        modalities = architecture.get("input_modalities")
+        if isinstance(modalities, list):
+            supports_vision = any(
+                isinstance(m, str) and (m == "image" or m.startswith("image/"))
+                for m in modalities
+            )
+    reasoning_block = metadata.get("reasoning")
+    if isinstance(reasoning_block, Mapping):
+        efforts = _parse_reasoning_levels(reasoning_block.get("supported_efforts"))
+        if efforts is not None:
+            if reasoning_levels is None:
+                reasoning_levels = efforts
+            if supports_reasoning is None:
+                supports_reasoning = any(lvl != ReasoningLevel.OFF for lvl in efforts)
+
+    # LiteLLM proxy ``/model/info`` nested ``model_info`` dict.
+    model_info = metadata.get("model_info")
+    if isinstance(model_info, Mapping):
+        nested = CatalogModelFacts.from_metadata(model_info)
+        max_input = max_input if max_input is not None else nested.max_input_tokens
+        max_output = (
+            max_output
+            if max_output is not None
+            else (
+                nested.max_output_tokens
+                if nested.max_output_tokens is not None
+                else _positive_int(model_info.get("max_tokens"))
+            )
+        )
+        if supports_reasoning is None:
+            supports_reasoning = nested.supports_reasoning
+        if supports_vision is None:
+            supports_vision = nested.supports_vision
+        if reasoning_levels is None:
+            reasoning_levels = nested.reasoning_levels
+        if default_reasoning_level is None:
+            default_reasoning_level = nested.default_reasoning_level
+
+    # Ollama ``/api/show`` nested ``ollama_show`` dict.
+    ollama_show = metadata.get("ollama_show")
+    if isinstance(ollama_show, Mapping):
+        ollama_info = ollama_show.get("model_info")
+        if max_input is None and isinstance(ollama_info, Mapping):
+            for key, value in ollama_info.items():
+                if isinstance(key, str) and key.endswith(".context_length"):
+                    if parsed := _positive_int(value):
+                        max_input = parsed
+                        break
+        capabilities = ollama_show.get("capabilities")
+        if isinstance(capabilities, list):
+            cap_set = {c.lower() for c in capabilities if isinstance(c, str)}
+            if supports_reasoning is None and "thinking" in cap_set:
+                supports_reasoning = True
+            if supports_vision is None and "vision" in cap_set:
+                supports_vision = True
+
+    del model_provider
+    return CatalogModelFacts(
+        max_input_tokens=max_input,
+        max_output_tokens=max_output,
+        supports_reasoning=supports_reasoning,
+        supports_vision=supports_vision,
+        reasoning_levels=reasoning_levels,
+        default_reasoning_level=default_reasoning_level,
+    )
+
+
+def resolve_catalog_row_facts(
+    model_provider: str,
+    metadata: Mapping[str, Any] | None,
+    *,
+    matched_base_model: str | None = None,
+) -> CatalogModelFacts:
+    """Resolve effective model facts: linked models.dev profile -> server-reported -> None."""
+    server_facts = extract_server_reported_facts(model_provider, metadata)
+    if not matched_base_model:
+        return server_facts
+    profile = resolve_base_model_profile(matched_base_model)
+    if profile is None:
+        return server_facts
+    linked = CatalogModelFacts.from_metadata(
+        profile_to_catalog_metadata(profile, include_price=False)
+    )
+    return CatalogModelFacts(
+        max_input_tokens=(
+            linked.max_input_tokens
+            if linked.max_input_tokens is not None
+            else server_facts.max_input_tokens
+        ),
+        max_output_tokens=(
+            linked.max_output_tokens
+            if linked.max_output_tokens is not None
+            else server_facts.max_output_tokens
+        ),
+        supports_reasoning=(
+            linked.supports_reasoning
+            if linked.supports_reasoning is not None
+            else server_facts.supports_reasoning
+        ),
+        supports_vision=(
+            linked.supports_vision
+            if linked.supports_vision is not None
+            else server_facts.supports_vision
+        ),
+        reasoning_levels=(
+            linked.reasoning_levels
+            if linked.reasoning_levels is not None
+            else server_facts.reasoning_levels
+        ),
+        default_reasoning_level=(
+            linked.default_reasoning_level
+            if linked.default_reasoning_level is not None
+            else server_facts.default_reasoning_level
+        ),
     )

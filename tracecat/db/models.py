@@ -5756,6 +5756,16 @@ class AgentCatalog(Base, TimestampMixin):
     model_provider: Mapped[str] = mapped_column(String(120), nullable=False)
     model_name: Mapped[str] = mapped_column(String(500), nullable=False)
     model_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    matched_base_model: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Canonical models.dev base model ID linked to a custom-provider row",
+    )
+    matched_base_model_source: Mapped[str | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="How matched_base_model was set: auto, manual, or cleared",
+    )
     encrypted_config: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     last_refreshed_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True

@@ -467,6 +467,8 @@ export type AgentCatalogRead = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_base_model?: string | null
+  matched_base_model_source?: ModelMatchSource | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
    */
@@ -5447,6 +5449,25 @@ export type CatalogMappingRequirementReason = "ambiguous" | "invalid_selection"
 export type CatalogMappingSelection = {
   source_catalog_id: string
   target_catalog_id: string
+}
+
+/**
+ * Current models.dev link and ranked suggestions for one custom-provider catalog row.
+ */
+export type CatalogModelMatchRead = {
+  catalog_id: string
+  model_provider: string
+  model_name: string
+  matched_base_model?: string | null
+  matched_base_model_source?: ModelMatchSource | null
+  suggestions?: Array<ModelMatchCandidateRead>
+}
+
+/**
+ * Confirm or change a custom-provider catalog row's canonical models.dev link.
+ */
+export type CatalogModelMatchUpdate = {
+  base_model: string
 }
 
 export type CategoryRead = {
@@ -10982,6 +11003,20 @@ export type ModelLifecycleRead = {
 }
 
 export type ModelLifecycleStatus = "deprecated" | "retired"
+
+/**
+ * One ranked models.dev base-model suggestion for a custom-provider catalog row.
+ */
+export type ModelMatchCandidateRead = {
+  base_model: string
+  name?: string | null
+  score: number
+}
+
+/**
+ * How a custom-provider catalog row's canonical models.dev link was set.
+ */
+export type ModelMatchSource = "auto" | "manual" | "cleared"
 
 export type ModelSecretConfig = {
   required?: Array<string>
@@ -19681,6 +19716,8 @@ export type WorkspaceAgentModelCandidate = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_base_model?: string | null
+  matched_base_model_source?: ModelMatchSource | null
   custom_provider_name?: string | null
   /**
    * Deprecation of a platform model; ``None`` while it is current.
@@ -19723,6 +19760,8 @@ export type WorkspaceAgentModelRead = {
   model_metadata: {
     [key: string]: unknown
   } | null
+  matched_base_model?: string | null
+  matched_base_model_source?: ModelMatchSource | null
   custom_provider_name?: string | null
   custom_provider_base_url?: string | null
   /**
@@ -20890,6 +20929,26 @@ export type DeleteCatalogEntryData = {
 }
 
 export type DeleteCatalogEntryResponse = void
+
+export type GetCatalogModelMatchData = {
+  catalogId: string
+  limit?: number
+}
+
+export type GetCatalogModelMatchResponse = CatalogModelMatchRead
+
+export type SetCatalogModelMatchData = {
+  catalogId: string
+  requestBody: CatalogModelMatchUpdate
+}
+
+export type SetCatalogModelMatchResponse = AgentCatalogRead
+
+export type ClearCatalogModelMatchData = {
+  catalogId: string
+}
+
+export type ClearCatalogModelMatchResponse = AgentCatalogRead
 
 export type AgentChannelBotsListBotsData = {
   agentPresetId?: string | null
@@ -27897,6 +27956,47 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-catalog/{catalog_id}/model-match": {
+    get: {
+      req: GetCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CatalogModelMatchRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: SetCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCatalogRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: ClearCatalogModelMatchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCatalogRead
         /**
          * Validation Error
          */

@@ -1514,6 +1514,27 @@ export const $AgentCatalogRead = {
       ],
       title: "Model Metadata",
     },
+    matched_base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Base Model",
+    },
+    matched_base_model_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     lifecycle: {
       anyOf: [
         {
@@ -18881,6 +18902,74 @@ export const $CatalogMappingSelection = {
     "User-selected target catalog row for one source catalog reference.",
 } as const
 
+export const $CatalogModelMatchRead = {
+  properties: {
+    catalog_id: {
+      type: "string",
+      format: "uuid",
+      title: "Catalog Id",
+    },
+    model_provider: {
+      type: "string",
+      title: "Model Provider",
+    },
+    model_name: {
+      type: "string",
+      title: "Model Name",
+    },
+    matched_base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Base Model",
+    },
+    matched_base_model_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    suggestions: {
+      items: {
+        $ref: "#/components/schemas/ModelMatchCandidateRead",
+      },
+      type: "array",
+      title: "Suggestions",
+    },
+  },
+  type: "object",
+  required: ["catalog_id", "model_provider", "model_name"],
+  title: "CatalogModelMatchRead",
+  description:
+    "Current models.dev link and ranked suggestions for one custom-provider catalog row.",
+} as const
+
+export const $CatalogModelMatchUpdate = {
+  properties: {
+    base_model: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Base Model",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["base_model"],
+  title: "CatalogModelMatchUpdate",
+  description:
+    "Confirm or change a custom-provider catalog row's canonical models.dev link.",
+} as const
+
 export const $CategoryRead = {
   properties: {
     id: {
@@ -34619,6 +34708,43 @@ export const $ModelLifecycleRead = {
 export const $ModelLifecycleStatus = {
   type: "string",
   enum: ["deprecated", "retired"],
+} as const
+
+export const $ModelMatchCandidateRead = {
+  properties: {
+    base_model: {
+      type: "string",
+      title: "Base Model",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    score: {
+      type: "number",
+      title: "Score",
+    },
+  },
+  type: "object",
+  required: ["base_model", "score"],
+  title: "ModelMatchCandidateRead",
+  description:
+    "One ranked models.dev base-model suggestion for a custom-provider catalog row.",
+} as const
+
+export const $ModelMatchSource = {
+  type: "string",
+  enum: ["auto", "manual", "cleared"],
+  title: "ModelMatchSource",
+  description:
+    "How a custom-provider catalog row's canonical models.dev link was set.",
 } as const
 
 export const $ModelSecretConfig = {
@@ -62513,6 +62639,27 @@ export const $WorkspaceAgentModelCandidate = {
       ],
       title: "Model Metadata",
     },
+    matched_base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Base Model",
+    },
+    matched_base_model_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     custom_provider_name: {
       anyOf: [
         {
@@ -62665,6 +62812,27 @@ export const $WorkspaceAgentModelRead = {
         },
       ],
       title: "Model Metadata",
+    },
+    matched_base_model: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Matched Base Model",
+    },
+    matched_base_model_source: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelMatchSource",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     custom_provider_name: {
       anyOf: [

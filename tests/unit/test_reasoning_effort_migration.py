@@ -47,6 +47,12 @@ def schema() -> Iterator[str]:
                 "enable_thinking boolean NOT NULL DEFAULT true"
                 ")"
             )
+        conn.exec_driver_sql(
+            f'CREATE TABLE "{name}"."agent_catalog" ('
+            "id serial PRIMARY KEY, "
+            "model_name text NOT NULL"
+            ")"
+        )
     try:
         yield name
     finally:
@@ -150,3 +156,28 @@ def test_upgrade_backfills_and_trigger_syncs_raw_sql_writes(
         {"table": table},
     ).scalar_one()
     assert has_column == 0
+
+
+def test_upgrade_adds_and_downgrade_drops_catalog_model_match_columns(
+    migration: ModuleType, connection: Connection
+) -> None:
+    migration.upgrade()
+
+    def catalog_match_columns() -> set[str]:
+        rows = connection.execute(
+            text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() "
+                "AND table_name = 'agent_catalog' "
+                "AND column_name IN ('matched_base_model', 'matched_base_model_source')"
+            )
+        ).scalars()
+        return set(rows.all())
+
+    assert catalog_match_columns() == {
+        "matched_base_model",
+        "matched_base_model_source",
+    }
+
+    migration.downgrade()
+    assert catalog_match_columns() == set()
