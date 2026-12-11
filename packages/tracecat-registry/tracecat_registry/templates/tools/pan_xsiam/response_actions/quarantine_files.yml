@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: Quarantine files
+  description: "Quarantine file on selected endpoints. You can select up to 1000 endpoints. Calls POST /public_api/v1/endpoints/quarantine."
+  display_group: Palo Alto Networks (Cortex XSIAM)
+  doc_url: https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/response-action#post-public_api-v1-endpoints-quarantine
+  namespace: tools.pan_xsiam
+  name: quarantine_files
+  secrets:
+    - name: pan_xsiam
+      keys:
+        - PAN_XSIAM_API_KEY
+        - PAN_XSIAM_API_KEY_ID
+  expects:
+    filters:
+      type: list[dict[str, Any]]
+      description: "An array of filter fields."
+    file_path:
+      type: str
+      description: "The path of the file you want to quarantine. You must enter a proper path and not symbolic links."
+    file_hash:
+      type: str
+      description: "Case ID. When included in the request, the Quarantine File action will appear in the Cortex Case View Timeline tab."
+    base_url:
+      type: str | None
+      description: "Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.pan_xsiam.base_url }}/public_api/v1/endpoints/quarantine
+        method: POST
+        headers:
+          Authorization: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY }}
+          x-xdr-auth-id: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY_ID }}
+          Accept: application/json
+          Content-Type: application/json
+        payload:
+          request_data:
+            filters: ${{ inputs.filters }}
+            file_path: ${{ inputs.file_path }}
+            file_hash: ${{ inputs.file_hash }}
+  returns: ${{ steps.request.result }}

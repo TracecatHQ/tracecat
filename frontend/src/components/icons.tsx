@@ -669,6 +669,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.pan_os": createIconRenderer(PaloAltoIcon),
     "tools.pan_prisma": createIconRenderer(PaloAltoIcon),
     "tools.pan_strata": createIconRenderer(PaloAltoIcon),
+    "tools.pan_xsiam": createIconRenderer(PaloAltoIcon),
     "tools.proofpoint_tap": createIconRenderer(ProofpointIcon),
     "tools.proofpoint_threat_protection": createIconRenderer(ProofpointIcon),
     "tools.push_security": createIconRenderer(PushSecurityIcon),
@@ -1326,6 +1327,11 @@ export const secretIcons: Record<
     </div>
   ),
   pan_prisma: ({ className, ...rest }) => (
+    <div className={className}>
+      <PaloAltoIcon {...rest} />
+    </div>
+  ),
+  pan_xsiam: ({ className, ...rest }) => (
     <div className={className}>
       <PaloAltoIcon {...rest} />
     </div>

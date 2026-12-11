@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Create issue exception
+  description: "This endpoint allows users to create a new issue exception by providing the necessary details. Users can only create one exception at a time. Calls POST /public_api/v1/issue_exceptions/."
+  display_group: Palo Alto Networks (Cortex XSIAM)
+  doc_url: https://cortex-docs.paloaltonetworks.com/xsiam-api/issues-apis/issues#post-public_api-v1-issue_exceptions
+  namespace: tools.pan_xsiam
+  name: create_issue_exception
+  secrets:
+    - name: pan_xsiam
+      keys:
+        - PAN_XSIAM_API_KEY
+        - PAN_XSIAM_API_KEY_ID
+  expects:
+    request_data:
+      # Generic: Cortex XSIAM validates optional body fields strictly and rejects
+      # explicit null, and a literal payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: "API-native request_data object for POST /public_api/v1/issue_exceptions/. Documented fields: name (string, required), external_exception_id (string), rule (string, required), justification_text (string, required), justification_category (string, required), approval_justification (string), approver_email (string, required), expiration_ts (string, required)."
+    base_url:
+      type: str | None
+      description: "Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.pan_xsiam.base_url }}/public_api/v1/issue_exceptions/
+        method: POST
+        headers:
+          Authorization: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY }}
+          x-xdr-auth-id: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY_ID }}
+          Accept: application/json
+          Content-Type: application/json
+        payload:
+          request_data: ${{ inputs.request_data }}
+  returns: ${{ steps.request.result }}

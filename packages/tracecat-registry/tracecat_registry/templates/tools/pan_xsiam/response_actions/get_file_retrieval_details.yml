@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Get file retrieval details
+  description: "View the API required to call in order to download the file retrieved by the Retrieve File API request according to the action ID. Calls POST /public_api/v1/actions/file_retrieval_details."
+  display_group: Palo Alto Networks (Cortex XSIAM)
+  doc_url: https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/response-action#post-public_api-v1-actions-file_retrieval_details
+  namespace: tools.pan_xsiam
+  name: get_file_retrieval_details
+  secrets:
+    - name: pan_xsiam
+      keys:
+        - PAN_XSIAM_API_KEY
+        - PAN_XSIAM_API_KEY_ID
+  expects:
+    group_action_id:
+      type: str
+      description: "The action ID of the Retrieve File API response."
+    base_url:
+      type: str | None
+      description: "Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.pan_xsiam.base_url }}/public_api/v1/actions/file_retrieval_details
+        method: POST
+        headers:
+          Authorization: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY }}
+          x-xdr-auth-id: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY_ID }}
+          Accept: application/json
+          Content-Type: application/json
+        payload:
+          request_data:
+            group_action_id: ${{ inputs.group_action_id }}
+  returns: ${{ steps.request.result }}

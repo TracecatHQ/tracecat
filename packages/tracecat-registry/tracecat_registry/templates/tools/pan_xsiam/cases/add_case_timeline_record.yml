@@ -1,0 +1,40 @@
+type: action
+definition:
+  title: Add case timeline record
+  description: "Adds a manual timeline record to the specified case. The API automatically sets the source field to API Key and the source_id field to the ID of the API key used for the request. Calls POST /public_api/v1/case/timeline/{case-id}/add_record/."
+  display_group: Palo Alto Networks (Cortex XSIAM)
+  doc_url: https://cortex-docs.paloaltonetworks.com/xsiam-api/cases-apis/cases#post-public_api-v1-case-timeline-case-id-add_record
+  namespace: tools.pan_xsiam
+  name: add_case_timeline_record
+  secrets:
+    - name: pan_xsiam
+      keys:
+        - PAN_XSIAM_API_KEY
+        - PAN_XSIAM_API_KEY_ID
+  expects:
+    case_id:
+      type: int | str
+      description: "Numeric ID of the case."
+    request_data:
+      # Generic: Cortex XSIAM validates optional body fields strictly and rejects
+      # explicit null, and a literal payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: "API-native request_data object for POST /public_api/v1/case/timeline/{case-id}/add_record/. Documented fields: record_type (string, required), record_name (string, required), occurred_at (integer, required), description (string), is_evidence (boolean), evidence_comment (string), tags (array), timelines (array)."
+    base_url:
+      type: str | None
+      description: "Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.pan_xsiam.base_url }}/public_api/v1/case/timeline/${{ FN.url_encode(inputs.case_id) }}/add_record/
+        method: POST
+        headers:
+          Authorization: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY }}
+          x-xdr-auth-id: ${{ SECRETS.pan_xsiam.PAN_XSIAM_API_KEY_ID }}
+          Accept: application/json
+          Content-Type: application/json
+        payload:
+          request_data: ${{ inputs.request_data }}
+  returns: ${{ steps.request.result }}
