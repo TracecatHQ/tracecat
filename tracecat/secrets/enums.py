@@ -133,3 +133,100 @@ def is_transient_action_secret_resolution_error(
         if vendor_code in _BOUNDED_TRANSIENT_ACTION_UNAVAILABLE_VENDOR_CODES:
             return attempt < MAX_BOUNDED_ACTION_SECRET_RESOLUTION_ATTEMPTS
     return True
+
+
+class SecretResolutionRetryClass(StrEnum):
+    """How uncapped platform-retry callers should treat a secret resolution failure."""
+
+    USER_PERMANENT = "user_permanent"
+    PLATFORM_PERMANENT = "platform_permanent"
+    BOUNDED_TRANSIENT = "bounded_transient"
+    TRANSIENT = "transient"
+
+
+# Codes that deterministically indicate a caller/tenant configuration or secret
+# definition error rather than a transient provider outage.
+PERMANENT_SECRET_RESOLUTION_ERROR_CODES: frozenset[SecretResolutionErrorCode] = (
+    frozenset(
+        {
+            SecretResolutionErrorCode.STORE_DISABLED,
+            SecretResolutionErrorCode.STORE_NOT_AUTHORIZED,
+            SecretResolutionErrorCode.ACCESS_DENIED,
+            SecretResolutionErrorCode.NOT_FOUND,
+            SecretResolutionErrorCode.DECRYPTION_FAILED,
+            SecretResolutionErrorCode.BINARY_VALUE,
+            SecretResolutionErrorCode.MALFORMED_JSON,
+            SecretResolutionErrorCode.MISSING_FIELD,
+            SecretResolutionErrorCode.NON_STRING_FIELD,
+            SecretResolutionErrorCode.INVALID_MAPPING,
+            SecretResolutionErrorCode.REGION_MISMATCH,
+            SecretResolutionErrorCode.INVALID_REFERENCE,
+            SecretResolutionErrorCode.CREDENTIAL_MISSING,
+        }
+    )
+)
+
+# Provider vendor codes emitted under ``UNAVAILABLE`` that are deterministic
+# customer configuration errors (bad vault host, non-public self-hosted server,
+# invalid server URL).
+_UNAVAILABLE_USER_PERMANENT_VENDOR_CODES: frozenset[str] = frozenset(
+    {
+        "dns_failed",
+        "server_not_public",
+        "builder_error",
+    }
+)
+
+# Provider vendor codes emitted under ``UNAVAILABLE`` that reflect deterministic
+# local child-process failures rather than transient upstream outages.
+_UNAVAILABLE_PLATFORM_PERMANENT_VENDOR_CODES: frozenset[str] = frozenset(
+    {
+        "spawn_failed",
+        "unparseable",
+        "missing_result",
+    }
+)
+
+# Provider vendor codes emitted under ``UNAVAILABLE`` that could be transient
+# (connection refused/timeout, child crash/panic) but must stay bounded so a
+# broken firewall or crashing binary cannot loop forever under uncapped retries.
+_UNAVAILABLE_BOUNDED_TRANSIENT_VENDOR_CODES: frozenset[str] = frozenset(
+    {
+        "connection",
+        "fatal",
+        "spawn_transient",
+    }
+)
+
+
+# Error codes that mix permanent credential/trust-policy mistakes with transient
+# upstream auth/STS blips: retry briefly, then stop instead of looping forever.
+_BOUNDED_TRANSIENT_SECRET_RESOLUTION_ERROR_CODES: frozenset[
+    SecretResolutionErrorCode
+] = frozenset(
+    {
+        SecretResolutionErrorCode.AUTH_FAILED,
+        SecretResolutionErrorCode.ASSUME_ROLE_FAILED,
+    }
+)
+
+
+def classify_secret_resolution_retry(
+    code: SecretResolutionErrorCode,
+    vendor_code: str | None = None,
+) -> SecretResolutionRetryClass:
+    """Classify an external secret resolution error for platform-retry callers."""
+    if code in PERMANENT_SECRET_RESOLUTION_ERROR_CODES:
+        return SecretResolutionRetryClass.USER_PERMANENT
+    if code in _BOUNDED_TRANSIENT_SECRET_RESOLUTION_ERROR_CODES:
+        return SecretResolutionRetryClass.BOUNDED_TRANSIENT
+    if code is SecretResolutionErrorCode.UNAVAILABLE and vendor_code is not None:
+        if vendor_code in _UNAVAILABLE_USER_PERMANENT_VENDOR_CODES:
+            return SecretResolutionRetryClass.USER_PERMANENT
+        if vendor_code in _UNAVAILABLE_PLATFORM_PERMANENT_VENDOR_CODES:
+            return SecretResolutionRetryClass.PLATFORM_PERMANENT
+        if vendor_code in _UNAVAILABLE_BOUNDED_TRANSIENT_VENDOR_CODES or (
+            vendor_code.startswith("exit_")
+        ):
+            return SecretResolutionRetryClass.BOUNDED_TRANSIENT
+    return SecretResolutionRetryClass.TRANSIENT

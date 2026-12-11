@@ -21,6 +21,7 @@ from tracecat.agent.backends.default import DefaultBackend
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.catalog.types import ModelReplacement
 from tracecat.agent.preset.activities import (
+    MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
     AgentPresetRef,
     PrepareAgentRunActivityInput,
     ResolveAgentConfigActivityInput,
@@ -2477,3 +2478,238 @@ async def test_prep_activities_classify_entitlement_and_secret_resolution_errors
         assert classification.owner is RuntimeErrorOwner.USER
         assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
         assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("vendor_code", "expected_owner", "expected_kind"),
+    [
+        (
+            "dns_failed",
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            "server_not_public",
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            "builder_error",
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            "spawn_failed",
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "unparseable",
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "missing_result",
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+    ],
+)
+async def test_prep_fails_fast_on_deterministic_unavailable_vendor_codes(
+    monkeypatch: pytest.MonkeyPatch,
+    vendor_code: str,
+    expected_owner: RuntimeErrorOwner,
+    expected_kind: RuntimeErrorKind,
+) -> None:
+    error = SecretResolutionError(
+        SecretResolutionErrorCode.UNAVAILABLE,
+        alias="agent-openai-credentials",
+        environment="default",
+        provider_label="External Store",
+        vendor_code=vendor_code,
+    )
+    mgmt_service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(side_effect=error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(mgmt_service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await prepare_agent_run_activity(
+            PrepareAgentRunActivityInput(
+                role=_role(),
+                source=AgentPresetRef(preset_slug="triage-agent"),
+                session_id=uuid.uuid4(),
+            )
+        )
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is expected_owner
+    assert classification.kind is expected_kind
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "vendor_code", ["connection", "fatal", "spawn_transient", "exit_1", "exit_-9"]
+)
+@pytest.mark.parametrize(
+    ("attempt", "expected_non_retryable"),
+    [
+        (1, False),
+        (MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS - 1, False),
+        (MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS, True),
+    ],
+)
+async def test_prep_caps_bounded_transient_secret_resolution_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    vendor_code: str,
+    attempt: int,
+    expected_non_retryable: bool,
+) -> None:
+    error = SecretResolutionError(
+        SecretResolutionErrorCode.UNAVAILABLE,
+        alias="agent-openai-credentials",
+        environment="default",
+        provider_label="External Store",
+        vendor_code=vendor_code,
+    )
+    mgmt_service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(side_effect=error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(mgmt_service),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities._current_activity_attempt",
+        lambda: attempt,
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await prepare_agent_run_activity(
+            PrepareAgentRunActivityInput(
+                role=_role(),
+                source=AgentPresetRef(preset_slug="triage-agent"),
+                session_id=uuid.uuid4(),
+            )
+        )
+
+    assert exc_info.value.non_retryable is expected_non_retryable
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is (
+        RetryDisposition.NON_RETRYABLE
+        if expected_non_retryable
+        else RetryDisposition.RETRYABLE
+    )
+
+
+@pytest.mark.anyio
+async def test_prep_keeps_provider_5xx_unavailable_uncapped_past_bounded_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error = SecretResolutionError(
+        SecretResolutionErrorCode.UNAVAILABLE,
+        alias="agent-openai-credentials",
+        environment="default",
+        provider_label="Azure Key Vault",
+        vendor_code="http_503",
+    )
+    mgmt_service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(side_effect=error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(mgmt_service),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities._current_activity_attempt",
+        lambda: MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS + 10,
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await prepare_agent_run_activity(
+            PrepareAgentRunActivityInput(
+                role=_role(),
+                source=AgentPresetRef(preset_slug="triage-agent"),
+                session_id=uuid.uuid4(),
+            )
+        )
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "code",
+    [
+        SecretResolutionErrorCode.AUTH_FAILED,
+        SecretResolutionErrorCode.ASSUME_ROLE_FAILED,
+    ],
+)
+@pytest.mark.parametrize(
+    ("attempt", "expected_non_retryable"),
+    [
+        (1, False),
+        (MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS - 1, False),
+        (MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS, True),
+    ],
+)
+async def test_prep_caps_auth_and_assume_role_secret_resolution_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    code: SecretResolutionErrorCode,
+    attempt: int,
+    expected_non_retryable: bool,
+) -> None:
+    error = SecretResolutionError(
+        code,
+        alias="agent-openai-credentials",
+        environment="default",
+        provider_label="External Store",
+    )
+    mgmt_service = SimpleNamespace(
+        session=object(),
+        with_preset_config=Mock(side_effect=error),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(mgmt_service),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities._current_activity_attempt",
+        lambda: attempt,
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await prepare_agent_run_activity(
+            PrepareAgentRunActivityInput(
+                role=_role(),
+                source=AgentPresetRef(preset_slug="triage-agent"),
+                session_id=uuid.uuid4(),
+            )
+        )
+
+    assert exc_info.value.non_retryable is expected_non_retryable
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is (
+        RetryDisposition.NON_RETRYABLE
+        if expected_non_retryable
+        else RetryDisposition.RETRYABLE
+    )

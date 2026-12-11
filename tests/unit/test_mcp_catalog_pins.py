@@ -169,6 +169,19 @@ def test_unavailable_qa_integrations_are_coming_soon_without_specs() -> None:
         assert private_servers[slug]["_research"]["notes"].startswith("Coming soon")
 
 
+def test_datadog_mcp_pins_sibling_oauth_host() -> None:
+    """Datadog serves OAuth on app.* while the MCP server lives on mcp.*.
+
+    Without pinned endpoints, discovery rejects app.datadoghq.com and the
+    catalog connect fails with a domain mismatch.
+    """
+    spec = _catalog_servers()["datadog-mcp"]["connection_spec"]
+
+    assert spec["server_uri"] == "https://mcp.datadoghq.com/v1/mcp"
+    assert spec["oauth_authorization_endpoint"].startswith("https://app.datadoghq.com/")
+    assert spec["oauth_token_endpoint"].startswith("https://app.datadoghq.com/")
+
+
 def test_retired_stdio_launchers_are_absent() -> None:
     """Retired recipes must not creep back in, in any row or option."""
     catalog_path = (
