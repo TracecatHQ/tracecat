@@ -28,10 +28,15 @@ _BEDROCK_MODELS_READING_REASONING_EFFORT = ("gpt-oss", "openai.gpt-5", "nova-2")
 
 # ``data`` is LiteLLM's proxy request body, whose keys differ per provider and
 # call type, so these helpers take it as LiteLLM's own untyped dict.
-def send_reasoning_level_as_provider_parameter(data: dict, provider: str) -> None:
+def send_reasoning_level_as_provider_parameter(
+    data: dict, provider: str, *, target_model: str | None = None
+) -> None:
     """Rewrite a Messages request's thinking fields into its model's own parameter."""
     model = data.get("model")
-    if not isinstance(model, str) or routes_to_claude(model):
+    effective_model = f"{provider}/{target_model}" if target_model else model
+    if not isinstance(model, str) or (
+        isinstance(effective_model, str) and routes_to_claude(effective_model)
+    ):
         _keep_claude_reasoning_fields(data)
         return
     match data.get("thinking"), data.get("output_config"):
@@ -52,7 +57,7 @@ def send_reasoning_level_as_provider_parameter(data: dict, provider: str) -> Non
     data.pop("thinking")
     data.pop("output_config", None)
     data.pop("reasoning_effort", None)
-    model_name = model.partition("/")[2]
+    model_name = target_model or model.partition("/")[2]
     match provider:
         case "openrouter":
             # LiteLLM 1.101.3 forwards ``reasoning_effort`` only to reasoning-mapped models.
@@ -62,13 +67,18 @@ def send_reasoning_level_as_provider_parameter(data: dict, provider: str) -> Non
         case "mistral":
             _send_mistral_reasoning_effort(data, model_name, level)
         case "bedrock":
-            # LiteLLM 1.101.3 rejects Nova 2 "none" and sends it raw to gpt-oss;
+            # LiteLLM rejects Nova 2 "none" and sends it raw to gpt-oss;
             # Nova runs without reasoning by default.
             if level != ReasoningLevel.OFF and any(
                 family in model_name
                 for family in _BEDROCK_MODELS_READING_REASONING_EFFORT
             ):
                 data["reasoning_effort"] = level.value
+        case "azure_openai":
+            data["reasoning_effort"] = _openai_reasoning_effort(level)
+            if target_model is not None:
+                # Custom deployment names are absent from LiteLLM's map, which otherwise drops reasoning_effort.
+                _allow_reasoning_effort(data)
         case _:
             data["reasoning_effort"] = _openai_reasoning_effort(level)
 

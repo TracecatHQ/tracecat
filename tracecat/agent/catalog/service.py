@@ -22,6 +22,11 @@ from tracecat.agent.bedrock import (
     resolve_foundation_model_id,
 )
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
+from tracecat.agent.catalog.matching import (
+    AZURE_MODEL_ID_METADATA_KEY,
+    enrich_cloud_catalog_metadata,
+    is_cloud_catalog_provider,
+)
 from tracecat.agent.catalog.model_lookup import (
     selected_model_row,
     visible_to_organization,
@@ -647,12 +652,17 @@ class AgentCatalogService(BaseService):
                 ``(org_id, model_provider, model_name)``.
         """
         now = datetime.now(UTC)
+        stored_metadata = dict(metadata or {})
+        if is_cloud_catalog_provider(model_provider):
+            stored_metadata = enrich_cloud_catalog_metadata(
+                model_provider, stored_metadata, model_name=model_name
+            )
         row = AgentCatalog(
             organization_id=org_id,
             custom_provider_id=None,
             model_provider=model_provider,
             model_name=model_name,
-            model_metadata=metadata or {},
+            model_metadata=stored_metadata,
             last_refreshed_at=now,
         )
         self.session.add(row)
@@ -704,7 +714,19 @@ class AgentCatalogService(BaseService):
             # A retargeted row must be re-resolved on the next Bedrock refresh.
             current_metadata.pop(BEDROCK_FOUNDATION_MODEL_METADATA_KEY, None)
             current_metadata.pop(BEDROCK_SUBSCRIPTION_METADATA_KEY, None)
-        row.model_metadata = {**current_metadata, **(metadata or {})}
+        if (
+            row.model_provider == "azure_openai"
+            and metadata
+            and "deployment_name" in metadata
+            and AZURE_MODEL_ID_METADATA_KEY not in metadata
+        ):
+            current_metadata.pop(AZURE_MODEL_ID_METADATA_KEY, None)
+        merged_metadata = {**current_metadata, **(metadata or {})}
+        if is_cloud_catalog_provider(row.model_provider):
+            merged_metadata = enrich_cloud_catalog_metadata(
+                row.model_provider, merged_metadata, model_name=row.model_name
+            )
+        row.model_metadata = merged_metadata
         row.last_refreshed_at = datetime.now(UTC)
         await self.session.commit()
         await self.session.refresh(row)
@@ -849,22 +871,26 @@ class AgentCatalogService(BaseService):
             metadata[BEDROCK_FOUNDATION_MODEL_METADATA_KEY] = foundation_id
             if subscription := subscriptions.get(foundation_id):
                 metadata[BEDROCK_SUBSCRIPTION_METADATA_KEY] = subscription
-            row.model_metadata = metadata
+            row.model_metadata = enrich_cloud_catalog_metadata(
+                "bedrock", metadata, model_name=row.model_name
+            )
             row.last_refreshed_at = now
 
         for model in models:
             if model.model_name in existing_names:
                 continue
             subscription = subscriptions.get(model.foundation_model_id)
+            raw_metadata = model.to_metadata(
+                subscription or {"status": "unknown", "checked_at": now.isoformat()}
+            )
             self.session.add(
                 AgentCatalog(
                     organization_id=org_id,
                     custom_provider_id=None,
                     model_provider="bedrock",
                     model_name=model.model_name,
-                    model_metadata=model.to_metadata(
-                        subscription
-                        or {"status": "unknown", "checked_at": now.isoformat()}
+                    model_metadata=enrich_cloud_catalog_metadata(
+                        "bedrock", raw_metadata, model_name=model.model_name
                     ),
                     last_refreshed_at=now,
                 )
@@ -889,5 +915,7 @@ class AgentCatalogService(BaseService):
             elif resolve_foundation_model_id(metadata) != foundation_model_id:
                 continue
             metadata[BEDROCK_SUBSCRIPTION_METADATA_KEY] = subscription
-            row.model_metadata = metadata
+            row.model_metadata = enrich_cloud_catalog_metadata(
+                "bedrock", metadata, model_name=row.model_name
+            )
         await self.session.commit()

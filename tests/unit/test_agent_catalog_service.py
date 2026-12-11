@@ -501,10 +501,12 @@ async def test_org_catalog_entry_crud_lifecycle(
             metadata={
                 "deployment_name": "gpt-4o",
                 "display_name": "Customer GPT-4o",
-                "max_input_tokens": 128_000,
             },
         )
         assert row.organization_id == org_id and row.custom_provider_id is None
+        assert row.model_metadata is not None
+        assert row.model_metadata["base_model"] == "openai/gpt-4o"
+        assert row.model_metadata["max_input_tokens"] > 0
 
         # Duplicate creation rejected
         with pytest.raises(TracecatValidationError):
@@ -516,7 +518,7 @@ async def test_org_catalog_entry_crud_lifecycle(
             )
         await session.refresh(row)
 
-        # Partial update merges while preserving unspecified metadata keys
+        # Partial update preserves user metadata while clearing stale derived facts on retarget
         updated = await service.update_catalog_entry(
             row,
             org_id=org_id,
@@ -526,7 +528,6 @@ async def test_org_catalog_entry_crud_lifecycle(
         assert updated.model_metadata == {
             "deployment_name": "gpt-4o-updated",
             "display_name": "Customer GPT-4o",
-            "max_input_tokens": 128_000,
         }
 
         # Provider mismatch rejected
@@ -1381,3 +1382,40 @@ async def test_resolve_model_replacement_reads_only_what_the_status_needs(
 
     assert read_setting.called is reads_setting
     assert lookup.called is looks_up_replacement
+
+
+@pytest.mark.anyio
+async def test_cloud_catalog_create_and_retarget_enrich_and_clear_facts(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    with _acting_as(svc_organization.id):
+        service = AgentCatalogService(session=session)
+        created = await service.create_catalog_entry(
+            org_id=svc_organization.id,
+            model_provider="vertex_ai",
+            model_name="prod-claude",
+            metadata={"vertex_model": "claude-sonnet-4-6"},
+        )
+        assert created.model_metadata is not None
+        assert created.model_metadata["base_model"] == "anthropic/claude-sonnet-4-6"
+        assert created.model_metadata["max_input_tokens"] > 0
+        assert created.model_metadata["max_output_tokens"] > 0
+        assert created.model_metadata["input_cost_per_token"] > 0
+        assert "high" in created.model_metadata["reasoning_levels"]
+
+        # Retargeting to an unknown Vertex model clears stale derived facts and prices.
+        retargeted = await service.update_catalog_entry(
+            created,
+            org_id=svc_organization.id,
+            expected_provider="vertex_ai",
+            metadata={"vertex_model": "unknown-custom-vertex-model"},
+        )
+        assert retargeted.model_metadata is not None
+        assert (
+            retargeted.model_metadata["vertex_model"] == "unknown-custom-vertex-model"
+        )
+        assert "max_input_tokens" not in retargeted.model_metadata
+        assert "input_cost_per_token" not in retargeted.model_metadata
+        assert "reasoning_levels" not in retargeted.model_metadata
+        assert "base_model" not in retargeted.model_metadata
