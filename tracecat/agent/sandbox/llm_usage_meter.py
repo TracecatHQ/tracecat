@@ -11,6 +11,10 @@ from typing import Any, Literal
 import httpx
 import orjson
 
+from tracecat.agent.metrics import (
+    UsageAttributionFallbackReason,
+    record_usage_attribution_fallback,
+)
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.shim_entrypoint import LLM_MAX_BODY_SIZE
 from tracecat.agent.sandbox.sse import SSEFrameBuffer, sse_data
@@ -175,23 +179,18 @@ class LLMUsageMeter:
                 pass
 
 
-type BearerRejectionReason = Literal[
-    "unsupported_scheme",
-    "invalid_or_expired",
-    "tenant_mismatch",
-]
-
-
 def parse_bearer_token(
     headers: Mapping[str, str],
-) -> tuple[str | None, Literal["unsupported_scheme", "invalid_or_expired"] | None]:
-    """Extract a Bearer token from ``headers``, or return why a present header failed."""
+) -> tuple[
+    str | None, Literal["missing", "unsupported_scheme", "invalid_or_expired"] | None
+]:
+    """Extract a Bearer token from ``headers``, or return why it could not be used."""
     authorization = next(
         (value for key, value in headers.items() if key.lower() == "authorization"),
         None,
     )
     if authorization is None:
-        return None, None
+        return None, "missing"
     scheme, _, raw_token = authorization.strip().partition(" ")
     if scheme.lower() != "bearer":
         return None, "unsupported_scheme"
@@ -281,7 +280,7 @@ class LLMUsageRecorder:
 
     def _child_claims(
         self, headers: Mapping[str, str]
-    ) -> tuple[LLMTokenClaims | None, BearerRejectionReason | None]:
+    ) -> tuple[LLMTokenClaims | None, UsageAttributionFallbackReason | None]:
         token, reason = parse_bearer_token(headers)
         if token is None:
             return None, reason
@@ -314,6 +313,7 @@ class LLMUsageRecorder:
                 None,
             )
         if reason is not None:
+            record_usage_attribution_fallback(reason=reason)
             logger.warning(
                 "Direct LLM call token fell back to root attribution",
                 reason=reason,

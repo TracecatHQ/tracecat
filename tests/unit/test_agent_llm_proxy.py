@@ -19,6 +19,8 @@ import httpx
 import orjson
 import pytest
 from opentelemetry.propagate import get_global_textmap, set_global_textmap
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
@@ -27,6 +29,7 @@ from opentelemetry.trace import SpanKind, StatusCode
 from tenacity import AsyncRetrying, RetryCallState
 
 from tracecat import config as app_config
+from tracecat.agent import metrics as agent_metrics
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.diagnostics import (
     MAX_LLM_ERROR_BODY_BYTES,
@@ -4473,6 +4476,14 @@ async def _recorded_direct_call(
 async def test_direct_call_records_against_calling_child_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header_format: str
 ) -> None:
+    reader = InMemoryMetricReader()
+    monkeypatch.setattr(
+        agent_metrics,
+        "_instruments",
+        agent_metrics._Instruments.create(
+            MeterProvider(metric_readers=[reader]).get_meter("tracecat.agent")
+        ),
+    )
     child_session_id = uuid.uuid4()
     seen_upstream_headers: list[httpx.Headers] = []
 
@@ -4491,18 +4502,39 @@ async def test_direct_call_records_against_calling_child_session(
     # The child token's preset wins over the root's model-keyed subagent presets.
     assert target.subagent_preset is None
     assert seen_upstream_headers[0]["authorization"] == "Bearer byo-direct-key"
+    assert _attribution_fallback_points(reader) == []
+
+
+def _attribution_fallback_points(
+    reader: InMemoryMetricReader,
+) -> list[NumberDataPoint]:
+    metrics_data = reader.get_metrics_data()
+    if metrics_data is None:
+        return []
+    return [
+        point
+        for resource in metrics_data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "agent.usage.attribution_fallbacks"
+        for point in metric.data.data_points
+        if isinstance(point, NumberDataPoint)
+    ]
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "authorization",
+    ("authorization", "expected_reason"),
     [
-        pytest.param(lambda: None, id="missing"),
-        pytest.param(lambda: "Bearer not-a-jwt", id="invalid"),
-        pytest.param(lambda: "Bearer   ", id="blank-bearer"),
-        pytest.param(lambda: "Basic dXNlcjpwYXNz", id="non-bearer"),
+        pytest.param(lambda: None, "missing", id="missing"),
+        pytest.param(lambda: "Bearer not-a-jwt", "invalid_or_expired", id="invalid"),
+        pytest.param(lambda: "Bearer   ", "invalid_or_expired", id="blank-bearer"),
+        pytest.param(
+            lambda: "Basic dXNlcjpwYXNz", "unsupported_scheme", id="non-bearer"
+        ),
         pytest.param(
             lambda: f"Bearer {_caller_token(session_id=uuid.uuid4(), ttl_seconds=-60)}",
+            "invalid_or_expired",
             id="expired",
         ),
         pytest.param(
@@ -4510,6 +4542,7 @@ async def test_direct_call_records_against_calling_child_session(
                 "Bearer "
                 + _caller_token(session_id=uuid.uuid4(), workspace_id=uuid.uuid4())
             ),
+            "tenant_mismatch",
             id="other-workspace",
         ),
         pytest.param(
@@ -4517,10 +4550,12 @@ async def test_direct_call_records_against_calling_child_session(
                 "Bearer "
                 + _caller_token(session_id=uuid.uuid4(), organization_id=uuid.uuid4())
             ),
+            "tenant_mismatch",
             id="other-organization",
         ),
         pytest.param(
             lambda: f"Bearer {_caller_token(session_id=_ROOT_ATTRIBUTION.session_id)}",
+            None,
             id="root-token",
         ),
     ],
@@ -4529,7 +4564,19 @@ async def test_direct_call_falls_back_to_root_attribution(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     authorization: Callable[[], str | None],
+    expected_reason: str | None,
 ) -> None:
+    reader = InMemoryMetricReader()
+    monkeypatch.setattr(
+        agent_metrics,
+        "_instruments",
+        agent_metrics._Instruments.create(
+            MeterProvider(metric_readers=[reader]).get_meter("tracecat.agent")
+        ),
+    )
+    warn = Mock()
+    monkeypatch.setattr("tracecat.agent.sandbox.llm_usage_meter.logger.warning", warn)
+
     attribution, target = await _recorded_direct_call(
         tmp_path, monkeypatch, authorization()
     )
@@ -4537,6 +4584,15 @@ async def test_direct_call_falls_back_to_root_attribution(
     assert attribution == _ROOT_ATTRIBUTION
     # Shared-token subagents keep their model-keyed preset.
     assert target.subagent_preset == _SUBAGENT_PRESET
+    points = _attribution_fallback_points(reader)
+    if expected_reason is None:
+        assert points == []
+        warn.assert_not_called()
+    else:
+        [point] = points
+        assert point.value == 1
+        assert dict(point.attributes or {}) == {"reason": expected_reason}
+        warn.assert_called_once()
 
 
 @pytest.mark.anyio
