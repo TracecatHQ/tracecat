@@ -1,18 +1,18 @@
 ---
 title: "Bundled tools"
-description: "CLI tools preinstalled in the preset agent sandbox image and built-in Tracecat UDF tools available to preset agents."
+description: "Default sandbox CLI and runtime tools included with every agent, versus opt-in Tracecat registry actions."
 ---
 
 <Badge icon="github" color="gray" size="lg" shape="pill">Open source</Badge>
 
-Preset agents have access to two distinct layers of bundled tooling:
+Tracecat separates the tools every agent gets by default from registry actions you opt into:
 
-- CLI tools bundled in the sandbox image run inside the agent's local shell. Every preset agent gets them automatically, and they do not count toward the 128-tool preset limit.
-- Built-in UDF tools are Tracecat registry actions (`core.*` and `ai.*`) that run on the Tracecat executor with access to workspace data, secrets, tunnels, and approval rules. Attach them in the preset's `Tools` tab or a skill's `metadata.tools`.
+- Default sandbox tools: preinstalled CLI binaries and built-in shell and file tools run inside the agent's Linux sandbox. Every preset agent and chat session gets them automatically, and they do not count toward the 128-tool preset limit.
+- Opt-in registry actions (UDF tools): Tracecat ships `core.*` and `ai.*` actions in the action registry that run on the Tracecat executor with access to workspace data, secrets, tunnels, and approval rules. Preset agents start with none attached; opt in from the preset's `Tools` tab or a skill's `metadata.tools`.
 
 ## CLI tools bundled in the image
 
-Every preset agent runs inside a Linux sandbox with preinstalled command-line binaries. You do not need to enable these tools in the `Tools` tab.
+Every agent runs inside a Linux sandbox with preinstalled command-line binaries. You do not need to enable these tools in the `Tools` tab.
 
 The sandbox isolates outbound network access by default. Offline tools work in every run; tools that reach remote hosts (`curl`, `wget`, `ssh`, `ping`, `duckdb` over `httpfs`, or `uvx` and `npx` downloading packages) require `Internet access` on the preset.
 
@@ -56,42 +56,47 @@ The agent runtime provides built-in sandbox tools for shell execution and file o
 
 When you enable `Internet access` on the preset, the runtime also enables built-in web search and page fetch tools (`WebSearch` and `WebFetch`).
 
-## UDF tools
+## Opt-in registry actions
 
-Tracecat bundles built-in Python UDFs (`core.*` and `ai.*`) in the action registry. Unlike CLI tools, UDF tools execute outside the sandbox on the Tracecat executor, so they can read and write workspace data, inject [secrets and variables](/agents/secrets-variables) server-side, route requests through [tunnels](/manage-platform/tunnels), and pause for [human-in-the-loop approvals](/agents/human-in-the-loop).
+Preset agents start with zero registry actions attached. Tracecat ships `core.*` and `ai.*` Python UDFs in the action registry as opt-in tools that you attach per preset or chat session.
 
-Add UDF tools from the preset's `Tools` tab or a skill's [`metadata.tools`](/agents/skills#declare-tools-in-frontmatter). Each attached UDF tool counts toward the 128-tool preset limit.
+Unlike CLI tools, registry actions execute outside the sandbox on the Tracecat executor, so they can read and write workspace data, inject [secrets and variables](/agents/secrets-variables) server-side, route requests through [tunnels](/manage-platform/tunnels), and pause for [human-in-the-loop approvals](/agents/human-in-the-loop).
 
-`core.script.run_python` is excluded from preset agents because agents run Python directly in the sandbox with `python3`.
+Only chat sessions without a preset pre-attach default registry actions: [Workspace chat](/agents/workspace-chat) includes `core.cases.*`, `core.table.*`, `core.workflow.*`, and `ai.agent.*` (plus `core.forms.list_forms`, `core.forms.get_form`, and `core.forms.update_form` when Forms is enabled), filtered by your workspace role's scopes, and case chat includes 5 `core.cases.*` actions. Request, transform, and DuckDB registry actions are opt-in on every surface and are never attached by default.
 
-| Category | Actions | Use for |
-| --- | --- | --- |
-| DuckDB | `core.duckdb.execute_sql` | Run in-process DuckDB SQL over S3 using the workspace `amazon_s3` secret and IAM `role_arn` chaining without exposing AWS credentials to the sandbox |
-| Cases | `core.cases.*` | Create, search, aggregate, and update cases, comments, tasks, attachments, tags, sub-cases, linked rows, and case types. See [Cases](/automations/core-actions/case-actions/cases) |
-| Tables | `core.table.*` | Manage tables and columns; lookup, search, semantic search, aggregate, insert, update, delete, and download rows. See [Tables](/automations/core-actions/memory-actions/tables) |
-| HTTP, SQL, SSH, gRPC, email | `core.http_request`, `core.http_poll`, `core.http_paginate`, `core.sql.execute_query`, `core.ssh.execute_command`, `core.grpc.request`, `core.send_email_smtp` | Make authenticated outbound requests with server-side secret injection and tunnel routing. See [HTTP](/automations/core-actions/request-actions/http) and [SQL](/automations/core-actions/request-actions/sql) |
-| Data transforms | `core.transform.*` | Reshape, filter, map, deduplicate, flatten JSON, and evaluate JSONPath expressions. See [Data transforms](/automations/core-actions/transform-actions/data-transforms) |
-| Workflows | `core.workflow.*` | Run workflows, check execution status, list runs, and inspect or edit workflow definitions. See [Run subflow](/automations/core-actions/workflow-actions/run-subflow) |
-| Forms | `core.forms.*` (Enterprise) | List and update forms, inspect or delete submissions, and download uploaded files. See [Forms](/automations/core-actions/form-actions/forms) |
-| Agents and skills | `ai.agent.*`, `ai.skill.*` | Create, read, update, and version agent presets and skills. See [Skills](/agents/skills) |
+Attach opt-in registry actions from a preset's `Tools` tab, a skill's [`metadata.tools`](/agents/skills#declare-tools-in-frontmatter), or the Workspace chat `Tools` picker. Each attached action counts toward the 128-tool preset limit.
+
+`core.script.run_python` is excluded from agents because agents run Python directly in the sandbox with `python3`.
+
+| Category | Actions | Default on | Use for |
+| --- | --- | --- | --- |
+| Cases | `core.cases.*` | Workspace chat (7 actions), case chat (5 actions) | Create, search, aggregate, and update cases, comments, tasks, attachments, tags, sub-cases, linked rows, and case types. See [Cases](/automations/core-actions/case-actions/cases) |
+| Tables | `core.table.*` | Workspace chat (17 actions) | Manage tables and columns; lookup, search, semantic search, aggregate, insert, update, delete, and download rows. See [Tables](/automations/core-actions/memory-actions/tables) |
+| Workflows | `core.workflow.*` | Workspace chat (13 actions) | Run workflows, check execution status, list runs, and inspect or edit workflow definitions. See [Run subflow](/automations/core-actions/workflow-actions/run-subflow) |
+| Agents and skills | `ai.agent.*`, `ai.skill.*` | Workspace chat (4 `ai.agent.*` preset actions) | Create, read, update, and version agent presets and skills. See [Skills](/agents/skills) |
+| Forms | `core.forms.*` (Enterprise) | Workspace chat when Forms is enabled (3 authoring actions) | List and update forms, inspect or delete submissions, and download uploaded files. See [Forms](/automations/core-actions/form-actions/forms) |
+| DuckDB | `core.duckdb.execute_sql` | Opt-in only | Run in-process DuckDB SQL over S3 using the workspace `amazon_s3` secret and IAM `role_arn` chaining without exposing AWS credentials to the sandbox |
+| HTTP, SQL, SSH, gRPC, email | `core.http_request`, `core.http_poll`, `core.http_paginate`, `core.sql.execute_query`, `core.ssh.execute_command`, `core.grpc.request`, `core.send_email_smtp` | Opt-in only | Make authenticated outbound requests with server-side secret injection and tunnel routing. See [HTTP](/automations/core-actions/request-actions/http) and [SQL](/automations/core-actions/request-actions/sql) |
+| Data transforms | `core.transform.*` | Opt-in only | Reshape, filter, map, deduplicate, flatten JSON, and evaluate JSONPath expressions. See [Data transforms](/automations/core-actions/transform-actions/data-transforms) |
 
 ### Scoped resource tools
 
-When you bind a table or case in the preset's `Resources` tab (or in a skill's `metadata.resources`), Tracecat generates scoped UDF tools locked to that resource:
+When you bind a table or case in the preset's `Resources` tab (or in a skill's `metadata.resources`), Tracecat generates scoped registry tools locked to that resource:
 
 - Read-only table: `search_rows` and `lookup_rows`
 - Writable table: adds `insert_row` and `update_row`
 - Read-only case: `get` and `list_comments`
 - Writable case: adds `update` and `add_comment`
 
-## When to use CLI vs UDF tools
+## When to use CLI tools vs opt-in registry actions
 
-- Use CLI tools (`duckdb`, `jq`, `yq`, `rg`, `yr`, `betterleaks`, `python3`) for local file processing, log and archive triage, static analysis, and ad-hoc scripting inside the sandbox.
-- Use UDF tools (`core.*`, `ai.*`, and integration `tools.*`) when the agent needs workspace data (cases, tables, workflows), server-side secret injection, S3 credentials (`core.duckdb.execute_sql`), private tunnel routing, or per-tool approval gates.
+- Use default CLI tools (`duckdb`, `jq`, `yq`, `rg`, `yr`, `betterleaks`, `python3`) for local file processing, log and archive triage, static analysis, and ad-hoc scripting inside the sandbox.
+- Attach opt-in registry actions (`core.*`, `ai.*`, and integration `tools.*`) when the agent needs workspace data (cases, tables, workflows), server-side secret injection, S3 credentials (`core.duckdb.execute_sql`), private tunnel routing, or per-tool approval gates.
 
 ## Related pages
 
 - See [AI preset agent](/agents/ai-preset-agent) to attach tools, skills, subagents, and resources to a preset.
+- See [Workspace chat](/agents/workspace-chat) for the default tool set and picker in workspace chat.
 - See [Skills](/agents/skills) to declare reusable tool sets in `SKILL.md` frontmatter.
 - See [Secrets and variables](/agents/secrets-variables) to pass credentials to preset UDF tool calls without exposing them to the model.
 - See [Human-in-the-loop](/agents/human-in-the-loop) to require approval before a UDF or MCP tool runs.
