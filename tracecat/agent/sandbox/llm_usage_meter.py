@@ -203,23 +203,50 @@ class LLMUsageRecorder:
         None means the call counts against the root attribution: the token is
         the root session's own, or missing, invalid, expired or another tenant's.
         """
-        authorization = next(
-            (value for key, value in headers.items() if key.lower() == "authorization"),
-            "",
-        )
-        scheme, _, token = authorization.partition(" ")
+        auth_values = [
+            value for key, value in headers.items() if key.lower() == "authorization"
+        ]
+        if not auth_values:
+            return None
+        root = self._attribution
+        if len(auth_values) > 1:
+            logger.warning(
+                "Direct LLM call token fell back to root attribution",
+                reason="duplicate_authorization",
+                root_session_id=str(root.session_id),
+            )
+            return None
+        scheme, _, raw_token = auth_values[0].strip().partition(" ")
         if scheme.lower() != "bearer":
+            return None
+        token = raw_token.strip()
+        if not token:
+            logger.warning(
+                "Direct LLM call token fell back to root attribution",
+                reason="invalid_or_expired",
+                root_session_id=str(root.session_id),
+            )
             return None
         try:
             claims = verify_llm_token(token)
         except ValueError:
+            logger.warning(
+                "Direct LLM call token fell back to root attribution",
+                reason="invalid_or_expired",
+                root_session_id=str(root.session_id),
+            )
             return None
-        root = self._attribution
         if (
-            claims.session_id == root.session_id
-            or claims.workspace_id != root.workspace_id
+            claims.workspace_id != root.workspace_id
             or claims.organization_id != root.organization_id
         ):
+            logger.warning(
+                "Direct LLM call token fell back to root attribution",
+                reason="tenant_mismatch",
+                root_session_id=str(root.session_id),
+            )
+            return None
+        if claims.session_id == root.session_id:
             return None
         return claims.usage.attribution(
             session_id=claims.session_id,
