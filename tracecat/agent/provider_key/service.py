@@ -194,6 +194,7 @@ class AgentProviderKeyService(BaseOrgService):
             statement,
             page=page,
             order_by=(AgentProviderKey.created_at.desc(), AgentProviderKey.id.desc()),
+            # The statement selects only AgentProviderKey rows.
             row_factory=lambda row: _key_read(cast(AgentProviderKey, row[0])),
         )
 
