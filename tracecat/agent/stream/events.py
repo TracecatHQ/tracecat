@@ -40,15 +40,18 @@ class StreamSessionEvent:
     event_id: str
     """Runtime-assigned stable id for the event, used for client dedupe."""
     event: UnifiedStreamEvent
+    peer: str | None = None
+    """Optional persistent peer name when the child session is an in-tree peer."""
 
     def sse(self) -> str:
-        payload = orjson.dumps(
-            {
-                "session_id": str(self.session_id),
-                "event_id": self.event_id,
-                "event": self.event,
-            }
-        ).decode()
+        body: dict[str, object] = {
+            "session_id": str(self.session_id),
+            "event_id": self.event_id,
+            "event": self.event,
+        }
+        if self.peer is not None:
+            body["peer"] = self.peer
+        payload = orjson.dumps(body).decode()
         return f"id: {self.id}\nevent: session-event\ndata: {payload}\n\n"
 
 

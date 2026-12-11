@@ -20,3 +20,9 @@ CHANNEL_MESSAGE_DATA_PART_TYPE = "data-channel-message"
 
 AGENT_CHUNK_DATA_PART_TYPE = "data-agent-chunk"
 """UI data part identifier for transient child-session UI chunks."""
+
+PEER_MESSAGE_DATA_PART_TYPE = "data-peer-message"
+"""UI data part identifier for an agent-to-agent peer message (never a user prompt)."""
+
+PEER_NOTICE_DATA_PART_TYPE = "data-peer-notice"
+"""UI data part identifier for a collapsed agent peer completion notice."""

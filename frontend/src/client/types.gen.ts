@@ -5694,6 +5694,8 @@ export type ChannelType = "slack"
  * - kind=APPROVAL_REQUEST/APPROVAL_DECISION: Contains approval field with approval data
  * - kind=COMPACTION: Contains compaction field with compaction status data
  * - kind=CANCELLED: Contains cancelled field with turn-cancelled marker data
+ * - kind=PEER_MESSAGE: Contains peer_message field with agent-to-agent message data
+ * - kind=PEER_NOTICE: Contains peer_notice field with peer completion notice data
  */
 export type ChatMessage = {
   /**
@@ -5732,6 +5734,14 @@ export type ChatMessage = {
   cancelled?: {
     [key: string]: unknown
   } | null
+  /**
+   * Agent-to-agent peer message payload (for kind=PEER_MESSAGE)
+   */
+  peer_message?: PeerMessagePayload | null
+  /**
+   * Agent peer completion notice payload (for kind=PEER_NOTICE)
+   */
+  peer_notice?: PeerNoticePayload | null
   /**
    * When the agent runtime recorded the message
    */
@@ -10841,6 +10851,8 @@ export type MessageKind =
   | "internal"
   | "compaction"
   | "cancelled"
+  | "peer-message"
+  | "peer-notice"
 
 export type MessageOrigin = {
   kind:
@@ -11808,6 +11820,62 @@ export type PayloadChangedEventRead = {
    * A person's direct change that replaced a value an agent or a workflow set.
    */
   is_override?: boolean
+}
+
+/**
+ * Display-only payload for an agent-to-agent peer message.
+ */
+export type PeerMessagePayload = {
+  /**
+   * Sender peer name (or 'root')
+   */
+  from_peer: string
+  /**
+   * Sender session UUID, when known
+   */
+  session_id?: string | null
+  /**
+   * Hop count in the active turn
+   */
+  hop?: number | null
+  /**
+   * Display text of the peer message
+   */
+  text: string
+}
+
+/**
+ * Display-only payload for an agent peer completion notice.
+ */
+export type PeerNoticePayload = {
+  /**
+   * Name of the peer that settled
+   */
+  peer: string
+  /**
+   * Peer session UUID, when known
+   */
+  session_id?: string | null
+  /**
+   * Settlement status (completed, failed, max_turns, overflow, cancelled)
+   */
+  status?: string
+  /**
+   * Settled submission id in the peer conversation
+   */
+  submission_id?: number | null
+  /**
+   * Character count of the peer output
+   */
+  chars?: number | null
+  /**
+   * Short excerpt of completed peer output
+   */
+  excerpt?: string | null
+  /**
+   * Failure or cancellation reason, when not completed
+   */
+  reason?: string | null
 }
 
 /**

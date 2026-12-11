@@ -19586,6 +19586,30 @@ export const $ChatMessage = {
       title: "Cancelled",
       description: "Turn-cancelled marker data (for kind=CANCELLED)",
     },
+    peer_message: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/PeerMessagePayload",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Agent-to-agent peer message payload (for kind=PEER_MESSAGE)",
+    },
+    peer_notice: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/PeerNoticePayload",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Agent peer completion notice payload (for kind=PEER_NOTICE)",
+    },
     created_at: {
       anyOf: [
         {
@@ -19631,7 +19655,9 @@ This model supports multiple message kinds:
 - kind=CHAT_MESSAGE: Contains message field with user/assistant content
 - kind=APPROVAL_REQUEST/APPROVAL_DECISION: Contains approval field with approval data
 - kind=COMPACTION: Contains compaction field with compaction status data
-- kind=CANCELLED: Contains cancelled field with turn-cancelled marker data`,
+- kind=CANCELLED: Contains cancelled field with turn-cancelled marker data
+- kind=PEER_MESSAGE: Contains peer_message field with agent-to-agent message data
+- kind=PEER_NOTICE: Contains peer_notice field with peer completion notice data`,
 } as const
 
 export const $ChatPageContext = {
@@ -34253,6 +34279,8 @@ export const $MessageKind = {
     "internal",
     "compaction",
     "cancelled",
+    "peer-message",
+    "peer-notice",
   ],
   title: "MessageKind",
   description: "The type/kind of message stored in the chat.",
@@ -37315,6 +37343,130 @@ export const $PayloadChangedEventRead = {
   required: ["created_at", "actor"],
   title: "PayloadChangedEventRead",
   description: "Event for when a case payload is changed.",
+} as const
+
+export const $PeerMessagePayload = {
+  properties: {
+    from_peer: {
+      type: "string",
+      title: "From Peer",
+      description: "Sender peer name (or 'root')",
+    },
+    session_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Session Id",
+      description: "Sender session UUID, when known",
+    },
+    hop: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Hop",
+      description: "Hop count in the active turn",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+      description: "Display text of the peer message",
+    },
+  },
+  type: "object",
+  required: ["from_peer", "text"],
+  title: "PeerMessagePayload",
+  description: "Display-only payload for an agent-to-agent peer message.",
+} as const
+
+export const $PeerNoticePayload = {
+  properties: {
+    peer: {
+      type: "string",
+      title: "Peer",
+      description: "Name of the peer that settled",
+    },
+    session_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Session Id",
+      description: "Peer session UUID, when known",
+    },
+    status: {
+      type: "string",
+      title: "Status",
+      description:
+        "Settlement status (completed, failed, max_turns, overflow, cancelled)",
+      default: "unknown",
+    },
+    submission_id: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Submission Id",
+      description: "Settled submission id in the peer conversation",
+    },
+    chars: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Chars",
+      description: "Character count of the peer output",
+    },
+    excerpt: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Excerpt",
+      description: "Short excerpt of completed peer output",
+    },
+    reason: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reason",
+      description: "Failure or cancellation reason, when not completed",
+    },
+  },
+  type: "object",
+  required: ["peer"],
+  title: "PeerNoticePayload",
+  description: "Display-only payload for an agent peer completion notice.",
 } as const
 
 export const $PendingInvitationRead = {
