@@ -119,6 +119,15 @@ from tracecat.agent.preset.schemas import (
     AgentPresetUpdate,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.provider_key.schemas import (
+    AgentProviderKeyBindingCreate,
+    AgentProviderKeyBindingRead,
+    AgentProviderKeyRead,
+    AgentProviderKeyUpdate,
+    AgentProviderKeyWorkspaceFallbackRead,
+    AgentProviderKeyWorkspaceFallbackUpdate,
+)
+from tracecat.agent.provider_key.service import AgentProviderKeyService
 from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.builtin_views import BuiltinAgentSessionViewsService
@@ -4414,6 +4423,209 @@ async def update_workspace_attachment_types(
     except Exception as e:
         logger.error("Failed to update workspace attachment types", error=str(e))
         raise ToolError(f"Failed to update workspace attachment types: {e}") from None
+
+
+async def _call_provider_key_service[T](
+    org_id: uuid.UUID | None,
+    action: str,
+    call: Callable[[AgentProviderKeyService], Awaitable[T]],
+) -> T:
+    """Run a provider key service call for the caller's organization."""
+    try:
+        role = await _resolve_org_role(org_id)
+        _role_organization_id(role)
+        async with get_async_session_context_manager() as session:
+            return await call(AgentProviderKeyService(session, role=role))
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (
+        TracecatNotFoundError,
+        TracecatConflictError,
+        TracecatValidationError,
+        ValidationError,
+    ) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error(f"Failed to {action}", error=str(e))
+        raise ToolError(f"Failed to {action}: {e}") from None
+
+
+@mcp.tool()
+async def list_agent_provider_keys(
+    org_id: uuid.UUID | None = None,
+    provider: str | None = None,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> Page[AgentProviderKeyRead]:
+    """List the organization's named LLM provider keys, newest first.
+
+    Key values are never returned; `credential_keys` lists the stored field
+    names. Requires the `agent:read` scope.
+
+    Args:
+        org_id: Organization ID. Required when the connection covers more than
+            one organization; use the org_id values returned by list_workspaces.
+        provider: Optional provider filter, such as `openai` or `anthropic`.
+        limit: Page size.
+        cursor: Cursor from a previous page.
+    """
+    return await _call_provider_key_service(
+        org_id,
+        "list provider keys",
+        lambda service: service.list_keys(
+            _view_page_params(limit, cursor), provider=provider
+        ),
+    )
+
+
+@mcp.tool()
+async def rename_agent_provider_key(
+    key_id: uuid.UUID,
+    name: str,
+    org_id: uuid.UUID | None = None,
+) -> AgentProviderKeyRead:
+    """Rename an LLM provider key. Its values and bindings are unchanged.
+
+    Key values cannot be set through MCP; manage them through the Tracecat
+    API. Requires the organization-level `agent:update` scope.
+
+    Args:
+        key_id: The provider key ID from list_agent_provider_keys.
+        name: New key name, unique per provider in the organization.
+        org_id: Organization ID. Required for multi-organization connections.
+    """
+    return await _call_provider_key_service(
+        org_id,
+        "rename provider key",
+        lambda service: service.update_key(key_id, AgentProviderKeyUpdate(name=name)),
+    )
+
+
+@mcp.tool()
+async def list_agent_provider_key_bindings(
+    org_id: uuid.UUID | None = None,
+    key_id: uuid.UUID | None = None,
+    preset_id: uuid.UUID | None = None,
+    workspace_id: uuid.UUID | None = None,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> Page[AgentProviderKeyBindingRead]:
+    """List where provider keys are bound, newest first.
+
+    Each binding ties one key to a workspace, or to one agent preset in it;
+    `workspace_id` is always set. Requires the `agent:read` scope.
+
+    Args:
+        org_id: Organization ID. Required for multi-organization connections.
+        key_id: Optional filter by provider key.
+        preset_id: Optional filter by agent preset.
+        workspace_id: Optional filter by workspace.
+        limit: Page size.
+        cursor: Cursor from a previous page.
+    """
+    return await _call_provider_key_service(
+        org_id,
+        "list provider key bindings",
+        lambda service: service.list_bindings(
+            _view_page_params(limit, cursor),
+            key_id=key_id,
+            preset_id=preset_id,
+            workspace_id=workspace_id,
+        ),
+    )
+
+
+@mcp.tool()
+async def create_agent_provider_key_binding(
+    key_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    preset_id: uuid.UUID | None = None,
+    org_id: uuid.UUID | None = None,
+) -> AgentProviderKeyBindingRead:
+    """Bind a provider key to a workspace, or to one agent preset in it.
+
+    Pass `preset_id` to bind the preset, with `workspace_id` set to the
+    preset's workspace; omit it to bind the whole workspace. A target holds at
+    most one key per provider; a second bind for the same provider fails.
+    Requires the organization-level `agent:update` scope.
+
+    Args:
+        key_id: The provider key ID.
+        workspace_id: The workspace to bind, or the preset's workspace.
+        preset_id: Agent preset to bind instead of the whole workspace.
+        org_id: Organization ID. Required for multi-organization connections.
+    """
+    params = AgentProviderKeyBindingCreate(
+        key_id=key_id, workspace_id=workspace_id, preset_id=preset_id
+    )
+    return await _call_provider_key_service(
+        org_id,
+        "create provider key binding",
+        lambda service: service.create_binding(params),
+    )
+
+
+@mcp.tool()
+async def delete_agent_provider_key_binding(
+    binding_id: uuid.UUID,
+    org_id: uuid.UUID | None = None,
+) -> MCPMessageResponse:
+    """Unbind a provider key from its workspace or agent preset.
+
+    The key itself is kept and can be bound again. Requires the
+    organization-level `agent:update` scope.
+
+    Args:
+        binding_id: The binding ID from list_agent_provider_key_bindings.
+        org_id: Organization ID. Required for multi-organization connections.
+    """
+    await _call_provider_key_service(
+        org_id,
+        "delete provider key binding",
+        lambda service: service.delete_binding(binding_id),
+    )
+    return MCPMessageResponse(message=f"Provider key binding {binding_id} deleted")
+
+
+@mcp.tool()
+async def update_agent_provider_key_workspace_fallback(
+    workspace_id: uuid.UUID,
+    allow_default_provider_credentials: bool | None = None,
+    org_id: uuid.UUID | None = None,
+) -> AgentProviderKeyWorkspaceFallbackRead:
+    """Read or set whether a workspace may use the default provider credentials.
+
+    The default provider credentials are the organization's credentials set on
+    the agent settings page, used when no preset or workspace key is bound.
+    Allowed by default. The setting is stored now and takes effect once
+    runtime provider key resolution lands. Calling without
+    `allow_default_provider_credentials` only reads the setting, which
+    requires the `agent:read` scope. Changing it requires the
+    organization-level `agent:update` scope.
+
+    Args:
+        workspace_id: The workspace ID.
+        allow_default_provider_credentials: True to allow the default
+            provider credentials, false to block them.
+        org_id: Organization ID. Required for multi-organization connections.
+    """
+    if allow_default_provider_credentials is None:
+        return await _call_provider_key_service(
+            org_id,
+            "read provider key workspace fallback",
+            lambda service: service.get_workspace_fallback(workspace_id),
+        )
+    params = AgentProviderKeyWorkspaceFallbackUpdate(
+        allow_default_provider_credentials=allow_default_provider_credentials
+    )
+    return await _call_provider_key_service(
+        org_id,
+        "update provider key workspace fallback",
+        lambda service: service.set_workspace_fallback(workspace_id, params),
+    )
 
 
 @mcp.tool()

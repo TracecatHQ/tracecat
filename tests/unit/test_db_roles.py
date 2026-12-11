@@ -940,6 +940,7 @@ SAFE_CREDENTIAL_NAMED_COLUMNS = {
     ("agent_usage_event", "cache_write_tokens"),
     ("agent_usage_event", "input_tokens"),
     ("agent_usage_event", "output_tokens"),
+    ("agent_provider_key_workspace_fallback", "allow_default_provider_credentials"),
     ("agent_session_command", "payload_hash"),
     # Identifies which MCP token or OAuth client connected; never the secret.
     ("mcp_client_connection", "credential_id"),

@@ -153,6 +153,7 @@ POST_RLS_ORG_SCOPED_TABLES = (
     "scim_connection",
     "invitation_group",
     "agent_channel_user",
+    "agent_provider_key",
 )
 
 POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
@@ -163,6 +164,8 @@ POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
     "agent_model_access",
     "workspace_secret_store_authorization",
     "agent_usage_event",
+    "agent_provider_key_binding",
+    "agent_provider_key_workspace_fallback",
 )
 
 SPECIAL_TENANT_POLICY_TABLES = frozenset(

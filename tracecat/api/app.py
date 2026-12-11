@@ -90,6 +90,7 @@ from tracecat.agent.folders.router import router as agent_folders_router
 from tracecat.agent.peers.router import router as agent_peer_groups_router
 from tracecat.agent.preset.router import router as agent_preset_router
 from tracecat.agent.provider.router import router as agent_custom_provider_router
+from tracecat.agent.provider_key.router import router as agent_provider_key_router
 from tracecat.agent.router import router as agent_router
 from tracecat.agent.router import workspace_router as agent_workspace_router
 from tracecat.agent.session.router import router as agent_session_router
@@ -1174,6 +1175,7 @@ def create_app(**kwargs) -> FastAPI:
     app.include_router(agent_catalog_router)
     app.include_router(agent_model_access_router)
     app.include_router(agent_custom_provider_router)
+    app.include_router(agent_provider_key_router)
     _include_workspace_scoped_router(app, agent_workspace_router)
     _include_workspace_scoped_router(app, agent_channels_management_router)
     _include_workspace_scoped_router(app, agent_channel_bots_router)
