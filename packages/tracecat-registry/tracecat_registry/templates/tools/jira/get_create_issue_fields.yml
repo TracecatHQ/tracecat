@@ -42,7 +42,7 @@ definition:
         Used only when the `jira.base_url` workspace variable is not set.
       default: null
   steps:
-    - ref: get_create_issue_fields
+    - ref: request
       action: core.http_request
       args:
         url: ${{ VARS.jira.base_url || inputs.base_url }}/rest/api/3/issue/createmeta/${{ FN.url_encode(inputs.projectIdOrKey) }}/issuetypes/${{ FN.url_encode(inputs.issueTypeId) }}
@@ -52,4 +52,4 @@ definition:
         params:
           startAt: ${{ inputs.startAt }}
           maxResults: ${{ inputs.maxResults }}
-  returns: ${{ steps.get_create_issue_fields.result }}
+  returns: ${{ steps.request.result }}

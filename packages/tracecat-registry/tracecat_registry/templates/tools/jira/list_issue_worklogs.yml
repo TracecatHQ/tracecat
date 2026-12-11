@@ -57,7 +57,7 @@ definition:
         Used only when the `jira.base_url` workspace variable is not set.
       default: null
   steps:
-    - ref: list_issue_worklogs
+    - ref: request
       action: core.http_request
       args:
         url: ${{ VARS.jira.base_url || inputs.base_url }}/rest/api/3/issue/${{ FN.url_encode(inputs.issueIdOrKey) }}/worklog
@@ -70,4 +70,4 @@ definition:
           startedAfter: ${{ inputs.startedAfter }}
           startedBefore: ${{ inputs.startedBefore }}
           expand: ${{ inputs.expand }}
-  returns: ${{ steps.list_issue_worklogs.result }}
+  returns: ${{ steps.request.result }}

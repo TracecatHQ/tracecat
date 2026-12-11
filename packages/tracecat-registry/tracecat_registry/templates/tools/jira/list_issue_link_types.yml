@@ -23,11 +23,11 @@ definition:
         Used only when the `jira.base_url` workspace variable is not set.
       default: null
   steps:
-    - ref: list_issue_link_types
+    - ref: request
       action: core.http_request
       args:
         url: ${{ VARS.jira.base_url || inputs.base_url }}/rest/api/3/issueLinkType
         method: GET
         headers:
           Authorization: ${{ FN.format("Bearer {}", SECRETS.atlassian_oauth.ATLASSIAN_USER_TOKEN) if SECRETS.atlassian_oauth.ATLASSIAN_USER_TOKEN else FN.format("Basic {}", FN.to_base64(FN.format("{}:{}", SECRETS.jira.JIRA_USEREMAIL, SECRETS.jira.JIRA_API_TOKEN))) }}
-  returns: ${{ steps.list_issue_link_types.result }}
+  returns: ${{ steps.request.result }}

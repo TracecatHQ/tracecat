@@ -26,7 +26,7 @@ definition:
         (e.g. https://api.atlassian.com/ex/jira/{cloudId}).
       default: null
   steps:
-    - ref: add_request_participants
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.jira.base_url }}/rest/servicedeskapi/request/${{ FN.url_encode(inputs.issueIdOrKey) }}/participant
@@ -35,4 +35,4 @@ definition:
           Authorization: Bearer ${{ SECRETS.atlassian_oauth.ATLASSIAN_USER_TOKEN }}
         payload:
           accountIds: ${{ inputs.accountIds }}
-  returns: ${{ steps.add_request_participants.result }}
+  returns: ${{ steps.request.result }}

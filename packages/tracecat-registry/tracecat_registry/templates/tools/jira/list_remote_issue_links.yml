@@ -32,7 +32,7 @@ definition:
         Used only when the `jira.base_url` workspace variable is not set.
       default: null
   steps:
-    - ref: list_remote_issue_links
+    - ref: request
       action: core.http_request
       args:
         url: ${{ VARS.jira.base_url || inputs.base_url }}/rest/api/3/issue/${{ FN.url_encode(inputs.issueIdOrKey) }}/remotelink
@@ -41,4 +41,4 @@ definition:
           Authorization: ${{ FN.format("Bearer {}", SECRETS.atlassian_oauth.ATLASSIAN_USER_TOKEN) if SECRETS.atlassian_oauth.ATLASSIAN_USER_TOKEN else FN.format("Basic {}", FN.to_base64(FN.format("{}:{}", SECRETS.jira.JIRA_USEREMAIL, SECRETS.jira.JIRA_API_TOKEN))) }}
         params:
           globalId: ${{ inputs.globalId }}
-  returns: ${{ steps.list_remote_issue_links.result }}
+  returns: ${{ steps.request.result }}

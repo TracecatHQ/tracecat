@@ -41,7 +41,7 @@ definition:
         (e.g. https://api.atlassian.com/ex/jira/{cloudId}).
       default: null
   steps:
-    - ref: list_service_desk_organizations
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.jira.base_url }}/rest/servicedeskapi/servicedesk/${{ FN.url_encode(inputs.serviceDeskId) }}/organization
@@ -52,4 +52,4 @@ definition:
           start: ${{ inputs.start }}
           limit: ${{ inputs.limit }}
           accountId: ${{ inputs.accountId }}
-  returns: ${{ steps.list_service_desk_organizations.result }}
+  returns: ${{ steps.request.result }}

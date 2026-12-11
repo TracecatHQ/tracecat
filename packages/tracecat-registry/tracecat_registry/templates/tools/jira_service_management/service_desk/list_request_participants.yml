@@ -35,7 +35,7 @@ definition:
         (e.g. https://api.atlassian.com/ex/jira/{cloudId}).
       default: null
   steps:
-    - ref: list_request_participants
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.jira.base_url }}/rest/servicedeskapi/request/${{ FN.url_encode(inputs.issueIdOrKey) }}/participant
@@ -45,4 +45,4 @@ definition:
         params:
           start: ${{ inputs.start }}
           limit: ${{ inputs.limit }}
-  returns: ${{ steps.list_request_participants.result }}
+  returns: ${{ steps.request.result }}

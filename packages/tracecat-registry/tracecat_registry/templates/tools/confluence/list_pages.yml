@@ -72,7 +72,7 @@ definition:
         how to find your cloudId and build OAuth request URLs.
       default: null
   steps:
-    - ref: list_pages
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.confluence.base_url }}/api/v2/pages
@@ -89,4 +89,4 @@ definition:
           subtype: ${{ inputs.subtype }}
           cursor: ${{ inputs.cursor }}
           limit: ${{ inputs.limit }}
-  returns: ${{ steps.list_pages.result }}
+  returns: ${{ steps.request.result }}

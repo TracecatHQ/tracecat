@@ -38,7 +38,7 @@ definition:
         Used only when the `jira.base_url` workspace variable is not set.
       default: null
   steps:
-    - ref: link_issues
+    - ref: request
       action: core.http_request
       args:
         url: ${{ VARS.jira.base_url || inputs.base_url }}/rest/api/3/issueLink
@@ -49,4 +49,4 @@ definition:
           type: ${{ inputs.type }}
           inwardIssue: ${{ inputs.inwardIssue }}
           outwardIssue: ${{ inputs.outwardIssue }}
-  returns: ${{ steps.link_issues.result }}
+  returns: ${{ steps.request.result }}

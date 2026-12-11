@@ -41,7 +41,7 @@ definition:
         how to find your cloudId and build OAuth request URLs.
       default: null
   steps:
-    - ref: get_folder
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.confluence.base_url }}/api/v2/folders/${{ FN.url_encode(inputs.folder_id) }}
@@ -51,4 +51,4 @@ definition:
         params:
           include-direct-children: ${{ inputs.include_direct_children }}
           include-properties: ${{ inputs.include_properties }}
-  returns: ${{ steps.get_folder.result }}
+  returns: ${{ steps.request.result }}

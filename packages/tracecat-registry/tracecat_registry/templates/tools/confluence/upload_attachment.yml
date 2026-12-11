@@ -52,7 +52,7 @@ definition:
         how to find your cloudId and build OAuth request URLs.
       default: null
   steps:
-    - ref: upload_attachment
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.confluence.base_url }}/rest/api/content/${{ FN.url_encode(inputs.page_id) }}/child/attachment
@@ -69,4 +69,4 @@ definition:
             filename: ${{ inputs.filename }}
             content_base64: ${{ inputs.base64_content }}
             content_type: ${{ inputs.content_type }}
-  returns: ${{ steps.upload_attachment.result }}
+  returns: ${{ steps.request.result }}

@@ -51,7 +51,7 @@ definition:
         how to find your cloudId and build OAuth request URLs.
       default: null
   steps:
-    - ref: get_page_versions
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.confluence.base_url }}/api/v2/pages/${{ FN.url_encode(inputs.page_id) }}/versions
@@ -63,4 +63,4 @@ definition:
           cursor: ${{ inputs.cursor }}
           limit: ${{ inputs.limit }}
           sort: ${{ inputs.sort }}
-  returns: ${{ steps.get_page_versions.result }}
+  returns: ${{ steps.request.result }}

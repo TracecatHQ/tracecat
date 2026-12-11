@@ -51,7 +51,7 @@ definition:
         Used only when the `jira.base_url` workspace variable is not set.
       default: null
   steps:
-    - ref: list_issue_comments
+    - ref: request
       action: core.http_request
       args:
         url: ${{ VARS.jira.base_url || inputs.base_url }}/rest/api/3/issue/${{ FN.url_encode(inputs.issueIdOrKey) }}/comment
@@ -63,4 +63,4 @@ definition:
           maxResults: ${{ inputs.maxResults }}
           orderBy: ${{ inputs.orderBy }}
           expand: ${{ inputs.expand }}
-  returns: ${{ steps.list_issue_comments.result }}
+  returns: ${{ steps.request.result }}

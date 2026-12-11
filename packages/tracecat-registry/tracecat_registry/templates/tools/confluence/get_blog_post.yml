@@ -61,7 +61,7 @@ definition:
         how to find your cloudId and build OAuth request URLs.
       default: null
   steps:
-    - ref: get_blog_post
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.confluence.base_url }}/api/v2/blogposts/${{ FN.url_encode(inputs.blog_post_id) }}
@@ -75,4 +75,4 @@ definition:
           version: ${{ inputs.version }}
           include-labels: ${{ inputs.include_labels }}
           include-properties: ${{ inputs.include_properties }}
-  returns: ${{ steps.get_blog_post.result }}
+  returns: ${{ steps.request.result }}

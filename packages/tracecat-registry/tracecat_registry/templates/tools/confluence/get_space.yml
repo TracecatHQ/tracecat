@@ -51,7 +51,7 @@ definition:
         how to find your cloudId and build OAuth request URLs.
       default: null
   steps:
-    - ref: get_space
+    - ref: request
       action: core.http_request
       args:
         url: ${{ inputs.base_url || VARS.confluence.base_url }}/api/v2/spaces/${{ FN.url_encode(inputs.space_id) }}
@@ -63,4 +63,4 @@ definition:
           include-labels: ${{ inputs.include_labels }}
           include-properties: ${{ inputs.include_properties }}
           include-permissions: ${{ inputs.include_permissions }}
-  returns: ${{ steps.get_space.result }}
+  returns: ${{ steps.request.result }}

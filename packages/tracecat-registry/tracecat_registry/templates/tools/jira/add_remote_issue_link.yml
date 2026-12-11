@@ -50,7 +50,7 @@ definition:
         Used only when the `jira.base_url` workspace variable is not set.
       default: null
   steps:
-    - ref: add_remote_issue_link
+    - ref: request
       action: core.http_request
       args:
         url: ${{ VARS.jira.base_url || inputs.base_url }}/rest/api/3/issue/${{ FN.url_encode(inputs.issueIdOrKey) }}/remotelink
@@ -62,4 +62,4 @@ definition:
           globalId: ${{ inputs.globalId }}
           relationship: ${{ inputs.relationship }}
           application: ${{ inputs.application }}
-  returns: ${{ steps.add_remote_issue_link.result }}
+  returns: ${{ steps.request.result }}
