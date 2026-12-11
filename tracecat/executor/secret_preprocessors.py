@@ -66,11 +66,12 @@ class SecretPreprocessor(Protocol):
         ...
 
 
+_BOTOCORE_SESSION = botocore.session.get_session()
 _VALID_AWS_STS_REGIONS: frozenset[str] = frozenset(
     region
-    for partition in botocore.session.get_session().get_available_partitions()
-    for region in botocore.session.get_session().get_available_regions(
-        "sts", partition_name=partition
+    for partition in _BOTOCORE_SESSION.get_available_partitions()
+    for region in _BOTOCORE_SESSION.get_available_regions(
+        "sts", partition_name=partition, allow_non_regional=True
     )
 )
 

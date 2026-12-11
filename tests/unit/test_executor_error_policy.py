@@ -604,3 +604,39 @@ def test_mask_traversal_limit_error_is_non_retryable_user_resource_limit() -> No
     )
     assert decision.classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert decision.charges_user_retry_budget is False
+
+
+@pytest.mark.parametrize(
+    ("vendor_code", "attempt", "expected_retryable"),
+    [
+        pytest.param("fatal", 1, False, id="bitwarden-fatal-fail-fast"),
+        pytest.param("exit_1", 1, False, id="bitwarden-exit-1-fail-fast"),
+        pytest.param("exit_-6", 1, False, id="bitwarden-exit-sigabrt-fail-fast"),
+        pytest.param("connection", 1, True, id="connection-attempt-1-retries"),
+        pytest.param("connection", 4, True, id="connection-attempt-4-retries"),
+        pytest.param("connection", 5, False, id="connection-attempt-5-stops"),
+        pytest.param(
+            "spawn_transient", 4, True, id="spawn-transient-attempt-4-retries"
+        ),
+        pytest.param("spawn_transient", 5, False, id="spawn-transient-attempt-5-stops"),
+        pytest.param("http_5xx", 10, True, id="http-5xx-uncapped"),
+    ],
+)
+def test_action_prepare_secret_resolution_bounds_child_and_connection_errors(
+    vendor_code: str,
+    attempt: int,
+    expected_retryable: bool,
+) -> None:
+    error = SecretResolutionError(
+        SecretResolutionErrorCode.UNAVAILABLE,
+        alias="s",
+        environment="default",
+        provider_label="Bitwarden Secrets Manager",
+        vendor_code=vendor_code,
+    )
+    classification = classify_prepare_shared_context_error(error, attempt=attempt)
+    if expected_retryable:
+        assert classification is not None
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    else:
+        assert classification is None

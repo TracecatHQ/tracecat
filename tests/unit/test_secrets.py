@@ -434,3 +434,19 @@ class TestSecurityFeatures:
             deep = [deep]
         with pytest.raises(MaskTraversalLimitError, match="depth"):
             apply_masks_object(deep, ["secret_data"], max_depth=5)
+
+    def test_mask_exception_enforces_default_max_depth_on_detail(self):
+        """mask_exception detail traversal must not hit RecursionError on deeply nested detail."""
+        from tracecat.exceptions import TracecatException
+        from tracecat.secrets.common import (
+            DEFAULT_MASK_MAX_DEPTH,
+            MaskTraversalLimitError,
+            mask_exception,
+        )
+
+        deep: object = "secret_data"
+        for _ in range(DEFAULT_MASK_MAX_DEPTH + 10):
+            deep = [deep]
+        exc = TracecatException("boom", detail=deep)
+        with pytest.raises(MaskTraversalLimitError, match="depth"):
+            mask_exception(exc, ["secret_data"])

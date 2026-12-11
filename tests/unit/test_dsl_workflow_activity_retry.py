@@ -529,3 +529,32 @@ async def test_x1_deterministic_error_without_marker_fails_fast_on_attempt_one()
     assert raised.value is deterministic
     assert execute_activity.await_count == 1
     sleep_mock.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_x1_user_retry_backoff_does_not_overflow_past_attempt_1024() -> None:
+    """High max_attempts (> 1024) must not raise OverflowError converting 2**n to float."""
+    dsl_workflow = _x1_workflow()
+    task, arg = _real_action_input(max_attempts=1026)
+    sleeps: list[timedelta] = []
+
+    async def fake_execute_activity(*_: Any, **__: Any) -> Any:
+        raise _marked_user_retry_error()
+
+    async def fake_sleep(delay: timedelta) -> None:
+        sleeps.append(delay)
+
+    with (
+        patch(
+            "tracecat.dsl.workflow.workflow.execute_activity",
+            new=fake_execute_activity,
+        ),
+        patch("tracecat.dsl.workflow.workflow.sleep", new=fake_sleep),
+        pytest.raises(ActivityError),
+    ):
+        await dsl_workflow._execute_action_activity(task, arg)
+
+    assert len(sleeps) == 1025
+    assert sleeps[0] == timedelta(seconds=1)
+    assert sleeps[7] == timedelta(seconds=100)
+    assert sleeps[-1] == timedelta(seconds=100)

@@ -11,6 +11,7 @@ from typing import Any, cast
 from aiocache import Cache
 from pydantic import ValidationError
 from sqlalchemy import and_, or_, select, union_all
+from temporalio import activity
 from temporalio.exceptions import is_cancelled_exception
 from tracecat_ee.tunnels.routing import (
     TunnelRouteError,
@@ -231,7 +232,8 @@ class _LoopPrepareAborted(Exception):
 
 def _wrap_prepare_io_error(error: Exception) -> _PreparePlatformError | None:
     """Classify a prepare-stage platform I/O failure while its traceback is intact."""
-    classification = classify_prepare_shared_context_error(error)
+    attempt = activity.info().attempt if activity.in_activity() else 1
+    classification = classify_prepare_shared_context_error(error, attempt=attempt)
     if classification is None:
         return None
     sentry_capture = capture_activity_failure(error, classification)

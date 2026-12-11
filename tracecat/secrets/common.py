@@ -77,8 +77,12 @@ def _apply_masks_object[T](
 ) -> T:
     if pattern is None:
         return obj
-    if budget is not None:
-        budget.consume(depth)
+    active_budget = (
+        budget
+        if budget is not None
+        else _MaskWalkBudget(remaining_nodes=None, max_depth=DEFAULT_MASK_MAX_DEPTH)
+    )
+    active_budget.consume(depth)
     match obj:
         case str():
             return _apply_mask_pattern(obj, pattern)  # ty: ignore[invalid-explicit-return]
@@ -90,7 +94,7 @@ def _apply_masks_object[T](
                     item,
                     pattern,
                     mask_keys=mask_keys,
-                    budget=budget,
+                    budget=active_budget,
                     depth=depth + 1,
                 )
                 for item in obj
@@ -103,7 +107,7 @@ def _apply_masks_object[T](
                         k,
                         pattern,
                         mask_keys=True,
-                        budget=budget,
+                        budget=active_budget,
                         depth=depth + 1,
                     )
                     if mask_keys
@@ -112,7 +116,7 @@ def _apply_masks_object[T](
                         v,
                         pattern,
                         mask_keys=mask_keys,
-                        budget=budget,
+                        budget=active_budget,
                         depth=depth + 1,
                     ),
                 )

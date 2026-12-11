@@ -2163,9 +2163,11 @@ class DSLWorkflow:
                             and math.isfinite(marker.retry_delay_seconds)
                             and marker.retry_delay_seconds >= 0
                         )
-                        else min(
-                            float(2 ** (user_attempt - 1)),
-                            _X1_USER_RETRY_MAX_BACKOFF_SECONDS,
+                        else float(
+                            min(
+                                1 << min(user_attempt - 1, 7),
+                                int(_X1_USER_RETRY_MAX_BACKOFF_SECONDS),
+                            )
                         )
                     )
                     self.logger.info(

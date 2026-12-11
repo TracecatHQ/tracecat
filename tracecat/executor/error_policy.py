@@ -362,11 +362,11 @@ _PLATFORM_PREPARE_IO_EXCEPTIONS: tuple[type[Exception], ...] = (
 )
 
 
-def _is_retryable_prepare_io_error(error: Exception) -> bool:
+def _is_retryable_prepare_io_error(error: Exception, *, attempt: int = 1) -> bool:
     """Return True for allowlisted transient prepare-stage platform I/O failures."""
     if isinstance(error, SecretResolutionError):
         return is_transient_action_secret_resolution_error(
-            error.code, error.vendor_code
+            error.code, error.vendor_code, attempt=attempt
         )
     if isinstance(error, TunnelRouteError):
         return isinstance(error.__cause__, OSError)
@@ -377,6 +377,8 @@ def _is_retryable_prepare_io_error(error: Exception) -> bool:
 
 def classify_prepare_shared_context_error(
     error: Exception,
+    *,
+    attempt: int = 1,
 ) -> RuntimeErrorClassification | None:
     """Classify platform I/O failures during action context preparation.
 
@@ -387,7 +389,7 @@ def classify_prepare_shared_context_error(
     """
     if chained_error_classification(error) is not None:
         return None
-    if not _is_retryable_prepare_io_error(error):
+    if not _is_retryable_prepare_io_error(error, attempt=attempt):
         return None
     return RuntimeErrorClassification.platform(
         kind=RuntimeErrorKind.EXECUTOR_PREPARATION_FAILED,

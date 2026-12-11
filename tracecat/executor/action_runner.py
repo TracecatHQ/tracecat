@@ -465,8 +465,11 @@ class ActionRunner:
 
             # Handle error from sandbox
             if result.error:
+                max_mask_nodes = config.TRACECAT__EXECUTOR_MAX_MASK_WALK_NODES
                 masked_error = apply_masks_object(
-                    result.error, masks=secret_projection.mask_values
+                    result.error,
+                    masks=secret_projection.mask_values,
+                    max_nodes=max_mask_nodes if max_mask_nodes > 0 else None,
                 )
                 # Try to parse as ExecutorActionErrorInfo
                 if isinstance(masked_error, dict):

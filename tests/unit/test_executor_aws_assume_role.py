@@ -524,3 +524,13 @@ class TestSecretValuesNeverEchoed:
         masks = collect_mask_values([{"aws": {"AWS_ROLE_ARN": "  padded-value \n"}}])
         assert "padded-value" in masks
         assert "  padded-value \n" in masks
+
+    @pytest.mark.parametrize(
+        "region",
+        ["us-east-1", "us-east-1-fips", "aws-global", "us-gov-east-1-fips"],
+    )
+    def test_sts_region_allowlist_preserves_sdk_aliases(self, region: str) -> None:
+        from tracecat.executor.secret_preprocessors import _VALID_AWS_STS_REGIONS
+
+        assert region in _VALID_AWS_STS_REGIONS
+        assert "not-a-region" not in _VALID_AWS_STS_REGIONS

@@ -147,3 +147,147 @@ async def test_run_action_in_subprocess_rejects_oversized_stdout_before_orjson_l
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.kind is RuntimeErrorKind.SANDBOX_RESOURCE_LIMIT_EXCEEDED
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+
+
+@pytest.mark.anyio
+async def test_materialize_context_rejects_oversized_collection_chunks_before_download(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Small collection manifest referencing oversized chunks fails fast before chunk download."""
+    from tracecat.storage import collection as collection_module
+    from tracecat.storage.collection import CollectionManifestV1
+    from tracecat.storage.object import CollectionObject
+
+    monkeypatch.setattr(
+        config, "TRACECAT__EXECUTOR_MAX_MATERIALIZED_CONTEXT_BYTES", 1024
+    )
+    manifest_ref = ObjectRef(
+        bucket="test-bucket",
+        key="ws/exec/root/manifest.json",
+        size_bytes=100,
+        sha256="1" * 64,
+    )
+    chunk_ref = ObjectRef(
+        bucket="test-bucket",
+        key="ws/exec/root/chunk-0.json",
+        size_bytes=2048,
+        sha256="2" * 64,
+    )
+    coll = CollectionObject(
+        manifest_ref=manifest_ref,
+        count=10,
+        chunk_size=10,
+        element_kind="value",
+    )
+    manifest = CollectionManifestV1(
+        count=10,
+        chunk_size=10,
+        element_kind="value",
+        chunks=[chunk_ref],
+    )
+    ctx: ExecutionContext = {
+        "ACTIONS": {
+            "fanout": TaskResult(
+                result=coll,
+                result_typename="list",
+            )
+        },
+        "TRIGGER": None,
+    }
+    fetch_chunk = AsyncMock()
+
+    with (
+        patch.object(
+            collection_module,
+            "_fetch_manifest",
+            new=AsyncMock(return_value=manifest),
+        ),
+        patch.object(collection_module, "_fetch_chunk", new=fetch_chunk),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await materialize_context(ctx)
+
+    fetch_chunk.assert_not_awaited()
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.SANDBOX_RESOURCE_LIMIT_EXCEEDED
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+
+
+@pytest.mark.anyio
+async def test_materialize_context_rejects_oversized_collection_stored_object_items(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Small collection chunks referencing oversized ExternalObject items fail fast."""
+    from tracecat.storage import collection as collection_module
+    from tracecat.storage.collection import CollectionChunkV1, CollectionManifestV1
+    from tracecat.storage.object import CollectionObject
+
+    monkeypatch.setattr(
+        config, "TRACECAT__EXECUTOR_MAX_MATERIALIZED_CONTEXT_BYTES", 1024
+    )
+    manifest_ref = ObjectRef(
+        bucket="test-bucket",
+        key="ws/exec/root/manifest.json",
+        size_bytes=100,
+        sha256="1" * 64,
+    )
+    chunk_ref = ObjectRef(
+        bucket="test-bucket",
+        key="ws/exec/root/chunk-0.json",
+        size_bytes=150,
+        sha256="2" * 64,
+    )
+    item_ref = ObjectRef(
+        bucket="test-bucket",
+        key="ws/exec/root/item-0.json",
+        size_bytes=2048,
+        sha256="3" * 64,
+    )
+    coll = CollectionObject(
+        manifest_ref=manifest_ref,
+        count=1,
+        chunk_size=10,
+        element_kind="stored_object",
+    )
+    manifest = CollectionManifestV1(
+        count=1,
+        chunk_size=10,
+        element_kind="stored_object",
+        chunks=[chunk_ref],
+    )
+    chunk = CollectionChunkV1(
+        start=0,
+        items=[ExternalObject(ref=item_ref, typename="dict").model_dump(mode="json")],
+    )
+    ctx: ExecutionContext = {
+        "ACTIONS": {},
+        "TRIGGER": coll,
+    }
+    retrieve_item = AsyncMock()
+
+    with (
+        patch.object(
+            collection_module,
+            "_fetch_manifest",
+            new=AsyncMock(return_value=manifest),
+        ),
+        patch.object(
+            collection_module,
+            "_fetch_chunk",
+            new=AsyncMock(return_value=chunk),
+        ),
+        patch.object(collection_module, "retrieve_stored_object", new=retrieve_item),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await materialize_context(ctx)
+
+    retrieve_item.assert_not_awaited()
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.SANDBOX_RESOURCE_LIMIT_EXCEEDED
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
