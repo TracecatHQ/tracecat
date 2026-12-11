@@ -571,7 +571,6 @@ describe("Salesforce brand mark", () => {
   })
 
   it.each([
-    ["tool namespace", UDFIcons["tools.salesforce"]],
     ["OAuth provider", providerIcons.salesforce],
     ["credential", secretIcons.salesforce],
   ])("maps the %s to the Salesforce mark", (_label, Icon) => {

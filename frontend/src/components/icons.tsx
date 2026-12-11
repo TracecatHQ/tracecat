@@ -566,7 +566,6 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     }),
     "tools.servicenow": createIconRenderer(ServiceNowIcon),
     "tools.workday": createIconRenderer(WorkdayIcon),
-    "tools.salesforce": createIconRenderer(SalesforceIcon),
     "tools.deel": createIconRenderer(DeelIcon),
     "tools.slack": createIconRenderer(SlackIcon),
     "tools.slack_blocks": createIconRenderer(SlackIcon),
