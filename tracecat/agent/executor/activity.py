@@ -679,8 +679,17 @@ class SandboxedAgentExecutor:
         root_session_id = (
             claims.usage.root_session_id if claims is not None else None
         ) or self.input.session_id
+        is_child = (
+            claims is not None
+            and claims.usage.root_session_id is not None
+            and claims.usage.root_session_id != self.input.session_id
+        )
         root_preset_id = (
-            (claims.usage.root_preset_id or claims.usage.agent_preset_id)
+            (
+                claims.usage.root_preset_id
+                if is_child
+                else (claims.usage.root_preset_id or claims.usage.agent_preset_id)
+            )
             if claims is not None
             else None
         )

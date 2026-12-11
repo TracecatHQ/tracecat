@@ -818,7 +818,16 @@ class TracecatCallbackHandler(CustomLogger):
         raw_session_id = metadata.get("session_id")
         session_uuid = uuid.UUID(raw_session_id) if raw_session_id else None
         root_session_id = usage_claim.root_session_id or session_uuid
-        root_preset_id = usage_claim.root_preset_id or usage_claim.agent_preset_id
+        is_child = (
+            usage_claim.root_session_id is not None
+            and session_uuid is not None
+            and usage_claim.root_session_id != session_uuid
+        )
+        root_preset_id = (
+            usage_claim.root_preset_id
+            if is_child
+            else (usage_claim.root_preset_id or usage_claim.agent_preset_id)
+        )
         # Provider key resolution populates credential_id once named provider keys land.
         credential_id = usage_claim.credential_id
         await enforce_gateway_budget(

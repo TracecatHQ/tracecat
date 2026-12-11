@@ -232,8 +232,17 @@ class AgentUsageService(BaseWorkspaceService):
         effective_root_session_id = (
             attribution.root_session_id or attribution.session_id
         )
-        # Subagent spend counts against the root session's preset only.
-        budget_preset_id = attribution.root_preset_id or attribution.agent_preset_id
+        # Subagent spend counts against the root session's preset only; preserve
+        # an unset root preset instead of falling back to the child's own preset.
+        is_child = (
+            attribution.root_session_id is not None
+            and attribution.root_session_id != attribution.session_id
+        )
+        budget_preset_id = (
+            attribution.root_preset_id
+            if is_child
+            else (attribution.root_preset_id or attribution.agent_preset_id)
+        )
         effective_credential_id = (
             target.credential_id
             if target.credential_id is not None
