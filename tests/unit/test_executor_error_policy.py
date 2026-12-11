@@ -640,3 +640,31 @@ def test_action_prepare_secret_resolution_bounds_child_and_connection_errors(
         assert classification.retry_disposition is RetryDisposition.RETRYABLE
     else:
         assert classification is None
+
+
+def test_prepare_certificate_verification_errors_are_not_retryable() -> None:
+    import ssl
+
+    from botocore.exceptions import SSLError as BotoSSLError
+
+    cert_err = ssl.SSLCertVerificationError(1, "certificate verify failed")
+    boto_ssl_err = BotoSSLError(
+        endpoint_url="https://sts.us-east-1.amazonaws.com", error=cert_err
+    )
+    httpx_err = httpx.ConnectError("tls verify failed")
+    httpx_err.__cause__ = cert_err
+
+    assert classify_prepare_shared_context_error(boto_ssl_err) is None
+    assert classify_prepare_shared_context_error(httpx_err) is None
+    assert classify_prepare_shared_context_error(cert_err) is None
+
+    # Transient EOF/connection reset remains retryable.
+    assert (
+        classify_prepare_shared_context_error(
+            BotoSSLError(
+                endpoint_url="https://sts.us-east-1.amazonaws.com",
+                error=ssl.SSLEOFError("unexpected eof"),
+            )
+        )
+        is not None
+    )

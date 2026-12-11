@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+import ssl
 from dataclasses import dataclass
 
 import aiohttp
@@ -15,6 +16,9 @@ from botocore.exceptions import (
 )
 from botocore.exceptions import (
     IncompleteReadError as BotoIncompleteReadError,
+)
+from botocore.exceptions import (
+    SSLError as BotoSSLError,
 )
 from temporalio.exceptions import ApplicationError
 from tracecat_ee.secrets.errors import SecretResolutionError
@@ -362,8 +366,38 @@ _PLATFORM_PREPARE_IO_EXCEPTIONS: tuple[type[Exception], ...] = (
 )
 
 
+def _is_certificate_verification_error(error: BaseException) -> bool:
+    """Return True for deterministic TLS certificate-verification failures."""
+    seen: set[int] = set()
+    stack: list[BaseException] = [error]
+    while stack:
+        current = stack.pop()
+        obj_id = id(current)
+        if obj_id in seen:
+            continue
+        seen.add(obj_id)
+        if isinstance(
+            current,
+            (ssl.SSLCertVerificationError, aiohttp.ClientConnectorCertificateError),
+        ):
+            return True
+        if isinstance(current, BotoSSLError):
+            inner = current.kwargs.get("error")
+            if isinstance(inner, BaseException):
+                stack.append(inner)
+        for child in (current.__cause__, current.__context__):
+            if child is not None:
+                stack.append(child)
+        for arg in current.args:
+            if isinstance(arg, BaseException):
+                stack.append(arg)
+    return False
+
+
 def _is_retryable_prepare_io_error(error: Exception, *, attempt: int = 1) -> bool:
     """Return True for allowlisted transient prepare-stage platform I/O failures."""
+    if _is_certificate_verification_error(error):
+        return False
     if isinstance(error, SecretResolutionError):
         return is_transient_action_secret_resolution_error(
             error.code, error.vendor_code, attempt=attempt

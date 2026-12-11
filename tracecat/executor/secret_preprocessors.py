@@ -67,12 +67,19 @@ class SecretPreprocessor(Protocol):
 
 
 _BOTOCORE_SESSION = botocore.session.get_session()
-_VALID_AWS_STS_REGIONS: frozenset[str] = frozenset(
+_BASE_AWS_STS_REGIONS: frozenset[str] = frozenset(
     region
     for partition in _BOTOCORE_SESSION.get_available_partitions()
     for region in _BOTOCORE_SESSION.get_available_regions(
         "sts", partition_name=partition, allow_non_regional=True
     )
+)
+# Botocore's STS endpoints list FIPS regions as ``<region>-fips`` while the SDK
+# also accepts the legacy ``fips-<region>`` prefix alias.
+_VALID_AWS_STS_REGIONS: frozenset[str] = _BASE_AWS_STS_REGIONS | frozenset(
+    f"fips-{region.removesuffix('-fips')}"
+    for region in _BASE_AWS_STS_REGIONS
+    if region.endswith("-fips")
 )
 
 

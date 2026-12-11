@@ -217,7 +217,10 @@ def mask_exception(exc: BaseException, masks: Iterable[str]) -> Exception:
     detail = getattr(exc, "detail", None)
     masked = MaskedSecretError(masked_message)
     if detail is not None:
-        masked.detail = _apply_masks_object(detail, pattern, mask_keys=True)
+        try:
+            masked.detail = _apply_masks_object(detail, pattern, mask_keys=True)
+        except MaskTraversalLimitError:
+            masked.detail = None
     if exc.__traceback__ is not None:
         masked.captured = CapturedFailure.from_exc(exc)
     return masked

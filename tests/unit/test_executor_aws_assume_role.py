@@ -527,7 +527,14 @@ class TestSecretValuesNeverEchoed:
 
     @pytest.mark.parametrize(
         "region",
-        ["us-east-1", "us-east-1-fips", "aws-global", "us-gov-east-1-fips"],
+        [
+            "us-east-1",
+            "us-east-1-fips",
+            "fips-us-east-1",
+            "aws-global",
+            "us-gov-east-1-fips",
+            "fips-us-gov-west-1",
+        ],
     )
     def test_sts_region_allowlist_preserves_sdk_aliases(self, region: str) -> None:
         from tracecat.executor.secret_preprocessors import _VALID_AWS_STS_REGIONS

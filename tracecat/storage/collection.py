@@ -349,7 +349,11 @@ async def get_collection_page(
             on_bytes(manifest.chunks[chunk_idx].size_bytes)
 
     async def _fetch_chunk_slice(chunk_idx: int) -> list[Any]:
-        chunk = await _fetch_chunk(manifest.chunks[chunk_idx], on_bytes=on_bytes)
+        chunk = (
+            await _fetch_chunk(manifest.chunks[chunk_idx], on_bytes=on_bytes)
+            if on_bytes is not None
+            else await _fetch_chunk(manifest.chunks[chunk_idx])
+        )
 
         # Calculate slice within this chunk
         chunk_start = chunk_idx * collection.chunk_size
@@ -430,7 +434,11 @@ async def get_collection_item(
     if on_bytes is not None:
         on_bytes(chunk_ref.size_bytes)
 
-    item = await _fetch_chunk_item(chunk_ref, local_idx, on_bytes=on_bytes)
+    item = (
+        await _fetch_chunk_item(chunk_ref, local_idx, on_bytes=on_bytes)
+        if on_bytes is not None
+        else await _fetch_chunk_item(chunk_ref, local_idx)
+    )
 
     if collection.element_kind == "value":
         return item
@@ -464,7 +472,11 @@ async def materialize_collection_values(
     Returns:
         List of raw values.
     """
-    items = await get_collection_page(collection, offset, limit, on_bytes=on_bytes)
+    items = (
+        await get_collection_page(collection, offset, limit, on_bytes=on_bytes)
+        if on_bytes is not None
+        else await get_collection_page(collection, offset, limit)
+    )
 
     if collection.element_kind == "value":
         return items
