@@ -210,6 +210,38 @@ Default: `"me"`.
 
 </ParamField>
 
+## Delete delegate
+
+Action ID: `tools.gmail.delete_delegate`
+
+Removes the specified delegate (which can be of any verification status), and revokes any verification that may have been required for using it. Requires the `gmail.settings.sharing` scope. This method is only available to service account clients that have been delegated domain-wide authority.
+
+Reference: [https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.delegates/delete](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.delegates/delete)
+
+### Secrets
+
+Optional secrets:
+
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_USER_TOKEN`.
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`; optional values `GOOGLE_API_SUBJECT`.
+
+### Input fields
+
+<ParamField path="delegate_email" type="string" required>
+
+The email address of the user to be removed as a delegate. A delegate user must be referred to by their primary email address, and not an email alias.
+
+</ParamField>
+
+<ParamField path="user_id" type="string">
+
+User's email address. The special value `me` can be used to indicate the authenticated user.
+
+Default: `"me"`.
+
+</ParamField>
+
 ## Delete draft
 
 Action ID: `tools.gmail.delete_draft`
@@ -237,6 +269,70 @@ The ID of the draft to delete.
 <ParamField path="user_id" type="string">
 
 The user's email address. The special value `me` can be used to indicate the authenticated user.
+
+Default: `"me"`.
+
+</ParamField>
+
+## Delete filter
+
+Action ID: `tools.gmail.delete_filter`
+
+Immediately and permanently deletes the specified filter. Requires the `gmail.settings.basic` scope.
+
+Reference: [https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.filters/delete](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.filters/delete)
+
+### Secrets
+
+Optional secrets:
+
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_USER_TOKEN`.
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`; optional values `GOOGLE_API_SUBJECT`.
+
+### Input fields
+
+<ParamField path="id" type="string" required>
+
+The ID of the filter to be deleted.
+
+</ParamField>
+
+<ParamField path="user_id" type="string">
+
+User's email address. The special value `me` can be used to indicate the authenticated user.
+
+Default: `"me"`.
+
+</ParamField>
+
+## Delete forwarding address
+
+Action ID: `tools.gmail.delete_forwarding_address`
+
+Deletes the specified forwarding address and revokes any verification that may have been required. Requires the `gmail.settings.sharing` scope. This method is only available to service account clients that have been delegated domain-wide authority.
+
+Reference: [https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.forwardingAddresses/delete](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.forwardingAddresses/delete)
+
+### Secrets
+
+Optional secrets:
+
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_USER_TOKEN`.
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`; optional values `GOOGLE_API_SUBJECT`.
+
+### Input fields
+
+<ParamField path="forwarding_email" type="string" required>
+
+The forwarding address to be deleted.
+
+</ParamField>
+
+<ParamField path="user_id" type="string">
+
+User's email address. The special value `me` can be used to indicate the authenticated user.
 
 Default: `"me"`.
 
@@ -306,6 +402,38 @@ Default: `"me"`.
 
 </ParamField>
 
+## Delete send-as alias
+
+Action ID: `tools.gmail.delete_send_as`
+
+Deletes the specified send-as alias. Revokes any verification that may have been required for using it. Requires the `gmail.settings.sharing` scope. This method is only available to service account clients that have been delegated domain-wide authority.
+
+Reference: [https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.sendAs/delete](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.sendAs/delete)
+
+### Secrets
+
+Optional secrets:
+
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_USER_TOKEN`.
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`; optional values `GOOGLE_API_SUBJECT`.
+
+### Input fields
+
+<ParamField path="send_as_email" type="string" required>
+
+The send-as alias to be deleted.
+
+</ParamField>
+
+<ParamField path="user_id" type="string">
+
+User's email address. The special value `me` can be used to indicate the authenticated user.
+
+Default: `"me"`.
+
+</ParamField>
+
 ## Delete thread
 
 Action ID: `tools.gmail.delete_thread`
@@ -333,6 +461,32 @@ ID of the Thread to delete.
 <ParamField path="user_id" type="string">
 
 The user's email address. The special value `me` can be used to indicate the authenticated user.
+
+Default: `"me"`.
+
+</ParamField>
+
+## Get auto-forwarding
+
+Action ID: `tools.gmail.get_auto_forwarding`
+
+Gets the auto-forwarding setting for the specified account.
+
+Reference: [https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings/getAutoForwarding](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings/getAutoForwarding)
+
+### Secrets
+
+Optional secrets:
+
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_USER_TOKEN`.
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`; optional values `GOOGLE_API_SUBJECT`.
+
+### Input fields
+
+<ParamField path="user_id" type="string">
+
+User's email address. The special value `me` can be used to indicate the authenticated user.
 
 Default: `"me"`.
 
@@ -594,6 +748,32 @@ Default: `"me"`.
 
 </ParamField>
 
+## List delegates
+
+Action ID: `tools.gmail.list_delegates`
+
+Lists the delegates for the specified account. This method is only available to service account clients that have been delegated domain-wide authority.
+
+Reference: [https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.delegates/list](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.delegates/list)
+
+### Secrets
+
+Optional secrets:
+
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_USER_TOKEN`.
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`; optional values `GOOGLE_API_SUBJECT`.
+
+### Input fields
+
+<ParamField path="user_id" type="string">
+
+User's email address. The special value `me` can be used to indicate the authenticated user.
+
+Default: `"me"`.
+
+</ParamField>
+
 ## List drafts
 
 Action ID: `tools.gmail.list_drafts`
@@ -647,6 +827,58 @@ Default: `null`.
 <ParamField path="user_id" type="string">
 
 The user's email address. The special value `me` can be used to indicate the authenticated user.
+
+Default: `"me"`.
+
+</ParamField>
+
+## List filters
+
+Action ID: `tools.gmail.list_filters`
+
+Lists the message filters of a Gmail user.
+
+Reference: [https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.filters/list](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.filters/list)
+
+### Secrets
+
+Optional secrets:
+
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_USER_TOKEN`.
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`; optional values `GOOGLE_API_SUBJECT`.
+
+### Input fields
+
+<ParamField path="user_id" type="string">
+
+User's email address. The special value `me` can be used to indicate the authenticated user.
+
+Default: `"me"`.
+
+</ParamField>
+
+## List forwarding addresses
+
+Action ID: `tools.gmail.list_forwarding_addresses`
+
+Lists the forwarding addresses for the specified account.
+
+Reference: [https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.forwardingAddresses/list](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.forwardingAddresses/list)
+
+### Secrets
+
+Optional secrets:
+
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_USER_TOKEN`.
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`; optional values `GOOGLE_API_SUBJECT`.
+
+### Input fields
+
+<ParamField path="user_id" type="string">
+
+User's email address. The special value `me` can be used to indicate the authenticated user.
 
 Default: `"me"`.
 
@@ -737,6 +969,32 @@ Default: `null`.
 <ParamField path="user_id" type="string">
 
 The user's email address. The special value `me` can be used to indicate the authenticated user.
+
+Default: `"me"`.
+
+</ParamField>
+
+## List send-as aliases
+
+Action ID: `tools.gmail.list_send_as`
+
+Lists the send-as aliases for the specified account. The result includes the primary send-as address associated with the account as well as any custom "from" aliases.
+
+Reference: [https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.sendAs/list](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.sendAs/list)
+
+### Secrets
+
+Optional secrets:
+
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_USER_TOKEN`.
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`; optional values `GOOGLE_API_SUBJECT`.
+
+### Input fields
+
+<ParamField path="user_id" type="string">
+
+User's email address. The special value `me` can be used to indicate the authenticated user.
 
 Default: `"me"`.
 
@@ -1239,6 +1497,38 @@ The ID of the thread to remove from Trash.
 <ParamField path="user_id" type="string">
 
 The user's email address. The special value `me` can be used to indicate the authenticated user.
+
+Default: `"me"`.
+
+</ParamField>
+
+## Update auto-forwarding
+
+Action ID: `tools.gmail.update_auto_forwarding`
+
+Updates the auto-forwarding setting for the specified account. A verified forwarding address must be specified when auto-forwarding is enabled. Requires the `gmail.settings.sharing` scope. This method is only available to service account clients that have been delegated domain-wide authority.
+
+Reference: [https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings/updateAutoForwarding](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings/updateAutoForwarding)
+
+### Secrets
+
+Optional secrets:
+
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_USER_TOKEN`.
+- `google_gmail_oauth`: OAuth token `GOOGLE_GMAIL_SERVICE_TOKEN`.
+- `google_api`: required values `GOOGLE_API_CREDENTIALS`; optional values `GOOGLE_API_SUBJECT`.
+
+### Input fields
+
+<ParamField path="body" type="object" required>
+
+AutoForwarding resource. See https://developers.google.com/workspace/gmail/api/reference/rest/v1/AutoForwarding. Fields: enabled (whether all incoming mail is automatically forwarded to another address), emailAddress (email address to which all incoming messages are forwarded; must be a verified member of the forwarding addresses), and disposition (the state that a message should be left in after it has been forwarded: dispositionUnspecified, leaveInInbox, archive, trash, markRead).
+
+</ParamField>
+
+<ParamField path="user_id" type="string">
+
+User's email address. The special value `me` can be used to indicate the authenticated user.
 
 Default: `"me"`.
 

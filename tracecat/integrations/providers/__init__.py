@@ -33,6 +33,8 @@ from tracecat.integrations.providers.google import (
     GoogleSheetsCCProvider,
     GoogleSlidesACProvider,
     GoogleSlidesCCProvider,
+    GoogleVaultACProvider,
+    GoogleVaultCCProvider,
 )
 from tracecat.integrations.providers.hubspot import HubSpotOAuthProvider
 from tracecat.integrations.providers.jamf.oauth import JamfOAuthProvider
@@ -114,6 +116,8 @@ _PROVIDER_CLASSES: list[type[BaseOAuthProvider]] = [
     GoogleSheetsCCProvider,
     GoogleSlidesACProvider,
     GoogleSlidesCCProvider,
+    GoogleVaultACProvider,
+    GoogleVaultCCProvider,
     JamfOAuthProvider,
     PaloAltoSCMOAuthProvider,
     ProofpointThreatProtectionOAuthProvider,

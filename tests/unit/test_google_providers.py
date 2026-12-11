@@ -28,6 +28,7 @@ EXPECTED_GRANT_TYPES: dict[str, set[OAuthGrantType]] = {
     "google_gmail": {AC, CC},
     "google_sheets": {AC, CC},
     "google_slides": {AC, CC},
+    "google_vault": {AC, CC},
 }
 
 

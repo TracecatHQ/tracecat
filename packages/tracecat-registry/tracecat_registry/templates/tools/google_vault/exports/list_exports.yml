@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: List exports
+  description: >-
+    Lists details about the exports in the specified matter.
+  display_group: Google Vault
+  doc_url: https://developers.google.com/workspace/vault/reference/rest/v1/matters.exports/list
+  namespace: tools.google_vault
+  name: list_exports
+  secrets:
+    - type: oauth
+      provider_id: google_vault
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: google_vault
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional_keys: ["GOOGLE_API_SUBJECT"]
+      optional: true
+  expects:
+    matter_id:
+      type: str
+      description: >-
+        The matter ID.
+    page_size:
+      type: int | None
+      description: >-
+        The number of exports to return in the response.
+      default: null
+    page_token:
+      type: str | None
+      description: >-
+        The pagination token as returned in the response.
+      default: null
+  steps:
+    - ref: list_exports
+      action: tools.google_api.call_api
+      args:
+        service_name: vault
+        version: v1
+        resource: matters.exports
+        method_name: list
+        access_token: ${{ SECRETS.google_vault_oauth.GOOGLE_VAULT_USER_TOKEN || SECRETS.google_vault_oauth.GOOGLE_VAULT_SERVICE_TOKEN }}
+        scopes: ["https://www.googleapis.com/auth/ediscovery.readonly"]
+        params:
+          matterId: ${{ inputs.matter_id }}
+          pageSize: ${{ inputs.page_size }}
+          pageToken: ${{ inputs.page_token }}
+  returns: ${{ steps.list_exports.result }}

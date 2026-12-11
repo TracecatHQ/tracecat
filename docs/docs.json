@@ -332,6 +332,7 @@
               "tools/google_scc",
               "tools/google_sheets",
               "tools/google_slides",
+              "tools/google_vault",
               "tools/gophish",
               "tools/greynoise",
               "tools/gurucul",
