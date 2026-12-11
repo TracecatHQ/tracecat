@@ -6181,6 +6181,45 @@ class TestMCPProviderOAuth:
             "https://mcp.example.com/oauth/register"
         )
 
+    async def test_generic_mcp_discovery_allows_pinned_host_for_registration(
+        self,
+        integration_service: IntegrationService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A pinned sibling host is also trusted for the DCR endpoint.
+
+        Mirrors Datadog: metadata on mcp.* advertises authorization, token,
+        and registration endpoints all on app.*.
+        """
+        docs = {
+            "https://mcp.example.com/.well-known/oauth-protected-resource/v1/mcp": None,
+            "https://mcp.example.com/.well-known/oauth-protected-resource": None,
+            "https://mcp.example.com/.well-known/oauth-authorization-server": {
+                "authorization_endpoint": "https://app.example.com/oauth2/v1/authorize",
+                "token_endpoint": "https://app.example.com/api/v2/oauth2/token",
+                "registration_endpoint": "https://app.example.com/api/v2/oauth2/register",
+                "token_endpoint_auth_methods_supported": ["none"],
+            },
+        }
+
+        async def fake_fetch(url: str) -> OAuthServerMetadata | None:
+            return OAuthServerMetadata.from_json(docs[url])
+
+        monkeypatch.setattr(integration_service, "_fetch_oauth_json", fake_fetch)
+
+        with pytest.raises(ValueError, match="does not match expected domain"):
+            await integration_service._discover_mcp_oauth_endpoints(
+                server_uri="https://mcp.example.com/v1/mcp",
+            )
+
+        endpoints = await integration_service._discover_mcp_oauth_endpoints(
+            server_uri="https://mcp.example.com/v1/mcp",
+            allowed_endpoint_hosts=frozenset({"app.example.com"}),
+        )
+        assert endpoints.registration_endpoint == (
+            "https://app.example.com/api/v2/oauth2/register"
+        )
+
     async def test_connect_mcp_oauth_discovery_trusts_catalog_pinned_hosts(
         self,
         integration_service: IntegrationService,
