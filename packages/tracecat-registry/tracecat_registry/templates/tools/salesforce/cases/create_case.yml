@@ -7,8 +7,17 @@ definition:
   namespace: tools.salesforce
   name: create_case
   secrets:
+    - type: oauth
+      provider_id: salesforce
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: salesforce
+      grant_type: client_credentials
+      optional: true
     - name: salesforce
       keys: [SALESFORCE_ACCESS_TOKEN]
+      optional: true
   expects:
     base_url:
       type: str | None
@@ -28,6 +37,6 @@ definition:
         url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v${{ FN.url_encode(inputs.apiVersion) }}/sobjects/Case
         method: POST
         headers:
-          Authorization: Bearer ${{ SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN || SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
         payload: ${{ inputs.fields }}
   returns: ${{ steps.request.result }}

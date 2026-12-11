@@ -7,9 +7,6 @@ definition:
   namespace: tools.salesforce
   name: search
   secrets:
-    - name: salesforce
-      keys: [SALESFORCE_ACCESS_TOKEN]
-      optional: true
     - type: oauth
       provider_id: salesforce
       grant_type: authorization_code
@@ -17,6 +14,9 @@ definition:
     - type: oauth
       provider_id: salesforce
       grant_type: client_credentials
+      optional: true
+    - name: salesforce
+      keys: [SALESFORCE_ACCESS_TOKEN]
       optional: true
   expects:
     base_url:
@@ -36,7 +36,7 @@ definition:
         url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v${{ FN.url_encode(inputs.apiVersion) }}/search/
         method: GET
         headers:
-          Authorization: Bearer ${{ SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN }}
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN || SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
         params:
           q: ${{ inputs.q }}
   returns: ${{ steps.request.result }}
