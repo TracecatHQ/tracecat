@@ -2254,8 +2254,15 @@ export function OrgSettingsAgentForm() {
         const discoveredModels = [
           ...(entriesByProvider.get(providerConfig.provider) ?? []),
         ]
-          .sort((left, right) =>
-            left.model_name.localeCompare(right.model_name)
+          // Newest release first; rows without a release date go last.
+          .sort(
+            (left, right) =>
+              getCatalogMetadataString(
+                right.model_metadata,
+                "release_date"
+              ).localeCompare(
+                getCatalogMetadataString(left.model_metadata, "release_date")
+              ) || left.model_name.localeCompare(right.model_name)
           )
           .map(
             (entry): BuiltInCatalogEntry => ({
