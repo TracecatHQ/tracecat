@@ -94,7 +94,7 @@ def parse_view_id(view_id: str | uuid.UUID) -> uuid.UUID | BuiltinCaseViewId:
     if isinstance(view_id, uuid.UUID):
         return view_id
     if view_id in BUILTIN_CASE_VIEW_IDS:
-        return cast(BuiltinCaseViewId, view_id)
+        return view_id
     try:
         return uuid.UUID(view_id)
     except ValueError as exc:
@@ -440,7 +440,7 @@ class CaseViewsService(BaseWorkspaceService):
             )
         ).tuples()
         return {
-            cast(BuiltinCaseViewId, view_id): position
+            view_id: position
             for view_id, position in rows
             if view_id in BUILTIN_CASE_VIEW_IDS
         }
@@ -602,6 +602,26 @@ class CaseViewsService(BaseWorkspaceService):
                 empty.tags = not kept
                 update["tags"] = kept or None
 
+        if query.exclude_tags:
+            _, missing_exclude_tags = await split_case_tag_filters(
+                session=self.session,
+                workspace_id=self.workspace_id,
+                tags=query.exclude_tags,
+            )
+            if missing_exclude_tags:
+                stale.extend(
+                    CaseViewStaleRef(kind="tag", value=tag)
+                    for tag in missing_exclude_tags
+                )
+                # Excluding a deleted tag is a no-op, so dropping it does not
+                # widen results or leave the view empty.
+                kept = [
+                    tag
+                    for tag in query.exclude_tags
+                    if tag.strip() and tag not in missing_exclude_tags
+                ]
+                update["exclude_tags"] = kept or None
+
         if query.dropdown:
             definitions = {parse_dropdown_entry(e)[0] for e in query.dropdown}
             _, existing = await self._existing_dropdowns(definitions)
@@ -617,6 +637,20 @@ class CaseViewsService(BaseWorkspaceService):
                 kept_definitions = {parse_dropdown_entry(e)[0] for e in kept}
                 empty.dropdown_refs = sorted(definitions - kept_definitions)
                 update["dropdown"] = kept or None
+
+        if query.exclude_dropdown:
+            definitions = {parse_dropdown_entry(e)[0] for e in query.exclude_dropdown}
+            _, existing = await self._existing_dropdowns(definitions)
+            missing_options = [
+                entry for entry in query.exclude_dropdown if entry not in existing
+            ]
+            if missing_options:
+                stale.extend(
+                    CaseViewStaleRef(kind="dropdown", value=entry)
+                    for entry in missing_options
+                )
+                kept = [entry for entry in query.exclude_dropdown if entry in existing]
+                update["exclude_dropdown"] = kept or None
 
         tree_stale = await self._stale_filter_tree_refs(query)
         if tree_stale:

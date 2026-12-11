@@ -48,6 +48,8 @@ from tracecat.triggers.managed_sns import reconciler as managed_sns_reconciler
 from tracecat.triggers.managed_sns import service as managed_sns_service
 from tracecat.triggers.managed_sns.client import (
     Aioboto3ManagedSnsClient,
+    AwsCallerIdentity,
+    ManagedSnsAction,
     ManagedSnsClientError,
     SnsSubscription,
 )
@@ -91,7 +93,9 @@ FAILED = ProvisioningStatus.FAILED.value
 DELETING = ProvisioningStatus.DELETING.value
 
 
-def _error(action: str, code: str, *, retryable: bool) -> ManagedSnsClientError:
+def _error(
+    action: ManagedSnsAction, code: str, *, retryable: bool
+) -> ManagedSnsClientError:
     return ManagedSnsClientError(action=action, code=code, retryable=retryable)
 
 
@@ -175,9 +179,9 @@ class FakeManagedSnsClient:
         if self.on_delete_topic is not None:
             await self.on_delete_topic()
 
-    async def get_caller_identity(self, *, fallback_region: str) -> tuple[str, str]:
+    async def get_caller_identity(self, *, fallback_region: str) -> AwsCallerIdentity:
         self._call("GetCallerIdentity", fallback_region=fallback_region)
-        return ("aws", PLATFORM_ACCOUNT)
+        return AwsCallerIdentity(partition="aws", account_id=PLATFORM_ACCOUNT)
 
 
 def _managed(
@@ -631,7 +635,7 @@ async def test_crash_and_retry_at_each_step_never_creates_two_topics(
     fake: FakeManagedSnsClient,
     provisioner: ManagedSnsProvisioner,
     new_source: NewSource,
-    fail_action: str,
+    fail_action: ManagedSnsAction,
 ) -> None:
     source = await new_source()
     fake.fail_next[fail_action] = _error(
@@ -988,7 +992,7 @@ async def test_teardown_keeps_row_on_every_error(
     fake: FakeManagedSnsClient,
     provisioner: ManagedSnsProvisioner,
     new_source: NewSource,
-    action: str,
+    action: ManagedSnsAction,
     code: str,
 ) -> None:
     source = await new_source()
@@ -1687,10 +1691,9 @@ async def test_aioboto3_client_heartbeats_before_each_call_within_granted_action
     await client.unsubscribe(region="us-east-1", subscription_arn="arn:1")
     await client.delete_topic(region="us-east-1", topic_arn=arn)
     # STS runs in the worker's own region, or the source's when it has none.
-    assert await client.get_caller_identity(fallback_region="us-gov-west-1") == (
-        "aws-us-gov",
-        PLATFORM_ACCOUNT,
-    )
+    assert await client.get_caller_identity(
+        fallback_region="us-gov-west-1"
+    ) == AwsCallerIdentity(partition="aws-us-gov", account_id=PLATFORM_ACCOUNT)
     no_region = Aioboto3ManagedSnsClient(session=_FakeSession(None), heartbeat=_beat)  # ty: ignore[invalid-argument-type]
     await no_region.get_caller_identity(fallback_region="us-gov-west-1")
     assert sts_regions == ["eu-west-1", "us-gov-west-1"]
@@ -1712,3 +1715,12 @@ async def test_aioboto3_client_heartbeats_before_each_call_within_granted_action
     heartbeat_timeout = managed_sns_reconciler._HEARTBEAT_TIMEOUT
     assert set(worst_case_seconds) == {managed_sns_client.MAX_CALL_SECONDS}
     assert managed_sns_client.MAX_CALL_SECONDS < heartbeat_timeout.total_seconds() / 2
+
+
+def test_fallback_region_handles_missing_and_non_string_values() -> None:
+    from tracecat.triggers.managed_sns.service import _fallback_region
+
+    assert _fallback_region(EventSource(config={"region": "us-west-2"})) == "us-west-2"
+    assert _fallback_region(EventSource(config={"region": None})) == ""
+    assert _fallback_region(EventSource(config={"region": 123})) == ""
+    assert _fallback_region(EventSource(config={})) == ""

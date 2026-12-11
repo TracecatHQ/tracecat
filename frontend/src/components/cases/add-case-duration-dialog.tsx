@@ -1,10 +1,10 @@
 "use client"
 
 import {
-  buildDurationFilters,
-  CaseDurationDialog,
   type CaseDurationFormValues,
-} from "@/components/cases/case-duration-dialog"
+  formValuesToDefinition,
+} from "@/components/cases/case-duration-anchors"
+import { CaseDurationDialog } from "@/components/cases/case-duration-dialog"
 import { toast } from "@/components/ui/use-toast"
 import { createCaseDurationDefinition } from "@/lib/case-durations"
 import { useMutation, useQueryClient } from "@/lib/query"
@@ -28,33 +28,10 @@ export function AddCaseDurationDialog({
         throw new Error("Workspace ID is required")
       }
 
-      const startFilters = buildDurationFilters(
-        values.start.eventType,
-        values.start.filterValues,
-        values.start
+      await createCaseDurationDefinition(
+        workspaceId,
+        formValuesToDefinition(values)
       )
-      const endFilters = buildDurationFilters(
-        values.end.eventType,
-        values.end.filterValues,
-        values.end
-      )
-
-      const payload = {
-        name: values.name.trim(),
-        description: values.description?.trim() || null,
-        start_anchor: {
-          event_type: values.start.eventType,
-          selection: values.start.selection,
-          ...(startFilters ? { filters: startFilters } : {}),
-        },
-        end_anchor: {
-          event_type: values.end.eventType,
-          selection: values.end.selection,
-          ...(endFilters ? { filters: endFilters } : {}),
-        },
-      }
-
-      await createCaseDurationDefinition(workspaceId, payload)
     },
     onSuccess: async () => {
       if (!workspaceId) {
@@ -94,7 +71,7 @@ export function AddCaseDurationDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Create duration"
-      description="Define a duration metric using matching case events."
+      description="Measure the time between two field changes or case events."
       submitLabel={isPending ? "Creating..." : "Create duration"}
       isSubmitting={isPending}
       onSubmit={onSubmit}

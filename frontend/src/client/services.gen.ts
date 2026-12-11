@@ -487,14 +487,12 @@ import type {
   CaseDropdownsUpdateDropdownDefinitionResponse,
   CaseDropdownsUpdateDropdownOptionData,
   CaseDropdownsUpdateDropdownOptionResponse,
-  CaseDurationsCreateCaseDurationData,
   CaseDurationsCreateCaseDurationDefinitionData,
   CaseDurationsCreateCaseDurationDefinitionResponse,
-  CaseDurationsCreateCaseDurationResponse,
-  CaseDurationsDeleteCaseDurationData,
   CaseDurationsDeleteCaseDurationDefinitionData,
   CaseDurationsDeleteCaseDurationDefinitionResponse,
-  CaseDurationsDeleteCaseDurationResponse,
+  CaseDurationsGetCaseDurationCapabilitiesData,
+  CaseDurationsGetCaseDurationCapabilitiesResponse,
   CaseDurationsGetCaseDurationData,
   CaseDurationsGetCaseDurationDefinitionData,
   CaseDurationsGetCaseDurationDefinitionResponse,
@@ -503,10 +501,8 @@ import type {
   CaseDurationsListCaseDurationDefinitionsResponse,
   CaseDurationsListCaseDurationsData,
   CaseDurationsListCaseDurationsResponse,
-  CaseDurationsUpdateCaseDurationData,
   CaseDurationsUpdateCaseDurationDefinitionData,
   CaseDurationsUpdateCaseDurationDefinitionResponse,
-  CaseDurationsUpdateCaseDurationResponse,
   CasesAddTagData,
   CasesAddTagResponse,
   CasesBatchClearParentData,
@@ -635,6 +631,12 @@ import type {
   CaseViewsUnpinCaseViewResponse,
   CaseViewsUpdateCaseViewData,
   CaseViewsUpdateCaseViewResponse,
+  ContentPackGetContentPackData,
+  ContentPackGetContentPackResponse,
+  ContentPackInstallContentPackData,
+  ContentPackInstallContentPackResponse,
+  ContentPackTestContentPackConnectionData,
+  ContentPackTestContentPackConnectionResponse,
   CreateCatalogEntryData,
   CreateCatalogEntryResponse,
   CreateCustomProviderData,
@@ -1276,6 +1278,8 @@ import type {
   TriggersUpdateWebhookResponse,
   TunnelsCreateManagedTunnelData,
   TunnelsCreateManagedTunnelResponse,
+  TunnelsCreateNativeTunnelData,
+  TunnelsCreateNativeTunnelResponse,
   TunnelsCreateTunnelData,
   TunnelsCreateTunnelResponse,
   TunnelsDeleteTunnelData,
@@ -1286,6 +1290,8 @@ import type {
   TunnelsGetTunnelResponse,
   TunnelsGetTunnelStatusData,
   TunnelsGetTunnelStatusResponse,
+  TunnelsIssueTunnelEnrollCodeData,
+  TunnelsIssueTunnelEnrollCodeResponse,
   TunnelsIssueTunnelGatewayKeyData,
   TunnelsIssueTunnelGatewayKeyResponse,
   TunnelsListTunnelsData,
@@ -8392,6 +8398,32 @@ export const caseDurationsCreateCaseDurationDefinition = (
 }
 
 /**
+ * Get Case Duration Capabilities
+ * What duration definitions this deployment can store.
+ *
+ * ``change_anchors`` is false until the upgrade finishes moving existing
+ * durations, about a day after upgrading.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns CaseDurationCapabilities Successful Response
+ * @throws ApiError
+ */
+export const caseDurationsGetCaseDurationCapabilities = (
+  data: CaseDurationsGetCaseDurationCapabilitiesData
+): CancelablePromise<CaseDurationsGetCaseDurationCapabilitiesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-durations/capabilities",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * Get Case Duration Definition
  * Retrieve a single case duration definition.
  * @param data The data for the request.
@@ -8471,7 +8503,10 @@ export const caseDurationsDeleteCaseDurationDefinition = (
 
 /**
  * List Case Durations
- * List materialized case durations for the provided case.
+ * List a case's durations, computed from its events.
+ *
+ * One duration per definition, in definition order (oldest first). A
+ * duration's ``id`` is its definition's ID.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.workspaceId
@@ -8495,36 +8530,10 @@ export const caseDurationsListCaseDurations = (
 }
 
 /**
- * Create Case Duration
- * Create a persisted case duration.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseDurationRead Successful Response
- * @throws ApiError
- */
-export const caseDurationsCreateCaseDuration = (
-  data: CaseDurationsCreateCaseDurationData
-): CancelablePromise<CaseDurationsCreateCaseDurationResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/durations",
-    path: {
-      case_id: data.caseId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
  * Get Case Duration
- * Retrieve a persisted case duration.
+ * Get one of a case's durations, computed from its events.
+ *
+ * ``duration_id`` is a duration definition's ID, as list returns it.
  * @param data The data for the request.
  * @param data.caseId
  * @param data.durationId
@@ -8537,63 +8546,6 @@ export const caseDurationsGetCaseDuration = (
 ): CancelablePromise<CaseDurationsGetCaseDurationResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
-    path: {
-      case_id: data.caseId,
-      duration_id: data.durationId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Case Duration
- * Update a persisted case duration.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.durationId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseDurationRead Successful Response
- * @throws ApiError
- */
-export const caseDurationsUpdateCaseDuration = (
-  data: CaseDurationsUpdateCaseDurationData
-): CancelablePromise<CaseDurationsUpdateCaseDurationResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
-    path: {
-      case_id: data.caseId,
-      duration_id: data.durationId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Case Duration
- * Delete a persisted case duration.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.durationId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseDurationsDeleteCaseDuration = (
-  data: CaseDurationsDeleteCaseDurationData
-): CancelablePromise<CaseDurationsDeleteCaseDurationResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
     url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
     path: {
       case_id: data.caseId,
@@ -10499,6 +10451,80 @@ export const casesSetCaseDropdownValue = (
 }
 
 /**
+ * Get Content Pack
+ * Return the content pack with every status computed for this workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns ContentPackRead Successful Response
+ * @throws ApiError
+ */
+export const contentPackGetContentPack = (
+  data: ContentPackGetContentPackData
+): CancelablePromise<ContentPackGetContentPackResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/content-pack",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Install Content Pack
+ * Install the builtin resources that don't exist yet. Idempotent.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns ContentPackRead Successful Response
+ * @throws ApiError
+ */
+export const contentPackInstallContentPack = (
+  data: ContentPackInstallContentPackData
+): CancelablePromise<ContentPackInstallContentPackResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/content-pack/installation",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Test Content Pack Connection
+ * Run one advisory read probe for a built-in vendor connection.
+ * @param data The data for the request.
+ * @param data.connectionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ConnectionTestRead Successful Response
+ * @throws ApiError
+ */
+export const contentPackTestContentPackConnection = (
+  data: ContentPackTestContentPackConnectionData
+): CancelablePromise<ContentPackTestContentPackConnectionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/content-pack/connections/{connection_id}/test",
+    path: {
+      connection_id: data.connectionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * List Functions
  * @param data The data for the request.
  * @param data.workspaceId
@@ -10601,8 +10627,7 @@ export const editorFieldSchema = (
  * Get Feature Flags
  * Get the list of enabled feature flags.
  *
- * This endpoint is public and doesn't require authentication,
- * as feature flags are not sensitive information.
+ * Requires an authenticated user; no organization or workspace scope is needed.
  * @returns FeatureFlagsRead Successful Response
  * @throws ApiError
  */
@@ -18988,7 +19013,7 @@ export const tunnelsCreateTunnel = (
 
 /**
  * Get Tunnel Availability
- * Report whether this deployment can run tunnel gateways.
+ * Report whether this deployment can run tunnels, of which provider, and if not, why.
  * @param data The data for the request.
  * @param data.workspaceId
  * @returns TunnelAvailabilityRead Successful Response
@@ -19031,6 +19056,62 @@ export const tunnelsCreateManagedTunnel = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Native Tunnel
+ * Create a tunnel served by Tracecat's tunnel server.
+ *
+ * The enrollment code and agent install commands are returned only in this response.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns NativeTunnelCreated Successful Response
+ * @throws ApiError
+ */
+export const tunnelsCreateNativeTunnel = (
+  data: TunnelsCreateNativeTunnelData
+): CancelablePromise<TunnelsCreateNativeTunnelResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tunnels/native",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Issue Tunnel Enroll Code
+ * Issue a new enrollment code for a native tunnel, to install or reinstall its site agent.
+ *
+ * Replaces any unused code. Enrolling with it revokes the agent's current
+ * certificate. The code and install commands are returned only in this response.
+ * @param data The data for the request.
+ * @param data.tunnelId
+ * @param data.workspaceId
+ * @returns NativeTunnelEnrollment Successful Response
+ * @throws ApiError
+ */
+export const tunnelsIssueTunnelEnrollCode = (
+  data: TunnelsIssueTunnelEnrollCodeData
+): CancelablePromise<TunnelsIssueTunnelEnrollCodeResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}/enroll-code",
+    path: {
+      tunnel_id: data.tunnelId,
+      workspace_id: data.workspaceId,
+    },
     errors: {
       422: "Validation Error",
     },

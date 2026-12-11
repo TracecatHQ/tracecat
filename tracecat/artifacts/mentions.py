@@ -4,40 +4,22 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from enum import StrEnum
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.agent.references.uri import ArtifactMentionType, ReferenceTarget
+from tracecat.artifacts.enums import (
+    ArtifactFieldColor as ArtifactFieldColor,
+)
+from tracecat.artifacts.enums import (
+    ArtifactFieldKind as ArtifactFieldKind,
+)
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.service import CasesService
 from tracecat.db.models import Case, User
-
-
-class ArtifactFieldKind(StrEnum):
-    """What a field's value means, so each place can draw it natively."""
-
-    STATUS = "status"
-    SEVERITY = "severity"
-    PRIORITY = "priority"
-    TEXT = "text"
-    # Seconds since the epoch.
-    TIMESTAMP = "timestamp"
-    TAGS = "tags"
-    # A person's name as plain text, never a provider user ID.
-    USER_TEXT = "user_text"
-
-
-class ArtifactFieldColor(StrEnum):
-    RED = "red"
-    YELLOW = "yellow"
-    GREEN = "green"
-    BLUE = "blue"
-    GRAY = "gray"
-
 
 type ArtifactFieldValue = str | int | tuple[str, ...]
 

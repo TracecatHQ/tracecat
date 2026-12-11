@@ -594,6 +594,8 @@ class RunActionInput(BaseModel):
     """Signal the run when this attempt is admitted (set on admission probes only)."""
     wake_on_release: bool = False
     """If not admitted, queue the run to be woken when units free (actions only)."""
+    allow_inline_persist_fallback: bool = Field(default=False)
+    """Return ``PendingResultPersistence`` if in-activity result storage fails transiently and payload fits inline."""
     registry_lock: RegistryLock
     """Registry version lock from workflow definition. Required and must be non-empty."""
 

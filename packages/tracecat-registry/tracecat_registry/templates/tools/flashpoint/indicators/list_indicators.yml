@@ -1,0 +1,43 @@
+type: action
+definition:
+  title: "List technical indicators"
+  description: "Retrieve a page of Flashpoint technical intelligence indicators."
+  display_group: Flashpoint (Ignite)
+  doc_url: https://www.elastic.co/docs/reference/integrations/ti_flashpoint
+  namespace: tools.flashpoint
+  name: list_indicators
+  secrets:
+    - name: flashpoint
+      keys: [FLASHPOINT_API_TOKEN]
+  expects:
+    size:
+      type: int | None
+      description: "Number of indicators per page."
+      default: null
+    from:
+      type: int | None
+      description: "Zero-based index of the first indicator to return."
+      default: null
+    sort:
+      type: str | None
+      description: "Sort order, for example modified_at:asc."
+      default: null
+    modified_after:
+      type: str | None
+      description: "Return indicators modified after this UTC timestamp (ISO 8601)."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.flashpoint.io/technical-intelligence/v2/indicators
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.flashpoint.FLASHPOINT_API_TOKEN }}
+          Accept: application/json
+        params:
+          size: ${{ inputs.size }}
+          from: ${{ inputs.from }}
+          sort: ${{ inputs.sort }}
+          modified_after: ${{ inputs.modified_after }}
+  returns: ${{ steps.request.result }}

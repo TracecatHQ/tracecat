@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Literal, cast, get_args
+from typing import Literal, get_args
 
 import sqlalchemy as sa
 from sqlalchemy import func, select
@@ -129,7 +129,7 @@ class BuiltinAgentSessionViewsService(BaseWorkspaceService):
     def _parse(view_id: str) -> BuiltinAgentSessionViewId:
         if view_id not in BUILTIN_AGENT_SESSION_VIEW_IDS:
             raise TracecatNotFoundError("Session view not found")
-        return cast(BuiltinAgentSessionViewId, view_id)
+        return view_id
 
     def _require_user(self) -> uuid.UUID:
         if self._user_id is None:
@@ -169,7 +169,7 @@ class BuiltinAgentSessionViewsService(BaseWorkspaceService):
             )
         ).tuples()
         return {
-            cast(BuiltinAgentSessionViewId, view_id): position
+            view_id: position
             for view_id, position in rows
             if view_id in BUILTIN_AGENT_SESSION_VIEW_IDS
         }

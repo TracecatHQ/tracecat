@@ -8,7 +8,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
 from tracecat.agent.common.types import MCPToolDefinition
@@ -226,6 +225,9 @@ async def resolve_resource_tool_call(
         ToolError: If the tool needs approval, is not granted, or its
             arguments are rejected.
     """
+    # Lazy: keeps fastmcp out of workers that only build resource tools.
+    from fastmcp.exceptions import ToolError
+
     if tool_name in claims.deferred_actions:
         raise ToolError(f"Tool '{tool_name}' requires approval")
     # The signed grant is the only authority; the name is just its key.

@@ -7,11 +7,19 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NamedTuple
 
-from tracecat.agent.skill.types import SkillMcpGrant
+from pydantic import BaseModel
 
 if TYPE_CHECKING:
     from tracecat.agent.common.types import MCPStdioServerConfig
+    from tracecat.agent.skill.types import SkillMcpGrant
     from tracecat.integrations.schemas import MCPToolSummary
+
+
+class AgentPresetVersionRef(BaseModel):
+    """A preset and the version of it an agent runs."""
+
+    preset_id: uuid.UUID
+    preset_version_id: uuid.UUID
 
 
 @dataclass(frozen=True, slots=True)

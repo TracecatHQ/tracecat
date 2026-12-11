@@ -55,6 +55,8 @@ interface ConfirmDestructiveDialogProps {
    * Label for the confirmation button. Defaults to "Delete".
    */
   confirmLabel?: string
+  /** Disable confirmation while advisory context is still loading. */
+  confirmDisabled?: boolean
   /**
    * When set, a matching phrase opens this extra confirmation step instead of
    * confirming immediately.
@@ -89,6 +91,7 @@ export function ConfirmDestructiveDialog({
   title,
   description,
   confirmLabel = "Delete",
+  confirmDisabled = false,
   finalStep,
   isPending = false,
   onConfirm,
@@ -218,7 +221,7 @@ export function ConfirmDestructiveDialog({
           </AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
-            disabled={isPending || !matches}
+            disabled={isPending || confirmDisabled || !matches}
             onClick={(event) => {
               event.preventDefault()
               void handleConfirm()

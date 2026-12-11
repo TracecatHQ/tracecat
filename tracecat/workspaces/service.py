@@ -34,6 +34,7 @@ from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
+from tracecat.workspaces.delete_hooks import run_workspace_delete_hooks
 from tracecat.workspaces.schemas import (
     WorkspaceSearch,
     WorkspaceUpdate,
@@ -363,23 +364,31 @@ class WorkspaceService(BaseOrgService):
             scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-service"],
         )
 
-        # Delete Temporal schedules before workspace deletion
-        schedule_service = WorkflowSchedulesService(
-            session=self.session, role=bootstrap_role
-        )
-        for schedule in await schedule_service.list_schedules():
-            # The workspace's workflow history goes with it, so record nothing.
-            async with schedule_service.events.recording_update(
-                WorkflowUUID.new(schedule.workflow_id), frozenset()
-            ):
-                await schedule_service.delete_schedule(schedule.id, commit=False)
+        try:
+            # Run extension delete hooks inside the workspace-deletion transaction
+            # before irreversible external cleanup (Temporal schedules) or row deletion.
+            await run_workspace_delete_hooks(self.session, workspace.id)
 
-        case_fields_service = CaseFieldsService(
-            session=self.session, role=bootstrap_role
-        )
-        await case_fields_service.drop_workspace_schema()
-        await self.session.delete(workspace)
-        await self.session.commit()
+            # Delete Temporal schedules before workspace deletion
+            schedule_service = WorkflowSchedulesService(
+                session=self.session, role=bootstrap_role
+            )
+            for schedule in await schedule_service.list_schedules():
+                # The workspace's workflow history goes with it, so record nothing.
+                async with schedule_service.events.recording_update(
+                    WorkflowUUID.new(schedule.workflow_id), frozenset()
+                ):
+                    await schedule_service.delete_schedule(schedule.id, commit=False)
+
+            case_fields_service = CaseFieldsService(
+                session=self.session, role=bootstrap_role
+            )
+            await case_fields_service.drop_workspace_schema()
+            await self.session.delete(workspace)
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            raise
 
     async def search_workspaces(self, params: WorkspaceSearch) -> Sequence[Workspace]:
         """Search workspaces visible to the current actor."""

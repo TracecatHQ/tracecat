@@ -3,21 +3,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Literal, NamedTuple, TypeGuard
+from typing import TYPE_CHECKING
 
-import orjson
 import sqlalchemy as sa
-from azure.identity.aio import ClientSecretCredential
-from google.auth.transport.requests import Request as GoogleAuthRequest
-from google.oauth2 import service_account
 from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from tracecat_ee.secrets.resolver import resolve_external_references
 from tracecat_registry._internal import secrets as registry_secrets
 
 from tracecat.agent.access.service import AgentModelAccessService
@@ -44,6 +39,25 @@ from tracecat.agent.default_model import (
     resolve_legacy_default_model,
     resolve_org_default_model,
 )
+from tracecat.agent.gateway_credentials import (
+    _refresh_vertex_token as _refresh_vertex_token,
+)
+from tracecat.agent.gateway_credentials import (
+    augment_runtime_provider_credentials,
+    catalog_target_credentials,
+    get_org_provider_credentials,
+    org_credential_secret_name,
+    workspace_credential_secret_name,
+)
+from tracecat.agent.gateway_credentials import (
+    get_catalog_credentials as load_catalog_credentials,
+)
+from tracecat.agent.gateway_credentials import (
+    get_workspace_provider_credentials as load_workspace_provider_credentials,
+)
+from tracecat.agent.gateway_credentials import (
+    resolve_azure_ad_token as _resolve_azure_ad_token,
+)
 from tracecat.agent.gateway_providers import (
     GATEWAY_PROVIDER_SPECS,
     is_builtin_gateway_provider,
@@ -62,7 +76,6 @@ from tracecat.agent.schemas import (
     ProviderCredentialConfig,
 )
 from tracecat.agent.types import AgentConfig
-from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.db.models import (
@@ -74,7 +87,6 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.exceptions import (
-    AgentModelNotEnabledError,
     AgentProviderCredentialsNotFoundError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
@@ -83,225 +95,24 @@ from tracecat.integrations.aws_assume_role import build_workspace_external_id
 from tracecat.logger import logger
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
-from tracecat.secrets.encryption import decrypt_keyvalues, decrypt_value
 from tracecat.secrets.enums import SecretType
 from tracecat.secrets.schemas import (
     SecretCreate,
     SecretKeyValue,
-    SecretSearch,
     SecretUpdate,
 )
-from tracecat.secrets.service import (
-    SecretsService,
-    build_external_secret_reference,
-    is_external_reference,
-)
+from tracecat.secrets.service import SecretsService
 from tracecat.service import BaseOrgService
 from tracecat.settings.schemas import SettingCreate, SettingUpdate, ValueType
 from tracecat.settings.service import SettingsService
 from tracecat.tiers.entitlements import check_entitlement
-from tracecat.tiers.enums import Entitlement
 
 if TYPE_CHECKING:
     from types_boto3_bedrock.client import BedrockClient
 
-_AWS_ASSUME_ROLE_EXTERNAL_ID_SECRET_KEY = "TRACECAT_AWS_EXTERNAL_ID"
 _BEDROCK_ROLE_WORKSPACE_LIMIT = 25
-_VERTEX_BEARER_TOKEN_KEY = "VERTEX_AI_BEARER_TOKEN"
-_GOOGLE_CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
-_AZURE_COGNITIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 _DEFAULT_MODEL_SETTING_KEY = "agent_default_model"
 _DEFAULT_MODEL_CATALOG_ID_SETTING_KEY = "agent_default_model_catalog_id"
-CloudProviderSlug = Literal["bedrock", "azure_openai", "azure_ai", "vertex_ai"]
-
-
-class CloudTargetKey(NamedTuple):
-    metadata_key: str
-    credential_key: str
-
-
-_CLOUD_PROVIDER_TARGET_KEYS: dict[CloudProviderSlug, tuple[CloudTargetKey, ...]] = {
-    "bedrock": (
-        CloudTargetKey("inference_profile_id", "AWS_INFERENCE_PROFILE_ID"),
-        CloudTargetKey("model_id", "AWS_MODEL_ID"),
-        CloudTargetKey("use_converse", "AWS_BEDROCK_USE_CONVERSE"),
-    ),
-    "azure_openai": (CloudTargetKey("deployment_name", "AZURE_DEPLOYMENT_NAME"),),
-    "azure_ai": (CloudTargetKey("azure_ai_model_name", "AZURE_AI_MODEL_NAME"),),
-    "vertex_ai": (CloudTargetKey("vertex_model", "VERTEX_AI_MODEL"),),
-}
-_LEGACY_CUSTOM_PROVIDER_CONFIG_KEYS = frozenset(
-    {
-        "CUSTOM_MODEL_PROVIDER_API_KEY",
-        "CUSTOM_MODEL_PROVIDER_BASE_URL",
-        "CUSTOM_MODEL_PROVIDER_MODEL_NAME",
-        "CUSTOM_MODEL_PROVIDER_PASSTHROUGH",
-    }
-)
-# Placeholder ``model_name`` the v2 backfill writes on the single legacy
-# custom-provider catalog row (see
-# ``96470fdcc686_v2_backfill_catalog_and_access`` / ``CUSTOM_PROVIDER_MODEL_NAME``).
-# The row is a stand-in for the migrated provider, so its real upstream model
-# name lives in the provider blob, not on the row.
-_LEGACY_CUSTOM_PROVIDER_PLACEHOLDER_MODEL_NAME = "custom"
-
-
-def _is_cloud_provider(slug: str) -> TypeGuard[CloudProviderSlug]:
-    return slug in _CLOUD_PROVIDER_TARGET_KEYS
-
-
-def _is_legacy_custom_provider_config(payload: Mapping[object, object]) -> bool:
-    """Return true for migrated env-var-shaped custom provider config."""
-    return any(key in payload for key in _LEGACY_CUSTOM_PROVIDER_CONFIG_KEYS)
-
-
-def _legacy_custom_provider_credentials(
-    payload: Mapping[object, object],
-) -> dict[str, str]:
-    """Extract runtime credential keys from migrated custom provider config."""
-    credentials: dict[str, str] = {}
-    for key in _LEGACY_CUSTOM_PROVIDER_CONFIG_KEYS:
-        value = payload.get(key)
-        if isinstance(value, str) and value:
-            credentials[key] = value
-    return credentials
-
-
-def _decrypt_custom_provider_config(
-    provider_row: AgentCustomProvider,
-) -> dict[str, str]:
-    """Decrypt an ``AgentCustomProvider.encrypted_config`` blob.
-
-    Handles the two on-disk formats the column may carry:
-
-    - **CRUD-path.** ``encrypt_value(orjson.dumps({"api_key": ..., "custom_headers": ...}))``
-      — written by ``AgentCustomProviderService.create_provider`` /
-      ``update_provider``.
-    - **Migration-path.** Raw ``encrypt_keyvalues(list[SecretKeyValue])`` blob
-      copied byte-for-byte from the legacy
-      ``agent-custom-model-provider-credentials`` org secret by the v2
-      backfill.
-
-    Returns ``{}`` on decrypt failure rather than raising so callers can
-    still surface plaintext columns. Errors are logged so operators can
-    spot rotation drift.
-    """
-    if provider_row.encrypted_config is None:
-        return {}
-
-    key = get_db_encryption_key()
-    credentials: dict[str, str] = {}
-
-    try:
-        plain = decrypt_value(provider_row.encrypted_config, key=key)
-        payload = orjson.loads(plain)
-        if isinstance(payload, dict):
-            if _is_legacy_custom_provider_config(payload):
-                return _legacy_custom_provider_credentials(payload)
-            api_key = payload.get("api_key")
-            if isinstance(api_key, str) and api_key:
-                credentials["CUSTOM_MODEL_PROVIDER_API_KEY"] = api_key
-            base_url = payload.get("base_url")
-            if isinstance(base_url, str) and base_url:
-                credentials["CUSTOM_MODEL_PROVIDER_BASE_URL"] = base_url
-            model_name = payload.get("model_name")
-            if isinstance(model_name, str) and model_name:
-                credentials["CUSTOM_MODEL_PROVIDER_MODEL_NAME"] = model_name
-            passthrough = payload.get("passthrough")
-            if isinstance(passthrough, bool):
-                credentials["CUSTOM_MODEL_PROVIDER_PASSTHROUGH"] = (
-                    "true" if passthrough else "false"
-                )
-            elif isinstance(passthrough, str) and passthrough:
-                credentials["CUSTOM_MODEL_PROVIDER_PASSTHROUGH"] = passthrough
-            return credentials
-    except Exception:
-        pass
-
-    try:
-        decrypted = decrypt_keyvalues(provider_row.encrypted_config, key=key)
-        for kv in decrypted:
-            credentials[kv.key] = kv.value.get_secret_value()
-    except Exception:
-        logger.exception(
-            "Failed to decrypt custom provider encrypted_config",
-            custom_provider_id=str(provider_row.id),
-        )
-        return {}
-    return credentials
-
-
-def _refresh_vertex_token(credentials_blob: str) -> str:
-    """Synchronous helper that refreshes a Vertex AI SA token.
-
-    Isolated so it can be called via ``asyncio.to_thread``.
-    """
-    creds = service_account.Credentials.from_service_account_info(
-        orjson.loads(credentials_blob),
-        scopes=[_GOOGLE_CLOUD_SCOPE],
-    )
-    creds.refresh(GoogleAuthRequest())
-    return creds.token
-
-
-async def _resolve_vertex_bearer_token(
-    credentials: dict[str, str],
-) -> dict[str, str]:
-    """Resolve the Vertex AI bearer token off-thread and inject it into the credentials dict.
-
-    The result is cached by the upstream ``aiocache`` TTL cache in
-    ``credentials.py``, so the blocking ``refresh()`` round-trip only
-    happens once per cache window (~60 s by default).
-    """
-    blob = credentials["GOOGLE_API_CREDENTIALS"]
-    token = await asyncio.to_thread(_refresh_vertex_token, blob)
-    augmented = credentials.copy()
-    augmented[_VERTEX_BEARER_TOKEN_KEY] = token
-    return augmented
-
-
-async def _resolve_azure_ad_token(
-    credentials: dict[str, str],
-) -> dict[str, str]:
-    """Resolve an Azure Entra bearer token from client credentials."""
-    tenant_id = credentials.get("AZURE_TENANT_ID")
-    client_id = credentials.get("AZURE_CLIENT_ID")
-    client_secret = credentials.get("AZURE_CLIENT_SECRET")
-    configured = {
-        "AZURE_TENANT_ID": tenant_id,
-        "AZURE_CLIENT_ID": client_id,
-        "AZURE_CLIENT_SECRET": client_secret,
-    }
-    present_keys = [key for key, value in configured.items() if value]
-    if not present_keys:
-        return credentials
-    if len(present_keys) != len(configured):
-        raise ValueError(
-            "Azure Entra client credentials require AZURE_TENANT_ID, "
-            "AZURE_CLIENT_ID, and AZURE_CLIENT_SECRET."
-        )
-    assert tenant_id is not None
-    assert client_id is not None
-    assert client_secret is not None
-
-    credential = ClientSecretCredential(
-        tenant_id=tenant_id,
-        client_id=client_id,
-        client_secret=client_secret,
-    )
-    try:
-        token = await credential.get_token(_AZURE_COGNITIVE_SCOPE)
-    except Exception as exc:
-        raise ValueError(
-            "Failed to acquire Azure Entra token from client credentials."
-        ) from exc
-    finally:
-        with contextlib.suppress(Exception):
-            await credential.close()
-
-    augmented = credentials.copy()
-    augmented["AZURE_AD_TOKEN"] = token.token
-    return augmented
 
 
 class AgentManagementService(BaseOrgService):
@@ -324,17 +135,14 @@ class AgentManagementService(BaseOrgService):
 
     def _get_credential_secret_name(self, provider: str) -> str:
         """Get the standardized secret name for a provider's credentials."""
-        return f"agent-{provider}-credentials"
+        return org_credential_secret_name(provider)
 
     def _get_workspace_credential_secret_name(self, provider: str) -> str:
         """Get the workspace secret name for a provider's credentials.
 
         Maps agent provider names to workspace secret names used by the registry.
         """
-        provider_to_secret = {
-            "bedrock": "amazon_bedrock",
-        }
-        return provider_to_secret.get(provider, provider)
+        return workspace_credential_secret_name(provider)
 
     async def _stage_org_setting_value(self, *, key: str, value: str) -> None:
         """Stage a create-or-update for an org setting without committing.
@@ -650,13 +458,12 @@ class AgentManagementService(BaseOrgService):
     @require_scope("agent:read")
     async def get_provider_credentials(self, provider: str) -> dict[str, str] | None:
         """Get decrypted credentials for an AI provider at organization level."""
-        secret_name = self._get_credential_secret_name(provider)
-        try:
-            secret = await self.secrets_service.get_org_secret_by_name(secret_name)
-            decrypted_keys = self.secrets_service.decrypt_keys(secret.encrypted_keys)
-            return {kv.key: kv.value.get_secret_value() for kv in decrypted_keys}
-        except TracecatNotFoundError:
-            return None
+        return await get_org_provider_credentials(
+            self.session,
+            role=self.role,
+            provider=provider,
+            secrets_service=self.secrets_service,
+        )
 
     @require_scope("agent:read")
     async def get_workspace_provider_credentials(
@@ -667,51 +474,24 @@ class AgentManagementService(BaseOrgService):
 
         Commits the caller's session before resolving an external reference.
         """
-        secret_name = self._get_workspace_credential_secret_name(provider)
-        secrets = await self.secrets_service.search_secrets(
-            SecretSearch(names={secret_name}, environment=DEFAULT_SECRETS_ENVIRONMENT)
+        return await load_workspace_provider_credentials(
+            self.session,
+            role=self.role,
+            provider=provider,
+            secrets_service=self.secrets_service,
+            check_entitlement_fn=check_entitlement,
         )
-        if not secrets:
-            return None
-        secret = secrets[0]
-        if is_external_reference(secret):
-            await check_entitlement(
-                self.session,
-                self.role,
-                Entitlement.EXTERNAL_SECRET_STORES,
-                use_cache=False,
-            )
-            reference = build_external_secret_reference(secret)
-            # Release the DB connection before the remote call.
-            await self.session.commit()
-            values = await resolve_external_references([reference])
-            return values.get(secret_name)
-        decrypted_keys = self.secrets_service.decrypt_keys(secret.encrypted_keys)
-        return {kv.key: kv.value.get_secret_value() for kv in decrypted_keys}
 
     async def _augment_runtime_provider_credentials(
         self, provider: str, credentials: dict[str, str]
     ) -> dict[str, str]:
         """Augment provider credentials with runtime-only values when required."""
-        match provider:
-            case "bedrock" if (
-                "AWS_ROLE_ARN" in credentials
-                and self.role.workspace_id is not None
-                and _AWS_ASSUME_ROLE_EXTERNAL_ID_SECRET_KEY not in credentials
-            ):
-                runtime_credentials = credentials.copy()
-                runtime_credentials[_AWS_ASSUME_ROLE_EXTERNAL_ID_SECRET_KEY] = (
-                    build_workspace_external_id(self.role.workspace_id)
-                )
-                return runtime_credentials
-            case "vertex_ai" if "GOOGLE_API_CREDENTIALS" in credentials:
-                return await _resolve_vertex_bearer_token(credentials)
-            case "azure_openai" | "azure_ai" if not credentials.get(
-                "AZURE_API_KEY"
-            ) and not credentials.get("AZURE_AD_TOKEN"):
-                return await _resolve_azure_ad_token(credentials)
-            case _:
-                return credentials
+        return await augment_runtime_provider_credentials(
+            provider,
+            credentials,
+            workspace_id=self.role.workspace_id,
+            resolve_azure_ad_token_fn=_resolve_azure_ad_token,
+        )
 
     async def get_runtime_provider_credentials(
         self, provider: str
@@ -733,164 +513,20 @@ class AgentManagementService(BaseOrgService):
 
     def _catalog_target_credentials(self, row: AgentCatalog) -> dict[str, str]:
         """Project cloud catalog target metadata into runtime credential keys."""
-        if not _is_cloud_provider(row.model_provider):
-            return {}
-        target_keys = _CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
-        metadata = row.model_metadata if isinstance(row.model_metadata, dict) else {}
-        credentials: dict[str, str] = {}
-        for spec in target_keys:
-            value = metadata.get(spec.metadata_key)
-            if isinstance(value, bool):
-                credentials[spec.credential_key] = "true" if value else "false"
-            elif isinstance(value, str) and value:
-                credentials[spec.credential_key] = value
-        return credentials
-
-    def _catalog_encrypted_target_credentials(
-        self,
-        row: AgentCatalog,
-    ) -> dict[str, str]:
-        """Decrypt migrated catalog config for cloud target keys only."""
-        if not _is_cloud_provider(row.model_provider) or row.encrypted_config is None:
-            return {}
-        target_keys = _CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
-        allowed_keys = {spec.credential_key for spec in target_keys}
-        try:
-            decrypted = decrypt_keyvalues(
-                row.encrypted_config,
-                key=get_db_encryption_key(),
-            )
-        except Exception:
-            logger.exception(
-                "Failed to decrypt catalog target fallback",
-                catalog_id=str(row.id),
-                model_provider=row.model_provider,
-            )
-            return {}
-        return {
-            kv.key: kv.value.get_secret_value()
-            for kv in decrypted
-            if kv.key in allowed_keys and kv.value.get_secret_value()
-        }
-
-    async def _get_cloud_catalog_credentials(
-        self,
-        row: AgentCatalog,
-    ) -> dict[str, str] | None:
-        """Merge live provider secrets with catalog target metadata."""
-        credentials = await self.get_provider_credentials(row.model_provider)
-        if credentials is None:
-            return None
-
-        target_credentials = self._catalog_target_credentials(row)
-        if not target_credentials:
-            target_credentials = self._catalog_encrypted_target_credentials(row)
-        runtime_credentials = credentials | target_credentials
-        return await self._augment_runtime_provider_credentials(
-            row.model_provider,
-            runtime_credentials,
-        )
+        return catalog_target_credentials(row)
 
     async def get_catalog_credentials(
         self, catalog_id: uuid.UUID
     ) -> dict[str, str] | None:
-        """Load credentials for a catalog row, augmented for runtime consumers.
-
-        Dispatches on the row shape:
-
-        - **Custom-model-provider rows** (``custom_provider_id`` set): read
-          from the linked ``AgentCustomProvider`` row. Plaintext columns
-          (``base_url``, ``passthrough``) are the source of truth; the
-          row's ``encrypted_config`` carries the API key. A real per-model
-          catalog row's ``model_name`` is authoritative and overrides any
-          model name the provider blob carries (legacy backfill blobs share
-          one model name across every row pointing at the provider, which
-          would otherwise collapse all selections to a single model). The one
-          exception is the legacy backfill row, whose ``model_name`` is the
-          ``"custom"`` placeholder — for it the blob's model name stays
-          authoritative. The v2 backfill also writes a legacy-format copy of
-          the blob onto the catalog row itself, but we intentionally ignore
-          that here so post-CRUD rotations aren't shadowed by stale migration
-          state.
-
-        - **Cloud rows** (Bedrock / Azure / Vertex): use the live
-          ``agent-{provider}-credentials`` secret as the credential source of
-          truth. Catalog metadata supplies invocation target keys; migrated
-          ``encrypted_config`` is only a fallback for those target keys.
-
-        - **Platform rows** or any row without ``encrypted_config`` fall
-          back to ``get_runtime_provider_credentials(provider)`` so direct
-          providers (OpenAI / Anthropic / Gemini) keep working.
-        """
-        stmt = select(AgentCatalog).where(
-            AgentCatalog.id == catalog_id,
-            sa.or_(
-                AgentCatalog.organization_id.is_(None),
-                AgentCatalog.organization_id == self.organization_id,
-            ),
-        )
-        row = (await self.session.execute(stmt)).scalar_one_or_none()
-        if row is None:
-            return None
-
+        """Load credentials for a catalog row, augmented for runtime consumers."""
         access_svc = AgentModelAccessService(session=self.session, role=self.role)
-        if not await access_svc.is_catalog_enabled(
-            catalog_id,
-            workspace_id=self.role.workspace_id,
-        ):
-            raise AgentModelNotEnabledError(
-                f"Catalog row {catalog_id!s} is not enabled for this workspace"
-            )
-
-        if row.custom_provider_id is not None:
-            provider_row = (
-                await self.session.execute(
-                    select(AgentCustomProvider).where(
-                        AgentCustomProvider.id == row.custom_provider_id,
-                        AgentCustomProvider.organization_id == self.organization_id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if provider_row is None:
-                return None
-
-            credentials = _decrypt_custom_provider_config(provider_row)
-            if provider_row.base_url:
-                credentials["CUSTOM_MODEL_PROVIDER_BASE_URL"] = provider_row.base_url
-            credentials["CUSTOM_MODEL_PROVIDER_PASSTHROUGH"] = (
-                "true" if provider_row.passthrough else "false"
-            )
-            # Pin the selected row's model_name so the shared provider blob
-            # can't override it. The legacy backfill row is the exception: its
-            # "custom" placeholder isn't a real model, so leave the blob's
-            # model name in place for that row.
-            if row.model_name != _LEGACY_CUSTOM_PROVIDER_PLACEHOLDER_MODEL_NAME:
-                credentials["CUSTOM_MODEL_PROVIDER_MODEL_NAME"] = row.model_name
-            return credentials or None
-
-        if _is_cloud_provider(row.model_provider):
-            return await self._get_cloud_catalog_credentials(row)
-
-        if row.encrypted_config is None:
-            # Direct-provider platform row — delegate to legacy secret lookup.
-            return await self.get_runtime_provider_credentials(row.model_provider)
-
-        try:
-            decrypted = decrypt_keyvalues(
-                row.encrypted_config,
-                key=get_db_encryption_key(),
-            )
-        except Exception:
-            logger.exception(
-                "Failed to decrypt catalog encrypted_config",
-                catalog_id=str(row.id),
-                model_provider=row.model_provider,
-            )
-            return None
-
-        credentials = {kv.key: kv.value.get_secret_value() for kv in decrypted}
-        return await self._augment_runtime_provider_credentials(
-            row.model_provider, credentials
+        return await load_catalog_credentials(
+            self.session,
+            role=self.role,
+            catalog_id=catalog_id,
+            secrets_service=self.secrets_service,
+            is_catalog_enabled_fn=access_svc.is_catalog_enabled,
+            resolve_azure_ad_token_fn=_resolve_azure_ad_token,
         )
 
     @staticmethod
@@ -1289,6 +925,7 @@ class AgentManagementService(BaseOrgService):
         preset_version_id: uuid.UUID | None = None,
         preset_version: int | None = None,
         prune_tool_tunnels: bool = True,
+        environment: str = DEFAULT_SECRETS_ENVIRONMENT,
         resolve_subagents: bool = True,
     ) -> AsyncIterator[AgentConfig]:
         """Yield an agent preset configuration with provider credentials loaded.
@@ -1306,6 +943,7 @@ class AgentManagementService(BaseOrgService):
             prune_tool_tunnels: Drop tool tunnels for tools the version no
                 longer grants. Pass False when the caller overrides actions
                 and prunes afterwards.
+            environment: Secrets/variables environment used by run-time gates.
             resolve_subagents: Resolve attached subagent refs against child
                 heads. Pass False when the caller immediately resolves subagents
                 in its own preparation step.
@@ -1321,6 +959,7 @@ class AgentManagementService(BaseOrgService):
             preset_version_id=preset_version_id,
             preset_version=preset_version,
             prune_tool_tunnels=prune_tool_tunnels,
+            environment=environment,
             resolve_subagents=resolve_subagents,
         )
 

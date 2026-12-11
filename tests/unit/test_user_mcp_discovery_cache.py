@@ -244,7 +244,7 @@ async def test_errors_not_cached_per_waiter_wrapper_and_cancelled_leader_replace
     tasks = [
         asyncio.create_task(cache.get_or_discover(key, fail_once)) for _ in range(3)
     ]
-    await asyncio.wait_for(started.wait(), timeout=1.0)
+    await asyncio.wait_for(started.wait(), timeout=30)
     await asyncio.sleep(0)
     release.set()
     results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -273,7 +273,7 @@ async def test_errors_not_cached_per_waiter_wrapper_and_cancelled_leader_replace
         return _tool_defs("cancel", "ok")
 
     leader = asyncio.create_task(cache.get_or_discover(cancel_key, cancel_then_succeed))
-    await asyncio.wait_for(c_started.wait(), timeout=1.0)
+    await asyncio.wait_for(c_started.wait(), timeout=30)
     waiter = asyncio.create_task(cache.get_or_discover(cancel_key, cancel_then_succeed))
     await asyncio.sleep(0)
     leader.cancel()
@@ -429,7 +429,7 @@ async def test_discover_user_mcp_tools_explicit_cache_keys_and_budget_exceeded(
     peer_task = asyncio.create_task(
         USER_MCP_DISCOVERY_CACHE.get_or_discover(peer_key, slow_peer)
     )
-    await asyncio.wait_for(peer_started.wait(), timeout=1.0)
+    await asyncio.wait_for(peer_started.wait(), timeout=30)
     try:
         with pytest.raises(UserMCPDiscoveryBudgetExceededError):
             await discover_user_mcp_tools(

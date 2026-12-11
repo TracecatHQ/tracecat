@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: "List Compass devices"
+  description: "List device infection events in Compass. Requires the Enterprise ATO API entitlement."
+  display_group: SpyCloud (Compass)
+  doc_url: https://docs.spycloud.com/public-sc/reference/eap-list-all-compass-devices
+  namespace: tools.spycloud
+  name: list_all_compass_devices
+  secrets:
+    - name: spycloud
+      keys: [SPYCLOUD_API_KEY]
+  expects:
+    source_id:
+      type: int | None
+      description: "Filter based on a particular breach source."
+      default: null
+    since:
+      type: str | None
+      description: "Start of the date range on spycloud_publish_date."
+      default: null
+    until:
+      type: str | None
+      description: "End of the date range on spycloud_publish_date."
+      default: null
+    since_infected:
+      type: str | None
+      description: "Start of the date range on infected_time."
+      default: null
+    until_infected:
+      type: str | None
+      description: "End of the date range on infected_time."
+      default: null
+    salt:
+      type: str | None
+      description: "Optional 10 to 24 character high-entropy salt if hashing is enabled for the API key."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.spycloud.io/enterprise-v2/compass/devices
+        method: GET
+        headers:
+          X-API-KEY: ${{ SECRETS.spycloud.SPYCLOUD_API_KEY }}
+        params:
+          source_id: ${{ inputs.source_id }}
+          since: ${{ inputs.since }}
+          until: ${{ inputs.until }}
+          since_infected: ${{ inputs.since_infected }}
+          until_infected: ${{ inputs.until_infected }}
+          salt: ${{ inputs.salt }}
+  returns: ${{ steps.request.result }}

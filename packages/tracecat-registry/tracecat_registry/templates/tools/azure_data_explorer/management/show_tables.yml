@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: "Show tables"
+  description: "Run the read-only .show tables command for an Azure Data Explorer database."
+  display_group: Microsoft (Azure Data Explorer)
+  doc_url: https://learn.microsoft.com/en-us/kusto/management/show-tables-command?view=azure-data-explorer
+  namespace: tools.azure_data_explorer
+  name: show_tables
+  secrets:
+    - name: azure_data_explorer
+      keys: [AZURE_DATA_EXPLORER_ACCESS_TOKEN]
+  expects:
+    base_url:
+      type: str | None
+      description: "Azure Data Explorer cluster URL without a trailing slash."
+      default: null
+    db:
+      type: str
+      description: "The name of the database that is the target of the command."
+    x_ms_client_request_id:
+      type: str | None
+      description: "A unique identifier for the request."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_data_explorer.base_url }}/v1/rest/mgmt
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_data_explorer.AZURE_DATA_EXPLORER_ACCESS_TOKEN }}
+          Accept: application/json
+          x-ms-client-request-id: ${{ inputs.x_ms_client_request_id }}
+          Content-Type: application/json; charset=utf-8
+          x-ms-readonly: "true"
+        payload:
+          db: ${{ inputs.db }}
+          csl: ".show tables"
+  returns: ${{ steps.request.result }}

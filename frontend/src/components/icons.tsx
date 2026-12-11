@@ -593,6 +593,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.azure_compute": createIconRenderer(AzureManagementIcon),
     "tools.azure_container_registry": createIconRenderer(AzureManagementIcon),
     "tools.azure_cosmos_db": createIconRenderer(AzureManagementIcon),
+    "tools.azure_data_explorer": createIconRenderer(AzureManagementIcon),
     "tools.azure_key_vault": createIconRenderer(AzureManagementIcon),
     "tools.azure_kubernetes_service": createIconRenderer(AzureManagementIcon),
     "tools.azure_network": createIconRenderer(AzureManagementIcon),
@@ -690,6 +691,12 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.recorded_future": createIconRenderer(RecordedFutureIcon),
     "tools.snowflake": createIconRenderer(SnowflakeIcon),
     "tools.zendesk": createIconRenderer(ZendeskIcon),
+    "tools.flashpoint": createCatalogIconRenderer("flashpoint_mcp"),
+    "tools.gurucul": createCatalogIconRenderer("gurucul", {
+      wrapperClassName: "dark:bg-white",
+    }),
+    "tools.salesforce": createCatalogIconRenderer("salesforce_mcp"),
+    "tools.spycloud": createCatalogIconRenderer("spycloud_mcp"),
     // MCP catalog raster brand marks reused for tool namespaces
     "tools.cloudflare_sdk": createCatalogIconRenderer("cloudflare_mcp"),
     "tools.cloudflare_waf": createCatalogIconRenderer("cloudflare_mcp"),

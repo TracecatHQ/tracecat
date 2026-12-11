@@ -1060,8 +1060,9 @@ export type AgentPresetChannelToolsRead = {
  */
 export type AgentPresetCreate = {
   instructions?: string | null
-  model_name: string
-  model_provider: string
+  inherit_default_model?: boolean
+  model_name?: string | null
+  model_provider?: string | null
   catalog_id?: string | null
   base_url?: string | null
   output_type?: OutputType | null
@@ -1096,8 +1097,9 @@ export type AgentPresetDirectoryItem = {
   slug: string
   description: string | null
   use_in_chat?: boolean
-  model_provider: string
-  model_name: string
+  inherit_default_model?: boolean
+  model_provider?: string | null
+  model_name?: string | null
   folder_id: string | null
   tags: Array<TagRead>
   tool_summary?: AgentPresetToolSummary
@@ -1117,8 +1119,9 @@ export type AgentPresetMoveToFolder = {
  */
 export type AgentPresetRead = {
   instructions?: string | null
-  model_name: string
-  model_provider: string
+  inherit_default_model?: boolean
+  model_name?: string | null
+  model_provider?: string | null
   catalog_id?: string | null
   base_url?: string | null
   output_type?: OutputType | null
@@ -1164,8 +1167,9 @@ export type AgentPresetReadMinimal = {
   slug: string
   description: string | null
   use_in_chat?: boolean
-  model_provider: string
-  model_name: string
+  inherit_default_model?: boolean
+  model_provider?: string | null
+  model_name?: string | null
   folder_id?: string | null
   tags?: Array<TagRead>
   current_version_id?: string | null
@@ -1341,6 +1345,7 @@ export type AgentPresetUpdate = {
   slug?: string | null
   description?: string | null
   instructions?: string | null
+  inherit_default_model?: boolean | null
   model_name?: string | null
   model_provider?: string | null
   catalog_id?: string | null
@@ -1415,8 +1420,9 @@ export type AgentPresetVersionDiff = {
  */
 export type AgentPresetVersionRead = {
   instructions?: string | null
-  model_name: string
-  model_provider: string
+  inherit_default_model?: boolean
+  model_name?: string | null
+  model_provider?: string | null
   catalog_id?: string | null
   base_url?: string | null
   output_type?: OutputType | null
@@ -1999,6 +2005,26 @@ export type AgentSettingsUpdate = {
   agent_auto_migrate_retired_models?: boolean
 }
 
+export type AgentSlotRead = {
+  category: string
+  category_name: string
+  required: boolean
+  active_skills: Array<string>
+  connections: Array<string>
+}
+
+export type AgentStatusRead = {
+  slug: string
+  name: string
+  description: string
+  starter_prompt?: string
+  installed?: boolean
+  ready: boolean
+  slots: Array<AgentSlotRead>
+  missing_slots?: Array<string>
+  needs_model?: boolean
+}
+
 /**
  * A message for the running turn, or to start a new turn if none runs.
  */
@@ -2295,6 +2321,8 @@ export type AssistantMessage = {
   stop_reason?: string | null
   session_id?: string | null
   uuid?: string | null
+  user_message_uuid?: string | null
+  user_message_uuids?: Array<string> | null
 }
 
 /**
@@ -3226,17 +3254,35 @@ export type CaseCriteria_Input = {
    */
   assignee_id?: Array<string | "unassigned" | "__UNASSIGNED__" | "me"> | null
   /**
+   * User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.
+   */
+  exclude_assignee_id?: Array<
+    string | "unassigned" | "__UNASSIGNED__" | "me"
+  > | null
+  /**
    * Users who created the case, or "me" for the requesting user. A case a workflow or agent created on a user's behalf counts as that user's. Scheduled, webhook, and other runs with no user record no creator, so their cases never match.
    */
   created_by?: Array<string | "me"> | null
   tags?: Array<string> | null
+  /**
+   * Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.
+   */
+  exclude_tags?: Array<string> | null
   dropdown?: Array<string> | null
+  /**
+   * Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.
+   */
+  exclude_dropdown?: Array<string> | null
   start_time?: string | null
   end_time?: string | null
   /**
    * Created within this window, ending at the time the query runs.
    */
   created_within?: RelativeTimeWindow | null
+  /**
+   * Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.
+   */
+  created_time_of_day?: TimeOfDayWindow | null
   updated_after?: string | null
   updated_before?: string | null
   /**
@@ -3285,17 +3331,35 @@ export type CaseCriteria_Output = {
    */
   assignee_id?: Array<string | "unassigned" | "__UNASSIGNED__" | "me"> | null
   /**
+   * User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.
+   */
+  exclude_assignee_id?: Array<
+    string | "unassigned" | "__UNASSIGNED__" | "me"
+  > | null
+  /**
    * Users who created the case, or "me" for the requesting user. A case a workflow or agent created on a user's behalf counts as that user's. Scheduled, webhook, and other runs with no user record no creator, so their cases never match.
    */
   created_by?: Array<string | "me"> | null
   tags?: Array<string> | null
+  /**
+   * Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.
+   */
+  exclude_tags?: Array<string> | null
   dropdown?: Array<string> | null
+  /**
+   * Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.
+   */
+  exclude_dropdown?: Array<string> | null
   start_time?: string | null
   end_time?: string | null
   /**
    * Created within this window, ending at the time the query runs.
    */
   created_within?: RelativeTimeWindow | null
+  /**
+   * Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.
+   */
+  created_time_of_day?: TimeOfDayWindow | null
   updated_after?: string | null
   updated_before?: string | null
   /**
@@ -3460,39 +3524,129 @@ export type CaseDropdownValueSet = {
 }
 
 /**
+ * Which changes count, by who made them and how.
+ *
+ * Changes recorded before change sets existed have no actor, so any actor
+ * or via filter skips them.
+ */
+export type CaseDurationActorFilter = {
+  /**
+   * Match only changes by these actor types. Empty matches any.
+   */
+  types?: Array<ChangeActorType>
+  /**
+   * Match only changes made this way: directly, via a workflow, or via an MCP client. Empty matches any.
+   */
+  via?: Array<CaseDurationChangeVia>
+  /**
+   * Match only a person's changes that replaced an agent's or a workflow's value (human overrides).
+   */
+  overrides_only?: boolean
+}
+
+export type CaseDurationAnchor_Input =
+  | CaseDurationEventAnchor
+  | CaseDurationChangeAnchor_Input
+
+export type CaseDurationAnchor_Output =
+  | CaseDurationEventAnchor
+  | CaseDurationChangeAnchor_Output
+
+/**
  * Strategies for choosing which matching event should anchor a duration.
  */
 export type CaseDurationAnchorSelection = "first" | "last"
 
 /**
- * Create payload for case duration records.
+ * What duration definitions this deployment can store.
  */
-export type CaseDurationCreate = {
+export type CaseDurationCapabilities = {
   /**
-   * Identifier of the case duration definition generating this duration.
+   * Whether definitions can use change anchors (kind: change). False until the upgrade finishes moving existing durations, about a day after upgrading; until then, writes with a change anchor are rejected and event anchors are stored as given.
    */
-  definition_id: string
-  /**
-   * Case event that started the duration, if available.
-   */
-  start_event_id?: string | null
-  /**
-   * Case event that ended the duration, if available.
-   */
-  end_event_id?: string | null
-  /**
-   * Timestamp when the duration began.
-   */
-  started_at?: string | null
-  /**
-   * Timestamp when the duration ended.
-   */
-  ended_at?: string | null
-  /**
-   * Total elapsed time between start and end timestamps.
-   */
-  duration?: string | null
+  change_anchors: boolean
 }
+
+/**
+ * A duration boundary on a change to one case field.
+ *
+ * For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
+ * matches the status changing from new to in progress. The value a change
+ * is from is the value it replaced, as recorded with the change.
+ */
+export type CaseDurationChangeAnchor_Input = {
+  /**
+   * A change anchor matches changes to one case field.
+   */
+  kind?: "change"
+  /**
+   * The field whose change to match: status, priority, severity, verdict, assignee, summary, description, payload or parent; field:<ref> for a custom field; tag:<tag_id> (true when added, false when removed); dropdown:<definition_id> (the option ID); task:*:<attribute> for an attribute of any task; or attachment:*, row:* or sub_case:* for any attachment, linked row or sub-case.
+   */
+  field: string
+  /**
+   * Match only changes from one of these values: the value the change replaced, as recorded with the change. Null in the list matches a field that had no value. Omit to match any value.
+   */
+  from_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes to one of these values. Null in the list matches the field being cleared. Omit to match any value.
+   */
+  to_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes by these actors. Omit to match any.
+   */
+  actor?: CaseDurationActorFilter | null
+  /**
+   * Skip the values a case or task was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only assignee, description, priority, severity, summary, verdict, custom fields (field:<ref>) and task:*:<attribute> for assignee, default_trigger_values, description, priority, response_action_id, title have values set at creation.
+   */
+  ignore_creation?: boolean
+  /**
+   * Whether to use the first or last matching change.
+   */
+  selection?: CaseDurationAnchorSelection
+}
+
+/**
+ * A duration boundary on a change to one case field.
+ *
+ * For example, ``field="status", from_values=["new"], to_values=["in_progress"]``
+ * matches the status changing from new to in progress. The value a change
+ * is from is the value it replaced, as recorded with the change.
+ */
+export type CaseDurationChangeAnchor_Output = {
+  /**
+   * A change anchor matches changes to one case field.
+   */
+  kind?: "change"
+  /**
+   * The field whose change to match: status, priority, severity, verdict, assignee, summary, description, payload or parent; field:<ref> for a custom field; tag:<tag_id> (true when added, false when removed); dropdown:<definition_id> (the option ID); task:*:<attribute> for an attribute of any task; or attachment:*, row:* or sub_case:* for any attachment, linked row or sub-case.
+   */
+  field: string
+  /**
+   * Match only changes from one of these values: the value the change replaced, as recorded with the change. Null in the list matches a field that had no value. Omit to match any value.
+   */
+  from_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes to one of these values. Null in the list matches the field being cleared. Omit to match any value.
+   */
+  to_values?: Array<ChangeValue> | null
+  /**
+   * Match only changes by these actors. Omit to match any.
+   */
+  actor?: CaseDurationActorFilter | null
+  /**
+   * Skip the values a case or task was created with, so only later changes match. For example, with to_values ["high"], a case created with high priority doesn't match until its priority changes. Only assignee, description, priority, severity, summary, verdict, custom fields (field:<ref>) and task:*:<attribute> for assignee, default_trigger_values, description, priority, response_action_id, title have values set at creation.
+   */
+  ignore_creation?: boolean
+  /**
+   * Whether to use the first or last matching change.
+   */
+  selection?: CaseDurationAnchorSelection
+}
+
+/**
+ * How a change was made, for an anchor's actor filter.
+ */
+export type CaseDurationChangeVia = "direct" | "workflow" | "mcp"
 
 /**
  * Create payload for case duration definitions.
@@ -3507,13 +3661,13 @@ export type CaseDurationDefinitionCreate = {
    */
   description?: string | null
   /**
-   * Event configuration that marks the start of the duration.
+   * The event or field change that starts the duration.
    */
-  start_anchor: CaseDurationEventAnchor
+  start_anchor: CaseDurationAnchor_Input
   /**
-   * Event configuration that marks the end of the duration.
+   * The event or field change that ends the duration.
    */
-  end_anchor: CaseDurationEventAnchor
+  end_anchor: CaseDurationAnchor_Input
 }
 
 /**
@@ -3529,13 +3683,13 @@ export type CaseDurationDefinitionRead = {
    */
   description?: string | null
   /**
-   * Event configuration that marks the start of the duration.
+   * The event or field change that starts the duration.
    */
-  start_anchor: CaseDurationEventAnchor
+  start_anchor: CaseDurationAnchor_Output
   /**
-   * Event configuration that marks the end of the duration.
+   * The event or field change that ends the duration.
    */
-  end_anchor: CaseDurationEventAnchor
+  end_anchor: CaseDurationAnchor_Output
   id: string
 }
 
@@ -3545,14 +3699,18 @@ export type CaseDurationDefinitionRead = {
 export type CaseDurationDefinitionUpdate = {
   name?: string | null
   description?: string | null
-  start_anchor?: CaseDurationEventAnchor | null
-  end_anchor?: CaseDurationEventAnchor | null
+  start_anchor?: CaseDurationAnchor_Input | null
+  end_anchor?: CaseDurationAnchor_Input | null
 }
 
 /**
  * Selection criteria describing an event boundary for a duration.
  */
 export type CaseDurationEventAnchor = {
+  /**
+   * An event anchor matches case events by type.
+   */
+  kind?: "event"
   /**
    * Case event type that should be matched for this anchor.
    */
@@ -3594,9 +3752,17 @@ export type CaseDurationEventFilters = {
 }
 
 /**
- * Read model for case duration records.
+ * A case's duration for one definition, computed from the case's events.
+ *
+ * ``id`` equals ``definition_id``. It is kept so clients that read it keep
+ * working.
  */
 export type CaseDurationRead = {
+  /**
+   * The duration definition's ID, the same as definition_id.
+   */
+  id: string
+  case_id: string
   /**
    * Identifier of the case duration definition generating this duration.
    */
@@ -3621,27 +3787,16 @@ export type CaseDurationRead = {
    * Total elapsed time between start and end timestamps.
    */
   duration?: string | null
-  id: string
-  case_id: string
 }
 
 /**
- * A per-case duration record's values.
+ * A stored per-case duration record's values.
+ *
+ * Historical: recorded by versions that stored durations. No longer
+ * written.
  */
 export type CaseDurationSnapshot = {
   definition_id: string
-  start_event_id?: string | null
-  end_event_id?: string | null
-  started_at?: string | null
-  ended_at?: string | null
-  duration?: string | null
-}
-
-/**
- * Patch payload for case duration records.
- */
-export type CaseDurationUpdate = {
-  definition_id?: string | null
   start_event_id?: string | null
   end_event_id?: string | null
   started_at?: string | null
@@ -4037,17 +4192,35 @@ export type CaseQuery = {
    */
   assignee_id?: Array<string | "unassigned" | "__UNASSIGNED__" | "me"> | null
   /**
+   * User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.
+   */
+  exclude_assignee_id?: Array<
+    string | "unassigned" | "__UNASSIGNED__" | "me"
+  > | null
+  /**
    * Users who created the case, or "me" for the requesting user. A case a workflow or agent created on a user's behalf counts as that user's. Scheduled, webhook, and other runs with no user record no creator, so their cases never match.
    */
   created_by?: Array<string | "me"> | null
   tags?: Array<string> | null
+  /**
+   * Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.
+   */
+  exclude_tags?: Array<string> | null
   dropdown?: Array<string> | null
+  /**
+   * Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.
+   */
+  exclude_dropdown?: Array<string> | null
   start_time?: string | null
   end_time?: string | null
   /**
    * Created within this window, ending at the time the query runs.
    */
   created_within?: RelativeTimeWindow | null
+  /**
+   * Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.
+   */
+  created_time_of_day?: TimeOfDayWindow | null
   updated_after?: string | null
   updated_before?: string | null
   /**
@@ -4232,17 +4405,35 @@ export type CaseSearchRequest = {
    */
   assignee_id?: Array<string | "unassigned" | "__UNASSIGNED__" | "me"> | null
   /**
+   * User IDs, "unassigned", or "me" to exclude. Excluding users keeps unassigned cases unless "unassigned" is also excluded.
+   */
+  exclude_assignee_id?: Array<
+    string | "unassigned" | "__UNASSIGNED__" | "me"
+  > | null
+  /**
    * Users who created the case, or "me" for the requesting user. A case a workflow or agent created on a user's behalf counts as that user's. Scheduled, webhook, and other runs with no user record no creator, so their cases never match.
    */
   created_by?: Array<string | "me"> | null
   tags?: Array<string> | null
+  /**
+   * Tag IDs, refs, or names to exclude. Matches cases that have none of the specified tags, including untagged cases.
+   */
+  exclude_tags?: Array<string> | null
   dropdown?: Array<string> | null
+  /**
+   * Dropdown definition_ref:option_ref selections to exclude. Matches cases with a different option or without the dropdown set.
+   */
+  exclude_dropdown?: Array<string> | null
   start_time?: string | null
   end_time?: string | null
   /**
    * Created within this window, ending at the time the query runs.
    */
   created_within?: RelativeTimeWindow | null
+  /**
+   * Filter by daily wall-clock creation time in an IANA timezone (for example business hours 09:00–17:00). Combines with date filters.
+   */
+  created_time_of_day?: TimeOfDayWindow | null
   updated_after?: string | null
   updated_before?: string | null
   /**
@@ -4266,6 +4457,10 @@ export type CaseSearchRequest = {
   include_rows?: boolean
   field_ids?: Array<string> | null
   include_durations?: boolean
+  /**
+   * Compute only these duration definitions; giving them turns on include_durations. Omit to compute every definition; unknown IDs are ignored.
+   */
+  duration_definition_ids?: Array<string> | null
   include_payload?: boolean
   payload_fields?: Array<string> | null
   payload_paths?: Array<Array<string>> | null
@@ -5236,6 +5431,11 @@ export type CatalogMappingSelection = {
   target_catalog_id: string
 }
 
+export type CategoryRead = {
+  id: string
+  name: string
+}
+
 /**
  * Who made a change. Every change has one of these actors.
  *
@@ -5298,6 +5498,8 @@ export type ChangeSetRead = {
    */
   tool_call_id?: string | null
 }
+
+export type ChangeValue = string | number | boolean | null
 
 /**
  * How the actor made a change, when not directly.
@@ -6093,6 +6295,108 @@ export type Condition_Output = {
   field: string
   op: FilterOp
   value?: FilterValue | null
+}
+
+/**
+ * One auth alternative and whether it is complete.
+ */
+export type ConnectionAuthRead = {
+  id: string
+  name: string
+  kind: "secret" | "oauth"
+  secret?: string | null
+  keys?: Array<string>
+  provider_id?: string | null
+  satisfied: boolean
+  missing_keys?: Array<string>
+}
+
+export type kind3 = "secret" | "oauth"
+
+/**
+ * A connection's computed status and what it needs.
+ */
+export type ConnectionRead = {
+  id: string
+  name: string
+  category: string
+  namespace: string
+  status: ConnectionStatus
+  auth: Array<ConnectionAuthRead>
+  settings_variable?: string | null
+  settings?: Array<ConnectionSettingRead>
+  unlocks_skills?: Array<string>
+  unlocks_workflows?: Array<string>
+  last_test?: ConnectionTestRead | null
+}
+
+/**
+ * One key of the connection's workspace variable.
+ */
+export type ConnectionSettingRead = {
+  key: string
+  name: string
+  required: boolean
+  placeholder?: string | null
+  is_set: boolean
+}
+
+/**
+ * Computed state of a connection.
+ */
+export type ConnectionStatus = "connected" | "incomplete" | "not_connected"
+
+/**
+ * Advisory connection test outcome. Never changes Configured/Ready status.
+ */
+export type ConnectionTestOutcome =
+  | "ok"
+  | "auth_failed"
+  | "error"
+  | "not_configured"
+
+/**
+ * Result of one advisory connection test (cheap read call to the vendor).
+ */
+export type ConnectionTestRead = {
+  connection_id: string
+  outcome: ConnectionTestOutcome
+  definitive_auth_failure?: boolean
+  http_status?: number | null
+  message: string
+  tested_at: string
+}
+
+/**
+ * Optional candidate credentials/settings to test before saving.
+ */
+export type ConnectionTestRequest = {
+  auth_id?: string | null
+  secret_values?: {
+    [key: string]: string
+  }
+  setting_values?: {
+    [key: string]: string
+  }
+  /**
+   * Persist this result as the connection's last test on the workspace (set false for unsaved pre-save probes).
+   */
+  persist?: boolean
+}
+
+/**
+ * The content pack with every status computed for this workspace.
+ */
+export type ContentPackRead = {
+  version: string
+  categories: Array<CategoryRead>
+  connections: Array<ConnectionRead>
+  skills: Array<SkillStatusRead>
+  agents: Array<AgentStatusRead>
+  workflows: Array<WorkflowStatusRead>
+  tables: Array<TableStatusRead>
+  model: ModelStatusRead
+  install: InstallStatusRead
 }
 
 /**
@@ -7400,7 +7704,10 @@ export type DropdownValueChangedEventRead = {
 }
 
 /**
- * Event for when a case's duration record is added, edited or removed.
+ * Event for when a stored duration record was added, edited or removed.
+ *
+ * Historical: recorded by versions that stored durations. No longer
+ * written.
  */
 export type DurationChangedEventRead = {
   /**
@@ -8052,6 +8359,7 @@ export type FeatureFlag =
   | "workflow-concurrency-limits"
   | "agent-fs-persistence"
   | "workspace-sync-github-archive"
+  | "builtin-content-pack"
 
 /**
  * Response model for feature flags.
@@ -9242,6 +9550,28 @@ export type InlineObject = {
   typename?: string | null
   type: "inline"
   data: unknown
+}
+
+/**
+ * Which builtin resources exist in the workspace.
+ */
+export type InstallStatusRead = {
+  installed: boolean
+  installed_version?: string | null
+  available_version?: string | null
+  has_managed_target?: boolean
+  agent_ids?: {
+    [key: string]: string
+  }
+  skill_ids?: {
+    [key: string]: string
+  }
+  workflow_ids?: {
+    [key: string]: string
+  }
+  table_ids?: {
+    [key: string]: string
+  }
 }
 
 export type Integer = {
@@ -10533,7 +10863,7 @@ export type MessageOrigin = {
   subkind?: "scheduled-trigger" | "peer-send-message"
 }
 
-export type kind3 =
+export type kind4 =
   | "human"
   | "channel"
   | "peer"
@@ -10641,6 +10971,24 @@ export type ModelSecretConfig = {
 }
 
 /**
+ * Whether builtin agents can use the organization's default model.
+ */
+export type ModelStatusRead = {
+  ready: boolean
+  reason?: ModelUnavailableReason | null
+  model_name?: string | null
+  model_provider?: string | null
+}
+
+/**
+ * Why builtin agents can't use the default model.
+ */
+export type ModelUnavailableReason =
+  | "no_default"
+  | "not_enabled"
+  | "no_credentials"
+
+/**
  * Per-model token usage and cost breakdown.
  *
  * Keys match the TypeScript SDK's ``ModelUsage`` shape (camelCase), since
@@ -10657,6 +11005,54 @@ export type ModelUsage = {
   maxOutputTokens: number
   canonicalModel?: string
   provider?: string
+}
+
+/**
+ * Create a native tunnel. A site agent connects it to Tracecat's tunnel server.
+ */
+export type NativeTunnelCreate = {
+  name: string
+  description?: string | null
+  allowed_targets: Array<TunnelTarget>
+}
+
+/**
+ * A new native tunnel and its one-time enrollment.
+ */
+export type NativeTunnelCreated = {
+  tunnel: TunnelRead
+  enrollment: NativeTunnelEnrollment
+}
+
+/**
+ * A one-time enrollment code and the commands that install a site agent with it.
+ *
+ * Only returned once, when the code is issued. Only a hash of the code is stored.
+ */
+export type NativeTunnelEnrollment = {
+  tunnel_id: string
+  enroll_code: string
+  enroll_code_expires_at: string
+  /**
+   * Tunnel server address agents dial, host:port.
+   */
+  server: string
+  /**
+   * SHA-256 of the tunnel CA certificate. Agents pin the CA by it.
+   */
+  ca_sha256: string
+  /**
+   * None when no agent image is configured.
+   */
+  docker_install_command: string | null
+  /**
+   * kubectl apply with the agent's manifest, for the current namespace. None when no agent image is configured.
+   */
+  kubernetes_install_command: string | null
+  /**
+   * None until the tunnel server has reported its install script hash.
+   */
+  linux_install_command: string | null
 }
 
 /**
@@ -12876,6 +13272,8 @@ export type ResultMessage = {
   uuid?: string | null
   terminal_reason?: string | null
   origin?: MessageOrigin | null
+  user_message_uuid?: string | null
+  user_message_uuids?: Array<string> | null
 }
 
 /**
@@ -12946,7 +13344,6 @@ export type Role = {
     | "tracecat-cli"
     | "tracecat-executor"
     | "tracecat-agent-executor"
-    | "tracecat-case-duration-sync"
     | "tracecat-case-triggers"
     | "tracecat-llm-gateway"
     | "tracecat-mcp"
@@ -12968,7 +13365,6 @@ export type service_id =
   | "tracecat-cli"
   | "tracecat-executor"
   | "tracecat-agent-executor"
-  | "tracecat-case-duration-sync"
   | "tracecat-case-triggers"
   | "tracecat-llm-gateway"
   | "tracecat-mcp"
@@ -13167,6 +13563,7 @@ export type RunActionInput = {
   tool_call_id?: string | null
   ack_admission?: boolean
   wake_on_release?: boolean
+  allow_inline_persist_fallback?: boolean
   registry_lock: RegistryLock
 }
 
@@ -13281,10 +13678,13 @@ export type RuntimeErrorKind =
   | "executor.activity.timed_out"
   | "executor.worker.shutdown"
   | "executor.backend.initialization_failed"
+  | "executor.preparation.failed"
   | "executor.registry.lease_contention"
   | "executor.registry.capacity_exhausted"
   | "executor.registry.extraction_failed"
+  | "executor.registry.artifact_unavailable"
   | "executor.sandbox.infrastructure_failed"
+  | "executor.action_gateway.unavailable"
   | "sandbox.resource_limit_exceeded"
   | "workflow.definition.not_found"
   | "workflow.definition.lookup_unavailable"
@@ -13305,6 +13705,7 @@ export type RuntimeErrorKind =
   | "agent.provider.credentials_missing"
   | "agent.preparation.failed"
   | "agent.session.initialization_failed"
+  | "agent.session.busy"
   | "agent.llm.gateway_auth_failed"
   | "agent.llm.provider_auth_failed"
   | "agent.llm.budget_exceeded"
@@ -14560,7 +14961,7 @@ export type SkillDraftFileRead = {
   download_url?: string | null
 }
 
-export type kind4 = "inline" | "download"
+export type kind5 = "inline" | "download"
 
 /**
  * Move (rename) a draft file to a new path while preserving its blob.
@@ -14719,6 +15120,16 @@ export type SkillReadMinimal = {
 export type SkillResources = {
   tables?: Array<SkillTableResource>
   cases?: Array<SkillCaseResource>
+}
+
+export type SkillStatusRead = {
+  slug: string
+  title?: string | null
+  description: string
+  category: string
+  connection: string
+  tools: Array<string>
+  active: boolean
 }
 
 /**
@@ -15090,6 +15501,8 @@ export type StreamEvent = {
     [key: string]: unknown
   }
   parent_tool_use_id?: string | null
+  user_message_uuid?: string | null
+  user_message_uuids?: Array<string> | null
 }
 
 /**
@@ -15918,6 +16331,13 @@ export type TableSnapshot = {
   columns: Array<TableColumnRead>
 }
 
+export type TableStatusRead = {
+  name: string
+  description: string
+  columns: Array<string>
+  filled_by?: Array<string>
+}
+
 /**
  * Fire once for each inserted or updated row of a table that matches.
  *
@@ -16527,6 +16947,29 @@ export type TierUpdate = {
   is_active?: boolean | null
 }
 
+/**
+ * A daily wall-clock time range, such as business hours (09:00–17:00).
+ *
+ * Converts each timestamp to local wall-clock time in ``timezone`` (applying
+ * the date's DST offset automatically) and matches ``[start, end)``. When
+ * ``start > end`` (for example ``17:00`` to ``09:00``), the window wraps
+ * across midnight and matches ``local_time >= start OR local_time < end``.
+ */
+export type TimeOfDayWindow = {
+  /**
+   * Inclusive local start time of day (HH:MM or HH:MM:SS).
+   */
+  start: string
+  /**
+   * Exclusive local end time of day (HH:MM or HH:MM:SS). When earlier than start, the window wraps across midnight.
+   */
+  end: string
+  /**
+   * IANA timezone name used to convert timestamps to local wall-clock time (for example 'America/New_York' or 'UTC').
+   */
+  timezone?: string
+}
+
 export type Toggle = {
   label_on?: string
   label_off?: string
@@ -17000,15 +17443,23 @@ export type TruncatedValue = {
  */
 export type TunnelAvailabilityRead = {
   /**
-   * False when Tracecat runs without the Kubernetes gateway backend, e.g. on Docker Compose or Fargate.
+   * False when Tracecat runs without a tunnel gateway backend, or with the tunnel server backend but no `TRACECAT__TUNNEL_PUBLIC_HOST`.
    */
   available: boolean
+  /**
+   * Provider of tunnels created here: `pangolin` with the Kubernetes gateway backend, `native` with the tunnel server backend.
+   */
+  provider?: TunnelProvider | null
+  /**
+   * Why tunnels can't be created here, naming the setting to change.
+   */
+  reason?: string | null
 }
 
 export type TunnelCreate = {
   name: string
   description?: string | null
-  provider?: TunnelProvider
+  provider?: "pangolin"
   /**
    * Base URL of the Pangolin server, either Pangolin Cloud or self-hosted.
    */
@@ -17028,8 +17479,14 @@ export type TunnelDetailRead = {
   name: string
   description: string | null
   provider: TunnelProvider
-  endpoint: string
-  client_id: string
+  /**
+   * Pangolin server URL. Native tunnels have none.
+   */
+  endpoint: string | null
+  /**
+   * Pangolin machine client ID. Native tunnels have none.
+   */
+  client_id: string | null
   allowed_targets: Array<TunnelTarget>
   enabled: boolean
   has_gateway_key: boolean
@@ -17053,7 +17510,7 @@ export type TunnelGatewayKeyRead = {
   gateway_key: string
 }
 
-export type TunnelProvider = "pangolin"
+export type TunnelProvider = "pangolin" | "native"
 
 /**
  * Tunnel metadata. The client secret is write-only and never returned.
@@ -17064,8 +17521,14 @@ export type TunnelRead = {
   name: string
   description: string | null
   provider: TunnelProvider
-  endpoint: string
-  client_id: string
+  /**
+   * Pangolin server URL. Native tunnels have none.
+   */
+  endpoint: string | null
+  /**
+   * Pangolin machine client ID. Native tunnels have none.
+   */
+  client_id: string | null
   allowed_targets: Array<TunnelTarget>
   enabled: boolean
   has_gateway_key: boolean
@@ -17766,7 +18229,7 @@ export type WebhookStoredObjectDownloadResponse = {
   size_bytes: number
 }
 
-export type kind5 = "download_file" | "download_export"
+export type kind6 = "download_file" | "download_export"
 
 export type WebhookStoredObjectInlineResponse = {
   kind: "value"
@@ -17794,7 +18257,7 @@ export type WebhookTriggerConfig = {
    */
   methods?: Array<WebhookMethod>
   /**
-   * IPv4 addresses or CIDR ranges allowed to call the webhook. Empty allows every address.
+   * IPv4 or IPv6 addresses or CIDR ranges allowed to call the webhook. Empty allows every address.
    */
   allowlisted_cidrs?: Array<string>
   /**
@@ -18984,6 +19447,21 @@ export type WorkflowScheduleChange = {
 }
 
 /**
+ * Online state of a schedule attached to a built-in workflow.
+ */
+export type WorkflowScheduleStatus = "online" | "offline"
+
+/**
+ * One schedule attached to an installed built-in workflow.
+ */
+export type WorkflowScheduleStatusRead = {
+  id: string
+  status: WorkflowScheduleStatus
+  cron?: string | null
+  every_seconds?: number | null
+}
+
+/**
  * The settings that changed, each before and after.
  *
  * Settings are keyed by name; the values are whatever JSON the setting
@@ -19002,6 +19480,20 @@ export type WorkflowSettingsChange = {
   new: {
     [key: string]: unknown
   }
+}
+
+export type WorkflowStatusRead = {
+  alias: string
+  title: string
+  description?: string
+  installed?: boolean
+  active: boolean
+  ready?: boolean
+  requires?: Array<string>
+  missing_connections?: Array<string>
+  writes_tables?: Array<string>
+  schedules?: Array<WorkflowScheduleStatusRead>
+  online?: boolean
 }
 
 /**
@@ -21771,6 +22263,13 @@ export type CaseDurationsCreateCaseDurationDefinitionData = {
 export type CaseDurationsCreateCaseDurationDefinitionResponse =
   CaseDurationDefinitionRead
 
+export type CaseDurationsGetCaseDurationCapabilitiesData = {
+  workspaceId: string
+}
+
+export type CaseDurationsGetCaseDurationCapabilitiesResponse =
+  CaseDurationCapabilities
+
 export type CaseDurationsGetCaseDurationDefinitionData = {
   durationId: string
   workspaceId: string
@@ -21802,14 +22301,6 @@ export type CaseDurationsListCaseDurationsData = {
 
 export type CaseDurationsListCaseDurationsResponse = Array<CaseDurationRead>
 
-export type CaseDurationsCreateCaseDurationData = {
-  caseId: string
-  requestBody: CaseDurationCreate
-  workspaceId: string
-}
-
-export type CaseDurationsCreateCaseDurationResponse = CaseDurationRead
-
 export type CaseDurationsGetCaseDurationData = {
   caseId: string
   durationId: string
@@ -21817,23 +22308,6 @@ export type CaseDurationsGetCaseDurationData = {
 }
 
 export type CaseDurationsGetCaseDurationResponse = CaseDurationRead
-
-export type CaseDurationsUpdateCaseDurationData = {
-  caseId: string
-  durationId: string
-  requestBody: CaseDurationUpdate
-  workspaceId: string
-}
-
-export type CaseDurationsUpdateCaseDurationResponse = CaseDurationRead
-
-export type CaseDurationsDeleteCaseDurationData = {
-  caseId: string
-  durationId: string
-  workspaceId: string
-}
-
-export type CaseDurationsDeleteCaseDurationResponse = void
 
 export type CaseTagsListCaseTagsData = {
   workspaceId: string
@@ -22636,6 +23110,26 @@ export type CasesSetCaseDropdownValueData = {
 }
 
 export type CasesSetCaseDropdownValueResponse = CaseDropdownValueRead
+
+export type ContentPackGetContentPackData = {
+  workspaceId: string
+}
+
+export type ContentPackGetContentPackResponse = ContentPackRead
+
+export type ContentPackInstallContentPackData = {
+  workspaceId: string
+}
+
+export type ContentPackInstallContentPackResponse = ContentPackRead
+
+export type ContentPackTestContentPackConnectionData = {
+  connectionId: string
+  requestBody?: ConnectionTestRequest | null
+  workspaceId: string
+}
+
+export type ContentPackTestContentPackConnectionResponse = ConnectionTestRead
 
 export type EditorListFunctionsData = {
   workspaceId: string
@@ -25151,6 +25645,20 @@ export type TunnelsCreateManagedTunnelData = {
 }
 
 export type TunnelsCreateManagedTunnelResponse = ManagedTunnelCreated
+
+export type TunnelsCreateNativeTunnelData = {
+  requestBody: NativeTunnelCreate
+  workspaceId: string
+}
+
+export type TunnelsCreateNativeTunnelResponse = NativeTunnelCreated
+
+export type TunnelsIssueTunnelEnrollCodeData = {
+  tunnelId: string
+  workspaceId: string
+}
+
+export type TunnelsIssueTunnelEnrollCodeResponse = NativeTunnelEnrollment
 
 export type TunnelsGetTunnelStatusData = {
   tunnelId: string
@@ -29953,6 +30461,21 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/case-durations/capabilities": {
+    get: {
+      req: CaseDurationsGetCaseDurationCapabilitiesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseDurationCapabilities
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/workspaces/{workspace_id}/case-durations/{duration_id}": {
     get: {
       req: CaseDurationsGetCaseDurationDefinitionData
@@ -30008,19 +30531,6 @@ export type $OpenApiTs = {
         422: HTTPValidationError
       }
     }
-    post: {
-      req: CaseDurationsCreateCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
   }
   "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}": {
     get: {
@@ -30030,32 +30540,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: CaseDurationsUpdateCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseDurationsDeleteCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
         /**
          * Validation Error
          */
@@ -30994,6 +31478,51 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: CaseDropdownValueRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/content-pack": {
+    get: {
+      req: ContentPackGetContentPackData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ContentPackRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/content-pack/installation": {
+    post: {
+      req: ContentPackInstallContentPackData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: ContentPackRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/content-pack/connections/{connection_id}/test": {
+    post: {
+      req: ContentPackTestContentPackConnectionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ConnectionTestRead
         /**
          * Validation Error
          */
@@ -35833,6 +36362,36 @@ export type $OpenApiTs = {
          * Successful Response
          */
         201: ManagedTunnelCreated
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tunnels/native": {
+    post: {
+      req: TunnelsCreateNativeTunnelData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: NativeTunnelCreated
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tunnels/{tunnel_id}/enroll-code": {
+    post: {
+      req: TunnelsIssueTunnelEnrollCodeData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: NativeTunnelEnrollment
         /**
          * Validation Error
          */

@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import sqlalchemy.orm
 from sqlalchemy import event, select, text
@@ -34,8 +34,20 @@ from tracecat.logger import logger
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.orm import InstrumentedAttribute
 
     from tracecat.auth.types import Role
+
+
+class _RlsModel(Protocol):
+    """SQLAlchemy model class checked by explicit RLS access helpers."""
+
+    @property
+    def __tablename__(self) -> str: ...
+
+    @property
+    def id(self) -> InstrumentedAttribute[uuid.UUID]: ...
+
 
 # PostgreSQL session variable names for RLS context
 RLS_VAR_ORG_ID = "app.current_org_id"
@@ -390,7 +402,7 @@ async def clear_rls_context(session: AsyncSession) -> None:
 
 async def verify_rls_access(
     session: AsyncSession,
-    table_class: type,
+    table_class: _RlsModel,
     record_id: uuid.UUID,
 ) -> bool:
     """Check if a record is accessible under the current RLS context.
@@ -409,14 +421,14 @@ async def verify_rls_access(
     # Try to fetch the record under current RLS context
     # If RLS blocks access, the query returns None
     result = await session.execute(
-        select(table_class).where(table_class.id == record_id)  # ty: ignore[missing-attribute]
+        select(table_class.id).where(table_class.id == record_id)
     )
     return result.scalar_one_or_none() is not None
 
 
 async def require_rls_access(
     session: AsyncSession,
-    table_class: type,
+    table_class: _RlsModel,
     record_id: uuid.UUID,
     operation: str = "access",
 ) -> None:
@@ -441,14 +453,14 @@ async def require_rls_access(
         role = ctx_role.get()
         # Log the violation for audit purposes
         audit_rls_violation(
-            table=table_class.__tablename__,  # ty: ignore[missing-attribute]
+            table=table_class.__tablename__,
             operation=operation,
             record_id=record_id,
             role=role,
         )
         raise TracecatRLSViolationError(
-            f"RLS blocked {operation} on {table_class.__tablename__}",  # ty: ignore[missing-attribute]
-            table=table_class.__tablename__,  # ty: ignore[missing-attribute]
+            f"RLS blocked {operation} on {table_class.__tablename__}",
+            table=table_class.__tablename__,
             operation=operation,
             org_id=str(role.organization_id) if role else None,
             workspace_id=str(role.workspace_id) if role and role.workspace_id else None,

@@ -289,8 +289,8 @@ def message_run_id(session_id: uuid.UUID, request_id: str, attempt: int) -> uuid
 async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
     """Run the outbound auto-title LLM call with no DB session held, then persist.
 
-    Opens a short-lived DB session only if a new title is produced and needs to
-    be persisted via compare-and-set update.
+    Opens short-lived DB sessions only to record passthrough usage and to
+    persist a new title via compare-and-set update.
 
     Returns:
         The persisted new title when the compare-and-set update succeeded, or
@@ -307,6 +307,7 @@ async def complete_auto_title(plan: AutoTitlePlan) -> str | None:
             user_prompt=plan.prompt,
             target=plan.target,
             role=plan.service_role,
+            agent_session_id=plan.session_id,
         )
     except AUTO_TITLE_EXPECTED_ERRORS as e:
         log.warning(
@@ -587,6 +588,17 @@ class AgentSessionService(BaseWorkspaceService):
 
     service_name = "agent-session"
 
+    def __init__(self, session: Any, role: Role | None = None) -> None:
+        super().__init__(session, role=role)
+        # Request-scoped memoization for pre-dispatch reads on this DB session.
+        self._forms_enabled_cache: bool | None = None
+        self._workspace_chat_entitled_cache: bool | None = None
+        self._first_prompt_cache: dict[uuid.UUID, bool] = {}
+
+    def mark_workspace_chat_entitled(self) -> None:
+        """Record that this request already verified the Workspace Chat entitlement."""
+        self._workspace_chat_entitled_cache = True
+
     @property
     def execution_role(self) -> Role:
         """Return the actor role with trusted agent execution scopes.
@@ -610,16 +622,25 @@ class AgentSessionService(BaseWorkspaceService):
         entitled. The executor resolves each through the platform catalog and
         stages it in the namespaced plugin, separately from workspace skills.
         """
-
-        if not await is_workspace_chat_entitled(self.session, self.role):
+        if isinstance(self, AgentSessionService):
+            if self._workspace_chat_entitled_cache is None:
+                self._workspace_chat_entitled_cache = await is_workspace_chat_entitled(
+                    self.session, self.role
+                )
+            entitled = self._workspace_chat_entitled_cache
+        else:
+            entitled = await is_workspace_chat_entitled(self.session, self.role)
+        if not entitled:
             return None
         return list(BUILTIN_WORKSPACE_CHAT_SKILLS)
 
     async def _forms_enabled(self) -> bool:
         """Whether this organization has the forms entitlement."""
-        return await is_org_entitled(
-            self.session, self.organization_id, Entitlement.FORMS
-        )
+        if self._forms_enabled_cache is None:
+            self._forms_enabled_cache = await is_org_entitled(
+                self.session, self.organization_id, Entitlement.FORMS
+            )
+        return self._forms_enabled_cache
 
     async def _page_context_prompt(
         self, agent_session: AgentSession, page_context: ChatPageContext | None
@@ -692,6 +713,8 @@ class AgentSessionService(BaseWorkspaceService):
         persist_agents_binding: bool = True,
         trigger_chain: Sequence[uuid.UUID] = (),
         source_wf_exec_id: str | None = None,
+        curr_run_id: uuid.UUID | None = None,
+        turn_claim_run_id: str | None = None,
     ) -> AgentSession:
         """Create a new agent session.
 
@@ -782,6 +805,8 @@ class AgentSessionService(BaseWorkspaceService):
             # Harness
             backend_id=args.backend_id,
             harness_type=args.harness_type or backend.default_harness,
+            curr_run_id=curr_run_id,
+            turn_claim_run_id=turn_claim_run_id,
             spawned_by_session_id=args.spawned_by_session_id,
             trigger_chain=list(trigger_chain),
             source_wf_exec_id=source_wf_exec_id,
@@ -1138,6 +1163,8 @@ class AgentSessionService(BaseWorkspaceService):
         persist_agents_binding: bool = True,
         trigger_chain: Sequence[uuid.UUID] = (),
         source_wf_exec_id: str | None = None,
+        curr_run_id: uuid.UUID | None = None,
+        turn_claim_run_id: str | None = None,
     ) -> tuple[AgentSession, bool]:
         """Get an existing session or create a new one.
 
@@ -1161,6 +1188,8 @@ class AgentSessionService(BaseWorkspaceService):
             persist_agents_binding=persist_agents_binding,
             trigger_chain=trigger_chain,
             source_wf_exec_id=source_wf_exec_id,
+            curr_run_id=curr_run_id,
+            turn_claim_run_id=turn_claim_run_id,
         )
         return new_session, True
 
@@ -1515,28 +1544,41 @@ class AgentSessionService(BaseWorkspaceService):
         self,
         session_id: uuid.UUID,
         run_id: uuid.UUID,
+        *,
+        claim_run_id: str | None = None,
     ) -> None:
         """Clear the active-turn pointers with a compare-and-clear update.
 
-        Nulls ``curr_run_id`` and ``active_stream_id`` only while the session
-        still points at ``run_id``. The compare guards against a newer turn that
-        already overwrote these pointers: a stale terminal must not clear the
-        live turn's state. Nulling ``curr_run_id`` is what flips the mid-turn DB
-        filter off (final rows become visible) and makes reconnect resolve to
-        NONE -> 204.
+        Nulls ``curr_run_id``, ``active_stream_id``, and ``turn_claim_run_id``
+        only while the session still points at ``run_id`` (and, when
+        ``claim_run_id`` is provided and ``turn_claim_run_id`` is set on the
+        row, only while ``turn_claim_run_id == claim_run_id``). The compare
+        guards against a newer turn that already overwrote these pointers: a
+        stale terminal must not clear the live turn's state. Nulling
+        ``curr_run_id`` is what flips the mid-turn DB filter off (final rows
+        become visible) and makes reconnect resolve to NONE -> 204.
         """
+        where_clauses = [
+            AgentSession.id == session_id,
+            AgentSession.workspace_id == self.workspace_id,
+            AgentSession.curr_run_id == run_id,
+        ]
+        if claim_run_id is not None:
+            where_clauses.append(
+                or_(
+                    AgentSession.turn_claim_run_id.is_(None),
+                    AgentSession.turn_claim_run_id == claim_run_id,
+                )
+            )
         stmt = (
             update(AgentSession)
-            .where(
-                AgentSession.id == session_id,
-                AgentSession.workspace_id == self.workspace_id,
-                AgentSession.curr_run_id == run_id,
-            )
+            .where(*where_clauses)
             .values(
                 curr_run_id=None,
                 active_stream_id=None,
                 reserved_run_id=None,
                 reserved_at=None,
+                turn_claim_run_id=None,
             )
             .returning(AgentSession.id)
         )
@@ -1556,20 +1598,24 @@ class AgentSessionService(BaseWorkspaceService):
         run_id: uuid.UUID,
         *,
         active_stream_id: uuid.UUID | None,
+        claim_run_id: str | None = None,
     ) -> None:
         """Publish terminal DB state, then close the captured Redis stream.
 
         When this method returns, this run no longer owns the session's active
         pointers and its captured stream contains ``END``. Both operations are
-        retry-safe: the database update is compare-and-clear by ``run_id``, and
-        clients tolerate duplicate terminal stream markers.
+        retry-safe: the database update is compare-and-clear by ``run_id`` (and
+        ``turn_claim_run_id`` when set), and clients tolerate duplicate
+        terminal stream markers.
 
         Args:
             session_id: Agent session being finalized.
             run_id: Run that is relinquishing ownership of the active pointers.
             active_stream_id: Stream captured by that run before pointer cleanup.
+            claim_run_id: Temporal workflow run ID that claimed the active turn,
+                used to fence cleanup when ``turn_claim_run_id`` is set.
         """
-        await self.clear_turn_pointers(session_id, run_id)
+        await self.clear_turn_pointers(session_id, run_id, claim_run_id=claim_run_id)
         stream = await AgentStream.new(
             workspace_id=self.workspace_id,
             session_id=session_id,
@@ -1672,6 +1718,7 @@ class AgentSessionService(BaseWorkspaceService):
                 active_stream_id=None,
                 reserved_run_id=None,
                 reserved_at=None,
+                turn_claim_run_id=None,
             )
             .returning(AgentSession.id)
         )
@@ -1900,6 +1947,8 @@ class AgentSessionService(BaseWorkspaceService):
 
     async def is_first_prompt_for_session(self, session_id: uuid.UUID) -> bool:
         """Check whether this session has any persisted local history yet."""
+        if (cached := self._first_prompt_cache.get(session_id)) is not None:
+            return cached
         stmt = (
             select(AgentSessionHistory.id)
             .where(
@@ -1909,7 +1958,25 @@ class AgentSessionService(BaseWorkspaceService):
             .limit(1)
         )
         result = await self.session.execute(stmt)
-        return result.scalar_one_or_none() is None
+        is_first = result.scalar_one_or_none() is None
+        self._first_prompt_cache[session_id] = is_first
+        return is_first
+
+    async def _read_admission_flags(self, session_id: uuid.UUID) -> tuple[bool, bool]:
+        """Read ``(has_pending_approvals, is_first_prompt)`` in one round trip."""
+        stmt = select(
+            exists().where(
+                Approval.workspace_id == self.workspace_id,
+                Approval.session_id == session_id,
+                Approval.status == ApprovalStatus.PENDING,
+            ),
+            ~exists().where(
+                AgentSessionHistory.workspace_id == self.workspace_id,
+                AgentSessionHistory.session_id == session_id,
+            ),
+        )
+        has_pending, is_first = (await self.session.execute(stmt)).one()
+        return bool(has_pending), bool(is_first)
 
     async def get_feed_snapshot(
         self, session_id: uuid.UUID
@@ -2152,6 +2219,7 @@ class AgentSessionService(BaseWorkspaceService):
                 user_prompt=prompt,
                 session=self.session,
                 role=service_role,
+                agent_session_id=session_id,
             )
         except AUTO_TITLE_EXPECTED_ERRORS as e:
             logger.warning(
@@ -2307,6 +2375,7 @@ class AgentSessionService(BaseWorkspaceService):
                 # Its run will never release the session, so take it over.
                 locked.curr_run_id = None
                 locked.active_stream_id = None
+                locked.turn_claim_run_id = None
         agent_session = await self.validate_turn_request(
             session_id,
             BasicChatRequest(message=prompt),
@@ -2326,6 +2395,7 @@ class AgentSessionService(BaseWorkspaceService):
             else self._build_agent_config(agent_session)
         )
         async with session_config as agent_config:
+            adopted_run = agent_session.curr_run_id is not None
             run_id = agent_session.curr_run_id or caller_run_id or uuid.uuid4()
             # Reuse a stream only with the run it belongs to.
             adopted_stream = (
@@ -2353,6 +2423,8 @@ class AgentSessionService(BaseWorkspaceService):
             agent_session.curr_run_id = run_id
             agent_session.active_stream_id = stream_id
             agent_session.last_error = None
+            if not adopted_run:
+                agent_session.turn_claim_run_id = None
             self.session.add(agent_session)
             # The caller's child start has no deadline, so recovery must never
             # tombstone this run, even one adopted from a direct dispatch. The
@@ -2472,7 +2544,12 @@ class AgentSessionService(BaseWorkspaceService):
 
         run_id = uuid.uuid4()
         prompt_run_id = (
-            await self._prompt_origin_run_id(session_id, prompt_message_id, run_id)
+            await self._prompt_origin_run_id(
+                session_id,
+                prompt_message_id,
+                run_id,
+                is_first_prompt=is_first_prompt,
+            )
             if prompt_message_id is not None
             else None
         )
@@ -2516,6 +2593,7 @@ class AgentSessionService(BaseWorkspaceService):
         author_id: uuid.UUID | None = None,
         prompt_run_id: uuid.UUID | None = None,
         trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
         from_session_id: uuid.UUID | None = None,
         hop_count: int | None = None,
         steer_request_id: str | None = None,
@@ -2524,6 +2602,7 @@ class AgentSessionService(BaseWorkspaceService):
 
         ``prompt_run_id``: the run that first sent a retried prompt.
         ``trigger_id``: the trigger that sent the prompt, if any.
+        ``trigger_chain``: the triggers that led to this turn, empty for chat.
         ``from_session_id`` and ``hop_count``: the peer agent session that sent
         the prompt and its hop count; None for a person's prompt.
         """
@@ -2574,6 +2653,7 @@ class AgentSessionService(BaseWorkspaceService):
                     author_id=author_id,
                     prompt_run_id=prompt_run_id,
                     trigger_id=trigger_id,
+                    trigger_chain=tuple(trigger_chain),
                     from_session_id=from_session_id,
                     hop_count=hop_count,
                     steer_request_id=steer_request_id,
@@ -2597,7 +2677,12 @@ class AgentSessionService(BaseWorkspaceService):
                 )
 
     async def _prompt_origin_run_id(
-        self, session_id: uuid.UUID, message_id: str, run_id: uuid.UUID
+        self,
+        session_id: uuid.UUID,
+        message_id: str,
+        run_id: uuid.UUID,
+        *,
+        is_first_prompt: bool | None = None,
     ) -> uuid.UUID | None:
         """The run that first sent web message ``message_id``; None when ``run_id`` is it.
 
@@ -2609,8 +2694,9 @@ class AgentSessionService(BaseWorkspaceService):
             row_id = None
         row_run_id = None
         # History stamps only a user role's prompts; others never relay a prompt.
+        # A session with no history yet cannot have a persisted prompt row.
         author_id = self.role.user_id if self.role.type == "user" else None
-        if row_id is not None and author_id is not None:
+        if row_id is not None and author_id is not None and is_first_prompt is not True:
             row_run_id = await self.session.scalar(
                 select(AgentSessionHistory.curr_run_id).where(
                     AgentSessionHistory.id == row_id,
@@ -2760,7 +2846,18 @@ class AgentSessionService(BaseWorkspaceService):
     ) -> MessageAdmission:
         """Read whether the session takes a new message, without refusing it."""
         entity_type = AgentSessionEntity(agent_session.entity_type)
-        if await self.has_pending_approvals(agent_session.id):
+        # Batch pending-approval and first-prompt checks in one round trip on
+        # real service instances; honor direct overrides/patches in unit tests.
+        if (
+            "has_pending_approvals" not in self.__dict__
+            and type(self).has_pending_approvals
+            is AgentSessionService.has_pending_approvals
+        ):
+            has_pending, is_first = await self._read_admission_flags(agent_session.id)
+            self._first_prompt_cache[agent_session.id] = is_first
+        else:
+            has_pending = await self.has_pending_approvals(agent_session.id)
+        if has_pending:
             return MessageAdmission(
                 awaiting_approvals=True,
                 missing_entitlement=None,
@@ -2951,6 +3048,7 @@ class AgentSessionService(BaseWorkspaceService):
         author_id: uuid.UUID | None = None,
         origin: UserMessageOrigin = UserMessageOrigin.CHANNEL,
         trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
         from_session_id: uuid.UUID | None = None,
         hop_count: int | None = None,
         steer_request_id: str | None = None,
@@ -2960,6 +3058,8 @@ class AgentSessionService(BaseWorkspaceService):
         ``origin`` is where the message entered: channel ingress by default, or
         ``TRACECAT`` for a caller inside Tracecat, such as a trigger.
         ``trigger_id`` is that trigger, set on the turn as ``TracecatTriggerId``.
+        ``trigger_chain`` is the trigger chain that led to this turn; empty for
+        interactive chat and channel messages.
         ``from_session_id`` and ``hop_count`` attribute a peer agent's message.
 
         A retry of the same ``request_id`` returns the run the first attempt
@@ -3008,6 +3108,7 @@ class AgentSessionService(BaseWorkspaceService):
                     author_id=author_id,
                     stream_id=uuid.uuid4(),
                     trigger_id=trigger_id,
+                    trigger_chain=trigger_chain,
                     from_session_id=from_session_id,
                     hop_count=hop_count,
                     steer_request_id=steer_request_id,

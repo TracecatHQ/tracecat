@@ -6,9 +6,8 @@ import itertools
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from functools import partial
 
-from sqlalchemy import exists, false, func, select, tuple_
+from sqlalchemy import false, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -17,10 +16,6 @@ from tracecat.cases.agent_sessions.service import (
     CaseAgentSessionInteractionService,
 )
 from tracecat.cases.change_lines import CASE_KEY, ChangeLine, change_lines
-from tracecat.cases.durations.materialization import sync_case_duration
-from tracecat.cases.durations.sync_queue import (
-    enqueue_case_duration_sync_after_commit,
-)
 from tracecat.cases.enums import (
     CaseAgentSessionInteractionOperation,
     CaseEventType,
@@ -48,7 +43,6 @@ from tracecat.change_sets.types import AgentActor
 from tracecat.contexts import ctx_run
 from tracecat.db.models import (
     Case,
-    CaseDurationDefinition,
     CaseEvent,
     CaseEventChange,
     ChangeSet,
@@ -72,25 +66,6 @@ _CHILD_MUTATION_EVENTS = frozenset(
         CaseEventType.TAG_REMOVED,
     }
 )
-
-
-def enqueue_case_event_duration_sync(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    case_id: uuid.UUID,
-    event_type: str,
-) -> None:
-    """Sync a case's durations for an event type after commit."""
-    enqueue_case_duration_sync_after_commit(
-        session,
-        workspace_id=workspace_id,
-        case_id=case_id,
-        event_type=event_type,
-        reason="case_event",
-        inline_fallback=partial(
-            sync_case_duration, workspace_id, case_id, event_types={event_type}
-        ),
-    )
 
 
 class CaseEventsService(BaseWorkspaceService):
@@ -228,7 +203,6 @@ class CaseEventsService(BaseWorkspaceService):
         *,
         publish_case_trigger: bool = True,
         comment_workflow: CaseCommentWorkflowTrigger | None = None,
-        sync_durations: bool = True,
         system_generated: bool = False,
         record_agent_interaction: bool = True,
         agent: AgentActor | None = None,
@@ -269,17 +243,10 @@ class CaseEventsService(BaseWorkspaceService):
                 operation=CaseAgentSessionInteractionOperation.UPDATE,
             )
 
-        event_type = (
-            db_event.type.value if hasattr(db_event.type, "value") else db_event.type
-        )
-
         if publish_case_trigger:
             await enqueue_case_trigger(
                 self.session, event=db_event, comment_workflow=comment_workflow
             )
-
-        if sync_durations:
-            self._enqueue_duration_sync(case.id, event_type)
 
         return db_event
 
@@ -288,10 +255,9 @@ class CaseEventsService(BaseWorkspaceService):
     ) -> list[CaseEvent]:
         """Create non-committing activity records for many cases in one flush.
 
-        Writes change lines, publishes case triggers and syncs durations like
-        ``create_event``, checking trigger subscriptions once per event type
-        and syncing each case once per event type. Agent session interactions
-        are not recorded.
+        Writes change lines and publishes case triggers like ``create_event``,
+        checking trigger subscriptions once per event type. Agent session
+        interactions are not recorded.
         """
         if not items:
             return []
@@ -310,14 +276,6 @@ class CaseEventsService(BaseWorkspaceService):
         self.session.add_all(lines)
         await self.session.flush()
         await enqueue_case_triggers(self.session, events=db_events)
-
-        synced: set[tuple[uuid.UUID, str]] = set()
-        for (case, _), db_event in zip(items, db_events, strict=True):
-            event_type = CaseEventType(db_event.type).value
-            if (case.id, event_type) in synced:
-                continue
-            synced.add((case.id, event_type))
-            self._enqueue_duration_sync(case.id, event_type)
         return db_events
 
     async def record_removed_values(
@@ -330,11 +288,8 @@ class CaseEventsService(BaseWorkspaceService):
         definition used by many cases stays cheap. A definition delete is a
         configuration change, not a change someone made to a case, so these
         events start no case triggers and record no agent session
-        interaction. A duration may start or end on such an event, so each
-        affected case's durations sync after commit, unless the workspace has
-        no duration definitions. For the same reason, these lines never look
-        up the line they supersede, so a definition delete is never an
-        override.
+        interaction. For the same reason, these lines never look up the line
+        they supersede, so a definition delete is never an override.
 
         Args:
             items: Each affected case's ID and its event.
@@ -342,9 +297,6 @@ class CaseEventsService(BaseWorkspaceService):
         if not items:
             return
         change_set_id = await self.change_sets.current_id()
-        sync_durations = await self._has_duration_definitions()
-        # A table delete can remove several rows from one case: sync it once.
-        queued: set[tuple[uuid.UUID, str]] = set()
         for chunk in itertools.batched(items, _BULK_CHUNK_SIZE):
             written: list[CaseEvent | CaseEventChange] = []
             for case_id, event in chunk:
@@ -356,30 +308,11 @@ class CaseEventsService(BaseWorkspaceService):
                 )
                 written.append(db_event)
                 written.extend(self._new_lines(db_event, event))
-                if sync_durations and (case_id, event.type.value) not in queued:
-                    queued.add((case_id, event.type.value))
-                    self._enqueue_duration_sync(case_id, event.type.value)
             self.session.add_all(written)
             await self.session.flush()
             # Not read again here: keep the session's identity map small.
             for row in written:
                 self.session.expunge(row)
-
-    async def _has_duration_definitions(self) -> bool:
-        return bool(
-            await self.session.scalar(
-                select(
-                    exists().where(
-                        CaseDurationDefinition.workspace_id == self.workspace_id
-                    )
-                )
-            )
-        )
-
-    def _enqueue_duration_sync(self, case_id: uuid.UUID, event_type: str) -> None:
-        enqueue_case_event_duration_sync(
-            self.session, self.workspace_id, case_id, event_type
-        )
 
     def _new_event(
         self,

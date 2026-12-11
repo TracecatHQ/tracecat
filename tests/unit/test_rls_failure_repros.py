@@ -27,8 +27,6 @@ from tracecat.auth.saml import login as saml_login
 from tracecat.auth.saml import sso_acs
 from tracecat.auth.types import Role
 from tracecat.auth.users import UserManager
-from tracecat.cases.durations.consumer import CaseDurationSyncConsumer
-from tracecat.cases.durations.sync_queue import sync_workspace_case_durations_inline
 from tracecat.contexts import ctx_role
 from tracecat.db import rls as rls_module
 from tracecat.db.engine import get_async_session
@@ -42,6 +40,7 @@ from tracecat.invitations.router import (
     get_invitation_by_token,
     list_my_pending_invitations,
 )
+from tracecat.registry.sync import jobs as registry_sync_jobs
 from tracecat.registry.sync.jobs import sync_platform_registry_on_startup
 from tracecat.search.indexing_workflow import index_search_collection
 from tracecat.service import BaseOrgService
@@ -426,6 +425,90 @@ def test_registry_sync_startup_uses_bypass_session_manager() -> None:
     assert "get_async_session_bypass_rls_context_manager" in source
 
 
+@pytest.mark.anyio
+async def test_registry_startup_skips_content_pack_after_sync_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    @asynccontextmanager
+    async def _lock(*args: object, **kwargs: object) -> AsyncIterator[object]:
+        yield object()
+
+    @asynccontextmanager
+    async def _session() -> AsyncIterator[object]:
+        yield object()
+
+    monkeypatch.setattr(registry_sync_jobs, "get_async_engine", lambda: object())
+    monkeypatch.setattr(registry_sync_jobs, "hold_pg_advisory_xact_lock", _lock)
+    monkeypatch.setattr(
+        registry_sync_jobs, "get_async_session_bypass_rls_context_manager", _session
+    )
+    monkeypatch.setattr(
+        registry_sync_jobs, "require_lock_holder_on_commit", lambda *_args: None
+    )
+    monkeypatch.setattr(
+        registry_sync_jobs,
+        "_sync_as_leader",
+        AsyncMock(side_effect=RuntimeError("registry sync failed")),
+    )
+    apply_content_pack = AsyncMock()
+    monkeypatch.setattr(
+        registry_sync_jobs, "apply_content_pack_on_startup", apply_content_pack
+    )
+
+    await sync_platform_registry_on_startup()
+
+    apply_content_pack.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_registry_startup_applies_content_pack_when_registry_is_current(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    current_version_id = uuid.uuid4()
+    artifact_request = registry_sync_jobs._ArtifactBuildRequest(
+        target_version="current-version",
+        promote_version_id=current_version_id,
+        expected_current_version_id=current_version_id,
+    )
+
+    @asynccontextmanager
+    async def _lock(*args: object, **kwargs: object) -> AsyncIterator[object]:
+        yield object()
+
+    @asynccontextmanager
+    async def _session() -> AsyncIterator[object]:
+        yield object()
+
+    monkeypatch.setattr(registry_sync_jobs, "get_async_engine", lambda: object())
+    monkeypatch.setattr(registry_sync_jobs, "hold_pg_advisory_xact_lock", _lock)
+    monkeypatch.setattr(
+        registry_sync_jobs, "get_async_session_bypass_rls_context_manager", _session
+    )
+    monkeypatch.setattr(
+        registry_sync_jobs, "require_lock_holder_on_commit", lambda *_args: None
+    )
+    monkeypatch.setattr(
+        registry_sync_jobs, "_sync_as_leader", AsyncMock(return_value=artifact_request)
+    )
+    build_artifact = AsyncMock()
+    monkeypatch.setattr(
+        registry_sync_jobs, "_build_platform_registry_artifact", build_artifact
+    )
+    apply_content_pack = AsyncMock()
+    monkeypatch.setattr(
+        registry_sync_jobs, "apply_content_pack_on_startup", apply_content_pack
+    )
+
+    await sync_platform_registry_on_startup()
+
+    build_artifact.assert_awaited_once_with(
+        "current-version",
+        promote_version_id=current_version_id,
+        expected_current_version_id=current_version_id,
+    )
+    apply_content_pack.assert_awaited_once()
+
+
 @pytest.mark.parametrize(
     "func",
     [
@@ -434,8 +517,6 @@ def test_registry_sync_startup_uses_bypass_session_manager() -> None:
         get_workspace_organization_id_activity,
         get_registry_artifacts_for_lock,
         _load_manifest_entry,
-        sync_workspace_case_durations_inline,
-        CaseDurationSyncConsumer._process_backfill_job,
         _resolve_service_role_for_workspace,
         index_search_collection,
         get_tier_limits_activity,
@@ -494,9 +575,19 @@ def test_connect_provider_uses_bypass_session_for_global_oauth_state_cleanup() -
 
 def test_saml_acs_primes_rls_context_before_org_scoped_queries() -> None:
     source = inspect.getsource(sso_acs)
-    assert "await set_rls_context(" in source
+    assert "db_session: AsyncDBSession," in source
+    assert "AsyncDBSessionBypass" not in source
+    assert "ServiceRole" not in source
+    assert "bypass=True" not in source
     assert "organization_id = parse_relay_state_org_id" in source
-    assert "get_org_saml_metadata_url(db_session, organization_id)" in source
+    before_metadata, sep, after_metadata = source.partition(
+        "get_org_saml_metadata_url(db_session, organization_id)"
+    )
+    assert sep
+    assert "await set_rls_context(" in before_metadata
+    assert "bypass=False" in before_metadata.split("await set_rls_context(", 1)[1]
+    assert "await set_rls_context(" in after_metadata
+    assert "bypass=False" in after_metadata.split("await set_rls_context(", 1)[1]
 
 
 @pytest.mark.anyio

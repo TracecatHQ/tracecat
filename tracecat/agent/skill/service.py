@@ -81,6 +81,8 @@ from tracecat.agent.skill.validation import (
     get_mcp_grant_support_error,
 )
 from tracecat.authz.controls import require_scope
+from tracecat.content_pack.flag import content_pack_enabled
+from tracecat.content_pack.types import BUILTIN_SLUG_PREFIX
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     AgentPreset,
@@ -105,7 +107,11 @@ from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.integrations.service import IntegrationService
 from tracecat.logger import logger
-from tracecat.managed_resources.guard import ensure_unmanaged, hold_for_customer_write
+from tracecat.managed_resources.guard import (
+    bypass_active,
+    ensure_unmanaged,
+    hold_for_customer_write,
+)
 from tracecat.pagination import (
     BaseCursorPaginator,
     CursorPaginatedResponse,
@@ -1553,6 +1559,7 @@ class SkillService(SkillBindingService):
             )
         await self._lock_projected_mcp_integrations(validation.tool_projection)
         manifest_name = validation.name
+        self._validate_reserved_builtin_skill_name(head_name or manifest_name)
         await self.validate_publication_names({skill.id: manifest_name})
         dropped_resources = False
         previous_resources = await self._head_resources(skill)
@@ -1844,11 +1851,38 @@ class SkillService(SkillBindingService):
         and silently suffixing would diverge from the commit. Interactive
         creation uses ``_allocate_skill_slug`` instead.
         """
-
+        if (
+            content_pack_enabled()
+            and not bypass_active()
+            and slug.startswith(BUILTIN_SLUG_PREFIX)
+        ):
+            raise TracecatValidationError(
+                f"Skill slug '{slug}' uses the reserved '{BUILTIN_SLUG_PREFIX}' "
+                "prefix for built-in resources",
+                detail={
+                    "code": "reserved_builtin_prefix",
+                    "prefix": BUILTIN_SLUG_PREFIX,
+                },
+            )
         if await self._skill_slug_exists(slug):
             raise TracecatValidationError(
                 f"Skill slug '{slug}' is already in use for this workspace",
                 detail={"code": "skill_slug_conflict", "slug": slug},
+            )
+
+    def _validate_reserved_builtin_skill_name(self, name: str) -> None:
+        if (
+            content_pack_enabled()
+            and not bypass_active()
+            and name.startswith(BUILTIN_SLUG_PREFIX)
+        ):
+            raise TracecatValidationError(
+                f"Skill name '{name}' uses the reserved '{BUILTIN_SLUG_PREFIX}' "
+                "prefix for built-in resources",
+                detail={
+                    "code": "reserved_builtin_prefix",
+                    "prefix": BUILTIN_SLUG_PREFIX,
+                },
             )
 
     async def _allocate_skill_slug(self, desired: str) -> str:
@@ -1910,6 +1944,7 @@ class SkillService(SkillBindingService):
         before_commit: SkillBeforeCreateCommit | None = None,
     ) -> Skill:
         """Create a skill and draft, then atomically run optional preparation."""
+        self._validate_reserved_builtin_skill_name(name)
 
         for _ in range(SKILL_SLUG_INSERT_ATTEMPTS):
             # Every create path comes through here. A failed attempt rolls
@@ -2210,6 +2245,8 @@ class SkillService(SkillBindingService):
         if skill is None:
             raise TracecatNotFoundError(f"Skill '{skill_id}' not found")
 
+        if skill.current_version_id is None:
+            self._validate_reserved_builtin_skill_name(params.name)
         prepared_draft = await self._prepare_validated_upload_draft(params)
         await self._replace_draft_with_blob_map(
             skill=skill,
@@ -2804,6 +2841,12 @@ class SkillService(SkillBindingService):
             validation = await self._validate_manifest_rows(
                 [(path, file_ref.blob) for path, file_ref in path_to_blob.items()]
             )
+            if (
+                skill.current_version_id is None
+                and not validation.errors
+                and validation.name is not None
+            ):
+                self._validate_reserved_builtin_skill_name(validation.name)
             await self._replace_draft_with_blob_map(
                 skill=skill, path_to_blob=path_to_blob
             )

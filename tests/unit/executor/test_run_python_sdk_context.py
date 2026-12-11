@@ -38,6 +38,7 @@ from tracecat.executor.backends.base import ExecutorBackend
 from tracecat.executor.backends.direct import DirectBackend
 from tracecat.executor.backends.ephemeral import EphemeralBackend
 from tracecat.executor.enums import ExecutorBackendType
+from tracecat.executor.platform_errors import RegistryArtifactLoadError
 from tracecat.executor.schemas import ActionImplementation, ResolvedContext
 from tracecat.identifiers.workflow import ExecutionUUID, WorkflowUUID
 from tracecat.registry.lock.types import RegistryLock
@@ -1316,14 +1317,14 @@ async def test_run_python_backend_fails_without_registry_artifacts(
     backend = DirectBackend()
     monkeypatch.setattr(backend, "_get_artifact_uris", _get_artifact_uris)
 
-    result = await backend.execute(
-        input=_make_run_python_input(),
-        role=_make_role(),
-        resolved_context=_make_run_python_context(),
-    )
+    with pytest.raises(RegistryArtifactLoadError) as exc_info:
+        await backend.execute(
+            input=_make_run_python_input(),
+            role=_make_role(),
+            resolved_context=_make_run_python_context(),
+        )
 
-    assert result.type == "failure"
-    assert result.error.type == "RegistryError"
+    assert exc_info.value.retryable is False
 
 
 @pytest.mark.anyio

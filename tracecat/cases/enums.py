@@ -237,3 +237,9 @@ class CaseViewVisibility(StrEnum):
     """Only the view's owner."""
     WORKSPACE = "workspace"
     """Everyone in the workspace."""
+
+
+class CaseErrorCode(StrEnum):
+    """Machine-readable error codes raised by case services."""
+
+    CLOSURE_REQUIREMENTS_NOT_MET = "closure_requirements_not_met"

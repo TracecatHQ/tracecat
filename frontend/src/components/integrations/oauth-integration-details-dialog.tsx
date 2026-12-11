@@ -10,9 +10,11 @@ import {
 } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { OAuthGrantType } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { ConfirmDestructiveDialog } from "@/components/confirm-destructive-dialog"
 import { CopyButton } from "@/components/copy-button"
 import { ProviderIcon } from "@/components/icons"
+import { affectedOnlineWorkflowsForOAuthProvider } from "@/components/onboarding/setup-tracecat-model"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -31,6 +33,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
+import { useContentPack } from "@/hooks/use-content-pack"
 import {
   useConnectProvider,
   useDeleteProvider,
@@ -89,6 +93,20 @@ export function OAuthIntegrationDetailsDialog({
   const testMutation = useTestProvider(workspaceId)
   const disconnectMutation = useDisconnectProvider(workspaceId)
   const deleteMutation = useDeleteProvider(workspaceId)
+  const builtinEnabled = useBuiltinContentPackEnabled()
+  const canViewAgents = useScopeCheck("agent:read")
+  const contentPackEnabled = builtinEnabled && canViewAgents === true && open
+  const { contentPack, contentPackLoading } = useContentPack(workspaceId, {
+    enabled: contentPackEnabled,
+  })
+  const affectedWorkflows = affectedOnlineWorkflowsForOAuthProvider(
+    contentPackEnabled ? contentPack : undefined,
+    providerId
+  )
+  const disconnectDescription =
+    affectedWorkflows.length > 0
+      ? `Are you sure you want to disconnect this integration? Online built-in workflows that use it: ${affectedWorkflows.map((wf) => wf.title).join(", ")}. Their schedules stay active, and scheduled runs will fail on their first action that needs it until you reconnect.`
+      : "Are you sure you want to disconnect this integration?"
 
   const providerName = provider?.metadata.name || providerId
   const isConnected = integration?.status === "connected"
@@ -278,6 +296,10 @@ export function OAuthIntegrationDetailsDialog({
                               <DropdownMenuSeparator />
                               <DropdownMenuItem
                                 className="text-destructive focus:bg-destructive/10 focus:text-destructive"
+                                disabled={
+                                  disconnectMutation.isPending ||
+                                  (contentPackEnabled && contentPackLoading)
+                                }
                                 onSelect={(event) => {
                                   event.preventDefault()
                                   setConfirmDisconnectOpen(true)
@@ -439,8 +461,9 @@ export function OAuthIntegrationDetailsDialog({
             identifier={{ label: "Provider name", value: providerName }}
             confirmPhrase={providerName}
             title="Disconnect integration"
-            description="Are you sure you want to disconnect this integration?"
+            description={disconnectDescription}
             confirmLabel="Disconnect"
+            confirmDisabled={contentPackEnabled && contentPackLoading}
             isPending={disconnectMutation.isPending}
             onConfirm={async () => {
               await disconnectMutation.mutateAsync({ providerId, grantType })

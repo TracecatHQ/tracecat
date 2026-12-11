@@ -18,6 +18,7 @@ from tracecat.agent.workflow_schemas import (
     MCPStdioServerConfigPayload,
     ResolvedSkillRefPayload,
 )
+from tracecat.exceptions import TracecatValidationError
 
 
 def _mcp_server_to_payload(
@@ -63,7 +64,7 @@ def _mcp_server_to_payload(
                 ),
             )
         case _:
-            raise ValueError(f"Unsupported MCP server config: {server!r}")
+            raise TracecatValidationError(f"Unsupported MCP server config: {server!r}")
 
 
 def _mcp_server_from_payload(server: MCPServerConfigPayload) -> MCPServerConfig:

@@ -36,7 +36,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogBody,
@@ -46,12 +45,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
 import { GitSyncActionBar } from "@/components/workspace-sync/git-sync-action-bar"
 import {
@@ -63,6 +56,7 @@ import {
   GitSyncPreviewEmpty,
 } from "@/components/workspace-sync/git-sync-change-list"
 import { GitSyncCommitPicker } from "@/components/workspace-sync/git-sync-commit-picker"
+import { GitSyncSchedulesToggle } from "@/components/workspace-sync/git-sync-schedules-toggle"
 import {
   CatalogMappingRequirements,
   catalogMappingSelections,
@@ -77,6 +71,7 @@ import {
   getWorkspaceSyncResourceAbbr,
   getWorkspaceSyncResourceLabel,
 } from "@/components/workspace-sync/resource-metadata"
+import { SyncOperationIndicator } from "@/components/workspace-sync/sync-operation-status"
 import { SyncOperationWaitCancelled } from "@/hooks/use-sync-operation"
 import { useWorkflowSync } from "@/hooks/use-workspace-sync"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -442,48 +437,62 @@ export function GitSyncPullTab({
         )}
       </div>
 
-      <GitSyncActionBar label="Pull actions">
-        <span className="text-xs text-muted-foreground">From</span>
-        <GitSyncCommitPicker
-          commits={commits}
-          commitSha={effectivePullSha}
-          isLoading={commitsIsLoading}
-          hasError={Boolean(commitsError)}
-          disabled={pullWorkflowsIsPending}
-          side="top"
-          className="w-[26rem] max-w-full"
-          onSelectCommit={setSelectedCommitSha}
-        />
-        <OverwriteSchedules
-          checked={syncSchedules}
-          disabled={pullWorkflowsIsPending}
-          onCheckedChange={setSyncSchedules}
-        />
-        <span className="flex-1" />
-        {(showPreview || pullResult) && (
-          <GitSyncPreviewButton
-            hasPreview
-            isLoading={isPreviewing}
-            disabled={
-              pullWorkflowsIsPending || commitsIsLoading || !effectivePullSha
-            }
-            onPreview={() => void handlePreviewPull()}
+      <GitSyncActionBar
+        label="Pull actions"
+        toolbar={
+          <GitSyncSchedulesToggle
+            direction="pull"
+            include={syncSchedules}
+            disabled={pullWorkflowsIsPending}
+            onIncludeChange={setSyncSchedules}
           />
-        )}
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => setConfirmOpen(true)}
-          disabled={pullWorkflowsIsPending || !canApplyPull}
-          className="shrink-0 gap-1.5"
-        >
-          {isApplying ? (
-            <Loader2Icon className="size-4 animate-spin" />
-          ) : (
-            <ArrowDownIcon className="size-4" />
-          )}
-          {getPullButtonLabel({ isApplying, workspaceName })}
-        </Button>
+        }
+        actions={
+          <>
+            <SyncOperationIndicator workspaceId={workspaceId} />
+            {(showPreview || pullResult) && (
+              <GitSyncPreviewButton
+                hasPreview
+                isLoading={isPreviewing}
+                disabled={
+                  pullWorkflowsIsPending ||
+                  commitsIsLoading ||
+                  !effectivePullSha
+                }
+                onPreview={() => void handlePreviewPull()}
+              />
+            )}
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setConfirmOpen(true)}
+              disabled={pullWorkflowsIsPending || !canApplyPull}
+              className="shrink-0 gap-1.5"
+            >
+              {isApplying ? (
+                <Loader2Icon className="size-4 animate-spin" />
+              ) : (
+                <ArrowDownIcon className="size-4" />
+              )}
+              {getPullButtonLabel({ isApplying, workspaceName })}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex min-w-0 items-center">
+          <span className="shrink-0 px-3 text-xs text-muted-foreground">
+            From
+          </span>
+          <GitSyncCommitPicker
+            commits={commits}
+            commitSha={effectivePullSha}
+            isLoading={commitsIsLoading}
+            hasError={Boolean(commitsError)}
+            disabled={pullWorkflowsIsPending}
+            className="min-w-0 flex-1 border-0 bg-transparent"
+            onSelectCommit={setSelectedCommitSha}
+          />
+        </div>
       </GitSyncActionBar>
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
@@ -511,48 +520,6 @@ export function GitSyncPullTab({
         </AlertDialogContent>
       </AlertDialog>
     </>
-  )
-}
-
-/** Overwrite schedules checkbox; what it overwrites is in the tooltip. */
-function OverwriteSchedules({
-  checked,
-  disabled,
-  onCheckedChange,
-}: {
-  checked: boolean
-  disabled: boolean
-  onCheckedChange: (checked: boolean) => void
-}) {
-  return (
-    <span className="flex shrink-0 items-center gap-1.5">
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox
-          checked={checked}
-          onCheckedChange={(value) => onCheckedChange(value === true)}
-          disabled={disabled}
-        />
-        Overwrite schedules
-      </label>
-      <TooltipProvider delayDuration={150}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label="About overwriting schedules"
-              className="flex text-muted-foreground hover:text-foreground"
-            >
-              <InfoIcon className="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-64">
-            {checked
-              ? "Existing resources with matching IDs are overwritten, including their schedules."
-              : "Existing resources with matching IDs are overwritten. Schedules are preserved."}
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    </span>
   )
 }
 
