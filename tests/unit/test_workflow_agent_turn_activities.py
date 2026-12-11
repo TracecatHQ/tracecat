@@ -42,9 +42,9 @@ from tracecat.agent.mcp.stdio_runner import StdioMCPServer
 from tracecat.agent.parsers import resolve_agent_output
 from tracecat.agent.preset.activities import (
     CustomModelProviderConfigResult,
-    ProviderRuntimeConfig,
     resolve_provider_runtime_config,
 )
+from tracecat.agent.preset.types import ProviderRuntimeConfig
 from tracecat.agent.schemas import RunAgentArgs
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.schemas import AgentSessionCreate

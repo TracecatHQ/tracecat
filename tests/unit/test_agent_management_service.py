@@ -33,10 +33,10 @@ from tracecat.agent.exceptions import (
 )
 from tracecat.agent.preset.activities import (
     CustomModelProviderConfigResult,
-    ProviderRuntimeConfig,
     resolve_provider_runtime_config,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.preset.types import ProviderRuntimeConfig
 from tracecat.agent.provider.types import (
     ProviderCredentialSource,
     ResolvedProviderCredentials,

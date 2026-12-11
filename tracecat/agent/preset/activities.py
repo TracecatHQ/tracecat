@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
 from typing import NoReturn, assert_never
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
@@ -28,7 +27,7 @@ from tracecat.agent.preset.resolver import (
     resolve_agents_config,
 )
 from tracecat.agent.preset.service import AgentPresetService
-from tracecat.agent.preset.types import AgentPresetVersionRef
+from tracecat.agent.preset.types import AgentPresetVersionRef, ProviderRuntimeConfig
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.activities import (
     LoadSessionResult,
@@ -205,16 +204,6 @@ async def _apply_model_replacement(
     if replacement is None:
         return config
     return config.model_copy(update=replacement.selection_update())
-
-
-@dataclass(frozen=True, slots=True)
-class ProviderRuntimeConfig:
-    """A config's checked provider credentials, as its run uses them."""
-
-    catalog_id: uuid.UUID | None
-    """The catalog row the run keeps."""
-    endpoint: CustomModelProviderConfigResult | None
-    """A gateway provider's endpoint; None for other providers."""
 
 
 def _apply_provider_runtime_config(

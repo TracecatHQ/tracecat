@@ -14,10 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config as tracecat_config
 from tracecat.agent.gateway_credentials import provider_credentials_role
-from tracecat.agent.preset.activities import (
-    ProviderRuntimeConfig,
-    resolve_provider_runtime_config,
-)
+from tracecat.agent.preset.activities import resolve_provider_runtime_config
+from tracecat.agent.preset.types import ProviderRuntimeConfig
 from tracecat.agent.provider.types import (
     ProviderCredentialSource,
     ResolvedProviderCredentials,
