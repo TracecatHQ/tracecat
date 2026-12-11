@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
@@ -171,6 +172,7 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.temporal.errors import (
         extract_error_classification,
         extract_error_classifications,
+        extract_workflow_user_retry_marker,
         raise_application_error_from_classification,
         raise_wrapped_application_error,
     )
@@ -205,6 +207,17 @@ with workflow.unsafe.imports_passed_through():
 
 _CHILD_RUN_ARG_PREP_YIELD_EVERY = 8
 AGENT_INTERFACE_ACTIONS_PATCH = "dsl-agent-interface-actions-v1"
+
+
+_X1_PLATFORM_RETRY_POLICY = RetryPolicy(
+    initial_interval=timedelta(seconds=2),
+    maximum_interval=timedelta(seconds=300),
+    maximum_attempts=0,
+)
+"""Uncapped Temporal retry policy for platform failures under workflow-owned user retries (X1)."""
+
+_X1_USER_RETRY_MAX_BACKOFF_SECONDS = 100.0
+"""Upper bound on exponential user-retry backoff (1s * 2**(attempt-1), capped at 100s)."""
 
 
 def _raise_workflow_application_error(
@@ -295,6 +308,8 @@ class DSLWorkflow:
     no throttle; the org's lease pool stays the only limit."""
     _deferred_persist_semaphore: asyncio.Semaphore | None = None
     """Serialize deferred persist activities so one workflow task never batches N x 1 MiB (>4 MiB gRPC cap)."""
+    _workflow_owned_user_retries: bool = False
+    """Whether this run uses workflow-owned user retries (X1) snapshotted at run start."""
 
     @workflow.init
     def __init__(self, args: DSLRunArgs) -> None:
@@ -497,6 +512,7 @@ class DSLWorkflow:
                     retry_policy=RETRY_POLICIES["activity:fail_fast"],
                 )
             self._max_actions_per_run = snapshot.max_action_executions_per_workflow
+            self._workflow_owned_user_retries = snapshot.workflow_owned_user_retries
             # Histories recorded before this field decode it as None: no
             # throttle, so they issue the same commands on replay. A limit of 0
             # or less is no limit, as in the gate.
@@ -2050,15 +2066,28 @@ class DSLWorkflow:
     async def _execute_action_activity(
         self, task: ActionStatement, arg: RunActionInput
     ) -> StoredObject:
-        """Dispatch an action, retrying one executor interruption.
+        """Dispatch an action using either X1 workflow-owned user retries or legacy retries."""
+        if self._workflow_owned_user_retries:
+            stored = await self._execute_action_activity_x1(task, arg)
+        else:
+            stored = await self._execute_action_activity_legacy(task, arg)
 
-        An executor interruption is a heartbeat timeout (the executor died) or a
-        ``WorkerShutdown`` failure (the executor's graceful drain ended first).
-        Actions with configured retries already retry both through Temporal.
+        if (pending := parse_pending_result_persistence(stored)) is not None:
+            stored = await self._persist_deferred_action_result(task, arg, pending)
+
+        return StoredObjectValidator.validate_python(stored)
+
+    async def _execute_action_activity_legacy(
+        self, task: ActionStatement, arg: RunActionInput
+    ) -> Any:
+        """Legacy action dispatch (pre-X1 histories and Deploy 1 flag-off runs).
+
+        Retains the single-retry interruption branches for heartbeat timeouts
+        and ``WorkerShutdown`` so pre-deploy histories replay identically.
         """
         try:
             try:
-                stored = await self._execute_action_activity_once(task, arg)
+                return await self._execute_action_activity_once(task, arg)
             except ActivityError as exc:
                 if not self._should_retry_interrupted_action(task, exc.cause):
                     raise
@@ -2067,32 +2096,112 @@ class DSLWorkflow:
                     task_ref=task.ref,
                     cause_type=type(exc.cause).__name__,
                 )
-                stored = await self._execute_action_activity_once(task, arg)
+                return await self._execute_action_activity_once(task, arg)
         except ActivityError as exc:
-            # Classifying changes terminal owner attribution and error-path
-            # control flow, so pre-patch histories keep the unclassified error.
-            if is_worker_shutdown_error(exc.cause) and workflow.patched(
-                WorkflowPatch.ACTION_WORKER_SHUTDOWN_RETRY
-            ):
-                raise_worker_shutdown_error(
-                    exc.cause, ref=task.ref, stream_id=arg.stream_id
-                )
-            if (
-                isinstance(exc.cause, TemporalTimeoutError)
-                and exc.cause.type is TimeoutType.HEARTBEAT
-                and workflow.patched(
-                    WorkflowPatch.ACTION_HEARTBEAT_TIMEOUT_CLASSIFICATION
-                )
-            ):
-                raise_heartbeat_timeout_error(
-                    exc.cause, ref=task.ref, stream_id=arg.stream_id
-                )
+            self._raise_classified_activity_interruption(task, arg, exc)
             raise
 
-        if (pending := parse_pending_result_persistence(stored)) is not None:
-            stored = await self._persist_deferred_action_result(task, arg, pending)
+    async def _execute_action_activity_x1(
+        self, task: ActionStatement, arg: RunActionInput
+    ) -> Any:
+        """Dispatch an action with workflow-owned user retries and uncapped platform retries.
 
-        return StoredObjectValidator.validate_python(stored)
+        Temporal retries platform failures indefinitely (``maximum_attempts=0``,
+        ``2s -> 300s``) with zero workflow history growth while holding
+        ``_run_throttle``. Retryable user failures return a
+        ``WorkflowUserRetryMarker`` on a transport-non-retryable
+        ``ApplicationError``; this loop releases ``_run_throttle`` (and the
+        executor has already released its org lease), sleeps for exponential
+        backoff (``1s * 2**(attempt-1)``, capped at ``100s``), and re-dispatches
+        with the next logical ``user_attempt``.
+
+        When ``task.retry_policy.max_attempts == 0`` (unlimited user retries),
+        the executor raises plain retryable errors and Temporal owns retries
+        with zero workflow history growth.
+        """
+        max_attempts = task.retry_policy.max_attempts
+        if max_attempts == 0:
+            unlimited_arg = arg.model_copy(
+                update={
+                    "workflow_owned_user_retries": True,
+                    "user_attempt": 1,
+                }
+            )
+            try:
+                return await self._execute_action_activity_once(
+                    task,
+                    unlimited_arg,
+                    retry_policy=_X1_PLATFORM_RETRY_POLICY,
+                    admission_max_attempts=0,
+                )
+            except ActivityError as exc:
+                self._raise_classified_activity_interruption(task, arg, exc)
+                raise
+
+        max_user_attempts = max(1, max_attempts)
+        for user_attempt in range(1, max_user_attempts + 1):
+            attempt_arg = arg.model_copy(
+                update={
+                    "workflow_owned_user_retries": True,
+                    "user_attempt": user_attempt,
+                }
+            )
+            try:
+                return await self._execute_action_activity_once(
+                    task,
+                    attempt_arg,
+                    retry_policy=_X1_PLATFORM_RETRY_POLICY,
+                    admission_max_attempts=0,
+                )
+            except ActivityError as exc:
+                marker = extract_workflow_user_retry_marker(exc)
+                if marker is not None and user_attempt < max_user_attempts:
+                    delay_seconds = (
+                        marker.retry_delay_seconds
+                        if (
+                            marker.retry_delay_seconds is not None
+                            and math.isfinite(marker.retry_delay_seconds)
+                            and marker.retry_delay_seconds >= 0
+                        )
+                        else min(
+                            float(2 ** (user_attempt - 1)),
+                            _X1_USER_RETRY_MAX_BACKOFF_SECONDS,
+                        )
+                    )
+                    self.logger.info(
+                        "Retrying action after retryable user error",
+                        task_ref=task.ref,
+                        user_attempt=user_attempt,
+                        max_attempts=max_user_attempts,
+                        backoff_seconds=delay_seconds,
+                    )
+                    await workflow.sleep(timedelta(seconds=delay_seconds))
+                    continue
+                self._raise_classified_activity_interruption(task, arg, exc)
+                raise
+        raise RuntimeError("Unreachable: X1 user retry loop must return or raise")
+
+    @staticmethod
+    def _raise_classified_activity_interruption(
+        task: ActionStatement, arg: RunActionInput, exc: ActivityError
+    ) -> None:
+        """Classify terminal WorkerShutdown and HeartbeatTimeout interruptions."""
+        # Classifying changes terminal owner attribution and error-path
+        # control flow, so pre-patch histories keep the unclassified error.
+        if is_worker_shutdown_error(exc.cause) and workflow.patched(
+            WorkflowPatch.ACTION_WORKER_SHUTDOWN_RETRY
+        ):
+            raise_worker_shutdown_error(
+                exc.cause, ref=task.ref, stream_id=arg.stream_id
+            )
+        if (
+            isinstance(exc.cause, TemporalTimeoutError)
+            and exc.cause.type is TimeoutType.HEARTBEAT
+            and workflow.patched(WorkflowPatch.ACTION_HEARTBEAT_TIMEOUT_CLASSIFICATION)
+        ):
+            raise_heartbeat_timeout_error(
+                exc.cause, ref=task.ref, stream_id=arg.stream_id
+            )
 
     async def _persist_deferred_action_result(
         self,
@@ -2165,7 +2274,12 @@ class DSLWorkflow:
         return False
 
     async def _execute_action_activity_once(
-        self, task: ActionStatement, arg: RunActionInput
+        self,
+        task: ActionStatement,
+        arg: RunActionInput,
+        *,
+        retry_policy: RetryPolicy | None = None,
+        admission_max_attempts: int | None = None,
     ) -> Any:
         """Dispatch to the executor, waiting durably while the org is at its limit."""
 
@@ -2180,6 +2294,11 @@ class DSLWorkflow:
             if config.TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED:
                 update["allow_inline_persist_fallback"] = True
             run_input = arg.model_copy(update=update) if update else arg
+            effective_retry_policy = (
+                retry_policy
+                if retry_policy is not None
+                else RetryPolicy(maximum_attempts=max_attempts)
+            )
             # Dispatch to ExecutorWorker on shared-action-queue
             # Using string activity name since it's registered on a different worker
             return await workflow.execute_activity(
@@ -2198,20 +2317,26 @@ class DSLWorkflow:
                 )
                 if config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT > 0
                 else None,
-                retry_policy=RetryPolicy(maximum_attempts=max_attempts),
+                retry_policy=effective_retry_policy,
             )
 
+        effective_max_attempts = (
+            task.retry_policy.max_attempts
+            if admission_max_attempts is None
+            else admission_max_attempts
+        )
         if self._run_throttle is None:
             return await self._action_admission.execute(
-                dispatch, max_attempts=task.retry_policy.max_attempts
+                dispatch, max_attempts=effective_max_attempts
             )
         # Run throttle: hold one place from dispatch to result, including any
-        # wait for capacity. The executor frees its lease before the result
-        # arrives, so the next dispatch here is admitted unless another run
-        # took the unit.
+        # wait for capacity (and, under X1, Temporal platform-retry backoff;
+        # user-retry backoff sleeps outside this semaphore). The executor frees
+        # its lease before the result arrives, so the next dispatch here is
+        # admitted unless another run took the unit.
         async with self._run_throttle:
             return await self._action_admission.execute(
-                dispatch, max_attempts=task.retry_policy.max_attempts
+                dispatch, max_attempts=effective_max_attempts
             )
 
     async def _run_child_workflow(
