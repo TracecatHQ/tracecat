@@ -1,25 +1,21 @@
-"""Exchange Tracecat-issued assertions for short-lived provider credentials."""
+"""Provider token-exchange transport calls for workload identity federation."""
 
 from __future__ import annotations
 
 import asyncio
 import math
 import time
-from dataclasses import dataclass, field
 
 import httpx
 
 from tracecat.agent.diagnostics import parse_bounded_error_body
 from tracecat.agent.exceptions import ProviderTokenExchangeError
-from tracecat.agent.federation.credentials import (
+from tracecat.agent.federation.types import (
     AnthropicFederation,
     AzureFederation,
+    ExchangedToken,
     OpenAIFederation,
-    parse_federation_settings,
 )
-from tracecat.agent.federation.issuer import mint_assertion
-from tracecat.auth.signing_keys import SigningAlgorithm
-from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.network import DisallowedUrlError
 from tracecat.outbound import create_outbound_http_client
 
@@ -30,22 +26,6 @@ ANTHROPIC_AUDIENCE = "https://api.anthropic.com"
 AZURE_AUDIENCE = "api://AzureADTokenExchange"
 _AZURE_COGNITIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 _EXCHANGE_TIMEOUT_SECONDS = 10.0
-
-
-@dataclass(frozen=True, slots=True)
-class ExchangedToken:
-    """Short-lived provider access token and its reported lifetime in seconds."""
-
-    token: str = field(repr=False)
-    expires_in: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class FederatedCredentialsResult:
-    """Exchanged token fields and reported lifetime returned to the gateway."""
-
-    credentials: dict[str, str] = field(repr=False)
-    expires_in: int | None = None
 
 
 async def exchange_openai(settings: OpenAIFederation, assertion: str) -> ExchangedToken:
@@ -115,75 +95,6 @@ async def exchange_azure(settings: AzureFederation, assertion: str) -> Exchanged
         ) from exc
     expires_in = max(0, int(token.expires_on - time.time()))
     return ExchangedToken(token=token.token, expires_in=expires_in)
-
-
-_AUDIENCES: dict[str, str] = {
-    "openai": OPENAI_AUDIENCE,
-    "anthropic": ANTHROPIC_AUDIENCE,
-    "azure_openai": AZURE_AUDIENCE,
-    "azure_ai": AZURE_AUDIENCE,
-}
-
-
-# Entra ID rejects ECDSA client assertions (AADSTS5002738) and requires RSA.
-_SIGNING_ALGORITHMS: dict[str, SigningAlgorithm] = {
-    "openai": "ES256",
-    "anthropic": "ES256",
-    "azure_openai": "RS256",
-    "azure_ai": "RS256",
-}
-
-
-# The credential key LiteLLM reads the exchanged token from.
-_TOKEN_FIELDS: dict[str, str] = {
-    "openai": "OPENAI_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY",
-    "azure_openai": "AZURE_AD_TOKEN",
-    "azure_ai": "AZURE_AD_TOKEN",
-}
-
-
-def get_federation_audience(provider: str) -> str:
-    """Return the ``aud`` a federating provider's trust rule expects."""
-    return _AUDIENCES[provider]
-
-
-def get_federation_signing_algorithm(provider: str) -> SigningAlgorithm:
-    """Return the JWS algorithm used to sign assertions for ``provider``."""
-    return _SIGNING_ALGORITHMS[provider]
-
-
-async def resolve_federated_credentials(
-    provider: str,
-    credentials: dict[str, str],
-    *,
-    organization_id: OrganizationID,
-    workspace_id: WorkspaceID | None,
-) -> FederatedCredentialsResult:
-    """Return the exchanged token fields and lifetime to merge over org credentials.
-
-    Raises:
-        ProviderFederationSettingsError: Settings are missing, incomplete, or conflicting.
-        ProviderTokenExchangeError: The provider refused the exchange.
-    """
-    settings = parse_federation_settings(provider, credentials)
-    assertion = mint_assertion(
-        organization_id=organization_id,
-        workspace_id=workspace_id,
-        audience=_AUDIENCES[provider],
-        algorithm=_SIGNING_ALGORITHMS[provider],
-    )
-    match settings:
-        case OpenAIFederation():
-            exchanged = await exchange_openai(settings, assertion)
-        case AnthropicFederation():
-            exchanged = await exchange_anthropic(settings, assertion)
-        case AzureFederation():
-            exchanged = await exchange_azure(settings, assertion)
-    return FederatedCredentialsResult(
-        credentials={_TOKEN_FIELDS[provider]: exchanged.token},
-        expires_in=exchanged.expires_in,
-    )
 
 
 def _parse_expires_in(raw: object) -> int | None:

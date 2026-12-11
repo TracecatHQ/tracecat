@@ -6,8 +6,6 @@ import asyncio
 import math
 import time
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from urllib.parse import parse_qsl, urlencode
 
@@ -51,7 +49,8 @@ from tracecat.agent.exceptions import (
 from tracecat.agent.federation.client import fetch_federated_credentials
 from tracecat.agent.federation.credentials import (
     ensure_federated_base_url,
-    uses_workload_identity,
+    get_federated_provider,
+    parse_federation_settings,
 )
 from tracecat.agent.gateway_credentials import (
     get_catalog_credentials,
@@ -197,7 +196,7 @@ _credential_cache: Any = Cache(
     ttl=app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS,
 )
 _FEDERATED_CACHE_EXPIRY_MARGIN_SECONDS = 10
-_credential_fetch_locks: dict[str, tuple[asyncio.Lock, int]] = {}
+_inflight_credential_fetches: dict[str, asyncio.Task[dict[str, str] | None]] = {}
 
 
 def _credential_cache_ttl(
@@ -215,20 +214,36 @@ def _credential_cache_ttl(
     return min(configured_ttl, float(remaining))
 
 
-@asynccontextmanager
-async def _credential_fetch_lock(cache_key: str) -> AsyncIterator[None]:
-    """Serialize cold-cache fills per cache key so concurrent requests do not stampede."""
-    lock, waiters = _credential_fetch_locks.get(cache_key, (asyncio.Lock(), 0))
-    _credential_fetch_locks[cache_key] = (lock, waiters + 1)
-    try:
-        async with lock:
-            yield
-    finally:
-        current_lock, remaining = _credential_fetch_locks[cache_key]
-        if remaining <= 1:
-            _credential_fetch_locks.pop(cache_key, None)
-        else:
-            _credential_fetch_locks[cache_key] = (current_lock, remaining - 1)
+def _release_inflight_fetch(
+    cache_key: str, task: asyncio.Task[dict[str, str] | None]
+) -> None:
+    if _inflight_credential_fetches.get(cache_key) is task:
+        _inflight_credential_fetches.pop(cache_key, None)
+    if not task.cancelled():
+        # Consume unhandled exceptions if all shielded callers cancelled.
+        task.exception()
+
+
+async def _resolve_federated_overlay(
+    *,
+    role: Role,
+    provider: str,
+    catalog_id: uuid.UUID | None,
+    creds: dict[str, str],
+) -> tuple[dict[str, str], float | None]:
+    """Exchange federated credentials via the API and return merged creds plus TTL."""
+    default_ttl: float = app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS
+    if catalog_id is None or parse_federation_settings(provider, creds) is None:
+        return creds, default_ttl
+    # Only the API holds the issuer key; it mints and exchanges for us.
+    exchange_started = time.monotonic()
+    exchanged = await fetch_federated_credentials(
+        role=role, provider=provider, catalog_id=catalog_id
+    )
+    cache_ttl = _credential_cache_ttl(
+        exchanged.expires_in, time.monotonic() - exchange_started
+    )
+    return creds | exchanged.credentials, cache_ttl
 
 
 _AWS_ASSUME_ROLE_EXTERNAL_ID_SECRET_KEY = "TRACECAT_AWS_EXTERNAL_ID"
@@ -399,6 +414,92 @@ async def _resolve_bedrock_runtime_credentials(
     )
 
 
+async def _load_and_cache_provider_credentials(
+    *,
+    cache_key: str,
+    workspace_id: WorkspaceID,
+    organization_id: OrganizationID,
+    provider: str,
+    catalog_id: uuid.UUID | None,
+) -> dict[str, str] | None:
+    role = Role(
+        type="service",
+        user_id=None,
+        service_id="tracecat-llm-gateway",
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
+    )
+    cache_ttl: float | None = (
+        app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS
+    )
+    # Bind ctx_role before opening the session so RLS ENFORCE mode initializes
+    # PostgreSQL tenant variables from this role (matching BaseOrgService.with_session).
+    try:
+        role_token = ctx_role.set(role)
+        try:
+            async with get_async_session_context_manager() as session:
+                if catalog_id is not None:
+                    creds = await get_catalog_credentials(
+                        session,
+                        role=role,
+                        catalog_id=catalog_id,
+                    )
+                else:
+                    creds = await get_workspace_runtime_provider_credentials(
+                        session,
+                        role=role,
+                        provider=provider,
+                    )
+        finally:
+            ctx_role.reset(role_token)
+        if creds is not None:
+            creds, cache_ttl = await _resolve_federated_overlay(
+                role=role,
+                provider=provider,
+                catalog_id=catalog_id,
+                creds=creds,
+            )
+    except AgentModelNotEnabledError as exc:
+        raise ProxyException(
+            message="The selected model is not enabled for this workspace.",
+            type="tracecat_llm_model_not_enabled",
+            param=None,
+            code=403,
+        ) from exc
+    except FederatedCredentialRouteError as exc:
+        raise ProxyException(
+            message=str(exc),
+            type="tracecat_llm_deployment_unavailable",
+            param=None,
+            code=503,
+        ) from exc
+    except ProviderTokenExchangeError as exc:
+        code, error_type = (
+            (503, "tracecat_llm_provider_unavailable")
+            if exc.retryable
+            else (401, "tracecat_llm_provider_auth_failed")
+        )
+        raise ProxyException(
+            message=str(exc), type=error_type, param=None, code=code
+        ) from exc
+    except (TracecatValidationError, ValueError) as exc:
+        raise ProxyException(
+            message=str(exc),
+            type="config_error",
+            param=None,
+            code=400,
+        ) from exc
+
+    if creds is not None and provider == "bedrock":
+        creds = await _resolve_bedrock_runtime_credentials(creds)
+
+    if creds is not None and cache_ttl is not None and cache_ttl > 0:
+        await _credential_cache.set(key=cache_key, value=creds, ttl=cache_ttl)
+
+    return creds
+
+
 async def get_provider_credentials(
     workspace_id: WorkspaceID,
     organization_id: OrganizationID,
@@ -406,7 +507,7 @@ async def get_provider_credentials(
     catalog_id: uuid.UUID | None = None,
     use_workspace_credentials: bool = False,
 ) -> dict[str, str] | None:
-    """Fetch provider credentials, with a process-local TTL cache.
+    """Fetch provider credentials, with a process-local TTL cache and single-flight coalescing.
 
     When ``catalog_id`` is set (v2 path), credentials are loaded from
     ``tracecat.agent.gateway_credentials.get_catalog_credentials``. When it's
@@ -425,94 +526,22 @@ async def get_provider_credentials(
     if cached is not None:
         return cached
 
-    async with _credential_fetch_lock(cache_key):
-        cached = await _credential_cache.get(key=cache_key)
-        if cached is not None:
-            return cached
-
-        role = Role(
-            type="service",
-            user_id=None,
-            service_id="tracecat-llm-gateway",
-            workspace_id=workspace_id,
-            organization_id=organization_id,
-            scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
-        )
-        cache_ttl: float | None = (
-            app_config.TRACECAT__LLM_GATEWAY_CREDENTIAL_CACHE_TTL_SECONDS
-        )
-        # Bind ctx_role before opening the session so RLS ENFORCE mode initializes
-        # PostgreSQL tenant variables from this role (matching BaseOrgService.with_session).
-        try:
-            role_token = ctx_role.set(role)
-            try:
-                async with get_async_session_context_manager() as session:
-                    if catalog_id is not None:
-                        creds = await get_catalog_credentials(
-                            session,
-                            role=role,
-                            catalog_id=catalog_id,
-                        )
-                    else:
-                        creds = await get_workspace_runtime_provider_credentials(
-                            session,
-                            role=role,
-                            provider=provider,
-                        )
-            finally:
-                ctx_role.reset(role_token)
-            # Only the API holds the issuer key; it mints and exchanges for us.
-            if (
-                creds is not None
-                and catalog_id is not None
-                and uses_workload_identity(provider, creds)
-            ):
-                exchange_started = time.monotonic()
-                exchanged = await fetch_federated_credentials(
-                    role=role, provider=provider, catalog_id=catalog_id
-                )
-                creds = creds | exchanged.credentials
-                cache_ttl = _credential_cache_ttl(
-                    exchanged.expires_in, time.monotonic() - exchange_started
-                )
-        except AgentModelNotEnabledError as exc:
-            raise ProxyException(
-                message="The selected model is not enabled for this workspace.",
-                type="tracecat_llm_model_not_enabled",
-                param=None,
-                code=403,
-            ) from exc
-        except FederatedCredentialRouteError as exc:
-            raise ProxyException(
-                message=str(exc),
-                type="tracecat_llm_deployment_unavailable",
-                param=None,
-                code=503,
-            ) from exc
-        except ProviderTokenExchangeError as exc:
-            code, error_type = (
-                (503, "tracecat_llm_provider_unavailable")
-                if exc.retryable
-                else (401, "tracecat_llm_provider_auth_failed")
+    task = _inflight_credential_fetches.get(cache_key)
+    if task is None:
+        task = asyncio.create_task(
+            _load_and_cache_provider_credentials(
+                cache_key=cache_key,
+                workspace_id=workspace_id,
+                organization_id=organization_id,
+                provider=provider,
+                catalog_id=catalog_id,
             )
-            raise ProxyException(
-                message=str(exc), type=error_type, param=None, code=code
-            ) from exc
-        except (TracecatValidationError, ValueError) as exc:
-            raise ProxyException(
-                message=str(exc),
-                type="config_error",
-                param=None,
-                code=400,
-            ) from exc
-
-        if creds is not None and provider == "bedrock":
-            creds = await _resolve_bedrock_runtime_credentials(creds)
-
-        if creds is not None and cache_ttl is not None and cache_ttl > 0:
-            await _credential_cache.set(key=cache_key, value=creds, ttl=cache_ttl)
-
-        return creds
+        )
+        _inflight_credential_fetches[cache_key] = task
+        task.add_done_callback(
+            lambda done, key=cache_key: _release_inflight_fetch(key, done)
+        )
+    return await asyncio.shield(task)
 
 
 async def user_api_key_auth(request: Request, api_key: str | None) -> UserAPIKeyAuth:
@@ -900,14 +929,19 @@ class TracecatCallbackHandler(CustomLogger):
             "anthropic",
             CUSTOM_MODEL_PROVIDER_SLUG,
         }:
-            if uses_workload_identity(provider, creds):
-                try:
-                    ensure_federated_base_url(provider, base_url)
-                except ProviderFederationSettingsError as exc:
-                    raise ProxyException(
-                        message=str(exc), type="config_error", param=None, code=400
-                    ) from exc
             data["api_base"] = base_url
+
+        # Enforce official-host pinning once on the final outbound api_base
+        # (covers both stored org base URLs and runtime preset overrides).
+        if (
+            fed_spec := get_federated_provider(provider)
+        ) is not None and fed_spec.is_opted_in(creds):
+            try:
+                ensure_federated_base_url(provider, data.get("api_base"))
+            except ProviderFederationSettingsError as exc:
+                raise ProxyException(
+                    message=str(exc), type="config_error", param=None, code=400
+                ) from exc
 
         if provider != "anthropic":
             _strip_non_anthropic_beta_payload_fields(data)

@@ -9,7 +9,7 @@ import time
 import pytest
 from jwt import InvalidTokenError
 
-from tracecat.auth.signing_keys import load_signing_key
+from tracecat.auth.signing_keys import clear_signing_key_caches
 from tracecat.mcp.oidc import signing
 
 
@@ -20,15 +20,15 @@ def _clear_signing_caches(monkeypatch: pytest.MonkeyPatch):
         "tracecat.auth.signing_keys.get_user_auth_secret",
         lambda: "test-signing-secret",
     )
-    load_signing_key.cache_clear()
+    clear_signing_key_caches()
     yield
-    load_signing_key.cache_clear()
+    clear_signing_key_caches()
 
 
 def test_get_signing_key_is_deterministic() -> None:
     """Same USER_AUTH_SECRET always produces the same key pair."""
     key_a = get_signing_key_public_bytes()
-    load_signing_key.cache_clear()
+    clear_signing_key_caches()
     key_b = get_signing_key_public_bytes()
     assert key_a == key_b
 

@@ -11,15 +11,12 @@ from tracecat.agent.exceptions import (
     ProviderFederationSettingsError,
     ProviderTokenExchangeError,
 )
-from tracecat.agent.federation.exchange import resolve_federated_credentials
+from tracecat.agent.federation.credentials import resolve_federated_credentials
 from tracecat.agent.federation.schemas import (
     FEDERATED_CREDENTIALS_PATH,
-    FederatedCredentialsNotFoundDetail,
     FederatedCredentialsRequest,
     FederatedCredentialsResponse,
-    FederatedExchangeErrorDetail,
-    FederatedModelAccessErrorDetail,
-    FederatedSettingsErrorDetail,
+    FederatedErrorDetail,
 )
 from tracecat.agent.service import AgentManagementService
 from tracecat.auth.dependencies import ServiceRole
@@ -30,6 +27,32 @@ from tracecat.exceptions import (
 )
 
 router = APIRouter(tags=["internal-llm-federation"], include_in_schema=False)
+
+
+def _error_response(exc: Exception) -> tuple[int, FederatedErrorDetail]:
+    """Map a typed federation exception to its HTTP status and unified detail."""
+    match exc:
+        case AgentModelNotEnabledError():
+            return status.HTTP_403_FORBIDDEN, FederatedErrorDetail(
+                kind="model_not_enabled", message=str(exc)
+            )
+        case ProviderFederationSettingsError():
+            return status.HTTP_400_BAD_REQUEST, FederatedErrorDetail(
+                kind="invalid_settings", message=str(exc), field=exc.field
+            )
+        case TracecatValidationError():
+            return status.HTTP_400_BAD_REQUEST, FederatedErrorDetail(
+                kind="invalid_settings", message=str(exc)
+            )
+        case ProviderTokenExchangeError():
+            return status.HTTP_502_BAD_GATEWAY, FederatedErrorDetail(
+                kind="provider_exchange_failed",
+                message=exc.reason,
+                provider=exc.provider,
+                retryable=exc.retryable,
+            )
+        case _:
+            raise exc
 
 
 @router.post(FEDERATED_CREDENTIALS_PATH)
@@ -52,7 +75,7 @@ async def exchange_federated_credentials(
                 params.catalog_id, expected_provider=params.provider
             )
         if credentials is None:
-            detail = FederatedCredentialsNotFoundDetail(
+            detail = FederatedErrorDetail(
                 kind="credentials_not_found", message="No provider credentials"
             )
             raise HTTPException(status.HTTP_404_NOT_FOUND, detail.model_dump())
@@ -62,24 +85,16 @@ async def exchange_federated_credentials(
             organization_id=role.organization_id,
             workspace_id=role.workspace_id,
         )
-    except AgentModelNotEnabledError as exc:
-        detail = FederatedModelAccessErrorDetail(
-            kind="model_not_enabled", message=str(exc)
-        )
-        raise HTTPException(status.HTTP_403_FORBIDDEN, detail.model_dump()) from exc
+    except (
+        AgentModelNotEnabledError,
+        ProviderFederationSettingsError,
+        TracecatValidationError,
+        ProviderTokenExchangeError,
+    ) as exc:
+        code, detail = _error_response(exc)
+        raise HTTPException(code, detail.model_dump()) from exc
     except TracecatAuthorizationError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
-    except ProviderFederationSettingsError as exc:
-        detail = FederatedSettingsErrorDetail(message=str(exc), field=exc.field)
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail.model_dump()) from exc
-    except TracecatValidationError as exc:
-        detail = FederatedSettingsErrorDetail(message=str(exc), field="")
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail.model_dump()) from exc
-    except ProviderTokenExchangeError as exc:
-        detail = FederatedExchangeErrorDetail(
-            provider=exc.provider, reason=exc.reason, retryable=exc.retryable
-        )
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail.model_dump()) from exc
     return FederatedCredentialsResponse(
         credentials=resolved.credentials, expires_in=resolved.expires_in
     )

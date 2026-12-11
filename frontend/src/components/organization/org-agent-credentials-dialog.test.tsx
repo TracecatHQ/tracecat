@@ -92,6 +92,9 @@ const WORKLOAD_IDENTITY_SETUP = {
   subject: "organization:00000000-0000-4000-8000-000000000001",
   audience: "https://api.openai.com/v1",
   jwks_keys: [{ kty: "EC", crv: "P-256", kid: "kid-1" }],
+  jwks_paste_format: "document" as const,
+  registration_hint:
+    "In your OpenAI organization settings, add an identity provider for this issuer.",
 }
 
 jest.mock("@/lib/hooks", () => ({

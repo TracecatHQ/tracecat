@@ -9,7 +9,7 @@ import base64
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import cache, lru_cache
+from functools import lru_cache
 from typing import Any, Literal
 
 import jwt
@@ -49,21 +49,27 @@ _SMALL_ODD_PRIMES: tuple[int, ...] = tuple(
 )
 
 
+def _derive_p256_from_secret(
+    secret: str, *, salt: bytes, info: bytes
+) -> EllipticCurvePrivateKey:
+    raw = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        info=info,
+    ).derive(secret.encode("utf-8"))
+    # Reduce to [1, n-1]
+    private_value = (int.from_bytes(raw, "big") % (_P256_ORDER - 1)) + 1
+    return derive_private_key(private_value, SECP256R1())
+
+
 def derive_p256_signing_key(*, salt: bytes, info: bytes) -> EllipticCurvePrivateKey:
     """Derive a P-256 private key from ``USER_AUTH_SECRET`` via HKDF-SHA256.
 
     The key is deterministic, so all replicas share one signing identity
     without key distribution.
     """
-    raw = HKDF(
-        algorithm=hashes.SHA256(),
-        length=32,
-        salt=salt,
-        info=info,
-    ).derive(get_user_auth_secret().encode("utf-8"))
-    # Reduce to [1, n-1]
-    private_value = (int.from_bytes(raw, "big") % (_P256_ORDER - 1)) + 1
-    return derive_private_key(private_value, SECP256R1())
+    return _derive_p256_from_secret(get_user_auth_secret(), salt=salt, info=info)
 
 
 def _is_probable_prime(candidate: int, seed: bytes, *, rounds: int = 40) -> bool:
@@ -218,15 +224,21 @@ class SigningKey[K: (EllipticCurvePrivateKey, RSAPrivateKey)]:
 type AnySigningKey = SigningKey[EllipticCurvePrivateKey] | SigningKey[RSAPrivateKey]
 
 
-@cache
+@lru_cache(maxsize=8)
+def _cached_signing_key(
+    secret: str, salt: bytes, info: bytes
+) -> SigningKey[EllipticCurvePrivateKey]:
+    private_key = _derive_p256_from_secret(secret, salt=salt, info=info)
+    return SigningKey(
+        private_key, build_public_jwk(private_key.public_key()), algorithm="ES256"
+    )
+
+
 def load_signing_key(
     *, salt: bytes, info: bytes
 ) -> SigningKey[EllipticCurvePrivateKey]:
     """Return the cached ES256 signing key for one issuer's HKDF salt and info."""
-    private_key = derive_p256_signing_key(salt=salt, info=info)
-    return SigningKey(
-        private_key, build_public_jwk(private_key.public_key()), algorithm="ES256"
-    )
+    return _cached_signing_key(get_user_auth_secret(), salt, info)
 
 
 @lru_cache(maxsize=8)
@@ -242,3 +254,9 @@ def _cached_rsa_signing_key(
 def load_rsa_signing_key(*, salt: bytes, info: bytes) -> SigningKey[RSAPrivateKey]:
     """Return the cached RS256 signing key for one issuer's HKDF salt and info."""
     return _cached_rsa_signing_key(get_user_auth_secret(), salt, info)
+
+
+def clear_signing_key_caches() -> None:
+    """Clear cached signing keys for all algorithms."""
+    _cached_signing_key.cache_clear()
+    _cached_rsa_signing_key.cache_clear()

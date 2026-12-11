@@ -9839,6 +9839,8 @@ export type JsonPatchValue =
 
 export type JsonValue = unknown
 
+export type JwksPasteFormat = "document" | "keys_array"
+
 export type LayoutActionPosition = {
   ref: string
   x?: number | null
@@ -19665,6 +19667,14 @@ export type WorkloadIdentitySetupRead = {
   jwks_keys: Array<{
     [key: string]: string
   }>
+  /**
+   * Whether inline JWKS paste expects a JWKS document or bare keys array
+   */
+  jwks_paste_format: JwksPasteFormat
+  /**
+   * Provider-specific console instructions for registering this issuer
+   */
+  registration_hint: string
 }
 
 /**

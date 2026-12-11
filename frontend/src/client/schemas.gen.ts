@@ -30838,6 +30838,11 @@ export const $JsonPatchValue = {
 
 export const $JsonValue = {} as const
 
+export const $JwksPasteFormat = {
+  type: "string",
+  enum: ["document", "keys_array"],
+} as const
+
 export const $LayoutActionPosition = {
   properties: {
     ref: {
@@ -62439,9 +62444,27 @@ export const $WorkloadIdentitySetupRead = {
       title: "Jwks Keys",
       description: "Public signing keys, without the JWKS wrapper",
     },
+    jwks_paste_format: {
+      $ref: "#/components/schemas/JwksPasteFormat",
+      description:
+        "Whether inline JWKS paste expects a JWKS document or bare keys array",
+    },
+    registration_hint: {
+      type: "string",
+      title: "Registration Hint",
+      description:
+        "Provider-specific console instructions for registering this issuer",
+    },
   },
   type: "object",
-  required: ["issuer_url", "subject", "audience", "jwks_keys"],
+  required: [
+    "issuer_url",
+    "subject",
+    "audience",
+    "jwks_keys",
+    "jwks_paste_format",
+    "registration_hint",
+  ],
   title: "WorkloadIdentitySetupRead",
   description: "Values a provider needs to trust Tracecat-issued assertions.",
 } as const

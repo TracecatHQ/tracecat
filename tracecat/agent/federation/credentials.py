@@ -1,50 +1,166 @@
-"""Workload identity rules for org provider credentials; no network access."""
+"""Single provider registry, validation gate, and exchange dispatch for WIF."""
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from typing import Literal, overload
 
 from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS, PROVIDER_KEY_CHECKS
 from tracecat.agent.exceptions import ProviderFederationSettingsError
+from tracecat.agent.federation.exchange import (
+    ANTHROPIC_AUDIENCE,
+    AZURE_AUDIENCE,
+    OPENAI_AUDIENCE,
+    exchange_anthropic,
+    exchange_azure,
+    exchange_openai,
+)
+from tracecat.agent.federation.issuer import mint_assertion
+from tracecat.agent.federation.types import (
+    AnthropicFederation,
+    AzureFederation,
+    ExchangedToken,
+    FederatedCredentialsResult,
+    FederationSettings,
+    OpenAIFederation,
+)
 from tracecat.agent.provider.urls import is_official_provider_base_url
-from tracecat.agent.schemas import ProviderAuthMethod
+from tracecat.agent.schemas import JwksPasteFormat, ProviderAuthMethod
+from tracecat.auth.signing_keys import SigningAlgorithm
+from tracecat.identifiers import OrganizationID, WorkspaceID
+
+_AZURE_REGISTRATION_HINT = (
+    "In Microsoft Entra, open your app registration › Certificates & secrets › "
+    "Federated credentials and add an Other issuer credential with these values."
+)
 
 
 @dataclass(frozen=True, slots=True)
-class _FederationFields:
-    required: tuple[str, ...]
-    static: tuple[str, ...]
-    """Static credentials that federation replaces; one is required without it."""
-    flag: str | None = None
-    """Stored switch for providers whose required IDs static auth also uses."""
-    optional: tuple[str, ...] = ()
+class FederatedProviderSpec[S: FederationSettings]:
+    """Complete workload identity definition for one LLM provider."""
+
+    required_fields: tuple[str, ...]
+    static_fields: tuple[str, ...]
+    audience: str
+    signing_algorithm: SigningAlgorithm
+    token_field: str
+    parse_settings: Callable[[Mapping[str, str]], S]
+    exchange: Callable[[S, str], Awaitable[ExchangedToken]]
+    jwks_paste_format: JwksPasteFormat
+    registration_hint: str
+    flag_field: str | None = None
+    optional_fields: tuple[str, ...] = ()
 
     @property
     def trigger_field(self) -> str:
-        return self.flag or self.required[0]
+        return self.flag_field or self.required_fields[0]
+
+    def is_opted_in(self, credentials: Mapping[str, str]) -> bool:
+        """Return whether ``credentials`` carry the provider's WIF trigger."""
+        if self.flag_field is not None:
+            return credentials.get(self.flag_field) == "true"
+        return any(credentials.get(key) for key in self.required_fields)
+
+    def field_auth_method(self, key: str) -> ProviderAuthMethod | None:
+        """Return the auth method ``key`` belongs to, or None when shared."""
+        if key in self.static_fields:
+            return "api_key"
+        if self.flag_field is None and key in (
+            *self.required_fields,
+            *self.optional_fields,
+        ):
+            return "workload_identity"
+        return None
+
+    async def exchange_for_token(
+        self, credentials: Mapping[str, str], assertion: str
+    ) -> ExchangedToken:
+        """Parse validated credentials into ``S`` and run the provider exchange."""
+        return await self.exchange(self.parse_settings(credentials), assertion)
 
 
-_AZURE_FIELDS = _FederationFields(
-    required=("AZURE_TENANT_ID", "AZURE_CLIENT_ID"),
-    static=("AZURE_API_KEY", "AZURE_AD_TOKEN", "AZURE_CLIENT_SECRET"),
-    flag="AZURE_USE_WORKLOAD_IDENTITY",
+type AnyFederatedProviderSpec = (
+    FederatedProviderSpec[OpenAIFederation]
+    | FederatedProviderSpec[AnthropicFederation]
+    | FederatedProviderSpec[AzureFederation]
 )
-_FEDERATION_FIELDS: dict[str, _FederationFields] = {
-    "openai": _FederationFields(
-        required=("OPENAI_IDENTITY_PROVIDER_ID", "OPENAI_SERVICE_ACCOUNT_ID"),
-        static=("OPENAI_API_KEY",),
+
+
+def _parse_openai(credentials: Mapping[str, str]) -> OpenAIFederation:
+    return OpenAIFederation(
+        identity_provider_id=credentials["OPENAI_IDENTITY_PROVIDER_ID"],
+        service_account_id=credentials["OPENAI_SERVICE_ACCOUNT_ID"],
+    )
+
+
+def _parse_anthropic(credentials: Mapping[str, str]) -> AnthropicFederation:
+    return AnthropicFederation(
+        organization_id=credentials["ANTHROPIC_ORGANIZATION_ID"],
+        federation_rule_id=credentials["ANTHROPIC_FEDERATION_RULE_ID"],
+        service_account_id=credentials["ANTHROPIC_SERVICE_ACCOUNT_ID"],
+        workspace_id=credentials.get("ANTHROPIC_WORKSPACE_ID") or None,
+    )
+
+
+def _parse_azure(credentials: Mapping[str, str]) -> AzureFederation:
+    return AzureFederation(
+        tenant_id=credentials["AZURE_TENANT_ID"],
+        client_id=credentials["AZURE_CLIENT_ID"],
+    )
+
+
+# Entra ID rejects ECDSA assertions (AADSTS5002738) and requires RS256.
+_AZURE_SPEC = FederatedProviderSpec(
+    required_fields=("AZURE_TENANT_ID", "AZURE_CLIENT_ID"),
+    static_fields=("AZURE_API_KEY", "AZURE_AD_TOKEN", "AZURE_CLIENT_SECRET"),
+    flag_field="AZURE_USE_WORKLOAD_IDENTITY",
+    audience=AZURE_AUDIENCE,
+    signing_algorithm="RS256",
+    token_field="AZURE_AD_TOKEN",
+    parse_settings=_parse_azure,
+    exchange=exchange_azure,
+    jwks_paste_format="document",
+    registration_hint=_AZURE_REGISTRATION_HINT,
+)
+
+FEDERATED_PROVIDERS: dict[str, AnyFederatedProviderSpec] = {
+    "openai": FederatedProviderSpec(
+        required_fields=("OPENAI_IDENTITY_PROVIDER_ID", "OPENAI_SERVICE_ACCOUNT_ID"),
+        static_fields=("OPENAI_API_KEY",),
+        audience=OPENAI_AUDIENCE,
+        signing_algorithm="ES256",
+        token_field="OPENAI_API_KEY",
+        parse_settings=_parse_openai,
+        exchange=exchange_openai,
+        jwks_paste_format="document",
+        registration_hint=(
+            "In your OpenAI organization settings, add an identity provider for this "
+            "issuer and grant a service account to the subject."
+        ),
     ),
-    "anthropic": _FederationFields(
-        required=(
+    "anthropic": FederatedProviderSpec(
+        required_fields=(
             "ANTHROPIC_ORGANIZATION_ID",
             "ANTHROPIC_FEDERATION_RULE_ID",
             "ANTHROPIC_SERVICE_ACCOUNT_ID",
         ),
-        static=("ANTHROPIC_API_KEY",),
-        optional=("ANTHROPIC_WORKSPACE_ID",),
+        static_fields=("ANTHROPIC_API_KEY",),
+        optional_fields=("ANTHROPIC_WORKSPACE_ID",),
+        audience=ANTHROPIC_AUDIENCE,
+        signing_algorithm="ES256",
+        token_field="ANTHROPIC_API_KEY",
+        parse_settings=_parse_anthropic,
+        exchange=exchange_anthropic,
+        jwks_paste_format="keys_array",
+        registration_hint=(
+            "In the Claude Console, open Settings › Workload identity, add a custom "
+            "OIDC issuer, then a federation rule that matches the subject and audience."
+        ),
     ),
-    "azure_openai": _AZURE_FIELDS,
-    "azure_ai": _AZURE_FIELDS,
+    "azure_openai": _AZURE_SPEC,
+    "azure_ai": _AZURE_SPEC,
 }
 
 
@@ -52,38 +168,25 @@ def _label(provider: str) -> str:
     return PROVIDER_CREDENTIAL_CONFIGS[provider].label
 
 
-def supports_workload_identity(provider: str) -> bool:
-    """Return whether the provider's org credentials can use workload identity."""
-    return provider in _FEDERATION_FIELDS
+def get_federated_provider(provider: str) -> AnyFederatedProviderSpec | None:
+    """Return the provider's federation spec, or None when unsupported."""
+    return FEDERATED_PROVIDERS.get(provider)
 
 
-def _require_federation_fields(provider: str) -> _FederationFields:
-    if (fields := _FEDERATION_FIELDS.get(provider)) is None:
+def require_federated_provider(provider: str) -> AnyFederatedProviderSpec:
+    """Return the provider's federation spec, or raise when unsupported."""
+    if (spec := FEDERATED_PROVIDERS.get(provider)) is None:
         raise ProviderFederationSettingsError(
             f"{provider} does not support workload identity.", field=""
         )
-    return fields
-
-
-def uses_workload_identity(provider: str, credentials: dict[str, str]) -> bool:
-    """Return whether the stored credentials opt into workload identity."""
-    if (fields := _FEDERATION_FIELDS.get(provider)) is None:
-        return False
-    if fields.flag is not None:
-        return credentials.get(fields.flag) == "true"
-    return any(credentials.get(key) for key in fields.required)
+    return spec
 
 
 def field_auth_method(provider: str, key: str) -> ProviderAuthMethod | None:
     """Return the auth method a credential field belongs to; None when shared."""
-    if (fields := _FEDERATION_FIELDS.get(provider)) is None:
+    if (spec := FEDERATED_PROVIDERS.get(provider)) is None:
         return None
-    # Base URLs stay shared so a federated save still hits the official-host check.
-    if key in fields.static:
-        return "api_key"
-    if fields.flag is None and key in (*fields.required, *fields.optional):
-        return "workload_identity"
-    return None
+    return spec.field_auth_method(key)
 
 
 def ensure_federated_base_url(provider: str, base_url: str | None) -> None:
@@ -103,164 +206,168 @@ def ensure_federated_base_url(provider: str, base_url: str | None) -> None:
         )
 
 
-def validate_federation_settings(provider: str, credentials: dict[str, str]) -> None:
-    """Reject credentials that do not fully and exclusively use workload identity.
-
-    Raises:
-        ProviderFederationSettingsError: Naming the first offending field.
-    """
-    fields = _require_federation_fields(provider)
-    if not uses_workload_identity(provider, credentials):
-        raise ProviderFederationSettingsError(
-            f"{_label(provider)} credentials do not use workload identity.",
-            field=fields.trigger_field,
-        )
-    _validate_federation_fields(provider, fields, credentials)
-
-
-@dataclass(frozen=True, slots=True)
-class OpenAIFederation:
-    identity_provider_id: str
-    service_account_id: str
-
-
-@dataclass(frozen=True, slots=True)
-class AnthropicFederation:
-    organization_id: str
-    federation_rule_id: str
-    service_account_id: str
-    workspace_id: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class AzureFederation:
-    tenant_id: str
-    client_id: str
-
-
-type FederationSettings = OpenAIFederation | AnthropicFederation | AzureFederation
-
-
-def parse_federation_settings(
-    provider: str, credentials: dict[str, str]
-) -> FederationSettings:
-    """Validate stored credentials and return the provider's typed settings.
-
-    Raises:
-        ProviderFederationSettingsError: Naming the first offending field.
-    """
-    validate_federation_settings(provider, credentials)
-    match provider:
-        case "openai":
-            return OpenAIFederation(
-                identity_provider_id=credentials["OPENAI_IDENTITY_PROVIDER_ID"],
-                service_account_id=credentials["OPENAI_SERVICE_ACCOUNT_ID"],
-            )
-        case "anthropic":
-            return AnthropicFederation(
-                organization_id=credentials["ANTHROPIC_ORGANIZATION_ID"],
-                federation_rule_id=credentials["ANTHROPIC_FEDERATION_RULE_ID"],
-                service_account_id=credentials["ANTHROPIC_SERVICE_ACCOUNT_ID"],
-                workspace_id=credentials.get("ANTHROPIC_WORKSPACE_ID") or None,
-            )
-        case "azure_openai" | "azure_ai":
-            return AzureFederation(
-                tenant_id=credentials["AZURE_TENANT_ID"],
-                client_id=credentials["AZURE_CLIENT_ID"],
-            )
-        case _:
-            raise ProviderFederationSettingsError(
-                f"{provider} does not support workload identity.", field=""
-            )
-
-
-def _validate_federation_fields(
-    provider: str, fields: _FederationFields, credentials: dict[str, str]
+def _validate_spec_fields(
+    provider: str,
+    spec: AnyFederatedProviderSpec,
+    credentials: Mapping[str, str],
 ) -> None:
     label = _label(provider)
     # A stored static credential must never silently win over federation.
-    if present := [key for key in fields.static if credentials.get(key)]:
+    if present := [key for key in spec.static_fields if credentials.get(key)]:
         raise ProviderFederationSettingsError(
             f"{label} workload identity cannot be combined with {', '.join(present)}.",
             field=present[0],
         )
-    if missing := [key for key in fields.required if not credentials.get(key)]:
+    if missing := [key for key in spec.required_fields if not credentials.get(key)]:
         raise ProviderFederationSettingsError(
             f"{label} workload identity requires {', '.join(missing)}.",
             field=missing[0],
         )
-    if (check := PROVIDER_KEY_CHECKS.get(provider)) is not None:
-        ensure_federated_base_url(provider, credentials.get(check.base_url_field or ""))
 
 
-def validate_credential_settings(
-    provider: str, auth_method: ProviderAuthMethod, credentials: dict[str, str]
-) -> None:
-    """Save-time rule: the chosen method's credentials are complete.
+@overload
+def parse_federation_settings(
+    provider: str,
+    credentials: Mapping[str, str],
+    *,
+    required: Literal[True],
+) -> FederationSettings: ...
 
-    Raises:
-        ProviderFederationSettingsError: Naming the first offending field.
+
+@overload
+def parse_federation_settings(
+    provider: str,
+    credentials: Mapping[str, str],
+    *,
+    required: Literal[False] = False,
+) -> FederationSettings | None: ...
+
+
+def parse_federation_settings(
+    provider: str,
+    credentials: Mapping[str, str],
+    *,
+    required: bool = False,
+) -> FederationSettings | None:
+    """Single runtime gate: validate and parse federated settings when opted in.
+
+    Returns ``None`` when ``required`` is False and the provider is unsupported
+    or the credentials do not opt into workload identity.
     """
-    if (fields := _FEDERATION_FIELDS.get(provider)) is None:
-        return
-    if auth_method == "workload_identity":
-        _validate_federation_fields(provider, fields, credentials)
-    elif not any(credentials.get(key) for key in fields.static):
-        alternatives = (
-            "an API key, Entra token, or client secret" if fields.flag else "an API key"
-        )
-        raise ProviderFederationSettingsError(
-            f"{_label(provider)} requires {alternatives}.", field=fields.static[0]
-        )
-
-
-def reject_workspace_federation(provider: str, credentials: dict[str, str]) -> None:
-    """Workload identity is org-only; workspace secrets never mint tokens.
-
-    Raises:
-        ProviderFederationSettingsError: The workspace secret opts into it.
-    """
-    if uses_workload_identity(provider, credentials):
-        raise ProviderFederationSettingsError(
-            f"{_label(provider)} workload identity is only supported on "
-            "organization credentials.",
-            field=_FEDERATION_FIELDS[provider].trigger_field,
-        )
-
-
-def static_credential_fields(provider: str) -> tuple[str, ...]:
-    """Return the static credentials that workload identity replaces."""
-    fields = _FEDERATION_FIELDS.get(provider)
-    return fields.static if fields is not None else ()
-
-
-def stored_auth_method(
-    provider: str, credentials: dict[str, str]
-) -> ProviderAuthMethod | None:
-    """Return the method stored credentials use, or None without workload identity."""
-    if not supports_workload_identity(provider):
+    spec = (
+        require_federated_provider(provider)
+        if required
+        else FEDERATED_PROVIDERS.get(provider)
+    )
+    if spec is None:
         return None
-    if uses_workload_identity(provider, credentials):
-        return "workload_identity"
-    return "api_key"
+    if not spec.is_opted_in(credentials):
+        if required:
+            raise ProviderFederationSettingsError(
+                f"{_label(provider)} credentials do not use workload identity.",
+                field=spec.trigger_field,
+            )
+        return None
+    _validate_spec_fields(provider, spec, credentials)
+    return spec.parse_settings(credentials)
 
 
-def apply_auth_method(
-    provider: str, auth_method: ProviderAuthMethod, credentials: dict[str, str]
+def prepare_credentials_for_save(
+    provider: str,
+    auth_method: ProviderAuthMethod,
+    credentials: Mapping[str, str],
+    *,
+    submitted: Mapping[str, str] | None = None,
+    explicit_auth_method: bool = True,
 ) -> dict[str, str]:
-    """Keep only fields of ``auth_method`` or shared ones; the flag follows it.
+    """Keep the chosen method's fields and validate completeness for saving.
 
-    Raises:
-        ProviderFederationSettingsError: Workload identity on a provider without it.
+    When ``explicit_auth_method`` is False, rejects non-empty submitted fields
+    that belong exclusively to the opposite auth method instead of dropping them.
     """
-    if auth_method == "api_key" and not supports_workload_identity(provider):
-        return credentials
-    fields = _require_federation_fields(provider)
+    if auth_method == "api_key" and provider not in FEDERATED_PROVIDERS:
+        return dict(credentials)
+    spec = require_federated_provider(provider)
+    if not explicit_auth_method and submitted is not None:
+        opposite: ProviderAuthMethod = (
+            "api_key" if auth_method == "workload_identity" else "workload_identity"
+        )
+        for key, value in submitted.items():
+            if value and spec.field_auth_method(key) == opposite:
+                raise ProviderFederationSettingsError(
+                    f"{_label(provider)} uses {auth_method}; pass "
+                    f"auth_method='{opposite}' to switch using {key}.",
+                    field=key,
+                )
     kept = {
         key: value
         for key, value in credentials.items()
-        if field_auth_method(provider, key) in (None, auth_method)
+        if spec.field_auth_method(key) in (None, auth_method)
     }
-    if fields.flag is not None:
-        kept[fields.flag] = "true" if auth_method == "workload_identity" else "false"
+    if spec.flag_field is not None:
+        kept[spec.flag_field] = (
+            "true" if auth_method == "workload_identity" else "false"
+        )
+
+    if auth_method == "workload_identity":
+        _validate_spec_fields(provider, spec, kept)
+        parse_federation_settings(provider, kept, required=True)
+        if (check := PROVIDER_KEY_CHECKS.get(provider)) is not None:
+            ensure_federated_base_url(provider, kept.get(check.base_url_field or ""))
+    elif not any(kept.get(key) for key in spec.static_fields):
+        alternatives = (
+            "an API key, Entra token, or client secret"
+            if spec.flag_field
+            else "an API key"
+        )
+        raise ProviderFederationSettingsError(
+            f"{_label(provider)} requires {alternatives}.",
+            field=spec.static_fields[0],
+        )
     return kept
+
+
+def reject_workspace_federation(provider: str, credentials: Mapping[str, str]) -> None:
+    """Workload identity is org-only; workspace secrets never mint tokens."""
+    if (spec := FEDERATED_PROVIDERS.get(provider)) is not None and spec.is_opted_in(
+        credentials
+    ):
+        raise ProviderFederationSettingsError(
+            f"{_label(provider)} workload identity is only supported on "
+            "organization credentials.",
+            field=spec.trigger_field,
+        )
+
+
+def stored_auth_method(
+    provider: str, credentials: Mapping[str, str]
+) -> ProviderAuthMethod | None:
+    """Return the method stored credentials use, or None when WIF is unsupported."""
+    if (spec := FEDERATED_PROVIDERS.get(provider)) is None:
+        return None
+    return "workload_identity" if spec.is_opted_in(credentials) else "api_key"
+
+
+async def resolve_federated_credentials(
+    provider: str,
+    credentials: Mapping[str, str],
+    *,
+    organization_id: OrganizationID,
+    workspace_id: WorkspaceID | None,
+) -> FederatedCredentialsResult:
+    """Validate stored settings, mint an assertion off the loop, and exchange it."""
+    spec = require_federated_provider(provider)
+    parse_federation_settings(provider, credentials, required=True)
+    # Offload signing so initial RS256 key derivation never blocks the event loop.
+    assertion = await asyncio.to_thread(
+        mint_assertion,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        audience=spec.audience,
+        algorithm=spec.signing_algorithm,
+    )
+    exchanged = await spec.exchange_for_token(credentials, assertion)
+    return FederatedCredentialsResult(
+        credentials={spec.token_field: exchanged.token},
+        expires_in=exchanged.expires_in,
+    )

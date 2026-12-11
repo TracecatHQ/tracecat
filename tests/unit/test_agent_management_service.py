@@ -11,7 +11,7 @@ import orjson
 import pytest
 import sqlalchemy as sa
 from azure.core.exceptions import ClientAuthenticationError
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from google.auth.exceptions import MalformedError, RefreshError
 from google.oauth2 import service_account as google_service_account
 from pydantic import SecretStr
@@ -1599,7 +1599,6 @@ async def test_update_without_auth_method_keeps_the_stored_method(
         "openai",
         ModelCredentialUpdate(
             credentials={
-                "OPENAI_API_KEY": "sk-ignored",
                 "OPENAI_IDENTITY_PROVIDER_ID": "",
                 "OPENAI_SERVICE_ACCOUNT_ID": "sa_2",
             }
@@ -2041,3 +2040,76 @@ async def test_provider_config_without_secret_read_scope_has_no_auth_method(
 
     assert config.supports_workload_identity
     assert config.auth_method is None
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_update_without_auth_method_rejects_static_key_when_workload_identity_stored(
+    session: AsyncSession,
+    svc_organization: Organization,
+    svc_workspace: Workspace,
+    encryption_key: str,
+) -> None:
+    await _seed_org_secret(
+        session,
+        org_id=svc_organization.id,
+        name="agent-openai-credentials",
+        values={
+            "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+            "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+        },
+        encryption_key=encryption_key,
+    )
+    await session.commit()
+    service = _db_service(session, svc_organization, svc_workspace)
+
+    with pytest.raises(ProviderKeyCheckError) as exc_info:
+        await service.update_provider_credentials(
+            "openai",
+            ModelCredentialUpdate(
+                credentials={
+                    "OPENAI_API_KEY": "sk-new",
+                    "OPENAI_IDENTITY_PROVIDER_ID": "",
+                    "OPENAI_SERVICE_ACCOUNT_ID": "",
+                }
+            ),
+        )
+
+    assert exc_info.value.detail["code"] is ProviderKeyCheckErrorCode.FEDERATION_INVALID
+    assert exc_info.value.detail["field"] == "OPENAI_API_KEY"
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_update_without_auth_method_fails_loudly_on_corrupt_secret(
+    session: AsyncSession,
+    svc_organization: Organization,
+    svc_workspace: Workspace,
+    encryption_key: str,
+) -> None:
+    other_key = Fernet.generate_key().decode()
+    await _seed_org_secret(
+        session,
+        org_id=svc_organization.id,
+        name="agent-openai-credentials",
+        values={
+            "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+            "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+        },
+        encryption_key=other_key,
+    )
+    await session.commit()
+    service = _db_service(session, svc_organization, svc_workspace)
+
+    # Read-only dialog config still degrades gracefully so admin can reopen it.
+    config = await service.get_provider_credential_config("openai")
+    assert config.auth_method is None
+
+    # Update without explicit auth_method must fail loudly, not silently pick api_key.
+    with pytest.raises(InvalidToken):
+        await service.update_provider_credentials(
+            "openai",
+            ModelCredentialUpdate(
+                credentials={"OPENAI_API_KEY": "sk-new"},
+            ),
+        )

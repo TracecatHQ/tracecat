@@ -36,7 +36,11 @@ import {
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { getApiErrorCode, getApiErrorDetail } from "@/lib/errors"
+import {
+  getApiErrorCode,
+  getApiErrorDetail,
+  getApiErrorField,
+} from "@/lib/errors"
 import {
   useProviderCredentialConfig,
   useProviderWorkloadIdentitySetup,
@@ -76,18 +80,6 @@ function isJsonCredentialField(fieldKey: string): boolean {
   return fieldKey === "GOOGLE_API_CREDENTIALS"
 }
 
-const AZURE_REGISTRATION_HINT =
-  "In Microsoft Entra, open your app registration › Certificates & secrets › Federated credentials and add an Other issuer credential with these values."
-
-const WORKLOAD_IDENTITY_REGISTRATION_HINTS: Record<string, string> = {
-  openai:
-    "In your OpenAI organization settings, add an identity provider for this issuer and grant a service account to the subject.",
-  anthropic:
-    "In the Claude Console, open Settings › Workload identity, add a custom OIDC issuer, then a federation rule that matches the subject and audience.",
-  azure_openai: AZURE_REGISTRATION_HINT,
-  azure_ai: AZURE_REGISTRATION_HINT,
-}
-
 function isFieldInAuthMethod(
   field: ProviderCredentialField,
   authMethod: ProviderAuthMethod
@@ -97,26 +89,6 @@ function isFieldInAuthMethod(
 
 function isProviderAuthMethod(value: string): value is ProviderAuthMethod {
   return value === "api_key" || value === "workload_identity"
-}
-
-function getApiErrorField(error: unknown): string | null {
-  if (!(error instanceof Error) || !("body" in error)) {
-    return null
-  }
-  const { body } = error
-  if (typeof body !== "object" || body === null || !("detail" in body)) {
-    return null
-  }
-  const { detail } = body
-  if (
-    typeof detail === "object" &&
-    detail !== null &&
-    "field" in detail &&
-    typeof detail.field === "string"
-  ) {
-    return detail.field
-  }
-  return null
 }
 
 function WorkloadIdentityTrustPanel({
@@ -153,7 +125,7 @@ function WorkloadIdentityTrustPanel({
     { label: "Subject", value: workloadIdentitySetup.subject },
     { label: "Audience", value: workloadIdentitySetup.audience },
   ]
-  const hint = WORKLOAD_IDENTITY_REGISTRATION_HINTS[provider]
+  const hint = workloadIdentitySetup.registration_hint
 
   return (
     <div className="space-y-3 rounded-md border p-3">
@@ -196,8 +168,7 @@ function WorkloadIdentityTrustPanel({
           onClick={() =>
             copyToClipboard({
               value: JSON.stringify(
-                // Anthropic takes the bare keys array; other providers take a JWKS document.
-                provider === "anthropic"
+                workloadIdentitySetup.jwks_paste_format === "keys_array"
                   ? workloadIdentitySetup.jwks_keys
                   : { keys: workloadIdentitySetup.jwks_keys },
                 null,

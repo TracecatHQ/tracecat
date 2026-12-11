@@ -24,9 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.access.effective import effective_catalog_ids
 from tracecat.agent.federation.credentials import (
+    parse_federation_settings,
     reject_workspace_federation,
-    uses_workload_identity,
-    validate_federation_settings,
 )
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
@@ -381,8 +380,7 @@ async def augment_runtime_provider_credentials(
 ) -> dict[str, str]:
     """Augment provider credentials with runtime-only values when required."""
     # Federated tokens are exchanged by the API only when the gateway calls.
-    if uses_workload_identity(provider, credentials):
-        validate_federation_settings(provider, credentials)
+    if parse_federation_settings(provider, credentials) is not None:
         return credentials
     match provider:
         case "bedrock" if (

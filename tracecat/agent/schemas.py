@@ -206,6 +206,9 @@ class ProviderCredentialConfigRead(ProviderCredentialConfig):
     )
 
 
+type JwksPasteFormat = Literal["document", "keys_array"]
+
+
 class WorkloadIdentitySetupRead(BaseModel):
     """Values a provider needs to trust Tracecat-issued assertions."""
 
@@ -214,6 +217,14 @@ class WorkloadIdentitySetupRead(BaseModel):
     audience: str
     jwks_keys: list[dict[str, str]] = Field(
         ..., description="Public signing keys, without the JWKS wrapper"
+    )
+    jwks_paste_format: JwksPasteFormat = Field(
+        ...,
+        description="Whether inline JWKS paste expects a JWKS document or bare keys array",
+    )
+    registration_hint: str = Field(
+        ...,
+        description="Provider-specific console instructions for registering this issuer",
     )
 
 

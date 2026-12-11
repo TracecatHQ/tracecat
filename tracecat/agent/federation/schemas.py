@@ -9,6 +9,13 @@ from pydantic import BaseModel, Field
 
 FEDERATED_CREDENTIALS_PATH = "/internal/llm-federation/credentials"
 
+type FederatedErrorKind = Literal[
+    "model_not_enabled",
+    "credentials_not_found",
+    "invalid_settings",
+    "provider_exchange_failed",
+]
+
 
 class FederatedCredentialsRequest(BaseModel):
     provider: str
@@ -22,30 +29,11 @@ class FederatedCredentialsResponse(BaseModel):
     """Token lifetime in seconds reported by the provider, when available."""
 
 
-class FederatedSettingsErrorDetail(BaseModel):
-    """400 detail: the stored workload identity settings are invalid."""
+class FederatedErrorDetail(BaseModel):
+    """Unified structured error body for the internal federation route."""
 
+    kind: FederatedErrorKind
     message: str
-    field: str
-
-
-class FederatedExchangeErrorDetail(BaseModel):
-    """502 detail: the provider refused or failed the token exchange."""
-
-    provider: str
-    reason: str
-    retryable: bool
-
-
-class FederatedModelAccessErrorDetail(BaseModel):
-    """403 detail: the workspace cannot use the catalog row."""
-
-    kind: Literal["model_not_enabled"]
-    message: str
-
-
-class FederatedCredentialsNotFoundDetail(BaseModel):
-    """404 detail: the catalog row or its org credentials do not exist."""
-
-    kind: Literal["credentials_not_found"]
-    message: str
+    field: str = Field(default="")
+    provider: str | None = Field(default=None)
+    retryable: bool = Field(default=False)

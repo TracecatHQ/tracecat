@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 
 import httpx
 from pydantic import ValidationError
@@ -14,18 +15,31 @@ from tracecat.agent.exceptions import (
 )
 from tracecat.agent.federation.schemas import (
     FEDERATED_CREDENTIALS_PATH,
-    FederatedCredentialsNotFoundDetail,
     FederatedCredentialsRequest,
     FederatedCredentialsResponse,
-    FederatedExchangeErrorDetail,
-    FederatedModelAccessErrorDetail,
-    FederatedSettingsErrorDetail,
+    FederatedErrorDetail,
+    FederatedErrorKind,
 )
 from tracecat.auth.types import Role
 from tracecat.clients import AuthenticatedAPIClient
 from tracecat.exceptions import AgentModelNotEnabledError
 
 _TIMEOUT_SECONDS = 20.0
+
+_ERROR_MAP: dict[
+    FederatedErrorKind, Callable[[FederatedErrorDetail, str], Exception]
+] = {
+    "model_not_enabled": lambda err, _: AgentModelNotEnabledError(err.message),
+    "credentials_not_found": lambda _, __: ProviderFederationSettingsError(
+        "Provider credentials are not configured.", field=""
+    ),
+    "invalid_settings": lambda err, _: ProviderFederationSettingsError(
+        err.message, field=err.field
+    ),
+    "provider_exchange_failed": lambda err, provider: ProviderTokenExchangeError(
+        err.provider or provider, err.message, retryable=err.retryable
+    ),
+}
 
 
 async def fetch_federated_credentials(
@@ -53,39 +67,15 @@ async def fetch_federated_credentials(
         raise FederatedCredentialRouteError(
             f"Tracecat API unreachable ({type(exc).__name__})"
         ) from exc
-    detail = _detail(response)
     try:
-        match response.status_code:
-            case httpx.codes.OK:
-                return FederatedCredentialsResponse.model_validate_json(
-                    response.content
-                )
-            case httpx.codes.BAD_GATEWAY:
-                exchange = FederatedExchangeErrorDetail.model_validate(detail)
-                raise ProviderTokenExchangeError(
-                    exchange.provider, exchange.reason, retryable=exchange.retryable
-                )
-            case httpx.codes.BAD_REQUEST:
-                settings = FederatedSettingsErrorDetail.model_validate(detail)
-                raise ProviderFederationSettingsError(
-                    settings.message, field=settings.field
-                )
-            case httpx.codes.FORBIDDEN:
-                denied = FederatedModelAccessErrorDetail.model_validate(detail)
-                raise AgentModelNotEnabledError(denied.message)
-            case httpx.codes.NOT_FOUND:
-                FederatedCredentialsNotFoundDetail.model_validate(detail)
-                raise ProviderFederationSettingsError(
-                    "Provider credentials are not configured.", field=""
-                )
-            case status_code:
-                raise FederatedCredentialRouteError(
-                    f"Tracecat API returned {status_code}"
-                )
+        if response.status_code == httpx.codes.OK:
+            return FederatedCredentialsResponse.model_validate_json(response.content)
+        error = FederatedErrorDetail.model_validate(_detail(response))
     except ValidationError as exc:
         raise FederatedCredentialRouteError(
             f"Tracecat API returned a malformed {response.status_code} response"
         ) from exc
+    raise _ERROR_MAP[error.kind](error, provider)
 
 
 def _detail(response: httpx.Response) -> object:

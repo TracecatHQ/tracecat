@@ -1675,3 +1675,114 @@ async def test_federated_cache_ttl_is_bounded_by_token_expires_in(
         assert len(recorded_ttls) == 1
         assert recorded_ttls[0] is not None
         assert 0 < recorded_ttls[0] <= expected_cached_ttl
+
+
+@pytest.mark.anyio
+async def test_concurrent_cold_cache_failure_shares_one_exchange_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent callers share a failing exchange and a later call retries fresh."""
+    workspace_id = uuid.uuid4()
+    organization_id = uuid.uuid4()
+    catalog_id = uuid.uuid4()
+    exchange_calls = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _fetch(**_: object) -> FederatedCredentialsResponse:
+        nonlocal exchange_calls
+        exchange_calls += 1
+        if exchange_calls == 1:
+            started.set()
+            await release.wait()
+            raise ProviderTokenExchangeError(
+                "OpenAI", "upstream timeout", retryable=True
+            )
+        return FederatedCredentialsResponse(
+            credentials={"OPENAI_API_KEY": "recovered"}, expires_in=600
+        )
+
+    _patch_federated_exchange(monkeypatch, _fetch)
+
+    task_one = asyncio.create_task(
+        get_provider_credentials(
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            provider="openai",
+            catalog_id=catalog_id,
+        )
+    )
+    await started.wait()
+    task_two = asyncio.create_task(
+        get_provider_credentials(
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            provider="openai",
+            catalog_id=catalog_id,
+        )
+    )
+    await asyncio.sleep(0)
+    release.set()
+
+    results = await asyncio.gather(task_one, task_two, return_exceptions=True)
+    assert all(isinstance(r, ProxyException) and r.code == "503" for r in results)
+    assert exchange_calls == 1
+
+    # Failure must not be remembered once the in-flight task finishes.
+    recovered = await get_provider_credentials(
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        provider="openai",
+        catalog_id=catalog_id,
+    )
+    assert recovered == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "recovered"}
+    assert exchange_calls == 2
+
+
+@pytest.mark.anyio
+async def test_concurrent_uncacheable_exchange_shares_single_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent callers share one exchange even when the token TTL is uncacheable."""
+    workspace_id = uuid.uuid4()
+    organization_id = uuid.uuid4()
+    catalog_id = uuid.uuid4()
+    exchange_calls = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _fetch(**_: object) -> FederatedCredentialsResponse:
+        nonlocal exchange_calls
+        exchange_calls += 1
+        started.set()
+        await release.wait()
+        return FederatedCredentialsResponse(
+            credentials={"OPENAI_API_KEY": "ephemeral"}, expires_in=0
+        )
+
+    _patch_federated_exchange(monkeypatch, _fetch)
+
+    task_one = asyncio.create_task(
+        get_provider_credentials(
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            provider="openai",
+            catalog_id=catalog_id,
+        )
+    )
+    await started.wait()
+    task_two = asyncio.create_task(
+        get_provider_credentials(
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            provider="openai",
+            catalog_id=catalog_id,
+        )
+    )
+    await asyncio.sleep(0)
+    release.set()
+
+    first, second = await asyncio.gather(task_one, task_two)
+    assert first == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "ephemeral"}
+    assert second == first
+    assert exchange_calls == 1

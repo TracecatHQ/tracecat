@@ -46,17 +46,11 @@ from tracecat.agent.exceptions import (
     ProviderKeyCheckErrorCode,
 )
 from tracecat.agent.federation.credentials import (
-    _require_federation_fields,
-    apply_auth_method,
     field_auth_method,
-    static_credential_fields,
+    get_federated_provider,
+    prepare_credentials_for_save,
+    require_federated_provider,
     stored_auth_method,
-    supports_workload_identity,
-    validate_credential_settings,
-)
-from tracecat.agent.federation.exchange import (
-    get_federation_audience,
-    get_federation_signing_algorithm,
 )
 from tracecat.agent.federation.issuer import (
     build_subject,
@@ -150,12 +144,22 @@ _DEFAULT_MODEL_CATALOG_ID_SETTING_KEY = "agent_default_model_catalog_id"
 
 
 async def _credentials_to_save(
-    provider: str, auth_method: ProviderAuthMethod, credentials: dict[str, str]
+    provider: str,
+    auth_method: ProviderAuthMethod,
+    credentials: dict[str, str],
+    *,
+    submitted: dict[str, str] | None = None,
+    explicit_auth_method: bool = True,
 ) -> dict[str, str]:
     """Keep the chosen method's fields, validate them, and live-check a static key."""
     try:
-        credentials = apply_auth_method(provider, auth_method, credentials)
-        validate_credential_settings(provider, auth_method, credentials)
+        credentials = prepare_credentials_for_save(
+            provider,
+            auth_method,
+            credentials,
+            submitted=submitted,
+            explicit_auth_method=explicit_auth_method,
+        )
     except ProviderFederationSettingsError as exc:
         raise ProviderKeyCheckError(
             str(exc),
@@ -286,13 +290,15 @@ class AgentManagementService(BaseOrgService):
         config = _with_field_auth_methods(PROVIDER_CREDENTIAL_CONFIGS[provider])
         return ProviderCredentialConfigRead(
             **config.model_dump(),
-            supports_workload_identity=supports_workload_identity(provider),
-            auth_method=await self._stored_auth_method(provider),
+            supports_workload_identity=get_federated_provider(provider) is not None,
+            auth_method=await self._stored_auth_method_for_display(provider),
         )
 
-    async def _stored_auth_method(self, provider: str) -> ProviderAuthMethod | None:
-        """Return the stored method; None when unset or the secret is unreadable."""
-        if not supports_workload_identity(provider):
+    async def _stored_auth_method_for_display(
+        self, provider: str
+    ) -> ProviderAuthMethod | None:
+        """Return the stored method for dialog display; None if unset or unreadable."""
+        if get_federated_provider(provider) is None:
             return None
         try:
             stored = await self.get_provider_credentials(provider)
@@ -303,6 +309,16 @@ class AgentManagementService(BaseOrgService):
             # An unreadable secret must not block reopening the dialog to fix it.
             return None
         return stored_auth_method(provider, stored) if stored else None
+
+    def _stored_auth_method_for_update(
+        self, provider: str, secret: OrganizationSecret
+    ) -> ProviderAuthMethod:
+        """Infer the stored auth method on update; fails loudly if secret is corrupt."""
+        if get_federated_provider(provider) is None:
+            return "api_key"
+        decrypted = self.secrets_service.decrypt_keys(secret.encrypted_keys)
+        stored = {kv.key: kv.value.get_secret_value() for kv in decrypted}
+        return stored_auth_method(provider, stored) or "api_key"
 
     @require_scope("agent:read")
     async def get_workload_identity_setup(
@@ -316,15 +332,37 @@ class AgentManagementService(BaseOrgService):
         """
         if provider not in PROVIDER_CREDENTIAL_CONFIGS:
             raise TracecatNotFoundError(f"Provider {provider} not found")
-        _require_federation_fields(provider)
-        algorithm = get_federation_signing_algorithm(provider)
-        signing_key = await asyncio.to_thread(get_signing_key, algorithm)
+        spec = require_federated_provider(provider)
+        signing_key = await asyncio.to_thread(get_signing_key, spec.signing_algorithm)
         return WorkloadIdentitySetupRead(
             issuer_url=get_issuer_url(),
             subject=build_subject(self.organization_id),
-            audience=get_federation_audience(provider),
+            audience=spec.audience,
             jwks_keys=[signing_key.public_jwk],
+            jwks_paste_format=spec.jwks_paste_format,
+            registration_hint=spec.registration_hint,
         )
+
+    async def _prepare_provider_credential_keys(
+        self,
+        provider: str,
+        auth_method: ProviderAuthMethod,
+        credentials: dict[str, str],
+        *,
+        submitted: dict[str, str] | None = None,
+        explicit_auth_method: bool = True,
+    ) -> list[SecretKeyValue]:
+        """Validate credentials, clear catalog static copies on WIF, and wrap keys."""
+        validated = await _credentials_to_save(
+            provider,
+            auth_method,
+            credentials,
+            submitted=submitted,
+            explicit_auth_method=explicit_auth_method,
+        )
+        if auth_method == "workload_identity":
+            await self._drop_catalog_static_credentials(provider)
+        return [SecretKeyValue(key=k, value=SecretStr(v)) for k, v in validated.items()]
 
     @require_scope("agent:update")
     async def create_provider_credentials(
@@ -345,14 +383,9 @@ class AgentManagementService(BaseOrgService):
             )
 
         auth_method = params.auth_method or "api_key"
-        credentials = await _credentials_to_save(
+        keys = await self._prepare_provider_credential_keys(
             params.provider, auth_method, params.credentials
         )
-        if auth_method == "workload_identity":
-            await self._drop_catalog_static_credentials(params.provider)
-        keys = [
-            SecretKeyValue(key=k, value=SecretStr(v)) for k, v in credentials.items()
-        ]
         create_params = SecretCreate(
             name=secret_name,
             type=SecretType.CUSTOM,
@@ -372,8 +405,11 @@ class AgentManagementService(BaseOrgService):
         """Update existing credentials for an AI provider."""
         secret_name = self._get_credential_secret_name(provider)
         secret = await self.secrets_service.get_org_secret_by_name(secret_name)
+        explicit_auth_method = params.auth_method is not None
         auth_method = (
-            params.auth_method or await self._stored_auth_method(provider) or "api_key"
+            params.auth_method
+            if params.auth_method is not None
+            else self._stored_auth_method_for_update(provider, secret)
         )
         merged = self.secrets_service.merge_key_values(
             secret,
@@ -382,16 +418,13 @@ class AgentManagementService(BaseOrgService):
                 for k, v in params.credentials.items()
             ],
         )
-        credentials = await _credentials_to_save(
+        keys = await self._prepare_provider_credential_keys(
             provider,
             auth_method,
             {kv.key: kv.value.get_secret_value() for kv in merged},
+            submitted=params.credentials,
+            explicit_auth_method=explicit_auth_method,
         )
-        if auth_method == "workload_identity":
-            await self._drop_catalog_static_credentials(provider)
-        keys = [
-            SecretKeyValue(key=k, value=SecretStr(v)) for k, v in credentials.items()
-        ]
         await self.secrets_service.update_org_secret(secret, SecretUpdate(keys=keys))
         await self._refresh_gateway_provider_catalog_best_effort(provider)
         await self._auto_grant_provider_access(provider)
@@ -399,7 +432,8 @@ class AgentManagementService(BaseOrgService):
 
     async def _drop_catalog_static_credentials(self, provider: str) -> None:
         """Migrated catalog rows copied the provider secret; drop its static keys too."""
-        static = set(static_credential_fields(provider))
+        spec = get_federated_provider(provider)
+        static = set(spec.static_fields) if spec is not None else set()
         rows = await self.session.scalars(
             select(AgentCatalog).where(
                 AgentCatalog.organization_id == self.organization_id,
