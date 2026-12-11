@@ -368,6 +368,20 @@ describe("Swif registry icon mappings", () => {
   })
 })
 
+describe("Push Security registry icon mappings", () => {
+  it.each([
+    "tools.push_security",
+    "tools.push_security.get_control_configuration",
+  ])("renders the Push Security mark for %s", (key) => {
+    expect(svgTitle(getIcon(key))).toBe("Push Security")
+  })
+
+  it("renders the Push Security mark for the push_security secret", () => {
+    const Icon = secretIcons.push_security
+    expect(svgTitle(<Icon />)).toBe("Push Security")
+  })
+})
+
 describe("Trend Micro registry icon mappings", () => {
   it.each([
     "tools.trend_vision_one",
