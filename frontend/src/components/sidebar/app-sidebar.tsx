@@ -36,6 +36,7 @@ import {
   LockedFeatureChip,
   LockedFeatureModal,
 } from "@/components/locked-feature-modal"
+import { InboxNavItem } from "@/components/notifications/inbox-nav-item"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import { AppMenu } from "@/components/sidebar/app-menu"
 import { SidebarUserNav } from "@/components/sidebar/sidebar-user-nav"
@@ -525,6 +526,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           open={lockedFeatureDialogOpen}
           onOpenChange={setLockedFeatureDialogOpen}
         />
+        <InboxNavItem workspaceId={workspaceId} />
         <SidebarNavGroup label="Workspace" items={navWorkspace} />
         <SidebarNavGroup label="Configure" items={navConfigure} />
         {navMonitor.some((item) => item.visible === true) && (
