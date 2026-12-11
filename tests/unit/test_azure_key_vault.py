@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import errno
+import socket
 import subprocess
 import sys
 import uuid
@@ -12,11 +14,17 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from aiohttp.client_exceptions import (
+    ClientConnectorDNSError,
+    ClientConnectorError,
+)
+from aiohttp.client_reqrep import ConnectionKey
 from azure.core.exceptions import (
     ClientAuthenticationError,
     HttpResponseError,
     ResourceNotFoundError,
     ServiceRequestError,
+    ServiceResponseError,
 )
 from azure.identity import AzureAuthorityHosts
 from pydantic import SecretStr, ValidationError
@@ -346,6 +354,79 @@ async def test_failed_run_is_sanitized(monkeypatch: pytest.MonkeyPatch) -> None:
     ],
 )
 def test_sdk_errors_map_by_type_and_status(error: Exception, expected: Failure) -> None:
+    assert akv.classify_error(error) == expected
+
+
+def _connection_key() -> ConnectionKey:
+    return ConnectionKey(
+        host="mistyped-vault.vault.azure.net",
+        port=443,
+        is_ssl=True,
+        ssl=True,
+        proxy=None,
+        proxy_auth=None,
+        proxy_headers_hash=None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (
+            ServiceRequestError(
+                "dns lookup failed",
+                error=ClientConnectorDNSError(
+                    _connection_key(),
+                    socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+                ),
+            ),
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "dns_failed"),
+        ),
+        (
+            ServiceRequestError(
+                "dns lookup failed",
+                error=socket.gaierror(socket.EAI_NONAME, "nodename nor servname"),
+            ),
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "dns_failed"),
+        ),
+        (
+            ServiceRequestError(
+                "temporary resolver outage",
+                error=ClientConnectorDNSError(
+                    _connection_key(),
+                    socket.gaierror(
+                        socket.EAI_AGAIN, "Temporary failure in name resolution"
+                    ),
+                ),
+            ),
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+        ),
+        (
+            ServiceRequestError(
+                "connection refused",
+                error=ClientConnectorError(
+                    _connection_key(),
+                    ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused"),
+                ),
+            ),
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+        ),
+        (
+            ServiceResponseError("read interrupted"),
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+        ),
+    ],
+    ids=[
+        "aiohttp-dns-noname",
+        "direct-gaierror-noname",
+        "aiohttp-dns-eai-again",
+        "aiohttp-connection-refused",
+        "service-response-error",
+    ],
+)
+def test_transport_errors_distinguish_dns_from_connection_failures(
+    error: Exception, expected: Failure
+) -> None:
     assert akv.classify_error(error) == expected
 
 

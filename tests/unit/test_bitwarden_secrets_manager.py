@@ -646,7 +646,7 @@ def test_self_hosted_server_is_stored_normalized(server: str, stored: str) -> No
         (MESSAGE_THROTTLED, "read", "throttled", "http_429"),
         (MESSAGE_UNREACHABLE, "login", "unavailable", "connection"),
         (MESSAGE_UNREACHABLE, "read", "unavailable", "connection"),
-        (MESSAGE_PLAIN_HTTP, "login", "unavailable", "connection"),
+        (MESSAGE_PLAIN_HTTP, "login", "unavailable", "builder_error"),
         (MESSAGE_BAD_ID, "read", "invalid_reference", "invalid_command"),
         # A token is parsed only at login; the same text later is not a bad token.
         (MESSAGE_NO_KEY, "read", "unknown", "unclassified"),

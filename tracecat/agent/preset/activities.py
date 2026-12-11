@@ -55,43 +55,63 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
-from tracecat.secrets.enums import SecretResolutionErrorCode
+from tracecat.secrets.enums import (
+    SecretResolutionRetryClass,
+    classify_secret_resolution_retry,
+)
 from tracecat.temporal.errors import (
     activity_error_boundary,
     raise_application_error_from_classification,
     raise_wrapped_application_error,
 )
 
-# Unmapped, new, or ambiguous codes (such as ASSUME_ROLE_FAILED and AUTH_FAILED,
-# which mix permanent and transient provider causes) retry; a genuinely bad
-# credential is cancellable and fires the prep failure-rate alert, while failing
-# a run on a platform blip is the incident class this goal fixes.
-_PERMANENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
-    {
-        SecretResolutionErrorCode.STORE_DISABLED,
-        SecretResolutionErrorCode.STORE_NOT_AUTHORIZED,
-        SecretResolutionErrorCode.ACCESS_DENIED,
-        SecretResolutionErrorCode.NOT_FOUND,
-        SecretResolutionErrorCode.DECRYPTION_FAILED,
-        SecretResolutionErrorCode.BINARY_VALUE,
-        SecretResolutionErrorCode.MALFORMED_JSON,
-        SecretResolutionErrorCode.MISSING_FIELD,
-        SecretResolutionErrorCode.NON_STRING_FIELD,
-        SecretResolutionErrorCode.INVALID_MAPPING,
-        SecretResolutionErrorCode.REGION_MISMATCH,
-        SecretResolutionErrorCode.INVALID_REFERENCE,
-        SecretResolutionErrorCode.CREDENTIAL_MISSING,
-    }
-)
+# Cap for ambiguous secret-store transport/child failures (e.g., connection
+# refused/timeout, child non-zero exit/panic) under uncapped prep retry
+# policies. Rides out brief transient glitches (~15s total backoff at 1s->30s)
+# without looping forever on a broken firewall or crashing binary.
+MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS = 5
+
+
+def _current_activity_attempt() -> int:
+    """Return the current Temporal activity attempt, or 1 outside an activity."""
+    return activity.info().attempt if activity.in_activity() else 1
 
 
 def _raise_secret_resolution_error(exc: SecretResolutionError) -> NoReturn:
-    """Classify external secret resolution errors by their typed error code."""
-    if exc.code in _PERMANENT_SECRET_RESOLUTION_ERROR_CODES:
-        raise_application_error_from_classification(invalid_agent_configuration(exc))
-    raise_application_error_from_classification(
-        agent_preparation_failed(exc, retryable=True)
-    )
+    """Classify external secret resolution errors by code and vendor code."""
+    retry_class = classify_secret_resolution_retry(exc.code, exc.vendor_code)
+    match retry_class:
+        case SecretResolutionRetryClass.USER_PERMANENT:
+            raise_application_error_from_classification(
+                invalid_agent_configuration(exc)
+            )
+        case SecretResolutionRetryClass.PLATFORM_PERMANENT:
+            raise_application_error_from_classification(
+                agent_preparation_failed(exc, retryable=False)
+            )
+        case SecretResolutionRetryClass.BOUNDED_TRANSIENT:
+            attempt = _current_activity_attempt()
+            if attempt >= MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS:
+                activity.logger.warning(
+                    "Bounded secret resolution retry cap reached",
+                    extra={
+                        "error_code": exc.code.value,
+                        "vendor_code": exc.vendor_code,
+                        "attempt": attempt,
+                    },
+                )
+                raise_application_error_from_classification(
+                    agent_preparation_failed(exc, retryable=False)
+                )
+            raise_application_error_from_classification(
+                agent_preparation_failed(exc, retryable=True)
+            )
+        case SecretResolutionRetryClass.TRANSIENT:
+            raise_application_error_from_classification(
+                agent_preparation_failed(exc, retryable=True)
+            )
+        case unreachable:
+            assert_never(unreachable)
 
 
 def _agent_prep_platform_error(error: Exception) -> RuntimeErrorClassification:

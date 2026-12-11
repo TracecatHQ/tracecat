@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import re
+import socket
 from collections.abc import Collection, Sequence
 from typing import Final
 
+from aiohttp.client_exceptions import ClientConnectorDNSError, ClientConnectorError
 from azure.core.exceptions import (
+    AzureError,
     ClientAuthenticationError,
     HttpResponseError,
     ResourceNotFoundError,
@@ -66,9 +69,49 @@ def _vendor_code(error: HttpResponseError) -> str | None:
     return f"http_{error.status_code}" if error.status_code else None
 
 
+def _is_dns_resolution_error(error: BaseException) -> bool:
+    """Return whether a transport error stems from a non-transient DNS failure.
+
+    ``socket.EAI_AGAIN`` indicates a temporary resolver outage and remains
+    retryable; other ``socket.gaierror`` or ``ClientConnectorDNSError`` causes
+    (such as NXDOMAIN for a mistyped vault hostname) fail fast.
+    """
+    seen: set[int] = set()
+    stack: list[BaseException] = [error]
+    while stack:
+        current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+
+        if isinstance(current, socket.gaierror):
+            return current.errno != socket.EAI_AGAIN
+        if isinstance(current, ClientConnectorDNSError):
+            os_error = current.os_error
+            if (
+                isinstance(os_error, socket.gaierror)
+                and os_error.errno == socket.EAI_AGAIN
+            ):
+                return False
+            return True
+
+        if isinstance(current, AzureError) and isinstance(
+            current.inner_exception, BaseException
+        ):
+            stack.append(current.inner_exception)
+        if isinstance(current, ClientConnectorError):
+            stack.append(current.os_error)
+        if current.__cause__ is not None:
+            stack.append(current.__cause__)
+    return False
+
+
 def classify_error(error: Exception) -> Failure:
     """Map an Azure SDK exception to a sanitized failure by type and status."""
-    if isinstance(error, ServiceRequestError | ServiceResponseError):
+    if isinstance(error, ServiceRequestError):
+        vendor_code = "dns_failed" if _is_dns_resolution_error(error) else "connection"
+        return Failure(SecretResolutionErrorCode.UNAVAILABLE, vendor_code)
+    if isinstance(error, ServiceResponseError):
         return Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection")
     if not isinstance(error, HttpResponseError):
         return Failure(SecretResolutionErrorCode.UNKNOWN, None)

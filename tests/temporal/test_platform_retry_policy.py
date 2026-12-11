@@ -19,14 +19,26 @@ Verifies the PR 4 verification matrix rows:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import errno
+import socket
 import uuid
 from collections.abc import AsyncGenerator, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import orjson
 import pytest
+from aiohttp.client_exceptions import (
+    ClientConnectorDNSError,
+    ClientConnectorError,
+)
+from aiohttp.client_reqrep import ConnectionKey
+from azure.core.exceptions import HttpResponseError, ServiceRequestError
+from cryptography.fernet import Fernet
 from temporalio import activity
 from temporalio import workflow as temporal_workflow
 from temporalio.api.enums.v1 import IndexedValueType, RetryState, TimeoutType
@@ -54,6 +66,10 @@ from tracecat_ee.agent.workflows.durable import (
     WorkflowApprovalSubmission,
     WorkflowCancelRequest,
 )
+from tracecat_ee.secrets.providers import azure_key_vault as akv
+from tracecat_ee.secrets.providers import bitwarden_secrets_manager as bw
+from tracecat_ee.secrets.providers import bitwarden_sm_child as bw_child
+from tracecat_ee.secrets.resolver import resolve_external_references
 
 from tests.shared import recorded_patch_ids
 from tracecat import config
@@ -62,12 +78,14 @@ from tracecat.agent.common.types import MCPToolDefinition
 from tracecat.agent.error_policy import agent_preparation_failed
 from tracecat.agent.executor.activity import AgentExecutorInput, AgentExecutorResult
 from tracecat.agent.preset.activities import (
+    MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
     AgentPresetVersionRef,
     PrepareAgentRunActivityInput,
     PrepareAgentRunResult,
     ResolveAgentConfigActivityInput,
     ResolveAgentPresetVersionRefActivityInput,
     ResolveAgentsConfigActivityInput,
+    prepare_agent_run_activity,
     resolve_agent_preset_version_ref_activity,
 )
 from tracecat.agent.preset.resolver import ResolvedAgentsRuntimeConfig
@@ -92,6 +110,7 @@ from tracecat.agent.workflow_turns.activities import (
     SelectWorkflowAgentBackendResult,
     select_workflow_agent_backend_activity,
 )
+from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
 from tracecat.cases.agent_invocations import schemas as case_schemas
 from tracecat.cases.agent_invocations.workflows import (
@@ -113,7 +132,19 @@ from tracecat.dsl.workflow import DSLWorkflow
 from tracecat.identifiers import OrganizationID
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.runtime.errors import RuntimeErrorKind, RuntimeErrorOwner
+from tracecat.runtime.errors import (
+    RetryDisposition,
+    RuntimeErrorKind,
+    RuntimeErrorOwner,
+)
+from tracecat.secrets.encryption import encrypt_value
+from tracecat.secrets.enums import SecretMappingMode, SecretStoreProvider
+from tracecat.secrets.schemas import (
+    AzureKeyVaultStoreConfig,
+    BitwardenSecretsManagerStoreConfig,
+    SecretKeyMapping,
+)
+from tracecat.secrets.types import ExternalSecretReference
 from tracecat.storage import object as object_module
 from tracecat.storage.object import InlineObject
 from tracecat.temporal.errors import (
@@ -1416,3 +1447,477 @@ async def test_replay_pre_patch_agent_local_activity_and_fail_fast_prep_failure(
 
     # Replay on unmodified current DurableAgentWorkflow.
     await _replay_agent(local_env.client, pre_patch_history)
+
+
+_SECRET_STORE_TENANT_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
+_SECRET_STORE_CLIENT_ID = uuid.UUID("00000000-0000-4000-8000-000000000002")
+_SECRET_STORE_ORG_ID = uuid.UUID("00000000-0000-4000-8000-000000000003")
+_SECRET_STORE_ID = uuid.UUID("00000000-0000-4000-8000-000000000004")
+_SECRET_STORE_BW_SECRET_ID = "0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0"
+
+
+def _secret_store_conn_key() -> ConnectionKey:
+    return ConnectionKey(
+        host="mistyped-vault.vault.azure.net",
+        port=443,
+        is_ssl=True,
+        ssl=True,
+        proxy=None,
+        proxy_auth=None,
+        proxy_headers_hash=None,
+    )
+
+
+def _sealed_reference(ref: ExternalSecretReference) -> ExternalSecretReference:
+    token = encrypt_value(b"synthetic-secret", key=get_db_encryption_key())
+    return dataclasses.replace(ref, encrypted_access_token=token)
+
+
+def _azure_reference() -> ExternalSecretReference:
+    return _sealed_reference(
+        ExternalSecretReference(
+            secret_id=uuid.uuid4(),
+            alias="agent-openai-credentials",
+            environment="default",
+            store_id=_SECRET_STORE_ID,
+            provider=SecretStoreProvider.AZURE_KEY_VAULT,
+            store_enabled=True,
+            store_config=AzureKeyVaultStoreConfig(
+                vault_url="https://mistyped-vault.vault.azure.net",
+                tenant_id=_SECRET_STORE_TENANT_ID,
+                client_id=_SECRET_STORE_CLIENT_ID,
+            ),
+            key="openai-key",
+            mapping=SecretKeyMapping(
+                mode=SecretMappingMode.WHOLE_STRING, keys=["OPENAI_API_KEY"]
+            ),
+        )
+    )
+
+
+def _bitwarden_reference(server: str = "eu") -> ExternalSecretReference:
+    return _sealed_reference(
+        ExternalSecretReference(
+            secret_id=uuid.uuid4(),
+            alias="agent-openai-credentials",
+            environment="default",
+            store_id=_SECRET_STORE_ID,
+            provider=SecretStoreProvider.BITWARDEN_SECRETS_MANAGER,
+            store_enabled=True,
+            store_config=BitwardenSecretsManagerStoreConfig(
+                server=server,
+                organization_id=_SECRET_STORE_ORG_ID,
+            ),
+            key=_SECRET_STORE_BW_SECRET_ID,
+            mapping=SecretKeyMapping(
+                mode=SecretMappingMode.WHOLE_STRING, keys=["OPENAI_API_KEY"]
+            ),
+        )
+    )
+
+
+def _install_azure_vault_error(
+    monkeypatch: pytest.MonkeyPatch,
+    make_error: Callable[[int], Exception | None],
+) -> ExternalSecretReference:
+    calls = 0
+
+    class _FakeCredential:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeCredential:
+            return self
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+    class _FakeClient:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeClient:
+            return self
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+        async def get_secret(self, _name: str) -> object:
+            nonlocal calls
+            calls += 1
+            error = make_error(calls)
+            if error is not None:
+                raise error
+            return SimpleNamespace(value="resolved-secret")
+
+    monkeypatch.setattr(akv, "ClientSecretCredential", _FakeCredential)
+    monkeypatch.setattr(akv, "SecretClient", _FakeClient)
+    return _azure_reference()
+
+
+def _install_secret_store_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> ExternalSecretReference:
+    if case == "azure_dns_failed":
+        return _install_azure_vault_error(
+            monkeypatch,
+            lambda _n: ServiceRequestError(
+                "dns failed",
+                error=ClientConnectorDNSError(
+                    _secret_store_conn_key(),
+                    socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+                ),
+            ),
+        )
+    if case == "azure_connection_refused":
+        return _install_azure_vault_error(
+            monkeypatch,
+            lambda _n: ServiceRequestError(
+                "connection refused",
+                error=ClientConnectorError(
+                    _secret_store_conn_key(),
+                    ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused"),
+                ),
+            ),
+        )
+    if case == "azure_dns_eai_again":
+        return _install_azure_vault_error(
+            monkeypatch,
+            lambda _n: ServiceRequestError(
+                "temporary dns failure",
+                error=ClientConnectorDNSError(
+                    _secret_store_conn_key(),
+                    socket.gaierror(
+                        socket.EAI_AGAIN, "Temporary failure in name resolution"
+                    ),
+                ),
+            ),
+        )
+    if case == "bw_server_not_public":
+        return _bitwarden_reference(server="https://127.0.0.1:8443")
+    if case == "bw_builder_error":
+
+        class _FakeClient:
+            def auth(self) -> _FakeClient:
+                return self
+
+            def login_access_token(self, _token: str) -> None:
+                raise Exception(
+                    "builder error for url (http://vault.example.com/identity/connect/token)"
+                )
+
+        monkeypatch.setattr(
+            bw_child, "BitwardenClient", lambda _settings: _FakeClient()
+        )
+
+        async def _fake_run_child(payload: bytes) -> tuple[bytes, int]:
+            return orjson.dumps(bw_child.run(orjson.loads(payload))), 0
+
+        monkeypatch.setattr(bw, "_run_child", _fake_run_child)
+        return _bitwarden_reference()
+    if case == "bw_spawn_failed":
+        monkeypatch.setattr(
+            bw.asyncio,
+            "create_subprocess_exec",
+            AsyncMock(side_effect=OSError("exec format error")),
+        )
+        return _bitwarden_reference()
+    if case == "bw_unparseable":
+
+        async def _fake_run_child(_payload: bytes) -> tuple[bytes, int]:
+            return b"not-json", 0
+
+        monkeypatch.setattr(bw, "_run_child", _fake_run_child)
+        return _bitwarden_reference()
+    if case == "bw_missing_result":
+
+        async def _fake_run_child(_payload: bytes) -> tuple[bytes, int]:
+            return orjson.dumps({"results": {}, "fatal": False}), 0
+
+        monkeypatch.setattr(bw, "_run_child", _fake_run_child)
+        return _bitwarden_reference()
+    if case == "bw_exit_nonzero":
+
+        async def _fake_run_child(_payload: bytes) -> tuple[bytes, int]:
+            return b"", 2
+
+        monkeypatch.setattr(bw, "_run_child", _fake_run_child)
+        return _bitwarden_reference()
+    if case == "bw_fatal":
+
+        async def _fake_run_child(_payload: bytes) -> tuple[bytes, int]:
+            return orjson.dumps({"results": {}, "fatal": True}), 0
+
+        monkeypatch.setattr(bw, "_run_child", _fake_run_child)
+        return _bitwarden_reference()
+    raise ValueError(f"Unknown secret store failure case: {case}")
+
+
+def _patch_prepare_to_resolve_external_secret(
+    monkeypatch: pytest.MonkeyPatch,
+    ref: ExternalSecretReference,
+) -> None:
+    class _Ctx:
+        def __init__(self, value: object) -> None:
+            self._value = value
+
+        async def __aenter__(self) -> object:
+            return self._value
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+    class _PresetCtx:
+        async def __aenter__(self) -> AgentConfig:
+            await resolve_external_references([ref])
+            return AgentConfig(
+                model_name="claude-3-5-sonnet-20241022",
+                model_provider="anthropic",
+                actions=["core.http_request"],
+            )
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+    mgmt_service = SimpleNamespace(
+        session=object(),
+        with_preset_config=lambda **_kwargs: _PresetCtx(),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_kwargs: _Ctx(mgmt_service),
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.load_session_metadata",
+        AsyncMock(return_value=LoadSessionResult(found=False)),
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("case", "expected_attempts", "expected_owner", "expected_kind"),
+    [
+        (
+            "azure_dns_failed",
+            1,
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            "bw_server_not_public",
+            1,
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            "bw_builder_error",
+            1,
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+        ),
+        (
+            "bw_spawn_failed",
+            1,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "bw_unparseable",
+            1,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "bw_missing_result",
+            1,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "azure_connection_refused",
+            MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "azure_dns_eai_again",
+            MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "bw_exit_nonzero",
+            MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+        (
+            "bw_fatal",
+            MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+        ),
+    ],
+)
+async def test_uncapped_prep_stops_on_secret_store_config_and_bounded_errors(
+    time_skipping_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    expected_attempts: int,
+    expected_owner: RuntimeErrorOwner,
+    expected_kind: RuntimeErrorKind,
+) -> None:
+    """Deterministic secret-store errors fail on attempt 1; ambiguous ones stop at the cap."""
+    monkeypatch.setattr(
+        "tracecat.config.TRACECAT__DB_ENCRYPTION_KEY", Fernet.generate_key().decode()
+    )
+    queue = f"secret-store-fail-fast-{case}-{uuid.uuid4()}"
+    monkeypatch.setattr(config, "TRACECAT__AGENT_EXECUTOR_QUEUE", queue)
+
+    ref = _install_secret_store_failure(monkeypatch, case)
+    _patch_prepare_to_resolve_external_secret(monkeypatch, ref)
+
+    attempts = 0
+
+    async def real_prepare(inp: PrepareAgentRunActivityInput) -> PrepareAgentRunResult:
+        nonlocal attempts
+        attempts += 1
+        if attempts > MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS + 2:
+            raise ApplicationError("loop-guard-exceeded", non_retryable=True)
+        return await prepare_agent_run_activity(inp)
+
+    emitted_errors: list[EmitSessionErrorInputs] = []
+    emitted_cancels: list[EmitSessionCancelledInputs] = []
+    finalized_turns: list[FinalizeTurnInput] = []
+    activities = _make_base_agent_activities(
+        emitted_errors=emitted_errors,
+        emitted_cancels=emitted_cancels,
+        finalized_turns=finalized_turns,
+        prepare_fn=real_prepare,
+    )
+
+    role = _role()
+    args = _agent_workflow_args(role, source_wf_exec_id="wfe-secret-audit")
+    args = args.model_copy(
+        update={
+            "agent_args": args.agent_args.model_copy(
+                update={"preset_slug": "triage-agent"}
+            )
+        }
+    )
+
+    async with Worker(
+        client=time_skipping_env.client,
+        task_queue=queue,
+        activities=activities,
+        workflows=[DurableAgentWorkflow],
+        workflow_runner=new_agent_sandbox_runner(),
+        interceptors=[RuntimeErrorAttributionInterceptor()],
+    ):
+        handle = await time_skipping_env.client.start_workflow(
+            DurableAgentWorkflow.run,
+            args,
+            id=AgentWorkflowID(args.agent_args.session_id),
+            task_queue=queue,
+            retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+            execution_timeout=timedelta(minutes=30),
+        )
+        with pytest.raises(WorkflowFailureError) as exc_info:
+            await handle.result()
+
+    assert attempts == expected_attempts
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is expected_owner
+    assert classification.kind is expected_kind
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("mode", "fail_count"),
+    [
+        ("azure_connection_refused", 2),
+        ("azure_http_503", MAX_BOUNDED_SECRET_RESOLUTION_ATTEMPTS + 2),
+    ],
+)
+async def test_uncapped_prep_recovers_from_transient_secret_store_outages(
+    time_skipping_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    fail_count: int,
+) -> None:
+    """Transient connection errors recover within the cap; 5xx outages stay uncapped."""
+    monkeypatch.setattr(
+        "tracecat.config.TRACECAT__DB_ENCRYPTION_KEY", Fernet.generate_key().decode()
+    )
+    queue = f"secret-store-transient-{mode}-{uuid.uuid4()}"
+    monkeypatch.setattr(config, "TRACECAT__AGENT_EXECUTOR_QUEUE", queue)
+
+    def _make_error(call_index: int) -> Exception | None:
+        if call_index > fail_count:
+            return None
+        if mode == "azure_connection_refused":
+            return ServiceRequestError(
+                "connection refused",
+                error=ClientConnectorError(
+                    _secret_store_conn_key(),
+                    ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused"),
+                ),
+            )
+        err = HttpResponseError(message="service unavailable")
+        err.status_code = 503
+        return err
+
+    ref = _install_azure_vault_error(monkeypatch, _make_error)
+    _patch_prepare_to_resolve_external_secret(monkeypatch, ref)
+
+    attempts = 0
+
+    async def real_prepare(inp: PrepareAgentRunActivityInput) -> PrepareAgentRunResult:
+        nonlocal attempts
+        attempts += 1
+        return await prepare_agent_run_activity(inp)
+
+    emitted_errors: list[EmitSessionErrorInputs] = []
+    emitted_cancels: list[EmitSessionCancelledInputs] = []
+    finalized_turns: list[FinalizeTurnInput] = []
+    activities = _make_base_agent_activities(
+        emitted_errors=emitted_errors,
+        emitted_cancels=emitted_cancels,
+        finalized_turns=finalized_turns,
+        prepare_fn=real_prepare,
+    )
+
+    role = _role()
+    args = _agent_workflow_args(role, source_wf_exec_id="wfe-secret-transient")
+    args = args.model_copy(
+        update={
+            "agent_args": args.agent_args.model_copy(
+                update={"preset_slug": "triage-agent"}
+            )
+        }
+    )
+
+    async with Worker(
+        client=time_skipping_env.client,
+        task_queue=queue,
+        activities=activities,
+        workflows=[DurableAgentWorkflow],
+        workflow_runner=new_agent_sandbox_runner(),
+        interceptors=[RuntimeErrorAttributionInterceptor()],
+    ):
+        handle = await time_skipping_env.client.start_workflow(
+            DurableAgentWorkflow.run,
+            args,
+            id=AgentWorkflowID(args.agent_args.session_id),
+            task_queue=queue,
+            retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+            execution_timeout=timedelta(minutes=30),
+        )
+        result = await handle.result()
+
+    assert result.output == {"answer": "done"}
+    assert attempts == fail_count + 1
+    assert emitted_errors == []
