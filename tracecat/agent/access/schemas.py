@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, model_validator
 
 from tracecat.agent.catalog.schemas import WorkspaceAgentModelCandidate
+from tracecat.agent.usage.schemas import UnpricedModelWarning
 
 
 class AgentModelAccessCreate(BaseModel):
@@ -24,6 +25,7 @@ class AgentModelAccessRead(BaseModel):
     organization_id: UUID
     workspace_id: UUID | None
     catalog_id: UUID
+    unpriced_models: list[UnpricedModelWarning] = Field(default_factory=list)
 
 
 class AgentModelAccessListResponse(BaseModel):
@@ -49,6 +51,7 @@ class WorkspaceAgentModelAccessRead(BaseModel):
             "workspace's subset."
         ),
     )
+    unpriced_models: list[UnpricedModelWarning] = Field(default_factory=list)
 
 
 class WorkspaceAgentModelAccessUpdate(BaseModel):

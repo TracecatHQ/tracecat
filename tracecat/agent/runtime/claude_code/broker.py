@@ -24,6 +24,7 @@ from tracecat.agent.runtime.session_paths import (
     AgentSandboxPathMapping,
     build_agent_sandbox_path_mapping,
 )
+from tracecat.agent.usage.budget import RunBudget
 from tracecat.logger import logger
 
 
@@ -58,6 +59,7 @@ class ClaudeTurnRequest:
     platform_plugin_dir: Path | None = None
     hydrate_work_dir: Callable[[Path], Awaitable[None]] | None = None
     otel_socket_path: Path | None = None
+    run_budget: RunBudget | None = None
 
 
 class ClaudeRuntimeBroker:
@@ -188,6 +190,7 @@ class ClaudeRuntimeBroker:
                 system_prompt_fragments=(artifact_prompt_fragment,)
                 if artifact_prompt_fragment
                 else (),
+                run_budget=request.run_budget,
             )
             async with self._lock:
                 active = self._active_turns.get(session_key)

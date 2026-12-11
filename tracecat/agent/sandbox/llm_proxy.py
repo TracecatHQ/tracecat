@@ -38,6 +38,7 @@ from tenacity import (
 
 from tracecat import config as app_config
 from tracecat.agent.common.exceptions import (
+    AgentBudgetExceededError,
     AgentPreparationError,
     AgentSandboxValidationError,
 )
@@ -71,11 +72,16 @@ from tracecat.agent.gateway_providers import (
     CUSTOM_MODEL_PROVIDER_SLUG,
     resolve_gateway_provider_config,
 )
-from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.llm_routing import (
+    agent_request_model,
+    subagent_request_model,
+)
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageRecorder,
+    is_metered_route_path,
+    metered_body,
     prepare_metered_request,
 )
 from tracecat.agent.sandbox.shim_entrypoint import HTTPRequestError, read_http_request
@@ -86,7 +92,8 @@ from tracecat.agent.sandbox.tool_use_rewrite import (
 )
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig
-from tracecat.agent.usage.types import LLMCallTarget
+from tracecat.agent.usage.budget import BudgetReservation, RunBudget
+from tracecat.agent.usage.types import LLMCallTarget, LLMUsage
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.logger import logger
 from tracecat.network import DisallowedUrlError
@@ -963,7 +970,7 @@ def _direct_passthrough_routes(
     routes: dict[str, LLMRoute] = {}
     if config.passthrough:
         # Root routing is keyed by the model string the root agent sends.
-        routes[config.model_name] = _direct_passthrough_route(
+        routes[agent_request_model(config)] = _direct_passthrough_route(
             config.base_url,
             model_provider=config.model_provider,
             catalog_id=config.catalog_id,
@@ -975,11 +982,7 @@ def _direct_passthrough_routes(
             continue
         # Subagents usually send a synthetic scoped model key. If that subagent
         # is passthrough, the scoped key should direct-route to its own gateway.
-        request_model = subagent.model_route or get_litellm_route_model(
-            model_provider=subagent_config.model_provider,
-            model_name=subagent_config.model_name,
-            passthrough=True,
-        )
+        request_model = subagent_request_model(subagent)
         routes[request_model] = _direct_passthrough_route(
             subagent_config.base_url,
             model_provider=subagent_config.model_provider,
@@ -1536,6 +1539,7 @@ class LLMSocketProxy:
         direct_client: httpx.AsyncClient | None = None,
         max_concurrent_requests: int | None = None,
         usage_recorder: LLMUsageRecorder | None = None,
+        run_budget: RunBudget | None = None,
     ):
         """Initialize the LLM socket proxy.
 
@@ -1593,6 +1597,7 @@ class LLMSocketProxy:
         # Consecutive mid-stream drops ended cleanly for runtime recovery.
         self._stream_recoveries = 0
         self._usage_recorder = usage_recorder
+        self._run_budget = run_budget
 
     async def start(self) -> None:
         """Start the Unix socket server.
@@ -1989,6 +1994,29 @@ class LLMSocketProxy:
                 active_proxy_requests=end_snapshot.active_requests,
             )
 
+    def _on_usage(
+        self,
+        usage: LLMUsage,
+        *,
+        recorder: LLMUsageRecorder | None,
+        route: LLMRoute,
+        request_model: str | None,
+    ) -> None:
+        """Record a completed direct call and price any call against the run budget."""
+        if recorder is not None:
+            recorder.record(
+                usage,
+                target=LLMCallTarget(
+                    model_provider=route.model_provider,
+                    # Direct routes match the exact request model.
+                    model_name=route.upstream_model_name or str(request_model),
+                    catalog_id=route.catalog_id,
+                    subagent_preset=recorder.subagent_presets.get(str(request_model)),
+                ),
+            )
+        if self._run_budget is not None:
+            self._run_budget.record(request_model, usage)
+
     async def _forward_http_backend_request(
         self,
         *,
@@ -2028,31 +2056,107 @@ class LLMSocketProxy:
             if isinstance(parsed, dict):
                 data = parsed
 
-        request_model = data.get("model") if data is not None else None
+        raw_model = data.get("model") if data is not None else None
+        request_model = raw_model if isinstance(raw_model, str) else None
         route = self.routing_plan.resolve(request_model)
-        # The gateway records managed calls; the proxy meters direct ones.
+        # The gateway records managed calls; the proxy records direct ones.
         recorder = self._usage_recorder if route.is_direct else None
-        if recorder is not None and data is not None:
-            metered = prepare_metered_request(route_path, data)
-            if metered is not data:
-                data = metered
-                body, headers = _json_body_and_headers(metered, headers)
-        upstream_request = route.prepare_forward_request(
-            path=path, headers=headers, body=body, data=data
-        )
-        if not route.is_direct:
-            # Lets gateway logs be joined to proxy failures for this request.
-            upstream_request = replace(
-                upstream_request,
-                headers=_with_trace_request_id(
-                    upstream_request.headers, trace_request_id
-                ),
+        metered_request = recorder is not None or self._run_budget is not None
+
+        reservation: BudgetReservation | None = None
+        if (
+            self._run_budget is not None
+            and method == "POST"
+            and is_metered_route_path(route_path)
+        ):
+            await self._run_budget.refresh_if_stale()
+            try:
+                reservation = self._run_budget.reserve_request(
+                    request_model=request_model,
+                    route_path=route_path,
+                    data=data,
+                    body_bytes=len(body),
+                )
+            except AgentBudgetExceededError as exc:
+                classification = agent_llm_budget_exceeded()
+                await self._write_budget_exceeded_response(
+                    writer,
+                    message=str(exc) or classification.message,
+                    trace_request_id=trace_request_id,
+                )
+                self._emit_error(
+                    classification.message,
+                    classification,
+                    context=ProxyFailureContext(
+                        route="direct" if route.is_direct else "managed",
+                        status_code=429,
+                    ),
+                )
+                return
+            if data is not None and reservation.clamped_data is not data:
+                data = reservation.clamped_data
+                body, headers = _json_body_and_headers(data, headers)
+
+        try:
+            if metered_request and data is not None:
+                metered = prepare_metered_request(route_path, data)
+                if metered is not data:
+                    data = metered
+                    body, headers = _json_body_and_headers(metered, headers)
+            upstream_request = route.prepare_forward_request(
+                path=path, headers=headers, body=body, data=data
+            )
+            if not route.is_direct:
+                # Lets gateway logs be joined to proxy failures for this request.
+                upstream_request = replace(
+                    upstream_request,
+                    headers=_with_trace_request_id(
+                        upstream_request.headers, trace_request_id
+                    ),
+                )
+
+            diagnostic = partial(
+                self.routing_plan.error_diagnostics,
+                request_model,
+                upstream_request.headers,
             )
 
-        diagnostic = partial(
-            self.routing_plan.error_diagnostics, request_model, upstream_request.headers
-        )
+            await self._execute_http_backend_request(
+                writer=writer,
+                route=route,
+                route_path=route_path,
+                method=method,
+                request_model=request_model,
+                upstream_request=upstream_request,
+                recorder=recorder,
+                metered_request=metered_request,
+                diagnostic=diagnostic,
+                trace_request_id=trace_request_id,
+                request_counter=request_counter,
+                started_at=started_at,
+            )
+        finally:
+            if reservation is not None:
+                reservation.release()
 
+    async def _execute_http_backend_request(
+        self,
+        *,
+        writer: asyncio.StreamWriter,
+        route: LLMRoute,
+        route_path: str,
+        method: str,
+        request_model: str | None,
+        upstream_request: LLMForwardRequest,
+        recorder: LLMUsageRecorder | None,
+        metered_request: bool,
+        diagnostic: Callable[[], LLMErrorDiagnostics],
+        trace_request_id: str,
+        request_counter: int,
+        started_at: float,
+    ) -> None:
+        if self._client is None:
+            raise RuntimeError("LLM proxy client is not initialized")
         response_phase: Literal["response_headers", "error_body"] = "response_headers"
         try:
             client = (
@@ -2165,7 +2269,7 @@ class LLMSocketProxy:
                                     body=error_body,
                                     model=(
                                         request_model
-                                        if isinstance(request_model, str)
+                                        if request_model is not None
                                         and len(request_model) <= 128
                                         else None
                                     ),
@@ -2214,21 +2318,17 @@ class LLMSocketProxy:
                                 ) = await self._rewrite_tool_use(
                                     response, method=method, route_path=route_path
                                 )
-                                if recorder:
-                                    body_chunks = recorder.metered(
+                                if metered_request:
+                                    body_chunks = metered_body(
                                         body_chunks,
                                         response,
                                         method=method,
                                         route_path=route_path,
-                                        target=LLMCallTarget(
-                                            model_provider=route.model_provider,
-                                            # Direct routes match the exact request model.
-                                            model_name=route.upstream_model_name
-                                            or str(request_model),
-                                            catalog_id=route.catalog_id,
-                                            subagent_preset=recorder.subagent_presets.get(
-                                                str(request_model)
-                                            ),
+                                        on_usage=partial(
+                                            self._on_usage,
+                                            recorder=recorder,
+                                            route=route,
+                                            request_model=request_model,
                                         ),
                                     )
 
@@ -2690,6 +2790,35 @@ class LLMSocketProxy:
             f"Content-Length: {len(body)}\r\n"
             f"X-Request-ID: {trace_request_id}\r\n"
             "Connection: close\r\n" + allow_header + retry_after_header + "\r\n"
+        )
+        writer.write(response_head.encode("utf-8") + body)
+        await writer.drain()
+
+    async def _write_budget_exceeded_response(
+        self,
+        writer: asyncio.StreamWriter,
+        *,
+        message: str,
+        trace_request_id: str,
+    ) -> None:
+        """Write a typed non-retryable HTTP 429 budget_exceeded JSON response."""
+        if writer.is_closing():
+            return
+        body = orjson.dumps(
+            {
+                "error": {
+                    "type": "budget_exceeded",
+                    "code": "budget_exceeded",
+                    "message": message,
+                }
+            }
+        )
+        response_head = (
+            "HTTP/1.1 429 Too Many Requests\r\n"
+            "Content-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\n"
+            f"X-Request-ID: {trace_request_id}\r\n"
+            "Connection: close\r\n\r\n"
         )
         writer.write(response_head.encode("utf-8") + body)
         await writer.drain()

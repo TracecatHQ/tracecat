@@ -160,3 +160,13 @@ TRACECAT__LITELLM_BASE_URL = os.environ.get(
     "TRACECAT__LITELLM_BASE_URL", f"http://127.0.0.1:{TRACECAT__LITELLM_PORT}"
 )
 """Internal base URL for the managed LiteLLM service."""
+
+# === Agent LLM Budget Config === #
+
+_budget_grace_raw = os.environ.get("TRACECAT__AGENT_BUDGET_GRACE_RATIO", "").strip()
+TRACECAT__AGENT_BUDGET_GRACE_RATIO = (
+    float(_budget_grace_raw) if _budget_grace_raw else 0.10
+)
+"""Grace margin above 100% cap before hard proxy refusal (default 10%)."""
+if TRACECAT__AGENT_BUDGET_GRACE_RATIO < 0:
+    raise ValueError("TRACECAT__AGENT_BUDGET_GRACE_RATIO must be non-negative")

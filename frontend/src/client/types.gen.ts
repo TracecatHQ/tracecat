@@ -437,6 +437,70 @@ export type AgentBindingTarget = {
 }
 
 /**
+ * Cursor-paginated list of budgets.
+ */
+export type AgentBudgetListResponse = {
+  items: Array<AgentBudgetRead>
+  next_cursor?: string | null
+}
+
+/**
+ * Result of creating or updating a budget, including unpriced-model warnings.
+ */
+export type AgentBudgetMutationResponse = {
+  budget: AgentBudgetRead
+  unpriced_models?: Array<UnpricedModelWarning>
+}
+
+/**
+ * Window over which a budget cap resets or accumulates.
+ */
+export type AgentBudgetPeriod = "monthly" | "cumulative"
+
+/**
+ * Budget configuration together with current-period spend and headroom.
+ */
+export type AgentBudgetRead = {
+  id: string
+  organization_id: string
+  workspace_id?: string | null
+  scope_type: AgentBudgetScope
+  scope_id: string
+  period: AgentBudgetPeriod
+  cap_usd?: string | null
+  cap_tokens?: number | null
+  enabled: boolean
+  spent_usd?: string
+  spent_tokens?: number
+  remaining_usd?: string | null
+  remaining_tokens?: number | null
+  created_at: string
+  updated_at: string
+}
+
+/**
+ * Resource scope a budget caps or a usage counter aggregates.
+ */
+export type AgentBudgetScope =
+  | "organization"
+  | "credential"
+  | "workspace"
+  | "agent_preset"
+  | "session"
+
+/**
+ * Create or update a budget cap for one scope and period.
+ */
+export type AgentBudgetUpsert = {
+  scope_type: AgentBudgetScope
+  scope_id: string
+  period?: AgentBudgetPeriod
+  cap_usd?: number | string | null
+  cap_tokens?: number | null
+  enabled?: boolean
+}
+
+/**
  * Cancel the running turn.
  */
 export type AgentCancelControl = {
@@ -805,6 +869,7 @@ export type AgentModelAccessRead = {
   organization_id: string
   workspace_id: string | null
   catalog_id: string
+  unpriced_models?: Array<UnpricedModelWarning>
 }
 
 /**
@@ -2071,6 +2136,39 @@ export type AgentTagRead = {
   name: string
   ref: string
   color: string | null
+}
+
+/**
+ * Usage totals attributed to one model.
+ */
+export type AgentUsageModelBreakdown = {
+  model_provider: string
+  model_name: string
+  catalog_id?: string | null
+  totals: AgentUsageTotals
+}
+
+/**
+ * Usage totals attributed to one workspace, provider key, or preset.
+ */
+export type AgentUsageScopeBreakdown = {
+  scope_id?: string | null
+  name?: string | null
+  totals: AgentUsageTotals
+}
+
+/**
+ * Aggregated token counts, priced spend, and call counts.
+ */
+export type AgentUsageTotals = {
+  input_tokens?: number
+  output_tokens?: number
+  cache_read_tokens?: number
+  cache_write_tokens?: number
+  total_tokens?: number
+  cost_usd?: string
+  call_count?: number
+  unpriced_call_count?: number
 }
 
 /**
@@ -11307,6 +11405,22 @@ export type OrgUpdate = {
 }
 
 /**
+ * Organization LLM usage summary and breakdowns.
+ */
+export type OrganizationAgentUsageRead = {
+  organization_id: string
+  period: AgentBudgetPeriod
+  period_start?: string | null
+  observed_at: string
+  totals: AgentUsageTotals
+  budgets?: Array<AgentBudgetRead>
+  by_workspace?: Array<AgentUsageScopeBreakdown>
+  by_credential?: Array<AgentUsageScopeBreakdown>
+  by_preset?: Array<AgentUsageScopeBreakdown>
+  by_model?: Array<AgentUsageModelBreakdown>
+}
+
+/**
  * Concurrency limits and observed usage for the current organization.
  */
 export type OrganizationLimitsRead = {
@@ -14819,6 +14933,20 @@ export type ServiceAccountUpdate = {
 }
 
 /**
+ * Session LLM usage totals including spawned subagents.
+ */
+export type SessionAgentUsageRead = {
+  session_id: string
+  workspace_id: string
+  observed_at: string
+  totals: AgentUsageTotals
+  own_totals: AgentUsageTotals
+  subagent_totals: AgentUsageTotals
+  budgets?: Array<AgentBudgetRead>
+  by_model?: Array<AgentUsageModelBreakdown>
+}
+
+/**
  * The provider channel a session's linked thread is in.
  */
 export type SessionChannelThread = {
@@ -17615,6 +17743,15 @@ export type UIMessage = {
 export type role = "system" | "user" | "assistant"
 
 /**
+ * A catalog model that lacks pricing rates and will fail closed under USD caps.
+ */
+export type UnpricedModelWarning = {
+  catalog_id: string
+  model_provider: string
+  model_name: string
+}
+
+/**
  * Structured placeholder for Temporal payloads that cannot be decoded.
  */
 export type UnreadableTemporalPayload = {
@@ -19628,6 +19765,7 @@ export type WorkspaceAgentModelAccessRead = {
    * Models enabled for the organization. Provider URLs are left out: they can carry credentials, and a candidate may sit outside the workspace's subset.
    */
   candidates: Array<WorkspaceAgentModelCandidate>
+  unpriced_models?: Array<UnpricedModelWarning>
 }
 
 /**
@@ -19694,6 +19832,22 @@ export type WorkspaceAgentModelRead = {
    * Deprecation of a platform model; ``None`` while it is current.
    */
   readonly lifecycle: ModelLifecycleRead | null
+}
+
+/**
+ * Workspace LLM usage summary and breakdowns.
+ */
+export type WorkspaceAgentUsageRead = {
+  organization_id: string
+  workspace_id: string
+  period: AgentBudgetPeriod
+  period_start?: string | null
+  observed_at: string
+  totals: AgentUsageTotals
+  budgets?: Array<AgentBudgetRead>
+  by_credential?: Array<AgentUsageScopeBreakdown>
+  by_preset?: Array<AgentUsageScopeBreakdown>
+  by_model?: Array<AgentUsageModelBreakdown>
 }
 
 export type WorkspaceCreate = {
@@ -20809,6 +20963,62 @@ export type AgentGetWorkspaceProvidersStatusData = {
 export type AgentGetWorkspaceProvidersStatusResponse = {
   [key: string]: boolean
 }
+
+export type ListOrganizationAgentBudgetsData = {
+  cursor?: string | null
+  includeDisabled?: boolean
+  limit?: number
+  period?: AgentBudgetPeriod | null
+  scopeId?: string | null
+  scopeType?: AgentBudgetScope | null
+  workspaceId?: string | null
+}
+
+export type ListOrganizationAgentBudgetsResponse = AgentBudgetListResponse
+
+export type UpsertOrganizationAgentBudgetData = {
+  requestBody: AgentBudgetUpsert
+}
+
+export type UpsertOrganizationAgentBudgetResponse = AgentBudgetMutationResponse
+
+export type GetOrganizationAgentBudgetData = {
+  budgetId: string
+}
+
+export type GetOrganizationAgentBudgetResponse = AgentBudgetRead
+
+export type DeleteOrganizationAgentBudgetData = {
+  budgetId: string
+}
+
+export type DeleteOrganizationAgentBudgetResponse = void
+
+export type ListWorkspaceAgentBudgetsData = {
+  cursor?: string | null
+  includeDisabled?: boolean
+  limit?: number
+  period?: AgentBudgetPeriod | null
+  scopeId?: string | null
+  scopeType?: AgentBudgetScope | null
+  workspaceId: string
+}
+
+export type ListWorkspaceAgentBudgetsResponse = AgentBudgetListResponse
+
+export type UpsertWorkspaceAgentBudgetData = {
+  requestBody: AgentBudgetUpsert
+  workspaceId: string
+}
+
+export type UpsertWorkspaceAgentBudgetResponse = AgentBudgetMutationResponse
+
+export type DeleteWorkspaceAgentBudgetData = {
+  budgetId: string
+  workspaceId: string
+}
+
+export type DeleteWorkspaceAgentBudgetResponse = void
 
 export type ListCatalogData = {
   cursor?: string | null
@@ -22010,6 +22220,28 @@ export type AgentTagsDeleteAgentTagData = {
 }
 
 export type AgentTagsDeleteAgentTagResponse = void
+
+export type GetOrganizationAgentUsageData = {
+  month?: string | null
+  period?: AgentBudgetPeriod
+}
+
+export type GetOrganizationAgentUsageResponse = OrganizationAgentUsageRead
+
+export type GetWorkspaceAgentUsageData = {
+  month?: string | null
+  period?: AgentBudgetPeriod
+  workspaceId: string
+}
+
+export type GetWorkspaceAgentUsageResponse = WorkspaceAgentUsageRead
+
+export type GetSessionAgentUsageData = {
+  sessionId: string
+  workspaceId: string
+}
+
+export type GetSessionAgentUsageResponse = SessionAgentUsageRead
 
 export type ApprovalsSubmitApprovalsData = {
   requestBody: ApprovalSubmission
@@ -27796,6 +28028,105 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/organization/agent-budgets": {
+    get: {
+      req: ListOrganizationAgentBudgetsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentBudgetListResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: UpsertOrganizationAgentBudgetData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentBudgetMutationResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-budgets/{budget_id}": {
+    get: {
+      req: GetOrganizationAgentBudgetData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentBudgetRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: DeleteOrganizationAgentBudgetData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-budgets": {
+    get: {
+      req: ListWorkspaceAgentBudgetsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentBudgetListResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: UpsertWorkspaceAgentBudgetData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentBudgetMutationResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-budgets/{budget_id}": {
+    delete: {
+      req: DeleteWorkspaceAgentBudgetData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/organization/agent-catalog": {
     get: {
       req: ListCatalogData
@@ -29859,6 +30190,51 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-usage": {
+    get: {
+      req: GetOrganizationAgentUsageData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: OrganizationAgentUsageRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-usage": {
+    get: {
+      req: GetWorkspaceAgentUsageData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkspaceAgentUsageRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/usage": {
+    get: {
+      req: GetSessionAgentUsageData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SessionAgentUsageRead
         /**
          * Validation Error
          */

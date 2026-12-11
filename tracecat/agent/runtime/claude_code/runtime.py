@@ -40,6 +40,8 @@ from claude_agent_sdk.types import (
     McpHttpServerConfig,
     McpServerConfig,
     McpStdioServerConfig,
+    PostToolUseFailureHookSpecificOutput,
+    PostToolUseHookSpecificOutput,
     PreToolUseHookSpecificOutput,
     ResultMessage,
     StreamEvent,
@@ -85,7 +87,7 @@ from tracecat.agent.error_policy import (
     agent_runtime_failure,
 )
 from tracecat.agent.gateway_providers import is_gateway_provider
-from tracecat.agent.llm_routing import get_litellm_route_model
+from tracecat.agent.llm_routing import agent_request_model, subagent_request_model
 from tracecat.agent.mcp.metadata import (
     PROXY_TOOL_CALL_ID_KEY,
     PROXY_TOOL_METADATA_KEY,
@@ -112,6 +114,11 @@ from tracecat.agent.tool_search import (
     count_stdio_mcp_tools,
     is_claude_model_family,
     should_enable_tool_search,
+)
+from tracecat.agent.usage.budget import (
+    RUN_BUDGET_SYSTEM_PROMPT,
+    SOFT_BUDGET_EXHAUSTED_MESSAGE,
+    RunBudget,
 )
 from tracecat.integrations.mcp_validation import sanitize_mcp_command_args
 from tracecat.logger import logger
@@ -143,6 +150,8 @@ ROOT_MESSAGE_DONE_TIMEOUT_SECONDS = 120.0
 # timeout), before it denies the call. The hook must outlive both: the CLI's
 # default hook timeout (60 s) would otherwise give up before the deny.
 PRE_TOOL_USE_HOOK_TIMEOUT_SECONDS = ROOT_MESSAGE_DONE_TIMEOUT_SECONDS + 90.0
+# Stays under the CLI's default 60 s hook timeout; a late status is shown stale.
+BUDGET_STATUS_WAIT_SECONDS = 30.0
 
 
 def _claude_project_dir_name(cwd: Path) -> str:
@@ -435,6 +444,7 @@ class ClaudeAgentRuntime:
         cwd: Path | None = None,
         cwd_setup_path: Path | None = None,
         system_prompt_fragments: Sequence[str] = (),
+        run_budget: RunBudget | None = None,
     ):
         self._event_writer = event_writer
         self._session_id: uuid.UUID | None = None
@@ -473,6 +483,9 @@ class ClaudeAgentRuntime:
         self._system_prompt_fragments = tuple(system_prompt_fragments)
         # Tracks Stop hook retries within this run to break structured-output loops
         self._stop_hook_retries: int = 0
+        # Shared with the LLM proxy, which prices every call of the run.
+        self._run_budget = run_budget
+        self._last_status: str | None = None
 
     @staticmethod
     def _is_manual_compaction_prompt(prompt: str) -> bool:
@@ -1398,6 +1411,22 @@ class ClaudeAgentRuntime:
         tool_name: str = input_data.get("tool_name", "")
         tool_input: dict[str, Any] = input_data.get("tool_input", {})
 
+        if (budget := self._run_budget) is not None:
+            if not self._is_subagent_scope(input_data):
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(
+                        self._root_message_done.wait(),
+                        timeout=BUDGET_STATUS_WAIT_SECONDS,
+                    )
+            if budget.is_soft_exhausted:
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": SOFT_BUDGET_EXHAUSTED_MESSAGE,
+                    }
+                }
+
         action_name = normalize_mcp_tool_name(tool_name)
         if denial_reason := self._subagent_tool_denial(
             input_data, action_name
@@ -1524,6 +1553,43 @@ class ClaudeAgentRuntime:
         )
         return {"continue_": False, "stopReason": reason}
 
+    async def _post_tool_use_hook(
+        self,
+        input_data: HookInput,
+        tool_use_id: str | None,  # noqa: ARG002
+        context: HookContext,  # noqa: ARG002
+    ) -> SyncHookJSONOutput:
+        """Show the agent what remains of its budget after a tool call ends."""
+        # Subagents spend from the root's budget but answer to the root.
+        if (budget := self._run_budget) is None or self._is_subagent_scope(input_data):
+            return {}
+        # The CLI runs a tool as soon as its block streams; wait for the root
+        # call's usage so the status includes it.
+        with suppress(TimeoutError):
+            await asyncio.wait_for(
+                self._root_message_done.wait(),
+                timeout=BUDGET_STATUS_WAIT_SECONDS,
+            )
+        status = budget.status()
+        directive = budget.take_directive()
+        # Parallel tool calls each run the hook; repeat nothing unchanged.
+        if not directive and status == self._last_status:
+            return {}
+        self._last_status = status
+        # Hook context reaches the model as a harness reminder, not tool output.
+        additional_context = "\n".join(filter(None, (status, directive)))
+        if input_data["hook_event_name"] == "PostToolUseFailure":
+            failure_output: PostToolUseFailureHookSpecificOutput = {
+                "hookEventName": "PostToolUseFailure",
+                "additionalContext": additional_context,
+            }
+            return {"hookSpecificOutput": failure_output}
+        hook_output: PostToolUseHookSpecificOutput = {
+            "hookEventName": "PostToolUse",
+            "additionalContext": additional_context,
+        }
+        return {"hookSpecificOutput": hook_output}
+
     def _build_system_prompt(
         self, instructions: str | None, output_type: str | dict[str, Any] | None = None
     ) -> str:
@@ -1619,14 +1685,7 @@ class ClaudeAgentRuntime:
             definitions[subagent.alias] = AgentDefinition(
                 description=subagent.description,
                 prompt=subagent_prompt,
-                model=(
-                    subagent.model_route
-                    or get_litellm_route_model(
-                        model_provider=subagent.config.model_provider,
-                        model_name=subagent.config.model_name,
-                        passthrough=subagent.config.passthrough,
-                    )
-                ),
+                model=subagent_request_model(subagent),
                 tools=allowed_tools,
                 mcpServers=mcp_server_configs or None,
                 disallowedTools=disallowed_tools,
@@ -1646,6 +1705,7 @@ class ClaudeAgentRuntime:
         self._client_connected_event = asyncio.Event()
         self._query_sent_event = asyncio.Event()
         self.registry_tools = payload.allowed_actions
+        self._last_status = None
         self._root_only_actions = frozenset(payload.root_only_actions)
         self.tool_approvals = payload.config.tool_approvals
         self._stdio_approval_blocked_tools = set()
@@ -1803,6 +1863,8 @@ class ClaudeAgentRuntime:
         )
         if stdio_tools_prompt := self._stdio_tools_system_prompt(stdio_tools_by_server):
             system_prompt = f"{system_prompt}\n\n{stdio_tools_prompt}"
+        if self._run_budget is not None:
+            system_prompt = f"{system_prompt}\n\n{RUN_BUDGET_SYSTEM_PROMPT}"
         logger.info(
             "Claude runtime system prompt prepared",
             session_id=str(payload.session_id),
@@ -1820,11 +1882,7 @@ class ClaudeAgentRuntime:
             ),
             setting_sources=["user"],
             env=self._sdk_env(payload),
-            model=get_litellm_route_model(
-                model_provider=payload.config.model_provider,
-                model_name=payload.config.model_name,
-                passthrough=payload.config.passthrough,
-            ),
+            model=agent_request_model(payload.config),
             system_prompt=system_prompt,
             mcp_servers=mcp_servers,
             allowed_tools=self._root_allowed_tools(
@@ -1844,6 +1902,8 @@ class ClaudeAgentRuntime:
                     )
                 ],
                 "Stop": [HookMatcher(hooks=[self._stop_hook])],
+                "PostToolUse": [HookMatcher(hooks=[self._post_tool_use_hook])],
+                "PostToolUseFailure": [HookMatcher(hooks=[self._post_tool_use_hook])],
             },
             cwd=self._cwd,
             max_buffer_size=CLAUDE_SDK_MAX_BUFFER_SIZE_BYTES,

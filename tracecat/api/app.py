@@ -106,6 +106,10 @@ from tracecat.agent.tags.definitions_router import (
     router as agent_tag_definitions_router,
 )
 from tracecat.agent.tags.router import router as agent_preset_tags_router
+from tracecat.agent.usage.router import router as agent_usage_router
+from tracecat.agent.usage.router import (
+    workspace_router as agent_usage_workspace_router,
+)
 from tracecat.api.common import (
     DB_CONNECTION_LOST_MESSAGE,
     DB_CONNECTION_LOST_RETRY_AFTER_SECONDS,
@@ -1174,7 +1178,9 @@ def create_app(**kwargs) -> FastAPI:
     app.include_router(agent_catalog_router)
     app.include_router(agent_model_access_router)
     app.include_router(agent_custom_provider_router)
+    app.include_router(agent_usage_router)
     _include_workspace_scoped_router(app, agent_workspace_router)
+    _include_workspace_scoped_router(app, agent_usage_workspace_router)
     _include_workspace_scoped_router(app, agent_channels_management_router)
     _include_workspace_scoped_router(app, agent_channel_bots_router)
     _include_workspace_scoped_router(app, agent_preset_router)

@@ -15987,3 +15987,141 @@ async def test_issue_tunnel_enroll_code_reports_missing_tunnel(
             workspace_id=workspace_id, tunnel_id=uuid.uuid4()
         )
     service.issue_enroll_code.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_agent_budget_and_usage_mcp_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Budget and usage MCP tools call the services and expose no delete tool."""
+    from contextlib import asynccontextmanager
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from tracecat.agent.usage.enums import AgentBudgetPeriod, AgentBudgetScope
+    from tracecat.agent.usage.schemas import (
+        AgentBudgetMutationResponse,
+        AgentBudgetRead,
+        AgentUsageTotals,
+        OrganizationAgentUsageRead,
+        SessionAgentUsageRead,
+        WorkspaceAgentUsageRead,
+    )
+
+    org_id = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    session_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        service_id="tracecat-api",
+        organization_id=org_id,
+        workspace_id=ws_id,
+        scopes=frozenset(
+            {
+                "org:read",
+                "org:settings:read",
+                "org:settings:update",
+                "agent:read",
+                "agent:update",
+            }
+        ),
+    )
+
+    monkeypatch.setattr(mcp_server, "_resolve_org_role", AsyncMock(return_value=role))
+    monkeypatch.setattr(
+        mcp_server, "_resolve_workspace_role", AsyncMock(return_value=(ws_id, role))
+    )
+    fake_session = SimpleNamespace(commit=AsyncMock())
+
+    @asynccontextmanager
+    async def _fake_session_cm():
+        yield fake_session
+
+    monkeypatch.setattr(
+        mcp_server, "get_async_session_context_manager", _fake_session_cm
+    )
+
+    org_usage = OrganizationAgentUsageRead(
+        organization_id=org_id,
+        period=AgentBudgetPeriod.MONTHLY,
+        period_start=now.date().replace(day=1),
+        observed_at=now,
+        totals=AgentUsageTotals(cost_usd=Decimal("1.25"), call_count=3),
+    )
+    ws_usage = WorkspaceAgentUsageRead(
+        organization_id=org_id,
+        workspace_id=ws_id,
+        period=AgentBudgetPeriod.MONTHLY,
+        period_start=now.date().replace(day=1),
+        observed_at=now,
+        totals=AgentUsageTotals(cost_usd=Decimal("0.75"), call_count=2),
+    )
+    session_usage = SessionAgentUsageRead(
+        session_id=session_id,
+        workspace_id=ws_id,
+        observed_at=now,
+        totals=AgentUsageTotals(cost_usd=Decimal("0.50"), call_count=2),
+        own_totals=AgentUsageTotals(cost_usd=Decimal("0.20"), call_count=1),
+        subagent_totals=AgentUsageTotals(cost_usd=Decimal("0.30"), call_count=1),
+    )
+    budget_read = AgentBudgetRead(
+        id=uuid.uuid4(),
+        organization_id=org_id,
+        workspace_id=ws_id,
+        scope_type=AgentBudgetScope.WORKSPACE,
+        scope_id=ws_id,
+        period=AgentBudgetPeriod.MONTHLY,
+        cap_usd=Decimal("25"),
+        cap_tokens=None,
+        enabled=True,
+        created_at=now,
+        updated_at=now,
+    )
+    mutation_resp = AgentBudgetMutationResponse(budget=budget_read, unpriced_models=[])
+
+    reporting_svc = SimpleNamespace(
+        get_organization_usage=AsyncMock(return_value=org_usage),
+        get_workspace_usage=AsyncMock(return_value=ws_usage),
+        get_session_usage=AsyncMock(return_value=session_usage),
+    )
+    budget_svc = SimpleNamespace(
+        list_budgets=AsyncMock(return_value=([budget_read], None)),
+        upsert_budget=AsyncMock(return_value=mutation_resp),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "AgentUsageReportingService",
+        lambda **_kwargs: reporting_svc,
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "AgentBudgetService",
+        lambda **_kwargs: budget_svc,
+    )
+
+    assert await _tool(mcp_server.get_organization_agent_usage)() == org_usage
+    assert (
+        await _tool(mcp_server.get_workspace_agent_usage)(workspace_id=ws_id)
+        == ws_usage
+    )
+    assert (
+        await _tool(mcp_server.get_agent_session_usage)(
+            workspace_id=ws_id, session_id=session_id
+        )
+        == session_usage
+    )
+    listed = await _tool(mcp_server.list_agent_budgets)(workspace_id=ws_id)
+    assert listed.items == [budget_read]
+    saved = await _tool(mcp_server.set_agent_budget)(
+        scope_type=AgentBudgetScope.WORKSPACE,
+        scope_id=ws_id,
+        cap_usd=Decimal("25"),
+        workspace_id=ws_id,
+    )
+    assert saved == mutation_resp
+    fake_session.commit.assert_awaited_once()
+
+    # No destructive delete budget MCP tool is registered.
+    assert not hasattr(mcp_server, "delete_agent_budget")

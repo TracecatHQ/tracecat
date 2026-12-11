@@ -39,6 +39,10 @@ if TYPE_CHECKING:
     from types_boto3_sts.client import STSClient
 
 from tracecat import config as app_config
+from tracecat.agent.common.exceptions import (
+    AgentBudgetExceededError,
+    AgentModelUnpricedError,
+)
 from tracecat.agent.diagnostics import parse_bounded_error_body
 from tracecat.agent.gateway_credentials import (
     get_catalog_credentials,
@@ -64,6 +68,10 @@ from tracecat.agent.litellm_compat import apply_patch
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.tokens import verify_llm_token
+from tracecat.agent.usage.budget_service import (
+    AgentBudgetService,
+    check_hard_budget_before_call,
+)
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsageClaim, LLMUsageRoute
@@ -806,6 +814,22 @@ class TracecatCallbackHandler(CustomLogger):
                 code=401,
             )
 
+        usage_claim = LLMUsageClaim.model_validate(metadata.get("usage") or {})
+        raw_session_id = metadata.get("session_id")
+        session_uuid = uuid.UUID(raw_session_id) if raw_session_id else None
+        root_session_id = usage_claim.root_session_id or session_uuid
+        root_preset_id = usage_claim.root_preset_id or usage_claim.agent_preset_id
+        # Provider key resolution populates credential_id once named provider keys land.
+        credential_id = usage_claim.credential_id
+        await enforce_gateway_budget(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            root_session_id=root_session_id,
+            root_preset_id=root_preset_id,
+            credential_id=credential_id,
+            catalog_id=catalog_id,
+        )
+
         _inject_provider_credentials(data, provider, creds)
 
         # Built-in gateway providers resolve api_base from their own
@@ -863,6 +887,7 @@ class TracecatCallbackHandler(CustomLogger):
                 agent_preset=selected_route.get("agent_preset")
                 if selected_route
                 else None,
+                credential_id=str(credential_id) if credential_id else None,
             ),
         )
 
@@ -914,6 +939,7 @@ class TracecatCallbackHandler(CustomLogger):
                 return
         claim = LLMUsageClaim.model_validate(token_metadata["usage"])
         agent_preset = usage_route.get("agent_preset")
+        raw_credential_id = usage_route.get("credential_id")
         # The token verifier and the pre-call hook stringified these UUIDs.
         await record_llm_usage(
             claim.attribution(
@@ -928,6 +954,9 @@ class TracecatCallbackHandler(CustomLogger):
                 catalog_id=uuid.UUID(catalog_id) if catalog_id else None,
                 subagent_preset=AgentPresetVersionRef.model_validate(agent_preset)
                 if agent_preset
+                else None,
+                credential_id=uuid.UUID(raw_credential_id)
+                if isinstance(raw_credential_id, str)
                 else None,
             ),
             usage=usage_from_chat_completions(usage_object),
@@ -947,6 +976,45 @@ class TracecatCallbackHandler(CustomLogger):
 
 
 callback_handler = TracecatCallbackHandler()
+
+
+async def enforce_gateway_budget(
+    *,
+    organization_id: OrganizationID,
+    workspace_id: WorkspaceID,
+    root_session_id: uuid.UUID | None,
+    root_preset_id: uuid.UUID | None,
+    credential_id: uuid.UUID | None,
+    catalog_id: uuid.UUID | None,
+) -> None:
+    """Reject managed calls when any covering hard budget is exceeded or unpriced."""
+    role = Role(
+        type="service",
+        user_id=None,
+        service_id="tracecat-llm-gateway",
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
+    )
+    try:
+        async with AgentBudgetService.with_session(role=role) as service:
+            await check_hard_budget_before_call(
+                service.session,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+                root_session_id=root_session_id,
+                root_preset_id=root_preset_id,
+                credential_id=credential_id,
+                catalog_id=catalog_id,
+            )
+    except (AgentBudgetExceededError, AgentModelUnpricedError) as exc:
+        raise ProxyException(
+            message=str(exc),
+            type="budget_exceeded",
+            param=None,
+            code=429,
+        ) from None
+
 
 # ---------------------------------------------------------------------------
 # Model settings filtering

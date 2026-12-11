@@ -21,6 +21,7 @@ from tracecat.agent.catalog.schemas import (
     WorkspaceAgentModelRead,
 )
 from tracecat.agent.default_model import resolve_org_default_model
+from tracecat.agent.usage.budget_service import AgentBudgetService
 from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
 from tracecat.db.errors import is_unique_violation
@@ -107,7 +108,12 @@ class AgentModelAccessService(BaseOrgService):
                 ) from err
             raise
         await self.session.refresh(access)
-        return AgentModelAccessRead.model_validate(access)
+        warnings = await AgentBudgetService(
+            session=self.session, role=self.role
+        ).find_unpriced_models_for_enable([catalog_id], workspace_id=workspace_id)
+        return AgentModelAccessRead.model_validate(access).model_copy(
+            update={"unpriced_models": warnings}
+        )
 
     @require_scope("agent:delete")
     @audit_log(
@@ -328,7 +334,16 @@ class AgentModelAccessService(BaseOrgService):
                 )
             )
         await self.session.commit()
-        return await self._read_workspace_model_access(workspace_id)
+        result = await self._read_workspace_model_access(workspace_id)
+        checked_ids = (
+            list(desired_catalog_ids)
+            if desired_catalog_ids
+            else [candidate.id for candidate in result.candidates]
+        )
+        warnings = await AgentBudgetService(
+            session=self.session, role=self.role
+        ).find_unpriced_models_for_enable(checked_ids, workspace_id=workspace_id)
+        return result.model_copy(update={"unpriced_models": warnings})
 
     async def _read_workspace_model_access(
         self, workspace_id: UUID

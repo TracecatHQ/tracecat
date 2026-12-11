@@ -670,3 +670,11 @@ has its `action` and that action's registry `requires_approval` default.
 `tool_approvals` uses the first rule found: the exact `tools[].name`, then the
 tool's older names after a resource rename (`tools[].rule_names`, in order),
 then the action, then the registry default.
+
+### Agent Budgets and Usage
+
+- `get_organization_agent_usage(period="monthly", month=None, org_id=None)` reads organization LLM usage totals, active org budgets, and breakdowns by workspace, credential, preset, and model (`org:read`)
+- `get_workspace_agent_usage(workspace_id, period="monthly", month=None)` reads workspace LLM usage totals, active workspace budgets, and breakdowns by credential, preset, and model (`agent:read` or `org:read`)
+- `get_agent_session_usage(workspace_id, session_id)` reads cumulative LLM usage for a session including all spawned subagents (`agent:read`)
+- `list_agent_budgets(workspace_id=None, scope_type=None, scope_id=None, period=None, include_disabled=False, limit=50, cursor=None, org_id=None)` lists configured budgets with current-period spend and remaining headroom (`agent:read` with `workspace_id`, `org:settings:read` at org level)
+- `set_agent_budget(scope_type, scope_id, period="monthly", cap_usd=None, cap_tokens=None, enabled=True, workspace_id=None, org_id=None)` creates or updates a USD and/or token budget and returns `unpriced_models` warnings for enabled models lacking pricing under a USD cap (`org:settings:update` for org/credential scopes, `agent:update` or `org:settings:update` for workspace/preset/session scopes)

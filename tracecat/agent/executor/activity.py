@@ -13,6 +13,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from time import perf_counter
@@ -76,6 +77,7 @@ from tracecat.agent.executor.loopback import (
     LoopbackResult,
 )
 from tracecat.agent.filesystem import hydrate_agent_work_dir, persist_agent_work_dir
+from tracecat.agent.llm_routing import agent_request_model, subagent_request_model
 from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
     INTERNAL_TOOL_PREFIX,
@@ -136,6 +138,19 @@ from tracecat.agent.skill.service import SkillService
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
+from tracecat.agent.usage.budget import (
+    BudgetedAgent,
+    RunBudget,
+    build_run_budget,
+)
+from tracecat.agent.usage.budget_service import (
+    AgentBudgetService,
+    read_session_cumulative_spend,
+    resolve_effective_budgets,
+)
+from tracecat.agent.usage.enums import AgentBudgetPeriod, AgentBudgetScope
+from tracecat.agent.usage.pricing import load_catalog_model_prices
+from tracecat.agent.usage.types import ResolvedScopeBudget
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
 from tracecat.concurrency import (
@@ -288,6 +303,8 @@ class AgentExecutorInput(BaseModel):
     is_approval_continuation: bool = False
     # True when forking from parent session (SDK should use fork_session=True)
     is_fork: bool = False
+    # Optional per-run USD cap override; DB budgets are always resolved too.
+    budget_usd: Decimal | None = Field(default=None, ge=0)
     # When the user sent this turn, or resumed it after approvals, and the
     # session's surface. Turn metrics only; None on legacy inputs skips them.
     turn_started_at: datetime | None = None
@@ -608,7 +625,11 @@ class SandboxedAgentExecutor:
             **extra,
         )
 
-    async def _create_llm_socket_proxy(self, socket_path: Path) -> LLMSocketProxy:
+    async def _create_llm_socket_proxy(
+        self,
+        socket_path: Path,
+        run_budget: RunBudget | None = None,
+    ) -> LLMSocketProxy:
         """Create the host-side LiteLLM transport proxy for this execution."""
 
         def on_error(error: LLMProxyError) -> None:
@@ -631,6 +652,133 @@ class SandboxedAgentExecutor:
             on_error=on_error,
             backend=_CLAUDE_CODE_BACKEND,
             usage_recorder=self._llm_usage_recorder(),
+            run_budget=run_budget,
+        )
+
+    async def _resolve_run_budget(self) -> RunBudget | None:
+        """Load active budgets and durable spend from Postgres for this activity.
+
+        Called on every activity start, including approval continuations and
+        retries, so spend carries over instead of resetting to zero.
+
+        Raises:
+            AgentModelUnpricedError: An active USD budget covers an unpriced model.
+        """
+        org_id = self.input.role.organization_id
+        claims = None
+        try:
+            claims = verify_llm_token(self.input.llm_gateway_auth_token)
+        except ValueError:
+            claims = None
+
+        if org_id is None and claims is not None:
+            org_id = claims.organization_id
+        if org_id is None:
+            return None
+
+        root_session_id = (
+            claims.usage.root_session_id if claims is not None else None
+        ) or self.input.session_id
+        root_preset_id = (
+            (claims.usage.root_preset_id or claims.usage.agent_preset_id)
+            if claims is not None
+            else None
+        )
+        credential_id = claims.usage.credential_id if claims is not None else None
+        workspace_id = (
+            claims.workspace_id if claims is not None else self.input.role.workspace_id
+        )
+        if workspace_id is None:
+            return None
+
+        async def load_scopes() -> list[ResolvedScopeBudget]:
+            async with AgentBudgetService.with_session(role=self.input.role) as svc:
+                resolved = await resolve_effective_budgets(
+                    svc.session,
+                    organization_id=org_id,
+                    workspace_id=workspace_id,
+                    root_session_id=root_session_id,
+                    root_preset_id=root_preset_id,
+                    credential_id=credential_id,
+                )
+                if self.input.budget_usd is not None:
+                    existing_idx = next(
+                        (
+                            idx
+                            for idx, scope in enumerate(resolved)
+                            if scope.scope_type is AgentBudgetScope.SESSION
+                            and scope.scope_id == root_session_id
+                        ),
+                        None,
+                    )
+                    if existing_idx is not None:
+                        existing = resolved[existing_idx]
+                        tighter = (
+                            min(existing.cap_usd, self.input.budget_usd)
+                            if existing.cap_usd is not None
+                            else self.input.budget_usd
+                        )
+                        resolved[existing_idx] = ResolvedScopeBudget(
+                            scope_type=existing.scope_type,
+                            scope_id=existing.scope_id,
+                            period=existing.period,
+                            cap_usd=tighter,
+                            cap_tokens=existing.cap_tokens,
+                            spent_usd=existing.spent_usd,
+                            spent_tokens=existing.spent_tokens,
+                        )
+                    else:
+                        spent_usd, spent_tokens = await read_session_cumulative_spend(
+                            svc.session,
+                            organization_id=org_id,
+                            root_session_id=root_session_id,
+                        )
+                        resolved.append(
+                            ResolvedScopeBudget(
+                                scope_type=AgentBudgetScope.SESSION,
+                                scope_id=root_session_id,
+                                period=AgentBudgetPeriod.CUMULATIVE,
+                                cap_usd=self.input.budget_usd,
+                                cap_tokens=None,
+                                spent_usd=spent_usd,
+                                spent_tokens=spent_tokens,
+                            )
+                        )
+            return resolved
+
+        scopes = await load_scopes()
+        if not scopes:
+            return None
+
+        config = self.input.config
+        root_model = agent_request_model(config)
+        agents = {
+            root_model: BudgetedAgent(config.model_name, config.catalog_id),
+            **{
+                subagent_request_model(subagent): BudgetedAgent(
+                    f"{subagent.alias} ({subagent.config.model_name})",
+                    subagent.config.catalog_id,
+                )
+                for subagent in self.input.subagents
+            },
+        }
+        prices = {}
+        if any(scope.cap_usd is not None for scope in scopes):
+            catalog_ids = {
+                agent.catalog_id for agent in agents.values() if agent.catalog_id
+            }
+            if catalog_ids:
+                async with AgentBudgetService.with_session(role=self.input.role) as svc:
+                    prices = await load_catalog_model_prices(
+                        svc.session, org_id=org_id, catalog_ids=catalog_ids
+                    )
+
+        return build_run_budget(
+            scopes,
+            root_model=root_model,
+            agents=agents,
+            prices=prices,
+            refresh=load_scopes,
         )
 
     def _llm_usage_recorder(self) -> LLMUsageRecorder | None:
@@ -769,12 +917,13 @@ class SandboxedAgentExecutor:
             # Create job directory with sockets
             self._job_dir = await self._create_job_directory()
             socket_dir = self._job_dir / "sockets"
-            init_payload = self._build_runtime_init_payload()
             self._log_benchmark_phase(
                 "job_dir_ready",
                 job_dir=str(self._job_dir),
                 socket_dir=str(socket_dir),
             )
+            run_budget = await self._resolve_run_budget()
+            init_payload = self._build_runtime_init_payload()
 
             # Resolve Agent OTel config inside the activity (org settings + headers
             # decryption stay trusted-side, never cross Temporal payload boundary).
@@ -827,7 +976,9 @@ class SandboxedAgentExecutor:
             handler = LoopbackHandler(input=loopback_input)
 
             llm_socket_path = socket_dir / LLM_SOCKET_NAME
-            self._llm_proxy = await self._create_llm_socket_proxy(llm_socket_path)
+            self._llm_proxy = await self._create_llm_socket_proxy(
+                llm_socket_path, run_budget
+            )
             artifact_working_set = await self._load_artifact_working_set()
 
             await self._run_with_broker(
@@ -838,6 +989,7 @@ class SandboxedAgentExecutor:
                 llm_socket_path=llm_socket_path,
                 artifact_working_set=artifact_working_set,
                 otel_socket_path=otel_socket_path,
+                run_budget=run_budget,
             )
 
         except AgentSandboxValidationError as e:
@@ -954,6 +1106,7 @@ class SandboxedAgentExecutor:
         llm_socket_path: Path,
         artifact_working_set: ArtifactWorkingSetInput | None,
         otel_socket_path: Path | None,
+        run_budget: RunBudget | None = None,
     ) -> None:
         """Execute the Claude turn through the worker-global warm broker."""
         if self._job_dir is None:
@@ -998,6 +1151,7 @@ class SandboxedAgentExecutor:
             if _agent_fs_persistence_enabled()
             else None,
             otel_socket_path=otel_socket_path,
+            run_budget=run_budget,
         )
 
         async def wait_fatal_error() -> LLMProxyError:
