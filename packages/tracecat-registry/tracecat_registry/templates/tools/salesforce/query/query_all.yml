@@ -15,6 +15,9 @@ definition:
       provider_id: salesforce
       grant_type: client_credentials
       optional: true
+    - name: salesforce
+      keys: [SALESFORCE_ACCESS_TOKEN]
+      optional: true
   expects:
     q:
       type: str
@@ -23,14 +26,17 @@ definition:
       type: str | None
       description: "Salesforce My Domain URL, for example https://MyDomainName.my.salesforce.com. Defaults to the `salesforce.base_url` workspace variable."
       default: null
+    apiVersion:
+      type: str
+      description: "REST API version without the leading v, for example 65.0."
   steps:
     - ref: request
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v67.0/queryAll
+        url: ${{ inputs.base_url || VARS.salesforce.base_url }}/services/data/v${{ FN.url_encode(inputs.apiVersion) }}/queryAll
         method: GET
         headers:
-          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN }}
+          Authorization: Bearer ${{ SECRETS.salesforce_oauth.SALESFORCE_USER_TOKEN || SECRETS.salesforce_oauth.SALESFORCE_SERVICE_TOKEN || SECRETS.salesforce.SALESFORCE_ACCESS_TOKEN }}
           Accept: application/json
         params:
           q: ${{ inputs.q }}
