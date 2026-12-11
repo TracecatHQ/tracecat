@@ -150,7 +150,7 @@ from tracecat.agent.usage.budget_service import (
 )
 from tracecat.agent.usage.enums import AgentBudgetPeriod, AgentBudgetScope
 from tracecat.agent.usage.pricing import load_catalog_model_prices
-from tracecat.agent.usage.types import ResolvedScopeBudget
+from tracecat.agent.usage.types import ModelPrice, ResolvedScopeBudget
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
 from tracecat.concurrency import (
@@ -762,7 +762,7 @@ class SandboxedAgentExecutor:
                 for subagent in self.input.subagents
             },
         }
-        prices = {}
+        prices: dict[uuid.UUID, ModelPrice] = {}
         if any(scope.cap_usd is not None for scope in scopes):
             catalog_ids = {
                 agent.catalog_id for agent in agents.values() if agent.catalog_id

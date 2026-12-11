@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from tracecat.agent.usage.budget_service import (
     _current_utc_month,
@@ -241,12 +242,33 @@ class AgentUsageReportingService(BaseOrgService):
             for scope_id, in_tok, out_tok, cr_tok, cw_tok, cost, calls, unpriced in rows
         ]
 
+    async def _descendant_session_ids(
+        self, *, workspace_id: UUID, root_session_id: UUID
+    ) -> list[UUID]:
+        """Return every descendant session spawned under ``root_session_id``."""
+        base = (
+            select(AgentSession.id)
+            .where(
+                AgentSession.workspace_id == workspace_id,
+                AgentSession.spawned_by_session_id == root_session_id,
+            )
+            .cte(name="descendants", recursive=True)
+        )
+        descendants = base.union_all(
+            select(AgentSession.id).where(
+                AgentSession.workspace_id == workspace_id,
+                AgentSession.spawned_by_session_id == base.c.id,
+            )
+        )
+        return list((await self.session.scalars(select(descendants.c.id))).all())
+
     async def _read_model_breakdown(
         self,
         *,
         period_start: date | None,
         workspace_id: UUID | None = None,
         root_session_id: UUID | None = None,
+        descendant_session_ids: Sequence[UUID] = (),
     ) -> list[AgentUsageModelBreakdown]:
         conditions = [AgentUsageEvent.organization_id == self.organization_id]
         if workspace_id is not None:
@@ -256,12 +278,15 @@ class AgentUsageReportingService(BaseOrgService):
             conditions.append(AgentUsageEvent.created_at >= start_ts)
             conditions.append(AgentUsageEvent.created_at < end_ts)
         if root_session_id is not None:
-            conditions.append(
-                or_(
-                    AgentUsageEvent.root_session_id == root_session_id,
-                    AgentUsageEvent.session_id == root_session_id,
+            session_match = [
+                AgentUsageEvent.root_session_id == root_session_id,
+                AgentUsageEvent.session_id == root_session_id,
+            ]
+            if descendant_session_ids:
+                session_match.append(
+                    AgentUsageEvent.session_id.in_(descendant_session_ids)
                 )
-            )
+            conditions.append(or_(*session_match))
         sum_cols = _ledger_sum_columns()
         cost_sum = sum_cols[4]
         rows = (
@@ -524,6 +549,11 @@ class AgentUsageReportingService(BaseOrgService):
         if session_row is None:
             raise TracecatNotFoundError(f"Agent session {session_id} not found")
 
+        descendant_ids = await self._descendant_session_ids(
+            workspace_id=workspace_id, root_session_id=session_id
+        )
+        tree_session_ids = [session_id, *descendant_ids]
+
         totals = await self._read_counter_totals(
             scope_type=AgentBudgetScope.SESSION,
             scope_id=session_id,
@@ -559,6 +589,38 @@ class AgentUsageReportingService(BaseOrgService):
             .one()
         )
         own_calls, own_unpriced = int(own_calls_row[0]), int(own_calls_row[1])
+        child_match = [
+            and_(
+                AgentUsageEvent.root_session_id == session_id,
+                AgentUsageEvent.session_id != session_id,
+            )
+        ]
+        if descendant_ids:
+            child_match.append(AgentUsageEvent.session_id.in_(descendant_ids))
+        child_calls_row = (
+            (
+                await self.session.execute(
+                    select(
+                        func.count(),
+                        func.coalesce(
+                            func.sum(
+                                sa.case(
+                                    (AgentUsageEvent.cost_usd.is_(None), 1), else_=0
+                                )
+                            ),
+                            0,
+                        ),
+                    ).where(
+                        AgentUsageEvent.organization_id == self.organization_id,
+                        AgentUsageEvent.workspace_id == workspace_id,
+                        or_(*child_match),
+                    )
+                )
+            )
+            .tuples()
+            .one()
+        )
+        child_calls, child_unpriced = int(child_calls_row[0]), int(child_calls_row[1])
         if own_row is not None:
             own_totals = _totals_from_values(
                 input_tokens=own_row.input_tokens,
@@ -574,52 +636,45 @@ class AgentUsageReportingService(BaseOrgService):
                 call_count=own_calls, unpriced_call_count=own_unpriced
             )
 
-        # Fallback for legacy sessions recorded before scope counters existed.
-        if totals.call_count == 0 and totals.total_tokens == 0:
-            child_sum = (
-                (
-                    await self.session.execute(
-                        select(
-                            func.coalesce(func.sum(AgentSessionUsage.input_tokens), 0),
-                            func.coalesce(func.sum(AgentSessionUsage.output_tokens), 0),
-                            func.coalesce(
-                                func.sum(AgentSessionUsage.cache_read_tokens), 0
-                            ),
-                            func.coalesce(
-                                func.sum(AgentSessionUsage.cache_write_tokens), 0
-                            ),
-                            func.coalesce(
-                                func.sum(AgentSessionUsage.cost_usd), Decimal(0)
-                            ),
-                        )
-                        .select_from(AgentSessionUsage)
-                        .join(
-                            AgentSession,
-                            AgentSession.id == AgentSessionUsage.session_id,
-                        )
-                        .where(
-                            AgentSessionUsage.workspace_id == workspace_id,
-                            or_(
-                                AgentSession.id == session_id,
-                                AgentSession.spawned_by_session_id == session_id,
-                            ),
-                        )
+        # Reconcile with agent_session_usage tree totals so pre-migration sessions
+        # never lose historical usage even after new post-migration calls land.
+        tree_sum = (
+            (
+                await self.session.execute(
+                    select(
+                        func.coalesce(func.sum(AgentSessionUsage.input_tokens), 0),
+                        func.coalesce(func.sum(AgentSessionUsage.output_tokens), 0),
+                        func.coalesce(func.sum(AgentSessionUsage.cache_read_tokens), 0),
+                        func.coalesce(
+                            func.sum(AgentSessionUsage.cache_write_tokens), 0
+                        ),
+                        func.coalesce(func.sum(AgentSessionUsage.cost_usd), Decimal(0)),
+                    ).where(
+                        AgentSessionUsage.workspace_id == workspace_id,
+                        AgentSessionUsage.session_id.in_(tree_session_ids),
                     )
                 )
-                .tuples()
-                .one()
             )
-            in_tok, out_tok, cr_tok, cw_tok, cost = child_sum
-            if int(in_tok) + int(out_tok) + int(cr_tok) + int(cw_tok) > 0:
-                totals = _totals_from_values(
-                    input_tokens=int(in_tok),
-                    output_tokens=int(out_tok),
-                    cache_read_tokens=int(cr_tok),
-                    cache_write_tokens=int(cw_tok),
-                    cost_usd=Decimal(cost or 0),
-                    call_count=own_calls,
-                    unpriced_call_count=own_unpriced,
-                )
+            .tuples()
+            .one()
+        )
+        tree_in, tree_out, tree_cr, tree_cw, tree_cost = tree_sum
+        tree_total_tokens = int(tree_in) + int(tree_out) + int(tree_cr) + int(tree_cw)
+        if (
+            tree_total_tokens > totals.total_tokens
+            or Decimal(tree_cost or 0) > totals.cost_usd
+        ):
+            totals = _totals_from_values(
+                input_tokens=max(totals.input_tokens, int(tree_in)),
+                output_tokens=max(totals.output_tokens, int(tree_out)),
+                cache_read_tokens=max(totals.cache_read_tokens, int(tree_cr)),
+                cache_write_tokens=max(totals.cache_write_tokens, int(tree_cw)),
+                cost_usd=max(totals.cost_usd, Decimal(tree_cost or 0)),
+                call_count=max(totals.call_count, own_calls + child_calls),
+                unpriced_call_count=max(
+                    totals.unpriced_call_count, own_unpriced + child_unpriced
+                ),
+            )
 
         subagent_totals = _totals_from_values(
             input_tokens=max(totals.input_tokens - own_totals.input_tokens, 0),
@@ -631,10 +686,8 @@ class AgentUsageReportingService(BaseOrgService):
                 totals.cache_write_tokens - own_totals.cache_write_tokens, 0
             ),
             cost_usd=max(totals.cost_usd - own_totals.cost_usd, Decimal(0)),
-            call_count=max(totals.call_count - own_totals.call_count, 0),
-            unpriced_call_count=max(
-                totals.unpriced_call_count - own_totals.unpriced_call_count, 0
-            ),
+            call_count=child_calls,
+            unpriced_call_count=child_unpriced,
         )
         budgets = await self._active_budgets_for_scope(
             scope_type=AgentBudgetScope.SESSION,
@@ -644,6 +697,7 @@ class AgentUsageReportingService(BaseOrgService):
             period_start=None,
             workspace_id=workspace_id,
             root_session_id=session_id,
+            descendant_session_ids=descendant_ids,
         )
         return SessionAgentUsageRead(
             session_id=session_id,

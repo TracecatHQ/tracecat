@@ -5925,31 +5925,25 @@ class AgentBudget(Base):
         ),
         CheckConstraint(
             "cap_usd IS NOT NULL OR cap_tokens IS NOT NULL",
-            name="ck_agent_budget_has_cap",
+            name="has_cap",
         ),
         CheckConstraint(
             "cap_usd IS NULL OR cap_usd > 0",
-            name="ck_agent_budget_cap_usd_positive",
+            name="cap_usd_positive",
         ),
         CheckConstraint(
             "cap_tokens IS NULL OR cap_tokens > 0",
-            name="ck_agent_budget_cap_tokens_positive",
+            name="cap_tokens_positive",
         ),
         CheckConstraint(
             "scope_type != 'session' OR period = 'cumulative'",
-            name="ck_agent_budget_session_cumulative",
+            name="session_cumulative",
         ),
         CheckConstraint(
             "(scope_type != 'organization' OR workspace_id IS NULL) "
             "AND (scope_type != 'credential' OR workspace_id IS NULL) "
-            "AND (scope_type != 'workspace' OR workspace_id = scope_id)",
-            name="ck_agent_budget_workspace_alignment",
-        ),
-        Index(
-            "ix_agent_budget_org_scope",
-            "organization_id",
-            "scope_type",
-            "scope_id",
+            "AND (scope_type != 'workspace' OR (workspace_id IS NOT NULL AND workspace_id = scope_id))",
+            name="workspace_alignment",
         ),
         Index(
             "ix_agent_budget_org_workspace",

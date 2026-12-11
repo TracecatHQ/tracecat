@@ -2,6 +2,7 @@
 
 import uuid
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Any, NotRequired, TypedDict
 
@@ -90,6 +91,7 @@ class ResolvedScopeBudget:
     cap_tokens: int | None
     spent_usd: Decimal = Decimal(0)
     spent_tokens: int = 0
+    period_start: date | None = None
 
 
 @dataclass(frozen=True, slots=True)

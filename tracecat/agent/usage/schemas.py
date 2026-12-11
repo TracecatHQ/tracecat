@@ -26,8 +26,10 @@ class AgentBudgetUpsert(BaseModel):
     scope_type: AgentBudgetScope
     scope_id: UUID
     period: AgentBudgetPeriod = Field(default=AgentBudgetPeriod.MONTHLY)
-    cap_usd: Decimal | None = Field(default=None, gt=0)
-    cap_tokens: int | None = Field(default=None, gt=0)
+    cap_usd: Decimal | None = Field(
+        default=None, gt=0, max_digits=20, decimal_places=10
+    )
+    cap_tokens: int | None = Field(default=None, gt=0, le=9_223_372_036_854_775_807)
     enabled: bool = Field(default=True)
 
     @model_validator(mode="after")
@@ -74,6 +76,9 @@ class AgentBudgetListResponse(BaseModel):
 
     items: list[AgentBudgetRead]
     next_cursor: str | None = Field(default=None)
+    prev_cursor: str | None = Field(default=None)
+    has_more: bool = Field(default=False)
+    has_previous: bool = Field(default=False)
 
 
 class AgentUsageTotals(BaseModel):

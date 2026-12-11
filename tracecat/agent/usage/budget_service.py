@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -25,13 +25,14 @@ from tracecat.agent.usage.pricing import (
     token_rates_from_metadata,
 )
 from tracecat.agent.usage.schemas import (
+    AgentBudgetListResponse,
     AgentBudgetMutationResponse,
     AgentBudgetRead,
     AgentBudgetUpsert,
     UnpricedModelWarning,
 )
 from tracecat.agent.usage.types import ResolvedScopeBudget
-from tracecat.authz.controls import check_scopes
+from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.db.models import (
     AgentBudget,
     AgentCatalog,
@@ -47,11 +48,18 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.identifiers import OrganizationID, WorkspaceID
-from tracecat.pagination import BaseCursorPaginator, CursorPaginationParams
+from tracecat.pagination import PageParams, paginate
 from tracecat.service import BaseOrgService
 
 _ORG_ONLY_SCOPES = frozenset(
     {AgentBudgetScope.ORGANIZATION, AgentBudgetScope.CREDENTIAL}
+)
+_ORG_WRITE_SCOPES = frozenset(
+    {
+        AgentBudgetScope.ORGANIZATION,
+        AgentBudgetScope.CREDENTIAL,
+        AgentBudgetScope.WORKSPACE,
+    }
 )
 
 
@@ -75,11 +83,14 @@ async def _load_scope_spend(
     *,
     organization_id: UUID,
     budgets: Sequence[AgentBudget],
+    month_start: date | None = None,
 ) -> dict[tuple[str, UUID, str], tuple[Decimal, int]]:
     """Read current-period USD and token spend for each budget from counters."""
     if not budgets:
         return {}
-    month_start = await _current_utc_month(session)
+    resolved_month = (
+        month_start if month_start is not None else await _current_utc_month(session)
+    )
     monthly_keys = {
         (b.scope_type, b.scope_id)
         for b in budgets
@@ -120,7 +131,7 @@ async def _load_scope_spend(
                     )
                     .where(
                         AgentUsageCounter.organization_id == organization_id,
-                        AgentUsageCounter.period_start == month_start,
+                        AgentUsageCounter.period_start == resolved_month,
                         monthly_filter,
                     )
                     .group_by(AgentUsageCounter.scope_type, AgentUsageCounter.scope_id)
@@ -258,8 +269,12 @@ async def resolve_effective_budgets(
     if not budgets:
         return []
 
+    month_start = await _current_utc_month(session)
     spend = await _load_scope_spend(
-        session, organization_id=organization_id, budgets=budgets
+        session,
+        organization_id=organization_id,
+        budgets=budgets,
+        month_start=month_start,
     )
     return [
         ResolvedScopeBudget(
@@ -274,6 +289,9 @@ async def resolve_effective_budgets(
             spent_tokens=spend.get(
                 (row.scope_type, row.scope_id, row.period), (Decimal(0), 0)
             )[1],
+            period_start=(
+                month_start if row.period == AgentBudgetPeriod.MONTHLY.value else None
+            ),
         )
         for row in budgets
     ]
@@ -387,6 +405,9 @@ class AgentBudgetService(BaseOrgService):
         workspace_id: UUID | None,
         action: str,
     ) -> None:
+        if action in {"update", "delete"} and scope_type in _ORG_WRITE_SCOPES:
+            check_scopes(self.role, f"org:settings:{action}")
+            return
         if scope_type in _ORG_ONLY_SCOPES or workspace_id is None:
             check_scopes(self.role, f"org:settings:{action}")
             return
@@ -571,13 +592,13 @@ class AgentBudgetService(BaseOrgService):
         scope_id: UUID | None = None,
         period: AgentBudgetPeriod | None = None,
         include_disabled: bool = False,
-        cursor_params: CursorPaginationParams | None = None,
-    ) -> tuple[list[AgentBudgetRead], str | None]:
+        page: PageParams | None = None,
+    ) -> AgentBudgetListResponse:
         """List budgets with current-period spend using cursor pagination."""
         self._require_budget_scope(
             scope_type=scope_type, workspace_id=workspace_id, action="read"
         )
-        params = cursor_params or CursorPaginationParams(limit=50)
+        page_params = page or PageParams(limit=50)
         conditions = [AgentBudget.organization_id == self.organization_id]
         if workspace_id is not None:
             conditions.append(AgentBudget.workspace_id == workspace_id)
@@ -590,34 +611,14 @@ class AgentBudgetService(BaseOrgService):
         if not include_disabled:
             conditions.append(AgentBudget.enabled.is_(True))
 
-        stmt = (
-            select(AgentBudget)
-            .where(*conditions)
-            .order_by(AgentBudget.created_at.desc(), AgentBudget.id.desc())
+        stmt = select(AgentBudget).where(*conditions)
+        result = await paginate(
+            self.session,
+            stmt,
+            page=page_params,
+            order_by=(AgentBudget.created_at.desc(), AgentBudget.id.desc()),
         )
-        paginator = BaseCursorPaginator(self.session)
-        if params.cursor:
-            try:
-                cursor_data = paginator.decode_cursor(params.cursor)
-            except (ValueError, AttributeError) as err:
-                raise ValueError("Invalid cursor") from err
-            if not isinstance(cursor_data.sort_value, datetime):
-                raise ValueError("Invalid cursor")
-            stmt = stmt.where(
-                or_(
-                    AgentBudget.created_at < cursor_data.sort_value,
-                    and_(
-                        AgentBudget.created_at == cursor_data.sort_value,
-                        AgentBudget.id < UUID(cursor_data.id),
-                    ),
-                )
-            )
-
-        rows = list((await self.session.scalars(stmt.limit(params.limit + 1))).all())
-        has_more = len(rows) > params.limit
-        if has_more:
-            rows = rows[: params.limit]
-
+        rows = result.items
         spend = await _load_scope_spend(
             self.session, organization_id=self.organization_id, budgets=rows
         )
@@ -633,13 +634,13 @@ class AgentBudgetService(BaseOrgService):
             )
             for row in rows
         ]
-        next_cursor = None
-        if has_more and rows:
-            last = rows[-1]
-            next_cursor = paginator.encode_cursor(
-                last.id, sort_column="created_at", sort_value=last.created_at
-            )
-        return items, next_cursor
+        return AgentBudgetListResponse(
+            items=items,
+            next_cursor=result.next_cursor,
+            prev_cursor=result.prev_cursor,
+            has_more=result.has_more,
+            has_previous=result.has_previous,
+        )
 
     async def delete_budget(
         self,
@@ -769,13 +770,20 @@ class AgentBudgetService(BaseOrgService):
             AgentBudget.cap_usd.is_not(None),
         ]
         if workspace_id is not None:
-            # Workspace model enablement is affected by org/credential or this workspace's USD caps.
-            budget_conditions.append(
-                or_(
-                    AgentBudget.workspace_id.is_(None),
-                    AgentBudget.workspace_id == workspace_id,
-                )
+            # Only inspect org/credential-level USD caps when the caller may read org settings.
+            scopes = self.role.scopes
+            can_read_org = scopes is not None and (
+                "*" in scopes or has_scope(scopes, "org:settings:read")
             )
+            if can_read_org:
+                budget_conditions.append(
+                    or_(
+                        AgentBudget.workspace_id.is_(None),
+                        AgentBudget.workspace_id == workspace_id,
+                    )
+                )
+            else:
+                budget_conditions.append(AgentBudget.workspace_id == workspace_id)
         has_usd_budget = await self.session.scalar(
             select(sa.exists().where(*budget_conditions))
         )

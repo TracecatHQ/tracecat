@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
 from tracecat.agent.metrics import record_usage_record_failure
 from tracecat.agent.usage.enums import AgentBudgetScope
-from tracecat.agent.usage.parsers import finite_number
+from tracecat.agent.usage.pricing import token_rates_from_metadata
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -49,11 +49,6 @@ _COUNTER_SUM_COLUMNS = (
 )
 
 
-def _rate(metadata: Mapping[str, Any], key: str) -> Decimal | None:
-    number = finite_number(metadata.get(key))
-    return Decimal(str(number)) if number is not None and number >= 0 else None
-
-
 def cost_at_catalog_rates(
     usage: LLMUsage, model_metadata: Mapping[str, Any]
 ) -> Decimal | None:
@@ -62,20 +57,8 @@ def cost_at_catalog_rates(
     None without both input and output rates. A missing cache rate falls back
     to the input rate.
     """
-    input_rate = _rate(model_metadata, "input_cost_per_token")
-    output_rate = _rate(model_metadata, "output_cost_per_token")
-    if input_rate is None or output_rate is None:
-        return None
-    cache_read_rate = _rate(model_metadata, "cache_read_input_token_cost")
-    cache_write_rate = _rate(model_metadata, "cache_creation_input_token_cost")
-    return (
-        usage.input_tokens * input_rate
-        + usage.output_tokens * output_rate
-        + usage.cache_read_tokens
-        * (input_rate if cache_read_rate is None else cache_read_rate)
-        + usage.cache_write_tokens
-        * (input_rate if cache_write_rate is None else cache_write_rate)
-    )
+    rates = token_rates_from_metadata(model_metadata)
+    return rates.cost_of(usage) if rates is not None else None
 
 
 def _covering_counter_scopes(

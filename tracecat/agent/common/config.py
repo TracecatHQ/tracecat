@@ -7,6 +7,7 @@ the import footprint minimal for fast sandbox cold start.
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 
@@ -168,5 +169,10 @@ TRACECAT__AGENT_BUDGET_GRACE_RATIO = (
     float(_budget_grace_raw) if _budget_grace_raw else 0.10
 )
 """Grace margin above 100% cap before hard proxy refusal (default 10%)."""
-if TRACECAT__AGENT_BUDGET_GRACE_RATIO < 0:
-    raise ValueError("TRACECAT__AGENT_BUDGET_GRACE_RATIO must be non-negative")
+if (
+    not math.isfinite(TRACECAT__AGENT_BUDGET_GRACE_RATIO)
+    or TRACECAT__AGENT_BUDGET_GRACE_RATIO < 0
+):
+    raise ValueError(
+        "TRACECAT__AGENT_BUDGET_GRACE_RATIO must be a finite non-negative number"
+    )

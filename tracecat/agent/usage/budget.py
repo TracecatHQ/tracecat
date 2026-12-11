@@ -6,6 +6,7 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from enum import IntEnum
 from typing import Any
@@ -65,10 +66,11 @@ def _format_tokens(count: int) -> str:
     return f"{count:,}"
 
 
-def _scope_key(
-    scope: ResolvedScopeBudget,
-) -> tuple[AgentBudgetScope, UUID, AgentBudgetPeriod]:
-    return (scope.scope_type, scope.scope_id, scope.period)
+type _ScopeKey = tuple[AgentBudgetScope, UUID, AgentBudgetPeriod, date | None]
+
+
+def _scope_key(scope: ResolvedScopeBudget) -> _ScopeKey:
+    return (scope.scope_type, scope.scope_id, scope.period, scope.period_start)
 
 
 @dataclass(slots=True)
@@ -159,9 +161,7 @@ class RunBudget:
     ) -> None:
         if not scopes:
             raise ValueError("RunBudget requires at least one active scope")
-        self._scopes: dict[
-            tuple[AgentBudgetScope, UUID, AgentBudgetPeriod], _ScopeState
-        ] = {
+        self._scopes: dict[_ScopeKey, _ScopeState] = {
             _scope_key(scope): _ScopeState(
                 scope=scope,
                 baseline_usd=scope.spent_usd,
@@ -381,9 +381,7 @@ class RunBudget:
         local_usd_before: Decimal,
         local_tokens_before: int,
     ) -> None:
-        updated: dict[
-            tuple[AgentBudgetScope, UUID, AgentBudgetPeriod], _ScopeState
-        ] = {}
+        updated: dict[_ScopeKey, _ScopeState] = {}
         for scope in fresh:
             key = _scope_key(scope)
             if (existing := self._scopes.get(key)) is not None:
@@ -408,8 +406,7 @@ class RunBudget:
                     baseline_local_usd_mark=local_usd_before,
                     baseline_local_tokens_mark=local_tokens_before,
                 )
-        if updated:
-            self._scopes = updated
+        self._scopes = updated
 
     def _price_for_model(self, request_model: str | None) -> ModelPrice | None:
         if request_model and (price := self._prices_by_model.get(request_model)):
@@ -450,6 +447,13 @@ class RunBudget:
             AgentBudgetExceededError: The call exceeds hard cap + grace or uses an
                 unpriced model under an active USD budget.
         """
+        if not self._scopes:
+            return BudgetReservation(
+                clamped_data=data if data is not None else {},
+                reserved_usd=Decimal(0),
+                reserved_tokens=0,
+                _release_fn=self._release_reservation,
+            )
         if self.is_hard_exhausted:
             raise AgentBudgetExceededError(
                 "LLM budget exhausted; hard spend limit reached."
@@ -542,13 +546,14 @@ class RunBudget:
         )
         if affordable_outputs:
             max_affordable = min(affordable_outputs)
-            if max_affordable < effective_max_output:
+            clamped = max_affordable < effective_max_output
+            if clamped:
                 effective_max_output = max_affordable
-                if data is not None:
-                    clamped_data = {**data, limit_field: effective_max_output}
-                    clamped_data = _clamp_thinking(
-                        clamped_data, max_tokens=effective_max_output
-                    )
+            if data is not None and (clamped or requested_max is None):
+                clamped_data = {**data, limit_field: effective_max_output}
+                clamped_data = _clamp_thinking(
+                    clamped_data, max_tokens=effective_max_output
+                )
 
         if hard_remaining_usd is not None and rates is not None:
             input_rate = Decimal(str(rates.input_cost_per_token))
@@ -583,6 +588,8 @@ class RunBudget:
         """Render spend against the tightest active USD and/or token budget."""
         usd_scope = self._tightest_usd_scope()
         token_scope = self._tightest_token_scope()
+        if usd_scope is None and token_scope is None:
+            return ""
 
         if usd_scope is not None and token_scope is None:
             cap = usd_scope.scope.cap_usd or Decimal(0)
@@ -603,7 +610,7 @@ class RunBudget:
             )
 
         if usd_scope is None or token_scope is None:
-            raise RuntimeError("RunBudget has neither a USD nor a token cap")
+            return ""
         cap_u = usd_scope.scope.cap_usd or Decimal(0)
         spent_u = self._recorded_usd(usd_scope)
         rem_u = max(cap_u - spent_u, Decimal(0))
@@ -619,6 +626,8 @@ class RunBudget:
 
     def take_directive(self) -> str | None:
         """Return the directive newly due, if any; each is given once."""
+        if not self._scopes:
+            return None
         ratio = self._max_spent_ratio()
         near_end = ratio >= _WRAP_SPENT
         if not near_end and (usd_scope := self._tightest_usd_scope()) is not None:

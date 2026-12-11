@@ -16328,8 +16328,9 @@ async def list_agent_budgets(
     """List configured agent LLM budgets with their current-period spend and remaining headroom.
 
     Pass ``workspace_id`` to list workspace, preset, and session budgets (requires
-    ``agent:read``); omit ``workspace_id`` to list across the organization (requires
-    ``org:settings:read``).
+    ``agent:read``, except ``scope_type="organization"`` or ``"credential"`` which
+    always require ``org:settings:read``); omit ``workspace_id`` to list across
+    the organization (requires ``org:settings:read``).
 
     Args:
         workspace_id: Optional workspace UUID to scope the listing.
@@ -16348,11 +16349,9 @@ async def list_agent_budgets(
         else:
             role = await _resolve_org_role(org_id)
             _role_organization_id(role)
-        params = CursorPaginationParams(cursor=cursor, limit=max(1, min(limit, 100)))
+        page_params = PageParams(cursor=cursor, limit=max(1, min(limit, 100)))
         async with get_async_session_context_manager() as session:
-            items, next_cursor = await AgentBudgetService(
-                session=session, role=role
-            ).list_budgets(
+            return await AgentBudgetService(session=session, role=role).list_budgets(
                 workspace_id=resolved_ws,
                 scope_type=scope_type,
                 scope_id=_coerce_uuid_arg(scope_id, "scope_id")
@@ -16360,15 +16359,14 @@ async def list_agent_budgets(
                 else None,
                 period=period,
                 include_disabled=include_disabled,
-                cursor_params=params,
+                page=page_params,
             )
-        return AgentBudgetListResponse(items=items, next_cursor=next_cursor)
     except ToolError:
         raise
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
-    except ValueError as e:
+    except (ValueError, TracecatValidationError) as e:
         raise ToolError(str(e)) from None
     except Exception as e:
         logger.error("Failed to list agent budgets", error=str(e))
@@ -16391,8 +16389,8 @@ async def set_agent_budget(
     Set ``cap_usd``, ``cap_tokens``, or both (whichever hits first applies).
     Session budgets must use ``period="cumulative"``. Returns the saved budget
     along with ``unpriced_models`` warnings for enabled models lacking pricing
-    under a USD cap. Organization and credential budgets require
-    ``org:settings:update``; workspace, preset, and session budgets accept
+    under a USD cap. Organization, credential, and workspace budgets require
+    ``org:settings:update``; preset and session budgets accept
     ``agent:update`` (when ``workspace_id`` is provided) or ``org:settings:update``.
 
     Args:

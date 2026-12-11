@@ -28,7 +28,7 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
-from tracecat.pagination import CursorPaginationParams
+from tracecat.pagination import PageParams
 
 router = APIRouter(generate_unique_id_function=route_name_unique_id)
 workspace_router = APIRouter(generate_unique_id_function=route_name_unique_id)
@@ -65,19 +65,18 @@ async def list_organization_agent_budgets(
     _reject_workspace_bound_service_account(role)
     service = AgentBudgetService(session=session, role=role)
     try:
-        items, next_cursor = await service.list_budgets(
+        return await service.list_budgets(
             workspace_id=workspace_id,
             scope_type=scope_type,
             scope_id=scope_id,
             period=period,
             include_disabled=include_disabled,
-            cursor_params=CursorPaginationParams(cursor=cursor, limit=limit),
+            page=PageParams(cursor=cursor, limit=limit),
         )
-    except ValueError as e:
+    except (ValueError, TracecatValidationError) as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
         ) from e
-    return AgentBudgetListResponse(items=items, next_cursor=next_cursor)
 
 
 @router.put(
@@ -201,19 +200,18 @@ async def list_workspace_agent_budgets(
         )
     service = AgentBudgetService(session=session, role=role)
     try:
-        items, next_cursor = await service.list_budgets(
+        return await service.list_budgets(
             workspace_id=workspace_id,
             scope_type=scope_type,
             scope_id=scope_id,
             period=period,
             include_disabled=include_disabled,
-            cursor_params=CursorPaginationParams(cursor=cursor, limit=limit),
+            page=PageParams(cursor=cursor, limit=limit),
         )
-    except ValueError as e:
+    except (ValueError, TracecatValidationError) as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
         ) from e
-    return AgentBudgetListResponse(items=items, next_cursor=next_cursor)
 
 
 @router.put(

@@ -16086,8 +16086,15 @@ async def test_agent_budget_and_usage_mcp_tools(
         get_workspace_usage=AsyncMock(return_value=ws_usage),
         get_session_usage=AsyncMock(return_value=session_usage),
     )
+    list_response = mcp_server.AgentBudgetListResponse(
+        items=[budget_read],
+        next_cursor="next-cur",
+        prev_cursor="prev-cur",
+        has_more=True,
+        has_previous=True,
+    )
     budget_svc = SimpleNamespace(
-        list_budgets=AsyncMock(return_value=([budget_read], None)),
+        list_budgets=AsyncMock(return_value=list_response),
         upsert_budget=AsyncMock(return_value=mutation_resp),
     )
     monkeypatch.setattr(
@@ -16102,9 +16109,15 @@ async def test_agent_budget_and_usage_mcp_tools(
     )
 
     assert await _tool(mcp_server.get_organization_agent_usage)() == org_usage
+    reporting_svc.get_organization_usage.assert_awaited_once_with(
+        period=AgentBudgetPeriod.MONTHLY, month=None
+    )
     assert (
         await _tool(mcp_server.get_workspace_agent_usage)(workspace_id=ws_id)
         == ws_usage
+    )
+    reporting_svc.get_workspace_usage.assert_awaited_once_with(
+        ws_id, period=AgentBudgetPeriod.MONTHLY, month=None
     )
     assert (
         await _tool(mcp_server.get_agent_session_usage)(
@@ -16112,8 +16125,19 @@ async def test_agent_budget_and_usage_mcp_tools(
         )
         == session_usage
     )
-    listed = await _tool(mcp_server.list_agent_budgets)(workspace_id=ws_id)
-    assert listed.items == [budget_read]
+    reporting_svc.get_session_usage.assert_awaited_once_with(ws_id, session_id)
+    listed = await _tool(mcp_server.list_agent_budgets)(workspace_id=ws_id, limit=10)
+    assert listed == list_response
+    assert listed.has_more is True
+    assert listed.prev_cursor == "prev-cur"
+    budget_svc.list_budgets.assert_awaited_once_with(
+        workspace_id=ws_id,
+        scope_type=None,
+        scope_id=None,
+        period=None,
+        include_disabled=False,
+        page=mcp_server.PageParams(cursor=None, limit=10),
+    )
     saved = await _tool(mcp_server.set_agent_budget)(
         scope_type=AgentBudgetScope.WORKSPACE,
         scope_id=ws_id,
@@ -16121,7 +16145,50 @@ async def test_agent_budget_and_usage_mcp_tools(
         workspace_id=ws_id,
     )
     assert saved == mutation_resp
+    budget_svc.upsert_budget.assert_awaited_once_with(
+        mcp_server.AgentBudgetUpsert(
+            scope_type=AgentBudgetScope.WORKSPACE,
+            scope_id=ws_id,
+            period=AgentBudgetPeriod.MONTHLY,
+            cap_usd=Decimal("25"),
+            cap_tokens=None,
+            enabled=True,
+        ),
+        workspace_id=ws_id,
+    )
     fake_session.commit.assert_awaited_once()
+
+    # ScopeDeniedError from service RBAC surfaces as ToolError with missing scope details.
+    denied_svc = SimpleNamespace(
+        list_budgets=AsyncMock(
+            side_effect=ScopeDeniedError(
+                required_scopes=["org:settings:read"],
+                missing_scopes=["org:settings:read"],
+            )
+        ),
+        upsert_budget=AsyncMock(
+            side_effect=ScopeDeniedError(
+                required_scopes=["org:settings:update"],
+                missing_scopes=["org:settings:update"],
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "AgentBudgetService",
+        lambda **_kwargs: denied_svc,
+    )
+    with pytest.raises(ToolError, match="org:settings:read"):
+        await _tool(mcp_server.list_agent_budgets)(
+            workspace_id=ws_id, scope_type=AgentBudgetScope.ORGANIZATION
+        )
+    with pytest.raises(ToolError, match="org:settings:update"):
+        await _tool(mcp_server.set_agent_budget)(
+            scope_type=AgentBudgetScope.WORKSPACE,
+            scope_id=ws_id,
+            cap_usd=Decimal("25"),
+            workspace_id=ws_id,
+        )
 
     # No destructive delete budget MCP tool is registered.
     assert not hasattr(mcp_server, "delete_agent_budget")

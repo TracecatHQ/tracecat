@@ -1572,6 +1572,8 @@ class ClaudeAgentRuntime:
             )
         status = budget.status()
         directive = budget.take_directive()
+        if not status and not directive:
+            return {}
         # Parallel tool calls each run the hook; repeat nothing unchanged.
         if not directive and status == self._last_status:
             return {}

@@ -442,6 +442,9 @@ export type AgentBindingTarget = {
 export type AgentBudgetListResponse = {
   items: Array<AgentBudgetRead>
   next_cursor?: string | null
+  prev_cursor?: string | null
+  has_more?: boolean
+  has_previous?: boolean
 }
 
 /**
@@ -869,6 +872,9 @@ export type AgentModelAccessRead = {
   organization_id: string
   workspace_id: string | null
   catalog_id: string
+  /**
+   * Populated on enable mutations when an active USD budget covers unpriced models; empty on list responses.
+   */
   unpriced_models?: Array<UnpricedModelWarning>
 }
 
@@ -19765,6 +19771,9 @@ export type WorkspaceAgentModelAccessRead = {
    * Models enabled for the organization. Provider URLs are left out: they can carry credentials, and a candidate may sit outside the workspace's subset.
    */
   candidates: Array<WorkspaceAgentModelCandidate>
+  /**
+   * Populated on workspace access update mutations when an active USD budget covers unpriced models; empty on read responses.
+   */
   unpriced_models?: Array<UnpricedModelWarning>
 }
 

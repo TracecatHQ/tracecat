@@ -2,21 +2,37 @@
 
 from __future__ import annotations
 
+import importlib
 import tempfile
 import uuid
 from collections.abc import Iterator
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import orjson
 import pytest
 from claude_agent_sdk.types import HookContext, HookInput
 
+from tracecat.agent.common import config as agent_config_mod
 from tracecat.agent.common.exceptions import (
     AgentBudgetExceededError,
     AgentModelUnpricedError,
+)
+from tracecat.agent.common.protocol import RuntimeInitPayload
+from tracecat.agent.common.types import SandboxAgentConfig
+from tracecat.agent.llm import (
+    LLMCompletionError,
+    ResolvedCompletionTarget,
+    complete_with_target,
+)
+from tracecat.agent.runtime.claude_code import broker as broker_mod
+from tracecat.agent.runtime.claude_code.broker import (
+    ClaudeRuntimeBroker,
+    ClaudeTurnRequest,
 )
 from tracecat.agent.runtime.claude_code.runtime import ClaudeAgentRuntime
 from tracecat.agent.sandbox.llm_proxy import (
@@ -39,6 +55,8 @@ from tracecat.agent.usage.types import (
     ResolvedScopeBudget,
     TokenRates,
 )
+from tracecat.auth.types import Role
+from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.runtime.errors import RetryDisposition, RuntimeErrorKind
 
 pytestmark = pytest.mark.anyio
@@ -467,4 +485,262 @@ async def test_claude_runtime_hooks_soft_stop_and_post_tool_context() -> None:
     )
     assert fail_out["hookSpecificOutput"]["hookEventName"] == "PostToolUseFailure"
     assert "nearly spent" in fail_out["hookSpecificOutput"]["additionalContext"]
-    assert RUN_BUDGET_SYSTEM_PROMPT
+
+    # Verify _build_options injects RUN_BUDGET_SYSTEM_PROMPT when budgeted and omits it otherwise.
+    init_payload = RuntimeInitPayload(
+        session_id=uuid.uuid4(),
+        user_prompt="check budget",
+        config=SandboxAgentConfig(
+            model_name="claude-test",
+            model_provider="anthropic",
+            instructions="Stay concise.",
+        ),
+        mcp_auth_token="mcp-tok",
+        llm_gateway_auth_token="llm-tok",
+    )
+    budgeted_opts = runtime._build_options(
+        payload=init_payload,
+        resume_session_id=None,
+        fork_session=False,
+        mcp_servers={},
+        stdio_mcp_servers={},
+        stdio_tools_by_server={},
+        agent_definitions=None,
+        stderr=lambda _line: None,
+    )
+    assert isinstance(budgeted_opts.system_prompt, str)
+    assert RUN_BUDGET_SYSTEM_PROMPT in budgeted_opts.system_prompt
+
+    unbudgeted_runtime = ClaudeAgentRuntime(
+        event_writer=cast(Any, object()),
+        transport_factory=cast(Any, lambda _opts: object()),
+        run_budget=None,
+    )
+    unbudgeted_opts = unbudgeted_runtime._build_options(
+        payload=init_payload,
+        resume_session_id=None,
+        fork_session=False,
+        mcp_servers={},
+        stdio_mcp_servers={},
+        stdio_tools_by_server={},
+        agent_definitions=None,
+        stderr=lambda _line: None,
+    )
+    assert isinstance(unbudgeted_opts.system_prompt, str)
+    assert RUN_BUDGET_SYSTEM_PROMPT not in unbudgeted_opts.system_prompt
+
+
+def test_reserve_request_injects_default_output_limit_when_omitted() -> None:
+    """Omitting max_tokens/max_output_tokens injects the reserved default limit."""
+    budget = RunBudget.for_single_usd_cap(
+        Decimal("100.00"),
+        root_price=_PRICE,
+        prices_by_model={},
+    )
+    res_chat = budget.reserve_request(
+        request_model="gpt-5",
+        route_path="/v1/chat/completions",
+        data={"model": "gpt-5", "messages": [{"role": "user", "content": "hi"}]},
+        body_bytes=64,
+    )
+    assert res_chat.clamped_data["max_tokens"] == 4096
+    res_chat.release()
+
+    res_resp = budget.reserve_request(
+        request_model="gpt-5",
+        route_path="/v1/responses",
+        data={"model": "gpt-5", "input": "hi"},
+        body_bytes=64,
+    )
+    assert res_resp.clamped_data["max_output_tokens"] == 4096
+    res_resp.release()
+
+
+async def test_monthly_rollover_resets_baseline_and_empty_refresh_clears_caps() -> None:
+    """New UTC month resets prior-month spend; empty refresh removes active caps."""
+    org_id = uuid.uuid4()
+    jan = date(2026, 1, 1)
+    feb = date(2026, 2, 1)
+    refresh_responses: list[list[ResolvedScopeBudget]] = [
+        [
+            ResolvedScopeBudget(
+                scope_type=AgentBudgetScope.ORGANIZATION,
+                scope_id=org_id,
+                period=AgentBudgetPeriod.MONTHLY,
+                cap_usd=Decimal("1.00"),
+                cap_tokens=None,
+                spent_usd=Decimal("0.05"),
+                spent_tokens=50,
+                period_start=feb,
+            )
+        ],
+        [],
+    ]
+
+    async def refresh() -> list[ResolvedScopeBudget]:
+        return refresh_responses.pop(0)
+
+    budget = RunBudget(
+        [
+            ResolvedScopeBudget(
+                scope_type=AgentBudgetScope.ORGANIZATION,
+                scope_id=org_id,
+                period=AgentBudgetPeriod.MONTHLY,
+                cap_usd=Decimal("1.00"),
+                cap_tokens=None,
+                spent_usd=Decimal("0.95"),
+                spent_tokens=950,
+                period_start=jan,
+            )
+        ],
+        root_price=_PRICE,
+        prices_by_model={},
+        refresh=refresh,
+        refresh_interval_seconds=0.0,
+    )
+    budget.record("claude-test", LLMUsage(output_tokens=100))
+    assert budget.is_soft_exhausted
+
+    # Month rollover resets baseline to February's counter spend ($0.05).
+    await budget.refresh_if_stale()
+    assert budget.spent_usd == Decimal("0.05")
+    assert not budget.is_soft_exhausted
+
+    # Removing the last covering budget mid-run clears caps safely.
+    await budget.refresh_if_stale()
+    assert not budget.has_usd_cap
+    assert not budget.has_token_cap
+    assert not budget.is_soft_exhausted
+    assert not budget.is_hard_exhausted
+    assert budget.status() == ""
+    assert budget.take_directive() is None
+    res = budget.reserve_request(
+        request_model="claude-test",
+        route_path="/v1/messages",
+        data={"model": "claude-test", "messages": []},
+        body_bytes=32,
+    )
+    assert res.clamped_data == {"model": "claude-test", "messages": []}
+    res.release()
+
+    runtime = ClaudeAgentRuntime(
+        event_writer=cast(Any, object()),
+        transport_factory=cast(Any, lambda _opts: object()),
+        run_budget=budget,
+    )
+    runtime._root_message_done.set()
+    post_input = cast(
+        HookInput, {"hook_event_name": "PostToolUse", "tool_name": "Read"}
+    )
+    assert (
+        await runtime._post_tool_use_hook(post_input, "t-clear", cast(HookContext, {}))
+        == {}
+    )
+
+
+async def test_claude_turn_broker_forwards_run_budget_to_runtime(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ClaudeTurnBroker passes ClaudeTurnRequest.run_budget into ClaudeAgentRuntime."""
+    captured: dict[str, Any] = {}
+
+    class _CapturingRuntime:
+        def __init__(self, handler: Any, **kwargs: Any) -> None:
+            captured["handler"] = handler
+            captured["run_budget"] = kwargs.get("run_budget")
+
+        async def run(self, _payload: RuntimeInitPayload) -> None:
+            return None
+
+    monkeypatch.setattr(broker_mod, "ClaudeAgentRuntime", _CapturingRuntime)
+
+    budget = RunBudget.for_single_usd_cap(
+        Decimal("2.00"),
+        root_price=_PRICE,
+        prices_by_model={},
+    )
+    request = ClaudeTurnRequest(
+        init_payload=RuntimeInitPayload(
+            session_id=uuid.uuid4(),
+            user_prompt="hello",
+            config=SandboxAgentConfig(
+                model_name="claude-test", model_provider="anthropic"
+            ),
+            mcp_auth_token="mcp-tok",
+            llm_gateway_auth_token="llm-tok",
+        ),
+        socket_dir=tmp_path,
+        llm_socket_path=tmp_path / "llm.sock",
+        job_dir=tmp_path,
+        enable_internet_access=False,
+        run_budget=budget,
+    )
+    broker = ClaudeRuntimeBroker()
+    handler = MagicMock()
+    handler.prepare = AsyncMock()
+    await broker.run_turn(request, handler=cast(Any, handler))
+    assert captured["run_budget"] is budget
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected_match"),
+    [
+        (AgentBudgetExceededError("hard limit reached"), "hard limit reached"),
+        (AgentModelUnpricedError("unpriced model blocked"), "unpriced model blocked"),
+    ],
+)
+async def test_passthrough_run_completion_blocks_before_upstream_call(
+    monkeypatch: pytest.MonkeyPatch,
+    exc: Exception,
+    expected_match: str,
+) -> None:
+    """Passthrough completion maps budget/unpriced failures to LLMCompletionError."""
+    from tracecat.agent import llm as llm_mod
+
+    passthrough_mock = AsyncMock()
+    monkeypatch.setattr(
+        llm_mod,
+        "_enforce_direct_completion_budget",
+        AsyncMock(side_effect=exc),
+    )
+    monkeypatch.setattr(llm_mod, "_call_passthrough", passthrough_mock)
+
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        service_id="tracecat-api",
+        organization_id=OrganizationID(str(uuid.uuid4())),
+        workspace_id=WorkspaceID(str(uuid.uuid4())),
+        scopes=frozenset({"agent:read"}),
+    )
+    target = ResolvedCompletionTarget(
+        model_name="custom-model",
+        model_provider="custom",
+        passthrough=True,
+        base_url="https://example.test/v1",
+        api_key="test-key",
+        catalog_id=uuid.uuid4(),
+    )
+    with pytest.raises(LLMCompletionError, match=expected_match):
+        await complete_with_target(
+            target=target,
+            role=role,
+            agent_session_id=uuid.uuid4(),
+            system_prompt="sys",
+            prompt="hi",
+        )
+    passthrough_mock.assert_not_awaited()
+
+
+@pytest.mark.parametrize("bad_value", ["-0.1", "nan", "inf", "-inf"])
+def test_budget_grace_ratio_rejects_non_finite_and_negative_values(
+    monkeypatch: pytest.MonkeyPatch, bad_value: str
+) -> None:
+    """Startup config rejects negative, NaN, and infinite grace ratios."""
+    monkeypatch.setenv("TRACECAT__AGENT_BUDGET_GRACE_RATIO", bad_value)
+    try:
+        with pytest.raises(ValueError, match="finite non-negative"):
+            importlib.reload(agent_config_mod)
+    finally:
+        monkeypatch.delenv("TRACECAT__AGENT_BUDGET_GRACE_RATIO", raising=False)
+        importlib.reload(agent_config_mod)

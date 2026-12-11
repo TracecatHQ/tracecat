@@ -78,25 +78,25 @@ def _create_agent_budget() -> None:
         ),
         sa.CheckConstraint(
             "cap_usd IS NOT NULL OR cap_tokens IS NOT NULL",
-            name="ck_agent_budget_has_cap",
+            name=op.f("ck_agent_budget_has_cap"),
         ),
         sa.CheckConstraint(
             "cap_usd IS NULL OR cap_usd > 0",
-            name="ck_agent_budget_cap_usd_positive",
+            name=op.f("ck_agent_budget_cap_usd_positive"),
         ),
         sa.CheckConstraint(
             "cap_tokens IS NULL OR cap_tokens > 0",
-            name="ck_agent_budget_cap_tokens_positive",
+            name=op.f("ck_agent_budget_cap_tokens_positive"),
         ),
         sa.CheckConstraint(
             "scope_type != 'session' OR period = 'cumulative'",
-            name="ck_agent_budget_session_cumulative",
+            name=op.f("ck_agent_budget_session_cumulative"),
         ),
         sa.CheckConstraint(
             "(scope_type != 'organization' OR workspace_id IS NULL) "
             "AND (scope_type != 'credential' OR workspace_id IS NULL) "
-            "AND (scope_type != 'workspace' OR workspace_id = scope_id)",
-            name="ck_agent_budget_workspace_alignment",
+            "AND (scope_type != 'workspace' OR (workspace_id IS NOT NULL AND workspace_id = scope_id))",
+            name=op.f("ck_agent_budget_workspace_alignment"),
         ),
         sa.ForeignKeyConstraint(
             ["organization_id"],
@@ -118,11 +118,6 @@ def _create_agent_budget() -> None:
             "period",
             name="uq_agent_budget_org_scope_period",
         ),
-    )
-    op.create_index(
-        "ix_agent_budget_org_scope",
-        "agent_budget",
-        ["organization_id", "scope_type", "scope_id"],
     )
     op.create_index(
         "ix_agent_budget_org_workspace",
@@ -187,11 +182,155 @@ def _create_agent_usage_counter() -> None:
     op.execute(enable_org_optional_workspace_table_rls("agent_usage_counter"))
 
 
+def _backfill_agent_usage_counter() -> None:
+    op.execute(
+        """
+        WITH RECURSIVE session_root AS (
+            SELECT
+                id AS session_id,
+                id AS root_session_id,
+                agent_preset_id AS root_preset_id
+            FROM agent_session
+            WHERE spawned_by_session_id IS NULL
+            UNION ALL
+            SELECT
+                child.id AS session_id,
+                parent.root_session_id,
+                parent.root_preset_id
+            FROM agent_session child
+            JOIN session_root parent
+              ON child.spawned_by_session_id = parent.session_id
+        ),
+        events AS (
+            SELECT
+                e.organization_id,
+                e.workspace_id,
+                COALESCE(e.root_session_id, sr.root_session_id, e.session_id) AS root_session_id,
+                COALESCE(sr.root_preset_id, e.agent_preset_id) AS root_preset_id,
+                e.credential_id,
+                date_trunc('month', e.created_at AT TIME ZONE 'UTC')::date AS period_start,
+                e.input_tokens,
+                e.output_tokens,
+                e.cache_read_tokens,
+                e.cache_write_tokens,
+                COALESCE(e.cost_usd, 0) AS cost_usd,
+                CASE WHEN e.cost_usd IS NULL THEN 1 ELSE 0 END AS unpriced
+            FROM agent_usage_event e
+            LEFT JOIN session_root sr ON sr.session_id = e.session_id
+        ),
+        scoped AS (
+            SELECT
+                organization_id,
+                'organization'::varchar(32) AS scope_type,
+                organization_id AS scope_id,
+                NULL::uuid AS workspace_id,
+                period_start,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                cost_usd,
+                unpriced
+            FROM events
+            UNION ALL
+            SELECT
+                organization_id,
+                'workspace'::varchar(32),
+                workspace_id,
+                workspace_id,
+                period_start,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                cost_usd,
+                unpriced
+            FROM events
+            UNION ALL
+            SELECT
+                organization_id,
+                'session'::varchar(32),
+                root_session_id,
+                workspace_id,
+                period_start,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                cost_usd,
+                unpriced
+            FROM events
+            UNION ALL
+            SELECT
+                organization_id,
+                'agent_preset'::varchar(32),
+                root_preset_id,
+                workspace_id,
+                period_start,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                cost_usd,
+                unpriced
+            FROM events
+            WHERE root_preset_id IS NOT NULL
+            UNION ALL
+            SELECT
+                organization_id,
+                'credential'::varchar(32),
+                credential_id,
+                NULL::uuid,
+                period_start,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                cost_usd,
+                unpriced
+            FROM events
+            WHERE credential_id IS NOT NULL
+        )
+        INSERT INTO agent_usage_counter (
+            organization_id,
+            scope_type,
+            scope_id,
+            period_start,
+            workspace_id,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cost_usd,
+            call_count,
+            unpriced_call_count
+        )
+        SELECT
+            organization_id,
+            scope_type,
+            scope_id,
+            period_start,
+            (ARRAY_AGG(workspace_id) FILTER (WHERE workspace_id IS NOT NULL))[1],
+            SUM(input_tokens),
+            SUM(output_tokens),
+            SUM(cache_read_tokens),
+            SUM(cache_write_tokens),
+            SUM(cost_usd),
+            COUNT(*),
+            SUM(unpriced)
+        FROM scoped
+        GROUP BY organization_id, scope_type, scope_id, period_start
+        ON CONFLICT (organization_id, scope_type, scope_id, period_start) DO NOTHING
+        """
+    )
+
+
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
     _expand_agent_usage_event()
     _create_agent_budget()
     _create_agent_usage_counter()
+    _backfill_agent_usage_counter()
 
 
 def downgrade() -> None:

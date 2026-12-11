@@ -1436,6 +1436,27 @@ export const $AgentBudgetListResponse = {
       ],
       title: "Next Cursor",
     },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      default: false,
+    },
   },
   type: "object",
   required: ["items"],
@@ -1622,7 +1643,8 @@ export const $AgentBudgetUpsert = {
         },
         {
           type: "string",
-          pattern: "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+          pattern:
+            "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,21}0*$)\\d{0,10}\\.\\d{0,10}0*$)",
         },
         {
           type: "null",
@@ -1634,6 +1656,7 @@ export const $AgentBudgetUpsert = {
       anyOf: [
         {
           type: "integer",
+          maximum: 9223372036854776000,
           exclusiveMinimum: 0,
         },
         {
@@ -2931,6 +2954,8 @@ export const $AgentModelAccessRead = {
       },
       type: "array",
       title: "Unpriced Models",
+      description:
+        "Populated on enable mutations when an active USD budget covers unpriced models; empty on list responses.",
     },
   },
   type: "object",
@@ -62869,6 +62894,8 @@ export const $WorkspaceAgentModelAccessRead = {
       },
       type: "array",
       title: "Unpriced Models",
+      description:
+        "Populated on workspace access update mutations when an active USD budget covers unpriced models; empty on read responses.",
     },
   },
   type: "object",
