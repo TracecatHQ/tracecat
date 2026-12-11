@@ -30,37 +30,17 @@ definition:
       type: str
       description: >-
         The hold ID.
-    emails:
-      type: list[str] | None
+    body:
+      # Generic: the vendor rejects null on optional body fields of the AddHeldAccountsRequest
+      # resource, and a literal params map cannot omit an unset optional.
+      type: dict[str, Any]
       description: >-
-        A list of the emails of the accounts to add to the hold. Specify either emails or
-        account_ids, but not both.
-      default: null
-    account_ids:
-      type: list[str] | None
-      description: >-
-        A list of the account IDs of the accounts to add to the hold. Specify either emails
-        or account_ids, but not both.
-      default: null
+        AddHeldAccountsRequest body. See
+        https://developers.google.com/workspace/vault/reference/rest/v1/matters.holds/addHeldAccounts.
+        Fields: emails (a list of the emails of the accounts to add to the hold) or
+        accountIds (a list of the account IDs of the accounts to add to the hold). Specify
+        either emails or accountIds, but not both.
   steps:
-    - ref: build_params
-      action: core.script.run_python
-      args:
-        inputs:
-          matter_id: ${{ inputs.matter_id }}
-          hold_id: ${{ inputs.hold_id }}
-          emails: ${{ inputs.emails }}
-          account_ids: ${{ inputs.account_ids }}
-        script: |
-          def main(matter_id, hold_id, emails, account_ids):
-              # Values inside `body` are not pruned, and Vault accepts only one of
-              # emails or accountIds, so the unset field is omitted here.
-              body = {}
-              if emails is not None:
-                  body["emails"] = emails
-              if account_ids is not None:
-                  body["accountIds"] = account_ids
-              return {"matterId": matter_id, "holdId": hold_id, "body": body}
     - ref: add_held_accounts
       action: tools.google_api.call_api
       args:
@@ -70,5 +50,8 @@ definition:
         method_name: addHeldAccounts
         access_token: ${{ SECRETS.google_vault_oauth.GOOGLE_VAULT_USER_TOKEN || SECRETS.google_vault_oauth.GOOGLE_VAULT_SERVICE_TOKEN }}
         scopes: ["https://www.googleapis.com/auth/ediscovery"]
-        params: ${{ steps.build_params.result }}
+        params:
+          matterId: ${{ inputs.matter_id }}
+          holdId: ${{ inputs.hold_id }}
+          body: ${{ inputs.body }}
   returns: ${{ steps.add_held_accounts.result }}

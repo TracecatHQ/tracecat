@@ -22,6 +22,12 @@ Optional secrets:
 
 ### Input fields
 
+<ParamField path="body" type="object" required>
+
+AddHeldAccountsRequest body. See https://developers.google.com/workspace/vault/reference/rest/v1/matters.holds/addHeldAccounts. Fields: emails (a list of the emails of the accounts to add to the hold) or accountIds (a list of the account IDs of the accounts to add to the hold). Specify either emails or accountIds, but not both.
+
+</ParamField>
+
 <ParamField path="hold_id" type="string" required>
 
 The hold ID.
@@ -31,22 +37,6 @@ The hold ID.
 <ParamField path="matter_id" type="string" required>
 
 The matter ID.
-
-</ParamField>
-
-<ParamField path="account_ids" type="array[string] | null">
-
-A list of the account IDs of the accounts to add to the hold. Specify either emails or account_ids, but not both.
-
-Default: `null`.
-
-</ParamField>
-
-<ParamField path="emails" type="array[string] | null">
-
-A list of the emails of the accounts to add to the hold. Specify either emails or account_ids, but not both.
-
-Default: `null`.
 
 </ParamField>
 
@@ -92,29 +82,15 @@ Optional secrets:
 
 ### Input fields
 
+<ParamField path="body" type="object" required>
+
+Export resource. See https://developers.google.com/workspace/vault/reference/rest/v1/matters.exports. Fields: name (the export name; don't use special characters (~!$'(),;@:/?), they can prevent you from downloading exports), query (the query parameters used to create the export: corpus, dataScope, method, terms, startTime, endTime, timeZone, accountInfo, orgUnitInfo, sharedDriveInfo, and corpus-specific options such as mailOptions or driveOptions), and exportOptions (region and one corpus-specific options object, such as mailOptions or driveOptions).
+
+</ParamField>
+
 <ParamField path="matter_id" type="string" required>
 
 The matter ID.
-
-</ParamField>
-
-<ParamField path="name" type="string" required>
-
-The export name. Don't use special characters (~!$'(),;@:/?) in the name, they can prevent you from downloading exports.
-
-</ParamField>
-
-<ParamField path="query" type="object" required>
-
-The query parameters used to create the export. Documented Query fields include corpus, dataScope, method, terms, startTime, endTime, timeZone, accountInfo, orgUnitInfo, sharedDriveInfo, and the corpus-specific options such as mailOptions or driveOptions.
-
-</ParamField>
-
-<ParamField path="export_options" type="object | null">
-
-Additional export options. ExportOptions takes region and one corpus-specific options object, such as mailOptions or driveOptions.
-
-Default: `null`.
 
 </ParamField>
 
@@ -136,45 +112,15 @@ Optional secrets:
 
 ### Input fields
 
-<ParamField path="corpus" type="string" required>
+<ParamField path="body" type="object" required>
 
-The service to be searched. Allowed values: DRIVE, MAIL, GROUPS, HANGOUTS_CHAT, VOICE, CALENDAR, GEMINI.
+Hold resource. See https://developers.google.com/workspace/vault/reference/rest/v1/matters.holds. Fields: name (the name of the hold), corpus (the service to be searched: DRIVE, MAIL, GROUPS, HANGOUTS_CHAT, VOICE, CALENDAR, GEMINI), accounts (if set, the hold applies to the specified accounts and orgUnit must be empty; each HeldAccount takes email or accountId), orgUnit (if set, the hold applies to all members of the organizational unit and accounts must be empty; takes orgUnitId), and query (service-specific options matching corpus: one of mailQuery, driveQuery, groupsQuery, hangoutsChatQuery, voiceQuery, calendarQuery).
 
 </ParamField>
 
 <ParamField path="matter_id" type="string" required>
 
 The matter ID.
-
-</ParamField>
-
-<ParamField path="name" type="string" required>
-
-The name of the hold.
-
-</ParamField>
-
-<ParamField path="accounts" type="array[object] | null">
-
-If set, the hold applies to the specified accounts and orgUnit must be empty. Each HeldAccount takes `email` or `accountId`.
-
-Default: `null`.
-
-</ParamField>
-
-<ParamField path="org_unit" type="object | null">
-
-If set, the hold applies to all members of the organizational unit and accounts must be empty. For Groups holds, set accounts. HeldOrgUnit takes `orgUnitId`.
-
-Default: `null`.
-
-</ParamField>
-
-<ParamField path="query" type="object | null">
-
-Service-specific options. If set, CorpusQuery must match CorpusType: one of mailQuery, driveQuery, groupsQuery, hangoutsChatQuery, voiceQuery, calendarQuery.
-
-Default: `null`.
 
 </ParamField>
 
@@ -196,25 +142,9 @@ Optional secrets:
 
 ### Input fields
 
-<ParamField path="name" type="string" required>
+<ParamField path="body" type="object" required>
 
-The name of the matter.
-
-</ParamField>
-
-<ParamField path="description" type="string | null">
-
-An optional description for the matter.
-
-Default: `null`.
-
-</ParamField>
-
-<ParamField path="matter_region" type="string | null">
-
-Optional. The requested data region for the matter. Allowed values: MATTER_REGION_UNSPECIFIED, ANY, US, EUROPE.
-
-Default: `null`.
+Matter resource. See https://developers.google.com/workspace/vault/reference/rest/v1/matters. Fields: name (the name of the matter), description (an optional description for the matter), and matterRegion (the requested data region for the matter: MATTER_REGION_UNSPECIFIED, ANY, US, EUROPE).
 
 </ParamField>
 

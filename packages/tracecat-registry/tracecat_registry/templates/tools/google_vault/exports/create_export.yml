@@ -25,42 +25,20 @@ definition:
       type: str
       description: >-
         The matter ID.
-    name:
-      type: str
-      description: >-
-        The export name. Don't use special characters (~!$'(),;@:/?) in the name, they can
-        prevent you from downloading exports.
-    query:
-      # Generic: Vault Query is a union whose scope object depends on `method` (accountInfo, orgUnitInfo, ...).
+    body:
+      # Generic: the vendor rejects null on optional body fields of the Export
+      # resource, and a literal params map cannot omit an unset optional.
       type: dict[str, Any]
       description: >-
-        The query parameters used to create the export. Documented Query fields include
-        corpus, dataScope, method, terms, startTime, endTime, timeZone, accountInfo,
-        orgUnitInfo, sharedDriveInfo, and the corpus-specific options such as mailOptions or
-        driveOptions.
-    export_options:
-      # Generic: ExportOptions is a union keyed by corpus (mailOptions, driveOptions, ...).
-      type: dict[str, Any] | None
-      description: >-
-        Additional export options. ExportOptions takes region and one corpus-specific
-        options object, such as mailOptions or driveOptions.
-      default: null
+        Export resource. See
+        https://developers.google.com/workspace/vault/reference/rest/v1/matters.exports.
+        Fields: name (the export name; don't use special characters (~!$'(),;@:/?), they can
+        prevent you from downloading exports), query (the query parameters used to create
+        the export: corpus, dataScope, method, terms, startTime, endTime, timeZone,
+        accountInfo, orgUnitInfo, sharedDriveInfo, and corpus-specific options such as
+        mailOptions or driveOptions), and exportOptions (region and one corpus-specific
+        options object, such as mailOptions or driveOptions).
   steps:
-    - ref: build_params
-      action: core.script.run_python
-      args:
-        inputs:
-          matter_id: ${{ inputs.matter_id }}
-          name: ${{ inputs.name }}
-          query: ${{ inputs.query }}
-          export_options: ${{ inputs.export_options }}
-        script: |
-          def main(matter_id, name, query, export_options):
-              # Values inside `body` are not pruned, so unset optional fields are omitted here.
-              body = {"name": name, "query": query}
-              if export_options is not None:
-                  body["exportOptions"] = export_options
-              return {"matterId": matter_id, "body": body}
     - ref: create_export
       action: tools.google_api.call_api
       args:
@@ -70,5 +48,7 @@ definition:
         method_name: create
         access_token: ${{ SECRETS.google_vault_oauth.GOOGLE_VAULT_USER_TOKEN || SECRETS.google_vault_oauth.GOOGLE_VAULT_SERVICE_TOKEN }}
         scopes: ["https://www.googleapis.com/auth/ediscovery"]
-        params: ${{ steps.build_params.result }}
+        params:
+          matterId: ${{ inputs.matter_id }}
+          body: ${{ inputs.body }}
   returns: ${{ steps.create_export.result }}

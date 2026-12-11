@@ -1520,25 +1520,9 @@ Optional secrets:
 
 ### Input fields
 
-<ParamField path="enabled" type="boolean" required>
+<ParamField path="body" type="object" required>
 
-Whether all incoming mail is automatically forwarded to another address.
-
-</ParamField>
-
-<ParamField path="disposition" type="string | null">
-
-The state that a message should be left in after it has been forwarded. Allowed values: dispositionUnspecified, leaveInInbox, archive, trash, markRead.
-
-Default: `null`.
-
-</ParamField>
-
-<ParamField path="email_address" type="string | null">
-
-Email address to which all incoming messages are forwarded. This email address must be a verified member of the forwarding addresses.
-
-Default: `null`.
+AutoForwarding resource. See https://developers.google.com/workspace/gmail/api/reference/rest/v1/AutoForwarding. Fields: enabled (whether all incoming mail is automatically forwarded to another address), emailAddress (email address to which all incoming messages are forwarded; must be a verified member of the forwarding addresses), and disposition (the state that a message should be left in after it has been forwarded: dispositionUnspecified, leaveInInbox, archive, trash, markRead).
 
 </ParamField>
 

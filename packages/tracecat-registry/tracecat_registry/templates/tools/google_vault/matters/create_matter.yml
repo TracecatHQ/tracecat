@@ -22,38 +22,17 @@ definition:
       optional_keys: ["GOOGLE_API_SUBJECT"]
       optional: true
   expects:
-    name:
-      type: str
+    body:
+      # Generic: the vendor rejects null on optional body fields of the Matter
+      # resource, and a literal params map cannot omit an unset optional.
+      type: dict[str, Any]
       description: >-
-        The name of the matter.
-    description:
-      type: str | None
-      description: >-
-        An optional description for the matter.
-      default: null
-    matter_region:
-      type: str | None
-      description: >-
-        Optional. The requested data region for the matter. Allowed values:
-        MATTER_REGION_UNSPECIFIED, ANY, US, EUROPE.
-      default: null
+        Matter resource. See
+        https://developers.google.com/workspace/vault/reference/rest/v1/matters.
+        Fields: name (the name of the matter), description (an optional description for the
+        matter), and matterRegion (the requested data region for the matter:
+        MATTER_REGION_UNSPECIFIED, ANY, US, EUROPE).
   steps:
-    - ref: build_params
-      action: core.script.run_python
-      args:
-        inputs:
-          name: ${{ inputs.name }}
-          description: ${{ inputs.description }}
-          matter_region: ${{ inputs.matter_region }}
-        script: |
-          def main(name, description, matter_region):
-              # Values inside `body` are not pruned, so unset optional fields are omitted here.
-              body = {"name": name}
-              if description is not None:
-                  body["description"] = description
-              if matter_region is not None:
-                  body["matterRegion"] = matter_region
-              return {"body": body}
     - ref: create_matter
       action: tools.google_api.call_api
       args:
@@ -63,5 +42,6 @@ definition:
         method_name: create
         access_token: ${{ SECRETS.google_vault_oauth.GOOGLE_VAULT_USER_TOKEN || SECRETS.google_vault_oauth.GOOGLE_VAULT_SERVICE_TOKEN }}
         scopes: ["https://www.googleapis.com/auth/ediscovery"]
-        params: ${{ steps.build_params.result }}
+        params:
+          body: ${{ inputs.body }}
   returns: ${{ steps.create_matter.result }}
