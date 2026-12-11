@@ -676,8 +676,8 @@ class RedisClient:
         if client is None:
             return
         if loop is not None and loop.is_closed():
-            # A closed loop already tore down its transports, and closing them
-            # again raises. Drop the client instead.
+            # A closed loop can no longer run the client's async cleanup, and
+            # closing its transports raises. Drop the client instead.
             logger.info("Dropped Redis connection owned by a closed event loop")
             return
         await close_redis_client(client)
