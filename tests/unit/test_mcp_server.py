@@ -16206,3 +16206,130 @@ async def test_issue_tunnel_enroll_code_reports_missing_tunnel(
             workspace_id=workspace_id, tunnel_id=uuid.uuid4()
         )
     service.issue_enroll_code.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_agent_catalog_model_match_mcp_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import asynccontextmanager
+
+    from tracecat.agent.catalog.enums import ModelMatchSource
+    from tracecat.agent.catalog.schemas import (
+        CatalogModelMatchRead,
+        ModelMatchCandidateRead,
+    )
+    from tracecat.exceptions import TracecatValidationError
+
+    org_id = uuid.uuid4()
+    catalog_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        organization_id=org_id,
+        scopes=frozenset({"agent:read", "agent:update"}),
+    )
+    session = SimpleNamespace(commit=AsyncMock())
+
+    @asynccontextmanager
+    async def _fake_session():
+        yield session
+
+    suggestion = CatalogModelMatchRead(
+        catalog_id=catalog_id,
+        model_provider="vllm",
+        model_name="prod-qwen",
+        matched_base_model="alibaba/qwen3-32b",
+        matched_base_model_source=ModelMatchSource.AUTO,
+        suggestions=[
+            ModelMatchCandidateRead(
+                base_model="alibaba/qwen3-32b", name="Qwen3 32B", score=0.95
+            )
+        ],
+    )
+    now = datetime.now(UTC)
+    updated_manual = SimpleNamespace(
+        id=catalog_id,
+        organization_id=org_id,
+        custom_provider_id=None,
+        model_provider="vllm",
+        model_name="prod-qwen",
+        model_metadata={"max_model_len": 65_536},
+        matched_base_model="alibaba/qwen3-32b",
+        matched_base_model_source=ModelMatchSource.MANUAL.value,
+        last_refreshed_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    updated_cleared = SimpleNamespace(
+        id=catalog_id,
+        organization_id=org_id,
+        custom_provider_id=None,
+        model_provider="vllm",
+        model_name="prod-qwen",
+        model_metadata={"max_model_len": 65_536},
+        matched_base_model=None,
+        matched_base_model_source=ModelMatchSource.CLEARED.value,
+        last_refreshed_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+
+    fake_service = SimpleNamespace(
+        suggest_catalog_model_match=AsyncMock(return_value=suggestion),
+        set_catalog_model_match=AsyncMock(return_value=updated_manual),
+        clear_catalog_model_match=AsyncMock(return_value=updated_cleared),
+    )
+    monkeypatch.setattr(mcp_server, "_resolve_org_role", AsyncMock(return_value=role))
+    monkeypatch.setattr(mcp_server, "get_async_session_context_manager", _fake_session)
+    monkeypatch.setattr(
+        mcp_server, "AgentCatalogService", lambda *, session: fake_service
+    )
+
+    got = await _tool(mcp_server.suggest_agent_catalog_model_match)(
+        catalog_id=catalog_id, org_id=org_id, limit=5
+    )
+    assert got == suggestion
+    fake_service.suggest_catalog_model_match.assert_awaited_once_with(
+        org_id=org_id, catalog_id=catalog_id, limit=5
+    )
+
+    set_result = await _tool(mcp_server.set_agent_catalog_model_match)(
+        catalog_id=catalog_id, base_model="alibaba/qwen3-32b", org_id=org_id
+    )
+    assert set_result.matched_base_model == "alibaba/qwen3-32b"
+    assert set_result.matched_base_model_source == ModelMatchSource.MANUAL
+    assert session.commit.await_count == 1
+
+    cleared_result = await _tool(mcp_server.clear_agent_catalog_model_match)(
+        catalog_id=catalog_id, org_id=org_id
+    )
+    assert cleared_result.matched_base_model is None
+    assert cleared_result.matched_base_model_source == ModelMatchSource.CLEARED
+    assert session.commit.await_count == 2
+
+    # Unknown base model surfaces as ToolError.
+    fake_service.set_catalog_model_match.side_effect = TracecatValidationError(
+        "Unknown canonical models.dev base model: 'bad/model'"
+    )
+    with pytest.raises(ToolError, match="Unknown canonical"):
+        await _tool(mcp_server.set_agent_catalog_model_match)(
+            catalog_id=catalog_id, base_model="bad/model", org_id=org_id
+        )
+
+    # Missing agent:update scope is rejected before calling service.
+    read_only_role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        service_id="tracecat-mcp",
+        organization_id=org_id,
+        scopes=frozenset({"agent:read"}),
+    )
+    monkeypatch.setattr(
+        mcp_server, "_resolve_org_role", AsyncMock(return_value=read_only_role)
+    )
+    with pytest.raises(ToolError, match="Missing required scope: agent:update"):
+        await _tool(mcp_server.clear_agent_catalog_model_match)(
+            catalog_id=catalog_id, org_id=org_id
+        )

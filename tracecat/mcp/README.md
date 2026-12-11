@@ -670,3 +670,14 @@ has its `action` and that action's registry `requires_approval` default.
 `tool_approvals` uses the first rule found: the exact `tools[].name`, then the
 tool's older names after a resource rename (`tools[].rule_names`, in order),
 then the action, then the registry default.
+
+### Agent catalog model matching
+
+Custom-provider catalog rows (OpenRouter, LiteLLM, vLLM, Ollama, and generic
+custom providers) are matched against the bundled `models.dev` snapshot at
+discovery time, with the link stored separately from `model_metadata` so
+refreshes never overwrite an admin's confirmed or cleared choice.
+
+- `suggest_agent_catalog_model_match(catalog_id, org_id=None, limit=5)` returns the row's current `matched_base_model`, `matched_base_model_source` (`auto`, `manual`, `cleared`, or null), and ranked `models.dev` base-model suggestions; needs `agent:read`
+- `set_agent_catalog_model_match(catalog_id, base_model, org_id=None)` confirms or changes the row's canonical `models.dev` base model (`matched_base_model_source="manual"`); needs `agent:update`
+- `clear_agent_catalog_model_match(catalog_id, org_id=None)` clears the link (`matched_base_model=None`, `matched_base_model_source="cleared"`) so future refreshes do not re-suggest it and facts fall back to server-reported metadata and defaults; needs `agent:update`

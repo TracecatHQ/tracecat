@@ -21,17 +21,25 @@ from tracecat.agent.bedrock import (
     BedrockSubscription,
     resolve_foundation_model_id,
 )
+from tracecat.agent.catalog.enums import ModelMatchSource
 from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
 from tracecat.agent.catalog.matching import (
     AZURE_MODEL_ID_METADATA_KEY,
     enrich_cloud_catalog_metadata,
     is_cloud_catalog_provider,
+    load_base_models,
+    suggest_custom_base_model,
+    suggest_custom_base_model_candidates,
 )
 from tracecat.agent.catalog.model_lookup import (
     selected_model_row,
     visible_to_organization,
 )
-from tracecat.agent.catalog.schemas import AgentCatalogRead
+from tracecat.agent.catalog.schemas import (
+    AgentCatalogRead,
+    CatalogModelMatchRead,
+    ModelMatchCandidateRead,
+)
 from tracecat.agent.catalog.types import (
     ModelKey,
     ModelLifecycle,
@@ -65,6 +73,13 @@ class _CatalogRowValues(TypedDict):
     model_name: str
     model_metadata: dict[str, Any]
     last_refreshed_at: datetime
+
+
+class _DiscoveredCatalogRowValues(_CatalogRowValues):
+    """Row shape for discovered custom-provider rows carrying auto-matched base model."""
+
+    matched_base_model: str | None
+    matched_base_model_source: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -764,24 +779,35 @@ class AgentCatalogService(BaseService):
         Built-in gateway providers (Ollama, vLLM, LiteLLM, OpenRouter) pass
         ``None`` and are scoped by ``model_provider`` instead.
         """
-        values: list[_CatalogRowValues] = []
+        values: list[_DiscoveredCatalogRowValues] = []
         now = datetime.now(UTC)
         for raw in models:
             model_name = raw.get("id") or raw.get("model_name")
             if not isinstance(model_name, str):
                 continue
+            raw_metadata = dict(raw)
+            suggested = suggest_custom_base_model(
+                model_provider, model_name, raw_metadata
+            )
             values.append(
                 {
                     "organization_id": org_id,
                     "custom_provider_id": custom_provider_id,
                     "model_provider": model_provider,
                     "model_name": model_name,
-                    "model_metadata": dict(raw),
+                    "model_metadata": raw_metadata,
+                    "matched_base_model": suggested,
+                    "matched_base_model_source": (
+                        ModelMatchSource.AUTO.value if suggested else None
+                    ),
                     "last_refreshed_at": now,
                 }
             )
         if values:
             stmt = insert(AgentCatalog).values(values)
+            preserve_match = AgentCatalog.matched_base_model_source.in_(
+                (ModelMatchSource.MANUAL.value, ModelMatchSource.CLEARED.value)
+            )
             stmt = stmt.on_conflict_do_update(
                 index_elements=[
                     "organization_id",
@@ -791,6 +817,14 @@ class AgentCatalogService(BaseService):
                 ],
                 set_={
                     "model_metadata": stmt.excluded.model_metadata,
+                    "matched_base_model": sa.case(
+                        (preserve_match, AgentCatalog.matched_base_model),
+                        else_=stmt.excluded.matched_base_model,
+                    ),
+                    "matched_base_model_source": sa.case(
+                        (preserve_match, AgentCatalog.matched_base_model_source),
+                        else_=stmt.excluded.matched_base_model_source,
+                    ),
                     "last_refreshed_at": stmt.excluded.last_refreshed_at,
                 },
             )
@@ -818,6 +852,87 @@ class AgentCatalogService(BaseService):
         await self.session.execute(delete_stmt)
         await self.session.commit()
         return len(values)
+
+    def _require_custom_matchable_row(self, row: AgentCatalog, *, org_id: UUID) -> None:
+        if row.organization_id is None or row.organization_id != org_id:
+            raise TracecatNotFoundError(f"Catalog entry {row.id} not found")
+        if is_cloud_catalog_provider(row.model_provider):
+            raise TracecatValidationError(
+                f"Cloud provider {row.model_provider!r} rows are matched automatically and cannot be manually linked"
+            )
+
+    @require_scope("agent:read")
+    async def suggest_catalog_model_match(
+        self,
+        *,
+        org_id: UUID,
+        catalog_id: UUID,
+        limit: int = 5,
+    ) -> CatalogModelMatchRead:
+        """Return a custom-provider row's current models.dev link and ranked suggestions."""
+        row = await self.get_catalog_entry(org_id=org_id, catalog_id=catalog_id)
+        self._require_custom_matchable_row(row, org_id=org_id)
+        candidates = suggest_custom_base_model_candidates(
+            row.model_provider,
+            row.model_name,
+            row.model_metadata,
+            limit=limit,
+        )
+        source = (
+            ModelMatchSource(row.matched_base_model_source)
+            if row.matched_base_model_source in ModelMatchSource
+            else None
+        )
+        return CatalogModelMatchRead(
+            catalog_id=row.id,
+            model_provider=row.model_provider,
+            model_name=row.model_name,
+            matched_base_model=row.matched_base_model,
+            matched_base_model_source=source,
+            suggestions=[
+                ModelMatchCandidateRead(
+                    base_model=c.base_model, name=c.name, score=c.score
+                )
+                for c in candidates
+            ],
+        )
+
+    @require_scope("agent:update")
+    @audit_log(resource_type="agent_catalog", action="update")
+    async def set_catalog_model_match(
+        self,
+        *,
+        org_id: UUID,
+        catalog_id: UUID,
+        base_model: str,
+    ) -> AgentCatalog:
+        """Confirm or change a custom-provider row's canonical models.dev base model link."""
+        row = await self.get_catalog_entry(org_id=org_id, catalog_id=catalog_id)
+        self._require_custom_matchable_row(row, org_id=org_id)
+        if base_model not in load_base_models():
+            raise TracecatValidationError(
+                f"Unknown canonical models.dev base model: {base_model!r}"
+            )
+        row.matched_base_model = base_model
+        row.matched_base_model_source = ModelMatchSource.MANUAL.value
+        await self.session.flush()
+        return row
+
+    @require_scope("agent:update")
+    @audit_log(resource_type="agent_catalog", action="update")
+    async def clear_catalog_model_match(
+        self,
+        *,
+        org_id: UUID,
+        catalog_id: UUID,
+    ) -> AgentCatalog:
+        """Clear a custom-provider row's models.dev link so refreshes do not re-suggest it."""
+        row = await self.get_catalog_entry(org_id=org_id, catalog_id=catalog_id)
+        self._require_custom_matchable_row(row, org_id=org_id)
+        row.matched_base_model = None
+        row.matched_base_model_source = ModelMatchSource.CLEARED.value
+        await self.session.flush()
+        return row
 
     async def list_bedrock_rows(self, *, org_id: UUID) -> Sequence[AgentCatalog]:
         """List the org's Bedrock catalog rows."""

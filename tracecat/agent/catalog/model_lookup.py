@@ -10,7 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.bedrock import BEDROCK_FOUNDATION_MODEL_METADATA_KEY
-from tracecat.agent.catalog.matching import AZURE_MODEL_ID_METADATA_KEY
+from tracecat.agent.catalog.matching import (
+    AZURE_MODEL_ID_METADATA_KEY,
+    resolve_catalog_row_facts,
+)
 from tracecat.agent.catalog.types import (
     MODEL_REFERENCE_METADATA_KEYS,
     CatalogModelFacts,
@@ -134,6 +137,7 @@ async def query_selected_model_facts(
             AgentCatalog.model_provider,
             AgentCatalog.model_name,
             AgentCatalog.model_metadata,
+            AgentCatalog.matched_base_model,
         ).where(
             sa.or_(*(selected_model_row(key) for key in dict.fromkeys(keys))),
             visible_to_organization(org_id),
@@ -141,10 +145,21 @@ async def query_selected_model_facts(
     )
     facts_by_id: dict[UUID, CatalogModelFacts] = {}
     platform_facts_by_model: dict[ModelKey, CatalogModelFacts] = {}
-    for row_id, organization_id, provider, name, metadata in rows.tuples().all():
+    for (
+        row_id,
+        organization_id,
+        provider,
+        name,
+        metadata,
+        matched_base_model,
+    ) in rows.tuples().all():
         facts = replace(
-            CatalogModelFacts.from_metadata(metadata),
-            target_model_name=catalog_target_model_name(provider, metadata),
+            resolve_catalog_row_facts(
+                provider, metadata, matched_base_model=matched_base_model
+            ),
+            target_model_name=(
+                catalog_target_model_name(provider, metadata) or matched_base_model
+            ),
         )
         facts_by_id[row_id] = facts
         if organization_id is None:

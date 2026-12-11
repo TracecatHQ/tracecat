@@ -1,11 +1,11 @@
-"""Add nullable reasoning_effort to agent presets and preset versions.
+"""Add nullable reasoning_effort on presets and models.dev match columns on agent_catalog.
 
-Expand-only: the new nullable column is backfilled from enable_thinking
-(true -> high, false -> off) and has no server default so new rows without a
-level use the model's default (NULL). enable_thinking stays and the app keeps
-it in sync, so the previous app version runs unchanged. A trigger carries that
-version's enable_thinking writes into reasoning_effort; the contract migration
-drops it with the old column.
+Expand-only:
+- agent_preset and agent_preset_version gain nullable reasoning_effort,
+  backfilled from enable_thinking (true -> high, false -> off) with a trigger
+  keeping older enable_thinking writes in sync.
+- agent_catalog gains nullable matched_base_model and matched_base_model_source
+  so custom-provider models.dev links persist separately from model_metadata.
 
 Revision ID: 2264bbb355b2
 Revises: c4e7a2d91b05
@@ -71,10 +71,20 @@ def upgrade() -> None:
             f"CREATE TRIGGER {_SYNC_NAME} BEFORE INSERT OR UPDATE ON {table} "
             f"FOR EACH ROW EXECUTE FUNCTION {_SYNC_NAME}()"
         )
+    op.add_column(
+        "agent_catalog",
+        sa.Column("matched_base_model", sa.String(length=255), nullable=True),
+    )
+    op.add_column(
+        "agent_catalog",
+        sa.Column("matched_base_model_source", sa.String(length=16), nullable=True),
+    )
 
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
+    op.drop_column("agent_catalog", "matched_base_model_source")
+    op.drop_column("agent_catalog", "matched_base_model")
     for table in _TABLES:
         op.execute(f"DROP TRIGGER IF EXISTS {_SYNC_NAME} ON {table}")
         op.drop_column(table, "reasoning_effort")

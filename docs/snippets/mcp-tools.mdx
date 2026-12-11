@@ -1098,6 +1098,24 @@
   Creates an ephemeral session, triggers the agent workflow, and waits for the response. The agent has access to all tools configured on the preset and its skills.
 </ResponseField>
 
+<ResponseField name="suggest_agent_catalog_model_match" type="tool">
+  Inspect a custom-provider model's models.dev link and ranked suggestions.
+
+  Applies to org-owned custom-provider catalog entries (OpenRouter, LiteLLM, vLLM, Ollama, and generic custom providers). Requires the ``agent:read`` scope.
+</ResponseField>
+
+<ResponseField name="set_agent_catalog_model_match" type="tool">
+  Link a custom-provider catalog row to a canonical models.dev base model.
+
+  Marks the link as manually confirmed so future provider refreshes update ``model_metadata`` without overwriting or replacing the selection. Requires the ``agent:update`` scope.
+</ResponseField>
+
+<ResponseField name="clear_agent_catalog_model_match" type="tool">
+  Clear a custom-provider catalog row's models.dev link.
+
+  Marks the row as explicitly cleared so future provider refreshes do not re-suggest a base model; limits and capabilities fall back to any server-reported values and then runtime defaults. Easily reversible via ``set_agent_catalog_model_match``. Requires the ``agent:update`` scope.
+</ResponseField>
+
 <ResponseField name="list_tunnels" type="tool">
   List the workspace's network tunnels, oldest first.
 

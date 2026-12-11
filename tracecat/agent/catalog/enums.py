@@ -11,3 +11,11 @@ class ReasoningLevel(StrEnum):
     HIGH = "high"
     XHIGH = "xhigh"
     MAX = "max"
+
+
+class ModelMatchSource(StrEnum):
+    """How a custom-provider catalog row's canonical models.dev link was set."""
+
+    AUTO = "auto"
+    MANUAL = "manual"
+    CLEARED = "cleared"
