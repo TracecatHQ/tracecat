@@ -193,6 +193,7 @@ _TRANSIENT_DNS_ERRNOS: Final = frozenset(
     {
         socket.EAI_AGAIN,
         socket.EAI_FAIL,
+        socket.EAI_MEMORY,
         socket.EAI_SYSTEM,
     }
 )

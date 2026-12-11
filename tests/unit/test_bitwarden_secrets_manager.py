@@ -731,9 +731,10 @@ async def test_fetch_rechecks_that_a_self_hosted_server_is_public(
     [
         (socket.EAI_AGAIN, "connection"),
         (socket.EAI_FAIL, "connection"),
+        (socket.EAI_MEMORY, "connection"),
         (socket.EAI_NONAME, "server_not_public"),
     ],
-    ids=["eai-again", "eai-fail", "eai-noname"],
+    ids=["eai-again", "eai-fail", "eai-memory", "eai-noname"],
 )
 async def test_fetch_distinguishes_transient_dns_from_server_not_public(
     monkeypatch: pytest.MonkeyPatch,
