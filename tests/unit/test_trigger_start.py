@@ -8,6 +8,7 @@ starts end to end through object storage dispatch.
 from __future__ import annotations
 
 import uuid
+from types import MappingProxyType
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -26,6 +27,7 @@ from tracecat.triggers.dispatch_types import (
 )
 from tracecat.triggers.start import (
     TriggerSessionConflictError,
+    build_agent_message,
     start_agent_target,
     start_workflow_target,
     trigger_exec_id,
@@ -132,6 +134,7 @@ async def test_starts_pass_the_trigger_chain_through() -> None:
         trigger_chain=chain,
     )
     assert sessions.get_or_create_session.await_args.kwargs["trigger_chain"] == chain
+    assert sessions.start_message.await_args.kwargs["trigger_chain"] == chain
 
 
 async def test_a_repeated_workflow_start_counts_as_done() -> None:
@@ -175,6 +178,7 @@ async def test_an_agent_start_uses_the_bindings_session_and_request_id() -> None
         request_id=KEY,
         origin=UserMessageOrigin.TRACECAT,
         trigger_id=target.trigger_id,
+        trigger_chain=(),
     )
 
 
@@ -222,3 +226,8 @@ def test_the_service_role_is_the_trigger_service() -> None:
     )
     assert (role.workspace_id, role.organization_id) == (workspace_id, organization_id)
     assert role.scopes == SERVICE_PRINCIPAL_SCOPES["tracecat-triggers"]
+
+
+def test_build_agent_message_accepts_non_dict_mapping() -> None:
+    msg = build_agent_message("Inspect", MappingProxyType({"b": 2, "a": "<tag>"}))
+    assert '{"a":"&lt;tag&gt;","b":2}' in msg

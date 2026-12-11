@@ -1,6 +1,6 @@
 from collections.abc import AsyncIterator
 
-import httpx
+import httpx2
 import pytest
 
 from tracecat.agent.mcp.http_limits import (
@@ -10,7 +10,7 @@ from tracecat.agent.mcp.http_limits import (
 )
 
 
-class _AsyncStream(httpx.AsyncByteStream):
+class _AsyncStream(httpx2.AsyncByteStream):
     """Async byte stream so MockTransport responses support ``await aclose()``."""
 
     def __init__(self, chunks: list[bytes]) -> None:
@@ -29,11 +29,11 @@ class _AsyncStream(httpx.AsyncByteStream):
 async def test_under_cap_response_passes_through_byte_identical() -> None:
     body = b"x" * 4096
 
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=body)
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=body)
 
-    transport = BoundedResponseTransport(httpx.MockTransport(handler), limit=1_000_000)
-    async with httpx.AsyncClient(transport=transport) as client:
+    transport = BoundedResponseTransport(httpx2.MockTransport(handler), limit=1_000_000)
+    async with httpx2.AsyncClient(transport=transport) as client:
         response = await client.get("http://mcp.test/x")
 
     assert response.content == body
@@ -43,11 +43,11 @@ async def test_under_cap_response_passes_through_byte_identical() -> None:
 async def test_over_cap_streamed_response_raises_mid_stream() -> None:
     """No Content-Length, chunked body over the cap trips the counting stream."""
 
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, stream=_AsyncStream([b"y" * 50] * 10))
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, stream=_AsyncStream([b"y" * 50] * 10))
 
-    transport = BoundedResponseTransport(httpx.MockTransport(handler), limit=100)
-    async with httpx.AsyncClient(transport=transport) as client:
+    transport = BoundedResponseTransport(httpx2.MockTransport(handler), limit=100)
+    async with httpx2.AsyncClient(transport=transport) as client:
         with pytest.raises(MCPResponseTooLargeError):
             await client.get("http://mcp.test/x")
 
@@ -56,11 +56,11 @@ async def test_over_cap_streamed_response_raises_mid_stream() -> None:
 async def test_content_length_over_cap_aborts_before_body() -> None:
     stream = _AsyncStream([b"z"])
 
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, headers={"content-length": "999999"}, stream=stream)
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers={"content-length": "999999"}, stream=stream)
 
-    transport = BoundedResponseTransport(httpx.MockTransport(handler), limit=100)
-    async with httpx.AsyncClient(transport=transport) as client:
+    transport = BoundedResponseTransport(httpx2.MockTransport(handler), limit=100)
+    async with httpx2.AsyncClient(transport=transport) as client:
         with pytest.raises(MCPResponseTooLargeError) as excinfo:
             await client.get("http://mcp.test/x")
 
@@ -70,13 +70,13 @@ async def test_content_length_over_cap_aborts_before_body() -> None:
 
 @pytest.mark.anyio
 async def test_gzip_content_encoding_is_rejected() -> None:
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200, headers={"content-encoding": "gzip"}, stream=_AsyncStream([b"small"])
         )
 
-    transport = BoundedResponseTransport(httpx.MockTransport(handler), limit=1_000_000)
-    async with httpx.AsyncClient(transport=transport) as client:
+    transport = BoundedResponseTransport(httpx2.MockTransport(handler), limit=1_000_000)
+    async with httpx2.AsyncClient(transport=transport) as client:
         with pytest.raises(MCPResponseTooLargeError):
             await client.get("http://mcp.test/x")
 
@@ -85,12 +85,12 @@ async def test_gzip_content_encoding_is_rejected() -> None:
 async def test_outgoing_request_forces_identity_accept_encoding() -> None:
     seen: dict[str, str | None] = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["accept-encoding"] = request.headers.get("accept-encoding")
-        return httpx.Response(200, content=b"ok")
+        return httpx2.Response(200, content=b"ok")
 
-    transport = BoundedResponseTransport(httpx.MockTransport(handler))
-    async with httpx.AsyncClient(transport=transport) as client:
+    transport = BoundedResponseTransport(httpx2.MockTransport(handler))
+    async with httpx2.AsyncClient(transport=transport) as client:
         await client.get("http://mcp.test/x")
 
     assert seen["accept-encoding"] == "identity"
@@ -98,13 +98,13 @@ async def test_outgoing_request_forces_identity_accept_encoding() -> None:
 
 @pytest.mark.anyio
 async def test_identity_content_encoding_is_allowed() -> None:
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200, headers={"content-encoding": "identity"}, content=b"ok"
         )
 
-    transport = BoundedResponseTransport(httpx.MockTransport(handler))
-    async with httpx.AsyncClient(transport=transport) as client:
+    transport = BoundedResponseTransport(httpx2.MockTransport(handler))
+    async with httpx2.AsyncClient(transport=transport) as client:
         response = await client.get("http://mcp.test/x")
 
     assert response.content == b"ok"

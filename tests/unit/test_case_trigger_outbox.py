@@ -67,15 +67,6 @@ from tracecat.workflow.executions.service import WorkflowExecutionsService
 pytestmark = pytest.mark.usefixtures("db")
 
 
-@pytest.fixture(autouse=True)
-def stub_case_duration_sync() -> Iterator[None]:
-    with patch(
-        "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
-        return_value=None,
-    ):
-        yield
-
-
 @pytest.fixture
 def bypass_session(session: AsyncSession) -> Iterator[None]:
     """Route the dispatcher's privileged sessions to the test transaction."""
@@ -280,7 +271,11 @@ class PickedComment:
 
 
 async def _add_picked_comment(
-    session: AsyncSession, role: Role, case: Case
+    session: AsyncSession,
+    role: Role,
+    case: Case,
+    *,
+    case_activity_response_action_id: uuid.UUID | None = None,
 ) -> PickedComment:
     """Post a comment that picks a workflow, writing its outbox row."""
     picked = await _add_trigger(
@@ -303,6 +298,7 @@ async def _add_picked_comment(
         CommentCreatedEvent(comment_id=comment.id, thread_root_id=comment.id),
         comment_workflow=CaseCommentWorkflowTrigger(
             workflow_id=picked.workflow_id,
+            case_activity_response_action_id=case_activity_response_action_id,
             wf_exec_id=exec_id,
             comment_id=comment.id,
             comment="Run this",
@@ -714,7 +710,10 @@ class TestCommentWorkflowDispatch:
         self, session: AsyncSession, svc_role: Role, test_case: Case
     ) -> None:
         """The picked workflow starts once with its ID; a same-workflow trigger is skipped."""
-        picked = await _add_picked_comment(session, svc_role, test_case)
+        action_id = uuid.uuid4()
+        picked = await _add_picked_comment(
+            session, svc_role, test_case, case_activity_response_action_id=action_id
+        )
         await session.execute(
             update(CaseTrigger)
             .where(CaseTrigger.workflow_id == picked.workflow_id)
@@ -731,6 +730,16 @@ class TestCommentWorkflowDispatch:
         assert start.await_args.kwargs["wf_exec_id"] == picked.exec_id
         assert start.await_args.kwargs["payload"]["comment"] == "Run this"
         assert await _outbox_rows(session, picked.case_id) == []
+        activity = (
+            await session.scalars(
+                select(CaseEvent).where(
+                    CaseEvent.case_id == picked.case_id,
+                    CaseEvent.type == CaseEventType.RESPONSE_ACTION_RUN,
+                )
+            )
+        ).one()
+        assert activity.data["execution_id"] == picked.exec_id
+        assert activity.data["response_action_id"] == str(action_id)
 
     async def test_settled_comment_workflow_is_not_handled_again_on_retry(
         self, session: AsyncSession, svc_role: Role, test_case: Case
@@ -849,7 +858,10 @@ class TestCommentWorkflowDispatch:
         row_kept: bool,
     ) -> None:
         """A missing definition fails the comment only if its run never started."""
-        picked = await _add_picked_comment(session, svc_role, test_case)
+        action_id = uuid.uuid4()
+        picked = await _add_picked_comment(
+            session, svc_role, test_case, case_activity_response_action_id=action_id
+        )
 
         start = AsyncMock()
         with _dispatch_mocks(
@@ -866,6 +878,28 @@ class TestCommentWorkflowDispatch:
         service.settle_lost_start.assert_awaited_once_with(picked.exec_id)
         assert await _comment_status(session, picked.comment_id) == status.value
         assert len(await _outbox_rows(session, picked.case_id)) == int(row_kept)
+        activity = (
+            await session.scalars(
+                select(CaseEvent)
+                .where(
+                    CaseEvent.case_id == picked.case_id,
+                    CaseEvent.type == CaseEventType.RESPONSE_ACTION_RUN,
+                )
+                .order_by(CaseEvent.surrogate_id)
+            )
+        ).all()
+        expected_outcomes = {
+            "not_started": [None, "failed"],
+            "started": [None],
+            "unknown": [],
+        }
+        assert [event.data["outcome"] for event in activity] == expected_outcomes[
+            outcome
+        ]
+        assert all(event.data["execution_id"] == picked.exec_id for event in activity)
+        if outcome == "not_started":
+            assert activity[-1].data["started_at"] is None
+            assert activity[-1].data["finished_at"] is not None
 
     async def test_disabled_case_triggers_write_no_rows(
         self,

@@ -570,7 +570,7 @@ class SecretMetadataAdapter(EnvironmentScopedManifestAdapter):
                 source_id: spec.environment
                 for source_id, spec in secret_metadata.items()
             },
-            model=Secret,  # ty: ignore[invalid-argument-type]
+            model=Secret,
             name_column=Secret.name,
             scope_column=Secret.environment,
             noun="name",
@@ -768,7 +768,7 @@ class SecretMetadataAdapter(EnvironmentScopedManifestAdapter):
         *,
         source_id: str,
         spec: SecretMetadataResourceSpec,
-        swap: NameSwapPlan[Secret],  # ty: ignore[invalid-type-arguments]
+        swap: NameSwapPlan[Secret],
     ) -> Secret | None:
         """Resolve the existing secret a spec maps to, by source id then name/env.
 
@@ -803,7 +803,7 @@ class SecretMetadataAdapter(EnvironmentScopedManifestAdapter):
         return await self._row_by_source_id(
             workspace_service,
             source_id=source_id,
-            model=Secret,  # ty: ignore[invalid-argument-type]
+            model=Secret,
         )
 
 

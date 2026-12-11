@@ -6,7 +6,10 @@ import pytest
 
 from tracecat.agent.sandbox.config import AgentResourceLimits
 from tracecat.sandbox.cgroup import CGROUP_PATH_ENV
-from tracecat.sandbox.exceptions import SandboxValidationError
+from tracecat.sandbox.exceptions import (
+    SandboxInfrastructureError,
+    SandboxValidationError,
+)
 from tracecat.sandbox.executor import ActionSandboxConfig, NsjailExecutor
 from tracecat.sandbox.service import SandboxService
 from tracecat.sandbox.types import ResourceLimits, SandboxConfig, nsjail_rlimit_as
@@ -84,8 +87,12 @@ def test_run_python_requires_delegation(
 ) -> None:
     monkeypatch.delenv(CGROUP_PATH_ENV, raising=False)
     service = SandboxService(cache_dir=str(tmp_path / "cache"))
-    with pytest.raises(RuntimeError, match="requires cgroup v2 delegation"):
+    with pytest.raises(
+        SandboxInfrastructureError, match="cgroup v2 delegation"
+    ) as exc_info:
         _ = service.nsjail_executor
+    assert isinstance(exc_info.value.__cause__, RuntimeError)
+    assert "requires cgroup v2 delegation" in str(exc_info.value.__cause__)
 
     (tmp_path / "cgroup.subtree_control").write_text("memory")
     (tmp_path / "cgroup.procs").touch()

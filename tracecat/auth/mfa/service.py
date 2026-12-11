@@ -7,22 +7,9 @@ import secrets
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi_users.password import PasswordHelper
-from fido2 import cbor
-from fido2.cose import CoseKey
-from fido2.webauthn import (
-    AttestedCredentialData,
-    AuthenticationResponse,
-    AuthenticatorTransport,
-    PublicKeyCredentialDescriptor,
-    PublicKeyCredentialType,
-    PublicKeyCredentialUserEntity,
-    RegistrationResponse,
-    ResidentKeyRequirement,
-    UserVerificationRequirement,
-)
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,6 +23,13 @@ from tracecat.auth.mfa.webauthn import (
 from tracecat.db.models import AccessToken, MfaRecoveryCode, User, WebAuthnCredential
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.logger import logger
+
+if TYPE_CHECKING:
+    from fido2.webauthn import (
+        AttestedCredentialData,
+        AuthenticatorTransport,
+        PublicKeyCredentialDescriptor,
+    )
 
 _RECOVERY_CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 # A code is a public lookup ID followed by a secret. The ID selects the one
@@ -90,6 +84,11 @@ def _generate_recovery_codes() -> list[str]:
 
 
 def _to_attested(credential: WebAuthnCredential) -> AttestedCredentialData:
+    # Lazy: keeps fido2 out of API startup until a WebAuthn ceremony runs.
+    from fido2 import cbor
+    from fido2.cose import CoseKey
+    from fido2.webauthn import AttestedCredentialData
+
     return AttestedCredentialData.create(
         credential.aaguid.bytes,
         credential.credential_id,
@@ -98,6 +97,9 @@ def _to_attested(credential: WebAuthnCredential) -> AttestedCredentialData:
 
 
 def _descriptor(credential: WebAuthnCredential) -> PublicKeyCredentialDescriptor:
+    # Lazy: keeps fido2 out of API startup until a WebAuthn ceremony runs.
+    from fido2.webauthn import PublicKeyCredentialDescriptor, PublicKeyCredentialType
+
     return PublicKeyCredentialDescriptor(
         type=PublicKeyCredentialType.PUBLIC_KEY,
         id=credential.credential_id,
@@ -106,6 +108,9 @@ def _descriptor(credential: WebAuthnCredential) -> PublicKeyCredentialDescriptor
 
 
 def _known_transports(values: list[str]) -> list[AuthenticatorTransport]:
+    # Lazy: keeps fido2 out of API startup until a WebAuthn ceremony runs.
+    from fido2.webauthn import AuthenticatorTransport
+
     known = {t.value for t in AuthenticatorTransport}
     return [AuthenticatorTransport(v) for v in values if v in known]
 
@@ -131,7 +136,7 @@ class MfaService:
         requests cannot both pass a credential count check (for example, two
         deletions each leaving "one" key).
         """
-        user_id_column = cast(Any, User.id)
+        user_id_column = User.__table__.c.id
         await self.session.execute(
             select(user_id_column)
             .where(user_id_column == user_id)
@@ -200,7 +205,7 @@ class MfaService:
             )
             await self.session.execute(
                 update(AccessToken)
-                .where(cast(Any, AccessToken.user_id) == user_id)
+                .where(AccessToken.user_id == user_id)
                 .values(mfa_verified_at=None, step_up_verified_at=None)
             )
         await self.session.commit()
@@ -227,7 +232,7 @@ class MfaService:
             delete(MfaRecoveryCode).where(MfaRecoveryCode.user_id == user_id)
         )
         await self.session.execute(
-            delete(AccessToken).where(cast(Any, AccessToken.user_id) == user_id)
+            delete(AccessToken).where(AccessToken.user_id == user_id)
         )
         await self.session.commit()
         return int(getattr(result, "rowcount", 0) or 0)
@@ -245,6 +250,13 @@ class MfaService:
         display_name = (
             " ".join(p for p in (user.first_name, user.last_name) if p) or user.email
         )
+        # Lazy: keeps fido2 out of API startup until a WebAuthn registration begins.
+        from fido2.webauthn import (
+            PublicKeyCredentialUserEntity,
+            ResidentKeyRequirement,
+            UserVerificationRequirement,
+        )
+
         options, state = build_server().register_begin(
             PublicKeyCredentialUserEntity(
                 name=user.email, id=user.id.bytes, display_name=display_name
@@ -266,6 +278,10 @@ class MfaService:
         state = await consume_challenge_state("register", access_token.id)
         if state is None:
             raise MfaVerificationError("Registration expired. Try again.")
+        # Lazy: keeps fido2 out of API startup until a WebAuthn registration completes.
+        from fido2 import cbor
+        from fido2.webauthn import RegistrationResponse
+
         try:
             registration = RegistrationResponse.from_dict(response)
             auth_data = build_server().register_complete(state, registration)
@@ -333,6 +349,9 @@ class MfaService:
         credentials = await self.list_credentials(user.id)
         if not credentials:
             raise MfaVerificationError("No security keys are registered.")
+        # Lazy: keeps fido2 out of API startup until a WebAuthn authentication begins.
+        from fido2.webauthn import UserVerificationRequirement
+
         options, state = build_server().authenticate_begin(
             credentials=[_descriptor(c) for c in credentials],
             user_verification=UserVerificationRequirement.REQUIRED,
@@ -351,6 +370,9 @@ class MfaService:
         # and update see each other's writes.
         await self._lock_user(user.id)
         credentials = await self.list_credentials(user.id)
+        # Lazy: keeps fido2 out of API startup until a WebAuthn authentication completes.
+        from fido2.webauthn import AuthenticationResponse
+
         try:
             authentication = AuthenticationResponse.from_dict(response)
             matched = build_server().authenticate_complete(

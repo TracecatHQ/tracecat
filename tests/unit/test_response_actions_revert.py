@@ -3,11 +3,15 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import WorkflowExecutionStatus
 
 from tracecat.auth.types import Role
-from tracecat.db.models import ResponseAction, Workflow
+from tracecat.cases.event_schemas import ResponseRunEvent
+from tracecat.cases.schemas import CaseCreate, CaseTaskCreate
+from tracecat.cases.service import CasesService, CaseTasksService
+from tracecat.db.models import CaseEvent, ResponseAction, Workflow
 from tracecat.dsl.common import DSLInput
 from tracecat.exceptions import (
     TracecatConflictError,
@@ -26,6 +30,7 @@ from tracecat.response_actions.calls import (
     validate_call_args,
     validate_prompt,
 )
+from tracecat.response_actions.case_events import record_response_dispatch
 from tracecat.response_actions.check_runs import start_check_run
 from tracecat.response_actions.enums import ResponseActionCallKind
 from tracecat.response_actions.revert_runs import start_revert_run
@@ -461,7 +466,7 @@ class _Executions:
         return self.inputs, self.result
 
     def create_workflow_execution_nowait(self, **kwargs: Any) -> dict[str, Any]:
-        wf_exec_id = generate_exec_id(kwargs["wf_id"])
+        wf_exec_id = kwargs.get("wf_exec_id") or generate_exec_id(kwargs["wf_id"])
         self.runs[wf_exec_id] = _Execution(status=WorkflowExecutionStatus.RUNNING)
         self.started.append(kwargs)
         return {
@@ -478,6 +483,66 @@ async def _revert(
         service, cast(WorkflowExecutionsService, executions), wf_exec_id
     )
     return response["wf_exec_id"]
+
+
+async def test_case_response_calls_record_phase_and_source(
+    service: ResponseActionsService,
+) -> None:
+    action, _ = await _delete_database(service)
+    case = await CasesService(service.session, role=service.role).create_case(
+        CaseCreate(
+            summary="Case with a response",
+            description="",
+            status="new",
+            priority="unknown",
+            severity="unknown",
+        )
+    )
+    case_id = case.id
+    task = await CaseTasksService(service.session, role=service.role).create_task(
+        case_id, CaseTaskCreate(title="Respond", response_action_id=action.id)
+    )
+    # A comment-started source has no task correlation. Its verified case
+    # association was recorded by the comment outbox.
+    source_id = generate_exec_id(WorkflowUUID.new(action.id))
+    await record_response_dispatch(
+        service.session,
+        service.role,
+        case_id,
+        ResponseRunEvent(response_action_id=action.id, execution_id=source_id),
+    )
+    await service.session.commit()
+    executions = _Executions(
+        runs={source_id: _Execution()},
+        inputs={"db_instance_id": "db-1"},
+        result={"final_snapshot_id": "snap-1"},
+    )
+    pre_check_id = await _check(
+        service,
+        executions,
+        action,
+        ResponseActionCheckRunCreate(
+            case_task_id=task.id, inputs={"db_instance_id": "db-1"}
+        ),
+    )
+    check_id = await _check(
+        service, executions, action, ResponseActionCheckRunCreate(wf_exec_id=source_id)
+    )
+    revert_id = await _revert(service, executions, source_id)
+    rows = (
+        await service.session.scalars(
+            select(CaseEvent).where(CaseEvent.case_id == case_id)
+        )
+    ).all()
+    dispatches = {row.type.value: row.data for row in rows}
+    assert dispatches["response_action_pre_check"]["execution_id"] == pre_check_id
+    assert "source_execution_id" not in dispatches["response_action_pre_check"]
+    assert dispatches["response_action_post_check"]["execution_id"] == check_id
+    assert dispatches["response_action_post_check"]["source_execution_id"] == source_id
+    assert dispatches["response_action_post_check"]["source_run_id"] == "run-1"
+    assert dispatches["response_action_revert"]["execution_id"] == revert_id
+    assert dispatches["response_action_revert"]["source_execution_id"] == source_id
+    assert dispatches["response_action_revert"]["attempt"] == 1
 
 
 async def test_revert_runs_the_revert_workflow_once(
@@ -873,3 +938,73 @@ async def test_check_rejects_runs_it_cannot_check(
     with pytest.raises(TracecatValidationError, match="no longer be read"):
         await check(wf_exec_id)
     assert len(executions.started) == started
+
+
+def test_build_call_payload_returns_typed_agent_prompt() -> None:
+    from tracecat.response_actions.calls import build_call_payload, call_args_of
+    from tracecat.response_actions.types import BuiltCallPayload, ResponseActionTarget
+
+    target = ResponseActionTarget(
+        agent_preset_id=uuid.uuid4(),
+        prompt="Verify ${{ TRIGGER.host }} with ${{ RUN.result.ticket }}",
+    )
+    call_args = call_args_of(target, ResponseActionCallKind.CHECK)
+    built = build_call_payload(
+        target,
+        call_args,
+        call=ResponseActionCallKind.CHECK,
+        inputs={"host": "db-1"},
+        result={"ticket": "INC-9"},
+        keep_case_task=False,
+    )
+    assert isinstance(built, BuiltCallPayload)
+    assert built.action_args is None
+    assert (
+        built.agent_prompt
+        == "Verify ${{ TRIGGER.inputs.host }} with ${{ TRIGGER.result.ticket }}"
+    )
+    assert built.payload == {"inputs": {"host": "db-1"}, "result": {"ticket": "INC-9"}}
+
+
+def test_append_response_outcome_preserves_isoformat_timestamps() -> None:
+    from datetime import UTC, datetime
+    from unittest.mock import MagicMock
+
+    from tracecat.cases.enums import CaseEventType, ResponseActivityOutcome
+    from tracecat.db.models import CaseEvent
+    from tracecat.response_actions.case_events import _append_response_outcome
+
+    action_id = uuid.uuid4()
+    started = datetime(2026, 4, 1, 12, 0, 0, tzinfo=UTC)
+    finished = datetime(2026, 4, 1, 12, 5, 0, tzinfo=UTC)
+    dispatch = CaseEvent(
+        workspace_id=uuid.uuid4(),
+        case_id=uuid.uuid4(),
+        type=CaseEventType.RESPONSE_ACTION_RUN,
+        data={
+            "response_action_id": str(action_id),
+            "execution_id": "wf-exec-1",
+            "extra_context": "keep-me",
+        },
+        created_at=started,
+    )
+    session = MagicMock()
+    _append_response_outcome(
+        session,
+        dispatch,
+        outcome=ResponseActivityOutcome.SUCCEEDED,
+        observed_at=finished,
+        run_id="run-1",
+        started_at=started,
+        finished_at=finished,
+    )
+    added: CaseEvent = session.add.call_args.args[0]
+    assert added.data == {
+        "response_action_id": str(action_id),
+        "execution_id": "wf-exec-1",
+        "extra_context": "keep-me",
+        "run_id": "run-1",
+        "outcome": "succeeded",
+        "started_at": "2026-04-01T12:00:00+00:00",
+        "finished_at": "2026-04-01T12:05:00+00:00",
+    }

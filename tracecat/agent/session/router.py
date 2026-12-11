@@ -99,6 +99,7 @@ from tracecat.db.models import AgentSession
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatConflictError,
     TracecatNotFoundError,
@@ -182,16 +183,23 @@ async def _require_workspace_chat_entitlement_for_session_tree(
     """Require Workspace Chat access for all related session sources."""
     seen: set[uuid.UUID] = set()
     pending = [agent_session]
+    workspace_chat_verified = False
     while pending:
         current = pending.pop()
         if current.id in seen:
             continue
         seen.add(current.id)
-        await require_workspace_chat_entitlement_for_entity(
-            session=session,
-            role=role,
-            entity_type=AgentSessionEntity(current.entity_type),
-        )
+        entity_type = AgentSessionEntity(current.entity_type)
+        if not (
+            workspace_chat_verified and entity_type == AgentSessionEntity.WORKSPACE_CHAT
+        ):
+            await require_workspace_chat_entitlement_for_entity(
+                session=session,
+                role=role,
+                entity_type=entity_type,
+            )
+            if entity_type == AgentSessionEntity.WORKSPACE_CHAT:
+                workspace_chat_verified = True
         for related_id in (
             current.spawned_by_session_id,
             current.forked_from_session_id,
@@ -203,6 +211,8 @@ async def _require_workspace_chat_entitlement_for_session_tree(
                         "Related session not found in workspace"
                     )
                 pending.append(related)
+    if workspace_chat_verified and isinstance(svc, AgentSessionService):
+        svc.mark_workspace_chat_entitled()
 
 
 async def _build_session_read_with_entitlement(
@@ -1025,6 +1035,11 @@ async def send_message(
     except AgentProviderCredentialsNotFoundError as e:
         # The session exists, but its model can't run until the provider is
         # configured; the message tells the user what to set up.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(e),
+        ) from e
+    except PresetDefaultModelUnavailableError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(e),

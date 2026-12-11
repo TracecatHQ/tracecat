@@ -449,3 +449,341 @@ async def test_get_org_ip_allowlist_applies_default_when_one_setting_row_missing
         assert {IP_ALLOWLIST_ENABLED_KEY, IP_ALLOWLISTS_KEY} in in_key_sets
     finally:
         ip_allowlist_enforcement.clear_ip_allowlist_cache()
+
+
+@pytest.mark.anyio
+async def test_org_allowlist_denial_emits_audit_event(
+    allowlist_stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tracecat.audit.enums import AuditEventStatus
+    from tracecat.auth.types import Role
+
+    org_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    allowlist_stub[str(org_id)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+    _set_client_ip("198.51.100.9")
+
+    create_event = AsyncMock()
+    captured_sink: list[str | None] = []
+    captured_sessions: list[object | None] = []
+
+    @asynccontextmanager
+    async def _fake_audit_with_session(role=None, *, session=None, audit_sink=None):
+        captured_sink.append(audit_sink)
+        captured_sessions.append(session)
+        svc = MagicMock()
+        svc.create_event = create_event
+        yield svc
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement.AuditService,
+        "with_session",
+        _fake_audit_with_session,
+    )
+
+    role = Role(
+        type="user",
+        user_id=user_id,
+        organization_id=org_id,
+        service_id="tracecat-api",
+    )
+    existing_session = MagicMock()
+    with pytest.raises(HTTPException) as exc_info:
+        await ip_allowlist_enforcement.enforce_org_ip_allowlist(
+            org_id, role=role, operation="api_request", session=existing_session
+        )
+    assert exc_info.value.status_code == 403
+    assert captured_sink == ["organization"]
+    assert captured_sessions == [existing_session]
+    create_event.assert_awaited_once_with(
+        resource_type="ip_allowlist",
+        action="deny",
+        resource_id=org_id,
+        status=AuditEventStatus.FAILURE,
+        data={"operation": "api_request"},
+    )
+
+
+@pytest.mark.anyio
+async def test_org_allowlist_allowed_or_bypassed_does_not_emit_audit_event(
+    allowlist_stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tracecat.auth.types import Role
+
+    org_id = uuid.uuid4()
+    allowlist_stub[str(org_id)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+
+    create_event = AsyncMock()
+
+    @asynccontextmanager
+    async def _fake_audit_with_session(role=None, *, session=None, audit_sink=None):
+        svc = MagicMock()
+        svc.create_event = create_event
+        yield svc
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement.AuditService,
+        "with_session",
+        _fake_audit_with_session,
+    )
+
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        organization_id=org_id,
+        service_id="tracecat-api",
+    )
+    _set_client_ip("203.0.113.9")
+    await ip_allowlist_enforcement.enforce_org_ip_allowlist(
+        org_id, role=role, operation="api_request"
+    )
+    _set_client_ip("198.51.100.9")
+    await ip_allowlist_enforcement.enforce_org_ip_allowlist(
+        org_id, bypass=True, role=role, operation="api_request"
+    )
+    create_event.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_platform_admin_allowlist_denial_emits_audit_event(
+    platform_allowlist_stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tracecat.audit.enums import AuditEventStatus
+    from tracecat.auth.types import PlatformRole
+
+    user_id = uuid.uuid4()
+    platform_allowlist_stub["allowlist"] = compile_allowlist(
+        enabled=True, cidrs=["2001:db8::/32"]
+    )
+    _set_client_ip("2001:db9::1")
+
+    create_event = AsyncMock()
+    captured_sink: list[str | None] = []
+
+    @asynccontextmanager
+    async def _fake_audit_with_session(role=None, *, session=None, audit_sink=None):
+        captured_sink.append(audit_sink)
+        svc = MagicMock()
+        svc.create_event = create_event
+        yield svc
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement.AuditService,
+        "with_session",
+        _fake_audit_with_session,
+    )
+
+    role = PlatformRole(type="user", user_id=user_id, service_id="tracecat-api")
+    with pytest.raises(HTTPException) as exc_info:
+        await ip_allowlist_enforcement.enforce_platform_admin_ip_allowlist(
+            role=role, operation="platform_admin_request"
+        )
+    assert exc_info.value.status_code == 403
+    assert captured_sink == ["platform"]
+    create_event.assert_awaited_once_with(
+        resource_type="ip_allowlist",
+        action="deny",
+        resource_id=None,
+        status=AuditEventStatus.FAILURE,
+        data={"operation": "platform_admin_request"},
+    )
+
+
+@pytest.mark.anyio
+async def test_allowlist_denial_still_returns_403_if_audit_fails(
+    allowlist_stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tracecat.auth.types import Role
+
+    org_id = uuid.uuid4()
+    allowlist_stub[str(org_id)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+    _set_client_ip("198.51.100.9")
+
+    @asynccontextmanager
+    async def _broken_audit_with_session(role=None, *, session=None, audit_sink=None):
+        raise RuntimeError("audit sink down")
+        yield
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement.AuditService,
+        "with_session",
+        _broken_audit_with_session,
+    )
+
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        organization_id=org_id,
+        service_id="tracecat-api",
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await ip_allowlist_enforcement.enforce_org_ip_allowlist(org_id, role=role)
+    assert exc_info.value.status_code == 403
+
+
+@pytest.mark.anyio
+async def test_login_allowlist_denial_emits_audit_event_with_auth_method(
+    allowlist_stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tracecat.audit.enums import AuditEventStatus
+    from tracecat.auth import users as auth_users
+
+    org_id = uuid.uuid4()
+    other_org_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    allowlist_stub[str(org_id)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+    allowlist_stub[str(other_org_id)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+    _set_client_ip("198.51.100.9")
+
+    create_event = AsyncMock()
+    captured_sink: list[str | None] = []
+
+    @asynccontextmanager
+    async def _fake_audit_with_session(role=None, *, session=None, audit_sink=None):
+        captured_sink.append(audit_sink)
+        svc = MagicMock()
+        svc.create_event = create_event
+        yield svc
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement.AuditService,
+        "with_session",
+        _fake_audit_with_session,
+    )
+
+    scalars_mock = MagicMock()
+    scalars_mock.all.return_value = [org_id, other_org_id]
+    result_mock = MagicMock()
+    result_mock.scalars.return_value = scalars_mock
+    fake_session = MagicMock()
+    fake_session.execute = AsyncMock(return_value=result_mock)
+
+    @asynccontextmanager
+    async def _fake_auth_session():
+        yield fake_session
+
+    monkeypatch.setattr(
+        auth_users,
+        "get_async_session_auth_context_manager",
+        _fake_auth_session,
+    )
+
+    user = MagicMock()
+    user.id = user_id
+    user.is_superuser = False
+    manager = object.__new__(auth_users.UserManager)
+    manager.logger = MagicMock()
+
+    # Unscoped sign-in (basic/OIDC) must emit to the platform sink only,
+    # never fanning out client metadata to member organizations.
+    with pytest.raises(HTTPException) as exc_info:
+        await manager._enforce_login_ip_allowlist(user, auth_method="basic")
+    assert exc_info.value.status_code == 403
+    assert captured_sink == ["platform"]
+    create_event.assert_awaited_once_with(
+        resource_type="ip_allowlist",
+        action="deny",
+        resource_id=None,
+        status=AuditEventStatus.FAILURE,
+        data={"operation": "sign_in", "auth_method": "basic"},
+    )
+
+    # Explicit org-scoped sign-in (SAML) emits to that organization's sink.
+    create_event.reset_mock()
+    captured_sink.clear()
+    with pytest.raises(HTTPException) as exc_info:
+        await manager._enforce_login_ip_allowlist(
+            user, organization_id=org_id, auth_method="saml"
+        )
+    assert exc_info.value.status_code == 403
+    assert captured_sink == ["organization"]
+    create_event.assert_awaited_once_with(
+        resource_type="ip_allowlist",
+        action="deny",
+        resource_id=org_id,
+        status=AuditEventStatus.FAILURE,
+        data={"operation": "sign_in", "auth_method": "saml"},
+    )
+
+
+@pytest.mark.anyio
+async def test_denial_audit_includes_http_method_and_redacted_request_path(
+    allowlist_stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from starlette.requests import Request
+
+    from tracecat.audit.sanitization import sanitize_audit_metadata
+    from tracecat.audit.types import AuditMetadataValue
+    from tracecat.auth.types import Role
+    from tracecat.middleware.request import build_request_audit_context
+
+    org_id = uuid.uuid4()
+    allowlist_stub[str(org_id)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+
+    scope = {
+        "type": "http",
+        "method": "post",
+        "path": "/agent/channel-links/secret-link-token/sign-in",
+        "headers": [
+            (b"x-forwarded-for", b"198.51.100.42"),
+            (b"user-agent", b"curl/8.7.1"),
+        ],
+        "client": ("127.0.0.1", 12345),
+    }
+    audit_ctx = build_request_audit_context(Request(scope))
+    assert audit_ctx.http_method == "POST"
+    assert audit_ctx.request_path == "/agent/channel-links/[redacted]/sign-in"
+
+    captured_data: list[dict[str, AuditMetadataValue] | None] = []
+
+    @asynccontextmanager
+    async def _fake_audit_with_session(role=None, *, session=None, audit_sink=None):
+        svc = MagicMock()
+
+        async def _capture_event(**kwargs):
+            captured_data.append(sanitize_audit_metadata(kwargs.get("data")))
+
+        svc.create_event = AsyncMock(side_effect=_capture_event)
+        yield svc
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement.AuditService,
+        "with_session",
+        _fake_audit_with_session,
+    )
+
+    role = Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        organization_id=org_id,
+        service_id="tracecat-api",
+    )
+    token = ctx_request_audit.set(audit_ctx)
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            await ip_allowlist_enforcement.enforce_org_ip_allowlist(
+                org_id, role=role, operation="channel_link"
+            )
+    finally:
+        ctx_request_audit.reset(token)
+
+    assert exc_info.value.status_code == 403
+    assert captured_data == [
+        {
+            "operation": "channel_link",
+            "http_method": "POST",
+            "request_path": "/agent/channel-links/[redacted]/sign-in",
+        }
+    ]

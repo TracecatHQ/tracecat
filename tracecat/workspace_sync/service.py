@@ -98,6 +98,7 @@ from tracecat.workspace_sync.adapters import (
 from tracecat.workspace_sync.adapters.base import (
     ResourceDependencyRefs,
     SyncMappingService,
+    WorkspaceSpecField,
 )
 from tracecat.workspace_sync.adapters.bundled import BundledManifestAdapter
 from tracecat.workspace_sync.adapters.event_source import (
@@ -514,7 +515,7 @@ class WorkspaceSyncService(SyncMappingService):
         managed one still export with the reference as written. The
         customer's repository just never holds the managed definition.
         """
-        if self.is_managed_rollout:
+        if self.is_managed_writer:
             return projection
         managed = await self._managed_ids_by_type()
         if not managed:
@@ -583,7 +584,9 @@ class WorkspaceSyncService(SyncMappingService):
         Returns:
             The filtered snapshot and the repository paths that were skipped.
         """
-        if self.is_managed_rollout:
+        # A managed writer owns every managed row in its workspace: rollouts
+        # and the content pack never share one (spec 13a).
+        if self.is_managed_writer:
             return snapshot, []
         # Held until the caller's transaction ends, so no rollout can claim a
         # resource between this check and the import that follows it.
@@ -2274,9 +2277,9 @@ class WorkspaceSyncService(SyncMappingService):
             resource_ids=_resource_type_selection_from_spec(target_spec),
             include_schedules=sync_schedules,
             create_missing_mappings=False,
-            # A rollout target's own unpublished workflows are not part of
+            # A managed target's own unpublished workflows are not part of
             # the package and must not block its preview.
-            skip_unpublished=self.is_managed_rollout,
+            skip_unpublished=self.is_managed_writer,
         )
         current_spec = _rekey_adopted_resources(current_projection.spec, target_spec)
         target_presets = dict(target_spec.agent_presets)
@@ -2299,6 +2302,15 @@ class WorkspaceSyncService(SyncMappingService):
                 }
             )
         target_spec = target_spec.model_copy(update={"agent_presets": target_presets})
+        # Compare each incoming spec as importing it would store it.
+        target_spec = target_spec.model_copy(
+            update={
+                adapter.spec_attr: await adapter.normalize_for_pull(
+                    self, adapter.specs(target_spec)
+                )
+                for adapter in WORKSPACE_RESOURCE_ADAPTERS
+            }
+        )
         target_paths = plan_resource_paths(target_spec, fixed=snapshot.paths)
         target_files = self._files_from_spec(
             manifest=WorkspaceManifest(),
@@ -3256,7 +3268,7 @@ def _rekey_adopted_resources(
     an incoming one, even under a different source id. Keying it the same way
     makes the pull preview show that resource as modified, not added.
     """
-    rekeyed: dict[str, dict[str, BaseModel]] = {}
+    rekeyed: dict[WorkspaceSpecField, dict[str, BaseModel]] = {}
     for adapter in WORKSPACE_RESOURCE_ADAPTERS:
         if not adapter.adopts_by_import_identity:
             continue
@@ -3277,7 +3289,11 @@ def _rekey_adopted_resources(
                 continue
             local[source_id] = local.pop(local_id).model_copy(update={"id": source_id})
             rekeyed[adapter.spec_attr] = local
-    return current.model_copy(update=rekeyed) if rekeyed else current
+    if not rekeyed:
+        return current
+    return current.model_copy(
+        update={str(field): specs for field, specs in rekeyed.items()}
+    )
 
 
 def _has_dependency_refs(refs: ResourceDependencyRefs) -> bool:

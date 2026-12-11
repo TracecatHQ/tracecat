@@ -93,7 +93,7 @@ function RequestedColumnsProbe() {
   const { cases } = useCases({
     autoRefresh: false,
     fieldIds: ["priority_reason"],
-    includeDurations: true,
+    durationDefinitionIds: ["time-to-close", "time-to-triage", "time-to-close"],
   })
 
   return <span data-testid="rows">{cases.length}</span>
@@ -366,6 +366,10 @@ describe("useCases", () => {
           include_durations: true,
         }),
       })
+    )
+    // An API pod from the previous release rejects unknown request fields.
+    expect(mockSearchCases.mock.calls[0][0].requestBody).not.toHaveProperty(
+      "duration_definition_ids"
     )
   })
 

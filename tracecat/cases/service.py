@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from typing import cast as typing_cast
 
-import orjson
 import sqlalchemy as sa
 from asyncpg import UndefinedColumnError
 from pydantic import ValidationError
@@ -128,6 +127,8 @@ from tracecat.cases.schemas import (
     CaseTaskCreate,
     CaseTaskUpdate,
     CaseUpdate,
+    ClosureRequirementsDetail,
+    SubCaseClosureRequirementsDetail,
     _normalize_case_field_read_type,
 )
 from tracecat.cases.search_adapters import legacy_case_filters
@@ -155,7 +156,7 @@ from tracecat.change_sets.values import (
 )
 from tracecat.core.json_patch import json_patch
 from tracecat.custom_fields import CustomFieldsService
-from tracecat.custom_fields.schemas import CustomFieldUpdate
+from tracecat.custom_fields.schemas import CustomFieldCreate, CustomFieldUpdate
 from tracecat.custom_fields.types import CustomFieldColumn
 from tracecat.db.models import (
     AgentPreset,
@@ -1059,13 +1060,10 @@ class CasesService(BaseWorkspaceService):
                     missing_dropdowns.append(defn.name)
 
         if missing_fields or missing_dropdowns:
-            detail = orjson.dumps(
-                {
-                    "code": "closure_requirements_not_met",
-                    "missing_fields": missing_fields,
-                    "missing_dropdowns": missing_dropdowns,
-                }
-            ).decode()
+            detail = ClosureRequirementsDetail(
+                missing_fields=missing_fields,
+                missing_dropdowns=missing_dropdowns,
+            ).model_dump_json()
             raise TracecatValidationError(detail)
 
     @require_scope("case:update")
@@ -1361,15 +1359,12 @@ class CasesService(BaseWorkspaceService):
                     continue
                 if missing := await self._missing_closure_fields(sub_case, None):
                     raise TracecatValidationError(
-                        orjson.dumps(
-                            {
-                                "code": "closure_requirements_not_met",
-                                "case_id": str(sub_case.id),
-                                "case_short_id": sub_case.short_id,
-                                "missing_fields": missing,
-                                "missing_dropdowns": [],
-                            }
-                        ).decode()
+                        SubCaseClosureRequirementsDetail(
+                            case_id=str(sub_case.id),
+                            case_short_id=sub_case.short_id,
+                            missing_fields=missing,
+                            missing_dropdowns=[],
+                        ).model_dump_json()
                     )
         for sub_case in sub_cases:
             old_status = sub_case.status
@@ -1871,9 +1866,8 @@ class CasesService(BaseWorkspaceService):
         await self.events.create_event(
             case=case,
             event=CaseDeletedEvent(snapshot=snapshot),
-            # Nothing is left for a triggered workflow or a duration to read.
+            # Nothing is left for a triggered workflow to read.
             publish_case_trigger=False,
-            sync_durations=False,
         )
         return orphaned
 
@@ -1992,7 +1986,7 @@ class CaseFieldsService(CustomFieldsService):
         )
 
     @require_scope("case:create")
-    async def create_field(self, params: CaseFieldCreate) -> None:  # type: ignore[override]  # ty: ignore[incompatible-method-override]
+    async def create_field(self, params: CustomFieldCreate) -> None:
         """Create a new case field column and update the schema.
 
         Extends the parent to persist the optional ``kind`` metadata
@@ -2003,19 +1997,25 @@ class CaseFieldsService(CustomFieldsService):
         params.nullable = True
         await self.editor.create_column(params)
 
+        display_name = (
+            params.display_name
+            if isinstance(params, CaseFieldCreate) and params.display_name
+            else params.name
+        )
         field_def: dict[str, Any] = {
             "type": params.type.value,
-            "display_name": params.display_name or params.name,
+            "display_name": display_name,
         }
 
         if params.type in (SqlType.SELECT, SqlType.MULTI_SELECT) and params.options:
             field_def["options"] = normalize_column_options(params.options)
 
-        if params.kind is not None:
-            field_def["kind"] = params.kind.value
+        if isinstance(params, CaseFieldCreate):
+            if params.kind is not None:
+                field_def["kind"] = params.kind.value
 
-        if params.required_on_closure:
-            field_def["required_on_closure"] = True
+            if params.required_on_closure:
+                field_def["required_on_closure"] = True
 
         await self._update_field_schema(params.name, field_def)
         await self.session.commit()
@@ -2638,18 +2638,24 @@ class CaseCommentsService(BaseWorkspaceService):
         content: str,
         wf_exec_id: str | None = None,
     ) -> CommentCreatedEvent | CommentReplyCreatedEvent:
-        kwargs = {
-            "comment_id": comment_id,
-            "parent_id": parent_id,
-            "thread_root_id": self._thread_root_id(
-                comment_id=comment_id, parent_id=parent_id
-            ),
-            "content": content,
-            "wf_exec_id": wf_exec_id,
-        }
+        thread_root_id = self._thread_root_id(
+            comment_id=comment_id, parent_id=parent_id
+        )
         if parent_id is None:
-            return CommentCreatedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
-        return CommentReplyCreatedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
+            return CommentCreatedEvent(
+                comment_id=comment_id,
+                parent_id=parent_id,
+                thread_root_id=thread_root_id,
+                content=content,
+                wf_exec_id=wf_exec_id,
+            )
+        return CommentReplyCreatedEvent(
+            comment_id=comment_id,
+            parent_id=parent_id,
+            thread_root_id=thread_root_id,
+            content=content,
+            wf_exec_id=wf_exec_id,
+        )
 
     def _comment_updated_event(
         self,
@@ -2660,19 +2666,26 @@ class CaseCommentsService(BaseWorkspaceService):
         new_content: str,
         wf_exec_id: str | None = None,
     ) -> CommentUpdatedEvent | CommentReplyUpdatedEvent:
-        kwargs = {
-            "comment_id": comment_id,
-            "parent_id": parent_id,
-            "thread_root_id": self._thread_root_id(
-                comment_id=comment_id, parent_id=parent_id
-            ),
-            "old_content": old_content,
-            "new_content": new_content,
-            "wf_exec_id": wf_exec_id,
-        }
+        thread_root_id = self._thread_root_id(
+            comment_id=comment_id, parent_id=parent_id
+        )
         if parent_id is None:
-            return CommentUpdatedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
-        return CommentReplyUpdatedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
+            return CommentUpdatedEvent(
+                comment_id=comment_id,
+                parent_id=parent_id,
+                thread_root_id=thread_root_id,
+                old_content=old_content,
+                new_content=new_content,
+                wf_exec_id=wf_exec_id,
+            )
+        return CommentReplyUpdatedEvent(
+            comment_id=comment_id,
+            parent_id=parent_id,
+            thread_root_id=thread_root_id,
+            old_content=old_content,
+            new_content=new_content,
+            wf_exec_id=wf_exec_id,
+        )
 
     def _comment_deleted_event(
         self,
@@ -2684,20 +2697,28 @@ class CaseCommentsService(BaseWorkspaceService):
         content: str,
         wf_exec_id: str | None = None,
     ) -> CommentDeletedEvent | CommentReplyDeletedEvent:
-        kwargs = {
-            "content": content,
-            "comment_id": comment_id,
-            "parent_id": parent_id,
-            "thread_root_id": self._thread_root_id(
-                comment_id=comment_id, parent_id=parent_id
-            ),
-            "delete_mode": delete_mode,
-            "author_id": author_id,
-            "wf_exec_id": wf_exec_id,
-        }
+        thread_root_id = self._thread_root_id(
+            comment_id=comment_id, parent_id=parent_id
+        )
         if parent_id is None:
-            return CommentDeletedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
-        return CommentReplyDeletedEvent(**kwargs)  # ty: ignore[invalid-argument-type]
+            return CommentDeletedEvent(
+                content=content,
+                comment_id=comment_id,
+                parent_id=parent_id,
+                thread_root_id=thread_root_id,
+                delete_mode=delete_mode,
+                author_id=author_id,
+                wf_exec_id=wf_exec_id,
+            )
+        return CommentReplyDeletedEvent(
+            content=content,
+            comment_id=comment_id,
+            parent_id=parent_id,
+            thread_root_id=thread_root_id,
+            delete_mode=delete_mode,
+            author_id=author_id,
+            wf_exec_id=wf_exec_id,
+        )
 
     def _comment_audit_data(
         self,
@@ -2784,6 +2805,7 @@ class CaseCommentsService(BaseWorkspaceService):
                 alias=None,
                 action_response_action_id=response_action.id,
                 action_name=response_action.action_name,
+                response_action_id=response_action.id,
             )
         if response_action.agent_preset_id is not None:
             return CommentRunTarget(
@@ -2792,6 +2814,7 @@ class CaseCommentsService(BaseWorkspaceService):
                 alias=None,
                 action_response_action_id=response_action.id,
                 action_name=None,
+                response_action_id=response_action.id,
             )
         workflow = response_action.workflow
         if workflow is None:
@@ -2806,6 +2829,7 @@ class CaseCommentsService(BaseWorkspaceService):
             alias=workflow.alias,
             action_response_action_id=None,
             action_name=None,
+            response_action_id=response_action.id,
         )
 
     async def _audit_comment_event(
@@ -3328,6 +3352,7 @@ class CaseCommentsService(BaseWorkspaceService):
                 CaseCommentWorkflowTrigger(
                     workflow_id=workflow.id,
                     response_action_id=workflow.action_response_action_id,
+                    case_activity_response_action_id=workflow.response_action_id,
                     wf_exec_id=wf_exec_id,
                     comment_id=comment.id,
                     parent_id=comment.parent_id,

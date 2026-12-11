@@ -44,11 +44,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Forward the request to the FastAPI backend
-  const headers = new Headers({
-    "x-tracecat-service-key": process.env.TRACECAT__SERVICE_KEY!,
-    "x-tracecat-role-type": "service",
-    "x-tracecat-role-service-id": "tracecat-ui",
-  })
+  const headers = new Headers()
   forwardClientAttributionHeaders(request.headers, headers)
   const backendResponse = await fetch(backendUrl.toString(), {
     method: "POST",

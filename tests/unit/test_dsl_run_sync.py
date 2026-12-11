@@ -10,6 +10,7 @@ import threading
 import uuid
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -153,7 +154,19 @@ def test_run_sync_cancels_loop_task_on_injected_thread_cancel(
 
     coro_started = threading.Event()
     coro_cancelled = threading.Event()
+    polling = threading.Event()
     worker_exc: list[BaseException] = []
+
+    # Inject only once run_sync polls its future: before that, the coroutine
+    # can already be running on the loop while the worker thread hasn't stored
+    # the future yet, and the injected error would bypass task cancellation.
+    real_wait = action.concurrent.futures.wait
+
+    def wait_and_flag(*args: Any, **kwargs: Any) -> Any:
+        polling.set()
+        return real_wait(*args, **kwargs)
+
+    monkeypatch.setattr(action.concurrent.futures, "wait", wait_and_flag)
 
     async def wait_forever() -> None:
         coro_started.set()
@@ -172,6 +185,7 @@ def test_run_sync_cancels_loop_task_on_injected_thread_cancel(
     thread = threading.Thread(target=worker)
     thread.start()
     assert coro_started.wait(timeout=5.0)
+    assert polling.wait(timeout=5.0)
     assert thread.ident is not None
 
     # Inject TemporalCancelledError the same way Temporal's threaded activity worker does.

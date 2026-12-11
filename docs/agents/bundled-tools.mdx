@@ -1,0 +1,102 @@
+---
+title: "Bundled tools"
+description: "Default sandbox CLI and runtime tools included with every agent, versus opt-in Tracecat registry actions."
+---
+
+<Badge icon="github" color="gray" size="lg" shape="pill">Open source</Badge>
+
+Tracecat separates the tools every agent gets by default from registry actions you opt into:
+
+- Default sandbox tools: preinstalled CLI binaries and built-in shell and file tools run inside the agent's Linux sandbox. Every preset agent and chat session gets them automatically, and they do not count toward the 128-tool preset limit.
+- Opt-in registry actions (UDF tools): Tracecat ships `core.*` and `ai.*` actions in the action registry that run on the Tracecat executor with access to workspace data, secrets, tunnels, and approval rules. Preset agents start with none attached; opt in from the preset's `Tools` tab or a skill's `metadata.tools`.
+
+## CLI tools bundled in the image
+
+Every agent runs inside a Linux sandbox with preinstalled command-line binaries. You do not need to enable these tools in the `Tools` tab.
+
+The sandbox isolates outbound network access by default. Offline tools work in every run; tools that reach remote hosts (`curl`, `wget`, `ssh`, `ping`, `duckdb` over `httpfs`, or `uvx` and `npx` downloading packages) require `Internet access` on the preset.
+
+### Data querying and structured text
+
+| Tool | Purpose | Details |
+| --- | --- | --- |
+| `duckdb` | Local SQL over CSV, JSON, NDJSON, Parquet, and `.duckdb` files | Preloads `json`, `httpfs`, `inet`, and `fts` extensions on every invocation; defaults to `async_threads = 4` |
+| `jq` | Query and transform JSON | Filter, reshape, and extract fields from JSON payloads and logs |
+| `yq` | Query and transform structured files | Supports YAML, JSON, XML, TOML, and CSV |
+| `rg` | Fast recursive regex search (`ripgrep`) | Search logs, configs, and workspace files |
+
+### Static analysis, forensics, and archives
+
+| Tool | Purpose | Details |
+| --- | --- | --- |
+| `yr` | YARA-X rule scanning and compilation | Bundles the compiled YARA Forge core ruleset at `/usr/local/share/yara-forge/yara-rules-core.yarc` (with source rules at `.yar`); defaults to 4 threads |
+| `betterleaks` | Offline secret and credential scanning | Scan files and directories for leaked tokens, keys, and credentials |
+| `file` | File type and MIME detection | Identifies formats from `libmagic` signatures instead of filename extensions |
+| `ssdeep` | Fuzzy hashing | Computes context-triggered piecewise hashes for binary similarity |
+| `7z` | Archive inspection and extraction (`7zip`) | Inspects and extracts ZIP, 7z, tar, and password-protected archives |
+| `xxd` | Hex dump and reverse conversion | Inspects raw bytes and reconstructs binary payloads |
+
+### Runtimes and utilities
+
+| Tool | Purpose | Details |
+| --- | --- | --- |
+| `python3`, `python` | Python 3.12 runtime | Local scripting and data processing; includes `orjson` |
+| `uv`, `uvx` | Python package and tool runner | Runs local Python tooling and `stdio` MCP servers |
+| `node`, `npm`, `npx` | Node.js runtime and package runner | Runs JavaScript tooling and `stdio` MCP servers |
+| `git` | Version control | Inspects repositories, diffs, and commit history |
+| `curl`, `wget` | HTTP requests and downloads | Requires `Internet access` for external hosts |
+| `ssh`, `scp`, `sftp` | OpenSSH client utilities | Requires `Internet access` for external hosts |
+| `ping` | ICMP reachability checks (`iputils-ping`) | Requires `Internet access` for external hosts |
+
+Standard Debian shell and POSIX utilities (`bash`, `grep`, `find`, `sed`, `awk`, `sort`, `uniq`, `tar`, `gzip`, `sha256sum`, `base64`) are also available in the sandbox.
+
+## Built-in runtime tools
+
+The agent runtime provides built-in sandbox tools for shell execution and file operations (`Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep` — exposed as `bash`, `read`, `write`, `edit`, `grep`, `find`, `ls` in the Enterprise runtime).
+
+When you enable `Internet access` on the preset, the runtime also enables built-in web search and page fetch tools (`WebSearch` and `WebFetch`).
+
+## Opt-in registry actions
+
+Preset agents start with zero registry actions attached. Tracecat ships `core.*` and `ai.*` Python UDFs in the action registry as opt-in tools that you attach per preset or chat session.
+
+Unlike CLI tools, registry actions execute outside the sandbox on the Tracecat executor, so they can read and write workspace data, inject [secrets and variables](/agents/secrets-variables) server-side, route requests through [tunnels](/manage-platform/tunnels), and pause for [human-in-the-loop approvals](/agents/human-in-the-loop).
+
+Only chat sessions without a preset pre-attach default registry actions: [Workspace chat](/agents/workspace-chat) includes `core.cases.*`, `core.table.*`, `core.workflow.*`, and `ai.agent.*` (plus `core.forms.list_forms`, `core.forms.get_form`, and `core.forms.update_form` when Forms is enabled), filtered by your workspace role's scopes, and case chat includes 5 `core.cases.*` actions. Request, transform, and DuckDB registry actions are opt-in on every surface and are never attached by default.
+
+Attach opt-in registry actions from a preset's `Tools` tab, a skill's [`metadata.tools`](/agents/skills#declare-tools-in-frontmatter), or the Workspace chat `Tools` picker. Each attached action counts toward the 128-tool preset limit.
+
+`core.script.run_python` is excluded from agents because agents run Python directly in the sandbox with `python3`.
+
+| Category | Actions | Default on | Use for |
+| --- | --- | --- | --- |
+| Cases | `core.cases.*` | Workspace chat (7 actions), case chat (5 actions) | Create, search, aggregate, and update cases, comments, tasks, attachments, tags, sub-cases, linked rows, and case types. See [Cases](/automations/core-actions/case-actions/cases) |
+| Tables | `core.table.*` | Workspace chat (17 actions) | Manage tables and columns; lookup, search, semantic search, aggregate, insert, update, delete, and download rows. See [Tables](/automations/core-actions/memory-actions/tables) |
+| Workflows | `core.workflow.*` | Workspace chat (13 actions) | Run workflows, check execution status, list runs, and inspect or edit workflow definitions. See [Run subflow](/automations/core-actions/workflow-actions/run-subflow) |
+| Agents and skills | `ai.agent.*`, `ai.skill.*` | Workspace chat (4 `ai.agent.*` preset actions) | Create, read, update, and version agent presets and skills. See [Skills](/agents/skills) |
+| Forms | `core.forms.*` (Enterprise) | Workspace chat when Forms is enabled (3 authoring actions) | List and update forms, inspect or delete submissions, and download uploaded files. See [Forms](/automations/core-actions/form-actions/forms) |
+| DuckDB | `core.duckdb.execute_sql` | Opt-in only | Run in-process DuckDB SQL over S3 using the workspace `amazon_s3` secret and IAM `role_arn` chaining without exposing AWS credentials to the sandbox |
+| HTTP, SQL, SSH, gRPC, email | `core.http_request`, `core.http_poll`, `core.http_paginate`, `core.sql.execute_query`, `core.ssh.execute_command`, `core.grpc.request`, `core.send_email_smtp` | Opt-in only | Make authenticated outbound requests with server-side secret injection and tunnel routing. See [HTTP](/automations/core-actions/request-actions/http) and [SQL](/automations/core-actions/request-actions/sql) |
+| Data transforms | `core.transform.*` | Opt-in only | Reshape, filter, map, deduplicate, flatten JSON, and evaluate JSONPath expressions. See [Data transforms](/automations/core-actions/transform-actions/data-transforms) |
+
+### Scoped resource tools
+
+When you bind a table or case in the preset's `Resources` tab (or in a skill's `metadata.resources`), Tracecat generates scoped registry tools locked to that resource:
+
+- Read-only table: `search_rows` and `lookup_rows`
+- Writable table: adds `insert_row` and `update_row`
+- Read-only case: `get` and `list_comments`
+- Writable case: adds `update` and `add_comment`
+
+## When to use CLI tools vs opt-in registry actions
+
+- Use default CLI tools (`duckdb`, `jq`, `yq`, `rg`, `yr`, `betterleaks`, `python3`) for local file processing, log and archive triage, static analysis, and ad-hoc scripting inside the sandbox.
+- Attach opt-in registry actions (`core.*`, `ai.*`, and integration `tools.*`) when the agent needs workspace data (cases, tables, workflows), server-side secret injection, S3 credentials (`core.duckdb.execute_sql`), private tunnel routing, or per-tool approval gates.
+
+## Related pages
+
+- See [AI preset agent](/agents/ai-preset-agent) to attach tools, skills, subagents, and resources to a preset.
+- See [Workspace chat](/agents/workspace-chat) for the default tool set and picker in workspace chat.
+- See [Skills](/agents/skills) to declare reusable tool sets in `SKILL.md` frontmatter.
+- See [Secrets and variables](/agents/secrets-variables) to pass credentials to preset UDF tool calls without exposing them to the model.
+- See [Human-in-the-loop](/agents/human-in-the-loop) to require approval before a UDF or MCP tool runs.

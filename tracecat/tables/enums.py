@@ -45,3 +45,9 @@ class RowChangeOperation(StrEnum):
     INSERT = "insert"
     UPDATE = "update"
     DELETE = "delete"
+
+
+class TableErrorCode(StrEnum):
+    """Machine-readable error codes raised by table services."""
+
+    RESERVED_BUILTIN_PREFIX = "reserved_builtin_prefix"

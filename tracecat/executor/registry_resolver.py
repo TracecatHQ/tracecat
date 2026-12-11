@@ -30,6 +30,7 @@ from tracecat.db.models import (
     RegistryVersion,
 )
 from tracecat.exceptions import EntitlementRequired, RegistryError
+from tracecat.executor.platform_errors import raise_if_transient_db_error
 from tracecat.executor.schemas import ActionImplementation
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
@@ -222,8 +223,12 @@ async def _resolve_version_id(
         if organization_id is None
         else get_async_session_tenant_context_manager(organization_id=organization_id)
     )
-    async with session_cm as session:
-        return await _fetch_version_id(session, origin, version, organization_id)
+    try:
+        async with session_cm as session:
+            return await _fetch_version_id(session, origin, version, organization_id)
+    except Exception as exc:
+        raise_if_transient_db_error(exc)
+        raise
 
 
 async def _fetch_manifest_json(
@@ -263,8 +268,14 @@ async def _load_manifest_entry(
         if organization_id is None
         else get_async_session_tenant_context_manager(organization_id=organization_id)
     )
-    async with session_cm as session:
-        manifest_json = await _fetch_manifest_json(session, version_id, organization_id)
+    try:
+        async with session_cm as session:
+            manifest_json = await _fetch_manifest_json(
+                session, version_id, organization_id
+            )
+    except Exception as exc:
+        raise_if_transient_db_error(exc)
+        raise
 
     manifest = await asyncio.to_thread(parse_registry_manifest_json, manifest_json)
 
@@ -355,12 +366,16 @@ def _custom_registry_entitlement_key_builder(
 )
 async def _has_custom_registry_entitlement(organization_id: OrganizationID) -> bool:
     """Check whether an organization can execute custom registry actions."""
-    async with get_async_session_context_manager() as session:
-        return await is_org_entitled(
-            session,
-            organization_id,
-            Entitlement.CUSTOM_REGISTRY,
-        )
+    try:
+        async with get_async_session_context_manager() as session:
+            return await is_org_entitled(
+                session,
+                organization_id,
+                Entitlement.CUSTOM_REGISTRY,
+            )
+    except Exception as exc:
+        raise_if_transient_db_error(exc)
+        raise
 
 
 async def _require_custom_registry_entitlement_if_needed(

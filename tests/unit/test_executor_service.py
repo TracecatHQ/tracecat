@@ -1910,7 +1910,8 @@ async def test_loop_context_mints_tunnel_token_per_item(mocker) -> None:
         workspace_id=UUID(int=2),
         gateway_ip="10.0.0.1",
         gateway_port=8080,
-        gateway_key="loop-gateway-key",
+        gateway_key=b"loop-gateway-key",
+        legacy_claims=True,
     )
     resolve_target = mocker.patch.object(
         executor_service,

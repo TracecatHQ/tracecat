@@ -80,6 +80,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "agent_channel_bot",
     "agent_channel_route",
     "agent_session_thread",
+    "agent_session_usage",
     "agent_preset_version",
     "agent_folder",
     "agent_tag",
@@ -134,7 +135,11 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "case_event_change",
     "table_row_change",
     "response_action_check",
+    "case_response_execution",
     "response_action_revert",
+    "trigger_extension_config",
+    "trigger_emission_receipt",
+    "trigger_dispatch_outcome",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (
@@ -157,6 +162,7 @@ POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
     "mcp_client_connection",
     "agent_model_access",
     "workspace_secret_store_authorization",
+    "agent_usage_event",
 )
 
 SPECIAL_TENANT_POLICY_TABLES = frozenset(
@@ -280,6 +286,8 @@ GLOBAL_TABLES: dict[str, str] = {
     "platform_registry_index": "Platform registry shared by every organization.",
     "platform_secret": "Platform-owned secrets, read only by platform code.",
     "platform_settings": "Platform-wide settings shared by every organization.",
+    "tunnel_ca": "One tunnel CA per installation; signs every organization's agents.",
+    "tunnel_server_status": "One tunnel server per installation reports every agent.",
 }
 
 CURRENT_WORKSPACE_SCOPED_TABLES = (

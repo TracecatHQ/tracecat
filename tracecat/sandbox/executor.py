@@ -347,7 +347,11 @@ def _missing_nsjail_result_message(
             return "Sandbox policy blocked the workload"
         case SandboxErrorCode.RESOURCE_LIMIT_EXCEEDED:
             return "Sandbox workload exceeded a resource limit"
-        case SandboxErrorCode.WORKLOAD_FAILURE | SandboxErrorCode.TIMEOUT:
+        case (
+            SandboxErrorCode.WORKLOAD_FAILURE
+            | SandboxErrorCode.TIMEOUT
+            | SandboxErrorCode.PLATFORM_GATEWAY_UNAVAILABLE
+        ):
             return "Sandbox workload exited without producing a result"
 
 

@@ -246,6 +246,7 @@ class TestManagedTunnels:
         assert tunnel.managed is True
         assert tunnel.endpoint == SETTINGS.endpoint
         assert tunnel.client_id == "olm-id"
+        assert tunnel.encrypted_client_secret is not None
         assert (
             decrypt_value(tunnel.encrypted_client_secret, key=get_db_encryption_key())
             == b"olm-secret"

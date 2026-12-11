@@ -20,7 +20,7 @@ def id_to_short(id: UUID, prefix: str) -> str:
     Returns:
         str: Prefixed base62 encoded string, padded to 22 characters
     """
-    suffix = base62.b62encode(cast(int, id.int))
+    suffix = base62.b62encode(id.int)
     # Pad to 22 characters which is the maximum length needed for a UUID
     padded_suffix = suffix.zfill(22)
     return f"{prefix}{padded_suffix}"

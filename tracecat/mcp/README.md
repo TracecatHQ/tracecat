@@ -350,13 +350,17 @@ once the chain reaches the maximum length (10).
 ## Case search
 
 - `search_cases(..., search_mode="full_text", cap_broad_matches=True, include_count=False)` ranks only the 10,000 newest matches when a keyword matches more cases than that, in relevance order. Broad keywords then return in milliseconds instead of seconds at large case counts, but older matches are left out. Pass `order_by` (for example `created_at`) to page through every match, and pass the flag again with each cursor. `include_count`'s `total_estimate` stays exact, so it still reads every match.
+- `search_cases(..., include_durations=True, duration_definition_ids=[...])` computes only those duration definitions for each case; omit `duration_definition_ids` to compute every definition. Durations need the case add-ons entitlement: without it, `include_durations=True` returns no durations. Durations are computed from case events on each call, so asking for fewer definitions is cheaper. Each case has one duration per definition, in definition order (oldest first); a duration's `id` and `definition_id` are both its definition's ID.
 
 ## Case verdict
 
 - `create_case(..., verdict=None)` and `update_case(..., verdict=None)` take an OCSF Incident Finding verdict: `unknown`, `false_positive`, `true_positive`, `disregard`, `suspicious`, `benign`, or `test`. Cases have no verdict until one is set; pass `verdict="none"` to `update_case` to clear it.
 - `search_cases(filters=...)` and `order_by="verdict"` filter and sort by verdict. Use `{"field": "verdict", "op": "is_null"}` for cases without a verdict.
+- `search_cases(..., exclude_tags=[...], exclude_assignee_id=[...], exclude_dropdown=[...], created_time_of_day={"start": "09:00", "end": "17:00", "timezone": "America/New_York"})` excludes matching tags, assignees (including `"me"` or `"unassigned"`), or dropdown options (keeping untagged/unassigned/unset cases unless explicitly excluded), and filters cases by daily local creation time of day (supporting overnight ranges where `start > end`).
 
 ## Case activity
+
+- Response runs, pre-response checks, post-response checks, and revert attempts on a case each record a dispatch and a separate outcome. Both identify the response action and execution; post-checks and reverts also identify the source execution and Temporal run, and reverts record the attempt number. The outcome records Temporal start and finish times when available; `start_unconfirmed` means Temporal never confirmed the start within the reconciliation window. These events do not change the state returned by `get_case_state_at`.
 
 - `list_case_events(workspace_id, case_id)` needs `case:read` and returns each event's `actor`. `actor_type` is `user`, `agent` (a Tracecat agent session or an external MCP client), `service_account` or `system` for every change recorded since actors were tracked; older events read as `user` when they had a `user_id` (even if a workflow or agent made them), otherwise `unknown`, with `via` `workflow` and `wf_exec_id` when they recorded a run. `via` says how the actor made the change: `workflow` (a workflow action running as the actor: its user, the service account that started it, or `system`), `mcp`, or null for directly. Each actor also has `actor_id` (the user, the service account, or for a Tracecat agent its session; omitted for `system` and for MCP clients, which have no session), `actor_name` (the agent's preset name or, for the session's owner, its session title, or the service account name; null without `agent:read` or service account read access), `on_behalf_of_user_id` (the person an agent acted for), and, where known, `wf_id`, `wf_title` (null without `workflow:read`), `wf_exec_id` (the run the change was made via, or for agents the run that started the session), `agent_preset_id`, `agent_preset_version_id` and `tool_call_id`. `users` includes user actors and the people agents acted for. Events carry both sides of a change: `case_created` has a `snapshot` of the new case; `case_updated` (summary) has `old` and `new`; `description_changed` and `case_updated` have the `version_id` they wrote (and `restored_from_version_id` for a restore; read the version for the description text); `payload_changed` has a JSON Patch (RFC 6902) `patch`; `task_updated` lists title, description and action input `changes`; and `duration_changed` has the `old` and `new` duration record. Comment text is not in events. Deleting a tag, dropdown or custom field definition records the removed value on each case that had it. Events recorded before these fields existed may lack `snapshot` (older `case_created` events), `version_id` or `patch`, and a large `snapshot` payload or `patch` reads as a truncation stub (`{"truncated": true, "sha256": ..., "bytes": ...}`). A deleted case's events stay readable by its ID and end with a `case_deleted` event holding the case's last `snapshot`.
 - Changes made through this MCP server are recorded as an `agent` with no session, `via` `mcp`, on behalf of the signed-in user, because an AI client usually chose the values.
@@ -485,6 +489,17 @@ Case field and table `type` values are:
 - `SELECT`
 - `MULTI_SELECT`
 
+## Case duration tools
+
+A case duration is the time from a start anchor to an end anchor on each case, computed when read (`search_cases` with `include_durations`, or with `duration_definition_ids`, which turns it on). All need the case add-ons entitlement.
+
+- `list_case_duration_definitions(workspace_id, limit=20, cursor=None)` and `get_case_duration_definition(workspace_id, definition_id)` need `case:read`.
+- `get_case_duration_capabilities(workspace_id)` needs `case:read`. It returns `change_anchors`, which is false until the upgrade finishes moving existing durations; until then, use event anchors.
+- `create_case_duration_definition(workspace_id, name, start_anchor, end_anchor, description=None)` needs `case:create`.
+- `update_case_duration_definition(workspace_id, definition_id, name=None, description=None, start_anchor=None, end_anchor=None)` needs `case:update`. Pass `description=""` to clear the description. The next read uses the new definition over each case's whole history.
+- An anchor is an event anchor (`{"kind": "event", "event_type": "case_created"}`, for occurrences such as case created, case viewed and comments) or a change anchor on one field (`{"kind": "change", "field": "status", "from_values": ["new"], "to_values": ["in_progress"], "actor": {"types": ["user"], "via": ["direct"]}}`). A change anchor's `from_values` match the value a change replaced, as recorded with the change. Change anchors match only cases with recorded change lines; older cases match once the background worker's backfill has recorded theirs, which runs automatically after the upgrade. Changes recorded before change sets existed have no actor and never match an actor filter. `ignore_creation` skips the values a case or task was created with. Change anchors are accepted only once the upgrade finishes moving existing durations, about a day after upgrading; until then, create and update reject them with a validation error. After that move, an event anchor on a value change (such as `status_changed`, but not `tag_added` or `tag_removed`) is computed from change lines, but list and get still return it as the event anchor it was written as, and sending it back keeps it as it is stored.
+- There is no delete tool; delete definitions in the UI or REST API.
+
 ## Case dropdown tools
 
 - `list_case_dropdowns(workspace_id, limit=20, cursor=None)` returns dropdown definitions with embedded `options`
@@ -567,6 +582,15 @@ Notes:
 - Declare a skill's tables and cases in SKILL.md frontmatter `metadata.resources` as `{tables: [{name, access}], cases: [{id, access}]}`: tables by name, cases by UUID, `access` `read` (default) or `write`, at most 16 of each.
 - For whole-directory hydration, call `prepare_skill_download` and pass its presigned GET plan to the local helper, which streams files to disk and verifies SHA-256 without putting file contents in model context.
 
+## Tunnel tools
+
+Tunnels are an enterprise feature: these tools need the tunnels entitlement. There is no delete tool.
+
+- `list_tunnels(workspace_id, limit=20, cursor=None)`: needs `tunnel:read`.
+- `get_tunnel_status(workspace_id, tunnel_id)` reports `site_online`: a boolean for native tunnels and managed Pangolin tunnels, null for other Pangolin tunnels. Needs `tunnel:read`.
+- `create_native_tunnel(workspace_id, name, allowed_targets, description=None)` creates a tunnel served by the tunnel server and returns its one-time enrollment: the code, its expiry and the Docker, Kubernetes and Linux install commands. The Docker and Kubernetes commands are null without a configured agent image, and the Linux command is null until the tunnel server reports its install script. Needs `tunnel:create` and the tunnel server enabled.
+- `issue_tunnel_enroll_code(workspace_id, tunnel_id)` replaces a native tunnel's unused code and returns a new enrollment, to reinstall or move the site agent. Needs `tunnel:update`.
+
 ## Variable and secret metadata tools
 
 - `list_variables(workspace_id, environment=DEFAULT_SECRETS_ENVIRONMENT, limit=20, cursor=None)`
@@ -576,6 +600,16 @@ Notes:
 - `delete_variable(workspace_id, variable_name, environment=DEFAULT_SECRETS_ENVIRONMENT)`
 - `list_secrets_metadata(workspace_id, environment=DEFAULT_SECRETS_ENVIRONMENT, limit=20, cursor=None)`
 - `get_secret_metadata(workspace_id, secret_name, environment=DEFAULT_SECRETS_ENVIRONMENT)`
+
+## Content pack tools
+
+The built-in SOC content pack: connections (one per vendor), built-in skills,
+agents, workflows, and tables, each with a status computed from the workspace's
+secrets, OAuth integrations and variables in the `default` environment.
+
+- `get_content_pack_status(workspace_id)`: every status, including connections with separate configured status and advisory `last_test` result, which built-in agents and workflows (with schedules) are ready, which connections fill empty required slots, the default-model check, and install status including deployed version and managed-rollout ownership. Needs `agent:read`.
+- `install_content_pack(workspace_id)`: installs or upgrades the built-in skills, agents, workflows (with paused default schedules), and tables as Tracecat-managed resources on single-tenant (OSS) deployments with the `builtin-content-pack` feature flag on; upgrades pack-owned rows when a newer pack version ships while preserving customer-added skill bindings and user-enabled schedules, blocks atomically with zero writes on name collisions, and refuses managed-rollout workspaces. Those deployments also apply the pack on API startup. Built-in agents inherit the workspace/organization default model at run time. Needs `agent:create`, `agent:update`, `table:create`, `table:update`, `workflow:create`, `workflow:update`, `schedule:create`, and `schedule:update`.
+- `test_content_pack_connection(workspace_id, connection_id, auth_id=None, persist=True)`: runs one cheap read-only (or OAuth2 token-exchange) advisory connection test against a built-in vendor using the workspace's saved `default`-environment credentials and settings. Persists `last_test` when `persist=True`, never changes configured or readiness status, and never returns credential values. Refused unless the built-in content pack is enabled. Needs `secret:update` and `variable:update`.
 
 ## Integration and agent tools
 
@@ -593,8 +627,8 @@ Notes:
 - `prepare_skill_upload(workspace_id, files, skill_id=None, name=None, description=None)`
 - `complete_skill_upload(workspace_id, skill_id, base_revision, files)`
 - `publish_skill(workspace_id, skill_id)`
-- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
-- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`
 - `get_agent_preset(workspace_id, preset_slug)`
 - `list_agent_preset_approver_options(workspace_id, search=None, limit=20, cursor=None)`

@@ -10,8 +10,9 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, assert_never
+from typing import Any, TypeGuard, assert_never
 
+from tracecat.cases.enums import CasePriority, CaseSeverity
 from tracecat.cases.event_schemas import (
     AssigneeChangedEvent,
     AttachmentCreatedEvent,
@@ -37,6 +38,7 @@ from tracecat.cases.event_schemas import (
     PayloadChangedEvent,
     PriorityChangedEvent,
     ReopenedEvent,
+    ResponseActivityEvent,
     SeverityChangedEvent,
     StatusChangedEvent,
     SubCasesAddedEvent,
@@ -55,12 +57,13 @@ from tracecat.cases.event_schemas import (
     UpdatedEvent,
     VerdictChangedEvent,
 )
+from tracecat.cases.types import CaseSnapshotDict, FixedFieldLineKey
 from tracecat.change_sets.values import cap_jsonable
 
 CASE_KEY = "case"
 """The key of the whole-case snapshot line: ``new`` on create, ``old`` on delete."""
 
-FIXED_FIELDS: dict[str, str] = {
+FIXED_FIELDS: dict[FixedFieldLineKey, str] = {
     "status": "status",
     "priority": "priority",
     "severity": "severity",
@@ -76,6 +79,36 @@ FIXED_FIELDS: dict[str, str] = {
 SNAPSHOT_PREFIXES = ("field:", "tag:", "dropdown:")
 """Prefixes of the line keys that hold a ``CaseSnapshot`` value per custom
 field, tag or dropdown. With ``FIXED_FIELDS``, the lines ``apply_line`` sets."""
+
+
+def _is_fixed_field(field_key: str) -> TypeGuard[FixedFieldLineKey]:
+    return field_key in FIXED_FIELDS
+
+
+def _set_fixed_field(
+    snapshot: CaseSnapshotDict, field_key: FixedFieldLineKey, value: Any
+) -> None:
+    match field_key:
+        case "status":
+            snapshot["status"] = value
+        case "priority":
+            snapshot["priority"] = value
+        case "severity":
+            snapshot["severity"] = value
+        case "verdict":
+            snapshot["verdict"] = value
+        case "assignee":
+            snapshot["assignee_id"] = value
+        case "summary":
+            snapshot["summary"] = value
+        case "description":
+            snapshot["description"] = value
+        case "payload":
+            snapshot["payload"] = value
+        case "parent":
+            snapshot["parent_id"] = value
+        case _:
+            assert_never(field_key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,9 +128,6 @@ def change_lines(event: CaseEventVariant) -> list[ChangeLine]:
     return [
         ChangeLine(key, _json(old), _json(new)) for key, old, new in _changes(event)
     ]
-
-
-_UNKNOWN_DEFAULTS = frozenset({"priority", "severity"})
 
 
 def created_lines(
@@ -132,7 +162,10 @@ def created_lines(
         if value not in (None, "")
         # The create-case action defaults an omitted priority or severity to
         # "unknown"; that is not a value the creator chose.
-        and not (key in _UNKNOWN_DEFAULTS and value == "unknown")
+        and not (
+            (key == "priority" and value == CasePriority.UNKNOWN)
+            or (key == "severity" and value == CaseSeverity.UNKNOWN)
+        )
     ]
     lines.extend(
         ChangeLine(f"field:{name}", None, _json(snapshot.fields[name]))
@@ -143,7 +176,7 @@ def created_lines(
 
 
 def apply_line(
-    snapshot: dict[str, Any], field_key: str, value: Any, ref: str | None
+    snapshot: CaseSnapshotDict, field_key: str, value: Any, ref: str | None
 ) -> None:
     """Set a line's new value on a ``CaseSnapshot`` (as JSON), in place.
 
@@ -167,8 +200,8 @@ def apply_line(
         value: The line's new value.
         ref: For a tag or dropdown line, the ref its event recorded.
     """
-    if (name := FIXED_FIELDS.get(field_key)) is not None:
-        snapshot[name] = value
+    if _is_fixed_field(field_key):
+        _set_fixed_field(snapshot, field_key, value)
         return
     prefix, _, key = field_key.partition(":")
     match prefix:
@@ -180,7 +213,8 @@ def apply_line(
                 fields[key] = value
         case "dropdown":
             dropdowns = snapshot.setdefault("dropdowns", {})
-            known = dropdowns.get(key, {}).get("ref")
+            existing = dropdowns.get(key)
+            known = existing["ref"] if existing is not None else None
             if value is None:
                 # Cleared or its definition deleted: snapshots leave it out.
                 dropdowns.pop(key, None)
@@ -313,7 +347,7 @@ def _changes(event: CaseEventVariant) -> list[tuple[str, Any, Any]]:
             ]
         case DurationChangedEvent(duration_id=duration_id, old=old, new=new):
             return [(f"duration:{duration_id}", old, new)]
-        case CaseViewedEvent():
+        case CaseViewedEvent() | ResponseActivityEvent():
             return []
         case _:
             assert_never(event)
@@ -345,5 +379,5 @@ def _task_created_fields(
         for name, value in values.items()
         if value not in (None, "", {})
         # The create task default, like the case's: not a value it chose.
-        and not (name == "priority" and value == "unknown")
+        and not (name == "priority" and value == CasePriority.UNKNOWN)
     ]

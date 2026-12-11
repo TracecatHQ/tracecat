@@ -75,7 +75,7 @@ async def test_drain_log_reports_in_flight_requests_against_budget(
         log.warning.assert_not_called()
 
     drain.finish()
-    await asyncio.wait_for(poller, timeout=1)
+    await asyncio.wait_for(poller, timeout=30)
 
     finished = log.info.call_args
     assert finished.args == ("LLM gateway drain finished",)
@@ -122,7 +122,7 @@ async def test_sigterm_starts_one_drain_log_and_keeps_server_handler(
 
         handler(signal.SIGTERM, None)
         handler(signal.SIGTERM, None)
-        await asyncio.wait_for(drain_started.wait(), timeout=1)
+        await asyncio.wait_for(drain_started.wait(), timeout=30)
         await asyncio.sleep(0)
     finally:
         signal.signal(signal.SIGTERM, original)

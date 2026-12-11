@@ -9,6 +9,7 @@ backend without direct network access.
 from __future__ import annotations
 
 import asyncio
+import http.cookiejar
 import math
 import os
 import re
@@ -20,9 +21,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from uuid import uuid4
 
+import httpcore
 import httpx
 import orjson
 from fastapi import HTTPException
@@ -72,24 +74,37 @@ from tracecat.agent.gateway_providers import (
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
+from tracecat.agent.sandbox.llm_usage_meter import (
+    LLMUsageRecorder,
+    prepare_metered_request,
+)
 from tracecat.agent.sandbox.shim_entrypoint import HTTPRequestError, read_http_request
 from tracecat.agent.sandbox.tool_use_rewrite import (
     MESSAGES_PATH,
     ToolUseStreamRewriter,
     sanitize_messages_response_body,
 )
-from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.types import AgentConfig
-from tracecat.auth.types import Role
+from tracecat.agent.usage.types import LLMCallTarget
 from tracecat.exceptions import TracecatAuthorizationError
 from tracecat.logger import logger
 from tracecat.network import DisallowedUrlError
 from tracecat.observability.otel import get_platform_tracing
 from tracecat.observability.sentry import capture_activity_failure
 from tracecat.observability.types import PlatformErrorCapture, ProxyFailureContext
-from tracecat.outbound import create_outbound_http_client
+from tracecat.outbound import (
+    OutboundHTTPTransport,
+    OutboundNetworkBackend,
+    create_outbound_http_client,
+    tunnel_proxy_url,
+)
 from tracecat.runtime.errors import RuntimeErrorClassification, RuntimeErrorKind
+
+if TYPE_CHECKING:
+    import urllib.request
+
+    from tracecat.agent.service import AgentManagementService
 
 # Strip a trailing "/vN" segment (with optional trailing slash) from a
 # passthrough upstream URL. The contract for stored ``base_url`` is the
@@ -259,6 +274,8 @@ def _log_read_timeout(
 class ParsedRequest(TypedDict):
     method: str
     path: str
+    # ``path`` without its query string, for route matching.
+    route_path: str
     headers: dict[str, str]
     body: bytes
 
@@ -566,6 +583,18 @@ class LLMForwardRequest:
     body: bytes
 
 
+def _json_body_and_headers(
+    data: dict[str, Any], headers: dict[str, str]
+) -> tuple[bytes, dict[str, str]]:
+    """Serialize ``data`` as the body, with a ``Content-Length`` that matches it."""
+    body = orjson.dumps(data)
+    headers = {
+        key: value for key, value in headers.items() if key.lower() != "content-length"
+    }
+    headers["Content-Length"] = str(len(body))
+    return body, headers
+
+
 @dataclass(frozen=True, slots=True)
 class LLMRoute:
     """One upstream target the proxy can forward a request to.
@@ -718,15 +747,7 @@ class LLMRoute:
         forward_data = self._forward_data(data)
         if forward_data is None:
             return body, headers
-
-        body = orjson.dumps(forward_data)
-        headers = {
-            key: value
-            for key, value in headers.items()
-            if key.lower() != "content-length"
-        }
-        headers["Content-Length"] = str(len(body))
-        return body, headers
+        return _json_body_and_headers(forward_data, headers)
 
     @property
     def _applies_provider_cleanup(self) -> bool:
@@ -766,9 +787,7 @@ class LLMRoute:
             Prepared request for the upstream HTTP client.
         """
         body, headers = self.forward_body_and_headers(
-            body=body,
-            data=data,
-            headers=headers,
+            body=body, data=data, headers=headers
         )
         headers = self.forward_headers(headers)
         if self.is_direct and self.authorization:
@@ -813,62 +832,6 @@ class LLMRoutingPlan:
             {
                 model_key: _normalize_direct_route(route)
                 for model_key, route in self.direct_routes.items()
-            },
-        )
-
-    async def materialize(self, role: Role | None) -> LLMRoutingPlan:
-        """Return a copy of this plan with direct-route credentials bound.
-
-        Args:
-            role: Role used to fetch provider API keys for direct routes.
-
-        Returns:
-            Routing plan containing routes ready for request forwarding.
-        """
-        direct_authorizations: dict[str, str | None] = {}
-
-        if self.direct_routes and role is not None:
-            async with AgentManagementService.with_session(role) as svc:
-                for route_key, route in self.direct_routes.items():
-                    # Credentials follow the selected route, not the root execution.
-                    # This is what lets a passthrough root and passthrough subagent
-                    # use different custom-provider catalog entries in one run.
-                    api_key = await route.resolve_api_key(svc)
-                    authorization = f"Bearer {api_key}" if api_key else None
-                    if authorization is None:
-                        logger.warning(
-                            "Passthrough credentials not found",
-                            route_key=route_key,
-                            catalog_id=(
-                                str(route.catalog_id) if route.catalog_id else None
-                            ),
-                        )
-                    else:
-                        logger.info(
-                            "Resolved passthrough upstream credentials",
-                            route_key=route_key,
-                            has_upstream_api_key=True,
-                            catalog_id=(
-                                str(route.catalog_id) if route.catalog_id else None
-                            ),
-                        )
-                    direct_authorizations[route_key] = authorization
-        elif self.direct_routes:
-            for route_key, route in self.direct_routes.items():
-                logger.warning(
-                    "Passthrough credentials not found",
-                    route_key=route_key,
-                    catalog_id=str(route.catalog_id) if route.catalog_id else None,
-                )
-                direct_authorizations[route_key] = None
-
-        return LLMRoutingPlan(
-            managed_route=replace(self.managed_route, authorization=None),
-            direct_routes={
-                route_key: replace(
-                    route, authorization=direct_authorizations.get(route_key)
-                )
-                for route_key, route in self.direct_routes.items()
             },
         )
 
@@ -933,14 +896,10 @@ def _normalize_direct_route(route: LLMRoute) -> LLMRoute:
     Returns:
         Equivalent direct route with a normalized `base_url`.
     """
-    return LLMRoute(
+    return replace(
+        route,
         base_url=_normalize_passthrough_base_url(route.base_url),
-        model_provider=route.model_provider,
-        upstream_model_name=route.upstream_model_name,
         mode="direct",
-        catalog_id=route.catalog_id,
-        authorization=route.authorization,
-        local_provider_cleanup=route.local_provider_cleanup,
     )
 
 
@@ -1246,7 +1205,7 @@ class _UpstreamTrace:
 def _upstream_span(
     *,
     method: str,
-    path: str,
+    route_path: str,
     route_is_direct: bool,
     trace_request_id: str,
     attempt: int,
@@ -1265,7 +1224,7 @@ def _upstream_span(
         kind=SpanKind.CLIENT,
         attributes={
             "http.request.method": method,
-            "http.route": path.split("?", 1)[0],
+            "http.route": route_path,
             "tracecat.agent.llm_proxy.route": "direct"
             if route_is_direct
             else "managed",
@@ -1290,10 +1249,9 @@ def _upstream_span(
             )
 
 
-def _is_non_critical_request(method: str | None, path: str) -> bool:
-    path_without_query = path.split("?", 1)[0]
-    return path_without_query in _NON_CRITICAL_PATHS or (
-        method == "GET" and path_without_query in _GET_PATH_ALLOWLIST
+def _is_non_critical_request(method: str | None, route_path: str) -> bool:
+    return route_path in _NON_CRITICAL_PATHS or (
+        method == "GET" and route_path in _GET_PATH_ALLOWLIST
     )
 
 
@@ -1307,6 +1265,255 @@ def _upstream_ssl_context() -> ssl.SSLContext:
     connection sharing this context.
     """
     return httpx.create_ssl_context(verify=True, trust_env=True)
+
+
+_ALLOWED_SHARED_CLIENT_HEADERS = frozenset(
+    {
+        "accept",
+        "accept-encoding",
+        "connection",
+        "user-agent",
+    }
+)
+
+
+class _RejectAllCookiesPolicy(http.cookiejar.DefaultCookiePolicy):
+    """Cookie policy that refuses to store or return any cookie."""
+
+    def set_ok(
+        self,
+        cookie: http.cookiejar.Cookie,
+        request: urllib.request.Request,
+    ) -> bool:
+        return False
+
+    def return_ok(
+        self,
+        cookie: http.cookiejar.Cookie,
+        request: urllib.request.Request,
+    ) -> bool:
+        return False
+
+    def domain_return_ok(
+        self,
+        domain: str,
+        request: urllib.request.Request,
+    ) -> bool:
+        return False
+
+    def path_return_ok(
+        self,
+        path: str,
+        request: urllib.request.Request,
+    ) -> bool:
+        return False
+
+
+class _DisabledCookieJar(http.cookiejar.CookieJar):
+    """Stateless cookie jar that never persists or attaches cookies.
+
+    HTTPX extracts ``Set-Cookie`` headers into ``client.cookies`` on every
+    response. Sharing a default jar across requests or tenants would replay one
+    slice's cookies onto another slice's requests.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(policy=_RejectAllCookiesPolicy())
+
+    def extract_cookies(self, response: Any, request: Any) -> None:
+        return
+
+    def add_cookie_header(self, request: Any) -> None:
+        return
+
+    def set_cookie(self, cookie: http.cookiejar.Cookie) -> None:
+        return
+
+
+def create_disabled_cookie_jar() -> http.cookiejar.CookieJar:
+    """Return a stateless cookie jar suitable for shared LLM proxy clients."""
+    return _DisabledCookieJar()
+
+
+def _upstream_timeout() -> httpx.Timeout:
+    """Return the upstream timeout configuration for LLM proxy HTTP clients."""
+    return httpx.Timeout(
+        connect=app_config.TRACECAT__LLM_GATEWAY_CONNECT_TIMEOUT_SECONDS,
+        read=app_config.TRACECAT__LLM_PROXY_READ_TIMEOUT,
+        write=app_config.TRACECAT__LLM_GATEWAY_WRITE_TIMEOUT_SECONDS,
+        pool=app_config.TRACECAT__LLM_GATEWAY_POOL_TIMEOUT_SECONDS,
+    )
+
+
+def _managed_limits() -> httpx.Limits:
+    """Return the default managed gateway connection pool limits."""
+    return httpx.Limits(
+        max_connections=100,
+        max_keepalive_connections=20,
+        keepalive_expiry=_MANAGED_KEEPALIVE_EXPIRY_SECONDS,
+    )
+
+
+def create_managed_llm_http_client(
+    *,
+    limits: httpx.Limits | None = None,
+    timeout: httpx.Timeout | None = None,
+) -> httpx.AsyncClient:
+    """Build a stateless HTTP client for managed LLM gateway traffic.
+
+    Safe to share across concurrent ``LLMSocketProxy`` instances and tenants:
+    cookies are disabled, redirects are not followed, and no client-level auth
+    or extra default headers are set.
+    """
+    return httpx.AsyncClient(
+        timeout=timeout or _upstream_timeout(),
+        limits=limits or _managed_limits(),
+        verify=_upstream_ssl_context(),
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    )
+
+
+def create_direct_llm_http_client(
+    *,
+    limits: httpx.Limits | None = None,
+    timeout: httpx.Timeout | None = None,
+) -> httpx.AsyncClient:
+    """Build a stateless outbound-guarded HTTP client for direct LLM routes.
+
+    Uses ``create_outbound_http_client`` with the process TLS context, no
+    origin binding, ``trust_env=False``, and a disabled cookie jar. Direct
+    routes carry credentials per request and use no per-route proxy or TLS
+    overrides, so one pool can safely be shared across tenants in a pod.
+
+    When ``TRACECAT__TUNNEL_PROXY_URL`` is configured, injecting callers must
+    fall back to per-proxy owned clients (omit ``direct_client``) rather than
+    sharing one direct client across tenants.
+
+    Raises:
+        RuntimeError: If ``TRACECAT__TUNNEL_PROXY_URL`` is set in the process
+            environment, since a workspace tunnel proxy must never be shared
+            across tenants.
+    """
+    if tunnel_proxy_url() is not None:
+        raise RuntimeError(
+            "Shared direct LLM HTTP client cannot be created while "
+            "TRACECAT__TUNNEL_PROXY_URL is set"
+        )
+    resolved_timeout = timeout or _upstream_timeout()
+    if limits is not None:
+        return create_outbound_http_client(
+            timeout=resolved_timeout,
+            verify=_upstream_ssl_context(),
+            cookies=create_disabled_cookie_jar(),
+            follow_redirects=False,
+            limits=limits,
+        )
+    return create_outbound_http_client(
+        timeout=resolved_timeout,
+        verify=_upstream_ssl_context(),
+        cookies=create_disabled_cookie_jar(),
+        follow_redirects=False,
+    )
+
+
+def _assert_verified_ssl_context(ssl_context: object) -> None:
+    """Require an SSLContext that verifies peer certificates and hostnames."""
+    if (
+        not isinstance(ssl_context, ssl.SSLContext)
+        or ssl_context.verify_mode != ssl.CERT_REQUIRED
+        or not ssl_context.check_hostname
+    ):
+        raise ValueError(
+            "Shared LLM HTTP client must enforce TLS certificate and "
+            "hostname verification"
+        )
+
+
+def _validate_managed_transport(transport: httpx.AsyncBaseTransport) -> None:
+    """Verify one managed-client transport (primary or mount) enforces TLS."""
+    if not isinstance(transport, httpx.AsyncHTTPTransport):
+        raise ValueError(
+            "Shared managed LLM HTTP client must use httpx.AsyncHTTPTransport "
+            "(use create_managed_llm_http_client)"
+        )
+    pool = transport._pool
+    if not isinstance(pool, httpcore.AsyncConnectionPool):
+        raise ValueError(
+            "Shared LLM HTTP client must use a verified AsyncConnectionPool"
+        )
+    _assert_verified_ssl_context(pool._ssl_context)
+    if (
+        isinstance(pool, httpcore.AsyncHTTPProxy)
+        and pool._proxy_ssl_context is not None
+    ):
+        _assert_verified_ssl_context(pool._proxy_ssl_context)
+
+
+def _validate_shared_client(client: httpx.AsyncClient, *, is_direct: bool) -> None:
+    """Ensure an injected HTTP client cannot leak state across tenants or bypass egress checks."""
+    if client.is_closed:
+        raise ValueError("Shared LLM HTTP client is already closed")
+    if client.auth is not None:
+        raise ValueError("Shared LLM HTTP client must not configure client-level auth")
+    if client.follow_redirects:
+        raise ValueError("Shared LLM HTTP client must set follow_redirects=False")
+    if client.params:
+        raise ValueError(
+            "Shared LLM HTTP client must not configure default query parameters"
+        )
+    if str(client.base_url):
+        raise ValueError("Shared LLM HTTP client must not bind a base_url")
+    extra_headers = sorted(
+        {
+            key.lower()
+            for key in client.headers
+            if key.lower() not in _ALLOWED_SHARED_CLIENT_HEADERS
+        }
+    )
+    if extra_headers:
+        raise ValueError(
+            "Shared LLM HTTP client must not set extra default headers: "
+            + ", ".join(extra_headers)
+        )
+    if not isinstance(client.cookies.jar, _DisabledCookieJar) or client.cookies:
+        raise ValueError(
+            "Shared LLM HTTP client must disable cookies "
+            "(use create_managed_llm_http_client, create_direct_llm_http_client, "
+            "or create_disabled_cookie_jar)"
+        )
+    transport = client._transport
+    if is_direct:
+        if client._mounts:
+            raise ValueError(
+                "Shared direct LLM HTTP client must not configure transport mounts"
+            )
+        if not isinstance(transport, OutboundHTTPTransport):
+            raise ValueError(
+                "Shared direct LLM HTTP client must use OutboundHTTPTransport "
+                "(use create_direct_llm_http_client)"
+            )
+        if transport._origin is not None:
+            raise ValueError("Shared direct LLM HTTP client must not bind origin_url")
+        pool = transport._pool
+        if not isinstance(pool, httpcore.AsyncConnectionPool):
+            raise ValueError(
+                "Shared LLM HTTP client must use a verified AsyncConnectionPool"
+            )
+        _assert_verified_ssl_context(pool._ssl_context)
+        if isinstance(pool, httpcore.AsyncHTTPProxy) or not isinstance(
+            pool._network_backend, OutboundNetworkBackend
+        ):
+            raise ValueError(
+                "Shared direct LLM HTTP client must use OutboundNetworkBackend "
+                "(tunnel-proxied transports cannot be shared across tenants)"
+            )
+        return
+
+    _validate_managed_transport(transport)
+    for mounted_transport in client._mounts.values():
+        if mounted_transport is not None:
+            _validate_managed_transport(mounted_transport)
 
 
 class LLMSocketProxy:
@@ -1325,6 +1532,10 @@ class LLMSocketProxy:
         *,
         rewrite_tool_use: bool = True,
         backend: str | None = None,
+        managed_client: httpx.AsyncClient | None = None,
+        direct_client: httpx.AsyncClient | None = None,
+        max_concurrent_requests: int | None = None,
+        usage_recorder: LLMUsageRecorder | None = None,
     ):
         """Initialize the LLM socket proxy.
 
@@ -1340,11 +1551,38 @@ class LLMSocketProxy:
             backend: ``backend`` label for proxy metrics, from
                 ``tracecat.agent.metrics.backend_label``. Unset is labelled
                 unknown.
+            managed_client: Optional shared stateless HTTP client for managed
+                gateway requests, built with ``create_managed_llm_http_client``.
+                The caller retains ownership; ``stop()`` does not close it.
+            direct_client: Optional shared stateless outbound-guarded HTTP client
+                for direct passthrough requests, built with
+                ``create_direct_llm_http_client``. The caller retains ownership;
+                ``stop()`` does not close it.
+            max_concurrent_requests: Optional opt-in cap on concurrent in-flight
+                upstream requests for this proxy instance. Defaults to ``None``
+                (unbounded) in all cases; callers sharing a pod-wide pool should
+                size ``httpx.Limits`` on the shared clients and only set this
+                when they want an explicit per-proxy HTTP 429 limit.
+            usage_recorder: Records direct calls' token usage against the
+                agent session. Unset records nothing; the gateway records
+                managed calls.
         """
+        if managed_client is not None:
+            _validate_shared_client(managed_client, is_direct=False)
+        if direct_client is not None:
+            _validate_shared_client(direct_client, is_direct=True)
+        if max_concurrent_requests is not None and max_concurrent_requests <= 0:
+            raise ValueError("max_concurrent_requests must be a positive integer")
         self.socket_path = socket_path
         self.routing_plan = routing_plan
         self.rewrite_tool_use = rewrite_tool_use
         self.backend = backend or UNKNOWN_LABEL
+        self._injected_managed_client = managed_client
+        self._injected_direct_client = direct_client
+        self._owns_client = managed_client is None
+        self._owns_direct_client = direct_client is None
+        self._max_concurrent_requests = max_concurrent_requests
+        self._active_upstream_requests = 0
         self._server: asyncio.Server | None = None
         self._client: httpx.AsyncClient | None = None
         self._direct_client: httpx.AsyncClient | None = None
@@ -1354,6 +1592,7 @@ class LLMSocketProxy:
         self._error_emitted = False  # Only call callback once
         # Consecutive mid-stream drops ended cleanly for runtime recovery.
         self._stream_recoveries = 0
+        self._usage_recorder = usage_recorder
 
     async def start(self) -> None:
         """Start the Unix socket server.
@@ -1361,6 +1600,11 @@ class LLMSocketProxy:
         Creates the socket file and begins accepting connections.
         The socket permissions are set to 0o600 for security.
         """
+        if self._injected_managed_client is not None:
+            _validate_shared_client(self._injected_managed_client, is_direct=False)
+        if self._injected_direct_client is not None:
+            _validate_shared_client(self._injected_direct_client, is_direct=True)
+
         # Ensure parent directory exists
         self.socket_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1368,33 +1612,45 @@ class LLMSocketProxy:
         if self.socket_path.exists():
             self.socket_path.unlink()
 
-        self._client = httpx.AsyncClient(
-            timeout=httpx.Timeout(
-                connect=app_config.TRACECAT__LLM_GATEWAY_CONNECT_TIMEOUT_SECONDS,
-                read=app_config.TRACECAT__LLM_PROXY_READ_TIMEOUT,
-                write=app_config.TRACECAT__LLM_GATEWAY_WRITE_TIMEOUT_SECONDS,
-                pool=app_config.TRACECAT__LLM_GATEWAY_POOL_TIMEOUT_SECONDS,
-            ),
-            limits=httpx.Limits(
-                max_connections=100,
-                max_keepalive_connections=20,
-                keepalive_expiry=_MANAGED_KEEPALIVE_EXPIRY_SECONDS,
-            ),
-            verify=_upstream_ssl_context(),
-        )
+        created_client = False
+        if self._injected_managed_client is not None:
+            self._client = self._injected_managed_client
+            self._owns_client = False
+        else:
+            self._client = create_managed_llm_http_client()
+            self._owns_client = True
+            created_client = True
+
+        if self._injected_direct_client is not None:
+            self._direct_client = self._injected_direct_client
+            self._owns_direct_client = False
+        else:
+            self._direct_client = None
+            self._owns_direct_client = True
 
         self._stopping = False
         self._error_emitted = False
         self._stream_recoveries = 0
+        self._active_upstream_requests = 0
 
         # Start Unix socket server
-        self._server = await asyncio.start_unix_server(
-            self._accept_connection,
-            path=str(self.socket_path),
-        )
-
-        # Set socket permissions (owner only)
-        os.chmod(self.socket_path, 0o600)
+        try:
+            self._server = await asyncio.start_unix_server(
+                self._accept_connection,
+                path=str(self.socket_path),
+            )
+            # Set socket permissions (owner only)
+            os.chmod(self.socket_path, 0o600)
+        except BaseException:
+            if self._server is not None:
+                self._server.close()
+                await self._server.wait_closed()
+                self._server = None
+            if created_client and self._client is not None:
+                await self._client.aclose()
+            self._client = None
+            self._direct_client = None
+            raise
 
         logger.info(
             "LLM socket proxy started",
@@ -1419,11 +1675,16 @@ class LLMSocketProxy:
             await self._server.wait_closed()
             self._server = None
 
+        if self._usage_recorder is not None:
+            await self._usage_recorder.drain()
+
         if self._client is not None:
-            await self._client.aclose()
+            if self._owns_client:
+                await self._client.aclose()
             self._client = None
         if self._direct_client is not None:
-            await self._direct_client.aclose()
+            if self._owns_direct_client:
+                await self._direct_client.aclose()
             self._direct_client = None
 
         # Remove socket file
@@ -1439,6 +1700,7 @@ class LLMSocketProxy:
         """Return the direct-route client, creating it on first use.
 
         Most runs only use the managed route, so they never build this client.
+        Proxy-owned direct clients honor ``TRACECAT__TUNNEL_PROXY_URL`` when set.
         """
         if self._client is None:
             raise RuntimeError("LLM proxy client is not initialized")
@@ -1446,7 +1708,10 @@ class LLMSocketProxy:
             self._direct_client = create_outbound_http_client(
                 timeout=self._client.timeout,
                 verify=_upstream_ssl_context(),
+                cookies=create_disabled_cookie_jar(),
+                follow_redirects=False,
             )
+            self._owns_direct_client = True
         return self._direct_client
 
     async def _iter_body_chunks(
@@ -1624,6 +1889,7 @@ class LLMSocketProxy:
         return {
             "method": method,
             "path": path,
+            "route_path": path.split("?", 1)[0],
             "headers": headers,
             "body": body,
         }
@@ -1658,11 +1924,11 @@ class LLMSocketProxy:
                 )
                 return
 
-            path_without_query = request["path"].split("?", 1)[0]
+            route_path = request["route_path"]
             allowed_paths = (
                 _GET_PATH_ALLOWLIST if method == "GET" else _POST_PATH_ALLOWLIST
             )
-            if path_without_query not in allowed_paths:
+            if route_path not in allowed_paths:
                 await self._write_error_response(
                     writer,
                     status_code=404,
@@ -1672,7 +1938,7 @@ class LLMSocketProxy:
                 )
                 return
 
-            if path_without_query == "/api/event_logging/batch":
+            if route_path == "/api/event_logging/batch":
                 await self._write_response(
                     writer,
                     status_code=204,
@@ -1682,13 +1948,30 @@ class LLMSocketProxy:
                 )
                 return
 
-            await self._forward_http_backend_request(
-                writer=writer,
-                request=request,
-                trace_request_id=trace_request_id,
-                request_counter=request_counter,
-                started_at=started_at,
-            )
+            if (
+                self._max_concurrent_requests is not None
+                and self._active_upstream_requests >= self._max_concurrent_requests
+            ):
+                await self._write_error_response(
+                    writer,
+                    status_code=429,
+                    detail="Too many concurrent LLM requests for this proxy",
+                    request_counter=request_counter,
+                    trace_request_id=trace_request_id,
+                )
+                return
+
+            self._active_upstream_requests += 1
+            try:
+                await self._forward_http_backend_request(
+                    writer=writer,
+                    request=request,
+                    trace_request_id=trace_request_id,
+                    request_counter=request_counter,
+                    started_at=started_at,
+                )
+            finally:
+                self._active_upstream_requests -= 1
         except Exception as e:
             if not self._is_client_disconnect_error(e) and not writer.is_closing():
                 raise
@@ -1723,7 +2006,7 @@ class LLMSocketProxy:
                 request_counter=request_counter,
                 trace_request_id=trace_request_id,
             )
-            if not _is_non_critical_request(request["method"], request["path"]):
+            if not _is_non_critical_request(request["method"], request["route_path"]):
                 self._emit_error(
                     "LLM proxy not initialized",
                     agent_executor_unclassified(detail="LLM proxy not initialized"),
@@ -1731,6 +2014,7 @@ class LLMSocketProxy:
             return
 
         path = request["path"]
+        route_path = request["route_path"]
         method = request["method"]
         headers = request["headers"]
         body = request["body"]
@@ -1746,11 +2030,15 @@ class LLMSocketProxy:
 
         request_model = data.get("model") if data is not None else None
         route = self.routing_plan.resolve(request_model)
+        # The gateway records managed calls; the proxy meters direct ones.
+        recorder = self._usage_recorder if route.is_direct else None
+        if recorder is not None and data is not None:
+            metered = prepare_metered_request(route_path, data)
+            if metered is not data:
+                data = metered
+                body, headers = _json_body_and_headers(metered, headers)
         upstream_request = route.prepare_forward_request(
-            path=path,
-            headers=headers,
-            body=body,
-            data=data,
+            path=path, headers=headers, body=body, data=data
         )
         if not route.is_direct:
             # Lets gateway logs be joined to proxy failures for this request.
@@ -1836,7 +2124,7 @@ class LLMSocketProxy:
                     attempt,
                     _upstream_span(
                         method=method,
-                        path=path,
+                        route_path=route_path,
                         route_is_direct=route.is_direct,
                         trace_request_id=trace_request_id,
                         attempt=attempt_number,
@@ -1851,6 +2139,8 @@ class LLMSocketProxy:
                             content=upstream_request.body
                             if upstream_request.body
                             else None,
+                            auth=None,
+                            follow_redirects=False,
                         ) as response:
                             headers_received = True
                             upstream.response(response.status_code)
@@ -1858,7 +2148,7 @@ class LLMSocketProxy:
                             stream_rewriter: ToolUseStreamRewriter | None = None
                             if (
                                 response.status_code >= 400
-                                and not _is_non_critical_request(method, path)
+                                and not _is_non_critical_request(method, route_path)
                             ):
                                 response_phase = "error_body"
                                 error_body = await response.aread()
@@ -1922,8 +2212,25 @@ class LLMSocketProxy:
                                     response_headers,
                                     stream_rewriter,
                                 ) = await self._rewrite_tool_use(
-                                    response, method=method, path=path
+                                    response, method=method, route_path=route_path
                                 )
+                                if recorder:
+                                    body_chunks = recorder.metered(
+                                        body_chunks,
+                                        response,
+                                        method=method,
+                                        route_path=route_path,
+                                        target=LLMCallTarget(
+                                            model_provider=route.model_provider,
+                                            # Direct routes match the exact request model.
+                                            model_name=route.upstream_model_name
+                                            or str(request_model),
+                                            catalog_id=route.catalog_id,
+                                            subagent_preset=recorder.subagent_presets.get(
+                                                str(request_model)
+                                            ),
+                                        ),
+                                    )
 
                             await self._write_response(
                                 writer,
@@ -1935,7 +2242,7 @@ class LLMSocketProxy:
                                 started_at=started_at,
                                 request_counter=request_counter,
                                 method=method,
-                                path=path,
+                                route_path=route_path,
                                 route_is_direct=route.is_direct,
                                 diagnostic_factory=diagnostic,
                                 stream_rewriter=stream_rewriter,
@@ -1987,7 +2294,7 @@ class LLMSocketProxy:
                 request_counter=request_counter,
                 trace_request_id=trace_request_id,
             )
-            if not _is_non_critical_request(method, path):
+            if not _is_non_critical_request(method, route_path):
                 self._emit_proxy_error(
                     _transport_proxy_error(
                         exc,
@@ -2010,9 +2317,9 @@ class LLMSocketProxy:
         response: httpx.Response,
         *,
         method: str,
-        path: str,
+        route_path: str,
     ) -> tuple[
-        AsyncIterable[bytes] | list[bytes],
+        AsyncIterable[bytes],
         dict[str, str],
         ToolUseStreamRewriter | None,
     ]:
@@ -2032,7 +2339,7 @@ class LLMSocketProxy:
         headers = dict(response.headers)
         if (
             method != "POST"
-            or path.split("?", 1)[0] != MESSAGES_PATH
+            or route_path != MESSAGES_PATH
             or response.status_code >= 300
         ):
             return response.aiter_bytes(), headers, None
@@ -2067,7 +2374,7 @@ class LLMSocketProxy:
         started_at: float | None = None,
         request_counter: int | None = None,
         method: str | None = None,
-        path: str | None = None,
+        route_path: str | None = None,
         route_is_direct: bool = False,
         diagnostic_factory: Callable[[], LLMErrorDiagnostics] | None = None,
         stream_rewriter: ToolUseStreamRewriter | None = None,
@@ -2153,7 +2460,7 @@ class LLMSocketProxy:
                             "LLM proxy first response chunk",
                             request_counter=request_counter,
                             method=method,
-                            path=path,
+                            path=route_path,
                             trace_request_id=trace_request_id,
                             ttft_ms=ttft_ms,
                         )
@@ -2184,11 +2491,7 @@ class LLMSocketProxy:
                     upstream.stream_ended(progress)
                 if progress["saw_message_stop"]:
                     self._stream_recoveries = 0
-            elif (
-                status_code < 300
-                and path is not None
-                and path.split("?", 1)[0] == MESSAGES_PATH
-            ):
+            elif status_code < 300 and route_path == MESSAGES_PATH:
                 # A completed non-streaming model call also ends the run of drops.
                 self._stream_recoveries = 0
         except Exception as exc:
@@ -2279,7 +2582,9 @@ class LLMSocketProxy:
                 )
                 if upstream is not None:
                     upstream.stream_ended(progress)
-                if path is not None and not _is_non_critical_request(method, path):
+                if route_path is not None and not _is_non_critical_request(
+                    method, route_path
+                ):
                     classification = (
                         _stream_transport_error_classification(
                             exc, route_is_direct=route_is_direct
@@ -2334,7 +2639,9 @@ class LLMSocketProxy:
                     error_type=type(exc).__name__,
                     trace_request_id=trace_request_id,
                 )
-                if path is not None and not _is_non_critical_request(method, path):
+                if route_path is not None and not _is_non_critical_request(
+                    method, route_path
+                ):
                     self._emit_proxy_error(
                         _transport_proxy_error(
                             exc,
@@ -2376,12 +2683,13 @@ class LLMSocketProxy:
         reason = _ERROR_MESSAGES.get(status_code, detail)
         # RFC 9110: 405 responses must advertise the accepted methods.
         allow_header = "Allow: GET, POST\r\n" if status_code == 405 else ""
+        retry_after_header = "Retry-After: 1\r\n" if status_code == 429 else ""
         response_head = (
             f"HTTP/1.1 {status_code} {reason}\r\n"
             "Content-Type: application/json\r\n"
             f"Content-Length: {len(body)}\r\n"
             f"X-Request-ID: {trace_request_id}\r\n"
-            "Connection: close\r\n" + allow_header + "\r\n"
+            "Connection: close\r\n" + allow_header + retry_after_header + "\r\n"
         )
         writer.write(response_head.encode("utf-8") + body)
         await writer.drain()

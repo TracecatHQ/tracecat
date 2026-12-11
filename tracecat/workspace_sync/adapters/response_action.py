@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, cast
+from collections.abc import Mapping
+from typing import NotRequired, TypedDict, cast
 
 from pydantic import BaseModel
 from slugify import slugify
@@ -49,6 +50,29 @@ from tracecat.workspace_sync.types import PathsByType
 
 # Only used to read workflow sync mappings.
 _WORKFLOW_MAPPINGS = WorkflowAdapter()
+
+
+class _RefConflictDetails(TypedDict):
+    """Structured diagnostic details for response action ref conflicts."""
+
+    code: NotRequired[str]
+    referenced_by: NotRequired[list[str]]
+
+
+def _ref_conflict_details(detail: object) -> _RefConflictDetails:
+    """Extract typed conflict details from a ``TracecatConflictError`` payload."""
+    if not isinstance(detail, Mapping):
+        return {}
+    result: _RefConflictDetails = {}
+    code = detail.get("code")
+    if isinstance(code, str):
+        result["code"] = code
+    referenced_by = detail.get("referenced_by")
+    if isinstance(referenced_by, list) and all(
+        isinstance(item, str) for item in referenced_by
+    ):
+        result["referenced_by"] = list(referenced_by)
+    return result
 
 
 class ResponseActionAdapter(FlatManifestAdapter):
@@ -344,7 +368,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
             if (ref := response_action.ref) is None:
                 continue
             message: str | None = None
-            details: dict[str, Any] = {}
+            details: _RefConflictDetails = {}
             if ref in seen:
                 message = f"Ref {ref!r} is used by more than one response action"
                 details = {"code": ResponseActionErrorCode.REF_TAKEN.value}
@@ -374,7 +398,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
                         await service.check_ref_change(row, ref)
                 except TracecatConflictError as e:
                     message = str(e)
-                    details = dict(e.detail or {})
+                    details = _ref_conflict_details(e.detail)
             seen.setdefault(ref, source_id)
             if message is None:
                 continue
@@ -384,7 +408,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     workflow_title=self.display_name(response_action),
                     error_type="conflict",
                     message=message,
-                    details=details,
+                    details=dict(details),
                 )
             )
         return diagnostics
@@ -609,7 +633,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
         if row := await self._row_by_source_id(
             workspace_service,
             source_id=source_id,
-            model=ResponseAction,  # ty: ignore[invalid-argument-type]
+            model=ResponseAction,
         ):
             return row
         return await workspace_service.session.scalar(

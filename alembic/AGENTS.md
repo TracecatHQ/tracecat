@@ -30,6 +30,72 @@ Do not collapse expand, data rewrite, and destructive cleanup into one revision
 unless the change is trivially reversible and the old app version does not need
 to run against the migrated schema.
 
+## Dropping tables and columns
+
+The pre-upgrade job migrates while the previous app version still serves
+traffic. A table or column that version reads must still exist afterwards.
+
+CI enforces this statically with `scripts/check_migration_drops.py`, without
+connecting to a database or importing application code. It parses each new
+revision file under `alembic/versions/` with Python `ast` (skipping
+`downgrade()` and docstrings) and parses SQL / PL/pgSQL string literals with
+`pglast` (PostgreSQL's parser), flagging:
+
+- `op.drop_table(...)`, `op.drop_column(...)`, `op.rename_table(...)`, and
+  `op.alter_column(..., new_column_name=...)`.
+- SQL statements parsed as `DropStmt` (tables / foreign tables),
+  `AlterTableStmt` (`DROP [COLUMN]`, `DETACH PARTITION`), `RenameStmt`
+  (columns, tables, schemas), and `DO` / `CREATE FUNCTION` PL/pgSQL bodies
+  (including `EXECUTE` expressions). Unparseable SQL containing destructive
+  keywords fails closed and asks for an entry in `alembic/drops.toml`.
+
+The checker applies two rules to every flagged drop, rename, or partition
+detach:
+
+- **Rule 1 (no override for statically readable targets):** it parses the base
+  branch's `tracecat/` ORM modules that define `__tablename__` (such as
+  `tracecat/db/models.py`) with `ast` and fails if the base still maps the
+  dropped or renamed table or column. For `DETACH PARTITION`, Rule 1 checks the
+  detached partition name (not the partitioned parent table), so detaching an
+  expired partition of a live parent is governed by Rule 2. When a target is
+  statically readable and mapped in those base ORM modules, no
+  `alembic/drops.toml` entry can override Rule 1; you must split the change
+  across two releases. Mixins outside those modules (for example third-party
+  `fastapi_users_db_sqlalchemy` base mixins) are not scanned and must be
+  checked by reviewers.
+- **Rule 2:** every other drop, rename, or partition detach needs an entry in
+  `alembic/drops.toml` with the revision, the table (or partition), the columns
+  (leave them out for a whole table or partition), and a one-line reason. When
+  a target cannot be read statically (a variable or an f-string interpolation in
+  the table/column name), the check fails until an entry naming what it drops
+  is added; Rule 1 is also checked against the declared entry name, and
+  reviewers must verify the entry matches what the migration actually drops at
+  runtime. An entry for a new revision that matches no flagged drop fails as
+  stale. Entries for older revisions are history; leave them in place.
+
+Reviewers still need to confirm no live reads remain outside the ORM models
+(for example raw SQL queries or third-party base mixins) and catch what the
+static scan does not cover:
+
+- Runtime-built SQL (for example string concatenation, `str.join`, or SQL
+  assembled in helper modules outside the revision file).
+- SQL stored outside string literals in the revision file (for example loaded
+  from external files, bytes literals, or imported constants).
+- Non-standard or obfuscated Alembic call forms (for example aliased `op`
+  imports, `op.batch_alter_table(...)`, or `upgrade()` invoking `downgrade()`).
+- Changes to the check itself, its workflow step, or `alembic/drops.toml`
+  entries for drops that are not yours.
+
+A contract change takes two PRs, released in order:
+
+1. Remove the table or column from the models and from every query. Do not
+   drop it yet.
+2. After that release is deployed, add the revision that drops it and its
+   `alembic/drops.toml` entry.
+
+To run the check locally against a base checkout (or `git archive` export), run
+`uv run python scripts/check_migration_drops.py --base-root <base-checkout>`.
+
 ## What is safe in an upgrade migration
 
 Usually safe:
@@ -96,8 +162,9 @@ tables in workspace schemas. For these migrations:
 ## Authoring a revision
 
 - New revisions must extend the current head in a single linear chain. CI checks
-  the PR merge result with `uv run python scripts/check_migrations.py`, without
-  running migrations or connecting to a database.
+  the PR merge result with `uv run python scripts/check_migrations.py` and
+  `uv run python scripts/check_migration_drops.py`, without running migrations
+  or connecting to a database.
 - CI also compares existing revisions against the PR base (or previous commit
   on push). Revision IDs, metadata, and file contents must stay unchanged,
   including comments and formatting. Add a new revision for new operations;

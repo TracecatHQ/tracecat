@@ -30,11 +30,13 @@ from tracecat.agent.common.types import (
     MCPStdioServerConfig,
     is_stdio_mcp_server,
 )
+from tracecat.agent.default_model import resolve_org_default_model
 from tracecat.agent.mcp.plugin_tools import agent_plugin_tools
 from tracecat.agent.mcp.utils import is_tracecat_registry_server_name
 from tracecat.agent.preset.resolver import resolve_agents_config
 from tracecat.agent.preset.resources import PresetResourceBindingService
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetChannelTool,
     AgentPresetChannelToolGroup,
     AgentPresetChannelToolsRead,
@@ -59,6 +61,8 @@ from tracecat.agent.preset.schemas import (
     build_agent_preset_read_minimal,
     build_agent_preset_tool_summary,
     build_subagent_eligibility,
+    exposed_preset_model_field,
+    is_inherited_model,
 )
 from tracecat.agent.preset.tool_policy import (
     PresetToolPolicyService,
@@ -90,6 +94,11 @@ from tracecat.agent.types import (
 )
 from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
+from tracecat.content_pack.flag import content_pack_enabled
+from tracecat.content_pack.gate import (
+    gate_resolved_skills,
+)
+from tracecat.content_pack.types import BUILTIN_SLUG_PREFIX
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     AgentCatalog,
@@ -108,6 +117,7 @@ from tracecat.db.models import (
 from tracecat.db.soft_delete import with_deleted
 from tracecat.dsl.common import create_default_execution_context
 from tracecat.exceptions import (
+    PresetDefaultModelUnavailableError,
     TracecatConflictError,
     TracecatNotFoundError,
     TracecatValidationError,
@@ -145,6 +155,7 @@ from tracecat.pagination import (
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.common import call_with_masked_errors
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.service import BaseWorkspaceService
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
@@ -160,15 +171,48 @@ _MANAGED_DERIVED_FIELDS = ("enable_internet_access", "tool_tunnels")
 """Preset fields derived from its skills that a managed preset must keep."""
 
 
+def ensure_model_inheritance_enabled() -> None:
+    """Refuse to start default-model inheritance while the feature is off.
+
+    Inheritance ships with the ``builtin-content-pack`` flag, so nothing writes
+    an inheriting preset before every pod can run one. Presets that already
+    inherit keep working; only new inheritance is refused.
+
+    Raises:
+        TracecatValidationError: When the builtin content pack is disabled.
+    """
+    if not content_pack_enabled():
+        raise TracecatValidationError(
+            "Inheriting the workspace default model requires the "
+            "builtin-content-pack feature flag",
+            detail={"code": "inherit_default_model_disabled"},
+        )
+
+
 def _preset_values(preset: AgentPreset, fields: Iterable[str]) -> dict[str, object]:
     """Return the preset's stored value for each update field it has a column for.
 
     A field without a column is left out, so it counts as changed.
+    ``inherit_default_model`` has no column: it is derived from the sentinel
+    model pair, and inheriting presets report their model fields as ``None``,
+    the way the read API does.
     """
     columns = sa.inspect(AgentPreset).column_attrs.keys()
+    inherits = is_inherited_model(preset.model_name, preset.model_provider)
     # getattr: the names come from the update schema and are checked against
     # the mapped columns first.
-    return {field: getattr(preset, field) for field in fields if field in columns}
+    values: dict[str, object] = {}
+    for field in fields:
+        if field == "inherit_default_model":
+            values[field] = inherits
+            continue
+        if field not in columns:
+            continue
+        value = getattr(preset, field)
+        if field in ("model_name", "model_provider"):
+            value = exposed_preset_model_field(value, inherit_default_model=inherits)
+        values[field] = value
+    return values
 
 
 class AgentPresetService(BaseWorkspaceService):
@@ -576,6 +620,7 @@ class AgentPresetService(BaseWorkspaceService):
             current_version_id=preset.current_version_id,
             folder_id=preset.folder_id,
             instructions=preset.instructions,
+            # The read model derives inherit_default_model from the stored pair.
             model_name=preset.model_name,
             model_provider=preset.model_provider,
             catalog_id=preset.catalog_id,
@@ -618,6 +663,7 @@ class AgentPresetService(BaseWorkspaceService):
             workspace_id=version.workspace_id,
             version=version.version,
             instructions=version.instructions,
+            # The read model derives inherit_default_model from the stored pair.
             model_name=version.model_name,
             model_provider=version.model_provider,
             catalog_id=version.catalog_id,
@@ -688,8 +734,10 @@ class AgentPresetService(BaseWorkspaceService):
             )
         resource_bindings = params.resource_bindings or []
         await self.resources.validate(resource_bindings)
+        if params.inherit_default_model:
+            ensure_model_inheritance_enabled()
         catalog_entry: AgentCatalog | None = None
-        if params.catalog_id is not None:
+        if not params.inherit_default_model and params.catalog_id is not None:
             catalog_entry = await self._get_enabled_catalog_entry(params.catalog_id)
         preset = AgentPreset(
             workspace_id=self.workspace_id,
@@ -699,17 +747,25 @@ class AgentPresetService(BaseWorkspaceService):
             use_in_chat=params.use_in_chat,
             instructions=params.instructions,
             model_name=(
-                catalog_entry.model_name
-                if catalog_entry is not None
-                else params.model_name
+                INHERITED_MODEL_SENTINEL
+                if params.inherit_default_model
+                else (
+                    catalog_entry.model_name
+                    if catalog_entry is not None
+                    else (params.model_name or INHERITED_MODEL_SENTINEL)
+                )
             ),
             model_provider=(
-                catalog_entry.model_provider
-                if catalog_entry is not None
-                else params.model_provider
+                INHERITED_MODEL_SENTINEL
+                if params.inherit_default_model
+                else (
+                    catalog_entry.model_provider
+                    if catalog_entry is not None
+                    else (params.model_provider or INHERITED_MODEL_SENTINEL)
+                )
             ),
-            catalog_id=params.catalog_id,
-            base_url=params.base_url,
+            catalog_id=None if params.inherit_default_model else params.catalog_id,
+            base_url=None if params.inherit_default_model else params.base_url,
             output_type=params.output_type,
             actions=params.actions,
             namespaces=params.namespaces,
@@ -1014,15 +1070,64 @@ class AgentPresetService(BaseWorkspaceService):
                 binding_specs=publish_specs,
             )
             execution_changed = True
-        effective_catalog_id = None
-        if "catalog_id" in set_fields:
-            effective_catalog_id = set_fields["catalog_id"]
-        elif "model_name" in set_fields or "model_provider" in set_fields:
-            effective_catalog_id = preset.catalog_id
-        if effective_catalog_id is not None:
-            catalog_entry = await self._get_enabled_catalog_entry(effective_catalog_id)
-            set_fields["model_name"] = catalog_entry.model_name
-            set_fields["model_provider"] = catalog_entry.model_provider
+        # inherit_default_model has no column; the sentinel pair stores it.
+        currently_inherits = is_inherited_model(
+            preset.model_name, preset.model_provider
+        )
+        requested_inherit = set_fields.pop("inherit_default_model", None)
+        target_inherit = (
+            currently_inherits if requested_inherit is None else requested_inherit
+        )
+        model_fields_provided = any(
+            set_fields.get(field) is not None
+            for field in ("model_name", "model_provider", "catalog_id", "base_url")
+        )
+        if target_inherit:
+            if not currently_inherits:
+                ensure_model_inheritance_enabled()
+            if model_fields_provided:
+                raise TracecatValidationError(
+                    "Cannot set model fields while inherit_default_model is true; "
+                    "set inherit_default_model to false to pin an explicit model",
+                    detail={"code": "inherit_default_model_conflict"},
+                )
+            set_fields["model_name"] = INHERITED_MODEL_SENTINEL
+            set_fields["model_provider"] = INHERITED_MODEL_SENTINEL
+            set_fields["catalog_id"] = None
+            set_fields["base_url"] = None
+        else:
+            effective_catalog_id = None
+            if "catalog_id" in set_fields:
+                effective_catalog_id = set_fields["catalog_id"]
+            elif "model_name" in set_fields or "model_provider" in set_fields:
+                effective_catalog_id = preset.catalog_id
+            if effective_catalog_id is not None:
+                catalog_entry = await self._get_enabled_catalog_entry(
+                    effective_catalog_id
+                )
+                set_fields["model_name"] = catalog_entry.model_name
+                set_fields["model_provider"] = catalog_entry.model_provider
+            existing_model_name = exposed_preset_model_field(
+                preset.model_name, inherit_default_model=currently_inherits
+            )
+            existing_model_provider = exposed_preset_model_field(
+                preset.model_provider, inherit_default_model=currently_inherits
+            )
+            final_model_name = set_fields.get("model_name", existing_model_name)
+            final_model_provider = set_fields.get(
+                "model_provider", existing_model_provider
+            )
+            if (
+                not final_model_name
+                or not final_model_provider
+                or final_model_name == INHERITED_MODEL_SENTINEL
+                or final_model_provider == INHERITED_MODEL_SENTINEL
+            ):
+                raise TracecatValidationError(
+                    "model_name and model_provider (or catalog_id) are required "
+                    "when inherit_default_model is false",
+                    detail={"code": "preset_model_required"},
+                )
 
         if set_fields.get("tool_tunnels") or (
             "tool_tunnels" not in set_fields and preset.tool_tunnels
@@ -1302,6 +1407,7 @@ class AgentPresetService(BaseWorkspaceService):
         resolve_dependencies_from_heads: bool = True,
         include_deleted: bool = False,
         prune_tool_tunnels: bool = True,
+        environment: str = DEFAULT_SECRETS_ENVIRONMENT,
         resolve_subagents: bool = True,
     ) -> AgentConfig:
         """Get an agent configuration from a preset by ID or slug with MCP integrations resolved.
@@ -1322,6 +1428,7 @@ class AgentPresetService(BaseWorkspaceService):
             version,
             prune_tool_tunnels=prune_tool_tunnels,
             resolve_dependencies_from_heads=resolve_dependencies_from_heads,
+            environment=environment,
             resolve_subagents=resolve_subagents,
         )
         # Runtime only: stored presets keep the retired model.
@@ -2198,6 +2305,35 @@ class AgentPresetService(BaseWorkspaceService):
         slug = slugify(base, separator="-")
         if not slug:
             raise TracecatValidationError("Agent preset slug cannot be empty")
+        if (
+            content_pack_enabled()
+            and not bypass_active()
+            and slug.startswith(BUILTIN_SLUG_PREFIX)
+        ):
+            allow_unchanged = False
+            if exclude_id is not None:
+                existing_slug = await self.session.scalar(
+                    select(AgentPreset.slug).where(
+                        AgentPreset.workspace_id == self.workspace_id,
+                        AgentPreset.id == exclude_id,
+                    )
+                )
+                allow_unchanged = existing_slug == slug
+            if not allow_unchanged:
+                source_hint = (
+                    f" (derived from name '{fallback_name}')"
+                    if not proposed_slug
+                    else ""
+                )
+                raise TracecatValidationError(
+                    f"Agent preset slug '{slug}'{source_hint} uses the reserved "
+                    f"'{BUILTIN_SLUG_PREFIX}' prefix for built-in resources. "
+                    "Choose a different slug or name.",
+                    detail={
+                        "code": "reserved_builtin_prefix",
+                        "prefix": BUILTIN_SLUG_PREFIX,
+                    },
+                )
 
         stmt = select(AgentPreset).where(
             AgentPreset.workspace_id == self.workspace_id,
@@ -2851,6 +2987,20 @@ class AgentPresetService(BaseWorkspaceService):
             raise TracecatValidationError("Can only compare versions for one preset")
 
         scalar_changes: list[ScalarFieldChange] = []
+        base_inherits = is_inherited_model(
+            base_version.model_name, base_version.model_provider
+        )
+        compare_inherits = is_inherited_model(
+            compare_version.model_name, compare_version.model_provider
+        )
+        if base_inherits != compare_inherits:
+            scalar_changes.append(
+                ScalarFieldChange(
+                    field="inherit_default_model",
+                    old_value=base_inherits,
+                    new_value=compare_inherits,
+                )
+            )
         for field in (
             "model_name",
             "model_provider",
@@ -2864,6 +3014,13 @@ class AgentPresetService(BaseWorkspaceService):
         ):
             old_value = getattr(base_version, field)
             new_value = getattr(compare_version, field)
+            if field in ("model_name", "model_provider"):
+                old_value = exposed_preset_model_field(
+                    old_value, inherit_default_model=base_inherits
+                )
+                new_value = exposed_preset_model_field(
+                    new_value, inherit_default_model=compare_inherits
+                )
             if old_value != new_value:
                 scalar_changes.append(
                     ScalarFieldChange(
@@ -2963,14 +3120,88 @@ class AgentPresetService(BaseWorkspaceService):
             total_changes=total_changes,
         )
 
+    async def _resolve_version_model(
+        self, version: AgentPresetVersion
+    ) -> tuple[str, str, uuid.UUID | None, str | None]:
+        """Resolve the runtime model for a preset version.
+
+        When the version stores the inherited-model sentinel pair, reads the organization's
+        default model and verifies it is enabled for this workspace.
+
+        Raises:
+            PresetDefaultModelUnavailableError: When the preset inherits the
+                default model and no default is configured or enabled here.
+            TracecatValidationError: When an explicit-model version is missing
+                stored model fields.
+        """
+        if is_inherited_model(version.model_name, version.model_provider):
+            org_default = await resolve_org_default_model(
+                self.session, self.organization_id
+            )
+            if org_default is None:
+                raise PresetDefaultModelUnavailableError(
+                    "This agent uses the workspace default model, but your "
+                    "organization has no default model set. Choose a default "
+                    "model in organization agent settings.",
+                    detail={"code": "default_model_not_set"},
+                )
+            access_service = AgentModelAccessService(
+                session=self.session, role=self.role
+            )
+            if not await access_service.is_catalog_enabled(
+                org_default.id, workspace_id=self.workspace_id
+            ):
+                raise PresetDefaultModelUnavailableError(
+                    f"This agent uses the workspace default model "
+                    f"({org_default.model_provider} / {org_default.model_name}), "
+                    f"which is not enabled for this workspace. Enable it in "
+                    f"workspace agent model settings.",
+                    detail={
+                        "code": "default_model_not_enabled",
+                        "model_name": org_default.model_name,
+                        "model_provider": org_default.model_provider,
+                    },
+                )
+            return (
+                org_default.model_name,
+                org_default.model_provider,
+                org_default.id,
+                None,
+            )
+        if (
+            not version.model_name
+            or not version.model_provider
+            or version.model_name == INHERITED_MODEL_SENTINEL
+            or version.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            raise TracecatValidationError(
+                "Agent preset is missing model configuration",
+                detail={"code": "preset_model_missing"},
+            )
+        return (
+            version.model_name,
+            version.model_provider,
+            version.catalog_id,
+            version.base_url,
+        )
+
     async def _version_to_agent_config(
         self,
         version: AgentPresetVersion,
         *,
         resolve_dependencies_from_heads: bool = True,
         prune_tool_tunnels: bool = True,
+        environment: str = DEFAULT_SECRETS_ENVIRONMENT,
         resolve_subagents: bool = True,
     ) -> AgentConfig:
+        # Resolve the runtime model first so an inheriting preset with no
+        # usable default fails with a clear coded error right away.
+        (
+            model_name,
+            model_provider,
+            catalog_id,
+            base_url,
+        ) = await self._resolve_version_model(version)
         # Resolve refs only — no headers / stdio env. The resulting
         # AgentConfig is safe to cross Temporal boundaries. Trusted callers
         # (build_tool_definitions, trusted MCP server) re-resolve secrets
@@ -2978,6 +3209,13 @@ class AgentPresetService(BaseWorkspaceService):
         resolved_skills = await self.skills.get_resolved_skill_refs_for_preset_version(
             version.id,
             use_latest_versions=resolve_dependencies_from_heads,
+        )
+        resolved_skills = await gate_resolved_skills(
+            self.session,
+            self.role,
+            preset_id=version.preset_id,
+            resolved_skills=resolved_skills,
+            environment=environment,
         )
         inputs = self._tool_inputs(
             version, [skill.skill_version_id for skill in resolved_skills]
@@ -2997,7 +3235,7 @@ class AgentPresetService(BaseWorkspaceService):
         resource_bindings = await self.resources.effective(
             await self.resources.for_version(version.id),
             inputs.skill_version_ids,
-            model_provider=version.model_provider,
+            model_provider=model_provider,
         )
         self._validate_effective_tool_count(policy, resource_bindings)
         mcp_servers = self._resolve_tool_mcp_grants(
@@ -3036,10 +3274,10 @@ class AgentPresetService(BaseWorkspaceService):
                 subagents=list(binding.subagents),
             )
         return AgentConfig(
-            model_name=version.model_name,
-            model_provider=version.model_provider,
-            catalog_id=version.catalog_id,
-            base_url=version.base_url,
+            model_name=model_name,
+            model_provider=model_provider,
+            catalog_id=catalog_id,
+            base_url=base_url,
             instructions=version.instructions,
             output_type=cast(OutputType | None, version.output_type),
             actions=effective_actions or None,

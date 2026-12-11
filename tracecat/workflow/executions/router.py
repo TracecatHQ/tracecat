@@ -52,6 +52,7 @@ from tracecat.observability.otel import (
 )
 from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.case_events import prepare_case_response_run
 from tracecat.response_actions.revert_runs import revert_run_failed
 from tracecat.response_actions.service import ResponseActionsService
 from tracecat.settings.service import get_setting
@@ -1388,10 +1389,20 @@ async def create_workflow_execution(
     )
     try:
         service = await WorkflowExecutionsService.connect(role=role)
+        execution_id = None
+        if (
+            task is not None
+            and task.response_action_id is not None
+            and task.workflow_id == wf_id
+        ):
+            execution_id = await prepare_case_response_run(
+                session, role, wf_id, task.case_id, task.response_action_id
+            )
         response = service.create_workflow_execution_nowait(
             correlation_id=correlation_id,
             dsl=dsl_input,
             wf_id=wf_id,
+            wf_exec_id=execution_id,
             payload=params.inputs,
             time_anchor=params.time_anchor,
             # For regular workflow executions, use the registry lock from the workflow definition

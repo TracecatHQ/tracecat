@@ -22,6 +22,7 @@ Both modes support:
 
 from tracecat.sandbox.exceptions import (
     PackageInstallError,
+    SandboxActionGatewayError,
     SandboxError,
     SandboxExecutionError,
     SandboxInfrastructureError,
@@ -45,6 +46,7 @@ __all__ = [
     "SandboxConfig",
     "SandboxResult",
     # Exceptions
+    "SandboxActionGatewayError",
     "SandboxError",
     "SandboxTimeoutError",
     "SandboxExecutionError",

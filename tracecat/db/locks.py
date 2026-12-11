@@ -110,6 +110,19 @@ async def pg_advisory_xact_lock(session: AsyncSession, key: int) -> None:
     await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
 
+async def pg_advisory_xact_lock_shared(session: AsyncSession, key: int) -> None:
+    """Acquire a transaction-scoped lock in shared mode.
+
+    Shared holders don't block each other; they wait for, and block, a
+    holder of the same key taken with ``pg_advisory_xact_lock``.
+    """
+    if not (-(2**63) <= key < 2**63):
+        raise ValueError(f"Lock key {key} out of range for PostgreSQL advisory locks")
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock_shared(:key)"), {"key": key}
+    )
+
+
 async def lock_mcp_refresh_token_users(
     session: AsyncSession, user_ids: Iterable[uuid.UUID]
 ) -> None:

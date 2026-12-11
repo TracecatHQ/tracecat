@@ -19,7 +19,7 @@ repos:
       - id: trailing-whitespace
         exclude: \.patch$
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.7
+    rev: v0.15.0
     hooks:
       - id: ruff-check
         args:
@@ -53,6 +53,11 @@ repos:
         types: [python]
         pass_filenames: false
         require_serial: true
+      - id: typing-hygiene
+        name: python typing hygiene
+        entry: uv run python -P scripts/check_typing_hygiene.py --staged --files
+        language: system
+        types: [python]
       - id: biome-check
         name: frontend biome check
         entry: bash -c "pnpm -C frontend check"
