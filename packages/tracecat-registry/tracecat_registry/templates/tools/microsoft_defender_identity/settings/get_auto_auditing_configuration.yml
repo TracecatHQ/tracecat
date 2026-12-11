@@ -34,15 +34,16 @@ definition:
     base_url:
       type: str | None
       description: >-
-        Microsoft Graph host without the API version. Defaults to
-        https://graph.microsoft.com. National clouds: https://graph.microsoft.us (US
-        Government L4) and https://dod-graph.microsoft.us (US Government L5 DOD).
+        Microsoft Graph host, without the API version. If omitted, uses the workspace variable
+        `microsoft_defender_identity.base_url`, then https://graph.microsoft.com. National clouds:
+        https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US
+        Government L5 DOD).
       default: null
   steps:
     - ref: request
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.microsoft_defender_identity.base_url || VARS.microsoft_graph_security.base_url || VARS.microsoft_graph.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/security/identities/settings/autoAuditingConfiguration
+        url: ${{ inputs.base_url || VARS.microsoft_defender_identity.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/security/identities/settings/autoAuditingConfiguration
         method: GET
         headers:
           Authorization: Bearer ${{ SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_USER_TOKEN || SECRETS.microsoft_graph_security_oauth.MICROSOFT_GRAPH_SECURITY_SERVICE_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_USER_TOKEN || SECRETS.microsoft_graph_oauth.MICROSOFT_GRAPH_SERVICE_TOKEN }}
