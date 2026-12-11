@@ -12,6 +12,7 @@ import {
   notificationsUpdateNotification,
 } from "@/client"
 import { toast } from "@/components/ui/use-toast"
+import { NOTIFICATIONS_QUERY_KEY as NOTIFICATIONS_KEY } from "@/hooks/use-auth"
 import {
   useInfiniteQuery,
   useMutation,
@@ -19,13 +20,23 @@ import {
   useQueryClient,
 } from "@/lib/query"
 
-/** How often the unread count is re-read while the tab is visible. */
-const UNREAD_COUNT_POLL_MS = 30_000
+/** How often the unread count and open inbox are re-read. */
+const POLL_MS = 30_000
+
+/** Poll only while the tab is visible; focus triggers a refetch anyway. */
+function pollWhileVisible(): number | false {
+  if (
+    typeof document !== "undefined" &&
+    document.visibilityState === "hidden"
+  ) {
+    return false
+  }
+  return POLL_MS
+}
 
 /** Which slice of the inbox to list. */
 export type InboxFilter = "all" | "unread" | "archived"
 
-const NOTIFICATIONS_KEY = ["notifications"] as const
 const PAGE_SIZE = 50
 
 /**
@@ -40,19 +51,16 @@ export function useUnreadNotificationCount() {
     select: (data) => data.count,
     staleTime: 10_000,
     refetchOnWindowFocus: true,
-    refetchInterval: () => {
-      if (
-        typeof document !== "undefined" &&
-        document.visibilityState === "hidden"
-      ) {
-        return false
-      }
-      return UNREAD_COUNT_POLL_MS
-    },
+    refetchInterval: pollWhileVisible,
   })
 }
 
-/** List the requesting user's notifications, newest first, a page at a time. */
+/**
+ * List the requesting user's notifications, newest first, a page at a time.
+ *
+ * Polls on the same schedule as the unread count, so an open inbox shows new
+ * notifications as the badge counts them.
+ */
 export function useNotificationInbox({
   filter,
   workspaceId,
@@ -74,6 +82,7 @@ export function useNotificationInbox({
     getNextPageParam: (lastPage) =>
       lastPage.has_more ? (lastPage.next_cursor ?? null) : null,
     refetchOnWindowFocus: true,
+    refetchInterval: pollWhileVisible,
   })
 }
 
