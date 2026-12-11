@@ -140,6 +140,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "trigger_extension_config",
     "trigger_emission_receipt",
     "trigger_dispatch_outcome",
+    "notification_subscription",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (
