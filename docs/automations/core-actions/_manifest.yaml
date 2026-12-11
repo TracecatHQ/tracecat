@@ -878,3 +878,16 @@ pages:
       - id: core.forms.download_file
         examples:
           - forms-download-file
+
+  - slug: notification-actions/notifications
+    title: Notifications
+    info: |
+      Send an in-app notification to members of the workspace. It appears in
+      their inbox and raises the unread count on the bell. The user or service
+      account the run acts as needs `workspace:read`, and
+      `notification:broadcast` to send to every member.
+    actions:
+      - id: core.notifications.send
+        examples:
+          - notifications-send-to-users
+          - notifications-send-to-workspace

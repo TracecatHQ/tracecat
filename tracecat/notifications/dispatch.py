@@ -50,11 +50,11 @@ from tracecat.notifications.outbox import AUDIENCES_ADAPTER
 from tracecat.notifications.preferences import users_with_type_disabled
 from tracecat.notifications.registry import (
     BODY_MAX_LENGTH,
-    LINK_MAX_LENGTH,
     TITLE_MAX_LENGTH,
     AnyNotificationType,
     InvalidNotificationPayloadError,
     UnknownNotificationTypeError,
+    is_app_link,
     parse_payload,
 )
 from tracecat.notifications.resources import read_scope
@@ -363,8 +363,8 @@ def _safe_link(link: str | None, *, row_id: int) -> str | None:
     """Keep only links to a path in the app; drop anything else."""
     if link is None:
         return None
-    if link.startswith("/") and not link.startswith("//") and "\\" not in link:
-        return link[:LINK_MAX_LENGTH]
+    if is_app_link(link):
+        return link
     logger.warning("Dropped a notification link that is not an app path", row=row_id)
     return None
 

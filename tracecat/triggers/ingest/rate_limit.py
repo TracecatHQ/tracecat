@@ -8,17 +8,10 @@ cost more than it saves.
 
 from __future__ import annotations
 
-import asyncio
-import math
-import time
 import uuid
 
 from tracecat import config
-from tracecat.logger import logger
-from tracecat.redis.client import get_redis_client
-
-WINDOW_SECONDS = 60
-_REDIS_TIMEOUT_SECONDS = 1.0
+from tracecat.redis.rate_limit import count_in_window as count_key_in_window
 
 
 async def check_source_rate(source_id: uuid.UUID) -> int | None:
@@ -47,24 +40,6 @@ async def count_in_window(
     Returns:
         ``None`` if within ``limit``, else the seconds until the window resets.
     """
-    now = time.time()
-    window = int(now // WINDOW_SECONDS)
-    key = f"triggers:ingest:{counter}:{source_id}:{window}"
-    try:
-        async with asyncio.timeout(_REDIS_TIMEOUT_SECONDS):
-            redis_client = await get_redis_client()
-            client = await redis_client._get_client()
-            pipe = client.pipeline()
-            pipe.incr(key)
-            pipe.expire(key, WINDOW_SECONDS * 2, nx=True)
-            count, _ = await pipe.execute()
-    except Exception as e:
-        logger.warning(
-            "Trigger ingest rate cap unavailable, allowing",
-            source_id=str(source_id),
-            error_type=type(e).__name__,
-        )
-        return None
-    if int(count) <= limit:
-        return None
-    return max(1, math.ceil((window + 1) * WINDOW_SECONDS - now))
+    return await count_key_in_window(
+        f"triggers:ingest:{counter}:{source_id}", limit=limit
+    )

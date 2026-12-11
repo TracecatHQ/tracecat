@@ -1,0 +1,300 @@
+"""The notification inbox, preferences, and sending messages."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Sequence
+from typing import Final
+
+from sqlalchemy import ColumnElement, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from tracecat.auth.credentials import compute_attributed_principal_scopes
+from tracecat.auth.types import Role
+from tracecat.authz.controls import has_scope
+from tracecat.change_sets.actors import current_provenance
+from tracecat.db.models import Membership, Notification, NotificationPreference
+from tracecat.exceptions import (
+    ScopeDeniedError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
+from tracecat.notifications.access import require_user_id
+from tracecat.notifications.builtin import MESSAGE, MessagePayload
+from tracecat.notifications.enums import NotificationChannel
+from tracecat.notifications.outbox import enqueue_notification
+from tracecat.notifications.rate_limit import check_message_rate
+from tracecat.notifications.registry import get_type, registered_types
+from tracecat.notifications.resources import WORKSPACE_READ_SCOPE
+from tracecat.notifications.schemas import (
+    NotificationPreferenceRead,
+    NotificationRead,
+    NotificationUpdate,
+)
+from tracecat.notifications.types import Actor
+from tracecat.pagination import CursorPaginatedResponse, PageParams, paginate
+from tracecat.service import BaseOrgService, BaseWorkspaceService
+
+BROADCAST_SCOPE: Final = "notification:broadcast"
+
+
+class NotificationInboxService(BaseOrgService):
+    """The requesting user's inbox across the organization's workspaces.
+
+    Only items in workspaces where the user is still a member are visible, so
+    a removed member's old items disappear without a cleanup job.
+    """
+
+    service_name = "notification_inbox"
+
+    def _visible(self, workspace_id: uuid.UUID | None) -> list[ColumnElement[bool]]:
+        user_id = require_user_id(self.role)
+        member_of = select(Membership.workspace_id).where(
+            Membership.user_id == user_id,
+            Membership.organization_id == self.organization_id,
+        )
+        clauses = [
+            Notification.user_id == user_id,
+            Notification.workspace_id.in_(member_of),
+        ]
+        if workspace_id is not None:
+            clauses.append(Notification.workspace_id == workspace_id)
+        return clauses
+
+    async def list_notifications(
+        self,
+        page: PageParams,
+        *,
+        workspace_id: uuid.UUID | None = None,
+        unread_only: bool = False,
+        archived: bool = False,
+    ) -> CursorPaginatedResponse[NotificationRead]:
+        """Page through the inbox, newest first.
+
+        Args:
+            page: Page size and continuation cursor.
+            workspace_id: Only items from this workspace.
+            unread_only: Only items not yet read.
+            archived: List archived items instead of the inbox.
+        """
+        statement = select(Notification).where(*self._visible(workspace_id))
+        if unread_only:
+            statement = statement.where(Notification.read_at.is_(None))
+        if archived:
+            statement = statement.where(Notification.archived_at.is_not(None))
+        else:
+            statement = statement.where(Notification.archived_at.is_(None))
+        result = await paginate(
+            self.session,
+            statement,
+            page=page,
+            order_by=(Notification.created_at.desc(), Notification.id.desc()),
+        )
+        return CursorPaginatedResponse(
+            items=[NotificationRead.model_validate(row) for row in result.items],
+            next_cursor=result.next_cursor,
+            prev_cursor=result.prev_cursor,
+            has_more=result.has_more,
+            has_previous=result.has_previous,
+        )
+
+    async def unread_count(self, *, workspace_id: uuid.UUID | None = None) -> int:
+        """Count unread items still in the inbox."""
+        count = await self.session.scalar(
+            select(func.count()).where(
+                *self._visible(workspace_id),
+                Notification.read_at.is_(None),
+                Notification.archived_at.is_(None),
+            )
+        )
+        return count or 0
+
+    async def update_notifications(
+        self, notification_ids: Sequence[uuid.UUID], params: NotificationUpdate
+    ) -> list[NotificationRead]:
+        """Mark items read or unread, or archive or restore them, all or none.
+
+        Raises:
+            TracecatNotFoundError: Some item is not in the user's inbox;
+                nothing changes.
+        """
+        ids = list(dict.fromkeys(notification_ids))
+        values: dict[str, object] = {"updated_at": func.now()}
+        if params.read is not None:
+            values["read_at"] = func.now() if params.read else None
+        if params.archived is not None:
+            values["archived_at"] = func.now() if params.archived else None
+        result = await self.session.execute(
+            update(Notification)
+            .where(*self._visible(None), Notification.id.in_(ids))
+            .values(values)
+            .returning(Notification)
+            .execution_options(populate_existing=True)
+        )
+        updated = [NotificationRead.model_validate(row) for row in result.scalars()]
+        if len(updated) != len(ids):
+            await self.session.rollback()
+            found = {item.id for item in updated}
+            missing = ", ".join(str(i) for i in ids if i not in found)
+            raise TracecatNotFoundError(f"Notifications not found: {missing}")
+        await self.session.commit()
+        return updated
+
+    async def mark_all_read(self, *, workspace_id: uuid.UUID | None = None) -> int:
+        """Mark every unread item in the inbox read. Returns how many changed.
+
+        Archived items are left as they are, matching ``unread_count``.
+        """
+        result = await self.session.execute(
+            update(Notification)
+            .where(
+                *self._visible(workspace_id),
+                Notification.read_at.is_(None),
+                Notification.archived_at.is_(None),
+            )
+            .values(read_at=func.now(), updated_at=func.now())
+            .returning(Notification.id)
+        )
+        updated = len(result.scalars().all())
+        await self.session.commit()
+        return updated
+
+
+class NotificationPreferencesService(BaseOrgService):
+    """The requesting user's per-type on/off switches."""
+
+    service_name = "notification_preferences"
+
+    async def list_preferences(self) -> list[NotificationPreferenceRead]:
+        """Every registered type, with the user's choice or the default."""
+        rows = await self.session.execute(
+            select(NotificationPreference.type, NotificationPreference.enabled).where(
+                NotificationPreference.organization_id == self.organization_id,
+                NotificationPreference.user_id == require_user_id(self.role),
+                NotificationPreference.channel == NotificationChannel.IN_APP,
+            )
+        )
+        choices = dict(rows.tuples().all())
+        return [
+            NotificationPreferenceRead(
+                type=notification_type.key,
+                enabled=choices.get(
+                    notification_type.key, notification_type.default_enabled
+                ),
+                default_enabled=notification_type.default_enabled,
+            )
+            for notification_type in sorted(registered_types(), key=lambda t: t.key)
+        ]
+
+    async def set_preference(
+        self, type_key: str, enabled: bool
+    ) -> NotificationPreferenceRead:
+        """Turn a notification type on or off for the requesting user.
+
+        Raises:
+            TracecatNotFoundError: No such notification type.
+        """
+        notification_type = get_type(type_key)
+        if notification_type is None:
+            raise TracecatNotFoundError(f"Notification type {type_key!r} not found")
+        await self.session.execute(
+            pg_insert(NotificationPreference)
+            .values(
+                organization_id=self.organization_id,
+                user_id=require_user_id(self.role),
+                type=type_key,
+                channel=NotificationChannel.IN_APP,
+                enabled=enabled,
+            )
+            .on_conflict_do_update(
+                index_elements=["organization_id", "user_id", "type", "channel"],
+                set_={"enabled": enabled, "updated_at": func.now()},
+            )
+        )
+        await self.session.commit()
+        return NotificationPreferenceRead(
+            type=type_key,
+            enabled=enabled,
+            default_enabled=notification_type.default_enabled,
+        )
+
+
+class NotificationSendService(BaseWorkspaceService):
+    """Send free-form messages from people, agents and workflows."""
+
+    service_name = "notification_send"
+
+    async def send_message(self, params: MessagePayload) -> None:
+        """Queue a message and commit it.
+
+        Raises:
+            ScopeDeniedError: The sender cannot read the workspace, or sends
+                to the whole workspace without ``notification:broadcast``.
+            TracecatValidationError: A named recipient is not a member of the
+                workspace.
+            MessageRateLimitError: The sender is over the per-minute cap.
+        """
+        scopes = await self._sender_scopes()
+        required = [WORKSPACE_READ_SCOPE]
+        if params.to_workspace:
+            required.append(BROADCAST_SCOPE)
+        missing = [scope for scope in required if not has_scope(scopes, scope)]
+        if missing:
+            raise ScopeDeniedError(required_scopes=required, missing_scopes=missing)
+        if params.user_ids:
+            await self._require_members(params.user_ids)
+        actor = Actor.from_role(self.role)
+        await check_message_rate(self.workspace_id, _sender_key(self.role, actor))
+        await enqueue_notification(
+            self.session,
+            workspace_id=self.workspace_id,
+            notification_type=MESSAGE,
+            payload=params,
+            actor=actor,
+        )
+        await self.session.commit()
+
+    async def _sender_scopes(self) -> frozenset[str]:
+        """The scopes of whoever sends.
+
+        A workflow or agent runs as a service principal whose static scopes
+        say nothing about who started it, so its rights come from the service
+        account or user the run acts as. A run that acts as nobody, such as a
+        schedule, is Tracecat itself: it may message named members but never
+        broadcast.
+        """
+        if self.role.type != "service":
+            return self.role.scopes or frozenset()
+        scopes = await compute_attributed_principal_scopes(self.role)
+        return frozenset({WORKSPACE_READ_SCOPE}) if scopes is None else scopes
+
+    async def _require_members(self, user_ids: list[uuid.UUID]) -> None:
+        members = set(
+            (
+                await self.session.scalars(
+                    select(Membership.user_id).where(
+                        Membership.workspace_id == self.workspace_id,
+                        Membership.user_id.in_(user_ids),
+                    )
+                )
+            ).all()
+        )
+        if any(user_id not in members for user_id in user_ids):
+            raise TracecatValidationError(
+                "Every recipient must be a member of this workspace"
+            )
+
+
+def _sender_key(role: Role, actor: Actor) -> str:
+    """A stable key for the per-sender rate limit.
+
+    A run that acts as nobody is keyed on its workflow, so one looping
+    schedule cannot spend the budget of every other workflow.
+    """
+    if actor.id is not None:
+        return f"{actor.type.value}:{actor.id}"
+    if role.user_id is not None:
+        return f"user:{role.user_id}"
+    if (provenance := current_provenance(role)) is not None:
+        return f"workflow:{provenance.wf_id}"
+    return f"{actor.type.value}:{role.service_id}"
