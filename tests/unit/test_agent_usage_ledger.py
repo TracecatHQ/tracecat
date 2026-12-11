@@ -12,7 +12,11 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+import httpx
+import orjson
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
@@ -20,9 +24,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
+from tests.unit.test_agent_llm_proxy import _direct_plan
+from tracecat.agent.sandbox.llm_proxy import LLMSocketProxy
+from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
+from tracecat.agent.tokens import mint_llm_token
 from tracecat.agent.usage.partitions import maintain_partitions
 from tracecat.agent.usage.service import record_llm_usage
-from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageAttribution
+from tracecat.agent.usage.types import (
+    LLMCallTarget,
+    LLMUsage,
+    LLMUsageAttribution,
+    LLMUsageClaim,
+)
 from tracecat.db.models import (
     AgentCatalog,
     AgentSession,
@@ -501,3 +514,103 @@ async def test_deleting_the_session_deletes_its_totals_but_not_its_ledger(
         await session.commit()
         assert await _session_totals(session, session_id) is None
         assert await _ledger_count(session, session_id) == 1
+
+
+async def test_concurrent_root_and_child_direct_calls_never_cross_attribute(
+    usage_db: async_sessionmaker[AsyncSession], recorder_uses_usage_db: None
+) -> None:
+    root_id = await _agent_session(usage_db)
+    child_a_id = await _agent_session(usage_db)
+    child_b_id = await _agent_session(usage_db)
+    catalog_id = await _priced_catalog(usage_db)
+    expected_tokens = {root_id: (20, 10), child_a_id: (100, 40), child_b_id: (15, 5)}
+    tokens = {
+        sid: mint_llm_token(
+            workspace_id=_WORKSPACE_ID,
+            organization_id=_ORGANIZATION_ID,
+            session_id=sid,
+            model="direct-model",
+            provider="openai",
+            usage=LLMUsageClaim(agent_preset_id=uuid.uuid4()),
+        )
+        for sid in expected_tokens
+    }
+    overlap = asyncio.Barrier(len(expected_tokens))
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        sid = uuid.UUID(orjson.loads(request.content)["messages"][0]["content"])
+        await overlap.wait()
+        prompt_tokens, completion_tokens = expected_tokens[sid]
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "application/json"},
+            content=orjson.dumps(
+                {
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                    },
+                }
+            ),
+        )
+
+    with TemporaryDirectory() as socket_dir:
+        socket_path = Path(socket_dir) / "llm.sock"
+        proxy = LLMSocketProxy(
+            socket_path=socket_path,
+            routing_plan=_direct_plan(
+                "https://provider.example",
+                alias="direct-model",
+                model_provider="openai",
+                catalog_id=catalog_id,
+            ),
+            usage_recorder=LLMUsageRecorder(
+                LLMUsageAttribution(
+                    session_id=root_id,
+                    workspace_id=_WORKSPACE_ID,
+                    organization_id=_ORGANIZATION_ID,
+                ),
+                subagent_presets={},
+            ),
+        )
+        await proxy.start()
+        try:
+            async with (
+                httpx.AsyncClient(
+                    transport=httpx.MockTransport(respond)
+                ) as upstream_client,
+                httpx.AsyncClient(
+                    transport=httpx.AsyncHTTPTransport(uds=str(socket_path))
+                ) as runtime_client,
+            ):
+                proxy._client = upstream_client
+                proxy._direct_client = upstream_client
+                responses = await asyncio.gather(
+                    *(
+                        runtime_client.post(
+                            "http://localhost/v1/chat/completions",
+                            headers={"Authorization": f"Bearer {token}"},
+                            json={
+                                "model": "direct-model",
+                                "messages": [{"role": "user", "content": str(sid)}],
+                            },
+                        )
+                        for sid, token in tokens.items()
+                    )
+                )
+                assert all(resp.status_code == 200 for resp in responses)
+        finally:
+            await proxy.stop()
+
+    async with usage_db() as session:
+        for sid, (inp, out) in expected_tokens.items():
+            assert await _ledger_count(session, sid) == 1
+            expected_cost = Decimal("0.000001") * inp + Decimal("0.000002") * out
+            assert await _session_totals(session, sid) == (
+                inp,
+                out,
+                0,
+                0,
+                expected_cost,
+            )

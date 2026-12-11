@@ -19,6 +19,8 @@ import httpx
 import orjson
 import pytest
 from opentelemetry.propagate import get_global_textmap, set_global_textmap
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
@@ -27,6 +29,7 @@ from opentelemetry.trace import SpanKind, StatusCode
 from tenacity import AsyncRetrying, RetryCallState
 
 from tracecat import config as app_config
+from tracecat.agent import metrics as agent_metrics
 from tracecat.agent.common.types import SandboxAgentConfig, SandboxSubagentConfig
 from tracecat.agent.diagnostics import (
     MAX_LLM_ERROR_BODY_BYTES,
@@ -56,7 +59,11 @@ from tracecat.agent.sandbox.llm_proxy import (
 from tracecat.agent.sandbox.llm_routing import materialize_routing_plan
 from tracecat.agent.sandbox.llm_usage_meter import LLMUsageRecorder
 from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token
-from tracecat.agent.usage.types import LLMUsageAttribution, LLMUsageClaim
+from tracecat.agent.usage.types import (
+    LLMCallTarget,
+    LLMUsageAttribution,
+    LLMUsageClaim,
+)
 from tracecat.observability.otel import (
     get_platform_tracing,
     initialize_platform_tracing,
@@ -4372,3 +4379,275 @@ async def test_shared_proxy_enforces_per_proxy_concurrency_cap() -> None:
                 await proxy_b.stop()
     finally:
         await shared.aclose()
+
+
+_USAGE_STREAM = (
+    b'event: message_start\ndata: {"type":"message_start",'
+    b'"message":{"usage":{"input_tokens":5,"output_tokens":1}}}\n\n'
+    b'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+)
+_ROOT_ATTRIBUTION = LLMUsageAttribution(
+    session_id=uuid.uuid4(),
+    workspace_id=uuid.uuid4(),
+    organization_id=uuid.uuid4(),
+    run_id=uuid.uuid4(),
+    agent_preset_id=uuid.uuid4(),
+    agent_preset_version_id=uuid.uuid4(),
+)
+_SUBAGENT_PRESET = AgentPresetVersionRef(
+    preset_id=uuid.uuid4(), preset_version_id=uuid.uuid4()
+)
+_CHILD_USAGE = LLMUsageClaim(
+    run_id=uuid.uuid4(),
+    agent_preset_id=uuid.uuid4(),
+    agent_preset_version_id=uuid.uuid4(),
+)
+
+
+def _caller_token(
+    *,
+    session_id: uuid.UUID,
+    workspace_id: uuid.UUID = _ROOT_ATTRIBUTION.workspace_id,
+    organization_id: uuid.UUID = _ROOT_ATTRIBUTION.organization_id,
+    ttl_seconds: int | None = None,
+) -> str:
+    return mint_llm_token(
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        session_id=session_id,
+        model="direct-model",
+        provider="openai",
+        usage=_CHILD_USAGE,
+        ttl_seconds=ttl_seconds,
+    )
+
+
+async def _recorded_direct_call(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    authorization: str | None,
+    *,
+    upstream_headers: list[httpx.Headers] | None = None,
+) -> tuple[LLMUsageAttribution, LLMCallTarget]:
+    recorded: list[tuple[LLMUsageAttribution, LLMCallTarget]] = []
+
+    async def record(
+        attribution: LLMUsageAttribution, *, target: LLMCallTarget, **_: object
+    ) -> None:
+        recorded.append((attribution, target))
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if upstream_headers is not None:
+            upstream_headers.append(request.headers)
+        return httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=_USAGE_STREAM
+        )
+
+    monkeypatch.setattr(
+        "tracecat.agent.sandbox.llm_usage_meter.record_llm_usage", record
+    )
+    headers = {"Content-Type": "application/json"}
+    if authorization is not None:
+        headers["Authorization"] = authorization
+    await _forward(
+        tmp_path,
+        respond,
+        _request({"model": "direct-model", "stream": True}, headers=headers),
+        routing_plan=_direct_plan(
+            "https://provider.example",
+            alias="direct-model",
+            authorization="Bearer byo-direct-key",
+        ),
+        usage_attribution=_ROOT_ATTRIBUTION,
+        subagent_presets={"direct-model": _SUBAGENT_PRESET},
+    )
+    [call] = recorded
+    return call
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "header_format",
+    [
+        pytest.param("Bearer {token}", id="standard"),
+        pytest.param("Bearer   {token}  ", id="extra-whitespace"),
+    ],
+)
+async def test_direct_call_records_against_calling_child_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header_format: str
+) -> None:
+    reader = InMemoryMetricReader()
+    monkeypatch.setattr(
+        agent_metrics,
+        "_instruments",
+        agent_metrics._Instruments.create(
+            MeterProvider(metric_readers=[reader]).get_meter("tracecat.agent")
+        ),
+    )
+    child_session_id = uuid.uuid4()
+    seen_upstream_headers: list[httpx.Headers] = []
+
+    attribution, target = await _recorded_direct_call(
+        tmp_path,
+        monkeypatch,
+        header_format.format(token=_caller_token(session_id=child_session_id)),
+        upstream_headers=seen_upstream_headers,
+    )
+
+    assert attribution == _CHILD_USAGE.attribution(
+        session_id=child_session_id,
+        workspace_id=_ROOT_ATTRIBUTION.workspace_id,
+        organization_id=_ROOT_ATTRIBUTION.organization_id,
+    )
+    # The child token's preset wins over the root's model-keyed subagent presets.
+    assert target.subagent_preset is None
+    assert seen_upstream_headers[0]["authorization"] == "Bearer byo-direct-key"
+    assert _attribution_fallback_points(reader) == []
+
+
+def _attribution_fallback_points(
+    reader: InMemoryMetricReader,
+) -> list[NumberDataPoint]:
+    metrics_data = reader.get_metrics_data()
+    if metrics_data is None:
+        return []
+    return [
+        point
+        for resource in metrics_data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "agent.usage.attribution_fallbacks"
+        for point in metric.data.data_points
+        if isinstance(point, NumberDataPoint)
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("authorization", "expected_reason"),
+    [
+        pytest.param(lambda: None, "missing", id="missing"),
+        pytest.param(lambda: "Bearer not-a-jwt", "invalid_or_expired", id="invalid"),
+        pytest.param(lambda: "Bearer   ", "invalid_or_expired", id="blank-bearer"),
+        pytest.param(
+            lambda: "Basic dXNlcjpwYXNz", "unsupported_scheme", id="non-bearer"
+        ),
+        pytest.param(
+            lambda: f"Bearer {_caller_token(session_id=uuid.uuid4(), ttl_seconds=-60)}",
+            "invalid_or_expired",
+            id="expired",
+        ),
+        pytest.param(
+            lambda: (
+                "Bearer "
+                + _caller_token(session_id=uuid.uuid4(), workspace_id=uuid.uuid4())
+            ),
+            "tenant_mismatch",
+            id="other-workspace",
+        ),
+        pytest.param(
+            lambda: (
+                "Bearer "
+                + _caller_token(session_id=uuid.uuid4(), organization_id=uuid.uuid4())
+            ),
+            "tenant_mismatch",
+            id="other-organization",
+        ),
+        pytest.param(
+            lambda: f"Bearer {_caller_token(session_id=_ROOT_ATTRIBUTION.session_id)}",
+            None,
+            id="root-token",
+        ),
+    ],
+)
+async def test_direct_call_falls_back_to_root_attribution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    authorization: Callable[[], str | None],
+    expected_reason: str | None,
+) -> None:
+    reader = InMemoryMetricReader()
+    monkeypatch.setattr(
+        agent_metrics,
+        "_instruments",
+        agent_metrics._Instruments.create(
+            MeterProvider(metric_readers=[reader]).get_meter("tracecat.agent")
+        ),
+    )
+    warn = Mock()
+    monkeypatch.setattr("tracecat.agent.sandbox.llm_usage_meter.logger.warning", warn)
+
+    attribution, target = await _recorded_direct_call(
+        tmp_path, monkeypatch, authorization()
+    )
+
+    assert attribution == _ROOT_ATTRIBUTION
+    # Shared-token subagents keep their model-keyed preset.
+    assert target.subagent_preset == _SUBAGENT_PRESET
+    points = _attribution_fallback_points(reader)
+    if expected_reason is None:
+        assert points == []
+        warn.assert_not_called()
+    else:
+        [point] = points
+        assert point.value == 1
+        assert dict(point.attributes or {}) == {"reason": expected_reason}
+        warn.assert_called_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "header_names",
+    [
+        pytest.param(("Authorization", "Authorization"), id="same-case"),
+        pytest.param(("authorization", "Authorization"), id="mixed-case"),
+    ],
+)
+async def test_proxy_rejects_duplicate_authorization_headers(
+    header_names: tuple[str, str],
+) -> None:
+    upstream_called = False
+
+    def fail_if_called(_: httpx.Request) -> httpx.Response:
+        nonlocal upstream_called
+        upstream_called = True
+        return httpx.Response(200)
+
+    body = orjson.dumps({"model": "direct-model", "stream": True})
+    raw_http = (
+        b"POST /v1/messages HTTP/1.1\r\n"
+        b"Host: localhost\r\n"
+        b"Content-Type: application/json\r\n"
+        + f"{header_names[0]}: Bearer tok-a\r\n".encode("ascii")
+        + f"{header_names[1]}: Bearer tok-b\r\n".encode("ascii")
+        + f"Content-Length: {len(body)}\r\n".encode("ascii")
+        + b"Connection: close\r\n\r\n"
+        + body
+    )
+
+    with TemporaryDirectory() as socket_dir:
+        socket_path = Path(socket_dir) / "llm.sock"
+        proxy = LLMSocketProxy(
+            socket_path=socket_path,
+            routing_plan=_direct_plan("https://provider.example", alias="direct-model"),
+            usage_recorder=LLMUsageRecorder(_ROOT_ATTRIBUTION, {}),
+        )
+        await proxy.start()
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(fail_if_called)
+            ) as upstream_client:
+                proxy._client = upstream_client
+                proxy._direct_client = upstream_client
+                reader, writer = await asyncio.open_unix_connection(str(socket_path))
+                writer.write(raw_http)
+                await writer.drain()
+                response = await reader.read()
+                writer.close()
+                await writer.wait_closed()
+        finally:
+            await proxy.stop()
+
+    assert response.startswith(b"HTTP/1.1 400 ")
+    assert b"Duplicate Authorization header" in response
+    assert not upstream_called

@@ -5,15 +5,21 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import Any, Literal
 
 import httpx
 import orjson
 
+from tracecat.agent.metrics import (
+    UsageAttributionFallbackReason,
+    record_usage_attribution_fallback,
+)
 from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.sandbox.shim_entrypoint import LLM_MAX_BODY_SIZE
 from tracecat.agent.sandbox.sse import SSEFrameBuffer, sse_data
 from tracecat.agent.sandbox.tool_use_rewrite import MESSAGES_PATH
+from tracecat.agent.tokens import LLMTokenClaims, verify_llm_token
 from tracecat.agent.usage.parsers import (
     usage_from_chat_completions,
     usage_from_messages,
@@ -173,6 +179,84 @@ class LLMUsageMeter:
                 pass
 
 
+def parse_bearer_token(
+    headers: Mapping[str, str],
+) -> tuple[
+    str | None, Literal["missing", "unsupported_scheme", "invalid_or_expired"] | None
+]:
+    """Extract a Bearer token from ``headers``, or return why it could not be used."""
+    authorization = next(
+        (value for key, value in headers.items() if key.lower() == "authorization"),
+        None,
+    )
+    if authorization is None:
+        return None, "missing"
+    scheme, _, raw_token = authorization.strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return None, "unsupported_scheme"
+    token = raw_token.strip()
+    if not token:
+        return None, "invalid_or_expired"
+    return token, None
+
+
+@dataclass(frozen=True, slots=True)
+class _DirectCallRecorder:
+    """Meter one direct call with its resolved attribution and preset."""
+
+    attribution: LLMUsageAttribution
+    subagent_preset: AgentPresetVersionRef | None
+    _tasks: set[asyncio.Task[None]]
+
+    def metered(
+        self,
+        chunks: AsyncIterable[bytes],
+        response: httpx.Response,
+        *,
+        method: str,
+        route_path: str,
+        target: LLMCallTarget,
+    ) -> AsyncIterable[bytes]:
+        """Relay a direct response's body, metering it when it is inference."""
+        meter = LLMUsageMeter.for_response(
+            method=method,
+            route_path=route_path,
+            status_code=response.status_code,
+            content_type=response.headers.get("content-type", ""),
+        )
+        if meter is None:
+            return chunks
+        resolved_target = (
+            replace(target, subagent_preset=self.subagent_preset)
+            if self.subagent_preset is not None
+            else target
+        )
+        return self._relay(chunks, meter, target=resolved_target)
+
+    async def _relay(
+        self,
+        chunks: AsyncIterable[bytes],
+        meter: LLMUsageMeter,
+        *,
+        target: LLMCallTarget,
+    ) -> AsyncIterator[bytes]:
+        async for chunk in chunks:
+            meter.observe(chunk)
+            yield chunk
+        if (usage := meter.finish()) is None:
+            return
+        task = asyncio.create_task(
+            record_llm_usage(
+                self.attribution,
+                service_id="tracecat-agent-executor",
+                target=target,
+                usage=usage,
+            )
+        )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+
 class LLMUsageRecorder:
     """Record direct calls' usage against one agent session, off the response path.
 
@@ -194,48 +278,59 @@ class LLMUsageRecorder:
     def attribution(self) -> LLMUsageAttribution:
         return self._attribution
 
-    def metered(
-        self,
-        chunks: AsyncIterable[bytes],
-        response: httpx.Response,
-        *,
-        method: str,
-        route_path: str,
-        target: LLMCallTarget,
-    ) -> AsyncIterable[bytes]:
-        """Relay a direct response's body, metering it when it is inference."""
-        meter = LLMUsageMeter.for_response(
-            method=method,
-            route_path=route_path,
-            status_code=response.status_code,
-            content_type=response.headers.get("content-type", ""),
-        )
-        if meter is None:
-            return chunks
-        return self._relay(chunks, meter, target=target)
+    def _child_claims(
+        self, headers: Mapping[str, str]
+    ) -> tuple[LLMTokenClaims | None, UsageAttributionFallbackReason | None]:
+        token, reason = parse_bearer_token(headers)
+        if token is None:
+            return None, reason
+        try:
+            claims = verify_llm_token(token)
+        except ValueError:
+            return None, "invalid_or_expired"
+        root = self._attribution
+        if (
+            claims.workspace_id != root.workspace_id
+            or claims.organization_id != root.organization_id
+        ):
+            return None, "tenant_mismatch"
+        if claims.session_id == root.session_id:
+            return None, None
+        return claims, None
 
-    async def _relay(
-        self,
-        chunks: AsyncIterable[bytes],
-        meter: LLMUsageMeter,
-        *,
-        target: LLMCallTarget,
-    ) -> AsyncIterator[bytes]:
-        async for chunk in chunks:
-            meter.observe(chunk)
-            yield chunk
-        if (usage := meter.finish()) is None:
-            return
-        task = asyncio.create_task(
-            record_llm_usage(
-                self._attribution,
-                service_id="tracecat-agent-executor",
-                target=target,
-                usage=usage,
+    def caller_attribution(
+        self, headers: Mapping[str, str], request_model: object
+    ) -> tuple[LLMUsageAttribution, AgentPresetVersionRef | None]:
+        """Resolve (attribution, subagent_preset) from a verified child bearer or root."""
+        claims, reason = self._child_claims(headers)
+        if claims is not None:
+            return (
+                claims.usage.attribution(
+                    session_id=claims.session_id,
+                    workspace_id=claims.workspace_id,
+                    organization_id=claims.organization_id,
+                ),
+                None,
             )
+        if reason is not None:
+            record_usage_attribution_fallback(reason=reason)
+            logger.warning(
+                "Direct LLM call token fell back to root attribution",
+                reason=reason,
+                root_session_id=str(self._attribution.session_id),
+            )
+        return self._attribution, self.subagent_presets.get(str(request_model))
+
+    def for_request(
+        self, headers: Mapping[str, str], request_model: object
+    ) -> _DirectCallRecorder:
+        """Bind caller attribution and preset for one direct request."""
+        attribution, subagent_preset = self.caller_attribution(headers, request_model)
+        return _DirectCallRecorder(
+            attribution=attribution,
+            subagent_preset=subagent_preset,
+            _tasks=self._tasks,
         )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
 
     async def drain(self) -> None:
         """Wait, bounded, for in-flight usage writes."""

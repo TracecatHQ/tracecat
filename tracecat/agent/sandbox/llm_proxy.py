@@ -76,6 +76,7 @@ from tracecat.agent.metrics import UNKNOWN_LABEL, record_llm_ttft
 from tracecat.agent.observability import get_load_tracker
 from tracecat.agent.sandbox.llm_usage_meter import (
     LLMUsageRecorder,
+    parse_bearer_token,
     prepare_metered_request,
 )
 from tracecat.agent.sandbox.shim_entrypoint import HTTPRequestError, read_http_request
@@ -857,12 +858,8 @@ class LLMRoutingPlan:
         route = self.resolve(request_model)
         if route.is_direct:
             return route.error_diagnostics
-        authorization = next(
-            (value for key, value in headers.items() if key.lower() == "authorization"),
-            "",
-        )
-        scheme, _, token = authorization.partition(" ")
-        if scheme.lower() != "bearer":
+        token, _ = parse_bearer_token(headers)
+        if token is None:
             return LLMErrorDiagnostics(route="managed")
         try:
             claims = verify_llm_token(token)
@@ -1881,9 +1878,14 @@ class LLMSocketProxy:
         if version not in {"HTTP/1.0", "HTTP/1.1"}:
             raise HTTPRequestError("Unsupported HTTP version")
         headers: dict[str, str] = {}
+        seen_authorization = False
         for line in header_lines:
             if line:
                 key, value = line.decode("latin-1").split(":", 1)
+                if key.lower() == "authorization":
+                    if seen_authorization:
+                        raise HTTPRequestError("Duplicate Authorization header")
+                    seen_authorization = True
                 headers[key] = value.strip()
 
         return {
@@ -2031,7 +2033,11 @@ class LLMSocketProxy:
         request_model = data.get("model") if data is not None else None
         route = self.routing_plan.resolve(request_model)
         # The gateway records managed calls; the proxy meters direct ones.
-        recorder = self._usage_recorder if route.is_direct else None
+        recorder = (
+            self._usage_recorder.for_request(headers, request_model)
+            if self._usage_recorder is not None and route.is_direct
+            else None
+        )
         if recorder is not None and data is not None:
             metered = prepare_metered_request(route_path, data)
             if metered is not data:
@@ -2226,9 +2232,6 @@ class LLMSocketProxy:
                                             model_name=route.upstream_model_name
                                             or str(request_model),
                                             catalog_id=route.catalog_id,
-                                            subagent_preset=recorder.subagent_presets.get(
-                                                str(request_model)
-                                            ),
                                         ),
                                     )
 
