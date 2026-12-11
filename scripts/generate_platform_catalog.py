@@ -971,12 +971,14 @@ def matching_price(cost: Cost | None, as_of: date) -> MatchingPrice | None:
     """A row's matching price on ``as_of``; None when it states no nonzero rate.
 
     A $0 rate means unpriced, so it is left out. A free UTC window cannot be
-    told apart from an unpriced one, so a factor of 0 is unsupported.
+    told apart from an unpriced one, so a factor or override rate of 0 is unsupported.
     """
     if (prices := resolve_text_prices(cost, as_of)) is None:
         return None
     if any(factor == 0 for _, factor in prices.scheduled_factors):
         raise UnsupportedPriceError("Time-of-day price multiplier with factor 0")
+    if any(0 in override.values() for override in prices.scheduled_prices.values()):
+        raise UnsupportedPriceError("Time-of-day price override with a $0 rate")
     price = MatchingPrice(
         rates=_priced(prices.flat_rates()),
         request_feature_rates={

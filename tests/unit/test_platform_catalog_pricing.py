@@ -242,12 +242,6 @@ cache = { read = 0.5 }
     }
 
 
-def test_zero_schedule_rates_are_unpriced() -> None:
-    price = _matching_price(replaced(_UTC_EVENING_INPUT, "price = 1", "price = 0"))
-
-    assert price == NO_REASONING_PRICE
-
-
 def test_later_tier_override_keeps_earlier_tier_rates() -> None:
     price = _matching_price(
         _INPUT_TIER_200K
@@ -561,6 +555,11 @@ factor = 0.9
             '\n[[cost.multipliers]]\nwhen = { utc_hours = { lt = "08:00" } }\nfactor = 0\n',
             "Time-of-day price multiplier with factor 0",
             id="free-window",
+        ),
+        pytest.param(
+            replaced(_UTC_EVENING_INPUT, "price = 1", "price = 0"),
+            r"Time-of-day price override with a \$0 rate",
+            id="free-window-override",
         ),
         # Lands in NO_REASONING's last table, [cost.text.output].
         pytest.param(
