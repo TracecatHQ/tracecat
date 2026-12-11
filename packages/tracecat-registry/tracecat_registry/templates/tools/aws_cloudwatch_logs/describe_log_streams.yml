@@ -1,0 +1,82 @@
+type: action
+definition:
+  title: Describe log streams
+  description: >-
+    Lists the log streams for the specified log group.
+  display_group: AWS CloudWatch Logs
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/logs/client/describe_log_streams.html
+  namespace: tools.aws_cloudwatch_logs
+  name: describe_log_streams
+  expects:
+    logGroupName:
+      type: str | None
+      description: >-
+        The name of the log group (1 to 512 characters). Specify either logGroupName or
+        logGroupIdentifier, but not both.
+      default: null
+    logGroupIdentifier:
+      type: str | None
+      description: >-
+        The name or ARN of the log group (1 to 2048 characters). Specify either logGroupName or
+        logGroupIdentifier, but not both.
+      default: null
+    logStreamNamePrefix:
+      type: str | None
+      description: >-
+        The prefix to match (1 to 512 characters). Cannot be used when orderBy is
+        LastEventTime.
+      default: null
+    orderBy:
+      type: str | None
+      description: >-
+        How to order the returned log streams. Valid values: `LogStreamName`, `LastEventTime`.
+      default: null
+    descending:
+      type: bool | None
+      description: >-
+        If the value is true, results are returned in descending order.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        The token for the next set of items to return.
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        The maximum number of items returned (1 to 50).
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_log_streams
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: logs
+        method_name: describe_log_streams
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          logGroupName: ${{ inputs.logGroupName }}
+          logGroupIdentifier: ${{ inputs.logGroupIdentifier }}
+          logStreamNamePrefix: ${{ inputs.logStreamNamePrefix }}
+          orderBy: ${{ inputs.orderBy }}
+          descending: ${{ inputs.descending }}
+          nextToken: ${{ inputs.nextToken }}
+          limit: ${{ inputs.limit }}
+  returns: ${{ steps.describe_log_streams.result }}

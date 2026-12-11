@@ -1,0 +1,48 @@
+type: action
+definition:
+  title: Put resource policy
+  description: >-
+    Stores a resource policy for the ARN of a Project or ReportGroup object.
+  display_group: AWS CodeBuild
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/codebuild/client/put_resource_policy.html
+  namespace: tools.aws_codebuild
+  name: put_resource_policy
+  expects:
+    policy:
+      type: str
+      description: >-
+        A JSON-formatted resource policy.
+    resourceArn:
+      type: str
+      description: >-
+        The ARN of the Project or ReportGroup resource you want to associate with a resource
+        policy.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: put_resource_policy
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: codebuild
+        method_name: put_resource_policy
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          policy: ${{ inputs.policy }}
+          resourceArn: ${{ inputs.resourceArn }}
+  returns: ${{ steps.put_resource_policy.result }}

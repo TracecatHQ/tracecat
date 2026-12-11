@@ -250,6 +250,8 @@
               "tools/aws_auto_scaling",
               "tools/aws_boto3",
               "tools/aws_cloudtrail",
+              "tools/aws_cloudwatch_logs",
+              "tools/aws_codebuild",
               "tools/aws_config",
               "tools/aws_elastic_load_balancing",
               "tools/aws_iam",

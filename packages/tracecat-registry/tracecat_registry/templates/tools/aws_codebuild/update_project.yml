@@ -1,0 +1,172 @@
+type: action
+definition:
+  title: Update project
+  description: >-
+    Changes the settings of a build project.
+  display_group: AWS CodeBuild
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/codebuild/client/update_project.html
+  namespace: tools.aws_codebuild
+  name: update_project
+  expects:
+    name:
+      type: str
+      description: >-
+        The name of the build project to update.
+    description:
+      type: str | None
+      description: >-
+        A new or replacement description of the build project (up to 255 characters).
+      default: null
+    source:
+      type: dict[str, Any] | None
+      description: >-
+        Information to be changed about the build input source code for the build project.
+      default: null
+    secondarySources:
+      type: list[dict[str, Any]] | None
+      description: >-
+        An array of ProjectSource objects (up to 12 items).
+      default: null
+    sourceVersion:
+      type: str | None
+      description: >-
+        A version of the build input to be built for this project. If not specified, the latest
+        version is used.
+      default: null
+    secondarySourceVersions:
+      type: list[dict[str, Any]] | None
+      description: >-
+        An array of ProjectSourceVersion objects (up to 12 items).
+      default: null
+    artifacts:
+      type: dict[str, Any] | None
+      description: >-
+        Information to be changed about the build output artifacts for the build project.
+      default: null
+    secondaryArtifacts:
+      type: list[dict[str, Any]] | None
+      description: >-
+        An array of ProjectArtifacts objects (up to 12 items).
+      default: null
+    cache:
+      type: dict[str, Any] | None
+      description: >-
+        Stores recently used information so that it can be quickly accessed at a later time.
+      default: null
+    environment:
+      type: dict[str, Any] | None
+      description: >-
+        Information to be changed about the build environment for the build project.
+      default: null
+    serviceRole:
+      type: str | None
+      description: >-
+        The replacement ARN of the IAM role that enables CodeBuild to interact with dependent
+        AWS services on behalf of the AWS account.
+      default: null
+    timeoutInMinutes:
+      type: int | None
+      description: >-
+        The replacement value in minutes, from 5 to 2160 (36 hours), for CodeBuild to wait
+        before timing out any related build that did not get marked as completed.
+      default: null
+    queuedTimeoutInMinutes:
+      type: int | None
+      description: >-
+        The number of minutes a build is allowed to be queued before it times out (5 to 480).
+      default: null
+    encryptionKey:
+      type: str | None
+      description: >-
+        The KMS customer master key (CMK) to be used for encrypting the build output artifacts.
+      default: null
+    tags:
+      type: list[dict[str, Any]] | None
+      description: >-
+        An updated list of tag key and value pairs associated with this build project (up to 50).
+      default: null
+    vpcConfig:
+      type: dict[str, Any] | None
+      description: >-
+        VpcConfig enables CodeBuild to access resources in an Amazon VPC.
+      default: null
+    badgeEnabled:
+      type: bool | None
+      description: >-
+        Set this to true to generate a publicly accessible URL for your project's build badge.
+      default: null
+    logsConfig:
+      type: dict[str, Any] | None
+      description: >-
+        Information about logs for the build project. A project can create logs in CloudWatch
+        Logs, logs in an S3 bucket, or both.
+      default: null
+    fileSystemLocations:
+      type: list[dict[str, Any]] | None
+      description: >-
+        An array of ProjectFileSystemLocation objects for a CodeBuild build project.
+      default: null
+    buildBatchConfig:
+      type: dict[str, Any] | None
+      description: >-
+        A ProjectBuildBatchConfig object that defines the batch build options for the project.
+      default: null
+    concurrentBuildLimit:
+      type: int | None
+      description: >-
+        The maximum number of concurrent builds that are allowed for this project.
+      default: null
+    autoRetryLimit:
+      type: int | None
+      description: >-
+        The maximum number of additional automatic retries after a failed build.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: update_project
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: codebuild
+        method_name: update_project
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          name: ${{ inputs.name }}
+          description: ${{ inputs.description }}
+          source: ${{ inputs.source }}
+          secondarySources: ${{ inputs.secondarySources }}
+          sourceVersion: ${{ inputs.sourceVersion }}
+          secondarySourceVersions: ${{ inputs.secondarySourceVersions }}
+          artifacts: ${{ inputs.artifacts }}
+          secondaryArtifacts: ${{ inputs.secondaryArtifacts }}
+          cache: ${{ inputs.cache }}
+          environment: ${{ inputs.environment }}
+          serviceRole: ${{ inputs.serviceRole }}
+          timeoutInMinutes: ${{ inputs.timeoutInMinutes }}
+          queuedTimeoutInMinutes: ${{ inputs.queuedTimeoutInMinutes }}
+          encryptionKey: ${{ inputs.encryptionKey }}
+          tags: ${{ inputs.tags }}
+          vpcConfig: ${{ inputs.vpcConfig }}
+          badgeEnabled: ${{ inputs.badgeEnabled }}
+          logsConfig: ${{ inputs.logsConfig }}
+          fileSystemLocations: ${{ inputs.fileSystemLocations }}
+          buildBatchConfig: ${{ inputs.buildBatchConfig }}
+          concurrentBuildLimit: ${{ inputs.concurrentBuildLimit }}
+          autoRetryLimit: ${{ inputs.autoRetryLimit }}
+  returns: ${{ steps.update_project.result }}

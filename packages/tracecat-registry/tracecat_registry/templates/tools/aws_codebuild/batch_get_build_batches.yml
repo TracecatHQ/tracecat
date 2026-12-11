@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: Batch get build batches
+  description: >-
+    Retrieves information about one or more batch builds.
+  display_group: AWS CodeBuild
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/codebuild/client/batch_get_build_batches.html
+  namespace: tools.aws_codebuild
+  name: batch_get_build_batches
+  expects:
+    ids:
+      type: list[str]
+      description: >-
+        An array that contains the batch build identifiers to retrieve (up to 100 items).
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: batch_get_build_batches
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: codebuild
+        method_name: batch_get_build_batches
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          ids: ${{ inputs.ids }}
+  returns: ${{ steps.batch_get_build_batches.result }}

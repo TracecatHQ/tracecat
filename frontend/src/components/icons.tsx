@@ -648,6 +648,8 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.amazon_redshift": createIconRenderer(AwsIcon),
     "tools.aws_auto_scaling": createIconRenderer(AwsIcon),
     "tools.aws_cloudtrail": createIconRenderer(AwsIcon),
+    "tools.aws_cloudwatch_logs": createIconRenderer(AwsIcon),
+    "tools.aws_codebuild": createIconRenderer(AwsIcon),
     "tools.aws_config": createIconRenderer(AwsIcon),
     "tools.aws_identity_center": createIconRenderer(AwsIcon),
     "tools.aws_organizations": createIconRenderer(AwsIcon),
