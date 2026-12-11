@@ -36,12 +36,9 @@ from tracecat.agent.error_policy import (
     agent_provider_credentials_missing,
     invalid_agent_configuration,
 )
-from tracecat.agent.gateway_providers import is_gateway_provider
 from tracecat.agent.parsers import resolve_agent_output
-from tracecat.agent.preset.activities import (
-    resolve_custom_model_provider_config_activity,
-)
-from tracecat.agent.service import AgentManagementService
+from tracecat.agent.preset.activities import resolve_provider_runtime_config
+from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.session.schemas import AgentSessionCreate
 from tracecat.agent.session.service import (
     AgentSessionService,
@@ -62,7 +59,6 @@ from tracecat.agent.workflow_turns.schemas import (
     WorkflowAgentTurnInput,
     workflow_agent_turn_workflow_id,
 )
-from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.models import AgentSession
 from tracecat.dsl.client import get_temporal_client
@@ -136,43 +132,47 @@ async def _turn_backend(
 async def _turn_config(
     service: AgentSessionService, args: AgentWorkflowArgs
 ) -> AgentConfig:
-    """Resolve the configuration the built-in workflow would run the turn with."""
+    """Resolve the configuration the built-in workflow would run the turn with.
+
+    Like the built-in workflow, a gateway provider's endpoint replaces any base
+    URL the action supplied. Other providers keep the action's base URL.
+    """
     agent_args = args.agent_args
     if agent_args.preset_slug is None:
         if agent_args.config is None:
             raise_application_error_from_classification(invalid_agent_configuration())
-        return agent_args.config
-    # Resolve by the version the action pinned, like the built-in workflow.
-    pinned = args.agent_preset_version_id is not None
-    agents = AgentManagementService(service.session, service.role)
-    async with agents.with_preset_config(
-        slug=None if pinned else agent_args.preset_slug,
-        preset_version_id=args.agent_preset_version_id,
-        preset_version=None if pinned else agent_args.preset_version,
-        # Overrides may change the actions; tunnels are pruned after them.
-        prune_tool_tunnels=False,
-        environment=args.environment,
-    ) as preset_config:
-        return apply_preset_overrides(preset_config, agent_args.config)
-
-
-async def _with_gateway_provider_config(role: Role, config: AgentConfig) -> AgentConfig:
-    """Point a gateway provider at the organization's configured endpoint.
-
-    Like the built-in workflow, this replaces any base URL the action supplied
-    for a gateway provider. Other providers keep the action's base URL, as on
-    the built-in workflow.
-    """
-    if not is_gateway_provider(config.model_provider):
-        return config
-    resolved = await resolve_custom_model_provider_config_activity(
-        role, config.catalog_id, False, config.model_provider
+        config = agent_args.config
+    else:
+        # Resolve by the version the action pinned, like the built-in workflow.
+        pinned = args.agent_preset_version_id is not None
+        preset_config = await AgentPresetService(
+            service.session, role=service.role
+        ).resolve_agent_preset_config(
+            slug=None if pinned else agent_args.preset_slug,
+            preset_version_id=args.agent_preset_version_id,
+            preset_version=None if pinned else agent_args.preset_version,
+            # Overrides may change the actions; tunnels are pruned after them.
+            prune_tool_tunnels=False,
+            environment=args.environment,
+        )
+        config = apply_preset_overrides(preset_config, agent_args.config)
+    resolved = await resolve_provider_runtime_config(
+        service.session,
+        service.role,
+        catalog_id=config.catalog_id,
+        model_provider=config.model_provider,
+        preset_id=args.provider_key_preset_id,
+        from_preset=agent_args.preset_slug is not None,
     )
+    if resolved.catalog_id != config.catalog_id:
+        config = replace(config, catalog_id=resolved.catalog_id)
+    if (endpoint := resolved.endpoint) is None:
+        return config
     return replace(
         config,
-        base_url=resolved.base_url,
-        passthrough=resolved.passthrough,
-        model_name=resolved.model_name or config.model_name,
+        base_url=endpoint.base_url,
+        passthrough=endpoint.passthrough,
+        model_name=endpoint.model_name or config.model_name,
     )
 
 
@@ -330,9 +330,7 @@ async def prepare_workflow_agent_turn_activity(
                 "The agent session's backend changed", non_retryable=True
             )
         try:
-            config = await _with_gateway_provider_config(
-                args.role, await _turn_config(service, args)
-            )
+            config = await _turn_config(service, args)
             created = False
             expected_title: str | None = None
             if agent_session is None:

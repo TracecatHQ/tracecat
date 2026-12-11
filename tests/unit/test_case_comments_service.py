@@ -11,6 +11,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.audit.enums import AuditEventStatus
@@ -851,8 +855,16 @@ class TestCaseCommentsService:
             ),
             patch.object(
                 AgentManagementService,
-                "get_workspace_runtime_provider_credentials",
-                AsyncMock(return_value={"OPENAI_API_KEY": "test-key"}),
+                "resolve_preset_provider_credentials",
+                AsyncMock(
+                    side_effect=lambda *_, catalog_id, **__: (
+                        ResolvedProviderCredentials(
+                            source=ProviderCredentialSource.WORKSPACE_SECRET,
+                            values={"OPENAI_API_KEY": "test-key"},
+                        ),
+                        catalog_id,
+                    )
+                ),
             ),
         ):
             dispatcher = CaseCommentAgentInvocationDispatcher(

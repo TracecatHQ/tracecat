@@ -41,8 +41,8 @@ if TYPE_CHECKING:
 from tracecat import config as app_config
 from tracecat.agent.diagnostics import parse_bounded_error_body
 from tracecat.agent.gateway_credentials import (
-    get_catalog_credentials,
-    get_workspace_runtime_provider_credentials,
+    provider_credentials_role,
+    resolve_provider_credentials,
 )
 from tracecat.agent.gateway_drain import (
     GATEWAY_IDENTITY_HEADER,
@@ -67,11 +67,13 @@ from tracecat.agent.tokens import verify_llm_token
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsageClaim, LLMUsageRoute
-from tracecat.auth.types import Role
-from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
-from tracecat.exceptions import AgentModelNotEnabledError, TracecatValidationError
+from tracecat.exceptions import (
+    AgentModelNotEnabledError,
+    AgentProviderCredentialsNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.logger import logger
 from tracecat.outbound import OutboundRequestDenied
@@ -102,6 +104,7 @@ class LLMRouteMetadata(TypedDict):
     use_workspace_credentials: bool
     # AgentPresetVersionRef in JSON form.
     agent_preset: dict[str, Any] | None
+    preset_id: str | None
 
 
 _USAGE_ROUTE_METADATA_KEY = "tracecat_usage_route"
@@ -128,6 +131,7 @@ class LLMTokenAuthMetadata(TypedDict):
     catalog_id: str | None
     base_url: str | None
     model_settings: dict[str, Any]
+    preset_id: str | None
     routes: dict[str, LLMRouteMetadata]
     # LLMUsageClaim in JSON form.
     usage: dict[str, Any]
@@ -193,15 +197,35 @@ def _credential_cache_key(
     organization_id: OrganizationID,
     provider: str,
     catalog_id: uuid.UUID | None,
+    preset_id: uuid.UUID | None,
 ) -> str:
     # When a catalog_id is set the credentials belong to that specific
     # catalog row (cloud or custom provider in v2). Without it, legacy action
-    # executions use workspace-scoped provider credentials.
+    # executions resolve the provider's credentials without a catalog row.
     if catalog_id is not None:
         scope = str(catalog_id)
     else:
         scope = "workspace"
-    return f"creds:{workspace_id}:{organization_id}:{provider}:{scope}"
+    # Presets in one workspace can have different bound keys.
+    preset_scope = str(preset_id) if preset_id is not None else "-"
+    return f"creds:{workspace_id}:{organization_id}:{preset_scope}:{provider}:{scope}"
+
+
+def _metadata_uuid(
+    source: LLMRouteMetadata | LLMTokenAuthMetadata, key: str
+) -> uuid.UUID | None:
+    """Parse an optional UUID from LLM token metadata."""
+    if not (raw := source.get(key)):
+        return None
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        raise ProxyException(
+            message=f"Invalid {key} in LLM token metadata",
+            type="config_error",
+            param=None,
+            code=400,
+        ) from None
 
 
 def _metadata_bool(value: Any) -> bool:
@@ -358,13 +382,15 @@ async def get_provider_credentials(
     provider: str,
     catalog_id: uuid.UUID | None = None,
     use_workspace_credentials: bool = False,
-) -> dict[str, str] | None:
+    preset_id: uuid.UUID | None = None,
+) -> dict[str, str]:
     """Fetch provider credentials, with a process-local TTL cache.
 
-    When ``catalog_id`` is set (v2 path), credentials are loaded from
-    ``tracecat.agent.gateway_credentials.get_catalog_credentials``. When it's
-    ``None`` (legacy-replay tokens or direct-provider platform rows), use
-    workspace-scoped provider secrets.
+    Credentials resolve through
+    ``gateway_credentials.resolve_provider_credentials``: the key bound to
+    ``preset_id`` or the workspace first, from the catalog row when
+    ``catalog_id`` is set (v2 path). Without a catalog row the gateway never
+    uses the organization's credentials, only the legacy workspace secret.
     """
     del use_workspace_credentials  # Kept for old token metadata/callers.
     cache_key = _credential_cache_key(
@@ -372,19 +398,15 @@ async def get_provider_credentials(
         organization_id,
         provider,
         catalog_id,
+        preset_id,
     )
 
     cached = await _credential_cache.get(key=cache_key)
     if cached is not None:
         return cached
 
-    role = Role(
-        type="service",
-        user_id=None,
-        service_id="tracecat-llm-gateway",
-        workspace_id=workspace_id,
-        organization_id=organization_id,
-        scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
+    role = provider_credentials_role(
+        workspace_id=workspace_id, organization_id=organization_id
     )
     # Bind ctx_role before opening the session so RLS ENFORCE mode initializes
     # PostgreSQL tenant variables from this role (matching BaseOrgService.with_session).
@@ -392,24 +414,27 @@ async def get_provider_credentials(
     try:
         async with get_async_session_context_manager() as session:
             try:
-                if catalog_id is not None:
-                    creds = await get_catalog_credentials(
-                        session,
-                        role=role,
-                        catalog_id=catalog_id,
-                    )
-                else:
-                    creds = await get_workspace_runtime_provider_credentials(
-                        session,
-                        role=role,
-                        provider=provider,
-                    )
+                resolved = await resolve_provider_credentials(
+                    session,
+                    role=role,
+                    provider=provider,
+                    preset_id=preset_id,
+                    catalog_id=catalog_id,
+                )
             except AgentModelNotEnabledError as exc:
                 raise ProxyException(
                     message="The selected model is not enabled for this workspace.",
                     type="tracecat_llm_model_not_enabled",
                     param=None,
                     code=403,
+                ) from exc
+            except AgentProviderCredentialsNotFoundError as exc:
+                # Missing, unusable, or disallowed credentials never try another key.
+                raise ProxyException(
+                    message=str(exc),
+                    type="tracecat_llm_provider_auth_failed",
+                    param=None,
+                    code=401,
                 ) from exc
             except (TracecatValidationError, ValueError) as exc:
                 raise ProxyException(
@@ -421,12 +446,24 @@ async def get_provider_credentials(
     finally:
         ctx_role.reset(role_token)
 
-    if creds is not None and provider == "bedrock":
+    if catalog_id is None and resolved.source.is_organization_credentials:
+        # Model access gates organization credentials, and only a catalog row carries it.
+        logger.error(
+            "Organization credentials resolved without a catalog row",
+            provider=provider,
+            source=resolved.source.value,
+        )
+        raise ProxyException(
+            message="Organization credentials require a model selected from the catalog.",
+            type="tracecat_llm_model_not_enabled",
+            param=None,
+            code=403,
+        )
+    creds = resolved.values
+    if provider == "bedrock":
         creds = await _resolve_bedrock_runtime_credentials(creds)
 
-    if creds is not None:
-        await _credential_cache.set(key=cache_key, value=creds)
-
+    await _credential_cache.set(key=cache_key, value=creds)
     return creds
 
 
@@ -472,6 +509,7 @@ async def user_api_key_auth(request: Request, api_key: str | None) -> UserAPIKey
         "catalog_id": str(claims.catalog_id) if claims.catalog_id else None,
         "base_url": claims.base_url,
         "model_settings": claims.model_settings,
+        "preset_id": str(claims.preset_id) if claims.preset_id is not None else None,
         "routes": {
             key: cast(LLMRouteMetadata, route.model_dump(mode="json"))
             for key, route in getattr(claims, "routes", {}).items()
@@ -763,18 +801,8 @@ class TracecatCallbackHandler(CustomLogger):
         source: LLMRouteMetadata | LLMTokenAuthMetadata = selected_route or metadata
         model = source.get("model")
         provider = source.get("provider")
-        catalog_id: uuid.UUID | None = None
-        raw_catalog_id = source.get("catalog_id")
-        if raw_catalog_id:
-            try:
-                catalog_id = uuid.UUID(raw_catalog_id)
-            except ValueError:
-                raise ProxyException(
-                    message="Invalid catalog_id in LLM token metadata",
-                    type="config_error",
-                    param=None,
-                    code=400,
-                ) from None
+        catalog_id = _metadata_uuid(source, "catalog_id")
+        preset_id = _metadata_uuid(source, "preset_id")
         use_workspace_credentials = (
             False
             if catalog_id is not None
@@ -797,15 +825,8 @@ class TracecatCallbackHandler(CustomLogger):
             provider=provider,
             catalog_id=catalog_id,
             use_workspace_credentials=use_workspace_credentials,
+            preset_id=preset_id,
         )
-        if not creds:
-            raise ProxyException(
-                message=f"No {provider} API credentials configured. Add them in workspace settings.",
-                type="tracecat_llm_provider_auth_failed",
-                param=None,
-                code=401,
-            )
-
         _inject_provider_credentials(data, provider, creds)
 
         # Built-in gateway providers resolve api_base from their own

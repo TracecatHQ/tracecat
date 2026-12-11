@@ -122,9 +122,8 @@ tool.
 
 `update_agent_provider_key_workspace_fallback` reads or sets whether agents in a
 workspace may use the organization's default provider credentials when no
-preset or workspace key is bound. Allowed by default. Call it without a value
-to read the setting. The setting is stored now and takes effect once runtime
-key resolution lands.
+preset or workspace key is bound. Only models selected from the catalog use
+them. Allowed by default. Call it without a value to read the setting.
 
 ## Platform tools
 

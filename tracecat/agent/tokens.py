@@ -346,6 +346,8 @@ class LLMRouteClaim(BaseModel):
     use_workspace_credentials: bool = False
     agent_preset: AgentPresetVersionRef | None = None
     """A subagent route's preset, which its calls' usage is recorded against."""
+    preset_id: uuid.UUID | None = Field(default=None)
+    """Preset whose bound provider key this route resolves first."""
 
 
 class LLMTokenClaims(BaseModel):
@@ -374,11 +376,9 @@ class LLMTokenClaims(BaseModel):
     catalog_id: uuid.UUID | None = Field(
         default=None,
         description=(
-            "Catalog row backing this request. When set, the gateway loads "
-            "credentials (and the invocation target for cloud/custom "
-            "providers) from ``agent_catalog.encrypted_config`` instead of "
-            "the legacy ``agent-{provider}-credentials`` secret. Null for "
-            "direct-provider platform rows and for legacy-replay tokens."
+            "Catalog row backing this request. Only with one may the gateway "
+            "fall back to the organization's credentials. Null for legacy "
+            "no-catalog runs, which never use them."
         ),
     )
     use_workspace_credentials: bool = Field(
@@ -393,6 +393,10 @@ class LLMTokenClaims(BaseModel):
         default=None,
         description="Optional provider base URL override from the agent config/preset",
     )
+    preset_id: uuid.UUID | None = Field(
+        default=None,
+        description="Preset whose bound provider key is resolved before the workspace key.",
+    )
 
     # Model settings - passed through to LLM provider as-is
     # Supports: temperature, max_tokens, reasoning_effort, etc.
@@ -406,6 +410,11 @@ class LLMTokenClaims(BaseModel):
 
     usage: LLMUsageClaim = Field(default_factory=LLMUsageClaim)
 
+    def route_preset_id(self, route_key: str) -> uuid.UUID | None:
+        """Return the route claim's preset, or the root's when the route has no claim."""
+        route_claim = self.routes.get(route_key)
+        return route_claim.preset_id if route_claim is not None else self.preset_id
+
 
 def mint_llm_token(
     *,
@@ -418,6 +427,7 @@ def mint_llm_token(
     base_url: str | None = None,
     model_settings: dict[str, Any] | None = None,
     use_workspace_credentials: bool = False,
+    preset_id: uuid.UUID | None = None,
     routes: dict[str, LLMRouteClaim] | None = None,
     usage: LLMUsageClaim,
     ttl_seconds: int | None = None,
@@ -442,6 +452,7 @@ def mint_llm_token(
             reasoning_effort, etc.) passed through to LLM provider
         use_workspace_credentials: Legacy credential scope for no-catalog tokens
         usage: Usage ledger attribution for the token's calls
+        preset_id: Preset whose bound provider key is resolved first
         ttl_seconds: Token TTL in seconds (defaults to the agent sandbox timeout
             plus a small buffer so the token outlives one full turn)
 
@@ -469,6 +480,7 @@ def mint_llm_token(
         "base_url": base_url,
         "model_settings": model_settings or {},
         "use_workspace_credentials": use_workspace_credentials,
+        "preset_id": str(preset_id) if preset_id is not None else None,
     }
     if routes:
         payload["routes"] = {

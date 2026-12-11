@@ -40,8 +40,13 @@ from tracecat.agent.backends.types import (
 from tracecat.agent.mcp.stdio_probe_types import StdioMCPProbeResult
 from tracecat.agent.mcp.stdio_runner import StdioMCPServer
 from tracecat.agent.parsers import resolve_agent_output
-from tracecat.agent.preset.activities import CustomModelProviderConfigResult
+from tracecat.agent.preset.activities import (
+    CustomModelProviderConfigResult,
+    resolve_provider_runtime_config,
+)
+from tracecat.agent.preset.types import ProviderRuntimeConfig
 from tracecat.agent.schemas import RunAgentArgs
+from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.schemas import AgentSessionCreate
 from tracecat.agent.session.types import AgentSessionEntity, PreparedAgentTurn
 from tracecat.agent.types import (
@@ -61,7 +66,13 @@ from tracecat.agent.workflow_turns.schemas import (
 )
 from tracecat.auth.types import Role
 from tracecat.db.models import AgentSession
-from tracecat.exceptions import EntitlementRequired, TracecatConflictError
+from tracecat.exceptions import (
+    AgentProviderCredentialsNotFoundError,
+    EntitlementRequired,
+    TracecatConflictError,
+)
+from tracecat.runtime.errors import RuntimeErrorKind
+from tracecat.temporal.errors import extract_error_classification
 
 ACTIVITIES = "tracecat.agent.workflow_turns.activities"
 
@@ -232,6 +243,12 @@ def _service(
     )
 
 
+async def _no_gateway_endpoint(
+    *_: object, catalog_id: uuid.UUID | None, **__: object
+) -> ProviderRuntimeConfig:
+    return ProviderRuntimeConfig(catalog_id=catalog_id, endpoint=None)
+
+
 @contextlib.contextmanager
 def _activity_env(service: SimpleNamespace, *, selected: str) -> Iterator[AsyncMock]:
     @contextlib.asynccontextmanager
@@ -249,6 +266,10 @@ def _activity_env(service: SimpleNamespace, *, selected: str) -> Iterator[AsyncM
             return_value=InstalledBackend(),
         ),
         patch(f"{ACTIVITIES}.require_session_backend_entitlement", AsyncMock()),
+        patch(
+            f"{ACTIVITIES}.resolve_provider_runtime_config",
+            AsyncMock(side_effect=_no_gateway_endpoint),
+        ),
     ):
         yield select
 
@@ -469,6 +490,10 @@ async def test_channel_action_auto_titles_after_releasing_db_session() -> None:
             return_value=_CapturingBackend(),
         ),
         patch(f"{ACTIVITIES}.require_session_backend_entitlement", AsyncMock()),
+        patch(
+            f"{ACTIVITIES}.resolve_provider_runtime_config",
+            AsyncMock(side_effect=_no_gateway_endpoint),
+        ),
     ):
         await _prepare(args)
 
@@ -572,13 +597,14 @@ async def test_preset_action_layers_its_overrides_on_the_preset() -> None:
         tool_tunnels={"core.http_request": "tunnel-a", "core.script": "tunnel-b"},
     )
 
-    @contextlib.asynccontextmanager
-    async def with_preset_config(**kwargs: Any) -> AsyncIterator[AgentConfig]:
+    async def resolve_agent_preset_config(**kwargs: Any) -> AgentConfig:
         assert kwargs["slug"] == "triage"
         assert kwargs["prune_tool_tunnels"] is False
-        yield preset_config
+        return preset_config
 
-    agents = Mock(with_preset_config=with_preset_config)
+    presets = Mock(
+        resolve_agent_preset_config=AsyncMock(side_effect=resolve_agent_preset_config)
+    )
     args = _args(
         preset_slug="triage",
         config=AgentConfig(
@@ -590,7 +616,7 @@ async def test_preset_action_layers_its_overrides_on_the_preset() -> None:
     )
     with (
         _activity_env(service, selected="external"),
-        patch(f"{ACTIVITIES}.AgentManagementService", return_value=agents),
+        patch(f"{ACTIVITIES}.AgentPresetService", return_value=presets),
     ):
         await _prepare(args)
 
@@ -780,24 +806,70 @@ async def test_gateway_provider_uses_the_organizations_endpoint() -> None:
         )
     )
     resolve = AsyncMock(
-        return_value=CustomModelProviderConfigResult(
-            base_url="https://gateway.internal.invalid",
-            passthrough=True,
-            model_name="org-model",
+        return_value=ProviderRuntimeConfig(
+            catalog_id=catalog_id,
+            endpoint=CustomModelProviderConfigResult(
+                base_url="https://gateway.internal.invalid",
+                passthrough=True,
+                model_name="org-model",
+            ),
         )
     )
     with (
         _activity_env(service, selected="external"),
-        patch(f"{ACTIVITIES}.resolve_custom_model_provider_config_activity", resolve),
+        patch(f"{ACTIVITIES}.resolve_provider_runtime_config", resolve),
     ):
         await _prepare(args)
     resolve.assert_awaited_once_with(
-        args.role, catalog_id, False, "custom-model-provider"
+        service.session,
+        service.role,
+        catalog_id=catalog_id,
+        model_provider="custom-model-provider",
+        preset_id=None,
+        from_preset=False,
     )
     config = service.prepare_new_turn.await_args.kwargs["config"]
     assert config.base_url == "https://gateway.internal.invalid"
     assert config.passthrough is True
     assert config.model_name == "org-model"
+
+
+@pytest.mark.anyio
+async def test_inline_config_preflights_its_preset_provider_key() -> None:
+    service = _service()
+    catalog_id, preset_id = uuid.uuid4(), uuid.uuid4()
+    args = _args(
+        config=AgentConfig(
+            model_name="gpt-5",
+            model_provider="openai",
+            catalog_id=catalog_id,
+            preset_id=preset_id,
+        )
+    )
+    require = AsyncMock(
+        side_effect=AgentProviderCredentialsNotFoundError("No credentials.")
+    )
+    with (
+        _activity_env(service, selected="external"),
+        patch(
+            f"{ACTIVITIES}.resolve_provider_runtime_config",
+            resolve_provider_runtime_config,
+        ),
+        patch.object(AgentManagementService, "resolve_provider_credentials", require),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await _prepare(args)
+
+    require.assert_awaited_once_with(
+        "openai",
+        preset_id=preset_id,
+        catalog_id=catalog_id,
+        augment_for_runtime=False,
+    )
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.kind is RuntimeErrorKind.AGENT_PROVIDER_CREDENTIALS_MISSING
+    service.prepare_new_turn.assert_not_awaited()
 
 
 @pytest.mark.anyio

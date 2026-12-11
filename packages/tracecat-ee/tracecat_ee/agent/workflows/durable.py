@@ -3,7 +3,7 @@ from __future__ import annotations
 import functools
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Literal
@@ -456,6 +456,7 @@ def _llm_route_for_config(
             catalog_id=cfg.catalog_id,
             base_url=cfg.base_url,
             model_settings=cfg.model_settings or {},
+            preset_id=cfg.preset_id,
         ),
     )
 
@@ -849,7 +850,10 @@ class DurableAgentWorkflow:
         raise_application_error_from_classification(invalid_agent_configuration())
 
     async def _resolve_config(
-        self, source: AgentPresetRef | AgentConfigPayload
+        self,
+        source: AgentPresetRef | AgentConfigPayload,
+        *,
+        preset_id: uuid.UUID | None,
     ) -> AgentConfig:
         if workflow.patched(DurableAgentWorkflowPatch.RESOLVE_AGENT_CONFIG):
             # Local: runs on this worker, so a rolling deploy never misses it.
@@ -859,6 +863,7 @@ class DurableAgentWorkflow:
                     role=self.role,
                     source=source,
                     environment=self.environment,
+                    preset_id=preset_id,
                 ),
                 start_to_close_timeout=timedelta(seconds=30),
                 retry_policy=RETRY_POLICIES["activity:fail_slow"],
@@ -877,9 +882,28 @@ class DurableAgentWorkflow:
             payload = source
         return agent_config_from_payload(payload)
 
+    def _pin_run_preset(self, cfg: AgentConfig, args: AgentWorkflowArgs) -> AgentConfig:
+        """Attach the run's preset, whose bound provider key the run uses.
+
+        The payload drops the preset id, so it comes from the workflow input.
+        """
+        cfg = replace(cfg, preset_id=args.provider_key_preset_id)
+        if args.agent_preset_id is not None and cfg.preset_id != args.agent_preset_id:
+            # Another preset's bound key would authenticate this session's runs.
+            logger.error(
+                "Agent config preset does not match the session preset",
+                config_preset_id=str(cfg.preset_id),
+                agent_preset_id=str(args.agent_preset_id),
+            )
+            raise_application_error_from_classification(invalid_agent_configuration())
+        return cfg
+
     async def _build_config(self, args: AgentWorkflowArgs) -> AgentConfig:
         source = self._config_source(args)
-        cfg = await self._resolve_config(source)
+        cfg = self._pin_run_preset(
+            await self._resolve_config(source, preset_id=args.provider_key_preset_id),
+            args,
+        )
         if isinstance(source, AgentPresetRef):
             # When using a preset, the 'config' in args acts as an override layer
             cfg = apply_preset_overrides(cfg, args.agent_args.config)
@@ -905,11 +929,12 @@ class DurableAgentWorkflow:
                 parent_preset_id=args.agent_preset_id,
                 parent_slug=args.agent_args.preset_slug,
                 environment=self.environment,
+                preset_id=args.provider_key_preset_id,
             ),
             start_to_close_timeout=timedelta(seconds=30),
             bounded_retry_policy=RETRY_POLICIES["activity:retry_rollout"],
         )
-        cfg = agent_config_from_payload(prep_result.config)
+        cfg = self._pin_run_preset(agent_config_from_payload(prep_result.config), args)
         if isinstance(source, AgentPresetRef):
             # When using a preset, the 'config' in args acts as an override layer
             cfg = apply_preset_overrides(cfg, args.agent_args.config)
@@ -1078,7 +1103,11 @@ class DurableAgentWorkflow:
         subagent_specs: list[SubagentScopeSpec] = []
         scope_specs = [root_spec]
         for resolved_subagent in subagents:
-            child_cfg = agent_config_from_payload(resolved_subagent.config)
+            # A subagent resolves its own preset's provider key, not the parent's.
+            child_cfg = replace(
+                agent_config_from_payload(resolved_subagent.config),
+                preset_id=resolved_subagent.binding.preset_id,
+            )
             if has_manual_tool_approvals(child_cfg.tool_approvals):
                 raise_application_error_from_classification(
                     invalid_agent_configuration()
@@ -1147,9 +1176,7 @@ class DurableAgentWorkflow:
                     invalid_agent_configuration()
                 )
             _apply_tool_approvals(scope_spec, child_build_result)
-            route_resolution = _llm_route_for_config(
-                scope_spec.config,
-            )
+            route_resolution = _llm_route_for_config(scope_spec.config)
             scoped_route_model = _subagent_litellm_route_model(
                 scope_spec.name,
                 route_resolution.route_model,
@@ -2303,6 +2330,7 @@ class DurableAgentWorkflow:
             catalog_id=cfg.catalog_id,
             base_url=cfg.base_url,
             model_settings=cfg.model_settings,
+            preset_id=cfg.preset_id,
             routes=routes,
             usage=self._llm_usage_claim,
             ttl_seconds=ttl_seconds,

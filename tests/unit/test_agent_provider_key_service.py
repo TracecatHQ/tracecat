@@ -185,6 +185,32 @@ async def test_create_rejects_credentials_outside_provider_config(
 
 
 @pytest.mark.anyio
+async def test_custom_model_provider_cannot_be_created_or_bound_as_a_key(
+    service: AgentProviderKeyService, session: AsyncSession, svc_workspace: Workspace
+) -> None:
+    credentials = {"CUSTOM_MODEL_PROVIDER_API_KEY": SecretStr("sk-x")}
+    with pytest.raises(TracecatValidationError, match="per model in the catalog"):
+        await service.create_key(
+            AgentProviderKeyCreate(
+                provider="custom-model-provider", name="c", credentials=credentials
+            )
+        )
+    # A key stored before creation was rejected still cannot be bound.
+    key = AgentProviderKey(
+        organization_id=svc_workspace.organization_id,
+        provider="custom-model-provider",
+        name="c",
+        encrypted_keys=b"unread",
+    )
+    session.add(key)
+    await session.commit()
+    with pytest.raises(TracecatValidationError, match="per model in the catalog"):
+        await service.create_binding(
+            AgentProviderKeyBindingCreate(key_id=key.id, workspace_id=svc_workspace.id)
+        )
+
+
+@pytest.mark.anyio
 async def test_key_name_is_unique_per_provider(
     service: AgentProviderKeyService,
 ) -> None:

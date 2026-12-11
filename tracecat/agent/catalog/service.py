@@ -328,7 +328,7 @@ class AgentCatalogService(BaseService):
 
         Candidates are restricted to the rows **enabled for the importing
         workspace** under the same effective-access rules the runtime enforces
-        (``AgentManagementService.get_catalog_credentials`` →
+        (``AgentManagementService.resolve_provider_credentials`` →
         ``is_catalog_enabled``, both via ``effective_catalog_ids``): a
         workspace's subset narrows the org-enabled set, otherwise the org-level
         set applies. This

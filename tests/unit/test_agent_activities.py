@@ -5318,7 +5318,9 @@ async def test_llm_socket_proxy_records_against_the_gateway_token(
     captured: dict[str, Any] = {}
     failures: list[str] = []
 
-    async def _materialize(_plan: object, _role: Role | None) -> object:
+    async def _materialize(
+        _plan: object, _role: Role | None, *, llm_token: str | None
+    ) -> object:
         return SimpleNamespace()
 
     def _capture_proxy(**kwargs: Any) -> object:

@@ -17,6 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config as tracecat_config
 from tracecat.agent import gateway, gateway_credentials
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.contexts import ctx_role
@@ -80,7 +84,7 @@ async def test_catalog_scope_gates_match_main_per_row_shape(
     svc_workspace: Workspace,
     encryption_key: str,
 ) -> None:
-    """Custom-provider and direct-encrypted rows require no agent:read (matching main); org-secret rows require agent:read."""
+    """Custom-provider rows need no scope; other rows need the provider key read scopes."""
     custom_provider = AgentCustomProvider(
         organization_id=svc_organization.id,
         display_name="Synthetic Custom",
@@ -138,26 +142,31 @@ async def test_catalog_scope_gates_match_main_per_row_shape(
         scopes=frozenset({"case:read"}),
     )
 
-    custom_creds = await gateway_credentials.get_catalog_credentials(
-        session, role=role_without_agent_read, catalog_id=custom_catalog.id
+    custom_creds = await gateway_credentials.resolve_provider_credentials(
+        session,
+        role=role_without_agent_read,
+        provider="",
+        preset_id=None,
+        catalog_id=custom_catalog.id,
     )
-    assert custom_creds == {
+    assert custom_creds.values == {
         "CUSTOM_MODEL_PROVIDER_API_KEY": "sk-custom-no-scope",
         "CUSTOM_MODEL_PROVIDER_BASE_URL": "https://custom.example.com/v1",
         "CUSTOM_MODEL_PROVIDER_PASSTHROUGH": "false",
         "CUSTOM_MODEL_PROVIDER_MODEL_NAME": "synthetic/model",
     }
 
-    direct_creds = await gateway_credentials.get_catalog_credentials(
-        session, role=role_without_agent_read, catalog_id=direct_encrypted_catalog.id
-    )
-    assert direct_creds == {"ANTHROPIC_API_KEY": "sk-direct-row"}
-
-    with pytest.raises(ScopeDeniedError) as exc_info:
-        await gateway_credentials.get_catalog_credentials(
-            session, role=role_without_agent_read, catalog_id=platform_catalog.id
-        )
-    assert "agent:read" in exc_info.value.missing_scopes
+    # Bound keys come first, so every other row needs their read scopes.
+    for catalog in (direct_encrypted_catalog, platform_catalog):
+        with pytest.raises(ScopeDeniedError) as exc_info:
+            await gateway_credentials.resolve_provider_credentials(
+                session,
+                role=role_without_agent_read,
+                provider="",
+                preset_id=None,
+                catalog_id=catalog.id,
+            )
+        assert "agent:read" in exc_info.value.missing_scopes
 
 
 @pytest.mark.anyio
@@ -234,9 +243,11 @@ async def test_catalog_org_provider_path_denies_without_org_secret_read(
     )
 
     with pytest.raises(ScopeDeniedError) as exc_info:
-        await gateway_credentials.get_catalog_credentials(
+        await gateway_credentials.resolve_provider_credentials(
             session,
             role=agent_read_only_role,
+            provider="openai",
+            preset_id=None,
             catalog_id=catalog.id,
         )
     assert "org:secret:read" in exc_info.value.missing_scopes
@@ -256,7 +267,7 @@ async def test_workspace_credentials_enforces_agent_read_scope_and_workspace_con
         scopes=frozenset(),
     )
     with pytest.raises(ScopeDeniedError):
-        await gateway_credentials.get_workspace_runtime_provider_credentials(
+        await gateway_credentials.get_workspace_provider_credentials(
             AsyncMock(spec=AsyncSession),
             role=no_scope_role,
             provider="openai",
@@ -271,10 +282,11 @@ async def test_workspace_credentials_enforces_agent_read_scope_and_workspace_con
         scopes=frozenset({"agent:read"}),
     )
     with pytest.raises(TracecatAuthorizationError):
-        await gateway_credentials.get_workspace_runtime_provider_credentials(
+        await gateway_credentials.resolve_provider_credentials(
             AsyncMock(spec=AsyncSession),
             role=no_workspace_role,
             provider="openai",
+            preset_id=None,
         )
 
 
@@ -303,6 +315,7 @@ async def test_vertex_malformed_service_account_json_raises_validation_error(
             "vertex_ai",
             {"GOOGLE_API_CREDENTIALS": bad_blob},
             workspace_id=uuid.uuid4(),
+            source=ProviderCredentialSource.ORG_DEFAULT,
         )
 
 
@@ -314,16 +327,16 @@ async def test_gateway_maps_vertex_validation_error_to_config_error_400(
     async def _session():
         yield AsyncMock(spec=AsyncSession)
 
-    async def _raise_validation_error(
-        session: object, *, role: object, catalog_id: uuid.UUID
-    ) -> None:
-        del session, role, catalog_id
+    async def _raise_validation_error(session: object, **kwargs: object) -> None:
+        del session, kwargs
         raise TracecatValidationError(
             "Vertex AI GOOGLE_API_CREDENTIALS must be a JSON object."
         )
 
     monkeypatch.setattr(gateway, "get_async_session_context_manager", _session)
-    monkeypatch.setattr(gateway, "get_catalog_credentials", _raise_validation_error)
+    monkeypatch.setattr(
+        gateway, "resolve_provider_credentials", _raise_validation_error
+    )
 
     with pytest.raises(ProxyException) as exc_info:
         await gateway.get_provider_credentials(
@@ -347,6 +360,7 @@ async def test_partial_azure_entra_credentials_raise_validation_error() -> None:
             "azure_openai",
             {"AZURE_TENANT_ID": "tenant-only"},
             workspace_id=uuid.uuid4(),
+            source=ProviderCredentialSource.ORG_DEFAULT,
         )
 
 
@@ -417,7 +431,7 @@ async def test_workspace_external_secret_commits_session_before_remote_resolve(
         "tracecat_ee.secrets.resolver.resolve_external_references",
         side_effect=_resolve_external,
     ):
-        creds = await gateway_credentials.get_workspace_runtime_provider_credentials(
+        creds = await gateway_credentials.get_workspace_provider_credentials(
             session,
             role=role,
             provider="openai",
@@ -440,21 +454,25 @@ async def test_gateway_get_provider_credentials_binds_ctx_role_and_dispatches_le
         captured["ctx_role_at_session_open"] = ctx_role.get()
         yield "fake-session"
 
-    async def _fake_ws_creds(
+    async def _fake_resolve(
         session: object,
         *,
         role: Role,
         provider: str,
-    ) -> dict[str, str]:
+        preset_id: uuid.UUID | None,
+        catalog_id: uuid.UUID | None,
+    ) -> ResolvedProviderCredentials:
         captured["session"] = session
         captured["role"] = role
         captured["provider"] = provider
-        return {"OPENAI_API_KEY": "sk-ws-legacy"}
+        assert (preset_id, catalog_id) == (None, None)
+        return ResolvedProviderCredentials(
+            source=ProviderCredentialSource.WORKSPACE_SECRET,
+            values={"OPENAI_API_KEY": "sk-ws-legacy"},
+        )
 
     monkeypatch.setattr(gateway, "get_async_session_context_manager", _session)
-    monkeypatch.setattr(
-        gateway, "get_workspace_runtime_provider_credentials", _fake_ws_creds
-    )
+    monkeypatch.setattr(gateway, "resolve_provider_credentials", _fake_resolve)
 
     before_role = ctx_role.get()
     ws_id = uuid.uuid4()

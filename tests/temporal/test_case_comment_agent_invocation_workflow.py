@@ -22,6 +22,10 @@ from tracecat.agent.error_policy import (
     agent_preparation_failed,
     agent_provider_credentials_missing,
 )
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.schemas import AgentOutput, RunAgentArgs
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.types import AgentSessionEntity
@@ -667,10 +671,19 @@ async def test_comment_mention_runs_agent_and_posts_reply(
     monkeypatch.setattr(DefaultBackend, "task_queue", queue)
     temporal_client_mock = AsyncMock()
     monkeypatch.setattr(invocation_queue, "get_temporal_client", temporal_client_mock)
+    resolved = ResolvedProviderCredentials(
+        source=ProviderCredentialSource.WORKSPACE_SECRET,
+        values={"OPENAI_API_KEY": "test-key"},
+    )
     monkeypatch.setattr(
         AgentManagementService,
-        "get_workspace_runtime_provider_credentials",
-        AsyncMock(return_value={"OPENAI_API_KEY": "test-key"}),
+        "resolve_provider_credentials",
+        AsyncMock(return_value=resolved),
+    )
+    monkeypatch.setattr(
+        AgentManagementService,
+        "resolve_preset_provider_credentials",
+        AsyncMock(side_effect=lambda *_, catalog_id, **__: (resolved, catalog_id)),
     )
 
     async with await WorkflowEnvironment.start_time_skipping(

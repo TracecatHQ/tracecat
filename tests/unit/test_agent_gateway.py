@@ -31,6 +31,7 @@ from starlette.requests import Request
 from tracecat.agent.diagnostics import MAX_LLM_ERROR_BODY_BYTES
 from tracecat.agent.gateway import (
     TracecatCallbackHandler,
+    _credential_cache_key,
     _filter_allowed_model_settings,
     _inject_provider_credentials,
     _resolve_bedrock_runtime_credentials,
@@ -38,11 +39,16 @@ from tracecat.agent.gateway import (
     user_api_key_auth,
 )
 from tracecat.agent.gateway_providers import GATEWAY_PROVIDER_SPECS
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.sandbox.llm_proxy import _http_error_classification
-from tracecat.agent.tokens import LLMRouteClaim, verify_llm_token
+from tracecat.agent.tokens import LLMRouteClaim, mint_llm_token, verify_llm_token
 from tracecat.agent.usage.types import LLMUsageClaim
 from tracecat.exceptions import (
     AgentModelNotEnabledError,
+    AgentProviderCredentialsNotFoundError,
     TracecatAuthorizationError,
     TracecatValidationError,
 )
@@ -606,13 +612,10 @@ def _patch_catalog_credentials_error(
     async def _session() -> AsyncIterator[object]:
         yield object()
 
-    async def _failing_get_catalog_credentials(
-        session: object,
-        *,
-        role: object,
-        catalog_id: uuid.UUID,
+    async def _failing_resolve_provider_credentials(
+        session: object, **kwargs: object
     ) -> None:
-        del session, role, catalog_id
+        del session, kwargs
         raise error
 
     monkeypatch.setattr(
@@ -620,8 +623,8 @@ def _patch_catalog_credentials_error(
         _session,
     )
     monkeypatch.setattr(
-        "tracecat.agent.gateway.get_catalog_credentials",
-        _failing_get_catalog_credentials,
+        "tracecat.agent.gateway.resolve_provider_credentials",
+        _failing_resolve_provider_credentials,
     )
 
 
@@ -765,6 +768,7 @@ async def test_user_api_key_auth_applies_anthropic_beta_metadata_by_route(
             provider=root_provider,
             base_url=None,
             model_settings={},
+            preset_id=None,
             routes=routes,
             usage=LLMUsageClaim(),
         ),
@@ -803,6 +807,7 @@ async def test_user_api_key_auth_preserves_legacy_workspace_credentials_claim(
             base_url=None,
             model_settings={},
             usage=LLMUsageClaim(),
+            preset_id=None,
         ),
     )
 
@@ -812,6 +817,50 @@ async def test_user_api_key_auth_preserves_legacy_workspace_credentials_claim(
     )
 
     assert auth.metadata["use_workspace_credentials"] is True
+
+
+@pytest.mark.anyio
+async def test_gateway_resolves_each_route_with_its_token_preset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "tracecat.config.TRACECAT__SERVICE_KEY", "synthetic-signing-key-for-tests-only"
+    )
+    get_credentials = AsyncMock(return_value={"OPENAI_API_KEY": "synthetic"})
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials", get_credentials
+    )
+    root_preset_id, subagent_preset_id = uuid.uuid4(), uuid.uuid4()
+    token = mint_llm_token(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        model="gpt-5",
+        provider="openai",
+        preset_id=root_preset_id,
+        routes={
+            "openai/gpt-5-mini": LLMRouteClaim(
+                model="gpt-5-mini", provider="openai", preset_id=subagent_preset_id
+            )
+        },
+        usage=LLMUsageClaim(),
+    )
+    auth = await user_api_key_auth(
+        request=_make_request("/v1/chat/completions"), api_key=token
+    )
+
+    for model in ("gpt-5", "openai/gpt-5-mini"):
+        await TracecatCallbackHandler().async_pre_call_hook(
+            user_api_key_dict=auth,
+            cache=cast(DualCache, object()),
+            data={"model": model},
+            call_type="completion",
+        )
+
+    assert [call.kwargs["preset_id"] for call in get_credentials.await_args_list] == [
+        root_preset_id,
+        subagent_preset_id,
+    ]
 
 
 @pytest.mark.anyio
@@ -965,6 +1014,77 @@ async def test_pre_call_hook_uses_request_model_route_claim(
     assert result["temperature"] == 0.2
     assert result["api_key"] == "test-openai-key"
     assert credential_requests[0]["use_workspace_credentials"] is False
+
+
+@pytest.mark.anyio
+async def test_unresolvable_provider_key_returns_provider_auth_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error = AgentProviderCredentialsNotFoundError("The openai key cannot be read.")
+    _patch_catalog_credentials_error(monkeypatch, error)
+
+    with pytest.raises(ProxyException) as exc_info:
+        await get_provider_credentials(
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            provider="openai",
+            preset_id=uuid.uuid4(),
+        )
+
+    assert exc_info.value.code == "401"
+    assert exc_info.value.to_dict()["type"] == "tracecat_llm_provider_auth_failed"
+    assert exc_info.value.message == str(error)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("catalog_id", "source", "rejected"),
+    [
+        (uuid.uuid4(), ProviderCredentialSource.ORG_DEFAULT, False),
+        (None, ProviderCredentialSource.WORKSPACE_SECRET, False),
+        (None, ProviderCredentialSource.ORG_DEFAULT, True),
+        (None, ProviderCredentialSource.CATALOG_CONFIG, True),
+    ],
+)
+async def test_gateway_never_uses_organization_credentials_without_a_catalog_row(
+    monkeypatch: pytest.MonkeyPatch,
+    catalog_id: uuid.UUID | None,
+    source: ProviderCredentialSource,
+    rejected: bool,
+) -> None:
+    values = {"OPENAI_API_KEY": "synthetic"}
+    resolve = AsyncMock(
+        return_value=ResolvedProviderCredentials(source=source, values=values)
+    )
+
+    session = object()
+
+    @asynccontextmanager
+    async def _session() -> AsyncIterator[object]:
+        yield session
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_async_session_context_manager", _session
+    )
+    monkeypatch.setattr("tracecat.agent.gateway.resolve_provider_credentials", resolve)
+    preset_id = uuid.uuid4()
+    fetching = get_provider_credentials(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        provider="openai",
+        catalog_id=catalog_id,
+        preset_id=preset_id,
+    )
+
+    if rejected:
+        with pytest.raises(ProxyException, match="catalog"):
+            await fetching
+    else:
+        assert await fetching == values
+    assert resolve.await_args is not None
+    assert resolve.await_args.args == (session,)
+    assert resolve.await_args.kwargs["preset_id"] == preset_id
+    assert resolve.await_args.kwargs["catalog_id"] == catalog_id
 
 
 @pytest.mark.anyio
@@ -1353,3 +1473,16 @@ async def test_throttling_callback_uses_safe_message_without_provider_response(
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
     assert b"synthetic-sensitive-detail" not in wire_body
+
+
+def test_credential_cache_key_separates_presets_and_catalog_rows() -> None:
+    workspace_id, organization_id = uuid.uuid4(), uuid.uuid4()
+    catalog_id, preset_id = uuid.uuid4(), uuid.uuid4()
+
+    keys = {
+        _credential_cache_key(workspace_id, organization_id, "openai", catalog, preset)
+        for catalog in (catalog_id, uuid.uuid4(), None)
+        for preset in (preset_id, uuid.uuid4(), None)
+    }
+
+    assert len(keys) == 9

@@ -18,7 +18,12 @@ from tracecat.agent.exceptions import (
     ProviderKeyAlreadyBoundError,
     ProviderKeyNameTakenError,
 )
+from tracecat.agent.gateway_providers import CUSTOM_MODEL_PROVIDER_SLUG
 from tracecat.agent.provider.service import check_provider_key
+from tracecat.agent.provider.types import (
+    ProviderCredentialSource,
+    ResolvedProviderCredentials,
+)
 from tracecat.agent.provider_key.schemas import (
     AgentProviderKeyBindingCreate,
     AgentProviderKeyBindingRead,
@@ -40,7 +45,11 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.db.rls import is_rls_mode_enforce, set_rls_context_from_role
-from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.exceptions import (
+    AgentProviderCredentialsNotFoundError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.logger import logger
 from tracecat.pagination import Page, PageParams, paginate
 from tracecat.secrets.encryption import decrypt_keyvalues, encrypt_keyvalues
@@ -62,8 +71,17 @@ _FALLBACK_WORKSPACE_CONSTRAINT = (
 _UNDECRYPTABLE_ERRORS = (InvalidToken, ValidationError, ValueError)
 
 
+def _validate_key_provider(provider: str) -> None:
+    if provider == CUSTOM_MODEL_PROVIDER_SLUG:
+        raise TracecatValidationError(
+            "Custom model providers are configured per model in the catalog, "
+            "not as provider keys."
+        )
+
+
 def _validate_credentials(provider: str, credentials: Mapping[str, str]) -> None:
     """Check credential keys against the provider's credential fields."""
+    _validate_key_provider(provider)
     if (config := PROVIDER_CREDENTIAL_CONFIGS.get(provider)) is None:
         raise TracecatValidationError(f"Unknown provider {provider!r}")
     if unknown := sorted(credentials.keys() - {f.key for f in config.fields}):
@@ -331,6 +349,7 @@ class AgentProviderKeyService(BaseOrgService):
         One key per provider per target.
         """
         key = await self._get_key(params.key_id)
+        _validate_key_provider(key.provider)
         await self._require_workspace(params.workspace_id)
         if params.preset_id is not None:
             await self._lock_live_preset(params.preset_id, params.workspace_id)
@@ -382,15 +401,78 @@ class AgentProviderKeyService(BaseOrgService):
         await self.session.delete(binding)
         await self.session.commit()
 
+    # The same scopes as reading the organization's default credentials.
+    @require_scope("agent:read", "org:secret:read")
+    async def resolve_bound_credentials(
+        self, *, workspace_id: UUID, preset_id: UUID | None, provider: str
+    ) -> ResolvedProviderCredentials | None:
+        """Return the values of the key bound to the preset, else to the workspace.
+
+        Returns None when neither has a key bound for the provider.
+
+        Raises:
+            AgentProviderCredentialsNotFoundError: The bound key's values cannot
+                be decrypted or are empty. A bound key never falls back.
+        """
+        # Custom providers are configured per catalog row; older bindings never apply.
+        if provider == CUSTOM_MODEL_PROVIDER_SLUG:
+            return None
+        bound_to = AgentProviderKeyBinding.preset_id.is_(None)
+        if preset_id is not None:
+            bound_to = sa.or_(bound_to, AgentProviderKeyBinding.preset_id == preset_id)
+        statement = (
+            sa.select(AgentProviderKey, AgentProviderKeyBinding.preset_id)
+            .join(
+                AgentProviderKeyBinding,
+                AgentProviderKeyBinding.key_id == AgentProviderKey.id,
+            )
+            .where(
+                AgentProviderKey.organization_id == self.organization_id,
+                AgentProviderKeyBinding.organization_id == self.organization_id,
+                AgentProviderKeyBinding.workspace_id == workspace_id,
+                AgentProviderKeyBinding.provider == provider,
+                bound_to,
+            )
+            # A preset binding beats the workspace binding.
+            .order_by(AgentProviderKeyBinding.preset_id.asc().nulls_last())
+            .limit(1)
+        )
+        row = (await self.session.execute(statement)).first()
+        if row is None:
+            return None
+        key, bound_preset_id = row.tuple()
+        bound_to_preset = bound_preset_id is not None
+        bound_to_name = "agent preset" if bound_to_preset else "workspace"
+        try:
+            credentials = _decrypt_credentials(key)
+        except _UNDECRYPTABLE_ERRORS as e:
+            logger.warning(
+                "Failed to decrypt bound provider key values",
+                key_id=str(key.id),
+                error_type=type(e).__name__,
+            )
+            raise AgentProviderCredentialsNotFoundError(
+                f"The {provider} key bound to this {bound_to_name} cannot be read. "
+                "An organization admin can re-enter its values."
+            ) from e
+        if not credentials:
+            raise AgentProviderCredentialsNotFoundError(
+                f"The {provider} key bound to this {bound_to_name} has no values."
+            )
+        return ResolvedProviderCredentials(
+            source=ProviderCredentialSource.PRESET_KEY
+            if bound_to_preset
+            else ProviderCredentialSource.WORKSPACE_KEY,
+            values=credentials,
+            key_id=key.id,
+        )
+
     @require_scope("agent:read")
-    async def get_workspace_fallback(
-        self, workspace_id: UUID
-    ) -> AgentProviderKeyWorkspaceFallbackRead:
+    async def allows_default_provider_credentials(self, workspace_id: UUID) -> bool:
         """Return whether the workspace may use the default provider credentials.
 
         A workspace without a stored setting is allowed.
         """
-        await self._require_workspace(workspace_id)
         allowed = await self.session.scalar(
             sa.select(
                 AgentProviderKeyWorkspaceFallback.allow_default_provider_credentials
@@ -400,9 +482,19 @@ class AgentProviderKeyService(BaseOrgService):
                 AgentProviderKeyWorkspaceFallback.workspace_id == workspace_id,
             )
         )
+        return allowed is not False
+
+    @require_scope("agent:read")
+    async def get_workspace_fallback(
+        self, workspace_id: UUID
+    ) -> AgentProviderKeyWorkspaceFallbackRead:
+        """Return the workspace's default provider credentials setting."""
+        await self._require_workspace(workspace_id)
         return AgentProviderKeyWorkspaceFallbackRead(
             workspace_id=workspace_id,
-            allow_default_provider_credentials=allowed is not False,
+            allow_default_provider_credentials=await self.allows_default_provider_credentials(
+                workspace_id
+            ),
         )
 
     @require_scope("agent:update")

@@ -67,6 +67,7 @@ from tracecat.agent.diagnostics import LLMErrorDiagnostics
 from tracecat.agent.error_policy import (
     agent_executor_protocol_failed,
     agent_executor_timed_out,
+    agent_provider_credentials_missing,
     agent_runtime_failure,
     invalid_agent_configuration,
 )
@@ -148,7 +149,10 @@ from tracecat.config import (
     TRACECAT__AGENT_SKILL_CACHE_MAX_CONCURRENT_DOWNLOADS,
 )
 from tracecat.db.engine import SupportsExecute
-from tracecat.exceptions import TracecatException
+from tracecat.exceptions import (
+    AgentProviderCredentialsNotFoundError,
+    TracecatException,
+)
 from tracecat.feature_flags import FeatureFlag, is_feature_enabled
 from tracecat.identifiers import OrganizationID
 from tracecat.integrations.mcp_validation import MCPSecretResolutionError
@@ -617,7 +621,9 @@ class SandboxedAgentExecutor:
 
         routing_plan = build_llm_routing_plan(self.input.config, self.input.subagents)
         runtime_routing_plan = await materialize_routing_plan(
-            routing_plan, self.input.role
+            routing_plan,
+            self.input.role,
+            llm_token=self.input.llm_gateway_auth_token,
         )
 
         logger.info(
@@ -840,6 +846,9 @@ class SandboxedAgentExecutor:
                 otel_socket_path=otel_socket_path,
             )
 
+        except AgentProviderCredentialsNotFoundError as e:
+            logger.error("Agent provider credentials are missing", error=str(e))
+            _record_failure(result, str(e), agent_provider_credentials_missing(e))
         except AgentSandboxValidationError as e:
             logger.error("Agent configuration is invalid", error=str(e))
             _record_failure(result, str(e), invalid_agent_configuration(e))

@@ -4600,11 +4600,10 @@ async def update_agent_provider_key_workspace_fallback(
 
     The default provider credentials are the organization's credentials set on
     the agent settings page, used when no preset or workspace key is bound.
-    Allowed by default. The setting is stored now and takes effect once
-    runtime provider key resolution lands. Calling without
-    `allow_default_provider_credentials` only reads the setting, which
-    requires the `agent:read` scope. Changing it requires the
-    organization-level `agent:update` scope.
+    Only models selected from the catalog use them. Allowed by default. Calling
+    without `allow_default_provider_credentials` only reads the setting, which
+    requires the `agent:read` scope. Changing it requires the organization-level
+    `agent:update` scope.
 
     Args:
         workspace_id: The workspace ID.

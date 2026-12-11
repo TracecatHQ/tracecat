@@ -11,8 +11,19 @@ from pydantic import BaseModel
 
 if TYPE_CHECKING:
     from tracecat.agent.common.types import MCPStdioServerConfig
+    from tracecat.agent.preset.activities import CustomModelProviderConfigResult
     from tracecat.agent.skill.types import SkillMcpGrant
     from tracecat.integrations.schemas import MCPToolSummary
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderRuntimeConfig:
+    """A config's checked provider credentials, as its run uses them."""
+
+    catalog_id: uuid.UUID | None
+    """The catalog row the run keeps."""
+    endpoint: CustomModelProviderConfigResult | None
+    """A gateway provider's endpoint; None for other providers."""
 
 
 class AgentPresetVersionRef(BaseModel):

@@ -140,6 +140,10 @@ class PresetDefaultModelUnavailableError(TracecatValidationError):
     """Raised when a preset inherits the default model but none is usable."""
 
 
+class AgentProviderCredentialsWorkspaceRequiredError(TracecatAuthorizationError):
+    """Raised when provider credentials are resolved for a role without a workspace."""
+
+
 class WorkflowAliasResolutionError(TracecatNotFoundError):
     """Raised when a configured workflow alias does not resolve."""
 

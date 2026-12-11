@@ -3308,6 +3308,7 @@ class AgentPresetService(BaseWorkspaceService):
             model_provider=model_provider,
             catalog_id=catalog_id,
             base_url=base_url,
+            preset_id=version.preset_id,
             instructions=version.instructions,
             output_type=cast(OutputType | None, version.output_type),
             actions=effective_actions or None,

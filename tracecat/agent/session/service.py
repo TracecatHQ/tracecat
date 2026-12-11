@@ -4417,6 +4417,7 @@ class AgentSessionService(BaseWorkspaceService):
                             model_name=preset_config.model_name,
                             model_provider=preset_config.model_provider,
                             catalog_id=preset_config.catalog_id,
+                            preset_id=preset_config.preset_id,
                             actions=[],  # No tools for forked sessions
                             enable_thinking=preset_config.enable_thinking,
                         )

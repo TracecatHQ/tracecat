@@ -426,7 +426,11 @@ async def test_resolve_catalog_id_by_model_precedence_and_enabled_filtering(
     svc_organization: Organization,
     svc_workspace,
 ) -> None:
-    """Enabled org row beats platform; disabled org row falls back to enabled platform."""
+    """When the org row is disabled but a platform row is enabled, pick platform.
+
+    This is the runtime-rejection case: rewriting to the disabled org row would
+    make resolve_provider_credentials raise even though an enabled model exists.
+    """
     service = AgentCatalogService(session=session)
     platform_a = _catalog(None, "anthropic", "claude-opus-4-8")
     org_a = _catalog(svc_organization.id, "anthropic", "claude-opus-4-8")
