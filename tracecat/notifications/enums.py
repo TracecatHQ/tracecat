@@ -28,3 +28,9 @@ class SubscriptionReason(StrEnum):
     OWNER = "owner"
     MANUAL = "manual"
     """The user clicked Subscribe."""
+
+
+class NotificationChannel(StrEnum):
+    """Where a notification is delivered."""
+
+    IN_APP = "in_app"

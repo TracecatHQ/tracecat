@@ -155,6 +155,7 @@ POST_RLS_ORG_SCOPED_TABLES = (
     "scim_connection",
     "invitation_group",
     "agent_channel_user",
+    "notification_preference",
 )
 
 POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (

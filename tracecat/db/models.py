@@ -108,6 +108,7 @@ from tracecat.managed_resources.enums import (
     ManagedTargetStatus,
 )
 from tracecat.notifications.enums import (
+    NotificationChannel,
     NotificationResourceType,
     SubscriptionReason,
     SubscriptionState,
@@ -4078,6 +4079,45 @@ class Notification(WorkspaceModel):
     archived_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
     )
+
+
+class NotificationPreference(OrganizationModel):
+    """One user's on/off switch for one notification type and channel.
+
+    A missing row means the type's default. Preferences belong to the
+    organization, so they apply in every workspace.
+    """
+
+    __tablename__ = "notification_preference"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "user_id",
+            "type",
+            "channel",
+            name="uq_notification_preference_user_type_channel",
+        ),
+        # Deleting a user cascades to their rows.
+        Index("ix_notification_preference_user_id", "user_id"),
+    )
+
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+    )
+    type: Mapped[str] = mapped_column(
+        String(64), nullable=False, doc="Registered notification type key."
+    )
+    channel: Mapped[NotificationChannel] = mapped_column(
+        String(16),
+        nullable=False,
+        default=NotificationChannel.IN_APP,
+        server_default=NotificationChannel.IN_APP.value,
+        doc="Delivery channel. Only in_app exists today.",
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
 
 class CaseDropdownDefinition(WorkspaceModel):

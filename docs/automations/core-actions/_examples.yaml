@@ -1168,3 +1168,27 @@ examples:
         action: core.forms.download_file
         args:
           file_id: ${{ TRIGGER.quote.id }}
+
+  notifications-send-to-users:
+    title: Notify named members about a case
+    language: yaml
+    code: |
+      - ref: notify_owner
+        action: core.notifications.send
+        args:
+          title: Case escalated to high severity
+          body: ${{ TRIGGER.summary }}
+          link: /workspaces/${{ ENV.workspace_id }}/cases/${{ TRIGGER.case_id }}
+          user_ids:
+            - 3f2c8a1e-9b7d-4e5a-8c6f-1d2e3a4b5c6d
+
+  notifications-send-to-workspace:
+    title: Notify every member of the workspace
+    language: yaml
+    code: |
+      - ref: notify_workspace
+        action: core.notifications.send
+        args:
+          title: Maintenance window starts at 22:00 UTC
+          body: Workflows that call the ticketing system will be paused.
+          to_workspace: true

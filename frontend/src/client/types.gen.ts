@@ -7033,6 +7033,30 @@ export type CursorPaginatedResponse_MCPPersonalAccessTokenRead_ = {
   total_estimate?: number | null
 }
 
+export type CursorPaginatedResponse_NotificationRead_ = {
+  items: Array<NotificationRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
 export type CursorPaginatedResponse_ServiceAccountApiKeyRead_ = {
   items: Array<ServiceAccountApiKeyRead>
   /**
@@ -10856,6 +10880,25 @@ export type MessageAuthor = {
 }
 
 /**
+ * Send a message to named users, or to every member of the workspace.
+ *
+ * Sending to the whole workspace needs the ``notification:broadcast`` scope.
+ */
+export type MessageCreate = {
+  title: string
+  body?: string | null
+  /**
+   * A path inside Tracecat, such as /workspaces/{id}/cases/{id}.
+   */
+  link?: string | null
+  user_ids?: Array<string>
+  /**
+   * Send to every member of the workspace.
+   */
+  to_workspace?: boolean
+}
+
+/**
  * The type/kind of message stored in the chat.
  */
 export type MessageKind =
@@ -10899,6 +10942,13 @@ export type kind4 =
   | "observer-activity"
 
 export type subkind = "scheduled-trigger" | "peer-send-message"
+
+/**
+ * The message is queued; recipients receive it shortly.
+ */
+export type MessageQueued = {
+  status?: "queued"
+}
 
 export type MfaPolicyRead = {
   mfa_required: boolean
@@ -11117,9 +11167,72 @@ export type NotClause_Output = {
 }
 
 /**
+ * Mark every unread item read, optionally in one workspace only.
+ */
+export type NotificationBulkRead = {
+  read?: true
+  workspace_id?: string | null
+}
+
+/**
+ * How many items changed.
+ */
+export type NotificationBulkReadResult = {
+  updated: number
+}
+
+/**
+ * Whether the requesting user receives one notification type.
+ */
+export type NotificationPreferenceRead = {
+  type: string
+  enabled: boolean
+  default_enabled: boolean
+}
+
+/**
+ * Turn one notification type on or off.
+ */
+export type NotificationPreferenceUpdate = {
+  enabled: boolean
+}
+
+/**
+ * One item in the requesting user's inbox.
+ */
+export type NotificationRead = {
+  id: string
+  workspace_id: string
+  type: string
+  resource_type?: NotificationResourceType | null
+  resource_id?: string | null
+  actor_type: ChangeActorType
+  actor_id?: string | null
+  actor_via?: ChangeVia | null
+  /**
+   * The sender's name when it was sent.
+   */
+  actor_name?: string | null
+  title: string
+  body?: string | null
+  link?: string | null
+  read_at?: string | null
+  archived_at?: string | null
+  created_at: string
+}
+
+/**
  * A kind of resource that users can subscribe to.
  */
 export type NotificationResourceType = "case" | "workflow" | "agent_preset"
+
+/**
+ * Mark items read or unread, or archive or restore them.
+ */
+export type NotificationUpdate = {
+  read?: boolean | null
+  archived?: boolean | null
+}
 
 export type OAuth2AuthorizeResponse = {
   authorization_url: string
@@ -17691,6 +17804,13 @@ export type UIMessage = {
 export type role = "system" | "user" | "assistant"
 
 /**
+ * Unread, unarchived items in the requesting user's inbox.
+ */
+export type UnreadCount = {
+  count: number
+}
+
+/**
  * Structured placeholder for Temporal payloads that cannot be decoded.
  */
 export type UnreadableTemporalPayload = {
@@ -23757,6 +23877,67 @@ export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData = {
 }
 
 export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenResponse = void
+
+export type NotificationsSendMessageData = {
+  requestBody: MessageCreate
+  workspaceId: string
+}
+
+export type NotificationsSendMessageResponse = MessageQueued
+
+export type NotificationsListNotificationsData = {
+  /**
+   * List archived items instead
+   */
+  archived?: boolean
+  /**
+   * Continuation cursor
+   */
+  cursor?: string | null
+  limit?: number
+  unreadOnly?: boolean
+  /**
+   * Only this workspace
+   */
+  workspaceId?: string | null
+}
+
+export type NotificationsListNotificationsResponse =
+  CursorPaginatedResponse_NotificationRead_
+
+export type NotificationsMarkAllNotificationsReadData = {
+  requestBody: NotificationBulkRead
+}
+
+export type NotificationsMarkAllNotificationsReadResponse =
+  NotificationBulkReadResult
+
+export type NotificationsGetUnreadCountData = {
+  /**
+   * Only this workspace
+   */
+  workspaceId?: string | null
+}
+
+export type NotificationsGetUnreadCountResponse = UnreadCount
+
+export type NotificationsUpdateNotificationData = {
+  notificationId: string
+  requestBody: NotificationUpdate
+}
+
+export type NotificationsUpdateNotificationResponse = NotificationRead
+
+export type NotificationsListNotificationPreferencesResponse =
+  Array<NotificationPreferenceRead>
+
+export type NotificationsSetNotificationPreferenceData = {
+  requestBody: NotificationPreferenceUpdate
+  typeKey: string
+}
+
+export type NotificationsSetNotificationPreferenceResponse =
+  NotificationPreferenceRead
 
 export type OrganizationGetOrganizationResponse =
   tracecat__organization__schemas__OrgRead
@@ -32661,6 +32842,104 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/notifications": {
+    post: {
+      req: NotificationsSendMessageData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: MessageQueued
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notifications": {
+    get: {
+      req: NotificationsListNotificationsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_NotificationRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: NotificationsMarkAllNotificationsReadData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: NotificationBulkReadResult
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notifications/unread-count": {
+    get: {
+      req: NotificationsGetUnreadCountData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: UnreadCount
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notifications/{notification_id}": {
+    patch: {
+      req: NotificationsUpdateNotificationData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: NotificationRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/notification-preferences": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<NotificationPreferenceRead>
+      }
+    }
+  }
+  "/notification-preferences/{type_key}": {
+    put: {
+      req: NotificationsSetNotificationPreferenceData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: NotificationPreferenceRead
         /**
          * Validation Error
          */

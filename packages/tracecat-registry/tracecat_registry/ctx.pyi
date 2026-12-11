@@ -1122,6 +1122,30 @@ class _Forms:
     def delete_submission(self, submission_id: str) -> None: ...
     def download_file(self, file_id: str) -> dict[str, Any]: ...
 
+class _NotificationsAsync:
+    async def send_message(
+        self,
+        *,
+        title: str,
+        body: str | None = ...,
+        link: str | None = ...,
+        user_ids: list[str] | None = ...,
+        to_workspace: bool = ...,
+    ) -> dict[str, Any]: ...
+
+class _Notifications:
+    @property
+    def aio(self) -> _NotificationsAsync: ...
+    def send_message(
+        self,
+        *,
+        title: str,
+        body: str | None = ...,
+        link: str | None = ...,
+        user_ids: list[str] | None = ...,
+        to_workspace: bool = ...,
+    ) -> dict[str, Any]: ...
+
 class _TablesAsync:
     async def search(
         self,
@@ -1606,6 +1630,7 @@ agents: _Agents
 cases: _Cases
 deduplicate: _Deduplicate
 forms: _Forms
+notifications: _Notifications
 tables: _Tables
 variables: _Variables
 workflows: _Workflows

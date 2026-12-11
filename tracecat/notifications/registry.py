@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import uuid
 from abc import ABC, abstractmethod
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final
+from urllib.parse import unquote
 
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +20,38 @@ from tracecat.notifications.types import Audience, Rendered, ResourceRef
 TITLE_MAX_LENGTH = 255
 BODY_MAX_LENGTH = 2000
 LINK_MAX_LENGTH = 2048
+
+
+APP_LINK_PREFIXES: Final = frozenset({"workspaces", "organization"})
+"""The app pages a notification may link to, by first path segment."""
+
+
+def is_app_link(link: str) -> bool:
+    """Whether a link is a page of the Tracecat app.
+
+    Only paths under ``/workspaces/`` and ``/organization/`` are allowed, so
+    a notification can never send a user to another site, an API route or
+    another service behind the proxy (for example a phishing page an agent
+    was fed). Each path segment is decoded first, and empty or dot segments
+    are refused, since a browser or proxy may resolve them ("/x/../api",
+    "/%2Fapi").
+    """
+    # Browsers drop tabs and newlines from URLs, so "/\t/host" means "//host".
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in link):
+        return False
+    if not link.startswith("/") or "\\" in link or len(link) > LINK_MAX_LENGTH:
+        return False
+    path = link.split("#", 1)[0].split("?", 1)[0]
+    segments = [unquote(segment) for segment in path[1:].split("/")]
+    # Only the last segment may be empty, for a trailing slash.
+    if any(segment == "" for segment in segments[:-1]):
+        return False
+    if any(
+        segment in (".", "..") or "/" in segment or "\\" in segment
+        for segment in segments
+    ):
+        return False
+    return len(segments) > 1 and segments[0] in APP_LINK_PREFIXES
 
 
 class NotificationType[P: BaseModel](ABC):

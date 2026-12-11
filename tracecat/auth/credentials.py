@@ -63,8 +63,10 @@ from tracecat.db.engine import AuthSession, get_async_session_auth_context_manag
 from tracecat.db.models import (
     Organization,
     OrganizationMembership,
+    Scope,
     ServiceAccount,
     ServiceAccountApiKey,
+    ServiceAccountScope,
     User,
     Workspace,
 )
@@ -215,6 +217,36 @@ async def compute_attributed_user_scopes(role: Role) -> frozenset[str] | None:
     return await _compute_effective_scopes_cached(
         role.user_id, role.organization_id, role.workspace_id
     )
+
+
+async def compute_attributed_principal_scopes(role: Role) -> frozenset[str] | None:
+    """Effective scopes of whoever a service role's run acts as.
+
+    A workflow or agent run started by a service account acts as that account
+    (named in the verified executor token); otherwise it acts as its
+    attributed user. A disabled service account holds no scopes. Returns
+    ``None`` when the run acts as nobody (schedules, webhooks) or the role is
+    not a service principal.
+    """
+    if role.type != "service":
+        return None
+    provenance = ctx_executor_provenance.get()
+    if provenance is not None and provenance.service_account_id is not None:
+        async with get_async_session_auth_context_manager() as session:
+            result = await session.execute(
+                select(Scope.name)
+                .join(ServiceAccountScope, ServiceAccountScope.scope_id == Scope.id)
+                .join(
+                    ServiceAccount,
+                    ServiceAccount.id == ServiceAccountScope.service_account_id,
+                )
+                .where(
+                    ServiceAccount.id == provenance.service_account_id,
+                    ServiceAccount.disabled_at.is_(None),
+                )
+            )
+            return frozenset(result.scalars().all())
+    return await compute_attributed_user_scopes(role)
 
 
 @alru_cache(maxsize=10000, ttl=30)

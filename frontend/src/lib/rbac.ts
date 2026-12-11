@@ -43,6 +43,8 @@ export const LEVEL_ACTIONS: Record<AssignableLevel, string[]> = {
     "submit",
     "terminate",
     "disable",
+    // `notification:broadcast` messages every workspace member.
+    "broadcast",
   ],
 }
 
@@ -98,7 +100,12 @@ export const RESOURCE_CATEGORIES = {
   workspace: {
     label: "Workspace",
     description: "Workspace settings, members, and access control",
-    resources: ["workspace", "workspace:member", "workspace:rbac"],
+    resources: [
+      "workspace",
+      "workspace:member",
+      "workspace:rbac",
+      "notification",
+    ],
   },
   organization: {
     label: "Organization",
