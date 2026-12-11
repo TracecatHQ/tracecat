@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import errno
+import socket
 import subprocess
 import sys
 import uuid
@@ -12,11 +14,17 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from aiohttp.client_exceptions import (
+    ClientConnectorDNSError,
+    ClientConnectorError,
+)
+from aiohttp.client_reqrep import ConnectionKey
 from azure.core.exceptions import (
     ClientAuthenticationError,
     HttpResponseError,
     ResourceNotFoundError,
     ServiceRequestError,
+    ServiceResponseError,
 )
 from azure.identity import AzureAuthorityHosts
 from pydantic import SecretStr, ValidationError
@@ -347,6 +355,122 @@ async def test_failed_run_is_sanitized(monkeypatch: pytest.MonkeyPatch) -> None:
 )
 def test_sdk_errors_map_by_type_and_status(error: Exception, expected: Failure) -> None:
     assert akv.classify_error(error) == expected
+
+
+def _connection_key(host: str = "mistyped-vault.vault.azure.net") -> ConnectionKey:
+    return ConnectionKey(
+        host=host,
+        port=443,
+        is_ssl=True,
+        ssl=True,
+        proxy=None,
+        proxy_auth=None,
+        proxy_headers_hash=None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "vault_host", "expected"),
+    [
+        (
+            ServiceRequestError(
+                "dns lookup failed",
+                error=ClientConnectorDNSError(
+                    _connection_key(),
+                    socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+                ),
+            ),
+            "mistyped-vault.vault.azure.net",
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "dns_failed"),
+        ),
+        (
+            ServiceRequestError(
+                "dns lookup failed",
+                error=socket.gaierror(socket.EAI_NONAME, "nodename nor servname"),
+            ),
+            None,
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "dns_failed"),
+        ),
+        (
+            ServiceRequestError(
+                "aad authority dns failure",
+                error=ClientConnectorDNSError(
+                    _connection_key("login.microsoftonline.com"),
+                    socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+                ),
+            ),
+            "mistyped-vault.vault.azure.net",
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+        ),
+        (
+            ServiceRequestError(
+                "proxy dns failure",
+                error=ClientConnectorDNSError(
+                    _connection_key("egress-proxy.internal"),
+                    socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
+                ),
+            ),
+            "mistyped-vault.vault.azure.net",
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+        ),
+        (
+            ServiceRequestError(
+                "temporary resolver outage",
+                error=ClientConnectorDNSError(
+                    _connection_key(),
+                    socket.gaierror(
+                        socket.EAI_AGAIN, "Temporary failure in name resolution"
+                    ),
+                ),
+            ),
+            "mistyped-vault.vault.azure.net",
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+        ),
+        (
+            ServiceRequestError(
+                "resolver failure",
+                error=ClientConnectorDNSError(
+                    _connection_key(),
+                    socket.gaierror(
+                        socket.EAI_FAIL, "Non-recoverable failure in name resolution"
+                    ),
+                ),
+            ),
+            "mistyped-vault.vault.azure.net",
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+        ),
+        (
+            ServiceRequestError(
+                "connection refused",
+                error=ClientConnectorError(
+                    _connection_key(),
+                    ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused"),
+                ),
+            ),
+            "mistyped-vault.vault.azure.net",
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+        ),
+        (
+            ServiceResponseError("read interrupted"),
+            "mistyped-vault.vault.azure.net",
+            Failure(SecretResolutionErrorCode.UNAVAILABLE, "connection"),
+        ),
+    ],
+    ids=[
+        "aiohttp-dns-noname-vault-host",
+        "direct-gaierror-noname",
+        "aiohttp-dns-aad-host",
+        "aiohttp-dns-proxy-host",
+        "aiohttp-dns-eai-again",
+        "aiohttp-dns-eai-fail",
+        "aiohttp-connection-refused",
+        "service-response-error",
+    ],
+)
+def test_transport_errors_distinguish_dns_from_connection_failures(
+    error: Exception, vault_host: str | None, expected: Failure
+) -> None:
+    assert akv.classify_error(error, vault_host=vault_host) == expected
 
 
 async def test_deadline_fails_every_reference_as_timeout(
