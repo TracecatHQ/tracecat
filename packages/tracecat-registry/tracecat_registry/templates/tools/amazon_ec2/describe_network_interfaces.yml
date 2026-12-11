@@ -1,0 +1,92 @@
+type: action
+definition:
+  title: Describe network interfaces
+  description: >-
+    Describe the specified network interfaces or all your network interfaces.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/describe_network_interfaces.html
+  namespace: tools.amazon_ec2
+  name: describe_network_interfaces
+  expects:
+    NetworkInterfaceIds:
+      type: list[str] | None
+      description: The network interface IDs.
+      default: null
+    Filters:
+      type: list[dict[str, Any]] | None
+      description: >-
+        One or more filters. association.allocation-id - The allocation ID returned when you
+        allocated the Elastic IP address (IPv4) for your network interface. association.association-id
+        - The association ID returned when the network interface was associated with an IPv4
+        address. addresses.association.owner-id - The owner ID of the addresses associated
+        with the network interface. addresses.association.public-ip - The association ID returned
+        when the network interface was associated with the Elastic IP address (IPv4). addresses.primary
+        - Whether the private IPv4 address is the primary IP address associated with the network
+        interface. addresses.private-ip-address - The private IPv4 addresses associated with
+        the network interface. association.ip-owner-id - The owner of the Elastic IP address
+        (IPv4) associated with the network interface. association.public-ip - The address
+        of the Elastic IP address (IPv4) bound to the network interface. association.public-dns-name
+        - The public DNS name for the network interface (IPv4). attachment.attach-time - The
+        time that the network interface was attached to an instance. attachment.attachment-id
+        - The ID of the interface attachment. attachment.delete-on-termination - Indicates
+        whether the attachment is deleted when an instance is terminated. attachment.device-index
+        - The device index to which the network interface is attached. attachment.instance-id
+        - The ID of the instance to which the network interface is attached. attachment.instance-owner-id
+        - The owner ID of the instance to which the network interface is attached. attachment.status
+        - The status of the attachment (attaching | attached | detaching | detached). availability-zone
+        - The Availability Zone of the network interface. availability-zone-id - The ID of
+        the Availability Zone of the network interface. description - The description of the
+        network interface. group-id - The ID of a security group associated with the network
+        interface. ipv6-addresses.ipv6-address - An IPv6 address associated with the network
+        interface. interface-type - The type of network interface (api_gateway_managed | aws_codestar_connections_managed
+        | branch | ec2_instance_connect_endpoint | efa | efa-only | efs | evs | gateway_load_balancer
+        | gateway_load_balancer_endpoint | global_accelerator_managed | interface | iot_rules_managed
+        | lambda | load_balancer | nat_gateway | network_load_balancer | quicksight | transit_gateway
+        | trunk | vpc_endpoint). mac-address - The MAC address of the network interface. network-interface-id
+        - The ID of the network interface. operator.managed - A Boolean that indicates whether
+        this is a managed network interface. operator.principal - The principal that manages
+        the network interface. Fields: `Name`, `Values`.
+      default: null
+    MaxResults:
+      type: int | None
+      description: >-
+        The maximum number of items to return for this request. To get the next page of items,
+        make another request with the token returned in the output.
+      default: null
+    NextToken:
+      type: str | None
+      description: >-
+        The token returned from a previous paginated request. Pagination continues from the
+        end of the items returned by the previous request.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_network_interfaces
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: describe_network_interfaces
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          NetworkInterfaceIds: ${{ inputs.NetworkInterfaceIds }}
+          Filters: ${{ inputs.Filters }}
+          MaxResults: ${{ inputs.MaxResults }}
+          NextToken: ${{ inputs.NextToken }}
+  returns: ${{ steps.describe_network_interfaces.result }}

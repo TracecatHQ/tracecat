@@ -14,19 +14,20 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.admin.slack_app import router as router_module
-from tracecat.agent.channel_bots import platform_app
-from tracecat.agent.channel_bots.platform_app import (
+from tracecat.agent.channels.bots import platform_app
+from tracecat.agent.channels.bots.platform_app import (
     SLACK_PLATFORM_APP_KEY,
     SlackPlatformApp,
     read_slack_platform_app,
     slack_platform_app,
     write_slack_platform_app,
 )
-from tracecat.agent.channel_bots.schemas import (
+from tracecat.agent.channels.bots.schemas import (
+    ChannelBotAppManifest,
     ChannelBotPlatformAppSetup,
-    ChannelBotProvider,
     ChannelBotTransport,
 )
+from tracecat.agent.channels.enums import ChannelBotProvider
 from tracecat.audit.service import AuditService
 from tracecat.auth.credentials import _require_superuser, _require_superuser_step_up
 from tracecat.auth.secrets import get_db_encryption_key
@@ -44,10 +45,18 @@ from tracecat.secrets.encryption import encrypt_value
 
 pytestmark = pytest.mark.usefixtures("db")
 
+MANIFEST = ChannelBotAppManifest(
+    filename="slack-app-manifest.json",
+    media_type="application/json",
+    encoding="text",
+    content='{"settings": {}}',
+    create_url="https://api.slack.com/apps?new_app=1&manifest_json=%7B%7D",
+)
 HTTP_SETUP = ChannelBotPlatformAppSetup(
     transport=ChannelBotTransport.HTTP,
     oauth_redirect_url="https://api.example.com/agent/channel-bots/slack/oauth/callback",
     request_url="https://api.example.com/platform-events",
+    manifest=MANIFEST,
 )
 SOCKET_SETUP = HTTP_SETUP.model_copy(
     update={"transport": ChannelBotTransport.SOCKET, "request_url": None}

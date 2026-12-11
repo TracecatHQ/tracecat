@@ -5,6 +5,8 @@ import {
   ListChecks,
   ListTree,
   type LucideIcon,
+  MessageSquare,
+  MousePointerClick,
   Paperclip,
   Table2,
 } from "lucide-react"
@@ -13,14 +15,19 @@ import {
  * Ordered keys for the case panel switcher. `rows` is the Tables panel — the
  * value is live in shared case URLs and chat artifact URLs, so it stays `rows`.
  */
+/** Query parameter naming the session the Agent sessions panel opens on. */
+export const CASE_AGENT_SESSION_PARAM = "session"
+
 export const CASE_PANEL_KEYS = [
   "description",
+  "comments",
   "tasks",
   "attachments",
   "sub-cases",
   "rows",
   "payload",
   "activity",
+  "agent-sessions",
 ] as const
 
 /** One key from {@link CASE_PANEL_KEYS}. */
@@ -28,13 +35,6 @@ export type CasePanelKey = (typeof CASE_PANEL_KEYS)[number]
 
 /** Panel shown when `?tab=` is absent, unrecognized, or entitlement-locked. */
 export const DEFAULT_CASE_PANEL: CasePanelKey = "description"
-
-/** Retired `?tab=` values. `comments` was the old default. */
-const CASE_PANEL_LEGACY_ALIASES: Readonly<
-  Partial<Record<string, CasePanelKey>>
-> = {
-  comments: DEFAULT_CASE_PANEL,
-}
 
 /** Static definition of one switcher panel. */
 export interface CasePanelDefinition {
@@ -52,17 +52,56 @@ export interface CasePanelDefinition {
 /** Panel definitions in display order. */
 export const CASE_PANELS: readonly CasePanelDefinition[] = [
   { key: "description", label: "Description", icon: AlignLeft, shortcut: 1 },
-  { key: "tasks", label: "Tasks", icon: ListChecks, shortcut: 2 },
-  { key: "attachments", label: "Attachments", icon: Paperclip, shortcut: 3 },
-  { key: "sub-cases", label: "Sub-cases", icon: ListTree, shortcut: 4 },
-  { key: "rows", label: "Tables", icon: Table2, shortcut: 5 },
-  { key: "payload", label: "Payload", icon: Braces, shortcut: 6 },
-  { key: "activity", label: "Activity", icon: Activity, shortcut: 7 },
+  { key: "comments", label: "Comments", icon: MessageSquare, shortcut: 2 },
+  { key: "tasks", label: "Tasks", icon: ListChecks, shortcut: 3 },
+  { key: "attachments", label: "Attachments", icon: Paperclip, shortcut: 4 },
+  { key: "sub-cases", label: "Sub-cases", icon: ListTree, shortcut: 5 },
+  { key: "rows", label: "Tables", icon: Table2, shortcut: 6 },
+  { key: "payload", label: "Payload", icon: Braces, shortcut: 7 },
+  { key: "activity", label: "Activity", icon: Activity, shortcut: 8 },
+  {
+    key: "agent-sessions",
+    label: "Agent sessions",
+    icon: MousePointerClick,
+    shortcut: 9,
+  },
 ]
 
 /**
- * Parses a raw `?tab=` value into a panel key, resolving legacy aliases.
- * Returns `null` when the value is missing or unrecognized.
+ * Panels that can also show the case comments below their content, per the
+ * workspace `case_comment_tabs` setting. Comments always shows them; Agent
+ * sessions owns its full-height transcript, so it has no room below.
+ */
+export const CASE_COMMENT_TAB_KEYS = [
+  "description",
+  "tasks",
+  "attachments",
+  "sub-cases",
+  "rows",
+  "payload",
+  "activity",
+] as const satisfies readonly CasePanelKey[]
+
+/** One key from {@link CASE_COMMENT_TAB_KEYS}. */
+export type CaseCommentTabKey = (typeof CASE_COMMENT_TAB_KEYS)[number]
+
+/**
+ * Whether `panel` shows the case comments, given the workspace's
+ * `case_comment_tabs` setting (unset means the Comments tab only).
+ */
+export function panelShowsComments(
+  panel: CasePanelKey,
+  commentTabs: readonly string[] | null | undefined
+): boolean {
+  if (panel === "comments") {
+    return true
+  }
+  return commentTabs?.includes(panel) ?? false
+}
+
+/**
+ * Parses a raw `?tab=` value into a panel key. Returns `null` when the value
+ * is missing or unrecognized.
  */
 export function parseCasePanelKey(
   value: string | null | undefined
@@ -73,7 +112,7 @@ export function parseCasePanelKey(
   if ((CASE_PANEL_KEYS as readonly string[]).includes(value)) {
     return value as CasePanelKey
   }
-  return CASE_PANEL_LEGACY_ALIASES[value] ?? null
+  return null
 }
 
 /** DOM id for a panel's `role="tab"` button. */

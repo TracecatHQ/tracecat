@@ -162,7 +162,7 @@ class LocalTransport(BitbucketWorkspaceSyncTransport):
                     }
                 },
             }
-            self.pull_requests.append(pr)
+            self.pull_requests.append(pr)  # ty: ignore[invalid-argument-type]
             return httpx.Response(201, json=pr)
         if path.endswith("/refs/branches"):
             names = local_git(

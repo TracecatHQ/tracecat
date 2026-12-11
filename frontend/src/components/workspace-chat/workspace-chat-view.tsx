@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { AgentSessionsGetSessionVercelResponse } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { ArtifactPanelContext } from "@/components/chat/artifact-mention"
 import { ChatInterface } from "@/components/chat/chat-interface"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
@@ -23,6 +24,10 @@ import {
 import { ArtifactPanel } from "@/components/workspace-chat/artifacts/artifact-panel"
 import { useArtifactInvalidation } from "@/hooks/use-artifact-invalidation"
 import { useRemoveSessionArtifact } from "@/hooks/use-chat"
+import {
+  formatDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useWorkspaceChatArtifacts } from "@/hooks/use-workspace-chat-artifacts"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -35,6 +40,10 @@ const EMPTY_MESSAGES: UIMessage[] = []
 const EMPTY_ARTIFACTS: WorkspaceChatArtifact[] = []
 const ARTIFACT_QUERY_PARAM = "artifact"
 const ARTIFACT_TAB_QUERY_PARAM = "tab"
+const PRESET_QUERY_PARAM = "preset"
+const PROMPT_QUERY_PARAM = "prompt"
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ARTIFACT_TYPES = new Set<ArtifactType>([
   "case",
   "workflow",
@@ -96,6 +105,11 @@ export function WorkspaceChatView({ chatId }: { chatId?: string }) {
   const initialArtifactTabRef = useRef(
     parseArtifactTabQueryValue(searchParams.get(ARTIFACT_TAB_QUERY_PARAM))
   )
+  const rawPresetParam = !chatId ? searchParams.get(PRESET_QUERY_PARAM) : null
+  const initialPresetId =
+    rawPresetParam && UUID_RE.test(rawPresetParam) ? rawPresetParam : null
+  const rawPromptParam = !chatId ? searchParams.get(PROMPT_QUERY_PARAM) : null
+  const initialPrompt = rawPromptParam?.trim() ? rawPromptParam : undefined
   const canAccessMissionControl = useScopeCheck(
     undefined,
     ["agent:execute", "agent:read"],
@@ -110,6 +124,12 @@ export function WorkspaceChatView({ chatId }: { chatId?: string }) {
     AgentSessionsGetSessionVercelResponse | undefined
   >()
   const [isPanelCollapsed, setIsPanelCollapsed] = useState(true)
+  useDocumentTitle(
+    formatDocumentTitle(
+      "Chat",
+      chatId && chat?.id === chatId ? chat.title : null
+    )
+  )
   const [artifactTab, setArtifactTab] = useState<string | null>(
     initialArtifactTabRef.current
   )
@@ -182,6 +202,15 @@ export function WorkspaceChatView({ chatId }: { chatId?: string }) {
   const collapsePanel = useCallback(() => setIsPanelCollapsed(true), [])
   const expandPanel = useCallback(() => setIsPanelCollapsed(false), [])
 
+  const { openArtifact: openArtifactTab } = artifactsState
+  const openArtifact = useCallback(
+    (artifact: WorkspaceChatArtifact) => {
+      openArtifactTab(artifact)
+      expandPanel()
+    },
+    [openArtifactTab, expandPanel]
+  )
+
   useEffect(() => {
     if (isLoading || canAccessMissionControl === undefined) {
       return
@@ -228,36 +257,44 @@ export function WorkspaceChatView({ chatId }: { chatId?: string }) {
         className="min-w-0"
       >
         <div className="flex size-full min-w-[320px] flex-col">
-          <ChatInterface
-            chatId={chatId}
-            entityType="copilot"
-            entityId={workspaceId}
-            bodyClassName="min-h-0"
-            placeholder="Ask Tracecat..."
-            surface="workspace-chat"
-            onMessagesChange={setMessages}
-            onData={handleStreamData}
-            onStatusChange={setChatStatus}
-            onChatChange={setChat}
-            headerActions={
-              showExpandButton ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="size-6 p-0"
-                      onClick={expandPanel}
-                      aria-label="Show artifacts"
-                    >
-                      <PanelLeftIcon className="size-4 -scale-x-100" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">Show artifacts</TooltipContent>
-                </Tooltip>
-              ) : null
-            }
-          />
+          <ArtifactPanelContext.Provider value={openArtifact}>
+            <ChatInterface
+              chatId={chatId}
+              entityType="copilot"
+              entityId={workspaceId}
+              bodyClassName="min-h-0"
+              placeholder="Ask Tracecat..."
+              surface="workspace-chat"
+              initialPresetId={initialPresetId}
+              initialPrompt={initialPrompt}
+              onMessagesChange={setMessages}
+              onData={handleStreamData}
+              onStatusChange={setChatStatus}
+              onChatChange={setChat}
+              headerActions={
+                <>
+                  {showExpandButton ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="size-6 p-0"
+                          onClick={expandPanel}
+                          aria-label="Show artifacts"
+                        >
+                          <PanelLeftIcon className="size-4 -scale-x-100" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">
+                        Show artifacts
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : null}
+                </>
+              }
+            />
+          </ArtifactPanelContext.Provider>
         </div>
       </ResizablePanel>
 

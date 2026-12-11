@@ -12,7 +12,7 @@ from sqlalchemy import cast, select
 from sqlalchemy.dialects.postgresql import UUID, insert
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, raiseload, selectinload
+from sqlalchemy.orm import aliased, load_only, raiseload, selectinload
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.sql.base import ExecutableOption
 from sqlalchemy.sql.elements import ColumnElement
@@ -25,6 +25,17 @@ from tracecat.audit.types import AuditMetadata, AuditMetadataValue
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.controls import get_missing_scopes, require_scope
+from tracecat.case_types.expressions import RenderValues, render
+from tracecat.case_types.references import (
+    CaseTypeReferenceKind,
+    ensure_not_referenced,
+)
+from tracecat.case_types.schemas import DEFAULT_CASE_TYPE_REF
+from tracecat.case_types.store import (
+    PinnedCaseType,
+    get_case_type_version,
+    get_pinned_case_type,
+)
 from tracecat.cases.agent_invocations.queue import (
     invoke_comment_agent_turns_after_commit,
 )
@@ -35,6 +46,7 @@ from tracecat.cases.agent_sessions.service import (
     CaseAgentSessionInteractionService,
 )
 from tracecat.cases.attachments import CaseAttachmentService
+from tracecat.cases.change_lines import created_lines
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownValueInput,
 )
@@ -51,7 +63,12 @@ from tracecat.cases.enums import (
 )
 from tracecat.cases.event_schemas import (
     AssigneeChangedEvent,
+    CaseDeletedEvent,
     CaseEventVariant,
+    CaseSnapshot,
+    CaseSnapshotDropdown,
+    CaseSnapshotTag,
+    CaseTaskSnapshot,
     ClosedEvent,
     CommentCreatedEvent,
     CommentDeletedEvent,
@@ -60,9 +77,11 @@ from tracecat.cases.event_schemas import (
     CommentReplyUpdatedEvent,
     CommentUpdatedEvent,
     CreatedEvent,
+    DescriptionChangedEvent,
     DropdownValueChangedEvent,
     FieldDiff,
     FieldsChangedEvent,
+    ParentChangedEvent,
     PayloadChangedEvent,
     PriorityChangedEvent,
     ReopenedEvent,
@@ -73,12 +92,14 @@ from tracecat.cases.event_schemas import (
     TaskDeletedEvent,
     TaskPriorityChangedEvent,
     TaskStatusChangedEvent,
+    TaskUpdatedEvent,
     TaskWorkflowChangedEvent,
     UpdatedEvent,
+    VerdictChangedEvent,
 )
 from tracecat.cases.events import CaseEventsService
 from tracecat.cases.exact_search import MAX_CASE_NUMBER
-from tracecat.cases.hierarchy import CaseHierarchyService
+from tracecat.cases.hierarchy import CaseHierarchyService, case_ref
 from tracecat.cases.mentions import MentionToken, parse_mentions
 from tracecat.cases.query import referenced_dropdown_refs
 from tracecat.cases.schemas import (
@@ -106,6 +127,8 @@ from tracecat.cases.schemas import (
     CaseTaskCreate,
     CaseTaskUpdate,
     CaseUpdate,
+    ClosureRequirementsDetail,
+    SubCaseClosureRequirementsDetail,
     _normalize_case_field_read_type,
 )
 from tracecat.cases.search_adapters import legacy_case_filters
@@ -125,9 +148,15 @@ from tracecat.cases.triggers.audit import audit_comment_workflow_execution
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
 from tracecat.cases.versions.schemas import CaseVersionRestoreRead
 from tracecat.cases.versions.service import CaseVersionsService
-from tracecat.contexts import ctx_run
+from tracecat.change_sets.values import (
+    cap_jsonable,
+    cap_value,
+    json_equal,
+    truncation_stub,
+)
+from tracecat.core.json_patch import json_patch
 from tracecat.custom_fields import CustomFieldsService
-from tracecat.custom_fields.schemas import CustomFieldUpdate
+from tracecat.custom_fields.schemas import CustomFieldCreate, CustomFieldUpdate
 from tracecat.custom_fields.types import CustomFieldColumn
 from tracecat.db.models import (
     AgentPreset,
@@ -139,7 +168,10 @@ from tracecat.db.models import (
     CaseDropdownOption,
     CaseDropdownValue,
     CaseFields,
+    CaseTag,
+    CaseTagLink,
     CaseTask,
+    ResponseAction,
     User,
     Workflow,
     Workspace,
@@ -170,7 +202,9 @@ from tracecat.query.execution import query_execution_context
 from tracecat.query.filters import Filter
 from tracecat.query.lexical_types import SearchMode
 from tracecat.query.resolver import ResolvedAggregationField
-from tracecat.service import BaseWorkspaceService, requires_entitlement
+from tracecat.response_actions.service import ResponseActionsService
+from tracecat.response_actions.types import CommentRunTarget
+from tracecat.service import BaseWorkspaceService
 from tracecat.tables.common import (
     coerce_integer_value,
     coerce_multi_select_value,
@@ -245,6 +279,30 @@ def _parse_case_ref(case_ref: str) -> uuid.UUID | int:
             f"Case ID {case_ref!r} must be a UUID or a short ID like CASE-0042"
         )
     return case_number
+
+
+def _payload_changed_event(old: Any, new: Any) -> PayloadChangedEvent:
+    """A payload change event, with the JSON Patch from ``old`` to ``new``.
+
+    A patch too deeply nested for its model to validate is stored as a
+    truncation stub, like one that is too large: storing it whole would make
+    the event unreadable. A payload nested so deeply that diffing it reaches
+    Python's recursion limit gets a stub of the new payload instead, as its
+    patch can't be built. The payload change line keeps both payloads, as
+    far as they can be stored.
+    """
+    try:
+        patch = json_patch(old, new)
+    except RecursionError:
+        return PayloadChangedEvent(patch=truncation_stub(new), old=old, new=new)
+    try:
+        return PayloadChangedEvent(patch=cap_value(patch), old=old, new=new)
+    except ValidationError:
+        return PayloadChangedEvent(patch=truncation_stub(patch), old=old, new=new)
+
+
+_CASE_COLUMNS = [attr.key for attr in sa.inspect(Case).column_attrs]
+"""Every column of a case, to reread one after locking it."""
 
 
 class CasesService(BaseWorkspaceService):
@@ -731,6 +789,12 @@ class CasesService(BaseWorkspaceService):
                 else None
             )
 
+            pinned: PinnedCaseType | None = None
+            if params.case_type not in (None, DEFAULT_CASE_TYPE_REF):
+                pinned = await get_case_type_version(
+                    self.session, self.workspace_id, params.case_type
+                )
+
             now = datetime.now(UTC)
             case = Case(
                 workspace_id=self.workspace_id,
@@ -741,10 +805,12 @@ class CasesService(BaseWorkspaceService):
                 description=params.description,
                 priority=params.priority,
                 severity=params.severity,
+                verdict=params.verdict,
                 status=params.status,
                 assignee_id=params.assignee_id,
                 payload=params.payload,
                 parent_id=parent.id if parent is not None else None,
+                case_type_version_id=pinned.version.id if pinned is not None else None,
                 created_at=now,
                 updated_at=now,
             )
@@ -752,6 +818,12 @@ class CasesService(BaseWorkspaceService):
             self.session.add(case)
             # Generate the case ID without locking the workspace counter.
             await self.session.flush()
+
+            type_tasks = (
+                await self._add_case_type_tasks(case, pinned)
+                if pinned is not None
+                else []
+            )
 
             await self.versions.create_initial_versions(
                 case_id=case.id,
@@ -763,11 +835,19 @@ class CasesService(BaseWorkspaceService):
             # Pass empty dict if no fields provided to trigger default value application
             await self.fields.upsert_field_values(case, params.fields or {})
 
-            run_ctx = ctx_run.get()
+            # The case as it is now, before its tags, dropdowns and number:
+            # tags and dropdowns follow as their own events, so each change
+            # line stays true on its own.
+            snapshot = (await self._snapshots([case], numbered=False))[case.id]
             await self.events.create_event(
                 case=case,
-                event=CreatedEvent(wf_exec_id=run_ctx.wf_exec_id if run_ctx else None),
+                event=CreatedEvent(snapshot=snapshot),
+                # A line per value the creator set, so a later change to one
+                # finds the line it supersedes.
+                extra_lines=created_lines(snapshot, (params.fields or {}).keys()),
             )
+            if pinned is not None and type_tasks:
+                await self._record_case_type_tasks_created(case, pinned, type_tasks)
 
             for tag in resolved_tags:
                 await self.tags.link_tag(case, tag)
@@ -805,6 +885,116 @@ class CasesService(BaseWorkspaceService):
             await self.session.rollback()
             raise
 
+    async def _add_case_type_tasks(
+        self, case: Case, pinned: PinnedCaseType
+    ) -> list[CaseTask]:
+        """Create the tasks of a new case's type, in the type's order.
+
+        A task stores the type's raw title and description; reads render them
+        from the case's current values. ``position`` marks it as a case type
+        task and indexes it in the version's task list.
+        """
+        specs = pinned.definition.ordered_tasks()
+        if not specs:
+            return []
+        action_ids = pinned.definition.response_action_ids()
+        actions: dict[uuid.UUID, ResponseAction] = {}
+        if action_ids:
+            found = await self.session.scalars(
+                select(ResponseAction).where(
+                    ResponseAction.workspace_id == self.workspace_id,
+                    ResponseAction.id.in_(action_ids),
+                )
+            )
+            actions = {action.id: action for action in found}
+        if missing := action_ids - actions.keys():
+            # Deleting a response action a type uses is refused, so this is a
+            # version saved before the action was removed some other way.
+            raise TracecatValidationError(
+                f"Case type '{pinned.case_type.ref}' uses response actions "
+                f"that no longer exist: {', '.join(sorted(map(str, missing)))}"
+            )
+        tasks: list[CaseTask] = []
+        for position, spec in enumerate(specs):
+            # A stored version names its response actions by ID
+            action = (
+                actions.get(spec.response_action)
+                if isinstance(spec.response_action, uuid.UUID)
+                else None
+            )
+            tasks.append(
+                CaseTask(
+                    workspace_id=self.workspace_id,
+                    case_id=case.id,
+                    title=spec.title,
+                    description=spec.description,
+                    priority=spec.priority,
+                    workflow_id=action.workflow_id if action is not None else None,
+                    response_action_id=action.id if action is not None else None,
+                    default_trigger_values=spec.args if action is not None else None,
+                    position=position,
+                )
+            )
+        self.session.add_all(tasks)
+        return tasks
+
+    async def _record_case_type_tasks_created(
+        self,
+        case: Case,
+        pinned: PinnedCaseType,
+        tasks: Sequence[CaseTask],
+    ) -> None:
+        """Record a task created event for each task a case got from its type.
+
+        Same event as a task added by hand, so the activity feed and case
+        triggers see these tasks too. Called once the case's fields are saved:
+        the event carries the title as rendered from them.
+        """
+        await self.session.flush()
+        allowed = set(pinned.definition.fields)
+        field_values = await self.fields.get_fields(case) or {}
+        values = RenderValues(
+            fields={k: v for k, v in field_values.items() if k in allowed},
+            tables={},
+        )
+        events: list[tuple[Case, CaseEventVariant]] = []
+        for task in tasks:
+            title = render(task.title, values, markdown=False)
+            snapshot = CaseTaskSnapshot.model_validate(task).model_copy(
+                update={"title": title}
+            )
+            events.append(
+                (
+                    case,
+                    TaskCreatedEvent(task_id=task.id, title=title, task=snapshot),
+                )
+            )
+        await self.events.create_events(events)
+
+    async def _missing_closure_fields(
+        self, case: Case, pending_fields: dict[str, Any] | None
+    ) -> list[str]:
+        """Return the required-on-closure fields of a case's type that are empty."""
+        field_schema = await self.fields.get_field_schema()
+        required_field_names = [
+            name
+            for name, meta in field_schema.items()
+            if meta.get("required_on_closure")
+        ]
+        if (allowed := await self.fields.allowed_field_names(case)) is not None:
+            required_field_names = [
+                name for name in required_field_names if name in allowed
+            ]
+        if not required_field_names:
+            return []
+        current_fields = await self.fields.get_fields(case) or {}
+        merged_fields = {**current_fields, **(pending_fields or {})}
+        return [
+            name
+            for name in required_field_names
+            if _is_field_value_empty(merged_fields.get(name))
+        ]
+
     async def _validate_closure_requirements(
         self,
         case: Case,
@@ -827,23 +1017,8 @@ class CasesService(BaseWorkspaceService):
         if not await self.has_entitlement(Entitlement.CASE_ADDONS):
             return
 
-        missing_fields: list[str] = []
+        missing_fields = await self._missing_closure_fields(case, pending_fields)
         missing_dropdowns: list[str] = []
-
-        # --- Custom fields ---
-        field_schema = await self.fields.get_field_schema()
-        required_field_names = [
-            name
-            for name, meta in field_schema.items()
-            if meta.get("required_on_closure")
-        ]
-        if required_field_names:
-            current_fields = await self.fields.get_fields(case) or {}
-            merged_fields = {**current_fields, **(pending_fields or {})}
-            for name in required_field_names:
-                value = merged_fields.get(name)
-                if _is_field_value_empty(value):
-                    missing_fields.append(name)
 
         # --- Dropdown definitions ---
         stmt = select(CaseDropdownDefinition).where(
@@ -885,15 +1060,10 @@ class CasesService(BaseWorkspaceService):
                     missing_dropdowns.append(defn.name)
 
         if missing_fields or missing_dropdowns:
-            import orjson
-
-            detail = orjson.dumps(
-                {
-                    "code": "closure_requirements_not_met",
-                    "missing_fields": missing_fields,
-                    "missing_dropdowns": missing_dropdowns,
-                }
-            ).decode()
+            detail = ClosureRequirementsDetail(
+                missing_fields=missing_fields,
+                missing_dropdowns=missing_dropdowns,
+            ).model_dump_json()
             raise TracecatValidationError(detail)
 
     @require_scope("case:update")
@@ -904,6 +1074,7 @@ class CasesService(BaseWorkspaceService):
         params: CaseUpdate,
         *,
         force_version_fields: frozenset[CaseVersionField] = frozenset(),
+        restored_from_version_id: uuid.UUID | None = None,
     ) -> Case:
         """Update a case and optionally its custom fields.
 
@@ -912,6 +1083,8 @@ class CasesService(BaseWorkspaceService):
             params: Optional case update parameters
             force_version_fields: Versioned fields that must append even when the
                 restored content equals the mutable head.
+            restored_from_version_id: The version a restore copies, recorded on
+                the event of each field in ``force_version_fields``.
 
         Returns:
             Updated case with fields
@@ -921,16 +1094,21 @@ class CasesService(BaseWorkspaceService):
         """
 
         try:
-            if {"summary", "description"} & params.model_fields_set:
+            if {"summary", "description", "fields"} & params.model_fields_set:
+                # Versioned text edits take turns here. Custom fields live in
+                # their own row, so writing them doesn't touch the case; the
+                # lock makes a field edit and a case delete take turns, so the
+                # delete's snapshot has the committed values.
                 await self.versions.lock_case(case.id)
-                await self.session.refresh(
-                    case,
-                    attribute_names=["summary", "description"],
-                )
+                # Another update may have committed while this waited: reread
+                # the case, so each event's old values are the committed ones.
+                # Columns only, so no relationship has to load again.
+                await self.session.refresh(case, attribute_names=_CASE_COLUMNS)
             await self._apply_case_update(
                 case,
                 params,
                 force_version_fields=force_version_fields,
+                restored_from_version_id=restored_from_version_id,
             )
             await self.agent_session_interactions.record_from_context(
                 case_id=case.id,
@@ -970,6 +1148,7 @@ class CasesService(BaseWorkspaceService):
             case,
             params,
             force_version_fields=frozenset({version.field}),
+            restored_from_version_id=version.id,
         )
         return CaseVersionRestoreRead(
             case_id=case_id,
@@ -983,11 +1162,9 @@ class CasesService(BaseWorkspaceService):
         params: CaseUpdate,
         *,
         force_version_fields: frozenset[CaseVersionField] = frozenset(),
+        restored_from_version_id: uuid.UUID | None = None,
     ) -> None:
         """Apply a case update without committing the active transaction."""
-        run_ctx = ctx_run.get()
-        wf_exec_id = run_ctx.wf_exec_id if run_ctx else None
-
         # Update case parameters if provided
         set_fields = params.model_dump(exclude_unset=True)
         dropdown_values = set_fields.pop("dropdown_values", None)
@@ -1012,17 +1189,11 @@ class CasesService(BaseWorkspaceService):
                     closed_status = new_status
                 # Record status change with detailed information about previous and new status
                 if new_status == CaseStatus.CLOSED:
-                    event = ClosedEvent(
-                        old=old_status, new=new_status, wf_exec_id=wf_exec_id
-                    )
+                    event = ClosedEvent(old=old_status, new=new_status)
                 elif old_status == CaseStatus.CLOSED:
-                    event = ReopenedEvent(
-                        old=old_status, new=new_status, wf_exec_id=wf_exec_id
-                    )
+                    event = ReopenedEvent(old=old_status, new=new_status)
                 else:
-                    event = StatusChangedEvent(
-                        old=old_status, new=new_status, wf_exec_id=wf_exec_id
-                    )
+                    event = StatusChangedEvent(old=old_status, new=new_status)
                 await self.events.create_event(case=case, event=event)
 
         # Check for priority changes
@@ -1033,9 +1204,7 @@ class CasesService(BaseWorkspaceService):
                 # Record priority change with detailed information
                 await self.events.create_event(
                     case=case,
-                    event=PriorityChangedEvent(
-                        old=old_priority, new=new_priority, wf_exec_id=wf_exec_id
-                    ),
+                    event=PriorityChangedEvent(old=old_priority, new=new_priority),
                 )
 
         # Check for severity changes
@@ -1046,9 +1215,18 @@ class CasesService(BaseWorkspaceService):
                 # Record severity change with detailed information
                 await self.events.create_event(
                     case=case,
-                    event=SeverityChangedEvent(
-                        old=old_severity, new=new_severity, wf_exec_id=wf_exec_id
-                    ),
+                    event=SeverityChangedEvent(old=old_severity, new=new_severity),
+                )
+
+        # Verdict is nullable, so an explicit null clears it.
+        if "verdict" in set_fields:
+            new_verdict = set_fields.pop("verdict")
+            old_verdict = case.verdict
+            if old_verdict != new_verdict:
+                case.verdict = new_verdict
+                await self.events.create_event(
+                    case=case,
+                    event=VerdictChangedEvent(old=old_verdict, new=new_verdict),
                 )
 
         if fields := set_fields.pop("fields", None):
@@ -1068,12 +1246,12 @@ class CasesService(BaseWorkspaceService):
             diffs = []
             for field, value in normalized_fields.items():
                 old_value = existing_fields.get(field)
-                if old_value != value:
+                if not json_equal(old_value, value):
                     diffs.append(FieldDiff(field=field, old=old_value, new=value))
             if diffs:
                 await self.events.create_event(
                     case=case,
-                    event=FieldsChangedEvent(changes=diffs, wf_exec_id=wf_exec_id),
+                    event=FieldsChangedEvent(changes=diffs),
                 )
 
         if dropdown_values is not None:
@@ -1098,19 +1276,20 @@ class CasesService(BaseWorkspaceService):
                 CaseVersionField(key) if key in {"summary", "description"} else None
             )
             version_forced = version_field in force_version_fields
+            version_id: uuid.UUID | None = None
             if version_field is not None and (old != value or version_forced):
-                await self.versions.append_version(
+                version = await self.versions.append_version(
                     case_id=case.id,
                     field=version_field,
                     content=value,
                 )
+                version_id = version.id
+            restored_from = restored_from_version_id if version_forced else None
 
             if key == "assignee_id":
                 # Only record event if the assignee actually changed
                 if old != value:
-                    events.append(
-                        AssigneeChangedEvent(old=old, new=value, wf_exec_id=wf_exec_id)
-                    )
+                    events.append(AssigneeChangedEvent(old=old, new=value))
             elif key == "summary":
                 if old != value or version_forced:
                     events.append(
@@ -1118,23 +1297,36 @@ class CasesService(BaseWorkspaceService):
                             field="summary",
                             old=old,
                             new=value,
-                            wf_exec_id=wf_exec_id,
+                            version_id=version_id,
+                            restored_from_version_id=restored_from,
+                        )
+                    )
+            elif key == "description":
+                if old != value or version_forced:
+                    events.append(
+                        DescriptionChangedEvent(
+                            old=old,
+                            new=value,
+                            version_id=version_id,
+                            restored_from_version_id=restored_from,
                         )
                     )
             elif key == "payload":
                 # Only record event if payload actually changed
-                if old != value:
-                    events.append(PayloadChangedEvent(wf_exec_id=wf_exec_id))
+                if not json_equal(old, value):
+                    # The ORM compares with ==, which takes 1 and true as equal.
+                    flag_modified(case, "payload")
+                    events.append(_payload_changed_event(old, value))
 
         # If there are any remaining changed fields, record a general update activity
         for event in events:
             await self.events.create_event(case=case, event=event)
 
         if closed_status is not None and case.parent_id is None:
-            await self._close_sub_cases_with_parent(case, closed_status, wf_exec_id)
+            await self._close_sub_cases_with_parent(case, closed_status)
 
     async def _close_sub_cases_with_parent(
-        self, parent: Case, status: CaseStatus, wf_exec_id: str | None
+        self, parent: Case, status: CaseStatus
     ) -> None:
         """Close a parent's open sub-cases with the parent's closing status.
 
@@ -1143,8 +1335,6 @@ class CasesService(BaseWorkspaceService):
         Runs in the caller's transaction; skipped when the workspace setting
         ``close_sub_cases_with_parent`` is false.
         """
-        if not await self.hierarchy.enabled():
-            return
         settings = await self.session.scalar(
             select(Workspace.settings).where(Workspace.id == self.workspace_id)
         )
@@ -1155,27 +1345,40 @@ class CasesService(BaseWorkspaceService):
             return
 
         events: list[tuple[Case, CaseEventVariant]] = []
-        events.extend(
-            await self._fill_sub_case_closure_fields(parent, sub_cases, wf_exec_id)
-        )
-        events.extend(
-            await self._fill_sub_case_closure_dropdowns(parent, sub_cases, wf_exec_id)
-        )
+        # Closure requirements are an Enterprise feature, so only entitled
+        # orgs copy the parent's required values into its sub-cases.
+        if await self.has_entitlement(Entitlement.CASE_ADDONS):
+            events.extend(await self._fill_sub_case_closure_fields(parent, sub_cases))
+            events.extend(
+                await self._fill_sub_case_closure_dropdowns(parent, sub_cases)
+            )
+            # The parent's check covers only its own type's fields. A sub-case
+            # of another type can require fields the parent could not supply.
+            for sub_case in sub_cases:
+                if sub_case.case_type_version_id == parent.case_type_version_id:
+                    continue
+                if missing := await self._missing_closure_fields(sub_case, None):
+                    raise TracecatValidationError(
+                        SubCaseClosureRequirementsDetail(
+                            case_id=str(sub_case.id),
+                            case_short_id=sub_case.short_id,
+                            missing_fields=missing,
+                            missing_dropdowns=[],
+                        ).model_dump_json()
+                    )
         for sub_case in sub_cases:
             old_status = sub_case.status
             sub_case.status = status
             event: CaseEventVariant = (
-                ClosedEvent(old=old_status, new=status, wf_exec_id=wf_exec_id)
+                ClosedEvent(old=old_status, new=status)
                 if status == CaseStatus.CLOSED
-                else StatusChangedEvent(
-                    old=old_status, new=status, wf_exec_id=wf_exec_id
-                )
+                else StatusChangedEvent(old=old_status, new=status)
             )
             events.append((sub_case, event))
         await self.events.create_events(events)
 
     async def _fill_sub_case_closure_fields(
-        self, parent: Case, sub_cases: Sequence[Case], wf_exec_id: str | None
+        self, parent: Case, sub_cases: Sequence[Case]
     ) -> list[tuple[Case, CaseEventVariant]]:
         """Copy the parent's required-on-closure field values into empty sub-case fields."""
         field_schema = await self.fields.get_field_schema()
@@ -1205,6 +1408,10 @@ class CasesService(BaseWorkspaceService):
                 for name, value in source.items()
                 if _is_field_value_empty(values.get(name))
             }
+            if (allowed := await self.fields.allowed_field_names(sub_case)) is not None:
+                missing = {
+                    name: value for name, value in missing.items() if name in allowed
+                }
             if not missing:
                 continue
             await self.fields.upsert_field_values(sub_case, missing)
@@ -1212,13 +1419,11 @@ class CasesService(BaseWorkspaceService):
                 FieldDiff(field=name, old=values.get(name), new=value)
                 for name, value in missing.items()
             ]
-            events.append(
-                (sub_case, FieldsChangedEvent(changes=diffs, wf_exec_id=wf_exec_id))
-            )
+            events.append((sub_case, FieldsChangedEvent(changes=diffs)))
         return events
 
     async def _fill_sub_case_closure_dropdowns(
-        self, parent: Case, sub_cases: Sequence[Case], wf_exec_id: str | None
+        self, parent: Case, sub_cases: Sequence[Case]
     ) -> list[tuple[Case, CaseEventVariant]]:
         """Copy the parent's required-on-closure dropdown selections into unset sub-case dropdowns."""
         result = await self.session.execute(
@@ -1282,7 +1487,6 @@ class CasesService(BaseWorkspaceService):
                         definition_name=name,
                         new_option_id=str(option_id),
                         new_option_label=label,
-                        wf_exec_id=wf_exec_id,
                     ),
                 )
             )
@@ -1520,7 +1724,6 @@ class CasesService(BaseWorkspaceService):
         )
 
     @require_scope("case:update")
-    @requires_entitlement(Entitlement.CASE_ADDONS)
     async def batch_set_parent(
         self, case_ids: list[uuid.UUID], parent_id: uuid.UUID
     ) -> CaseBatchResponse:
@@ -1538,16 +1741,147 @@ class CasesService(BaseWorkspaceService):
         return await self._change_parent(case_ids, parent_id)
 
     @require_scope("case:update")
-    @requires_entitlement(Entitlement.CASE_ADDONS)
     async def batch_clear_parent(self, case_ids: list[uuid.UUID]) -> CaseBatchResponse:
         """Remove cases from their parent case, returning them to the top level."""
         return await self._change_parent(case_ids, None)
 
+    async def _snapshots(
+        self, cases: Sequence[Case], *, numbered: bool = True
+    ) -> dict[uuid.UUID, CaseSnapshot]:
+        """The current state of each case, read in three queries for any number.
+
+        Args:
+            cases: The cases.
+            numbered: Whether the cases have their case number yet; a case
+                being created gets it at the end of its transaction.
+        """
+        case_ids = [case.id for case in cases]
+        fields = await self.fields.batch_get_all_fields(case_ids)
+        tags: dict[uuid.UUID, list[CaseSnapshotTag]] = {}
+        tag_rows = await self.session.execute(
+            select(CaseTagLink.case_id, CaseTag.id, CaseTag.ref)
+            .join(CaseTag, CaseTag.id == CaseTagLink.tag_id)
+            .where(CaseTagLink.case_id.in_(case_ids))
+            .order_by(CaseTag.ref)
+            # Shared locks make a tag or dropdown definition delete, which
+            # locks these rows to record their removal, take turns with the
+            # case delete: either it commits first and this read skips its
+            # rows, or it waits and finds them gone with the case.
+            .with_for_update(of=CaseTagLink, read=True)
+        )
+        for case_id, tag_id, ref in tag_rows.tuples():
+            tags.setdefault(case_id, []).append(CaseSnapshotTag(id=tag_id, ref=ref))
+        dropdowns: dict[uuid.UUID, dict[str, CaseSnapshotDropdown]] = {}
+        dropdown_rows = await self.session.execute(
+            select(
+                CaseDropdownValue.case_id,
+                CaseDropdownDefinition.id,
+                CaseDropdownDefinition.ref,
+                CaseDropdownValue.option_id,
+            )
+            .join(
+                CaseDropdownDefinition,
+                CaseDropdownDefinition.id == CaseDropdownValue.definition_id,
+            )
+            # A cleared selection is left out, as empty custom fields are.
+            .where(
+                CaseDropdownValue.case_id.in_(case_ids),
+                CaseDropdownValue.option_id.is_not(None),
+            )
+            .with_for_update(of=CaseDropdownValue, read=True)
+        )
+        for case_id, definition_id, ref, option_id in dropdown_rows.tuples():
+            dropdowns.setdefault(case_id, {})[str(definition_id)] = (
+                CaseSnapshotDropdown(
+                    ref=ref,
+                    option_id=str(option_id) if option_id is not None else None,
+                )
+            )
+        return {
+            case.id: CaseSnapshot(
+                id=case.id,
+                case_number=case.case_number if numbered else None,
+                summary=case.summary,
+                description=case.description,
+                status=case.status,
+                priority=case.priority,
+                severity=case.severity,
+                verdict=case.verdict,
+                assignee_id=case.assignee_id,
+                parent_id=case.parent_id,
+                case_type_version_id=case.case_type_version_id,
+                payload=cap_jsonable(case.payload),
+                fields={
+                    name: cap_jsonable(value)
+                    for name, value in fields.get(case.id, {}).items()
+                },
+                tags=tags.get(case.id, []),
+                dropdowns=dropdowns.get(case.id, {}),
+            )
+            for case in cases
+        }
+
+    async def _record_case_deleted(
+        self, case: Case, snapshots: dict[uuid.UUID, CaseSnapshot]
+    ) -> dict[uuid.UUID, CaseSnapshot]:
+        """Record a case's last event, which outlives the case.
+
+        Its sub-cases lose their parent when it is deleted (the foreign key
+        sets it to null), so each gets a parent changed event in the same
+        change set, keeping their history replayable.
+
+        Returns:
+            The taken snapshots of its sub-cases, updated to have no parent.
+            The caller stores them once the delete has run, so a sub-case
+            deleted later in the same batch matches; ``snapshots`` itself is
+            left alone, in case this delete rolls back.
+        """
+        snapshot = snapshots[case.id]
+        children = (
+            await self.session.scalars(
+                select(Case)
+                .where(
+                    Case.workspace_id == self.workspace_id, Case.parent_id == case.id
+                )
+                .order_by(Case.id)
+                .with_for_update()
+                # The events need only these; don't load each child's relations.
+                .options(
+                    load_only(Case.id, Case.workspace_id, Case.case_number),
+                    raiseload("*"),
+                )
+            )
+        ).all()
+        orphaned: dict[uuid.UUID, CaseSnapshot] = {}
+        if children:
+            await self.events.create_events(
+                [
+                    (child, ParentChangedEvent(old=case_ref(case), new=None))
+                    for child in children
+                ]
+            )
+            for child in children:
+                if (taken := snapshots.get(child.id)) is not None:
+                    orphaned[child.id] = taken.model_copy(update={"parent_id": None})
+        await self.events.create_event(
+            case=case,
+            event=CaseDeletedEvent(snapshot=snapshot),
+            # Nothing is left for a triggered workflow to read.
+            publish_case_trigger=False,
+        )
+        return orphaned
+
     @require_scope("case:delete")
     async def batch_delete_cases(self, case_ids: list[uuid.UUID]) -> CaseBatchResponse:
-        """Delete multiple cases atomically with isolated per-case failures."""
+        """Delete multiple cases atomically with isolated per-case failures.
+
+        Each case's events stay, ending with a case deleted event that holds
+        the case's last state.
+        """
+        snapshots: dict[uuid.UUID, CaseSnapshot] = {}
 
         async def apply(case: Case) -> None:
+            orphaned = await self._record_case_deleted(case, snapshots)
             # Rely on database ON DELETE CASCADE instead of ORM cascades, which
             # lazy-load every child collection per case. Reply comments must be
             # unlinked first: the (case_id, parent_id) self-FK is ON DELETE
@@ -1565,10 +1899,16 @@ class CasesService(BaseWorkspaceService):
                     Case.id == case.id, Case.workspace_id == self.workspace_id
                 )
             )
+            # Only now that the delete ran: if it failed, its savepoint rolls
+            # back and the sub-cases keep their parent.
+            snapshots.update(orphaned)
 
         async def process(
             ids: list[uuid.UUID], locked: dict[uuid.UUID, Case]
         ) -> list[CaseBatchItemResult]:
+            snapshots.update(await self._snapshots(list(locked.values())))
+            # One change set for the batch, outside the per-case savepoints.
+            await self.events.change_sets.current_id()
             return await self._apply_to_each_case(ids, locked, apply)
 
         return await self._run_case_batch(
@@ -1578,19 +1918,30 @@ class CasesService(BaseWorkspaceService):
     @require_scope("case:delete")
     @audit_log(resource_type="case", action="delete")
     async def delete_case(self, case: Case) -> None:
-        """Delete a case and optionally its associated field data.
+        """Delete a case. Its events stay, ending with a case deleted event.
 
         Args:
             case: The case object to delete
-            delete_fields: Whether to also delete the associated field data
         """
-        # No need to record a delete activity - when we delete the case,
-        # all related activities will be removed too due to cascade delete.
-        # However, this activity could be useful in an audit log elsewhere
-        # if system-wide activities are implemented separately.
-
+        # Lock and reload the row, so a concurrent update either lands before
+        # the final snapshot or waits for the delete.
+        locked = await self.session.scalar(
+            select(Case)
+            .where(Case.id == case.id, Case.workspace_id == self.workspace_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked is None:
+            # Deleted concurrently: its own delete recorded the history.
+            return
+        snapshots = await self._snapshots([case])
+        await self._record_case_deleted(case, snapshots)
         await self.session.delete(case)
         await self.session.commit()
+
+
+# Field values read and recorded at a time when a field is deleted.
+_REMOVED_VALUES_BATCH_SIZE = 1_000
 
 
 class CaseFieldsService(CustomFieldsService):
@@ -1635,7 +1986,7 @@ class CaseFieldsService(CustomFieldsService):
         )
 
     @require_scope("case:create")
-    async def create_field(self, params: CaseFieldCreate) -> None:  # type: ignore[override]
+    async def create_field(self, params: CustomFieldCreate) -> None:
         """Create a new case field column and update the schema.
 
         Extends the parent to persist the optional ``kind`` metadata
@@ -1646,19 +1997,25 @@ class CaseFieldsService(CustomFieldsService):
         params.nullable = True
         await self.editor.create_column(params)
 
+        display_name = (
+            params.display_name
+            if isinstance(params, CaseFieldCreate) and params.display_name
+            else params.name
+        )
         field_def: dict[str, Any] = {
             "type": params.type.value,
-            "display_name": params.display_name or params.name,
+            "display_name": display_name,
         }
 
         if params.type in (SqlType.SELECT, SqlType.MULTI_SELECT) and params.options:
             field_def["options"] = normalize_column_options(params.options)
 
-        if params.kind is not None:
-            field_def["kind"] = params.kind.value
+        if isinstance(params, CaseFieldCreate):
+            if params.kind is not None:
+                field_def["kind"] = params.kind.value
 
-        if params.required_on_closure:
-            field_def["required_on_closure"] = True
+            if params.required_on_closure:
+                field_def["required_on_closure"] = True
 
         await self._update_field_schema(params.name, field_def)
         await self.session.commit()
@@ -1832,6 +2189,10 @@ class CaseFieldsService(CustomFieldsService):
     ) -> None:
         """Update a custom field column and update the schema if needed."""
         await self._ensure_field_unmanaged(field_id)
+        if params.name is not None and params.name != field_id:
+            await ensure_not_referenced(
+                self.session, self.workspace_id, CaseTypeReferenceKind.FIELD, field_id
+            )
         await self._ensure_schema_ready()
 
         # Get current schema to preserve type info
@@ -1942,15 +2303,66 @@ class CaseFieldsService(CustomFieldsService):
     async def delete_field(self, field_id: str) -> None:
         """Delete a custom field and remove it from the schema."""
         await self._ensure_field_unmanaged(field_id)
+        await ensure_not_referenced(
+            self.session, self.workspace_id, CaseTypeReferenceKind.FIELD, field_id
+        )
         await self._ensure_schema_ready()
         if field_id in self._reserved_columns:
             raise ValueError(f"Field {field_id} is a reserved field")
 
+        await self._record_values_removed(field_id)
         # Remove from schema first
         await self._update_field_schema(field_id, None)
 
         await self.editor.delete_column(field_id)
         await self.session.commit()
+
+    async def _record_values_removed(self, field_id: str) -> None:
+        """Record a fields changed event on each case that has a value for a field being deleted.
+
+        Takes the lock the column drop needs (ACCESS EXCLUSIVE) first and
+        holds it until the transaction ends, so the recorded values are the
+        ones dropped. Taking a weaker lock first and upgrading later could
+        deadlock with a case delete that reads the fields table.
+        """
+        await self.session.execute(
+            sa.text(f"LOCK TABLE {self._full_table_name()} IN ACCESS EXCLUSIVE MODE")
+        )
+        if not any(column["name"] == field_id for column in await self.list_fields()):
+            return
+        values = sa.table(
+            self.sanitized_table_name,
+            sa.column("case_id"),
+            sa.column(field_id),
+            schema=self.schema_name,
+        )
+        events = CaseEventsService(self.session, self.role)
+        # In batches, so a field set on many cases never loads every value.
+        after: uuid.UUID | None = None
+        while True:
+            statement = (
+                select(values.c.case_id, values.c[field_id])
+                .where(values.c[field_id].is_not(None))
+                .order_by(values.c.case_id)
+                .limit(_REMOVED_VALUES_BATCH_SIZE)
+            )
+            if after is not None:
+                statement = statement.where(values.c.case_id > after)
+            rows = list((await self.session.execute(statement)).tuples())
+            if not rows:
+                return
+            await events.record_removed_values(
+                [
+                    (
+                        case_id,
+                        FieldsChangedEvent(
+                            changes=[FieldDiff(field=field_id, old=value, new=None)]
+                        ),
+                    )
+                    for case_id, value in rows
+                ]
+            )
+            after = rows[-1][0]
 
     async def ensure_workspace_row(self, case_id: uuid.UUID) -> uuid.UUID:
         """Ensure a workspace data row exists for the given case.
@@ -2021,16 +2433,44 @@ class CaseFieldsService(CustomFieldsService):
         """Return the workspace's case field definitions, in table order."""
         return await self._definitions(await self.list_fields())
 
+    async def allowed_field_names(self, case: Case) -> set[str] | None:
+        """Return the fields a case's type allows, or None for the default type.
+
+        A default-type case allows every field and costs no query.
+        """
+        if case.case_type_version_id is None:
+            return None
+        pinned = await get_pinned_case_type(
+            self.session, self.workspace_id, case.case_type_version_id
+        )
+        return set(pinned.definition.fields)
+
     async def read_fields(self, case: Case) -> list[CaseFieldRead]:
-        """Return every case field definition with this case's value."""
+        """Return the case's field definitions with its values.
+
+        A default-type case has every field. A case with a case type has the
+        type's fields, in the type's order, and the built-in fields.
+        """
         columns = await self.get_columns()
         if columns is None:
             return []
         values = await self._read_values(case, columns) or {}
-        return [
+        fields = [
             CaseFieldRead(**definition.model_dump(), value=values.get(definition.id))
             for definition in await self._definitions(columns)
         ]
+        if case.case_type_version_id is None:
+            return fields
+        pinned = await get_pinned_case_type(
+            self.session, self.workspace_id, case.case_type_version_id
+        )
+        order = {name: index for index, name in enumerate(pinned.definition.fields)}
+        reserved = [field for field in fields if field.reserved]
+        typed = sorted(
+            (field for field in fields if not field.reserved and field.id in order),
+            key=lambda field: order[field.id],
+        )
+        return [*reserved, *typed]
 
     async def batch_get_fields(
         self, case_ids: list[uuid.UUID], field_ids: Sequence[str]
@@ -2089,6 +2529,17 @@ class CaseFieldsService(CustomFieldsService):
             for row in rows
         }
 
+    async def batch_get_all_fields(
+        self, case_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[str, Any]]:
+        """Load every custom field value of several cases, leaving out empty ones."""
+        names = [
+            column["name"]
+            for column in await self.list_fields()
+            if column["name"] not in self._reserved_columns
+        ]
+        return await self.batch_get_fields(case_ids, names)
+
     @require_scope("case:create", "case:update", require_all=False)
     async def upsert_field_values(
         self, case: Case, fields: dict[str, Any]
@@ -2116,6 +2567,11 @@ class CaseFieldsService(CustomFieldsService):
             )
         for field_name in fields:
             self._assert_user_field_name_allowed(field_name)
+        if fields and (allowed := await self.allowed_field_names(case)) is not None:
+            if outside := sorted(name for name in fields if name not in allowed):
+                raise TracecatValidationError(
+                    f"The case type does not include these fields: {', '.join(outside)}"
+                )
         normalized_fields = await self.normalize_field_values(fields)
         row_id = await self.ensure_workspace_row(case.id)
 
@@ -2169,16 +2625,6 @@ class CaseCommentsService(BaseWorkspaceService):
             role=self.role,
         )
 
-    async def _get_case(self, case_id: uuid.UUID) -> Case:
-        statement = select(Case).where(
-            Case.workspace_id == self.workspace_id,
-            Case.id == case_id,
-        )
-        result = await self.session.execute(statement)
-        if (case := result.scalar_one_or_none()) is None:
-            raise TracecatNotFoundError(f"Case {case_id} not found")
-        return case
-
     def _thread_root_id(
         self, *, comment_id: uuid.UUID, parent_id: uuid.UUID | None
     ) -> uuid.UUID:
@@ -2189,38 +2635,57 @@ class CaseCommentsService(BaseWorkspaceService):
         *,
         comment_id: uuid.UUID,
         parent_id: uuid.UUID | None,
+        content: str,
         wf_exec_id: str | None = None,
     ) -> CommentCreatedEvent | CommentReplyCreatedEvent:
-        kwargs = {
-            "comment_id": comment_id,
-            "parent_id": parent_id,
-            "thread_root_id": self._thread_root_id(
-                comment_id=comment_id, parent_id=parent_id
-            ),
-            "wf_exec_id": wf_exec_id,
-        }
+        thread_root_id = self._thread_root_id(
+            comment_id=comment_id, parent_id=parent_id
+        )
         if parent_id is None:
-            return CommentCreatedEvent(**kwargs)
-        return CommentReplyCreatedEvent(**kwargs)
+            return CommentCreatedEvent(
+                comment_id=comment_id,
+                parent_id=parent_id,
+                thread_root_id=thread_root_id,
+                content=content,
+                wf_exec_id=wf_exec_id,
+            )
+        return CommentReplyCreatedEvent(
+            comment_id=comment_id,
+            parent_id=parent_id,
+            thread_root_id=thread_root_id,
+            content=content,
+            wf_exec_id=wf_exec_id,
+        )
 
     def _comment_updated_event(
         self,
         *,
         comment_id: uuid.UUID,
         parent_id: uuid.UUID | None,
+        old_content: str,
+        new_content: str,
         wf_exec_id: str | None = None,
     ) -> CommentUpdatedEvent | CommentReplyUpdatedEvent:
-        kwargs = {
-            "comment_id": comment_id,
-            "parent_id": parent_id,
-            "thread_root_id": self._thread_root_id(
-                comment_id=comment_id, parent_id=parent_id
-            ),
-            "wf_exec_id": wf_exec_id,
-        }
+        thread_root_id = self._thread_root_id(
+            comment_id=comment_id, parent_id=parent_id
+        )
         if parent_id is None:
-            return CommentUpdatedEvent(**kwargs)
-        return CommentReplyUpdatedEvent(**kwargs)
+            return CommentUpdatedEvent(
+                comment_id=comment_id,
+                parent_id=parent_id,
+                thread_root_id=thread_root_id,
+                old_content=old_content,
+                new_content=new_content,
+                wf_exec_id=wf_exec_id,
+            )
+        return CommentReplyUpdatedEvent(
+            comment_id=comment_id,
+            parent_id=parent_id,
+            thread_root_id=thread_root_id,
+            old_content=old_content,
+            new_content=new_content,
+            wf_exec_id=wf_exec_id,
+        )
 
     def _comment_deleted_event(
         self,
@@ -2229,21 +2694,31 @@ class CaseCommentsService(BaseWorkspaceService):
         parent_id: uuid.UUID | None,
         delete_mode: Literal["soft", "hard"],
         author_id: uuid.UUID | None,
+        content: str,
         wf_exec_id: str | None = None,
     ) -> CommentDeletedEvent | CommentReplyDeletedEvent:
-        kwargs = {
-            "comment_id": comment_id,
-            "parent_id": parent_id,
-            "thread_root_id": self._thread_root_id(
-                comment_id=comment_id, parent_id=parent_id
-            ),
-            "delete_mode": delete_mode,
-            "author_id": author_id,
-            "wf_exec_id": wf_exec_id,
-        }
+        thread_root_id = self._thread_root_id(
+            comment_id=comment_id, parent_id=parent_id
+        )
         if parent_id is None:
-            return CommentDeletedEvent(**kwargs)
-        return CommentReplyDeletedEvent(**kwargs)
+            return CommentDeletedEvent(
+                content=content,
+                comment_id=comment_id,
+                parent_id=parent_id,
+                thread_root_id=thread_root_id,
+                delete_mode=delete_mode,
+                author_id=author_id,
+                wf_exec_id=wf_exec_id,
+            )
+        return CommentReplyDeletedEvent(
+            content=content,
+            comment_id=comment_id,
+            parent_id=parent_id,
+            thread_root_id=thread_root_id,
+            delete_mode=delete_mode,
+            author_id=author_id,
+            wf_exec_id=wf_exec_id,
+        )
 
     def _comment_audit_data(
         self,
@@ -2253,7 +2728,7 @@ class CaseCommentsService(BaseWorkspaceService):
         parent_id: uuid.UUID | None,
         delete_mode: Literal["soft", "hard"] | None = None,
         author_id: uuid.UUID | None = None,
-        workflow: Workflow | None = None,
+        workflow: CommentRunTarget | None = None,
         wf_exec_id: str | None = None,
         workflow_status: CaseCommentWorkflowStatus | None = None,
     ) -> dict[str, AuditMetadataValue]:
@@ -2293,6 +2768,7 @@ class CaseCommentsService(BaseWorkspaceService):
             workflow_id=workflow_id,
             title=workflow_title,
             alias=getattr(comment, "workflow_alias", None),
+            action_name=getattr(comment, "workflow_action_name", None),
             wf_exec_id=getattr(comment, "workflow_wf_exec_id", None),
             status=CaseCommentWorkflowStatus(workflow_status),
         )
@@ -2306,21 +2782,55 @@ class CaseCommentsService(BaseWorkspaceService):
                 missing_scopes=list(missing),
             )
 
-    async def _get_comment_workflow(self, workflow_id: AnyWorkflowID) -> Workflow:
-        workflow_uuid = WorkflowUUID.new(workflow_id)
-        result = await self.session.execute(
-            select(Workflow).where(
-                Workflow.workspace_id == self.workspace_id,
-                Workflow.id == workflow_uuid,
+    async def _get_comment_run_target(
+        self,
+        *,
+        response_action_id: uuid.UUID | str | None,
+        workflow_id: AnyWorkflowID | None,
+    ) -> CommentRunTarget:
+        """Resolve the response action a comment command runs; only response actions run."""
+        service = ResponseActionsService(self.session, role=self.role)
+        try:
+            if response_action_id is not None:
+                response_action = await service.get_response_action(response_action_id)
+            else:
+                assert workflow_id is not None
+                response_action = await service.require_for_workflow(workflow_id)
+        except TracecatNotFoundError as e:
+            raise TracecatValidationError("Response action not found") from e
+        if response_action.action_name is not None:
+            return CommentRunTarget(
+                id=response_action.id,
+                title=response_action.title or response_action.action_name,
+                alias=None,
+                action_response_action_id=response_action.id,
+                action_name=response_action.action_name,
+                response_action_id=response_action.id,
             )
-        )
-        if (workflow := result.scalar_one_or_none()) is None:
+        if response_action.agent_preset_id is not None:
+            return CommentRunTarget(
+                id=response_action.id,
+                title=response_action.title or "Agent",
+                alias=None,
+                action_response_action_id=response_action.id,
+                action_name=None,
+                response_action_id=response_action.id,
+            )
+        workflow = response_action.workflow
+        if workflow is None:
             raise TracecatValidationError("Workflow not found")
         # Publishing sets the version; the trigger consumer fails the comment
         # when the workflow has no definition, so reject drafts up front.
         if workflow.version is None:
             raise TracecatValidationError("Workflow is not published")
-        return workflow
+        return CommentRunTarget(
+            id=workflow.id,
+            title=workflow.title,
+            alias=workflow.alias,
+            action_response_action_id=None,
+            action_name=None,
+            response_action_id=response_action.id,
+        )
 
     async def _audit_comment_event(
         self,
@@ -2770,13 +3280,16 @@ class CaseCommentsService(BaseWorkspaceService):
             The created comment
         """
         comment_id = uuid.uuid4()
-        workflow: Workflow | None = None
+        workflow: CommentRunTarget | None = None
         workflow_status: CaseCommentWorkflowStatus | None = None
         wf_exec_id: str | None = None
-        if params.workflow_id is not None:
+        if params.workflow_id is not None or params.response_action_id is not None:
             await self._require_replies_entitlement()
             await self._require_workflow_execute_scope()
-            workflow = await self._get_comment_workflow(params.workflow_id)
+            workflow = await self._get_comment_run_target(
+                response_action_id=params.response_action_id,
+                workflow_id=params.workflow_id,
+            )
             workflow_status = CaseCommentWorkflowStatus.RUNNING
             wf_exec_id = generate_exec_id(WorkflowUUID.new(workflow.id))
 
@@ -2809,6 +3322,9 @@ class CaseCommentsService(BaseWorkspaceService):
                 workflow_id=workflow.id if workflow is not None else None,
                 workflow_title=workflow.title if workflow is not None else None,
                 workflow_alias=workflow.alias if workflow is not None else None,
+                workflow_action_name=(
+                    workflow.action_name if workflow is not None else None
+                ),
                 workflow_wf_exec_id=wf_exec_id,
                 workflow_status=workflow_status.value
                 if workflow_status is not None
@@ -2835,6 +3351,8 @@ class CaseCommentsService(BaseWorkspaceService):
             comment_workflow = (
                 CaseCommentWorkflowTrigger(
                     workflow_id=workflow.id,
+                    response_action_id=workflow.action_response_action_id,
+                    case_activity_response_action_id=workflow.response_action_id,
                     wf_exec_id=wf_exec_id,
                     comment_id=comment.id,
                     parent_id=comment.parent_id,
@@ -2851,6 +3369,7 @@ class CaseCommentsService(BaseWorkspaceService):
                 event=self._comment_event(
                     comment_id=comment.id,
                     parent_id=comment.parent_id,
+                    content=comment.content,
                 ),
                 comment_workflow=comment_workflow,
             )
@@ -2888,6 +3407,42 @@ class CaseCommentsService(BaseWorkspaceService):
         return comment
 
     @require_scope("case:update")
+    async def _lock_comment(self, comment: CaseComment) -> Case:
+        """Lock a comment's case, then the comment, and reread the comment.
+
+        The case first, as a case delete takes them, so the two can't
+        deadlock. Holding the comment means a concurrent edit or delete has
+        committed, so the content recorded as replaced is the current one.
+
+        Args:
+            comment: The comment; reloaded in place.
+
+        Returns:
+            The comment's case.
+
+        Raises:
+            TracecatNotFoundError: If the case or the comment is gone.
+        """
+        case = await self.session.scalar(
+            select(Case)
+            .where(Case.workspace_id == self.workspace_id, Case.id == comment.case_id)
+            .with_for_update(key_share=True)
+        )
+        if case is None:
+            raise TracecatNotFoundError(f"Case {comment.case_id} not found")
+        locked = await self.session.scalar(
+            select(CaseComment)
+            .where(
+                CaseComment.workspace_id == self.workspace_id,
+                CaseComment.id == comment.id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked is None:
+            raise TracecatNotFoundError(f"Comment {comment.id} not found")
+        return case
+
     async def update_comment(
         self,
         comment: CaseComment,
@@ -2919,6 +3474,7 @@ class CaseCommentsService(BaseWorkspaceService):
         )
 
         try:
+            case = await self._lock_comment(comment)
             if self.role.user_id is None or comment.user_id != self.role.user_id:
                 raise TracecatAuthorizationError("You cannot update this comment")
             if comment.deleted_at is not None:
@@ -2941,14 +3497,16 @@ class CaseCommentsService(BaseWorkspaceService):
                 return comment
             if params.content is None:
                 raise TracecatValidationError("Comment content is required")
+            old_content = comment.content
             comment.content = params.content
             comment.last_edited_at = datetime.now(UTC)
-            case = await self._get_case(comment.case_id)
             await CaseEventsService(session=self.session, role=self.role).create_event(
                 case=case,
                 event=self._comment_updated_event(
                     comment_id=comment.id,
                     parent_id=comment.parent_id,
+                    old_content=old_content,
+                    new_content=comment.content,
                 ),
             )
             await self.agent_session_interactions.record_from_context(
@@ -2986,6 +3544,7 @@ class CaseCommentsService(BaseWorkspaceService):
         soft: the row is kept with ``deleted_at`` set and hidden from comment
         listings, and the case event records the comment author.
         """
+        case = await self._lock_comment(comment)
         if comment.deleted_at is not None:
             return
 
@@ -3005,7 +3564,6 @@ class CaseCommentsService(BaseWorkspaceService):
         )
 
         try:
-            case = await self._get_case(comment.case_id)
             comment.deleted_at = datetime.now(UTC)
             await CaseEventsService(session=self.session, role=self.role).create_event(
                 case=case,
@@ -3014,6 +3572,7 @@ class CaseCommentsService(BaseWorkspaceService):
                     parent_id=comment.parent_id,
                     delete_mode=delete_mode,
                     author_id=comment.user_id,
+                    content=comment.content,
                 ),
             )
             await self.session.commit()
@@ -3033,6 +3592,18 @@ class CaseCommentsService(BaseWorkspaceService):
         )
 
 
+_CASE_TYPE_TASK_LOCKED = frozenset(
+    {
+        "title",
+        "description",
+        "workflow_id",
+        "response_action_id",
+        "default_trigger_values",
+    }
+)
+"""CaseTaskUpdate fields a case type defines; a task of the type cannot change them."""
+
+
 class CaseTasksService(BaseWorkspaceService):
     """Service for managing case tasks."""
 
@@ -3045,7 +3616,6 @@ class CaseTasksService(BaseWorkspaceService):
             role=self.role,
         )
 
-    @requires_entitlement(Entitlement.CASE_ADDONS)
     async def list_tasks(self, case_id: uuid.UUID) -> Sequence[CaseTask]:
         """List all tasks for a case.
 
@@ -3062,6 +3632,9 @@ class CaseTasksService(BaseWorkspaceService):
                 CaseTask.case_id == case_id,
             )
             .order_by(
+                # Case type tasks keep their type's order; tasks of a
+                # default-type case have no position and sort as before.
+                CaseTask.position.asc().nulls_last(),
                 CaseTask.priority.desc(),
                 cast(CaseTask.created_at, sa.DateTime),
             )
@@ -3069,7 +3642,6 @@ class CaseTasksService(BaseWorkspaceService):
         result = await self.session.execute(statement)
         return result.scalars().all()
 
-    @requires_entitlement(Entitlement.CASE_ADDONS)
     async def get_task(self, task_id: uuid.UUID) -> CaseTask:
         """Get a task by ID.
 
@@ -3110,7 +3682,7 @@ class CaseTasksService(BaseWorkspaceService):
 
         if not workflow_id:
             raise TracecatValidationError(
-                "Cannot set default_trigger_values without a workflow_id"
+                "Cannot set default_trigger_values without a response action"
             )
         # Fetch workflow
         stmt = select(Workflow).where(
@@ -3143,7 +3715,30 @@ class CaseTasksService(BaseWorkspaceService):
                 f"Invalid default_trigger_values for workflow '{workflow.title}': {e}"
             ) from e
 
-    @requires_entitlement(Entitlement.CASE_ADDONS)
+    async def _resolve_response_action(
+        self,
+        *,
+        response_action_id: uuid.UUID | str | None,
+        workflow_id: AnyWorkflowID | None,
+    ) -> ResponseAction | None:
+        """Return the response action a task asks for; only response actions attach."""
+        service = ResponseActionsService(self.session, role=self.role)
+        if response_action_id is not None:
+            return await service.get_response_action(response_action_id)
+        if workflow_id is not None:
+            return await service.require_for_workflow(workflow_id)
+        return None
+
+    async def _validate_response_action_values(
+        self, response_action: ResponseAction | None, values: dict[str, Any]
+    ) -> None:
+        """Validate default values; an action's arguments are checked when it runs."""
+        if response_action is not None and response_action.workflow_id is None:
+            return
+        await self._validate_default_trigger_values(
+            response_action.workflow_id if response_action is not None else None, values
+        )
+
     @require_scope("case:create")
     async def create_task(self, case_id: uuid.UUID, params: CaseTaskCreate) -> CaseTask:
         """Create a new task for a case.
@@ -3166,15 +3761,23 @@ class CaseTasksService(BaseWorkspaceService):
         case = result.scalars().first()
         if not case:
             raise TracecatNotFoundError(f"Case {case_id} not found")
+        if case.case_type_version_id is not None:
+            raise TracecatValidationError(
+                "Tasks cannot be added to a case with a case type; its tasks "
+                "come from the type"
+            )
 
-        # Convert workflow_id from AnyWorkflowID to UUID
+        response_action = await self._resolve_response_action(
+            response_action_id=params.response_action_id, workflow_id=params.workflow_id
+        )
+        # workflow_id stays written for app versions that predate response actions
         workflow_uuid = (
-            WorkflowUUID.new(params.workflow_id) if params.workflow_id else None
+            response_action.workflow_id if response_action is not None else None
         )
 
         if params.default_trigger_values:
-            await self._validate_default_trigger_values(
-                workflow_uuid, params.default_trigger_values
+            await self._validate_response_action_values(
+                response_action, params.default_trigger_values
             )
 
         task = CaseTask(
@@ -3186,21 +3789,23 @@ class CaseTasksService(BaseWorkspaceService):
             status=params.status,
             assignee_id=params.assignee_id,
             workflow_id=workflow_uuid,
+            response_action_id=response_action.id
+            if response_action is not None
+            else None,
             default_trigger_values=params.default_trigger_values,
         )
         self.session.add(task)
         # Flush to get task ID before emitting event
         await self.session.flush()
 
-        run_ctx = ctx_run.get()
-        wf_exec_id = run_ctx.wf_exec_id if run_ctx else None
-
         # Emit task created event
         events_svc = CaseEventsService(session=self.session, role=self.role)
         await events_svc.create_event(
             case=case,
             event=TaskCreatedEvent(
-                task_id=task.id, title=task.title, wf_exec_id=wf_exec_id
+                task_id=task.id,
+                title=task.title,
+                task=CaseTaskSnapshot.model_validate(task),
             ),
         )
 
@@ -3215,7 +3820,6 @@ class CaseTasksService(BaseWorkspaceService):
         await self.session.refresh(task)
         return task
 
-    @requires_entitlement(Entitlement.CASE_ADDONS)
     @require_scope("case:update")
     async def update_task(self, task_id: uuid.UUID, params: CaseTaskUpdate) -> CaseTask:
         """Update a task.
@@ -3230,20 +3834,39 @@ class CaseTasksService(BaseWorkspaceService):
         Raises:
             TracecatNotFoundError: If the task is not found
         """
-        task = await self.get_task(task_id)
-
-        # Load case for event context
-        statement = select(Case).where(
-            Case.workspace_id == self.workspace_id,
-            Case.id == task.case_id,
+        case_id = await self.session.scalar(
+            select(CaseTask.case_id).where(
+                CaseTask.workspace_id == self.workspace_id, CaseTask.id == task_id
+            )
         )
-        result = await self.session.execute(statement)
-        case = result.scalars().first()
-        if not case:
-            raise TracecatNotFoundError(f"Case {task.case_id} not found")
+        if case_id is None:
+            raise TracecatNotFoundError(f"Task {task_id} not found")
+        # The case before the task, as delete_task takes them, so an edit and
+        # a delete of one task can't deadlock. Edits of a case's tasks queue
+        # here too, so each event's old values are the committed ones.
+        case = await self.session.scalar(
+            select(Case)
+            .where(Case.workspace_id == self.workspace_id, Case.id == case_id)
+            .with_for_update(key_share=True)
+        )
+        if case is None:
+            raise TracecatNotFoundError(f"Case {case_id} not found")
+        # Reloaded after the lock: a delete or edit that held it has landed.
+        task = await self.session.scalar(
+            select(CaseTask)
+            .where(CaseTask.workspace_id == self.workspace_id, CaseTask.id == task_id)
+            .execution_options(populate_existing=True)
+        )
+        if task is None:
+            raise TracecatNotFoundError(f"Task {task_id} not found")
+        if task.position is not None and (
+            locked := sorted(params.model_fields_set & _CASE_TYPE_TASK_LOCKED)
+        ):
+            raise TracecatValidationError(
+                f"{', '.join(locked)} of a case type task cannot be changed; "
+                "only status, assignee and priority can"
+            )
 
-        run_ctx = ctx_run.get()
-        wf_exec_id = run_ctx.wf_exec_id if run_ctx else None
         events_svc = CaseEventsService(session=self.session, role=self.role)
 
         # Update only provided fields and emit events
@@ -3261,12 +3884,12 @@ class CaseTasksService(BaseWorkspaceService):
                         title=task.title,
                         old=old_status,
                         new=new_status,
-                        wf_exec_id=wf_exec_id,
                     ),
                 )
 
         # Assignee change
-        if (new_assignee := set_fields.pop("assignee_id", None)) is not None:
+        if "assignee_id" in set_fields:
+            new_assignee = set_fields.pop("assignee_id")
             old_assignee = task.assignee_id
             if old_assignee != new_assignee:
                 task.assignee_id = new_assignee
@@ -3277,7 +3900,6 @@ class CaseTasksService(BaseWorkspaceService):
                         title=task.title,
                         old=old_assignee,
                         new=new_assignee,
-                        wf_exec_id=wf_exec_id,
                     ),
                 )
 
@@ -3293,31 +3915,48 @@ class CaseTasksService(BaseWorkspaceService):
                         title=task.title,
                         old=old_priority,
                         new=new_priority,
-                        wf_exec_id=wf_exec_id,
                     ),
                 )
 
-        # Workflow change - handle separately to allow clearing (setting to None)
-        # Check if the field was provided in the update payload using model_fields_set
-        if "workflow_id" in params.model_fields_set:
-            old_wfid = task.workflow_id
-            new_wfid = None
-            if params.workflow_id is not None:
-                # Convert workflow_id from AnyWorkflowID to UUID
-                new_wfid = WorkflowUUID.new(params.workflow_id)
+        # Title, description, response action and its inputs share one event.
+        changes: list[FieldDiff] = []
 
-            # Validate existing default_trigger_values against new workflow if both exist
-            # Only validate if default_trigger_values is NOT being updated in this request
-            # (if it is, the new values will be validated later)
+        # Response action change - handled separately to allow clearing (setting to None)
+        response_action = task.response_action
+        if (
+            "response_action_id" in params.model_fields_set
+            or "workflow_id" in params.model_fields_set
+        ):
+            old_wfid = task.workflow_id
+            response_action = await self._resolve_response_action(
+                response_action_id=params.response_action_id,
+                workflow_id=params.workflow_id,
+            )
+            new_wfid = (
+                response_action.workflow_id if response_action is not None else None
+            )
+
+            # Validate existing default_trigger_values against the new target
+            # unless this request replaces them (those are validated below)
             if (
-                new_wfid
+                response_action is not None
                 and task.default_trigger_values
                 and "default_trigger_values" not in params.model_fields_set
             ):
-                await self._validate_default_trigger_values(
-                    new_wfid, task.default_trigger_values
+                await self._validate_response_action_values(
+                    response_action, task.default_trigger_values
                 )
 
+            new_action_id = response_action.id if response_action is not None else None
+            if task.response_action_id != new_action_id:
+                changes.append(
+                    FieldDiff(
+                        field="response_action_id",
+                        old=task.response_action_id,
+                        new=new_action_id,
+                    )
+                )
+            task.response_action_id = new_action_id
             if old_wfid != new_wfid:
                 task.workflow_id = new_wfid
                 await events_svc.create_event(
@@ -3326,26 +3965,50 @@ class CaseTasksService(BaseWorkspaceService):
                         task_id=task.id,
                         title=task.title,
                         old=WorkflowUUID.new(old_wfid) if old_wfid else None,
-                        new=new_wfid,
-                        wf_exec_id=wf_exec_id,
+                        new=WorkflowUUID.new(new_wfid) if new_wfid else None,
                     ),
                 )
 
-        # default_trigger_values change - validate against current workflow if it exists
+        # default_trigger_values change - validate against the current target
         if "default_trigger_values" in params.model_fields_set:
             new_default_values = set_fields.pop("default_trigger_values", None)
             if new_default_values:
-                await self._validate_default_trigger_values(
-                    task.workflow_id, new_default_values
+                await self._validate_response_action_values(
+                    response_action, new_default_values
                 )
-            task.default_trigger_values = new_default_values
+            if not json_equal(task.default_trigger_values, new_default_values):
+                changes.append(
+                    FieldDiff(
+                        field="default_trigger_values",
+                        old=task.default_trigger_values,
+                        new=new_default_values,
+                    )
+                )
+                task.default_trigger_values = new_default_values
+                # The ORM compares with ==, which takes 1 and true as equal.
+                flag_modified(task, "default_trigger_values")
 
-        # Title and description - update silently without events
         if (new_title := set_fields.pop("title", None)) is not None:
+            if task.title != new_title:
+                changes.append(FieldDiff(field="title", old=task.title, new=new_title))
             task.title = new_title
 
         if (new_desc := set_fields.pop("description", None)) is not None:
+            if task.description != new_desc:
+                changes.append(
+                    FieldDiff(field="description", old=task.description, new=new_desc)
+                )
             task.description = new_desc
+
+        if changes:
+            await events_svc.create_event(
+                case=case,
+                event=TaskUpdatedEvent(
+                    task_id=task.id,
+                    title=task.title,
+                    changes=changes,
+                ),
+            )
 
         # Update parent case's updated_at timestamp
         case.updated_at = datetime.now(UTC)
@@ -3358,7 +4021,6 @@ class CaseTasksService(BaseWorkspaceService):
         await self.session.refresh(task)
         return task
 
-    @requires_entitlement(Entitlement.CASE_ADDONS)
     @require_scope("case:delete")
     async def delete_task(self, task_id: uuid.UUID) -> None:
         """Delete a task.
@@ -3368,28 +4030,50 @@ class CaseTasksService(BaseWorkspaceService):
 
         Raises:
             TracecatNotFoundError: If the task is not found
+            TracecatValidationError: If the task comes from the case's type
         """
-        task = await self.get_task(task_id)
-
-        # Load case for event context
-        statement = select(Case).where(
-            Case.workspace_id == self.workspace_id,
-            Case.id == task.case_id,
+        case_id = await self.session.scalar(
+            select(CaseTask.case_id).where(
+                CaseTask.workspace_id == self.workspace_id, CaseTask.id == task_id
+            )
         )
-        result = await self.session.execute(statement)
-        case = result.scalars().first()
-        if not case:
-            raise TracecatNotFoundError(f"Case {task.case_id} not found")
+        if case_id is None:
+            raise TracecatNotFoundError(f"Task {task_id} not found")
+        # The case first, then the task: the order a case delete takes them
+        # (the case, then its cascade to the tasks), so the two can't
+        # deadlock. FOR NO KEY UPDATE allows updating the case below and
+        # waits for a delete's FOR UPDATE.
+        case = await self.session.scalar(
+            select(Case)
+            .where(Case.workspace_id == self.workspace_id, Case.id == case_id)
+            .with_for_update(key_share=True)
+        )
+        if case is None:
+            raise TracecatNotFoundError(f"Case {case_id} not found")
+        # Locked and reloaded, so an update in flight lands before the final
+        # snapshot below and one that comes later waits for the delete.
+        task = await self.session.scalar(
+            select(CaseTask)
+            .where(CaseTask.workspace_id == self.workspace_id, CaseTask.id == task_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if task is None:
+            raise TracecatNotFoundError(f"Task {task_id} not found")
+        if task.position is not None:
+            raise TracecatValidationError(
+                "A case type task cannot be deleted from its case"
+            )
 
-        run_ctx = ctx_run.get()
-        wf_exec_id = run_ctx.wf_exec_id if run_ctx else None
         events_svc = CaseEventsService(session=self.session, role=self.role)
 
         # Emit delete event before deleting to capture title
         await events_svc.create_event(
             case=case,
             event=TaskDeletedEvent(
-                task_id=task.id, title=task.title, wf_exec_id=wf_exec_id
+                task_id=task.id,
+                title=task.title,
+                task=CaseTaskSnapshot.model_validate(task),
             ),
         )
 

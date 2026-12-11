@@ -8,6 +8,8 @@ from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID
 
+from pydantic import ValidationError
+
 
 class PushStatus(StrEnum):
     """Status of a push/commit operation."""
@@ -258,6 +260,18 @@ def serializable_validation_errors(
     return normalized
 
 
+def validation_summary(exc: ValidationError) -> str:
+    """Return a short `field: message` summary of a Pydantic validation error."""
+    parts: list[str] = []
+    for error in exc.errors(include_url=False, include_input=False):
+        message = error["msg"].removeprefix("Value error, ")
+        if location := ".".join(str(item) for item in error["loc"]):
+            parts.append(f"{location}: {message}")
+        else:
+            parts.append(message)
+    return "; ".join(parts)
+
+
 def _json_safe(value: Any) -> Any:
     """Convert nested diagnostic values to JSON-serializable primitives."""
     if isinstance(value, dict):
@@ -381,10 +395,12 @@ class PullResult:
     resources: list[SyncPreviewResource] | None = None
     """Optional displayable resources included in a pull preview."""
 
-    library_skill_installs: list[str] = field(default_factory=list)
     skipped_managed: list[str] = field(default_factory=list)
     """Repository paths skipped because they would change a managed resource."""
-    """Library slugs to install in a preview, or newly installed by a successful pull."""
+
+    warnings: list[PullDiagnostic] = field(default_factory=list)
+    """Problems that do not block the pull but leave the user something to fix,
+    such as a trigger binding whose target is missing and is skipped."""
 
     catalog_mapping_requirements: list[CatalogMappingRequirement] | None = None
     """Target model choices required before this pull can be previewed or applied."""

@@ -110,6 +110,19 @@ async def pg_advisory_xact_lock(session: AsyncSession, key: int) -> None:
     await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
 
+async def pg_advisory_xact_lock_shared(session: AsyncSession, key: int) -> None:
+    """Acquire a transaction-scoped lock in shared mode.
+
+    Shared holders don't block each other; they wait for, and block, a
+    holder of the same key taken with ``pg_advisory_xact_lock``.
+    """
+    if not (-(2**63) <= key < 2**63):
+        raise ValueError(f"Lock key {key} out of range for PostgreSQL advisory locks")
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock_shared(:key)"), {"key": key}
+    )
+
+
 async def lock_mcp_refresh_token_users(
     session: AsyncSession, user_ids: Iterable[uuid.UUID]
 ) -> None:
@@ -130,6 +143,19 @@ async def lock_mcp_refresh_token_users(
             ),
             {"user_id": user_id},
         )
+
+
+async def lock_trigger_config(session: AsyncSession, workspace_id: uuid.UUID) -> None:
+    """Serialize a workspace's trigger config writes until the transaction ends.
+
+    ``TriggersService`` takes it before every write that checks or changes a
+    trigger's targets or managed event source cap; workspace/organization
+    deletion and schedule action switches take it too.
+    """
+    await pg_advisory_xact_lock(
+        session,
+        derive_lock_key_from_parts("tracecat.triggers.config", str(workspace_id)),
+    )
 
 
 def derive_lock_key(workspace_id: WorkspaceID, repo_url: str) -> int:

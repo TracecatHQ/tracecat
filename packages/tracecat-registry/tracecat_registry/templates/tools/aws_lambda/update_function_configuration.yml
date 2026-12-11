@@ -1,0 +1,86 @@
+type: action
+definition:
+  title: Update function configuration
+  description: >-
+    Modify the version-specific settings of a Lambda function, for example to replace its
+    execution role, environment variables, or VPC configuration.
+  display_group: AWS Lambda
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/lambda/client/update_function_configuration.html
+  namespace: tools.aws_lambda
+  name: update_function_configuration
+  expects:
+    FunctionName:
+      type: str
+      description: >-
+        The name or ARN of the Lambda function. Name formats Function name – my-function.
+    Role:
+      type: str | None
+      description: >-
+        The Amazon Resource Name (ARN) of the function's execution role.
+      default: null
+    Environment:
+      type: dict[str, Any] | None
+      description: >-
+        Environment variables that are accessible from function code during execution. Fields:
+        `Variables`.
+      default: null
+    VpcConfig:
+      type: dict[str, Any] | None
+      description: >-
+        For network connectivity to Amazon Web Services resources in a VPC, specify a list
+        of security groups and subnets in the VPC. When you connect a function to a VPC, it
+        can access resources and the internet only through that VPC. Fields: `SubnetIds`,
+        `SecurityGroupIds`, `Ipv6AllowedForDualStack`.
+      default: null
+    Layers:
+      type: list[str] | None
+      description: >-
+        A list of function layers to add to the function's execution environment. Specify
+        each layer by its ARN, including the version.
+      default: null
+    Timeout:
+      type: int | None
+      description: >-
+        The amount of time (in seconds) that Lambda allows a function to run before stopping
+        it. The default is 3 seconds.
+      default: null
+    RevisionId:
+      type: str | None
+      description: >-
+        Update the function only if the revision ID matches the ID that's specified. Use this
+        option to avoid modifying a function that has changed since you last read it.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: update_function_configuration
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: lambda
+        method_name: update_function_configuration
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          FunctionName: ${{ inputs.FunctionName }}
+          Role: ${{ inputs.Role }}
+          Environment: ${{ inputs.Environment }}
+          VpcConfig: ${{ inputs.VpcConfig }}
+          Layers: ${{ inputs.Layers }}
+          Timeout: ${{ inputs.Timeout }}
+          RevisionId: ${{ inputs.RevisionId }}
+  returns: ${{ steps.update_function_configuration.result }}

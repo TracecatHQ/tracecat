@@ -23,7 +23,7 @@ from tracecat.admin.slack_app.schemas import (
     SlackPlatformAppUpdate,
 )
 from tracecat.admin.slack_app.service import SlackPlatformAppService
-from tracecat.agent.channel_bots.platform_app import (
+from tracecat.agent.channels.bots.platform_app import (
     SLACK_PLATFORM_APP_KEY,
     SlackPlatformApp,
     lock_slack_platform_app_for_refresh,
@@ -31,7 +31,8 @@ from tracecat.agent.channel_bots.platform_app import (
     store_slack_platform_app_tokens,
     write_slack_platform_app,
 )
-from tracecat.agent.channel_bots.schemas import (
+from tracecat.agent.channels.bots.schemas import (
+    ChannelBotAppManifest,
     ChannelBotPlatformAppSetup,
     ChannelBotTransport,
 )
@@ -210,6 +211,13 @@ async def test_an_admin_change_waits_for_an_in_flight_refresh_and_keeps_its_toke
         transport=ChannelBotTransport.HTTP,
         oauth_redirect_url="https://api.example.com/oauth/callback",
         request_url="https://api.example.com/platform-events",
+        manifest=ChannelBotAppManifest(
+            filename="slack-app-manifest.json",
+            media_type="application/json",
+            encoding="text",
+            content="{}",
+            create_url=None,
+        ),
     )
     async with sessions() as seed:
         await register(seed, ROTATING)

@@ -17,7 +17,10 @@ import { GitSyncConnectionPanel } from "@/components/workspace-sync/git-sync-con
 import { GitSyncPullTab } from "@/components/workspace-sync/git-sync-pull"
 import { GitSyncPushTab } from "@/components/workspace-sync/git-sync-push"
 import { GitSyncRepoStatus } from "@/components/workspace-sync/git-sync-repo-status"
-import { SyncOperationStatus } from "@/components/workspace-sync/sync-operation-status"
+import {
+  SyncOperationStatus,
+  useSyncOperationHistory,
+} from "@/components/workspace-sync/sync-operation-status"
 import { WORKSPACE_SYNC_PACKAGE_QUERY_KEY } from "@/components/workspace-sync/use-workspace-package"
 import {
   useRepositoryBranches,
@@ -41,7 +44,10 @@ interface GitSyncViewProps {
   workspace: WorkspaceRead
   canPush: boolean
   canPull: boolean
-  canManageConnection: boolean
+  canManageConnection?: boolean
+  canReadConnection?: boolean
+  canUpdateConnection?: boolean
+  canDeleteConnection?: boolean
 }
 
 /**
@@ -52,17 +58,30 @@ export function GitSyncView({
   workspace,
   canPush,
   canPull,
-  canManageConnection,
+  canManageConnection = false,
+  canReadConnection = canManageConnection,
+  canUpdateConnection = canManageConnection,
+  canDeleteConnection = canManageConnection,
 }: GitSyncViewProps) {
   const canSync = canPush || canPull
+  const canViewConnection =
+    canReadConnection || canUpdateConnection || canDeleteConnection
   const gitRepoUrl = workspace.settings?.git_repo_url || undefined
   if (!gitRepoUrl || !canSync) {
+    const showConnectionPanel = gitRepoUrl
+      ? canViewConnection
+      : canUpdateConnection
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader workspaceName={workspace.name} />
+        <GitSyncHeader />
         {canSync && <SyncOperationStatus workspaceId={workspace.id} />}
-        {canManageConnection ? (
-          <GitSyncConnectionPanel workspace={workspace} canSync={canSync} />
+        {showConnectionPanel ? (
+          <GitSyncConnectionPanel
+            workspace={workspace}
+            canUpdateConnection={canUpdateConnection}
+            canDeleteConnection={canDeleteConnection}
+            canSync={canSync}
+          />
         ) : (
           <GitSyncConnectionEmptyState />
         )}
@@ -76,7 +95,9 @@ export function GitSyncView({
       provider={workspace.settings?.git_provider ?? "github"}
       canPush={canPush}
       canPull={canPull}
-      canManageConnection={canManageConnection}
+      canViewConnection={canViewConnection}
+      canUpdateConnection={canUpdateConnection}
+      canDeleteConnection={canDeleteConnection}
     />
   )
 }
@@ -87,16 +108,21 @@ function GitSyncConnectedView({
   provider,
   canPush,
   canPull,
-  canManageConnection,
+  canViewConnection,
+  canUpdateConnection,
+  canDeleteConnection,
 }: {
   workspace: WorkspaceRead
   gitRepoUrl: string
   provider: VcsProvider
   canPush: boolean
   canPull: boolean
-  canManageConnection: boolean
+  canViewConnection: boolean
+  canUpdateConnection: boolean
+  canDeleteConnection: boolean
 }) {
   const workspaceId = workspace.id
+  useSyncOperationHistory(workspaceId)
   const queryClient = useQueryClient()
   const [direction, setDirection] = useState<SyncDirection>(
     canPush ? "push" : "pull"
@@ -149,7 +175,7 @@ function GitSyncConnectedView({
       onValueChange={(value) => setDirection(value as SyncDirection)}
       className="flex h-full flex-col"
     >
-      <GitSyncHeader workspaceName={workspace.name}>
+      <GitSyncHeader>
         {!showConnection && (
           <div className="ml-auto flex min-w-0 items-center gap-3">
             <GitSyncRepoStatus
@@ -158,7 +184,9 @@ function GitSyncConnectedView({
               branchesIsLoading={branchesIsLoading}
               hasBranchesError={Boolean(branchesError)}
               onEditConnection={
-                canManageConnection ? () => setShowConnection(true) : undefined
+                canUpdateConnection || canDeleteConnection
+                  ? () => setShowConnection(true)
+                  : undefined
               }
             />
             <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
@@ -190,10 +218,11 @@ function GitSyncConnectedView({
           </div>
         )}
       </GitSyncHeader>
-      <SyncOperationStatus workspaceId={workspaceId} />
       {showConnection && (
         <GitSyncConnectionPanel
           workspace={workspace}
+          canUpdateConnection={canUpdateConnection}
+          canDeleteConnection={canDeleteConnection}
           onBack={() => setShowConnection(false)}
           onSaved={() => void invalidateSyncQueries()}
         />
@@ -266,27 +295,13 @@ const DIRECTION_TAB_CLASS_NAME =
  * Page header in the controls-header shape. ControlsHeader has no config for
  * this route, so the page owns its header and the direction state.
  */
-export function GitSyncHeader({
-  workspaceName,
-  children,
-}: {
-  workspaceName?: string
-  children?: ReactNode
-}) {
+export function GitSyncHeader({ children }: { children?: ReactNode }) {
   return (
     <header className="flex h-10 shrink-0 items-center gap-3 overflow-hidden border-b px-3">
       <SidebarTrigger className="h-7 w-7 flex-shrink-0" />
-      <div className="flex shrink-0 items-center gap-2 text-sm">
-        {workspaceName && (
-          <>
-            <span className="max-w-40 truncate text-muted-foreground">
-              {workspaceName}
-            </span>
-            <span className="text-muted-foreground/60">/</span>
-          </>
-        )}
-        <h1 className="font-medium">Git sync</h1>
-      </div>
+      <h1 className="shrink-0 text-sm font-semibold text-muted-foreground">
+        Git sync
+      </h1>
       {children}
     </header>
   )

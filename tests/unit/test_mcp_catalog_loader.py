@@ -10,7 +10,7 @@ import orjson
 import pytest
 
 from tracecat.db.models import MCPIntegration
-from tracecat.integrations.catalog import loader
+from tracecat.integrations.catalog import loader, resolver
 from tracecat.integrations.catalog.service import PlatformMCPCatalogService
 from tracecat.integrations.catalog.types import RawCatalogRow
 from tracecat.integrations.enums import MCPAuthType, OAuthGrantType
@@ -611,6 +611,29 @@ def test_private_catalog_overlay_does_not_drop_public_rows() -> None:
         assert coming_soon.connection_spec is None
 
 
+@pytest.mark.parametrize(
+    ("slug", "server_uri"),
+    [
+        ("flashpoint-mcp", "https://api.flashpoint.io/mcp"),
+        ("spycloud-mcp", "https://mcp.spycloud.com/mcp"),
+    ],
+)
+def test_hosted_threat_intelligence_rows_use_oauth_discovery(
+    slug: str, server_uri: str
+) -> None:
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(slug, include_private=True)
+    assert entry is not None
+    assert entry.status == "available"
+    spec = entry.connection_spec
+    assert spec is not None
+    assert spec.server_type == "http"
+    assert spec.auth_type == MCPAuthType.OAUTH2
+    assert spec.server_uri == server_uri
+    assert spec.oauth_authorization_endpoint is None
+    assert spec.oauth_token_endpoint is None
+    assert not spec.credentials
+
+
 def test_google_secops_row_ships_templated_uri_and_pinned_authorize_params() -> None:
     """Google's managed remote SecOps server needs a region and offline consent."""
     _clear_catalog_cache()
@@ -692,6 +715,27 @@ def test_socket_row_discovers_oauth_with_read_scopes() -> None:
     assert spec.oauth_token_endpoint == "https://api.socket.dev/v1/oauth2/token"
 
 
+def test_deel_row_discovers_oauth_with_read_only_scopes() -> None:
+    """Deel runs DCR on its API host and the row requests only read scopes."""
+    _clear_catalog_cache()
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(
+        "deel-mcp", include_private=True
+    )
+    assert entry is not None
+    assert entry.name == "Deel"
+    assert entry.category == "HR"
+    spec = entry.connection_spec
+    assert spec is not None
+    assert spec.kind == "http_oauth2"
+    assert spec.requires_config is False
+    assert spec.credentials == []
+    assert spec.server_uri == "https://api.letsdeel.com/mcp"
+    assert spec.oauth_authorization_endpoint is None
+    assert spec.oauth_token_endpoint is None
+    assert spec.scopes
+    assert all(scope.endswith(":read") for scope in spec.scopes)
+
+
 def test_devin_row_uses_api_key_headers() -> None:
     """Devin's OAuth server has no DCR, so the row connects with an API key."""
     _clear_catalog_cache()
@@ -710,6 +754,79 @@ def test_devin_row_uses_api_key_headers() -> None:
     assert credential.required is True
     assert credential.secret is True
     assert credential.placeholder == "Bearer cog_..."
+
+
+def test_cribl_row_uses_embedded_server_bearer_header() -> None:
+    """Cribl's embedded server takes a user-supplied URL and Bearer token."""
+    _clear_catalog_cache()
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(
+        "cribl-mcp", include_private=True
+    )
+    assert entry is not None
+    assert entry.name == "Cribl"
+    [option] = resolver.connect_options(entry)
+    assert option.id == "embedded"
+    spec = option.connection_spec
+    assert spec.kind == "http_custom"
+    assert not spec.server_uri
+    targets = {
+        credential.key: (credential.target, credential.secret)
+        for credential in spec.credentials
+    }
+    assert targets == {
+        "CRIBL_MCP_ENDPOINT": ("server_uri", False),
+        "Authorization": ("http_header", True),
+    }
+
+
+def test_sysdig_row_offers_regional_oauth_and_api_token() -> None:
+    """Sysdig's hosted Monitor MCP takes a regional URL with OAuth or a token."""
+    _clear_catalog_cache()
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(
+        "sysdig-mcp", include_private=True
+    )
+    assert entry is not None
+    assert entry.name == "Sysdig"
+    options = {option.id: option for option in resolver.connect_options(entry)}
+    assert set(options) == {"remote-oauth", "api-token"}
+    oauth_targets = {
+        credential.key: (credential.target, credential.secret)
+        for credential in options["remote-oauth"].connection_spec.credentials
+    }
+    assert oauth_targets == {"SYSDIG_MCP_ENDPOINT": ("server_uri", False)}
+    token_targets = {
+        credential.key: (credential.target, credential.secret)
+        for credential in options["api-token"].connection_spec.credentials
+    }
+    assert token_targets == {
+        "SYSDIG_MCP_ENDPOINT": ("server_uri", False),
+        "Authorization": ("http_header", True),
+    }
+
+
+def test_coralogix_row_offers_regional_oauth_and_api_key() -> None:
+    """Coralogix's hosted MCP takes a regional URL with OAuth or an API key."""
+    _clear_catalog_cache()
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(
+        "coralogix-mcp", include_private=True
+    )
+    assert entry is not None
+    assert entry.name == "Coralogix"
+    options = {option.id: option for option in resolver.connect_options(entry)}
+    assert set(options) == {"remote-oauth", "api-key"}
+    oauth_targets = {
+        credential.key: (credential.target, credential.secret)
+        for credential in options["remote-oauth"].connection_spec.credentials
+    }
+    assert oauth_targets == {"CORALOGIX_MCP_ENDPOINT": ("server_uri", False)}
+    key_targets = {
+        credential.key: (credential.target, credential.secret)
+        for credential in options["api-key"].connection_spec.credentials
+    }
+    assert key_targets == {
+        "CORALOGIX_MCP_ENDPOINT": ("server_uri", False),
+        "Authorization": ("http_header", True),
+    }
 
 
 def test_google_workspace_rows_pin_offline_consent_authorize_params() -> None:

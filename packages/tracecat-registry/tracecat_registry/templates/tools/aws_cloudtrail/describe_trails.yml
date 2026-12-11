@@ -1,0 +1,53 @@
+type: action
+definition:
+  title: Describe trails
+  description: >-
+    Get the settings of one or more trails associated with the current Region for the account.
+  display_group: AWS CloudTrail
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/cloudtrail/client/describe_trails.html
+  namespace: tools.aws_cloudtrail
+  name: describe_trails
+  expects:
+    trailNameList:
+      type: list[str] | None
+      description: >-
+        Specifies a list of trail names, trail ARNs, or both, of the trails to describe. The
+        format of a trail ARN is:
+      default: null
+    includeShadowTrails:
+      type: bool | None
+      description: >-
+        Specifies whether to include shadow trails in the response. A shadow trail is the
+        replication in a Region of a trail that was created in a different Region, or in the
+        case of an organization trail, the replication of an organization trail in member
+        accounts.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_trails
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: cloudtrail
+        method_name: describe_trails
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          trailNameList: ${{ inputs.trailNameList }}
+          includeShadowTrails: ${{ inputs.includeShadowTrails }}
+  returns: ${{ steps.describe_trails.result }}

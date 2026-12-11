@@ -1,0 +1,112 @@
+type: action
+definition:
+  title: List fine-grained PATs with organization access
+  description: >-
+    Lists approved fine-grained personal access tokens owned by organization members that can
+    access organization resources. Only GitHub Apps can use this endpoint.
+  display_group: GitHub
+  doc_url: https://docs.github.com/en/rest/orgs/personal-access-tokens#list-fine-grained-personal-access-tokens-with-access-to-organization-resources
+  namespace: tools.github
+  name: list_fine_grained_pats
+  secrets:
+    - type: oauth
+      provider_id: github_app
+      grant_type: client_credentials
+      optional: true
+    - type: oauth
+      provider_id: github_app
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: github
+      grant_type: authorization_code
+      optional: true
+  expects:
+    org:
+      type: str
+      description: >-
+        The organization name. The name is not case sensitive.
+    per_page:
+      type: int | None
+      description: >-
+        The number of results per page (max 100). For more information, see "Using pagination in
+        the REST API."
+      default: null
+    page:
+      type: int | None
+      description: >-
+        The page number of the results to fetch. For more information, see "Using pagination in
+        the REST API."
+      default: null
+    sort:
+      type: str | None
+      description: >-
+        The property by which to sort the results. Valid values: `created_at`.
+      default: null
+    direction:
+      type: str | None
+      description: >-
+        The direction to sort the results by. Valid values: `asc`, `desc`.
+      default: null
+    owner:
+      type: list[str] | None
+      description: >-
+        A list of owner usernames to use to filter the results.
+      default: null
+    repository:
+      type: str | None
+      description: >-
+        The name of the repository to use to filter the results.
+      default: null
+    permission:
+      type: str | None
+      description: >-
+        The permission to use to filter the results.
+      default: null
+    last_used_before:
+      type: str | None
+      description: >-
+        Only show fine-grained personal access tokens used before the given time. This is a
+        timestamp in ISO 8601 format: `YYYY-MM-DDTHH:MM:SSZ`.
+      default: null
+    last_used_after:
+      type: str | None
+      description: >-
+        Only show fine-grained personal access tokens used after the given time. This is a
+        timestamp in ISO 8601 format: `YYYY-MM-DDTHH:MM:SSZ`.
+      default: null
+    token_id:
+      type: list[str] | None
+      description: >-
+        The ID of the token.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        GitHub REST API base URL, e.g. https://github.example.com/api/v3 for GitHub Enterprise
+        Server. If omitted, uses the workspace variable `github.base_url`, then
+        https://api.github.com.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.github.base_url || "https://api.github.com" }}/orgs/${{ FN.url_encode(inputs.org) }}/personal-access-tokens
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.github_app_oauth.GITHUB_APP_SERVICE_TOKEN || SECRETS.github_app_oauth.GITHUB_APP_USER_TOKEN || SECRETS.github_oauth.GITHUB_USER_TOKEN }}
+          Accept: application/vnd.github+json
+          X-GitHub-Api-Version: '2022-11-28'
+        # GitHub reads array query parameters only with a [] suffix.
+        params:
+          per_page: ${{ inputs.per_page }}
+          page: ${{ inputs.page }}
+          sort: ${{ inputs.sort }}
+          direction: ${{ inputs.direction }}
+          owner[]: ${{ inputs.owner }}
+          repository: ${{ inputs.repository }}
+          permission: ${{ inputs.permission }}
+          last_used_before: ${{ inputs.last_used_before }}
+          last_used_after: ${{ inputs.last_used_after }}
+          token_id[]: ${{ inputs.token_id }}
+  returns: ${{ steps.request.result }}

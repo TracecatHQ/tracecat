@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: Update DNS record
+  description: >-
+    Update an existing DNS record. Notes: - A/AAAA records cannot exist on the same name as
+    CNAME records. - NS records cannot exist on the same name as any other record type. - Domain
+    names are always represented in Punycode, even if Unicode characters were used when creating
+    the record.
+  display_group: Cloudflare Zones
+  doc_url: https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/edit/
+  namespace: tools.cloudflare_zones
+  name: edit_dns_record
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    zone_id:
+      type: str
+      description: >-
+        Identifier.
+    dns_record_id:
+      type: str
+      description: >-
+        Identifier.
+    payload:
+      # Generic: the request body is a discriminated union, so there is no single field set to
+      # name.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. Documented fields for PATCH
+        /zones/{zone_id}/dns_records/{dns_record_id}: `comment`, `name`, `proxied`, `settings`,
+        `tags`, `ttl`, `private_routing`, `type`, `priority`, `data`. Fields depend on the
+        record `type`.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/zones/${{ FN.url_encode(inputs.zone_id) }}/dns_records/${{ FN.url_encode(inputs.dns_record_id) }}
+        method: PATCH
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

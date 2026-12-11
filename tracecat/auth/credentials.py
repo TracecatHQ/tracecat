@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
 import uuid
 from contextlib import contextmanager
 from functools import partial
@@ -24,7 +23,7 @@ from fastapi.security import (
     HTTPBearer,
     OAuth2PasswordBearer,
 )
-from sqlalchemy import func, select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -40,8 +39,9 @@ from tracecat.auth.ip_allowlist_enforcement import (
     enforce_org_ip_allowlist,
     enforce_platform_admin_ip_allowlist,
 )
+from tracecat.auth.last_used import touch_credential_last_used
 from tracecat.auth.mfa.dependencies import VerifiedMfaSession, enforce_step_up
-from tracecat.auth.secrets import get_service_key
+from tracecat.auth.secrets import verify_service_key
 from tracecat.auth.types import PlatformRole, Role
 from tracecat.auth.users import (
     current_active_user,
@@ -50,7 +50,14 @@ from tracecat.auth.users import (
 from tracecat.authz.controls import has_scope
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.authz.service import workspace_membership_exists
-from tracecat.contexts import ctx_agent_session_id, ctx_role
+from tracecat.contexts import (
+    ExecutorProvenance,
+    ctx_agent_session_id,
+    ctx_executor_provenance,
+    ctx_request_user_id,
+    ctx_role,
+    ctx_trigger_chain,
+)
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.engine import AuthSession, get_async_session_auth_context_manager
 from tracecat.db.models import (
@@ -284,7 +291,7 @@ async def _authenticate_service(
         msg = f"x-tracecat-role-service-id {service_role_id!r} invalid or not allowed"
         logger.error(msg)
         raise HTTP_EXC(msg)
-    if not secrets.compare_digest(api_key, get_service_key()):
+    if not verify_service_key(api_key):
         logger.error("Could not validate service key")
         raise UNAUTHORIZED_EXCEPTION
     user_id = (
@@ -345,7 +352,7 @@ async def _authenticate_service(
         if user_id is not None:
             raise HTTP_EXC("Service account role must not include user_id")
         role_type = "service_account"
-    service_id: InternalServiceID = service_role_id  # type: ignore[assignment]
+    service_id: InternalServiceID = service_role_id  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
     return Role(
         type=role_type,
         service_id=service_id,
@@ -433,31 +440,13 @@ async def _authenticate_api_key(
                 )
             resolved_workspace_id = workspace_id or bound_workspace_id
 
-        # Concurrent requests with the same key must not queue on this row's
-        # lock while holding an auth-pool connection. `key_share=True` emits
-        # FOR NO KEY UPDATE, the mode this UPDATE takes anyway: it conflicts
-        # with another `last_used_at` writer, so SKIP LOCKED skips the row
-        # while one is in flight (it is recording a timestamp milliseconds
-        # older). It does not conflict with foreign-key FOR KEY SHARE locks, so
-        # those never cause a skip. GREATEST keeps a slower transaction from
-        # moving the timestamp backwards.
-        locked_key = (
-            select(ServiceAccountApiKey.surrogate_id)
-            .where(ServiceAccountApiKey.surrogate_id == record.surrogate_id)
-            .with_for_update(skip_locked=True, key_share=True)
-            .scalar_subquery()
+        await touch_credential_last_used(
+            session,
+            ServiceAccountApiKey,
+            surrogate_id=record.surrogate_id,
+            last_used_at=record.last_used_at,
+            extra_where=(ServiceAccountApiKey.revoked_at.is_(None),),
         )
-        await session.execute(
-            update(ServiceAccountApiKey)
-            .where(ServiceAccountApiKey.surrogate_id == locked_key)
-            .values(
-                last_used_at=func.greatest(
-                    ServiceAccountApiKey.last_used_at, func.now()
-                )
-            )
-            .returning(ServiceAccountApiKey.surrogate_id)
-        )
-        await session.commit()
         return Role(
             type="service_account",
             service_id="tracecat-api",
@@ -777,6 +766,15 @@ async def _authenticate_executor(
             )
 
     ctx_agent_session_id.set(token_payload.agent_session_id)
+    ctx_trigger_chain.set(tuple(token_payload.trigger_chain))
+    ctx_executor_provenance.set(
+        ExecutorProvenance(
+            wf_id=token_payload.wf_id,
+            wf_exec_id=token_payload.wf_exec_id,
+            service_account_id=token_payload.service_account_id,
+            tool_call_id=token_payload.tool_call_id,
+        )
+    )
     return role
 
 
@@ -830,14 +828,17 @@ async def _role_dependency(
     """
     # Authentication dependencies may be called more than once in one async
     # context in tests and internal callers. Only a verified executor token may
-    # repopulate this value below.
+    # repopulate these values below.
     ctx_agent_session_id.set(None)
+    ctx_trigger_chain.set(())
+    ctx_executor_provenance.set(None)
 
     # Dispatch to appropriate auth handler
     role: Role | None = None
     service_key = internal_service_key or api_key
 
     if user and allow_user:
+        ctx_request_user_id.set(user.id)
         # Membership and org resolution happen before we know the final role.
         # Use an auth-safe context for this phase so deny-default RLS does not
         # block legitimate membership checks.
@@ -893,6 +894,9 @@ async def _role_dependency(
         await enforce_org_ip_allowlist(
             role.organization_id,
             bypass=user is not None and user.is_superuser,
+            role=role,
+            operation="api_request",
+            session=session,
         )
     # Validate structural requirements and compute scopes
     role = await _validate_role(
@@ -1470,17 +1474,22 @@ async def _require_superuser(
     The platform admin IP allowlist is checked after the superuser check so
     non-superusers never learn whether one is configured.
     """
+    ctx_request_user_id.set(user.id)
     if not user.is_superuser:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden",
         )
-    await enforce_platform_admin_ip_allowlist()
-    return PlatformRole(
+    platform_role = PlatformRole(
         type="user",
         user_id=user.id,
         service_id="tracecat-api",
     )
+    await enforce_platform_admin_ip_allowlist(
+        role=platform_role,
+        operation="platform_admin_request",
+    )
+    return platform_role
 
 
 require_superuser = _require_superuser
@@ -1529,6 +1538,8 @@ async def authenticated_user_only(
     SuperuserRole for routes that need platform admin access.
     """
     ctx_agent_session_id.set(None)
+    ctx_trigger_chain.set(())
+    ctx_executor_provenance.set(None)
     role = Role(
         type="user",
         user_id=user.id,

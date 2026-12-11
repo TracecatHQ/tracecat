@@ -1,11 +1,12 @@
 "use client"
 
 import { useSearchParams } from "next/navigation"
-import { useEffect, useMemo } from "react"
+import { useMemo } from "react"
 import type {
   CaseDropdownDefinitionRead,
   CaseDurationDefinitionRead,
   CaseFieldReadMinimal,
+  CaseListLayout,
   CaseTagRead,
   WorkspaceMember,
 } from "@/client"
@@ -22,16 +23,22 @@ import { CasesLayout } from "@/components/cases/cases-layout"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { Button } from "@/components/ui/button"
 import { useCaseColumnVisibility } from "@/hooks/use-case-column-visibility"
+import { usePersonalCaseListLayout } from "@/hooks/use-case-list-layout"
 import {
   type ActiveCaseView,
   useActiveCaseView,
   useCaseViewControls,
   useViewColumns,
+  useViewLayout,
   VIEW_PARAM,
 } from "@/hooks/use-case-view-state"
 import { useCases } from "@/hooks/use-cases"
 import { useEntitlements } from "@/hooks/use-entitlements"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
+import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
+import {
+  durationColumnId,
+  parseDurationColumnId,
+} from "@/lib/cases/duration-columns"
 import {
   useCaseDropdownDefinitions,
   useCaseDurationDefinitions,
@@ -91,7 +98,7 @@ export default function CasesPage() {
       }
     }
     if (caseAddonsEnabled && caseDurationDefinitions) {
-      for (const d of caseDurationDefinitions) ids.add(`duration:${d.id}`)
+      for (const d of caseDurationDefinitions) ids.add(durationColumnId(d.id))
     }
     return ids
   }, [
@@ -109,17 +116,16 @@ export default function CasesPage() {
     visibleColumnIds: personalColumnIds,
     toggleColumn: togglePersonalColumn,
   } = useCaseColumnVisibility(workspaceId, knownColumnIds)
+  const { workspace } = useWorkspaceDetails()
+  const personalLayout = usePersonalCaseListLayout(
+    workspaceId,
+    workspace?.settings?.default_case_layout
+  )
   // Case views are an enterprise feature (case add-ons).
   const viewsEnabled = caseAddonsEnabled
   const activeView = useActiveCaseView(workspaceId, viewsEnabled)
   const searchParams = useSearchParams()
   const hasViewParam = Boolean(searchParams?.get(VIEW_PARAM))
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      document.title = "Cases"
-    }
-  }, [])
 
   // A ?view= link waits for its view before mounting the list, so the list
   // starts from the view's filters and never shows another search first.
@@ -167,6 +173,8 @@ export default function CasesPage() {
       knownColumnIds={knownColumnIds}
       personalColumnIds={personalColumnIds}
       togglePersonalColumn={togglePersonalColumn}
+      personalLayout={personalLayout.layout}
+      setPersonalLayout={personalLayout.setLayout}
     />
   )
 }
@@ -185,6 +193,8 @@ interface CasesPageBodyProps {
   knownColumnIds: Set<string> | undefined
   personalColumnIds: string[]
   togglePersonalColumn: (columnId: string) => void
+  personalLayout: CaseListLayout
+  setPersonalLayout: (layout: CaseListLayout) => void
 }
 
 /** The case list for one view, or for the user's own filters. */
@@ -201,6 +211,8 @@ function CasesPageBody({
   knownColumnIds,
   personalColumnIds,
   togglePersonalColumn,
+  personalLayout,
+  setPersonalLayout,
 }: CasesPageBodyProps) {
   const viewColumns = useViewColumns({
     view: activeView.view,
@@ -209,6 +221,11 @@ function CasesPageBody({
     knownColumnIds,
   })
   const { visibleColumnIds } = viewColumns
+  const viewLayout = useViewLayout({
+    view: activeView.view,
+    personalLayout,
+    setPersonalLayout,
+  })
 
   const selectedFieldIds = useMemo(() => {
     const validFieldIds = new Set(
@@ -222,19 +239,25 @@ function CasesPageBody({
       .filter((fieldId) => validFieldIds.has(fieldId))
   }, [caseFields, visibleColumnIds])
 
-  const includeDurations = useMemo(() => {
+  // Compute only the durations shown as columns, not every definition.
+  const durationDefinitionIds = useMemo(() => {
     if (!caseAddonsEnabled || !caseDurationDefinitions) {
-      return false
+      return []
     }
-    const durationColumnIds = new Set(
-      caseDurationDefinitions.map((definition) => `duration:${definition.id}`)
+    const definitionIds = new Set(
+      caseDurationDefinitions.map((definition) => definition.id)
     )
-    return visibleColumnIds.some((columnId) => durationColumnIds.has(columnId))
+    return visibleColumnIds
+      .map(parseDurationColumnId)
+      .filter(
+        (definitionId): definitionId is string =>
+          definitionId !== null && definitionIds.has(definitionId)
+      )
   }, [caseAddonsEnabled, caseDurationDefinitions, visibleColumnIds])
 
   const casesResult = useCases({
     fieldIds: selectedFieldIds,
-    includeDurations,
+    durationDefinitionIds,
     view: activeView.mapped ?? undefined,
   })
   const viewControls = useCaseViewControls({
@@ -243,6 +266,8 @@ function CasesPageBody({
     cases: casesResult,
     viewColumns,
     personalColumns: personalColumnIds,
+    viewLayout,
+    personalLayout,
   })
   const viewEditor = useCaseViewEditor()
   const {
@@ -275,8 +300,10 @@ function CasesPageBody({
     setDropdownSortDirection,
     setUpdatedAfter,
     setCreatedAfter,
+    setCreatedTimeOfDay,
     setIncludeSubCases,
     totalFilteredCaseEstimate,
+    isCountCapped,
     stageCounts,
     isCountsLoading,
     isCountsFetching,
@@ -289,7 +316,11 @@ function CasesPageBody({
   const viewBar: CasesViewBar = {
     panel: viewEditor.mode && (
       <CaseViewEditorPanel
-        key={viewEditor.mode.kind}
+        key={
+          viewEditor.mode.kind === "create"
+            ? "create"
+            : `${viewEditor.mode.kind}-${viewEditor.mode.view.id}`
+        }
         workspaceId={workspaceId}
         controls={viewControls}
         editor={viewEditor}
@@ -347,9 +378,8 @@ function CasesPageBody({
         onTagSortDirectionChange={setTagSortDirection}
         onUpdatedAfterChange={setUpdatedAfter}
         onCreatedAfterChange={setCreatedAfter}
-        onIncludeSubCasesChange={
-          caseAddonsEnabled ? setIncludeSubCases : undefined
-        }
+        onCreatedTimeOfDayChange={setCreatedTimeOfDay}
+        onIncludeSubCasesChange={setIncludeSubCases}
         dropdownDefinitions={
           caseAddonsEnabled ? dropdownDefinitions : undefined
         }
@@ -359,10 +389,13 @@ function CasesPageBody({
         }
         visibleColumnIds={visibleColumnIds}
         onToggleColumn={viewColumns.toggleColumn}
+        layout={viewLayout.effectiveLayout}
+        onLayoutChange={viewLayout.setLayout}
         onDropdownFilterChange={setDropdownFilter}
         onDropdownModeChange={setDropdownMode}
         onDropdownSortDirectionChange={setDropdownSortDirection}
         totalFilteredCaseEstimate={totalFilteredCaseEstimate}
+        isCountCapped={isCountCapped}
         stageCounts={stageCounts}
         isCountsLoading={isCountsLoading}
         isCountsFetching={isCountsFetching}

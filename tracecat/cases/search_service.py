@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy import cast, func, or_, select
 from sqlalchemy.dialects.postgresql import INTERVAL
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 from sqlalchemy.orm import load_only, raiseload, selectinload
 from sqlalchemy.sql.base import ExecutableOption
 from sqlalchemy.sql.elements import ColumnElement
@@ -19,7 +20,14 @@ from tracecat.auth.types import Role
 from tracecat.cases import text_search_indexes
 from tracecat.cases.dropdowns.schemas import CaseDropdownValueRead
 from tracecat.cases.durations.schemas import CaseDurationRead
-from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus, CaseTaskStatus
+from tracecat.cases.durations.service import CaseDurationService
+from tracecat.cases.enums import (
+    CasePriority,
+    CaseSeverity,
+    CaseStatus,
+    CaseTaskStatus,
+    CaseVerdict,
+)
 from tracecat.cases.exact_search import (
     MAX_CASE_NUMBER,
     SHORT_ID_PATTERN,
@@ -36,7 +44,6 @@ from tracecat.cases.schemas import (
     CaseReadMinimal,
     CaseSearchAggregateRead,
     CaseSearchMatchRead,
-    CaseStatusGroupCounts,
 )
 from tracecat.cases.search_adapters import (
     UNASSIGNED_IDENTIFIERS,
@@ -46,19 +53,31 @@ from tracecat.cases.search_adapters import (
     requesting_user_id,
     resolve_user_refs,
 )
+from tracecat.cases.search_bounds import (
+    aggregate_read,
+    capped_status_counts,
+    matches_more_than_cap,
+    ranks_newest_matches,
+    relevance_window_start,
+    status_count_columns,
+    window_anchor,
+)
 from tracecat.cases.search_metadata import validate_case_filter_metadata
 from tracecat.cases.search_schemas import (
     CaseQuery,
     CaseSearchRequest,
     RelativeTimeWindow,
+    TimeOfDayWindow,
 )
 from tracecat.cases.sorting import case_relationship_sort_key
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.search import resolve_case_tag_filters
 from tracecat.cases.text_search import (
+    SEARCH_PLANNER_SETTINGS,
     CaseTextQuery,
     build_case_text_expressions,
     case_search_execution_context,
+    case_substring_match,
     get_case_search_excerpts,
     parse_case_text_query,
     validate_case_text_lexemes,
@@ -67,6 +86,7 @@ from tracecat.db.models import Case, CaseDropdownValue, CaseTableRow, CaseTag, C
 from tracecat.exceptions import TracecatValidationError
 from tracecat.pagination import CursorPaginatedResponse, PageParams, paginate
 from tracecat.query.compiler import compile_filter
+from tracecat.query.execution import transaction_settings
 from tracecat.query.filters import Filter
 from tracecat.query.lexical_types import SearchMatchMetadata, SearchMode
 from tracecat.service import BaseWorkspaceService
@@ -78,6 +98,11 @@ if TYPE_CHECKING:
 CASE_PRIORITY_SORT_ORDER = tuple(priority.value for priority in CasePriority)
 CASE_SEVERITY_SORT_ORDER = tuple(severity.value for severity in CaseSeverity)
 CASE_STATUS_SORT_ORDER = tuple(status.value for status in CaseStatus)
+CASE_VERDICT_SORT_ORDER = tuple(verdict.value for verdict in CaseVerdict)
+# Every short ID is this prefix and zero-padded digits, such as CASE-0042.
+_SHORT_ID_PREFIX = "CASE-"
+# A suffix of the prefix (or none), then digits: the tail of a short ID.
+_SHORT_ID_FRAGMENT = re.compile(r"(?:(?:CASE|ASE|SE|E)?-)?[0-9]+", re.IGNORECASE)
 
 
 def parse_case_short_id(value: str) -> int | None:
@@ -87,15 +112,32 @@ def parse_case_short_id(value: str) -> int | None:
     return None
 
 
-def _enum_sort_expr(column: Any, ordered_values: Sequence[str]) -> ColumnElement[int]:
-    """Build a SQL expression that sorts enum/text values by semantic order."""
+def _enum_sort_expr(
+    column: Any, ordered_values: Sequence[str], *, nullable: bool = False
+) -> ColumnElement[int]:
+    """Build a SQL expression that sorts enum/text values by semantic order.
+
+    With ``nullable``, unset values rank as NULL so they sort last in both
+    directions instead of after every value.
+    """
     return sa.case(
         *[
             (column == enum_value, index)
             for index, enum_value in enumerate(ordered_values)
         ],
-        else_=len(ordered_values),
+        else_=None if nullable else len(ordered_values),
     )
+
+
+# Planner settings for a keyword page in column order (ORDER BY ... LIMIT).
+# Without them PostgreSQL may read ix_case_cursor_pagination in order and stop
+# once it has a page. Its row estimates for keyword predicates are unreliable,
+# and for a rare keyword that plan reads the whole workspace: a newest-first
+# page took 0.6 s instead of 0.1 s at 100,000 cases. Bitmap scans stay on, so
+# matches are still found through the GIN and trigram indexes and then sorted.
+# Sequential scans stay on too: for a keyword in most cases they are the best
+# plan (turning them off made such a page 0.19 s -> 0.30 s).
+TEXT_INDEX_PLAN: Mapping[str, str] = {"enable_indexscan": "off"}
 
 
 def relative_window_start(
@@ -115,6 +157,21 @@ def relative_window_start(
     return (func.now() if anchor is None else anchor) - interval
 
 
+def time_of_day_predicate(
+    column: ColumnElement[Any],
+    window: TimeOfDayWindow,
+) -> ColumnElement[bool]:
+    """Match rows whose local wall-clock time in ``window.timezone`` is in [start, end).
+
+    When ``start > end``, the window wraps across midnight and matches
+    ``local_time >= start OR local_time < end``.
+    """
+    local_time = sa.cast(func.timezone(window.timezone, column), sa.Time())
+    if window.start < window.end:
+        return sa.and_(local_time >= window.start, local_time < window.end)
+    return sa.or_(local_time >= window.start, local_time < window.end)
+
+
 def _require_resolved_view(query: CaseQuery) -> None:
     """Fail loudly if a saved view reaches the search layer unresolved.
 
@@ -125,26 +182,43 @@ def _require_resolved_view(query: CaseQuery) -> None:
         raise ValueError("Resolve view_id with CaseViewsService before searching")
 
 
+def _may_occur_in_short_id(term: str) -> bool:
+    """Return whether ``term`` can be a case-insensitive part of ``CASE-0042``.
+
+    A short ID is ``CASE-`` followed by digits, so a substring of one is part
+    of ``CASE-``, or a suffix of ``CASE-`` followed by digits.
+    """
+    return (
+        term.upper() in _SHORT_ID_PREFIX
+        or _SHORT_ID_FRAGMENT.fullmatch(term) is not None
+    )
+
+
 def case_identity_predicates(query: CaseQuery) -> list[ColumnElement[bool]]:
     """Build literal text and exact-ID predicates independent of boolean filters."""
     filters: list[ColumnElement[bool]] = []
     if query.case_id is not None:
         filters.append(Case.id == query.case_id)
     if query.search_term and query.search_mode is None:
-        case_number_text = cast(Case.case_number, sa.String)
-        short_id_expr = func.concat(
-            "CASE-",
-            func.lpad(
-                case_number_text,
-                func.greatest(4, func.length(case_number_text)),
-                "0",
-            ),
-        )
-        search_conditions: list[Any] = [
-            Case.summary.icontains(query.search_term, autoescape=True, escape="\\"),
-            Case.description.icontains(query.search_term, autoescape=True, escape="\\"),
-            short_id_expr.icontains(query.search_term, autoescape=True, escape="\\"),
-        ]
+        term = query.search_term
+        # Same matches as ILIKE on each field. From three characters they are
+        # found through the trigram indexes instead of reading the workspace.
+        search_conditions: list[Any] = [case_substring_match(term)]
+        # The formatted short ID has no index. Leaving it out when it cannot
+        # match keeps the OR above fully index-backed for ordinary words.
+        if _may_occur_in_short_id(term):
+            case_number_text = cast(Case.case_number, sa.String)
+            short_id_expr = func.concat(
+                _SHORT_ID_PREFIX,
+                func.lpad(
+                    case_number_text,
+                    func.greatest(4, func.length(case_number_text)),
+                    "0",
+                ),
+            )
+            search_conditions.append(
+                short_id_expr.icontains(term, autoescape=True, escape="\\")
+            )
         case_number = parse_case_short_id(query.search_term)
         if case_number is not None and case_number <= MAX_CASE_NUMBER:
             search_conditions.append(Case.case_number == case_number)
@@ -212,6 +286,11 @@ class CaseSearchService(BaseWorkspaceService):
         tags = await resolve_case_tag_filters(
             session=self.session, workspace_id=self.workspace_id, tags=query.tags
         )
+        exclude_tags = await resolve_case_tag_filters(
+            session=self.session,
+            workspace_id=self.workspace_id,
+            tags=query.exclude_tags,
+        )
         dropdowns: dict[str, list[str]] = {}
         for entry in query.dropdown or []:
             try:
@@ -219,7 +298,15 @@ class CaseSearchService(BaseWorkspaceService):
             except ValueError as exc:
                 raise TracecatValidationError(str(exc)) from exc
             dropdowns.setdefault(ref, []).append(option)
+        exclude_dropdowns: dict[str, list[str]] = {}
+        for entry in query.exclude_dropdown or []:
+            try:
+                ref, option = parse_dropdown_entry(entry)
+            except ValueError as exc:
+                raise TracecatValidationError(str(exc)) from exc
+            exclude_dropdowns.setdefault(ref, []).append(option)
         assignees = query.assignee_id or []
+        exclude_assignees = query.exclude_assignee_id or []
         user_id = requesting_user_id(self.role)
         return legacy_case_filters(
             status=query.status,
@@ -229,9 +316,15 @@ class CaseSearchService(BaseWorkspaceService):
             include_unassigned=any(
                 value in UNASSIGNED_IDENTIFIERS for value in assignees
             ),
+            exclude_assignee_ids=resolve_user_refs(exclude_assignees, user_id=user_id),
+            exclude_unassigned=any(
+                value in UNASSIGNED_IDENTIFIERS for value in exclude_assignees
+            ),
             creator_ids=resolve_user_refs(query.created_by or [], user_id=user_id),
             tag_refs=[tag.ref for tag in tags],
+            exclude_tag_refs=[tag.ref for tag in exclude_tags],
             dropdown_filters=dropdowns,
+            exclude_dropdown_filters=exclude_dropdowns,
             start_time=query.start_time,
             end_time=query.end_time,
             updated_after=query.updated_after,
@@ -308,6 +401,12 @@ class CaseSearchService(BaseWorkspaceService):
                     relative_window_start(query.created_within), func.now()
                 )
             )
+        if query.created_time_of_day is not None:
+            predicates.append(
+                time_of_day_predicate(
+                    Case.created_at.expression, query.created_time_of_day
+                )
+            )
         if query.updated_within is not None:
             predicates.append(
                 Case.updated_at.between(
@@ -348,7 +447,7 @@ class CaseSearchService(BaseWorkspaceService):
         """Own lexical execution/rollback while preserving the legacy read path."""
         _require_resolved_view(request)
         lexical = self.parse_lexical_query(request)
-        if lexical is None:
+        if lexical is None and not request.search_term:
             return await self._query_cases(
                 request,
                 case_addons_enabled=case_addons_enabled,
@@ -356,13 +455,23 @@ class CaseSearchService(BaseWorkspaceService):
                 linked_row=linked_row,
                 exclude_case_id=exclude_case_id,
             )
-        transaction = (
-            self.session.begin_nested()
-            if self.session.in_transaction()
-            else self.session.begin()
-        )
+        if lexical is None:
+            # The omitted-mode substring search uses the lexical predicates, so
+            # it needs the same planner settings. The savepoint undoes them if
+            # the search fails.
+            async with (
+                self._search_transaction(),
+                transaction_settings(self.session, SEARCH_PLANNER_SETTINGS),
+            ):
+                return await self._query_cases(
+                    request,
+                    case_addons_enabled=case_addons_enabled,
+                    legacy_filters=legacy_filters,
+                    linked_row=linked_row,
+                    exclude_case_id=exclude_case_id,
+                )
         async with (
-            transaction,
+            self._search_transaction(),
             case_search_execution_context(
                 self.session,
                 check_readiness=True,
@@ -378,6 +487,12 @@ class CaseSearchService(BaseWorkspaceService):
                 exclude_case_id=exclude_case_id,
                 lexical=lexical,
             )
+
+    def _search_transaction(self) -> AsyncSessionTransaction:
+        """A savepoint (or transaction) whose rollback undoes search settings."""
+        if self.session.in_transaction():
+            return self.session.begin_nested()
+        return self.session.begin()
 
     @staticmethod
     def parse_lexical_query(query: CaseQuery) -> CaseTextQuery | None:
@@ -423,7 +538,7 @@ class CaseSearchService(BaseWorkspaceService):
                 request.case_id,
                 request.short_id,
                 request.parent_id,
-                case_addons_enabled and request.hierarchy == "top_level",
+                request.hierarchy == "top_level",
                 linked_row,
                 exclude_case_id,
             )
@@ -434,11 +549,26 @@ class CaseSearchService(BaseWorkspaceService):
                 search_term=request.search_term,
                 filters=filters,
             )
-        result_filters = filters
+        # Scoring is the expensive part of relevance order, and it grows with
+        # every match; a capped search ranks only the newest matches.
+        window_start = (
+            await relevance_window_start(
+                self.session,
+                workspace_id=self.workspace_id,
+                request=request,
+                filters=filters,
+            )
+            if ranks_newest_matches(request)
+            else None
+        )
+        ordinary_filters = filters
+        if window_start is not None:
+            ordinary_filters = [*filters, Case.created_at >= window_start]
+        result_filters = ordinary_filters
         if exact_match is not None:
             result_filters = [
                 Case.workspace_id == self.workspace_id,
-                sa.or_(sa.and_(*filters), exact_match.predicate),
+                sa.or_(sa.and_(*ordinary_filters), exact_match.predicate),
             ]
 
         include_case_addons = case_addons_enabled
@@ -459,6 +589,7 @@ class CaseSearchService(BaseWorkspaceService):
                     Case.status,
                     Case.priority,
                     Case.severity,
+                    Case.verdict,
                     Case.assignee_id,
                     Case.parent_id,
                     raiseload=True,
@@ -524,6 +655,9 @@ class CaseSearchService(BaseWorkspaceService):
         elif sort_column == "severity":
             enum_sort_values = CASE_SEVERITY_SORT_ORDER
             sort_attr = _enum_sort_expr(Case.severity, enum_sort_values)
+        elif sort_column == "verdict":
+            enum_sort_values = CASE_VERDICT_SORT_ORDER
+            sort_attr = _enum_sort_expr(Case.verdict, enum_sort_values, nullable=True)
         elif sort_column == "status":
             enum_sort_values = CASE_STATUS_SORT_ORDER
             sort_attr = _enum_sort_expr(Case.status, enum_sort_values)
@@ -547,20 +681,39 @@ class CaseSearchService(BaseWorkspaceService):
             else:
                 ordering = (sort_attr.desc(),)
         else:
+            # The paginator omits NULLS LAST for NOT NULL columns (created_at,
+            # updated_at, case_number). For created_at that lets
+            # ix_case_cursor_pagination supply the order; updated_at and
+            # case_number have no matching index. Computed keys can be NULL
+            # and keep NULLS LAST.
             if sort_direction == "asc":
-                ordering = (sort_attr.asc().nulls_last(), Case.id.asc())
+                ordering = (sort_attr.asc(), Case.id.asc())
             else:
-                ordering = (sort_attr.desc().nulls_last(), Case.id.desc())
+                ordering = (sort_attr.desc(), Case.id.desc())
 
         if exact_match is not None:
             ordering = (sa.case((exact_match.predicate, 0), else_=1).asc(), *ordering)
 
-        case_page = await paginate(
-            self.session,
-            stmt,
-            page=PageParams(limit=request.limit, cursor=request.cursor),
-            order_by=ordering,
-        )
+        index_plan: Mapping[str, str] = {}
+        if sort_column != "relevance" and request.search_term:
+            index_plan = TEXT_INDEX_PLAN
+            # A search that matches more than the cap fills a page within the
+            # first rows of the date index, so it may read the index in order
+            # (1.4 s became about 0.1 s at one million matches).
+            if (
+                request.cap_broad_matches
+                and request.search_mode is not None
+                and await matches_more_than_cap(self.session, filters)
+            ):
+                index_plan = {}
+        async with transaction_settings(self.session, index_plan):
+            case_page = await paginate(
+                self.session,
+                stmt,
+                page=PageParams(limit=request.limit, cursor=request.cursor),
+                order_by=ordering,
+                anchor=window_anchor(window_start),
+            )
         cases = case_page.items
 
         hydration_options: list[ExecutableOption] = [
@@ -582,8 +735,6 @@ class CaseSearchService(BaseWorkspaceService):
                     ),
                 ]
             )
-            if request.include_durations:
-                hydration_options.append(selectinload(Case.durations))
         selected_payloads: dict[uuid.UUID, dict[str, Any] | None] = {}
         if cases:
             # SQLAlchemy's identity map hydrates the already-paginated objects
@@ -619,6 +770,13 @@ class CaseSearchService(BaseWorkspaceService):
         # Fetch task counts and sub-case relationships for response hydration.
         task_counts = await self.get_task_counts([case.id for case in cases])
         hierarchies = await self.hierarchy.get_hierarchy(cases)
+        durations_by_case: dict[uuid.UUID, list[CaseDurationRead]] = {}
+        if include_case_addons and request.include_durations and cases:
+            durations_by_case = await CaseDurationService(
+                session=self.session, role=self.role
+            ).list_durations_for_cases(
+                cases, definition_ids=request.duration_definition_ids
+            )
 
         # Convert to CaseReadMinimal objects with tags and dropdown values
         case_items = []
@@ -630,7 +788,6 @@ class CaseSearchService(BaseWorkspaceService):
             ]
 
             dropdown_reads = []
-            duration_reads: list[CaseDurationRead] | None = None
             if include_case_addons:
                 # Dropdown values are already loaded via selectinload
                 dropdown_reads = [
@@ -647,12 +804,11 @@ class CaseSearchService(BaseWorkspaceService):
                     )
                     for dv in case.dropdown_values
                 ]
-            if include_case_addons and request.include_durations and case.durations:
-                # Durations are already loaded via selectinload
-                duration_reads = [
-                    CaseDurationRead.model_validate(d, from_attributes=True)
-                    for d in case.durations
-                ]
+            # None, not [], when nothing was computed, as the response did
+            # before durations were computed on read.
+            duration_reads: list[CaseDurationRead] | None = (
+                durations_by_case.get(case.id) or None
+            )
 
             payload: dict[str, Any] | None = None
             if payload_projection is not None:
@@ -677,6 +833,7 @@ class CaseSearchService(BaseWorkspaceService):
                     status=case.status,
                     priority=case.priority,
                     severity=case.severity,
+                    verdict=case.verdict,
                     assignee=UserRead.model_validate(
                         case.assignee, from_attributes=True
                     )
@@ -835,19 +992,24 @@ class CaseSearchService(BaseWorkspaceService):
         """Count the identical lexical predicate under the same execution limits."""
         _require_resolved_view(query)
         lexical = self.parse_lexical_query(query)
-        if lexical is None:
+        if lexical is None and not query.search_term:
             return await self._query_aggregates(
                 query,
                 case_addons_enabled=case_addons_enabled,
                 legacy_filters=legacy_filters,
             )
-        transaction = (
-            self.session.begin_nested()
-            if self.session.in_transaction()
-            else self.session.begin()
-        )
+        if lexical is None:
+            async with (
+                self._search_transaction(),
+                transaction_settings(self.session, SEARCH_PLANNER_SETTINGS),
+            ):
+                return await self._query_aggregates(
+                    query,
+                    case_addons_enabled=case_addons_enabled,
+                    legacy_filters=legacy_filters,
+                )
         async with (
-            transaction,
+            self._search_transaction(),
             case_search_execution_context(
                 self.session,
                 check_readiness=True,
@@ -870,7 +1032,11 @@ class CaseSearchService(BaseWorkspaceService):
         legacy_filters: Filter | None = None,
         lexical: CaseTextQuery | None = None,
     ) -> CaseSearchAggregateRead:
-        """Return exact status totals using the same matching predicates as rows."""
+        """Return status totals using the same matching predicates as rows.
+
+        With cap_broad_matches, a search_mode search counts at most
+        SEARCH_MATCH_CAP matches.
+        """
         filters = await self.prepare_query(
             query,
             case_addons_enabled=case_addons_enabled,
@@ -879,57 +1045,11 @@ class CaseSearchService(BaseWorkspaceService):
         )
         if query.match_none:
             filters.append(sa.false())
-        aggregate_stmt = select(
-            func.count(Case.id).label("total"),
-            func.coalesce(
-                func.sum(sa.case((Case.status == CaseStatus.NEW, 1), else_=0)),
-                0,
-            ).label("new"),
-            func.coalesce(
-                func.sum(sa.case((Case.status == CaseStatus.IN_PROGRESS, 1), else_=0)),
-                0,
-            ).label("in_progress"),
-            func.coalesce(
-                func.sum(sa.case((Case.status == CaseStatus.ON_HOLD, 1), else_=0)),
-                0,
-            ).label("on_hold"),
-            func.coalesce(
-                func.sum(sa.case((Case.status == CaseStatus.RESOLVED, 1), else_=0)),
-                0,
-            ).label("resolved"),
-            func.coalesce(
-                func.sum(sa.case((Case.status == CaseStatus.CLOSED, 1), else_=0)),
-                0,
-            ).label("closed"),
-            func.coalesce(
-                func.sum(sa.case((Case.status == CaseStatus.UNKNOWN, 1), else_=0)),
-                0,
-            ).label("unknown"),
-            func.coalesce(
-                func.sum(
-                    sa.case(
-                        (Case.status == CaseStatus.OTHER, 1),
-                        else_=0,
-                    )
-                ),
-                0,
-            ).label("other"),
-        )
-
-        for clause in filters:
-            aggregate_stmt = aggregate_stmt.where(clause)
-
-        row = (await self.session.execute(aggregate_stmt)).one()
-
-        return CaseSearchAggregateRead(
-            total=int(row.total or 0),
-            status_groups=CaseStatusGroupCounts(
-                new=int(row.new or 0),
-                in_progress=int(row.in_progress or 0),
-                on_hold=int(row.on_hold or 0),
-                resolved=int(row.resolved or 0),
-                closed=int(row.closed or 0),
-                unknown=int(row.unknown or 0),
-                other=int(row.other or 0),
-            ),
-        )
+        if lexical is not None and query.cap_broad_matches:
+            return await capped_status_counts(self.session, filters)
+        row = (
+            await self.session.execute(
+                select(*status_count_columns(Case.status)).where(*filters)
+            )
+        ).one()
+        return aggregate_read(row)

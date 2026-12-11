@@ -1,47 +1,43 @@
 "use client"
 
 import { useMemo } from "react"
-import {
-  foldersListFolders,
-  type WorkflowFolderRead,
-  type WorkflowReadMinimal,
-  workflowsListWorkflows,
-} from "@/client"
-import { useQuery } from "@/lib/query"
+import type { ResponseActionRead } from "@/client"
+import { useAllResponseActions } from "@/hooks/use-response-actions"
 
-/** A workflow the comment composer can offer as a `/` command. */
+/** A response action the comment composer can offer as a `/` command. */
 export interface CommentWorkflowItem {
+  /** Response action ID, sent as the comment's `response_action_id`. */
   id: string
   title: string
+  /** Workflow alias, the registry action name of an action, or the slug of an agent. */
   alias: string | null
-  /** Full folder path, e.g. `/Security/Incidents`, or null outside a folder. */
-  folderPath: string | null
+  kind: ResponseActionRead["kind"]
 }
 
-/** Join published workflows to their folders. */
+/** Keep the response actions a comment can run. */
 export function toCommentWorkflowItems(
-  workflows: WorkflowReadMinimal[],
-  folders: WorkflowFolderRead[]
+  responseActions: readonly ResponseActionRead[]
 ): CommentWorkflowItem[] {
-  const folderMap = new Map(folders.map((folder) => [folder.id, folder]))
-
-  // Publishing sets `version`. The trigger consumer fails a comment whose
-  // workflow has no published definition, so drafts are never offered.
-  const published = workflows.filter((workflow) => workflow.version != null)
-
-  return published.map((workflow) => {
-    const folder = workflow.folder_id ? folderMap.get(workflow.folder_id) : null
-    return {
-      id: workflow.id,
-      title: workflow.title,
-      alias: workflow.alias ?? null,
-      folderPath: folder?.path ?? null,
-    }
-  })
+  // The trigger consumer fails a comment whose workflow has no published
+  // definition or whose action or agent is gone, so neither is offered.
+  const runnable = responseActions.filter((item) =>
+    item.kind === "workflow"
+      ? item.workflow_published === true
+      : item.available !== false
+  )
+  return runnable.map((item) => ({
+    id: item.id,
+    title: item.title,
+    alias:
+      (item.kind === "workflow"
+        ? item.workflow_alias
+        : (item.action_name ?? item.agent)) ?? null,
+    kind: item.kind,
+  }))
 }
 
 /**
- * Workflows a comment can trigger, as flat selector items.
+ * Response actions a comment can trigger, as flat selector items.
  *
  * Fetches nothing while `enabled` is false so a composer without the case
  * add-ons entitlement or the `workflow:execute` scope makes no requests.
@@ -53,32 +49,13 @@ export function useCommentWorkflows(
   items: CommentWorkflowItem[]
   isLoading: boolean
 } {
-  const { data: workflows = [], isLoading: workflowsIsLoading } = useQuery({
-    queryKey: ["comment-workflows", workspaceId],
-    queryFn: async () => {
-      const response = await workflowsListWorkflows({
-        workspaceId,
-        limit: 0,
-      })
-      return response.items
-    },
-    enabled,
-    staleTime: 5 * 60 * 1000,
-  })
-  const { data: folders = [], isLoading: foldersIsLoading } = useQuery({
-    queryKey: ["comment-workflow-folders", workspaceId],
-    queryFn: async () => await foldersListFolders({ workspaceId }),
-    enabled,
-    staleTime: 5 * 60 * 1000,
-  })
-
-  const items = useMemo(
-    () => toCommentWorkflowItems(workflows, folders),
-    [folders, workflows]
+  const { responseActions, isLoading } = useAllResponseActions(
+    workspaceId,
+    enabled
   )
-
-  return {
-    items,
-    isLoading: workflowsIsLoading || foldersIsLoading,
-  }
+  const items = useMemo(
+    () => toCommentWorkflowItems(responseActions),
+    [responseActions]
+  )
+  return { items, isLoading }
 }

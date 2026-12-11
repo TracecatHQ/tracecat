@@ -81,7 +81,7 @@ async def get_variable_by_name(
 ) -> VariableRead:
     service = VariablesService(session, role=role)
     try:
-        variable = await service.get_variable_by_name(
+        variable = await service.read_variable_by_name(
             variable_name, environment=environment
         )
     except TracecatNotFoundError as exc:

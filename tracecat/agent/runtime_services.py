@@ -18,6 +18,7 @@ from tracecat.logger import logger
 from tracecat.temporal.worker_lifecycle import WorkerOwnedUvicornServer
 
 _mcp_server_task: asyncio.Task[None] | None = None
+_mcp_server: WorkerOwnedUvicornServer | None = None
 
 if TYPE_CHECKING:
     from tracecat.agent.runtime.claude_code.broker import ClaudeRuntimeBroker
@@ -46,7 +47,7 @@ async def _wait_for_socket(
 
 async def start_mcp_server() -> None:
     """Start the trusted MCP HTTP server on Unix socket."""
-    global _mcp_server_task
+    global _mcp_server, _mcp_server_task
 
     from tracecat.agent.common.config import TRUSTED_MCP_SOCKET_PATH
     from tracecat.agent.mcp.trusted_server import app
@@ -63,8 +64,8 @@ async def start_mcp_server() -> None:
         uds=str(socket_path),
         log_level="warning",
     )
-    server = WorkerOwnedUvicornServer(uvicorn_config)
-    _mcp_server_task = asyncio.create_task(server.serve())
+    _mcp_server = WorkerOwnedUvicornServer(uvicorn_config)
+    _mcp_server_task = asyncio.create_task(_mcp_server.serve())
 
     if not await _wait_for_socket(socket_path):
         await stop_mcp_server()
@@ -76,16 +77,23 @@ async def start_mcp_server() -> None:
 
 async def stop_mcp_server() -> None:
     """Stop the MCP server."""
-    global _mcp_server_task
+    global _mcp_server, _mcp_server_task
 
-    if _mcp_server_task:
-        logger.info("Stopping MCP server")
-        _mcp_server_task.cancel()
-        try:
-            await _mcp_server_task
-        except asyncio.CancelledError:
-            pass
-        _mcp_server_task = None
+    server, task = _mcp_server, _mcp_server_task
+    _mcp_server, _mcp_server_task = None, None
+    if task is None:
+        return
+    logger.info("Stopping MCP server")
+    # Cancelling serve() exits FastMCP's lifespan in another context.
+    if server is not None:
+        server.should_exit = True
+    try:
+        # On timeout, wait_for cancels the task and waits for it to finish.
+        await asyncio.wait_for(task, timeout=5)
+    except TimeoutError:
+        if not task.cancelled():
+            raise
+        logger.warning("MCP server did not stop within 5s; cancelled it")
 
 
 async def start_claude_runtime_broker() -> None:

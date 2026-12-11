@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: List properties
+  description: Read all existing properties for the specified object type and HubSpot account.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/properties/get-properties
+  namespace: tools.hubspot
+  name: list_properties
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    objectType:
+      type: str
+      description: The type of CRM object for which properties are being retrieved, such as 'contacts', 'companies', etc.
+    archived:
+      type: bool | None
+      description: Whether to return only results that have been archived.
+      default: null
+    dataSensitivity:
+      type: str | None
+      description: Filter properties based on data sensitivity level. Valid values are 'non_sensitive', 'sensitive', and 'highly_sensitive'. Defaults to 'non_sensitive'.
+      default: null
+    locale:
+      type: str | None
+      description: Specify the locale to retrieve properties in a particular language or regional format.
+      default: null
+    properties:
+      type: str | None
+      description: A comma-separated list of property names to include in the response.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/properties/2026-09/${{ FN.url_encode(inputs.objectType) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        archived: ${{ inputs.archived }}
+        dataSensitivity: ${{ inputs.dataSensitivity }}
+        locale: ${{ inputs.locale }}
+        properties: ${{ inputs.properties }}
+  returns: ${{ steps.request.result }}

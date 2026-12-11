@@ -24,6 +24,7 @@ import {
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
+  TraceDescription,
   TraceIcon,
   TraceLine,
   type TraceStatus,
@@ -58,8 +59,16 @@ export type ToolState =
   | LegacyToolState
   | InterruptedToolState
 
-/** How a tool line reads while running, after it succeeds, and after it fails. */
-export type ToolVerbs = { running: string; done: string; failed: string }
+/**
+ * How a tool line reads while running, after it succeeds, after it fails, and
+ * while it waits for approval.
+ */
+export type ToolVerbs = {
+  running: string
+  done: string
+  failed: string
+  approval?: string
+}
 
 const DEFAULT_TOOL_VERBS: ToolVerbs = {
   running: "Running",
@@ -73,6 +82,8 @@ export type ToolHeaderProps = {
   className?: string
   icon?: ReactNode
   state: ToolState
+  /** How many calls the line stands for, when it folds repeated calls. */
+  count?: number
 }
 
 /** How a tool state reads on its Trace line. */
@@ -88,7 +99,10 @@ function getToolLineStatus(
     case "input-available":
       return { status: "running", verb: verbs.running }
     case "approval-requested":
-      return { status: "pending", verb: "Waiting for approval to run" }
+      return {
+        status: "pending",
+        verb: verbs.approval ?? "Waiting for approval to run",
+      }
     case "output-error":
       return { status: "error", verb: verbs.failed }
     case "output-denied":
@@ -124,6 +138,7 @@ export const ToolHeader = ({
   state,
   icon,
   verbs,
+  count,
 }: ToolHeaderProps) => {
   const { status, verb } = getToolLineStatus(state, verbs)
 
@@ -139,6 +154,9 @@ export const ToolHeader = ({
         <TraceTitle>
           {verb} {title}
         </TraceTitle>
+        {count !== undefined && count > 1 ? (
+          <TraceDescription>×{count}</TraceDescription>
+        ) : null}
       </TraceLine>
     </TraceCollapsibleTrigger>
   )

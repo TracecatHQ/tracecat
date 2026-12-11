@@ -38,7 +38,15 @@ import {
   type ToolVerbs,
 } from "@/components/ai-elements/tool"
 import { ApprovalRequestPart } from "@/components/chat/approval-request-part"
+import { AgentReplyText } from "@/components/chat/artifact-mention"
+import {
+  getResourceToolDisplay,
+  ResourceToolName,
+  type ResourceToolNames,
+  useResourceToolNames,
+} from "@/components/chat/resource-tool-display"
 import { SmoothResponse } from "@/components/chat/smooth-response"
+import { UserBubble } from "@/components/chat/user-bubble"
 import { getIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import {
@@ -56,14 +64,19 @@ import {
 import { useSubagentTranscript } from "@/hooks/use-subagent-stream"
 import {
   CANCELLED_DATA_PART_TYPE,
+  CHANNEL_MESSAGE_DATA_PART_TYPE,
   type CompactionData,
   collectInterruptedToolCallIds,
+  getChannelMessageData,
   getCompactionData,
+  getMessageAuthorId,
+  getMessageAuthorName,
   getToolDenial,
   getUserMessageData,
   isApprovalCardArray,
   isInterruptArtifactError,
   isUserPrompt,
+  type MessageActor,
   type ToolDenial,
   USER_MESSAGE_DATA_PART_TYPE,
 } from "@/lib/chat"
@@ -96,6 +109,10 @@ type MessagePartProps = {
   onSubmitApprovals?: (decisions: ApprovalDecision[]) => Promise<string[]>
   /** How long a reloaded thought took, from history timestamps. */
   reasoningSeconds?: number
+  /** Who sent a user message, when recorded. */
+  author?: MessageActor | null
+  /** The viewer wrote this user message. */
+  own?: boolean
 }
 
 type DerivedToolState = {
@@ -159,8 +176,11 @@ export function MessagePart({
   interruptedToolCallIds = EMPTY_INTERRUPTED_TOOL_CALL_IDS,
   onSubmitApprovals,
   reasoningSeconds,
+  author = null,
+  own = false,
 }: MessagePartProps) {
   const { expandSteps } = useChatVerbosityPolicy()
+  const resourceToolNames = useResourceToolNames()
   // Steps remount on a level change, since defaultOpen applies only on mount.
   const stepKey = `${id}-${partIdx}-${expandSteps ? "open" : "folded"}`
 
@@ -213,22 +233,52 @@ export function MessagePart({
     const message = getUserMessageData(part.data)
     if (!message) return null
     return (
-      <Message key={`${id}-${partIdx}`} from="user">
-        <MessageContent variant="flat">
-          <SmoothResponse text={message.text} animate={false} />
-        </MessageContent>
-      </Message>
+      <UserBubble
+        key={`${id}-${partIdx}`}
+        text={message.text}
+        channelMessage={message.channelMessage}
+        author={author}
+        own={own}
+      />
+    )
+  }
+
+  if (part.type === CHANNEL_MESSAGE_DATA_PART_TYPE) {
+    const channelMessage = getChannelMessageData(part.data)
+    if (!channelMessage) return null
+    return (
+      <UserBubble
+        key={`${id}-${partIdx}`}
+        text={channelMessage.text}
+        channelMessage={channelMessage}
+        author={author}
+        own={own}
+      />
+    )
+  }
+
+  if (part.type === "text" && role === "user") {
+    return (
+      <UserBubble
+        key={`${id}-${partIdx}`}
+        text={part.text}
+        channelMessage={null}
+        author={author}
+        own={own}
+      />
     )
   }
 
   if (part.type === "text") {
+    const animate = status === "streaming" && isLastMessage
     return (
       <Message key={`${id}-${partIdx}`} from={role}>
         <MessageContent variant="flat">
-          <SmoothResponse
-            text={part.text}
-            animate={status === "streaming" && isLastMessage}
-          />
+          {role === "assistant" ? (
+            <AgentReplyText text={part.text} animate={animate} />
+          ) : (
+            <SmoothResponse text={part.text} animate={animate} />
+          )}
         </MessageContent>
       </Message>
     )
@@ -270,7 +320,7 @@ export function MessagePart({
         />
       )
     }
-    const display = getToolDisplay(toolName, part.input)
+    const display = getToolDisplay(toolName, part.input, resourceToolNames)
     const visibleErrorText =
       typeof errorText === "string" ? errorText : undefined
     let content: ReactNode
@@ -307,6 +357,9 @@ export function MessagePart({
               {display.fullCommand}
             </pre>
           ) : null}
+          {display.isResourceTool ? (
+            <ResourceToolName toolName={toolName} />
+          ) : null}
           {display.isCommand ? null : <ToolInput input={part.input} />}
           {content}
         </ToolContent>
@@ -319,9 +372,13 @@ export function MessagePart({
 
 type MessagePartsProps = Omit<
   MessagePartProps,
-  "part" | "partIdx" | "id" | "role"
+  "part" | "partIdx" | "id" | "role" | "author" | "own"
 > & {
-  message: Pick<UIMessage, "id" | "role" | "parts">
+  message: Pick<UIMessage, "id" | "role" | "parts" | "metadata">
+  /** Label web prompts with their author; only shared sessions need it. */
+  showAuthor?: boolean
+  /** The viewer's user ID, so their own messages drop the avatar. */
+  currentUserId?: string | null
 }
 
 type IndexedPart = { part: UIMessage["parts"][number]; partIdx: number }
@@ -414,6 +471,104 @@ function visibleActivity(
   return parts.filter(({ part }) => !isInternalTool(part))
 }
 
+/** A step the verbosity level draws nothing for, such as tool search. */
+export function isHiddenInternalTool(
+  part: UIMessage["parts"][number],
+  policy: ChatVerbosityPolicy
+): boolean {
+  return !policy.showInternalTools && isInternalTool(part)
+}
+
+/** The tool a step calls, when repeated calls to it can fold into one line. */
+export function getToolRunKey(part: UIMessage["parts"][number]): string | null {
+  if (!isToolUIPart(part) || isInternalTool(part)) {
+    return null
+  }
+  const toolName = reconstructActionType(getToolName(part))
+  return toolName === SUBAGENT_TOOL_NAME ? null : toolName
+}
+
+/**
+ * Whether a call can fold into a run. Calls waiting on or answered by a
+ * decision, and calls a stop interrupted, stay on their own line.
+ */
+export function isToolRunFoldable(
+  part: UIMessage["parts"][number],
+  turnCancelled: boolean,
+  interruptedToolCallIds: ReadonlySet<string>
+): boolean {
+  if (!isToolUIPart(part)) {
+    return false
+  }
+  const { state } = deriveToolState(part, turnCancelled, interruptedToolCallIds)
+  return (
+    state !== "approval-requested" &&
+    state !== "approval-responded" &&
+    state !== "output-denied" &&
+    state !== "output-interrupted"
+  )
+}
+
+/** One tool call in a run, with whether its turn was cancelled. */
+export type ToolRunCall = { part: ToolPart; turnCancelled: boolean }
+
+/** The run's state: any call in flight, else any failure, else the last call's. */
+function getToolRunState(
+  calls: ToolRunCall[],
+  interruptedToolCallIds: ReadonlySet<string>
+): ToolState {
+  const states = calls.map(
+    ({ part, turnCancelled }) =>
+      deriveToolState(part, turnCancelled, interruptedToolCallIds).state
+  )
+  return (
+    states.find(
+      (state) => state === "input-streaming" || state === "input-available"
+    ) ??
+    states.find((state) => state === "output-error") ??
+    states[states.length - 1]
+  )
+}
+
+/**
+ * Consecutive calls to the same tool, folded into one line that expands into
+ * each call. Folded by default; the verbose level opens it.
+ */
+export function ToolRun({
+  calls,
+  interruptedToolCallIds = EMPTY_INTERRUPTED_TOOL_CALL_IDS,
+  children,
+}: {
+  calls: ToolRunCall[]
+  interruptedToolCallIds?: ReadonlySet<string>
+  children: ReactNode
+}) {
+  const { expandSteps } = useChatVerbosityPolicy()
+  const resourceToolNames = useResourceToolNames()
+  const toolName = reconstructActionType(getToolName(calls[0].part))
+  const display = getToolDisplay(toolName, undefined, resourceToolNames)
+  return (
+    <Trace className="py-1">
+      <Tool
+        key={expandSteps ? "open" : "folded"}
+        defaultOpen={expandSteps}
+        data-testid="tool-run"
+      >
+        <ToolHeader
+          title={display.title || toolName}
+          verbs={display.verbs}
+          state={getToolRunState(calls, interruptedToolCallIds)}
+          icon={display.icon}
+          count={calls.length}
+        />
+        <ToolContent className="ml-0 space-y-0 border-l-0 pl-6">
+          {children}
+        </ToolContent>
+      </Tool>
+    </Trace>
+  )
+}
+
 /**
  * One message's parts. Text, approvals, and markers render in place; the
  * agent's steps between them fold into a Trace whose detail follows the
@@ -427,11 +582,19 @@ export function MessageParts({
   interruptedToolCallIds = EMPTY_INTERRUPTED_TOOL_CALL_IDS,
   onSubmitApprovals,
   reasoningSeconds,
+  showAuthor = false,
+  currentUserId = null,
 }: MessagePartsProps) {
   const policy = useChatVerbosityPolicy()
   const groups = useMemo(() => groupParts(message.parts), [message.parts])
 
   function renderPart({ part, partIdx }: IndexedPart) {
+    const sender = partSender(part, message)
+    const author = showAuthor ? webActor(sender) : null
+    const own =
+      showAuthor &&
+      currentUserId !== null &&
+      getMessageAuthorId(sender) === currentUserId
     return (
       <MemoizedMessagePart
         key={`${message.id}-${part.type}-${partIdx}`}
@@ -445,6 +608,8 @@ export function MessageParts({
         interruptedToolCallIds={interruptedToolCallIds}
         onSubmitApprovals={onSubmitApprovals}
         reasoningSeconds={reasoningSeconds}
+        author={author}
+        own={own}
       />
     )
   }
@@ -801,10 +966,26 @@ type ToolDisplay = {
   isCommand?: boolean
   /** A command the title cuts short, shown whole above its output. */
   fullCommand?: string
+  /** A tool generated for a bound table or case; its raw name shows once opened. */
+  isResourceTool?: boolean
 }
 
-/** How a tool line reads: commands and file tools name what they act on. */
-function getToolDisplay(toolName: string, input: unknown): ToolDisplay {
+/** How a tool line reads: commands, file and resource tools name what they act on. */
+function getToolDisplay(
+  toolName: string,
+  input: unknown,
+  resourceToolNames: ResourceToolNames
+): ToolDisplay {
+  const resourceTool = getResourceToolDisplay(
+    toolName,
+    input,
+    resourceToolNames,
+    TOOL_ICON_PROPS
+  )
+  if (resourceTool) {
+    const { title, icon, verbs } = resourceTool
+    return { title, icon, verbs, isResourceTool: true }
+  }
   const record = asInputRecord(input)
   const command =
     toolName === "Bash" ? getNonEmptyString(record?.command) : null
@@ -899,7 +1080,9 @@ export const MemoizedMessagePart = memo(MessagePart, (prev, next) => {
     prev.turnCancelled !== next.turnCancelled ||
     prev.interruptedToolCallIds !== next.interruptedToolCallIds ||
     prev.onSubmitApprovals !== next.onSubmitApprovals ||
-    prev.reasoningSeconds !== next.reasoningSeconds
+    prev.reasoningSeconds !== next.reasoningSeconds ||
+    !sameActor(prev.author, next.author) ||
+    prev.own !== next.own
   ) {
     return false
   }
@@ -936,3 +1119,30 @@ export const MemoizedMessagePart = memo(MessagePart, (prev, next) => {
   return prevPart === nextPart
 })
 MemoizedMessagePart.displayName = "MessagePart"
+
+/** A message that joined the turn names its own sender, as a prompt does. */
+function partSender(
+  part: UIMessage["parts"][number],
+  message: Pick<UIMessage, "role" | "metadata">
+): unknown {
+  if (part.type === USER_MESSAGE_DATA_PART_TYPE) return part.data
+  if (message.role === "user") return message.metadata
+  return null
+}
+
+/** A message's recorded author, labelled as a Tracecat member. */
+function webActor(metadata: unknown): MessageActor | null {
+  const name = getMessageAuthorName(metadata)
+  return name ? { name, fromSlack: false, linked: true } : null
+}
+
+function sameActor(
+  a: MessageActor | null | undefined,
+  b: MessageActor | null | undefined
+): boolean {
+  return (
+    a?.name === b?.name &&
+    a?.fromSlack === b?.fromSlack &&
+    a?.linked === b?.linked
+  )
+}

@@ -1,0 +1,108 @@
+type: action
+definition:
+  title: List user-based security group assignments
+  description: "Get Workday accounts and their assigned user-based security groups, filtered by account user name or security group name."
+  display_group: Workday
+  doc_url: https://community.workday.com/sites/default/files/file-hosting/productionapi/Human_Resources/v47.1/Get_User-Based_Security_Group_Assignments.html
+  namespace: tools.workday
+  name: list_user_based_security_group_assignments
+  secrets:
+  - type: oauth
+    provider_id: workday
+    grant_type: authorization_code
+  expects:
+    Workday_Account_User_Name:
+      type: str | None
+      description: "Workday Account Name used in the Request Criteria for Assign User-Based Security Groups Request."
+      default: null
+    User_Based_Security_Group_Name:
+      type: str | None
+      description: "User-Based Security Group Name in the Request Criteria. Use instead of Workday_Account_User_Name to list a group's members."
+      default: null
+    As_Of_Entry_DateTime:
+      type: str | None
+      description: "The date and time the data was entered into the system (entry moment), e.g. 2026-01-01T00:00:00Z."
+      default: null
+    Page:
+      type: int | None
+      description: "Page number of results to return. If you set Page, also set As_Of_Entry_DateTime so the result set stays the same between requests."
+      default: null
+    Count:
+      type: int | None
+      description: "Number of results to return per page. Workday returns 100 results per page by default."
+      default: null
+    Include_User_Based_Security_Group_Assignment_Data:
+      type: bool | None
+      description: "Boolean flag to indicate include or not the User-Based Security Groups assigned to the Workday Account."
+      default: null
+    base_url:
+      type: str | None
+      description: Workday services host, e.g. https://wd2-impl-services1.workday.com. Defaults to the `workday.base_url` workspace variable.
+      default: null
+    tenant:
+      type: str | None
+      description: Workday tenant name. Defaults to the `workday.tenant` workspace variable.
+      default: null
+  steps:
+  - ref: build_envelope
+    action: core.script.run_python
+    args:
+      inputs:
+        Workday_Account_User_Name: ${{ inputs.Workday_Account_User_Name }}
+        User_Based_Security_Group_Name: ${{ inputs.User_Based_Security_Group_Name }}
+        As_Of_Entry_DateTime: ${{ inputs.As_Of_Entry_DateTime }}
+        Page: ${{ inputs.Page }}
+        Count: ${{ inputs.Count }}
+        Include_User_Based_Security_Group_Assignment_Data: ${{ inputs.Include_User_Based_Security_Group_Assignment_Data }}
+      # SOAP requires an XML envelope; values are XML-escaped here.
+      script: |
+        from xml.sax.saxutils import escape, quoteattr
+
+        NS = "urn:com.workday/bsvc"
+        VERSION = "v47.1"
+        SECTIONS = {'Request_Criteria': [('Workday_Account_User_Name', 'Workday_Account_User_Name'), ('User_Based_Security_Group_Name', 'User-Based_Security_Group_Name')], 'Response_Filter': [('As_Of_Entry_DateTime', 'As_Of_Entry_DateTime'), ('Page', 'Page'), ('Count', 'Count')], 'Response_Group': [('Include_User_Based_Security_Group_Assignment_Data', 'Include_User-Based_Security_Group_Assignment_Data')]}
+
+
+        def value(v):
+            if isinstance(v, bool):
+                return "true" if v else "false"
+            return escape(str(v))
+
+
+        def main(Workday_Account_User_Name, User_Based_Security_Group_Name, As_Of_Entry_DateTime, Page, Count, Include_User_Based_Security_Group_Assignment_Data):
+            values = {"Workday_Account_User_Name": Workday_Account_User_Name, "User_Based_Security_Group_Name": User_Based_Security_Group_Name, "As_Of_Entry_DateTime": As_Of_Entry_DateTime, "Page": Page, "Count": Count, "Include_User_Based_Security_Group_Assignment_Data": Include_User_Based_Security_Group_Assignment_Data}
+            parts = []
+            for section, fields in SECTIONS.items():
+                inner = []
+                for name, wire in fields:
+                    v = values[name]
+                    if v is None or wire.startswith("@"):
+                        continue
+                    attrs = "".join(
+                        f" bsvc:{w[1:]}={quoteattr(str(values[n]))}"
+                        for n, w in fields
+                        if w.startswith("@") and values[n] is not None
+                    )
+                    if section == "Request_References":
+                        inner.append(f"<bsvc:Workday_Account_Reference><bsvc:{wire}{attrs}>{value(v)}</bsvc:{wire}></bsvc:Workday_Account_Reference>")
+                    else:
+                        inner.append(f"<bsvc:{wire}>{value(v)}</bsvc:{wire}>")
+                if inner:
+                    parts.append(f"<bsvc:{section}>{''.join(inner)}</bsvc:{section}>")
+            return (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" '
+                f'xmlns:bsvc="{NS}"><soapenv:Header/><soapenv:Body>'
+                f'<bsvc:Get_Assign_User-Based_Security_Groups_Request bsvc:version="{VERSION}">{"".join(parts)}</bsvc:Get_Assign_User-Based_Security_Groups_Request>'
+                "</soapenv:Body></soapenv:Envelope>"
+            )
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.workday.base_url }}/ccx/service/${{ inputs.tenant || VARS.workday.tenant }}/Human_Resources/v47.1
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.workday_oauth.WORKDAY_USER_TOKEN }}
+        Content-Type: text/xml; charset=utf-8
+      content: ${{ steps.build_envelope.result }}
+  returns: ${{ steps.request.result }}

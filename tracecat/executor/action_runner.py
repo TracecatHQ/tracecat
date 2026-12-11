@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import math
 import os
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -37,11 +39,19 @@ from tracecat_ee.tunnels.routing import (
 )
 
 from tracecat import config
+from tracecat.concurrency import (
+    get_blocking_io_executor,
+    run_blocking_rejoin_on_cancel,
+)
 from tracecat.contexts import ctx_secret_masks
 from tracecat.executor.action_gateway.config import (
     ACTION_GATEWAY_SANDBOX_SOCKET,
     action_gateway_socket_path,
 )
+from tracecat.executor.action_gateway.error_tracker import (
+    confirm_platform_gateway_unavailable,
+)
+from tracecat.executor.platform_errors import ActionGatewayUnavailableError
 from tracecat.executor.registry_artifacts import RegistryArtifactCache
 from tracecat.executor.schemas import (
     ExecutorActionErrorInfo,
@@ -56,6 +66,7 @@ from tracecat.observability.otel import platform_span, record_platform_span
 from tracecat.outbound import TUNNEL_PROXY_ENV
 from tracecat.sandbox.cgroup import sandbox_cgroup
 from tracecat.sandbox.exceptions import (
+    SandboxInfrastructureError,
     raise_for_sandbox_error_code,
     sandbox_resource_limit_message,
 )
@@ -126,6 +137,12 @@ def _get_site_packages_dir() -> Path | None:
 # Keeps the whole message under the 2048-char cap that
 # EventFailure.sanitize_error_text applies before the UI sees it.
 _WORKLOAD_STDERR_MESSAGE_CHARS = 1900
+
+# Signals indicating host termination/eviction of the outer direct subprocess
+# rather than workload crashes such as SIGABRT or SIGSEGV.
+_DIRECT_HOST_TERMINATION_RETURNCODES = frozenset(
+    {-signal.SIGTERM, -signal.SIGKILL, -signal.SIGINT}
+)
 
 
 def _sandbox_failure_message(
@@ -294,8 +311,10 @@ class ActionRunner:
         """
         timeout = timeout or config.TRACECAT__EXECUTOR_CLIENT_TIMEOUT
 
-        # Create temporary directory for file-based IPC
-        job_dir = Path(tempfile.mkdtemp(prefix="tracecat_action_"))
+        # Track the job directory in a shared container so cleanup still runs if
+        # cancellation arrives while preparation is executing in a worker thread.
+        job_dir_ref: list[Path] = []
+        minimal_runner_src = Path(__file__).with_name("minimal_runner.py")
 
         try:
             with platform_span("tracecat.action.sandbox.prepare"):
@@ -316,17 +335,23 @@ class ActionRunner:
                     timeout + config.TRACECAT__EXECUTOR_SUBPROCESS_STARTUP_GRACE
                 )
 
-                # Write input JSON to job directory
-                input_json = to_json(payload)
-                input_path = job_dir / "input.json"
-                input_path.write_bytes(input_json)
+                def _prepare_job_dir() -> Path:
+                    created = Path(tempfile.mkdtemp(prefix="tracecat_action_"))
+                    job_dir_ref.append(created)
+                    input_json = to_json(payload)
+                    (created / "input.json").write_bytes(input_json)
+                    shutil.copy2(minimal_runner_src, created / "minimal_runner.py")
+                    return created
 
-                # Copy minimal_runner.py to job directory
-                from tracecat.executor import minimal_runner as minimal_runner_module
-
-                minimal_runner_src = Path(minimal_runner_module.__file__)
-                minimal_runner_dst = job_dir / "minimal_runner.py"
-                shutil.copy2(minimal_runner_src, minimal_runner_dst)
+                try:
+                    job_dir = await run_blocking_rejoin_on_cancel(
+                        _prepare_job_dir,
+                        executor=get_blocking_io_executor(),
+                    )
+                except OSError as exc:
+                    raise SandboxInfrastructureError(
+                        "Failed to prepare action sandbox job directory"
+                    ) from exc
 
                 # Build environment variables for sandbox (untrusted mode only)
                 # NOTE: DB credentials are intentionally NOT passed
@@ -395,7 +420,13 @@ class ActionRunner:
 
             # Execute in sandbox
             start_time = time.monotonic()
-            executor = NsjailExecutor(cgroup_mount=sandbox_cgroup())
+            try:
+                cgroup_mount = sandbox_cgroup()
+            except (RuntimeError, OSError) as exc:
+                raise SandboxInfrastructureError(
+                    "Sandbox cgroup v2 delegation is unavailable"
+                ) from exc
+            executor = NsjailExecutor(cgroup_mount=cgroup_mount)
             result = await executor.execute_action(job_dir, sandbox_config)
             elapsed_ms = (time.monotonic() - start_time) * 1000
             logger.info(
@@ -410,14 +441,21 @@ class ActionRunner:
             if result.success:
                 return result.output
 
-            raise_for_sandbox_error_code(
-                result.error_code,
-                _sandbox_failure_message(
+            if result.error_code is SandboxErrorCode.PLATFORM_GATEWAY_UNAVAILABLE:
+                if await confirm_platform_gateway_unavailable(
+                    executor_token=resolved_context.executor_token,
+                    socket_path=action_gateway_socket,
+                ):
+                    raise ActionGatewayUnavailableError()
+            else:
+                raise_for_sandbox_error_code(
                     result.error_code,
-                    stderr=result.stderr,
-                    mask_values=secret_projection.mask_values,
-                ),
-            )
+                    _sandbox_failure_message(
+                        result.error_code,
+                        stderr=result.stderr,
+                        mask_values=secret_projection.mask_values,
+                    ),
+                )
 
             # Handle error from sandbox
             if result.error:
@@ -444,15 +482,27 @@ class ActionRunner:
             )
 
         finally:
-            # Delete before tracing: input.json holds resolved secrets, so its
-            # removal must never depend on the telemetry path.
-            cleanup_started_ns = time.time_ns()
-            shutil.rmtree(job_dir, ignore_errors=True)
-            record_platform_span(
-                "tracecat.action.sandbox.cleanup",
-                start_time_ns=cleanup_started_ns,
-                end_time_ns=time.time_ns(),
-            )
+            if job_dir_ref:
+                # Delete before tracing: input.json holds resolved secrets, so its
+                # removal must never depend on the telemetry path.
+                cleanup_started_ns = time.time_ns()
+                target_job_dir = job_dir_ref[0]
+                try:
+                    await run_blocking_rejoin_on_cancel(
+                        functools.partial(
+                            shutil.rmtree, target_job_dir, ignore_errors=True
+                        ),
+                        executor=get_blocking_io_executor(),
+                    )
+                except RuntimeError:
+                    # Fallback if the offload pool is already shut down during
+                    # teardown so secret-bearing job_dir is still removed.
+                    shutil.rmtree(target_job_dir, ignore_errors=True)
+                record_platform_span(
+                    "tracecat.action.sandbox.cleanup",
+                    start_time_ns=cleanup_started_ns,
+                    end_time_ns=time.time_ns(),
+                )
 
     async def _execute_direct(
         self,
@@ -479,7 +529,10 @@ class ActionRunner:
             masks = ctx_secret_masks.get()
             payload["secret_mask_values"] = sorted(masks.values) if masks else []
         payload["timeout_seconds"] = timeout
-        input_json = to_json(payload)
+        input_json = await run_blocking_rejoin_on_cancel(
+            functools.partial(to_json, payload),
+            executor=get_blocking_io_executor(),
+        )
         # The runner times the function call; this only backstops startup and
         # serialization around it.
         hard_timeout = timeout + config.TRACECAT__EXECUTOR_SUBPROCESS_STARTUP_GRACE
@@ -521,15 +574,11 @@ class ActionRunner:
         minimal_runner_path = Path(minimal_runner_module.__file__)
         try:
             command = _direct_subprocess_command(minimal_runner_path)
-        except RuntimeError as e:
-            logger.error("Failed to prepare direct action subprocess", error=str(e))
-            return ExecutorActionErrorInfo(
-                type="SubprocessError",
-                message=str(e),
-                action_name=input.task.action,
-                filename="<subprocess>",
-                function="execute_action",
-            )
+        except RuntimeError as exc:
+            logger.error("Failed to prepare direct action subprocess", error=str(exc))
+            raise SandboxInfrastructureError(
+                "Direct action subprocess isolation is unavailable"
+            ) from exc
 
         logger.debug(
             "Executing action in subprocess",
@@ -538,14 +587,19 @@ class ActionRunner:
         )
 
         start_time = time.monotonic()
-        proc = await asyncio.create_subprocess_exec(
-            *command,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-            start_new_session=True,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *command,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise SandboxInfrastructureError(
+                "Failed to start direct action subprocess"
+            ) from exc
 
         try:
             stdout, stderr = await communicate_process_group(
@@ -578,7 +632,20 @@ class ActionRunner:
                 filename="<subprocess>",
                 function="execute_action",
             )
-        # Check for subprocess crash
+        # Check for host termination signals vs workload crashes/exits.
+        if (
+            proc.returncode is None
+            or proc.returncode in _DIRECT_HOST_TERMINATION_RETURNCODES
+        ):
+            logger.error(
+                "Subprocess terminated by host signal",
+                action=input.task.action,
+                returncode=proc.returncode,
+                stderr_bytes=len(stderr),
+            )
+            raise SandboxInfrastructureError(
+                "Direct action subprocess was terminated by the host"
+            )
         if proc.returncode != 0:
             logger.error(
                 "Subprocess failed",
@@ -596,7 +663,10 @@ class ActionRunner:
 
         # Parse result from stdout. Child-controlled bytes are never logged.
         try:
-            result_data = orjson.loads(stdout)
+            result_data = await run_blocking_rejoin_on_cancel(
+                functools.partial(orjson.loads, stdout),
+                executor=get_blocking_io_executor(),
+            )
         except orjson.JSONDecodeError as e:
             logger.error(
                 "Failed to parse subprocess output",
@@ -615,6 +685,17 @@ class ActionRunner:
         # Handle success or error
         if result_data.get("success"):
             return result_data["result"]
+
+        if (
+            result_data.get("error_code")
+            == SandboxErrorCode.PLATFORM_GATEWAY_UNAVAILABLE
+            and resolved_context is not None
+            and await confirm_platform_gateway_unavailable(
+                executor_token=resolved_context.executor_token,
+                socket_path=action_gateway_socket_path(),
+            )
+        ):
+            raise ActionGatewayUnavailableError()
 
         # Reconstruct error info
         error_data = result_data.get("error")

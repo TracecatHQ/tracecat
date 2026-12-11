@@ -22,18 +22,16 @@ from tracecat.auth.mfa.constants import (
     ORG_MFA_REQUIRED_KEY,
     PLATFORM_ADMIN_MFA_REQUIRED_KEY,
 )
-from tracecat.db.engine import get_async_session_auth_context_manager
+from tracecat.db.engine import SupportsExecute, get_async_session_auth_context_manager
 from tracecat.db.models import (
     AccessToken,
-    OrganizationMembership,
     PlatformSetting,
     User,
     WebAuthnCredential,
 )
 from tracecat.exceptions import TracecatValidationError
-from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
-from tracecat.settings.service import get_setting_from_bypass_session
+from tracecat.settings.service import any_user_org_setting_true
 
 
 class SessionMfaState(StrEnum):
@@ -55,18 +53,6 @@ class SessionMfaState(StrEnum):
 
 
 @alru_cache(ttl=MFA_POLICY_CACHE_TTL_SECONDS)
-async def org_requires_mfa(organization_id: OrganizationID) -> bool:
-    async with get_async_session_auth_context_manager() as session:
-        value = await get_setting_from_bypass_session(
-            ORG_MFA_REQUIRED_KEY,
-            organization_id=organization_id,
-            session=session,
-            default=False,
-        )
-    return value is True
-
-
-@alru_cache(ttl=MFA_POLICY_CACHE_TTL_SECONDS)
 async def platform_admin_requires_mfa() -> bool:
     async with get_async_session_auth_context_manager() as session:
         result = await session.execute(
@@ -85,29 +71,20 @@ async def platform_admin_requires_mfa() -> bool:
 
 
 @alru_cache(ttl=MFA_POLICY_CACHE_TTL_SECONDS, maxsize=4096)
-async def _user_organization_ids(user_id: uuid.UUID) -> tuple[OrganizationID, ...]:
+async def _org_policy_requires_mfa(user_id: uuid.UUID) -> bool:
+    """Whether any organization ``user_id`` belongs to requires a security key."""
     async with get_async_session_auth_context_manager() as session:
-        result = await session.execute(
-            select(OrganizationMembership.organization_id).where(
-                OrganizationMembership.user_id == user_id
-            )
+        return await any_user_org_setting_true(
+            ORG_MFA_REQUIRED_KEY,
+            user_id=user_id,
+            session=session,
         )
-        return tuple(result.scalars().all())
 
 
 def clear_mfa_policy_cache() -> None:
     """Make committed policy or membership changes visible to the next request."""
-    org_requires_mfa.cache_clear()
     platform_admin_requires_mfa.cache_clear()
-    _user_organization_ids.cache_clear()
-
-
-async def _org_policy_requires_mfa(user_id: uuid.UUID) -> bool:
-    """Whether any organization ``user_id`` belongs to requires a security key."""
-    for organization_id in await _user_organization_ids(user_id):
-        if await org_requires_mfa(organization_id):
-            return True
-    return False
+    _org_policy_requires_mfa.cache_clear()
 
 
 async def mfa_required_by_policy(user: User) -> bool:
@@ -125,7 +102,13 @@ def platform_admin_mfa_bypassed(user: User) -> bool:
     return user.is_superuser and config.TRACECAT__PLATFORM_ADMIN_MFA_BYPASS
 
 
-async def user_has_credentials(session: AsyncSession, user_id: uuid.UUID) -> bool:
+async def user_has_credentials(session: SupportsExecute, user_id: uuid.UUID) -> bool:
+    """Whether ``user_id`` has at least one enrolled WebAuthn security key.
+
+    Always reads committed database state directly (never process-locally cached)
+    so enrolling a first key on one API worker enforces MFA immediately on every
+    other worker, including step-up and recovery-code endpoints.
+    """
     result = await session.execute(
         select(exists().where(WebAuthnCredential.user_id == user_id))
     )
@@ -133,7 +116,11 @@ async def user_has_credentials(session: AsyncSession, user_id: uuid.UUID) -> boo
 
 
 async def get_session_mfa_state(
-    session: AsyncSession, user: User, access_token: AccessToken
+    session: AsyncSession,
+    user: User,
+    access_token: AccessToken,
+    *,
+    has_credentials: bool | None = None,
 ) -> SessionMfaState:
     if access_token.mfa_verified_at is not None:
         return SessionMfaState.VERIFIED
@@ -143,7 +130,12 @@ async def get_session_mfa_state(
         user.id
     ):
         return SessionMfaState.NOT_REQUIRED
-    if await user_has_credentials(session, user.id):
+    enrolled = (
+        has_credentials
+        if has_credentials is not None
+        else await user_has_credentials(session, user.id)
+    )
+    if enrolled:
         return SessionMfaState.CHALLENGE_REQUIRED
     if await mfa_required_by_policy(user):
         return SessionMfaState.ENROLLMENT_REQUIRED

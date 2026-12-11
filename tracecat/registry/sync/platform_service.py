@@ -19,7 +19,7 @@ class PlatformRegistrySyncError(RegistryError):
     """Raised when platform registry sync fails."""
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class PlatformSyncResult(BaseSyncResult[PlatformRegistryVersion]):
     """Result of a platform registry sync operation."""
 

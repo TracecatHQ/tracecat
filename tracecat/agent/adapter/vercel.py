@@ -35,6 +35,7 @@ from claude_agent_sdk.types import (
 from pydantic_core import to_json
 
 from tracecat.agent.approvals.enums import ApprovalStatus
+from tracecat.agent.channels.messages import ChannelMessage
 from tracecat.agent.common.stream_types import (
     StreamEventType,
     ToolCallContent,
@@ -47,6 +48,7 @@ from tracecat.agent.common.tool_inputs import (
 )
 from tracecat.agent.mcp.metadata import strip_proxy_tool_metadata
 from tracecat.agent.mcp.utils import normalize_mcp_tool_name
+from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.stream.events import (
     StreamDelta,
     StreamEnd,
@@ -61,6 +63,7 @@ from tracecat.chat.constants import (
     APPROVAL_DATA_PART_TYPE,
     APPROVAL_REQUEST_HEADER,
     CANCELLED_DATA_PART_TYPE,
+    CHANNEL_MESSAGE_DATA_PART_TYPE,
     COMPACTION_DATA_PART_TYPE,
     USER_MESSAGE_DATA_PART_TYPE,
 )
@@ -975,13 +978,20 @@ class VercelStreamContext:
 
             case StreamEventType.USER_MESSAGE:
                 message_id = (event.metadata or {}).get("id")
-                yield DataEventPayload(
-                    type=USER_MESSAGE_DATA_PART_TYPE,
-                    data={
-                        "id": message_id if isinstance(message_id, str) else None,
-                        "text": event.text or "",
-                    },
-                )
+                data: dict[str, Any] = {
+                    "id": message_id if isinstance(message_id, str) else None,
+                    "text": event.text or "",
+                }
+                # Same shape as a history message's `metadata.author`.
+                if isinstance(author := (event.metadata or {}).get("author"), dict):
+                    data["author"] = author
+                origin = (event.metadata or {}).get("origin")
+                if origin == UserMessageOrigin.CHANNEL and (
+                    channel_message := ChannelMessage.parse(data["text"])
+                ):
+                    data["text"] = channel_message.text
+                    data["channel_message"] = channel_message.model_dump(mode="json")
+                yield DataEventPayload(type=USER_MESSAGE_DATA_PART_TYPE, data=data)
 
             case StreamEventType.ERROR:
                 yield ErrorEventPayload(errorText=event.error or "Unknown error")
@@ -1153,6 +1163,7 @@ class MutableMessage:
     role: Literal["system", "user", "assistant"]
     parts: list[MutableToolPart | UIMessagePart]
     created_at: datetime | None = None
+    author: dict[str, Any] | None = None
 
 
 UIMessagesTA: pydantic.TypeAdapter[list[UIMessage]] = pydantic.TypeAdapter(
@@ -1375,6 +1386,25 @@ def convert_chat_messages_to_ui(
 
         message_data = chat_message.message
 
+        if (channel_message := chat_message.channel_message) is not None:
+            mutable_messages.append(
+                MutableMessage(
+                    id=chat_message.id,
+                    role="user",
+                    parts=[
+                        DataUIPart(
+                            type=CHANNEL_MESSAGE_DATA_PART_TYPE,
+                            data=channel_message.model_dump(mode="json"),
+                        )
+                    ],
+                    created_at=chat_message.created_at,
+                    author=chat_message.author.model_dump(mode="json")
+                    if chat_message.author
+                    else None,
+                )
+            )
+            continue
+
         # Skip internal interrupt messages from Claude Code SDK
         if _is_internal_interrupt_message(chat_message):
             continue
@@ -1398,6 +1428,9 @@ def convert_chat_messages_to_ui(
             role=role,
             parts=[],
             created_at=chat_message.created_at,
+            author=chat_message.author.model_dump(mode="json")
+            if chat_message.author
+            else None,
         )
         approval_payload = _extract_approval_payload_from_message(message_data)
 
@@ -1502,9 +1535,14 @@ def convert_chat_messages_to_ui(
             "role": message.role,
             "parts": parts,
         }
+        metadata: dict[str, Any] = {}
         # Lets the UI tell how long a turn took once it reloads from history.
         if message.created_at is not None:
-            raw_message["metadata"] = {"created_at": message.created_at.isoformat()}
+            metadata["created_at"] = message.created_at.isoformat()
+        if message.author is not None:
+            metadata["author"] = message.author
+        if metadata:
+            raw_message["metadata"] = metadata
         raw_messages.append(raw_message)
 
     return UIMessagesTA.validate_python(raw_messages)

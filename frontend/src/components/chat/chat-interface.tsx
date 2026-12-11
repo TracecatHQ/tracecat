@@ -28,6 +28,7 @@ import {
 } from "@/components/chat/chat-session-pane"
 import { NoMessages } from "@/components/chat/messages"
 import { CenteredSpinner } from "@/components/loading/spinner"
+import { StartedByTrigger } from "@/components/triggers/trigger-runs"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -68,6 +69,7 @@ import {
 } from "@/hooks/use-chat"
 import { useChatPresetManager } from "@/hooks/use-chat-preset-manager"
 import { useEntitlements } from "@/hooks/use-entitlements"
+import { SESSIONS_POLL_MS } from "@/hooks/use-sessions"
 import {
   type ChatModelNotice,
   getModelUnavailableMessage,
@@ -102,6 +104,10 @@ interface ChatInterfaceProps {
   ) => void
   /** Extra slot rendered before the New-chat button in the header. */
   headerActions?: ReactNode
+  /** Optional preset to pre-select for a fresh draft chat. */
+  initialPresetId?: string | null
+  /** Optional starter prompt to pre-fill in a fresh draft chat. */
+  initialPrompt?: string
 }
 
 type PendingFirstMessage = {
@@ -111,7 +117,7 @@ type PendingFirstMessage = {
 
 type PresetConfigLike = Pick<
   AgentPresetRead,
-  "model_name" | "model_provider" | "base_url"
+  "inherit_default_model" | "model_name" | "model_provider" | "base_url"
 >
 
 const NOOP = () => {}
@@ -131,6 +137,8 @@ export function ChatInterface({
   onStatusChange,
   onChatChange,
   headerActions,
+  initialPresetId,
+  initialPrompt,
 }: ChatInterfaceProps) {
   const workspaceId = useWorkspaceId()
   const queryClient = useQueryClient()
@@ -178,12 +186,25 @@ export function ChatInterface({
     }
   }, [chatId])
 
-  const { chats, chatsLoading, chatsError } = useListChats({
-    workspaceId: workspaceId,
-    entityType,
-    entityId,
-    createdBy: historyScope === "mine" ? user?.id : undefined,
-  })
+  // Workspace chat (full page or docked) is where Slack-started sessions land.
+  const isWorkspaceChat = entityType === "copilot"
+  // "Mine" in workspace chat also lists channel sessions the viewer sent in.
+  const mineAcrossChannels = historyScope === "mine" && isWorkspaceChat
+  const { chats, chatsLoading, chatsError } = useListChats(
+    {
+      workspaceId: workspaceId,
+      entityType: mineAcrossChannels ? undefined : entityType,
+      entityId: mineAcrossChannels ? undefined : entityId,
+      createdBy:
+        historyScope === "mine" && !mineAcrossChannels ? user?.id : undefined,
+      participantId: mineAcrossChannels ? user?.id : undefined,
+    },
+    {
+      // Without a viewer id the "mine" list would widen to every chat.
+      enabled: !mineAcrossChannels || user?.id !== undefined,
+      pollMs: isWorkspaceChat ? SESSIONS_POLL_MS : undefined,
+    }
+  )
 
   // Create chat mutation
   const { createChat, createChatPending } = useCreateChat(workspaceId)
@@ -232,9 +253,21 @@ export function ChatInterface({
     }
     const base = `/workspaces/${workspaceId}/chat`
     const nextPath = selectedChatId ? `${base}/${selectedChatId}` : base
-    if (window.location.pathname !== nextPath) {
-      const nextUrl = `${nextPath}${window.location.search}`
-      window.history.replaceState(window.history.state, "", nextUrl)
+    const url = new URL(window.location.href)
+    const shouldStripLaunchParams =
+      Boolean(selectedChatId) &&
+      (url.searchParams.has("preset") || url.searchParams.has("prompt"))
+    if (window.location.pathname !== nextPath || shouldStripLaunchParams) {
+      url.pathname = nextPath
+      if (selectedChatId) {
+        url.searchParams.delete("preset")
+        url.searchParams.delete("prompt")
+      }
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${url.pathname}${url.search}`
+      )
     }
   }, [inWorkspaceChat, workspaceId, selectedChatId])
 
@@ -257,6 +290,7 @@ export function ChatInterface({
     isUpdatingChat: isUpdating,
     chatLoading,
     selectedChatId,
+    initialPresetId: !selectedChatId ? initialPresetId : null,
     enabled: presetsEnabled,
   })
   const activePreset = selectedPresetVersionId
@@ -474,9 +508,9 @@ export function ChatInterface({
     <div className="flex h-full min-h-0 flex-col">
       {/* Chat Header */}
       <div className="px-4 py-2">
-        <div className="flex w-full items-center justify-between">
+        <div className="flex w-full items-center justify-between gap-2">
           {/* Unified New-chat / History dropdown */}
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             {title ? (
               <h1 className="min-w-0 truncate text-sm font-medium">{title}</h1>
             ) : null}
@@ -493,15 +527,27 @@ export function ChatInterface({
             {chat?.is_readonly ? (
               <Badge
                 variant="outline"
-                className="px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
+                className="shrink-0 px-1.5 py-0 text-[10px] font-normal text-muted-foreground"
               >
                 Read only
               </Badge>
             ) : null}
+            {/* Only a session no person created can be a trigger's. */}
+            {selectedChatId &&
+            chat &&
+            chat.id === selectedChatId &&
+            "created_by" in chat &&
+            chat.created_by === null ? (
+              <StartedByTrigger
+                workspaceId={workspaceId}
+                target={{ sessionId: chat.id }}
+                className="max-w-full"
+              />
+            ) : null}
           </div>
 
           {/* Right-side actions */}
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {headerActions}
             {backendSelectionEnabled && selectedChatId && chat ? (
               <Badge variant="outline">{currentBackendName}</Badge>
@@ -618,6 +664,7 @@ export function ChatInterface({
             deferSessionCreation ? handleCreateSessionOnFirstSend : undefined
           }
           draftInputDisabled={createChatPending || !backendSelectionReady}
+          initialPrompt={initialPrompt}
           pendingMessage={pendingMessageText}
           onPendingMessageSent={handlePendingMessageSent}
           surface={surface}
@@ -698,6 +745,7 @@ interface ChatBodyProps {
     selectedMcpIntegrations?: string[]
   ) => Promise<string | null>
   draftInputDisabled: boolean
+  initialPrompt?: string
   pendingMessage: string | null
   onPendingMessageSent: () => void
   surface: ChatSurface
@@ -725,6 +773,7 @@ function ChatBody({
   presetSelector,
   onCreateSessionBeforeSend,
   draftInputDisabled,
+  initialPrompt,
   pendingMessage,
   onPendingMessageSent,
   surface,
@@ -739,7 +788,10 @@ function ChatBody({
     modelInfo,
   } = useChatReadiness(
     workspaceId,
-    selectedPreset
+    selectedPreset &&
+      !selectedPreset.inherit_default_model &&
+      selectedPreset.model_name &&
+      selectedPreset.model_provider
       ? {
           modelOverride: {
             name: selectedPreset.model_name,
@@ -882,6 +934,8 @@ function ChatBody({
         presetSelector={presetSelector}
         onBeforeSend={onCreateSessionBeforeSend}
         optimisticBeforeSend
+        initialInput={initialPrompt}
+        autoFocusInput={Boolean(initialPrompt)}
         inputDisabled={draftInputDisabled}
         inputDisabledPlaceholder="Creating chat..."
         surface={surface}

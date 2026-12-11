@@ -31,7 +31,7 @@ from tracecat.exceptions import ScopeDeniedError, TracecatAuthorizationError
 
 
 @pytest.fixture(autouse=True)
-def _reset_ctx_role():  # pyright: ignore[reportUnusedFunction]
+def _reset_ctx_role():
     """Ensure role context is isolated per test in this module."""
     token = ctx_role.set(None)
     try:
@@ -250,8 +250,9 @@ class TestSystemRoleScopes:
         assert "org:scim:manage" in ORG_ADMIN_SCOPES
         assert "org:scim:manage" not in ORG_MEMBER_SCOPES | ADMIN_SCOPES
 
-    def test_viewer_includes_inbox_read(self):
-        assert "inbox:read" in VIEWER_SCOPES
+    def test_viewer_reads_sessions_without_inbox_scope(self):
+        assert "agent:read" in VIEWER_SCOPES
+        assert "inbox:read" not in VIEWER_SCOPES
 
     def test_viewer_scopes_are_read_only(self):
         # Submitting a form is intake, not editing: viewers may do it.
@@ -319,6 +320,25 @@ class TestOrgRoleScopes:
             assert {"workspace_sync:push", "workspace_sync:pull"} <= scopes
         for scopes in PRESET_ROLE_SCOPES.values():
             assert not {"workflow:sync", "workspace_sync:sync"} & scopes
+
+    def test_git_sync_crud_scopes_belong_to_admins(self):
+        """Workspace Git connection CRUD belongs to workspace admins+; org VCS to org admins+."""
+        ws_crud = {
+            "workspace_sync:read",
+            "workspace_sync:update",
+            "workspace_sync:delete",
+        }
+        org_vcs = {"org:vcs:read", "org:vcs:update", "org:vcs:delete"}
+
+        assert not (ws_crud & VIEWER_SCOPES)
+        assert not (ws_crud & EDITOR_SCOPES)
+        for scopes in (ADMIN_SCOPES, ORG_ADMIN_SCOPES, ORG_OWNER_SCOPES):
+            assert ws_crud <= scopes
+
+        assert not (org_vcs & ORG_MEMBER_SCOPES)
+        assert not (org_vcs & ADMIN_SCOPES)
+        for scopes in (ORG_ADMIN_SCOPES, ORG_OWNER_SCOPES):
+            assert org_vcs <= scopes
 
 
 _BOTH = ("workflow:read", "workflow:execute")

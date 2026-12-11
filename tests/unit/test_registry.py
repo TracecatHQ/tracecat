@@ -10,13 +10,17 @@ from types import ModuleType
 from uuid import UUID, uuid4
 
 import pytest
+from tracecat_registry import registry
 
+from tracecat.auth.types import Role
 from tracecat.exceptions import RegistryValidationError
 from tracecat.git.utils import parse_git_url
+from tracecat.registry.actions.enums import TemplateActionValidationErrorType
 from tracecat.registry.actions.schemas import RegistryActionReadMinimal
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.registry.actions.types import IndexEntry
 from tracecat.registry.repository import Repository
+from tracecat.registry.sync.entrypoint import _serialize_loaded_repository
 
 
 @pytest.mark.parametrize(
@@ -62,10 +66,10 @@ async def test_registry_actions_filtered_by_entitlements(test_role, monkeypatch)
         entries = await service.list_actions_from_index(namespace="core.cases")
         actions = {f"{entry.namespace}.{entry.name}" for entry, _ in entries}
 
-        assert "core.cases.create_task" not in actions
+        assert "core.cases.create_task" in actions
         assert "core.cases.get_case_metrics" not in actions
 
-        result = await service.get_action_from_index("core.cases.create_task")
+        result = await service.get_action_from_index("core.cases.get_case_metrics")
         assert result is None
 
 
@@ -89,8 +93,9 @@ async def test_registry_actions_include_locked_marks_missing_entitlements(
         )
 
     actions = {f"{entry.namespace}.{entry.name}": entry for entry, _ in entries}
-    locked_action = actions["core.cases.create_task"]
+    locked_action = actions["core.cases.get_case_metrics"]
     assert locked_action.missing_entitlements == ("case_addons",)
+    assert actions["core.cases.create_task"].missing_entitlements == ()
 
 
 @pytest.mark.anyio
@@ -133,6 +138,43 @@ def test_ai_agent_registry_schema_hides_unsupported_agents_config() -> None:
     properties = interface["expects"]["properties"]
 
     assert "agents" not in properties
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("namespace", "name"),
+    [("resource", "table"), ("resource__table", "x_1a2b3c4d__insert_row")],
+)
+async def test_registry_skips_reserved_resource_namespace(
+    svc_role: Role, namespace: str, name: str
+) -> None:
+    @registry.register(description="Shadows a resource tool", namespace=namespace)
+    def table(num: int) -> int:
+        return num
+
+    @registry.register(description="Ordinary action", namespace="tools.synthetic")
+    def ok(num: int) -> int:
+        return num
+
+    repo = Repository()
+    repo._register_udf_from_function(table, name=name)
+    repo._register_udf_from_function(ok, name="ok")
+
+    result = await _serialize_loaded_repository(
+        repo=repo,
+        role=svc_role,
+        origin="git+ssh://git@example.com/synthetic/registry.git",
+        repository_id=uuid4(),
+        resolved_commit_sha=None,
+        validate=False,
+    )
+
+    assert [(a.namespace, a.name) for a in result.actions] == [
+        ("tools.synthetic", "ok")
+    ]
+    [error] = result.validation_errors[f"{namespace}.{name}"]
+    assert error.type == TemplateActionValidationErrorType.ACTION_NAME_CONFLICT
+    assert "reserved namespace" in error.details[0]
 
 
 @pytest.fixture

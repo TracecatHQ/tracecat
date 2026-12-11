@@ -112,6 +112,8 @@ class TriggerType(StrEnum):
     WEBHOOK = "webhook"
     CASE = "case"
     FORM = "form"
+    OBJECT_STORAGE = "object_storage"
+    TABLE = "table"
 
     def to_temporal_search_attr_pair(self) -> SearchAttributePair[str]:
         return TemporalSearchAttr.TRIGGER_TYPE.create_pair(self.value)
@@ -173,6 +175,13 @@ class TemporalSearchAttr(StrEnum):
     ERROR_OWNER = "TracecatErrorOwner"
     """The `Keyword` Search Attribute for terminal runtime error ownership."""
 
+    TRIGGER_ID = "TracecatTriggerId"
+    """The `Keyword` Search Attribute for the ID of the trigger that started the run.
+
+    Set at start only, and only once the namespace has it
+    (``tracecat.workflow.executions.trigger_link``).
+    """
+
     @cached_property
     def key(self) -> SearchAttributeKey[str]:
         return SearchAttributeKey.for_keyword(self.value)
@@ -182,3 +191,12 @@ class TemporalSearchAttr(StrEnum):
             key=self.key,
             value=value,
         )
+
+
+TEMPORAL_SCHEDULED_BY_ID = SearchAttributeKey.for_keyword("TemporalScheduledById")
+"""Temporal's built-in attribute for the ID of the schedule that started a run.
+
+Temporal sets it on every run a schedule starts (``sch-<hex>``, see
+``tracecat.workflow.schedules.bridge``). Read only; Tracecat never registers
+or sets it, so it is not a ``TemporalSearchAttr``.
+"""

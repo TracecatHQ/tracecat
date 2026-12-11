@@ -5,6 +5,7 @@ import {
   Flag,
   LayersIcon,
   ListIcon,
+  ShapesIcon,
   TagIcon,
   Timer,
 } from "lucide-react"
@@ -19,6 +20,7 @@ import { cn } from "@/lib/utils"
 
 export enum CasesViewMode {
   Cases = "cases",
+  CaseTypes = "case-types",
   Tags = "tags",
   CustomFields = "custom-fields",
   Dropdowns = "dropdowns",
@@ -31,6 +33,7 @@ interface CasesViewToggleProps {
   onViewChange?: (view: CasesViewMode) => void
   className?: string
   casesHref?: string
+  caseTypesHref?: string
   tagsHref?: string
   customFieldsHref?: string
   dropdownsHref?: string
@@ -43,6 +46,7 @@ export function CasesViewToggle({
   onViewChange,
   className,
   casesHref,
+  caseTypesHref,
   tagsHref,
   customFieldsHref,
   dropdownsHref,
@@ -60,6 +64,13 @@ export function CasesViewToggle({
       tooltip: "Cases table",
       href: casesHref,
       ariaLabel: "Cases view",
+    },
+    {
+      mode: CasesViewMode.CaseTypes,
+      icon: ShapesIcon,
+      tooltip: "Case types",
+      href: caseTypesHref,
+      ariaLabel: "Case types view",
     },
     {
       mode: CasesViewMode.Tags,

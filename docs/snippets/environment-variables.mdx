@@ -43,6 +43,10 @@
 | `TRACECAT__DB_AZURE_CLIENT_ID` | `AZURE_CLIENT_ID` | `azure_entra` only. Client ID of the managed or workload identity. `TRACECAT__DB_USER` is that identity's Postgres role name. |
 | `TRACECAT__DB_ROLE_LOGIN` | Empty | Docker Compose only. Set to `password` to set up [database roles](/self-hosting/database-roles) on each start: the `migrations` container runs `tracecat db roles upgrade --login password` as `TRACECAT__DB_ADMIN_URI`, then the migrations as `TRACECAT__DB_MIGRATOR_URI`, then `upgrade` again. Needs `TRACECAT__DB_ADMIN_URI`, `TRACECAT__DB_MIGRATOR_PASSWORD`, `TRACECAT__DB_APP_PASSWORD` and `TRACECAT__DB_MIGRATOR_URI`; keep them all set after moving the services to `app`. Empty (the default) keeps a single database user. |
 | `TRACECAT__DB_ADMIN_URI` | Empty | Admin connection for `tracecat db roles` (`upgrade`, `bootstrap`, `status`), for example `postgresql://postgres:<password>@postgres_db:5432/postgres`. Point it at the same database as `TRACECAT__DB_URI`. Only role setup uses it: the migrations and the services never do. |
+| `TRACECAT__DB_MIGRATOR_ROLE` | `migrator` | Name of the migrations' login role for `tracecat db roles`. Set the same value on the migrations container. |
+| `TRACECAT__DB_APP_ROLE` | `app` | Name of the services' login role for `tracecat db roles`. Set the same value on the migrations container. |
+| `TRACECAT__DB_AGENT_RUNTIME_ROLE` | `agent_runtime` | Name of the agent runtime's login role for `tracecat db roles`. Set the same value on the migrations container. |
+| `TRACECAT__DB_DYNAMIC_OWNER_ROLE` | `app_owner` | Name of the role that owns workspace table schemas (`tables_*`, `custom_fields_*`). Set the same value on every service and the migrations. Change it only when your own tooling names this role; see [Externally managed roles](/self-hosting/database-roles-external). The Helm chart sets it from `tracecat.dynamicOwnerRole`. |
 | `TRACECAT__DB_MIGRATOR_PASSWORD` | Empty | Password that `tracecat db roles upgrade --login password` sets on `migrator`. Use letters and digits. Password login only: with `aws_iam` or `azure_entra`, `migrator` logs in with its cloud token and role setup refuses a password. |
 | `TRACECAT__DB_APP_PASSWORD` | Empty | Password that `tracecat db roles upgrade --login password` sets on `app` (password login only). Use letters and digits. To run the services as `app`, point `TRACECAT__DB_URI` at it, for example `postgresql+psycopg://app:${TRACECAT__DB_APP_PASSWORD}@postgres_db:5432/postgres`; keep `TRACECAT__DB_ROLE_LOGIN` and `TRACECAT__DB_ADMIN_URI` set so each start can run role setup. |
 | `TRACECAT__DB_MIGRATOR_URI` | Empty | Docker Compose only. The migrations' login once roles are set up: it must log in as `migrator`, for example `postgresql+psycopg://migrator:${TRACECAT__DB_MIGRATOR_PASSWORD}@postgres_db:5432/postgres`. Empty uses `TRACECAT__DB_URI`, which the migrations refuse once roles are set up unless it already logs in as `migrator`. |
@@ -113,17 +117,23 @@ Set all four on the `api` service to enable [managed tunnels](/manage-platform/t
 | `TRACECAT__PANGOLIN_API_KEY` | | Pangolin organization API key with site, client, and private resource permissions. Store it in your secrets manager. |
 | `TRACECAT__PANGOLIN_API_KEY__ARN` | | AWS Secrets Manager ARN of the Pangolin API key, used instead of `TRACECAT__PANGOLIN_API_KEY`. Read by the `api` service only. |
 
-These settings control the [tunnel gateways](/self-hosting/kubernetes#tunnels) that the `api` service runs on Kubernetes. Executors read `TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE` and `TRACECAT__TUNNEL_GATEWAY_PORT` to find a tunnel's gateway.
+These settings pick where tunnel traffic goes: the [tunnel gateways](/self-hosting/kubernetes#tunnels) that the `api` service runs on Kubernetes for Pangolin tunnels, or the [tunnel server](/manage-platform/tunnels#run-the-tunnel-server) for native tunnels. Set the backend, host template, and port on `api`, `executor`, `agent-worker`, and `agent-executor`.
 
 | Variable | Default | Description |
 | :------- | :------ | :---------- |
-| `TRACECAT__TUNNEL_GATEWAY_BACKEND` | `none` | `kubernetes` to have the `api` service create and reconcile one gateway per tunnel. `none` disables tunnels: they can't be created and tunneled traffic fails. |
+| `TRACECAT__TUNNEL_GATEWAY_BACKEND` | `none` | `kubernetes` to have the `api` service create and reconcile one gateway per Pangolin tunnel. `server` to serve native tunnels through the tunnel server. `none` disables tunnels: they can't be created and tunneled traffic fails. |
 | `TRACECAT__TUNNEL_GATEWAY_NAMESPACE` | `tracecat-tunnels` | Kubernetes namespace for gateway Secrets, Deployments, and Services. |
 | `TRACECAT__TUNNEL_GATEWAY_IMAGE` | `ghcr.io/tracecathq/tracecat-tunnel-gateway:<version>` | Gateway image. Defaults to the running Tracecat version; set `repository@sha256:<digest>` to pin an immutable image. |
 | `TRACECAT__TUNNEL_GATEWAY_BLOCKED_CIDRS` | | Comma-separated CIDRs gateways never dial, such as the cluster's pod and service ranges. |
 | `TRACECAT__TUNNEL_GATEWAY_API_URL` | `TRACECAT__API_URL` | Internal API URL that gateways load their policy from. |
-| `TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE` | `tunnel-{tunnel_id}.<TRACECAT__TUNNEL_GATEWAY_NAMESPACE>.svc.cluster.local` | Gateway hostname, with `{tunnel_id}` filled in per tunnel. |
-| `TRACECAT__TUNNEL_GATEWAY_PORT` | `8080` | Gateway proxy port. |
+| `TRACECAT__TUNNEL_GATEWAY_HOST_TEMPLATE` | `tunnel-{tunnel_id}.<TRACECAT__TUNNEL_GATEWAY_NAMESPACE>.svc.cluster.local` | Gateway hostname, with `{tunnel_id}` filled in per tunnel. With the `server` backend, the tunnel server's internal hostname with no `{tunnel_id}`, such as `tunnel-server`; the `api` service fails to start otherwise. |
+| `TRACECAT__TUNNEL_GATEWAY_PORT` | `8080` | Gateway or tunnel server proxy port. |
+| `TRACECAT__TUNNEL_PUBLIC_HOST` | | Hostname or IP address site agents dial to reach the tunnel server. Required to create native tunnels. Read by the `api` service and the tunnel server. |
+| `TRACECAT__TUNNEL_PUBLIC_PORT` | `443` | Port site agents dial to reach the tunnel server. |
+| `TRACECAT__TUNNEL_AGENT_IMAGE` | | Site agent image shown in the Docker install command. Without it, Tracecat shows only the Linux command. |
+| `TRACECAT__TUNNEL_SERVER_IMAGE` | | Tunnel server image for the `tunnel-server` Docker Compose service. |
+| `TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS` | `86400` | Seconds a native tunnel's enrollment code stays valid. |
+| `TRACECAT__TUNNEL_SERVER_KEY` | | Secret shared with the tunnel server, at least 32 characters. Required with the `server` backend: the `api` service checks the tunnel server's requests with it, and the services that run actions sign proxy tokens with a key derived from it. `env.sh` generates one. |
 
 ### Agents
 
@@ -165,3 +175,22 @@ These settings control the [tunnel gateways](/self-hosting/kubernetes#tunnels) t
 | `REDIS_AWS_IAM_REPLICATION_GROUP_ID` | | `aws_iam` only. Lowercase replication group ID the token is signed for, for example `my-cache`. Not the endpoint. |
 | `REDIS_AWS_REGION` | `AWS_REGION`, then `AWS_DEFAULT_REGION` | `aws_iam` only. Region of the cache, for example `us-east-1`. |
 | `REDIS_AZURE_CLIENT_ID` | `AZURE_CLIENT_ID` | `azure_entra` only. Client ID (a GUID) of the managed or workload identity that has a Redis access policy assignment. |
+
+### Managed SNS topics (operator setup)
+
+When `TRACECAT__MANAGED_SNS_ENABLED=true`, the background worker provisions, reconciles, and tears down platform-owned AWS SNS topics for `aws_sns_managed` event sources created in the UI, the API or the MCP server. Leave `TRACECAT__MANAGED_SNS_ENABLED` set to `false` unless your deployment is configured for managed SNS.
+
+Bring-your-own-topic [object storage triggers](/automations/triggers/object-storage) (`aws_sns`) use none of these settings and need no platform AWS credentials or SNS IAM permissions. Customer-owned topics must not use the managed topic prefix.
+
+Set these variables on `api`, `background-worker`, and `mcp`. The bundled Docker Compose files forward the toggle, allowed regions, and prefix with safe defaults.
+
+| Variable | Default | Description |
+| :------- | :------ | :---------- |
+| `TRACECAT__MANAGED_SNS_ENABLED` | `false` | Enables platform-owned SNS topics for managed object storage event sources. |
+| `TRACECAT__MANAGED_SNS_ALLOWED_REGIONS` | Empty | Comma-separated AWS region codes where Tracecat may provision topics, for example `us-east-1,eu-west-1`. Empty allows no regions. Enable any opt-in regions in your AWS account before listing them here. |
+| `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` | `tracecat-ingest-` | Prefix for platform-owned SNS topic names. Use 6 to 64 ASCII letters, digits, hyphens, or underscores starting with a letter or digit, match the topic ARN prefix in your IAM policy, and use a unique, non-overlapping prefix for each stack in the same AWS account. |
+| `TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE` | `25` | Positive integer capping how many managed SNS event sources one workspace may hold at once. Override through `extra_environment` on Fargate or a Compose override. |
+
+The `api` and `background-worker` services need AWS credentials allowed to call `sns:CreateTopic`, `sns:DeleteTopic`, `sns:GetTopicAttributes`, `sns:SetTopicAttributes`, `sns:Unsubscribe`, `sns:ListSubscriptionsByTopic`, `sns:TagResource`, `sns:ConfirmSubscription`, and `sns:Subscribe` (restricted to `sns:Protocol = https` and `sns:Endpoint` under the effective `TRACECAT__PUBLIC_API_URL` followed by `/ingest/sns/*`) on `arn:<partition>:sns:*:<account-id>:<prefix>*`. AWS ECS Fargate attaches this policy automatically when `managed_sns_enabled = true`; Docker Compose operators supply credentials for those two services themselves.
+
+**Draining and recovery:** Tracecat refuses workspace and organization deletion while any `aws_sns_managed` event source row exists (including rows in `deleting` state) so AWS SNS topics are never orphaned. Before setting `TRACECAT__MANAGED_SNS_ENABLED=false` or changing `TRACECAT__MANAGED_SNS_TOPIC_PREFIX`, delete all managed SNS event sources in the UI or through the API, monitor the background worker logs until teardown completes, and verify directly in PostgreSQL (`event_source` table) that no `aws_sns_managed` rows in `deleting` state remain because the API hides them. If the flag was turned off or the prefix was rotated while managed sources were still in `deleting`, temporarily restore the previous `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` and `TRACECAT__MANAGED_SNS_ENABLED=true` with the worker IAM policy attached until every `deleting` row drains, then apply the new configuration.

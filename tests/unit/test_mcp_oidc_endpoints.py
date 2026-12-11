@@ -13,7 +13,7 @@ from typing import cast
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
@@ -104,7 +104,7 @@ def _make_auth_code_data(
 
 
 @pytest.fixture(autouse=True)
-def _setup_config(monkeypatch: pytest.MonkeyPatch):  # pyright: ignore[reportUnusedFunction]
+def _setup_config(monkeypatch: pytest.MonkeyPatch):
     """Set config values and clear signing caches for each test."""
     monkeypatch.setattr(
         "tracecat.mcp.oidc.signing.get_user_auth_secret",
@@ -1055,7 +1055,7 @@ def _make_refresh_context(**overrides) -> RefreshTokenContext:
         "client_id": oidc_config.INTERNAL_CLIENT_ID,
         "metadata": metadata,
     }
-    return RefreshTokenContext(**(defaults | overrides))
+    return RefreshTokenContext(**(defaults | overrides))  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.anyio
@@ -1544,7 +1544,7 @@ def _selection_txn(
         "created_at": time.time(),
         "bound_ip": _TESTCLIENT_IP_HASH,
     }
-    return OrganizationSelectionTransaction(**(defaults | overrides))
+    return OrganizationSelectionTransaction(**(defaults | overrides))  # ty: ignore[invalid-argument-type]
 
 
 def _patch_selection_store(
@@ -2044,7 +2044,7 @@ async def test_token_auth_code_grant_rejects_user_who_left_every_org(
     store_jti.assert_not_awaited()
 
 
-def _refresh(client: TestClient) -> httpx.Response:
+def _refresh(client: TestClient) -> httpx2.Response:
     return client.post(
         "/token",
         data={

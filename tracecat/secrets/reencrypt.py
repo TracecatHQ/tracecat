@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from tracecat import config
-from tracecat.agent.channels.service import (
+from tracecat.agent.channels.legacy.service import (
     ENCRYPTED_CONFIG_VALUE_PREFIX,
     SLACK_ENCRYPTED_CONFIG_FIELDS,
 )
@@ -43,10 +43,12 @@ from tracecat.db.models import (
     MCPRefreshToken,
     OAuthIntegration,
     OrganizationSecret,
+    OrganizationSecretStore,
     OrganizationSetting,
     PlatformSecret,
     PlatformSetting,
     Secret,
+    TunnelCA,
     WorkspaceTunnel,
 )
 from tracecat.secrets.encryption import (
@@ -68,6 +70,7 @@ DEFAULT_BATCH_SIZE: Final[int] = 200
 ENCRYPTED_COLUMNS: Final[tuple[EncryptedColumn, ...]] = (
     EncryptedColumn(Secret.encrypted_keys),
     EncryptedColumn(OrganizationSecret.encrypted_keys),
+    EncryptedColumn(OrganizationSecretStore.encrypted_access_token),
     EncryptedColumn(PlatformSecret.encrypted_keys),
     EncryptedColumn(MCPIntegration.encrypted_headers),
     EncryptedColumn(MCPIntegration.encrypted_stdio_env),
@@ -81,6 +84,7 @@ ENCRYPTED_COLUMNS: Final[tuple[EncryptedColumn, ...]] = (
     EncryptedColumn(AgentChannelBot.encrypted_credentials),
     EncryptedColumn(WorkspaceTunnel.encrypted_client_secret),
     EncryptedColumn(WorkspaceTunnel.encrypted_gateway_key),
+    EncryptedColumn(TunnelCA.encrypted_private_key),
     EncryptedColumn(
         OrganizationSetting.value, only_if=OrganizationSetting.is_encrypted.is_(True)
     ),
@@ -166,7 +170,7 @@ async def _compare_and_swap(
         .values({attr: new})
         .execution_options(synchronize_session=False)
     )
-    if result.rowcount == 1:  # pyright: ignore[reportAttributeAccessIssue]
+    if result.rowcount == 1:  # ty: ignore[missing-attribute]
         report.rewritten += 1
     else:
         report.conflicts += 1

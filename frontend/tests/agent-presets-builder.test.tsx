@@ -1,11 +1,14 @@
+import type { EnabledModelOption } from "@/components/agents/agent-model-combobox"
 import {
   AGENT_PRESET_PUBLISHING_FIELDS,
   buildAgentPresetUpdatePayload,
   buildDuplicateAgentPresetPayload,
   buildDuplicateAgentSlug,
   buildSkillCommandItemValue,
+  canOfferWorkspaceDefaultModel,
   canSubmitAgentPresetForm,
   getAgentPresetErrorMessage,
+  isInheritedDefaultModelReady,
 } from "@/lib/agent-presets"
 
 describe("getAgentPresetErrorMessage", () => {
@@ -81,7 +84,6 @@ const BACKEND_EXECUTION_FIELDS = [
   "tool_approvals",
   "tool_tunnels",
   "mcp_integrations",
-  "library_skills",
   "agents",
   "retries",
   "enable_thinking",
@@ -91,7 +93,9 @@ const BACKEND_EXECUTION_FIELDS = [
 describe("AGENT_PRESET_PUBLISHING_FIELDS", () => {
   it("matches the backend execution fields that cut a new preset version", () => {
     expect([...AGENT_PRESET_PUBLISHING_FIELDS].sort()).toEqual(
-      [...BACKEND_EXECUTION_FIELDS].sort()
+      // inherit_default_model has no backend column: it is stored as the
+      // sentinel model_name/model_provider pair, so changing it publishes.
+      [...BACKEND_EXECUTION_FIELDS, "inherit_default_model"].sort()
     )
   })
 })
@@ -195,7 +199,6 @@ describe("canSubmitAgentPresetForm", () => {
         namespaces: ["core.http_request"],
         tool_approvals: { "core.http_request": true },
         mcp_integrations: ["mcp-1"],
-        library_skills: ["phishing-triage"],
         retries: 2,
         enable_internet_access: true,
         created_at: "2026-03-13T12:00:00Z",
@@ -208,7 +211,6 @@ describe("canSubmitAgentPresetForm", () => {
     expect(duplicated.slug).toBe("copy-of-triage-agent")
     expect(duplicated.instructions).toBe("Investigate alerts")
     expect(duplicated.actions).toEqual(["core.http_request"])
-    expect(duplicated.library_skills).toEqual(["phishing-triage"])
     expect(duplicated.enable_internet_access).toBe(true)
   })
 
@@ -252,5 +254,84 @@ describe("canSubmitAgentPresetForm", () => {
     expect(() => {
       document.querySelector(`[cmdk-item=""][data-value="${value}"]`)
     }).not.toThrow()
+  })
+})
+
+describe("canOfferWorkspaceDefaultModel", () => {
+  it("offers Workspace default when the builtin-content-pack flag is on", () => {
+    expect(
+      canOfferWorkspaceDefaultModel({
+        builtinContentPackEnabled: true,
+        savedInheritsDefaultModel: false,
+      })
+    ).toBe(true)
+  })
+
+  it("hides it for pinned presets when the flag is off", () => {
+    expect(
+      canOfferWorkspaceDefaultModel({
+        builtinContentPackEnabled: false,
+        savedInheritsDefaultModel: false,
+      })
+    ).toBe(false)
+  })
+
+  it("keeps it for a preset that already inherits when the flag is off", () => {
+    expect(
+      canOfferWorkspaceDefaultModel({
+        builtinContentPackEnabled: false,
+        savedInheritsDefaultModel: true,
+      })
+    ).toBe(true)
+  })
+})
+
+describe("isInheritedDefaultModelReady", () => {
+  const defaultModelOption: EnabledModelOption = {
+    catalogId: "default",
+    sourceId: null,
+    modelName: "gpt-5",
+    modelProvider: "openai",
+    iconId: "openai",
+    displayName: "GPT-5",
+    label: "GPT-5",
+    metadata: "openai",
+    sourceName: "OpenAI",
+    sourceType: "catalog",
+    lifecycle: null,
+  }
+
+  it("waits for model options to load", () => {
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: false,
+        defaultModelOption,
+      })
+    ).toBe(false)
+  })
+
+  it("rejects model-list errors and missing defaults", () => {
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: true,
+        enabledModelsError: new Error("failed"),
+        defaultModelOption,
+      })
+    ).toBe(false)
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: true,
+        defaultModelOption: null,
+      })
+    ).toBe(false)
+  })
+
+  it("accepts a resolved default after a successful model-list load", () => {
+    expect(
+      isInheritedDefaultModelReady({
+        enabledModelsLoaded: true,
+        defaultModelOption,
+      })
+    ).toBe(true)
   })
 })

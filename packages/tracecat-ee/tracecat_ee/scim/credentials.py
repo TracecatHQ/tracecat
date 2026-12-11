@@ -9,7 +9,6 @@ addresses.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Security, status
@@ -22,6 +21,7 @@ from tracecat.auth.api_keys import (
     verify_api_key,
 )
 from tracecat.auth.ip_allowlist_enforcement import enforce_org_ip_allowlist
+from tracecat.auth.last_used import is_last_used_stale, touch_credential_last_used
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_auth_context_manager
@@ -80,27 +80,10 @@ async def authenticate_scim_connection(
         ):
             raise UNAUTHORIZED_EXCEPTION
 
+        connection_surrogate_id = connection.surrogate_id
         connection_id = connection.id
         organization_id = connection.organization_id
-
-    # The allowlist loader uses the auth pool on a cache miss. Close the token
-    # lookup session first so the loader does not acquire a nested auth session.
-    await enforce_org_ip_allowlist(organization_id)
-
-    async with get_async_session_auth_context_manager() as session:
-        connection = (
-            await session.execute(
-                select(ScimConnection).where(ScimConnection.id == connection_id)
-            )
-        ).scalar_one_or_none()
-        if (
-            connection is None
-            or connection.revoked_at is not None
-            or connection.key_id != parsed.key_id
-        ):
-            raise UNAUTHORIZED_EXCEPTION
-        connection.last_used_at = datetime.now(UTC)
-        await session.commit()
+        last_used_at = connection.last_used_at
 
     role = Role(
         type="scim",
@@ -109,6 +92,31 @@ async def authenticate_scim_connection(
         scim_connection_id=connection_id,
         scopes=SCIM_ROLE_SCOPES,
     )
+
+    # The allowlist loader uses the auth pool on a cache miss. Close the token
+    # lookup session first so the loader does not acquire a nested auth session.
+    await enforce_org_ip_allowlist(
+        organization_id,
+        role=role,
+        operation="scim_request",
+    )
+
+    # Skip the second auth-pool checkout when last_used_at is already fresh,
+    # matching ServiceAccountApiKey (which also enforces the org IP allowlist
+    # after token verification without reopening a session). SCIM writes still
+    # re-check active connection state under the org lock before committing.
+    if is_last_used_stale(last_used_at):
+        async with get_async_session_auth_context_manager() as session:
+            await touch_credential_last_used(
+                session,
+                ScimConnection,
+                surrogate_id=connection_surrogate_id,
+                last_used_at=last_used_at,
+                extra_where=(
+                    ScimConnection.revoked_at.is_(None),
+                    ScimConnection.key_id == parsed.key_id,
+                ),
+            )
 
     ctx_role.set(role)
     return role

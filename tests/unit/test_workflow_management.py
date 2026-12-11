@@ -1,3 +1,4 @@
+import contextlib
 import json
 import uuid
 from types import SimpleNamespace
@@ -6,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.db.models import Action, Workflow, WorkflowDefinition
 from tracecat.dsl.common import DSLInput
@@ -13,13 +15,16 @@ from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ActionRetryPolicy, ActionStatement
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.expressions.expectations import ExpectedField
+from tracecat.feature_flags import FeatureFlag
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.mcp.schemas import WorkflowEditDocument
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.workflow.actions.schemas import ActionControlFlow
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.management import management
 from tracecat.workflow.management.draft import (
     WorkflowEditError,
+    _raise_if_alias_taken,
     build_workflow_edit_document,
     validate_workflow_edit_document,
 )
@@ -32,6 +37,12 @@ def no_managed_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "tracecat.workflow.management.management.ensure_unmanaged",
         AsyncMock(return_value=None),
+    )
+    # Workflow events read and write the database; test_workflow_events covers them.
+    monkeypatch.setattr(
+        WorkflowEventsService,
+        "recording_update",
+        lambda *_args, **_kwargs: contextlib.nullcontext(),
     )
 
 
@@ -843,6 +854,31 @@ async def test_validate_edit_document_alias_uniqueness(alias_taken: bool) -> Non
 
 
 @pytest.mark.anyio
+async def test_validate_edit_document_rejects_reserved_alias_with_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
+    session = SimpleNamespace(scalar=AsyncMock(return_value="customer-workflow"))
+
+    with pytest.raises(WorkflowEditError) as exc_info:
+        await _raise_if_alias_taken(
+            session=cast(Any, session),
+            workspace_id=uuid.uuid4(),
+            workflow_id=WorkflowUUID.new(uuid.uuid4()),
+            alias="tc_reserved_workflow",
+        )
+
+    assert exc_info.value.code == "validation_error"
+    assert exc_info.value.details is not None
+    assert exc_info.value.details["code"] == "reserved_builtin_prefix"
+    assert exc_info.value.details["prefix"] == "tc_"
+    session.scalar.assert_awaited_once()
+
+
+@pytest.mark.anyio
 async def test_persist_edit_document_maps_alias_integrity_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -910,7 +946,9 @@ async def test_publish_workflow_invalid_draft_returns_errors(
     role = _role()
     session = SimpleNamespace(commit=AsyncMock(), refresh=AsyncMock())
     service = WorkflowsManagementService(cast(Any, session), role=role)
-    service.get_workflow = AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))  # type: ignore[method-assign]
+    service.get_workflow = AsyncMock(  # type: ignore[method-assign]
+        return_value=SimpleNamespace(id=uuid.uuid4(), version=1)
+    )
 
     async def fail_build(_workflow: Any) -> Any:
         raise TracecatValidationError("Workflow has no actions.")
@@ -937,7 +975,9 @@ async def test_publish_workflow_dsl_error_keeps_action_ref(
     role = _role()
     session = SimpleNamespace(commit=AsyncMock(), refresh=AsyncMock())
     service = WorkflowsManagementService(cast(Any, session), role=role)
-    service.get_workflow = AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))  # type: ignore[method-assign]
+    service.get_workflow = AsyncMock(  # type: ignore[method-assign]
+        return_value=SimpleNamespace(id=uuid.uuid4(), version=1)
+    )
 
     async def fail_build(_workflow: Any) -> Any:
         raise TracecatDSLError("Invalid expression", ref="build_payload")
@@ -1073,7 +1113,7 @@ def _patch_exec_service(monkeypatch: pytest.MonkeyPatch) -> _FakeExecService:
 
     fake = _FakeExecService()
 
-    async def _connect(role: Any = None) -> _FakeExecService:
+    async def _connect(role: Any = None, *, session: Any = None) -> _FakeExecService:
         return fake
 
     monkeypatch.setattr(
@@ -1127,7 +1167,7 @@ async def test_locked_action_results_skips_unusable_locks(
             raise TracecatNotFoundError("gone")
         return sources[exec_id]
 
-    fake_exec.get_rerun_source = _get_rerun_source  # type: ignore[attr-defined]
+    fake_exec.get_rerun_source = _get_rerun_source  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     fixed = object()
     match = MagicMock(return_value=SimpleNamespace(fixed={"a": fixed}))
     monkeypatch.setattr(management, "match_rerun_actions", match)
@@ -1180,7 +1220,7 @@ async def test_list_lock_statuses_flags_only_missing_runs(
             raise RuntimeError("temporal unavailable")
         return None if exec_id == gone else object()
 
-    fake_exec.get_execution = _get_execution  # type: ignore[attr-defined]
+    fake_exec.get_execution = _get_execution  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
 
     statuses = await service.list_lock_statuses(wf_id)
 

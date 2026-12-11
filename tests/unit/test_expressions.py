@@ -1,12 +1,18 @@
+import re
+import threading
 from collections.abc import AsyncGenerator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
+from unittest.mock import patch
 
 import pytest
 
 from tracecat.exceptions import TracecatExpressionError
+from tracecat.expressions import eval as expr_eval
+from tracecat.expressions import patterns as expr_patterns
 from tracecat.expressions.common import (
     ExprContext,
     ExprType,
@@ -20,6 +26,7 @@ from tracecat.expressions.eval import (
     extract_expressions,
     extract_templated_secrets,
 )
+from tracecat.expressions.parser import core as parser_core
 from tracecat.expressions.parser.core import ExprParser
 from tracecat.expressions.parser.evaluator import ExprEvaluator
 from tracecat.expressions.patterns import STANDALONE_TEMPLATE
@@ -119,6 +126,19 @@ def test_eval_jsonpath():
     assert (
         eval_jsonpath("$.webhook.data.nonexistent", operand=operand, strict=False)
         is None
+    )
+
+
+def test_run_expression_reads_the_run_result():
+    operand: dict[str, Any] = {
+        ExprContext.TRIGGER: {"host": "a"},
+        ExprContext.RUN: {"result": {"ids": [1, 2]}},
+    }
+    assert TemplateExpression("${{ TRIGGER.host }}", operand=operand).result() == "a"
+    assert TemplateExpression("${{ RUN.result.ids[1] }}", operand=operand).result() == 2
+    assert (
+        TemplateExpression("${{ RUN.result.missing || 'x' }}", operand=operand).result()
+        == "x"
     )
 
 
@@ -750,7 +770,7 @@ def test_expression_parser(expr, expected):
     parser = ExprParser()
     parse_tree = parser.parse(expr)
     # ExprContext is a StrEnum so values are strings - pyright doesn't recognize this
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     assert parse_tree is not None
     actual = ev.transform(parse_tree)
     assert actual == expected
@@ -829,7 +849,7 @@ def test_jsonpath_wildcard():
     parse_tree = parser.parse(expr)
     assert parse_tree is not None
     # ExprContext is a StrEnum so values are strings - pyright doesn't recognize this
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     actual = ev.transform(parse_tree)
     assert actual == ["Alice", "Bob", "Charlie"]
 
@@ -839,7 +859,7 @@ def test_jsonpath_wildcard():
     parser = ExprParser()
     parse_tree = parser.parse(expr)
     assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     actual = ev.transform(parse_tree)
     assert actual == "Alice"
 
@@ -849,7 +869,7 @@ def test_jsonpath_wildcard():
     parser = ExprParser()
     parse_tree = parser.parse(expr)
     assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     actual = ev.transform(parse_tree)
     # Returns a single list of all the values
     assert actual == [[{"value": 1}]]
@@ -859,7 +879,7 @@ def test_jsonpath_wildcard():
     parser = ExprParser()
     parse_tree = parser.parse(expr)
     assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     actual = ev.transform(parse_tree)
     assert actual == [1]
 
@@ -894,7 +914,7 @@ def test_jsonpath_filter_returns_list():
     parser = ExprParser()
     parse_tree = parser.parse(expr)
     assert parse_tree is not None
-    ev = ExprEvaluator(operand=context)  # pyright: ignore[reportArgumentType]
+    ev = ExprEvaluator(operand=context)  # ty: ignore[invalid-argument-type]
     actual = ev.transform(parse_tree)
     assert actual == ["secondary-role"]
 
@@ -955,14 +975,14 @@ def test_parser_error():
         parser.parse(expr)
 
     # ExprContext is a StrEnum so values are strings - pyright doesn't recognize this
-    strict_evaluator = ExprEvaluator(operand=context, strict=True)  # pyright: ignore[reportArgumentType]
+    strict_evaluator = ExprEvaluator(operand=context, strict=True)  # ty: ignore[invalid-argument-type]
     with pytest.raises(TracecatExpressionError):
         test = "ACTIONS.action_test.foo"
         parse_tree = parser.parse(test)
         assert parse_tree is not None
         strict_evaluator.evaluate(parse_tree)
 
-    evaluator = ExprEvaluator(operand=context, strict=False)  # pyright: ignore[reportArgumentType]
+    evaluator = ExprEvaluator(operand=context, strict=False)  # ty: ignore[invalid-argument-type]
     test = "ACTIONS.action_test.foo.bar.baz"
     parse_tree = parser.parse(test)
     assert parse_tree is not None
@@ -1190,7 +1210,9 @@ class _FakeSecretsService:
 
     @classmethod
     @asynccontextmanager
-    async def with_session(cls) -> AsyncGenerator["_FakeSecretsService"]:
+    async def with_session(
+        cls, *, session: object = None
+    ) -> AsyncGenerator["_FakeSecretsService"]:
         yield cls()
 
     async def search_secrets(self, params: SecretSearch) -> list[_FakeSecretRow]:
@@ -1399,6 +1421,15 @@ async def test_template_action_validator(expr, expected):
                 "type": ExprType.TRIGGER,
                 "status": "error",
                 "contains_msg": "TRIGGER expressions are not supported in Template Actions",
+            },
+        ),
+        # Test that RUN expressions are not supported
+        (
+            "${{ RUN.result.some_data }}",
+            {
+                "type": ExprType.RUN,
+                "status": "error",
+                "contains_msg": "RUN expressions are not supported in Template Actions",
             },
         ),
         # Test that ENV expressions are not supported
@@ -1790,3 +1821,117 @@ def test_collect_expressions_captures_vars_references():
     result = collect_expressions(obj)
     assert result.variables == set()  # No VARS expressions
     assert result.secrets == set()  # No SECRETS expressions
+
+
+def test_expr_parser_lru_cache_hits_eviction_bounds_and_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ExprParser caches valid bounded expressions, evicts LRU, and skips errors."""
+    monkeypatch.setattr(parser_core, "_EXPR_PARSE_CACHE_MAXSIZE", 2)
+    monkeypatch.setattr(parser_core, "_EXPR_PARSE_CACHE_MAX_EXPR_LENGTH", 32)
+    expr_parser = ExprParser()
+    parse_calls = 0
+    real_parse = expr_parser.parser.parse
+
+    def counting_parse(text: str):
+        nonlocal parse_calls
+        parse_calls += 1
+        return real_parse(text)
+
+    monkeypatch.setattr(expr_parser.parser, "parse", counting_parse)
+
+    # Cache hit reuses the exact Tree object.
+    tree_a1 = expr_parser.parse("ACTIONS.a.result")
+    tree_a2 = expr_parser.parse("ACTIONS.a.result")
+    assert tree_a1 is not None
+    assert tree_a1 is tree_a2
+    assert parse_calls == 1
+
+    # Fill cache, touch 'a' so 'b' becomes LRU, then insert 'c' to evict 'b'.
+    expr_parser.parse("ACTIONS.b.result")
+    expr_parser.parse("ACTIONS.a.result")
+    expr_parser.parse("ACTIONS.c.result")
+    assert parse_calls == 3
+    expr_parser.parse("ACTIONS.a.result")
+    assert parse_calls == 3
+    expr_parser.parse("ACTIONS.b.result")
+    assert parse_calls == 4
+
+    # Oversized valid expression parses cleanly without being retained.
+    long_expr = "ACTIONS." + ("x" * 40) + ".result"
+    long_1 = expr_parser.parse(long_expr)
+    long_2 = expr_parser.parse(long_expr)
+    assert long_1 is not None
+    assert long_1 is not long_2
+    assert parse_calls == 6
+
+    # Invalid expressions are never cached.
+    with pytest.raises(TracecatExpressionError):
+        expr_parser.parse("1 + * 2")
+    with pytest.raises(TracecatExpressionError):
+        expr_parser.parse("1 + * 2")
+    assert parse_calls == 8
+    assert expr_parser._parse_cached.cache_info().currsize == 2
+
+
+def test_expr_parser_cache_thread_safety(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Concurrent threads safely share and evict entries from ExprParser's LRU cache."""
+    cache_maxsize = 4
+    worker_count = 8
+    monkeypatch.setattr(parser_core, "_EXPR_PARSE_CACHE_MAXSIZE", cache_maxsize)
+    expr_parser = ExprParser()
+    exprs = [f"ACTIONS.step_{i}.result.value" for i in range(16)]
+    barrier = threading.Barrier(worker_count)
+
+    def worker(worker_id: int) -> bool:
+        barrier.wait(timeout=5)
+        for step in range(32):
+            expr = exprs[(worker_id + step) % len(exprs)]
+            tree = expr_parser.parse(expr)
+            if tree is None:
+                return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        results = list(pool.map(worker, range(worker_count)))
+
+    assert all(results)
+    assert expr_parser._parse_cached.cache_info().currsize <= cache_maxsize
+
+
+def test_eval_templated_object_plain_string_fast_path_and_custom_pattern() -> None:
+    """Plain strings without '${{' short-circuit; custom patterns still substitute."""
+    plain_payload = {
+        "url": "https://api.example.com/v1/items",
+        "headers": {"Accept": "application/json"},
+        "items": ["alpha", "beta"],
+    }
+    with patch.object(expr_eval, "is_template_only") as is_template_only_spy:
+        result = eval_templated_object(plain_payload, operand={"inputs": {}})
+
+    assert result == plain_payload
+    is_template_only_spy.assert_not_called()
+
+    # A distinct compiled pattern bypasses the TEMPLATE_STRING identity fast-path.
+    custom_pattern = re.compile(r"(?P<template><<\s*(?P<expr>.+?)\s*>>)")
+    with patch.object(
+        expr_eval, "is_template_only", wraps=expr_eval.is_template_only
+    ) as custom_spy:
+        assert (
+            eval_templated_object(
+                "plain text",
+                operand={"inputs": {}},
+                pattern=custom_pattern,
+            )
+            == "plain text"
+        )
+    custom_spy.assert_called_once_with("plain text")
+    # Default pattern still handles inline & standalone templates.
+    assert (
+        eval_templated_object(
+            "hi ${{ inputs.name }}",
+            operand={"inputs": {"name": "world"}},
+            pattern=expr_patterns.TEMPLATE_STRING,
+        )
+        == "hi world"
+    )

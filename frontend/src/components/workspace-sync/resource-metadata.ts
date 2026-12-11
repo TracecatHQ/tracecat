@@ -65,6 +65,30 @@ export const WORKSPACE_SYNC_RESOURCE_TYPE_META: Record<
     root: "case_durations",
     summary: "Start and end anchors",
   },
+  response_action: {
+    label: "Response actions",
+    abbr: "RA",
+    root: "response_actions",
+    summary: "Target, inputs and icon",
+  },
+  case_type: {
+    label: "Case types",
+    abbr: "CY",
+    root: "case_types",
+    summary: "Fields, tables and tasks",
+  },
+  trigger: {
+    label: "Triggers",
+    abbr: "TR",
+    root: "triggers",
+    summary: "Table and object storage triggers: settings, status and targets",
+  },
+  event_source: {
+    label: "Event sources",
+    abbr: "ES",
+    root: "event_sources",
+    summary: "SNS topic or bucket; endpoint URLs never synced",
+  },
   variable: {
     label: "Variables",
     abbr: "VR",

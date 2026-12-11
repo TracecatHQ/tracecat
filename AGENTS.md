@@ -61,7 +61,7 @@ Run the autofixers before final verification, then the same checks CI runs:
 ```bash
 uv run ruff check --fix . && pnpm -C frontend exec biome check --write .
 uv run ruff check . && uv run ruff format --check .
-uv run basedpyright --warnings --threads 4
+uv run ty check
 pnpm -C frontend check && pnpm -C frontend run typecheck
 ```
 
@@ -120,6 +120,20 @@ production, so MCP coverage is part of the definition of done.
   confirmation before adding the tool.
 - If a change genuinely has no MCP surface (UI-only polish, internal
   refactors), say so explicitly in the PR body instead of skipping silently.
+
+## Registry UDF coverage
+
+Not every feature needs a registry UDF (`core.*` action). Add UDFs only for
+operations meant to run dynamically inside a workflow or by a preset agent,
+such as creating a case, updating a row, or running a search.
+
+- Static configuration that users set up once and then reference (for
+  example case types or response actions) is created and edited through the
+  UI, MCP tools, and REST API only. Do not add create, update, or delete UDFs
+  for it. Read-only UDFs (list, get) are fine when workflows or agents need to
+  look the configuration up.
+- If unsure whether a feature is runtime or static, say which surfaces you
+  plan to add during planning instead of adding UDFs by default.
 
 ## Pull requests
 

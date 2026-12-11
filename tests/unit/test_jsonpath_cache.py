@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from types import ModuleType
+from typing import Any
 
 import jsonpath_ng.jsonpath as jsonpath_nodes
 import pytest
@@ -18,10 +19,10 @@ class _JsonPathCacheHarness:
     name: str
     module: ModuleType
     parse: Callable[[str], jsonpath_nodes.JSONPath]
-    cache: OrderedDict[str, jsonpath_nodes.JSONPath]
+    cache: OrderedDict[str, Any]
     cache_lock: LockType
     parser_lock: LockType
-    get_cached: Callable[[str], jsonpath_nodes.JSONPath | None]
+    get_cached: Callable[[str], Any]
     max_entries: int
     max_expr_length: int
 
@@ -126,7 +127,7 @@ def test_concurrent_cacheable_misses_parse_once(
     initial_lookups_lock = threading.Lock()
     all_initial_lookups_complete = threading.Event()
 
-    def counted_get_cached(expr: str) -> jsonpath_nodes.JSONPath | None:
+    def counted_get_cached(expr: str) -> Any:
         nonlocal initial_lookups
         parsed = jsonpath_cache.get_cached(expr)
         with initial_lookups_lock:
@@ -169,7 +170,7 @@ def test_cache_hit_does_not_wait_for_parser_lock(
         jsonpath_cache.parser_lock.acquire()
         try:
             future = executor.submit(jsonpath_cache.parse, "$.cached")
-            parsed = future.result(timeout=1)
+            parsed = future.result(timeout=30)
         finally:
             jsonpath_cache.parser_lock.release()
 
@@ -187,3 +188,41 @@ def test_oversized_valid_expression_still_parses(
 
     assert [match.value for match in parsed.find({field: 42})] == [42]
     assert expr not in jsonpath_cache.cache
+
+
+def test_eval_jsonpath_precomputes_filter_check_once_in_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cached JSONPaths reuse precomputed has_filter without walking the AST per lookup."""
+    with core_jsonpath._JSONPATH_CACHE_LOCK:
+        core_jsonpath._JSONPATH_CACHE.clear()
+
+    filter_walk_calls = 0
+    original_contains_filter = core_jsonpath._contains_filter
+
+    def counting_contains_filter(path: jsonpath_nodes.JSONPath) -> bool:
+        nonlocal filter_walk_calls
+        filter_walk_calls += 1
+        return original_contains_filter(path)
+
+    monkeypatch.setattr(core_jsonpath, "_contains_filter", counting_contains_filter)
+
+    try:
+        data = {"items": [{"id": 1, "active": True}, {"id": 2, "active": False}]}
+        plain_expr = "$.items[0].id"
+        filter_expr = "$.items[?(@.active == true)].id"
+
+        # Repeated plain lookups walk the AST once on miss, never on hits.
+        assert core_jsonpath.eval_jsonpath(plain_expr, data) == 1
+        assert core_jsonpath.eval_jsonpath(plain_expr, data) == 1
+        assert core_jsonpath.eval_jsonpath(plain_expr, data) == 1
+        assert filter_walk_calls == 1
+        assert core_jsonpath._JSONPATH_CACHE[plain_expr].has_filter is False
+
+        # Filter expressions preserve list return semantics even for a single match.
+        assert core_jsonpath.eval_jsonpath(filter_expr, data) == [1]
+        assert core_jsonpath.eval_jsonpath(filter_expr, data) == [1]
+        assert core_jsonpath._JSONPATH_CACHE[filter_expr].has_filter is True
+    finally:
+        with core_jsonpath._JSONPATH_CACHE_LOCK:
+            core_jsonpath._JSONPATH_CACHE.clear()

@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Update line item
+  description: Perform a partial update of an Object identified by `{objectId}`. `{objectId}` refers to the internal object ID by default, or optionally any unique property value as specified by the `idProperty` query param. Provided property values will be overwritten. Read-only and non-existent properties will be ignored. Properties values can be cleared by passing an empty string. Requires the crm.objects.line_items.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/line-items/update-line-item
+  namespace: tools.hubspot
+  name: update_line_item
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    lineItemId:
+      type: str
+      description: ''
+    idProperty:
+      type: str | None
+      description: The name of a property whose values are unique for this object type
+      default: null
+    properties:
+      type: dict[str, Any]
+      description: An object containing key-value pairs where keys are property names and values are the new property values. Each property value is a string. Map of HubSpot property internal names to values.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/line_items/${{ FN.url_encode(inputs.lineItemId) }}
+      method: PATCH
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        idProperty: ${{ inputs.idProperty }}
+      payload:
+        properties: ${{ inputs.properties }}
+  returns: ${{ steps.request.result }}

@@ -218,11 +218,11 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
           visible: canViewWorkflows,
         },
         {
-          title: "Inbox",
-          href: `${basePath}/inbox`,
+          title: "Sessions",
+          href: `${basePath}/sessions`,
           icon: ListChecksIcon,
           keywords: ["approvals"],
-          visible: can("inbox:read"),
+          visible: can("agent:read"),
         },
         {
           title: "Members",
@@ -249,7 +249,9 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
             hasAnyScope([
               "workspace_sync:push",
               "workspace_sync:pull",
-              "workspace:update",
+              "workspace_sync:read",
+              "workspace_sync:update",
+              "workspace_sync:delete",
             ]),
         },
         {
@@ -338,7 +340,7 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
       href: "/organization/vcs",
       icon: GitBranchIcon,
       keywords: ["vcs", "github"],
-      visible: canViewOrgSettings,
+      visible: can("org:vcs:read"),
     },
     {
       title: "Custom registry",

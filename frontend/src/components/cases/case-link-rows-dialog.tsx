@@ -50,8 +50,8 @@ export interface CaseLinkRowsDialogProps {
 /**
  * Picks rows to link to a case: choose a table, page through its rows, tick
  * the ones to link. Column headers sort and filter the whole table through
- * the API; ticked rows stay ticked throughout. Dismissable only via the close
- * button.
+ * the API; ticked rows stay ticked throughout. Closes only through the close
+ * button and Escape.
  */
 export function CaseLinkRowsDialog({
   open,

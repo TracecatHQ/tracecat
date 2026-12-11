@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: Search emails
+  description: Search for CRM objects of a specified type using various filters and criteria. This endpoint allows you to perform complex searches by specifying filter groups, sorting options, and properties to be included in the response. It is useful for retrieving specific objects based on detailed search parameters.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/activities/emails/search/search-emails
+  namespace: tools.hubspot
+  name: search_emails
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    after:
+      type: str | None
+      description: A string representing the paging cursor token for retrieving the next set of results. This is used for pagination in search results.
+      default: null
+    filterGroups:
+      type: list[dict[str, Any]]
+      description: An array of filter groups used to specify the criteria for filtering the search results. Each filter group contains multiple filters that are applied together.
+      default: []
+    limit:
+      type: int | None
+      description: An integer indicating the maximum number of results to return. This helps to control the size of the result set.
+      default: null
+    properties:
+      type: list[str]
+      description: An array of strings specifying the properties of the CRM objects to be returned in the search results. If a specified property is not present on the objects, it will be ignored.
+      default: []
+    query:
+      type: str | None
+      description: A string representing a search query to match against the CRM objects. This is used to perform a text-based search.
+      default: null
+    sorts:
+      type: list[str]
+      description: An array of strings indicating the sorting order of the search results. Each string specifies a property to sort by, optionally prefixed with a '-' to indicate descending order.
+      default: []
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/emails/search
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload:
+        after: ${{ inputs.after }}
+        filterGroups: ${{ inputs.filterGroups }}
+        limit: ${{ inputs.limit }}
+        properties: ${{ inputs.properties }}
+        query: ${{ inputs.query }}
+        sorts: ${{ inputs.sorts }}
+  returns: ${{ steps.request.result }}

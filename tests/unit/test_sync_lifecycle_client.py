@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sqlalchemy import func, select
-from temporalio.common import WorkflowIDReusePolicy
+from temporalio.common import Priority, WorkflowIDReusePolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tests.unit.test_durable_workspace_sync import push_inputs
@@ -99,6 +99,8 @@ async def test_lost_start_response_has_no_saved_request_and_reuses_identity(
     assert accepted.id == inputs.id and accepted.status == "queued"
     calls = client.start_workflow.await_args_list
     assert [c.kwargs["id"] for c in calls] == [service.workflow_id(inputs.id)] * 2
+    org_key = Priority(fairness_key=str(svc_role.organization_id))
+    assert all(c.kwargs["priority"] == org_key for c in calls)
     assert all(
         c.kwargs["id_reuse_policy"] == WorkflowIDReusePolicy.REJECT_DUPLICATE
         for c in calls
@@ -459,4 +461,52 @@ async def test_pull_retry_does_not_gate_preparation_or_committed_followups(
         command_id=uuid.uuid4(), preview_revision=0, state_revision=3
     )
     await SyncLifecycleService(session, narrow).command(inputs.id, "retry", command)
+    handle.execute_update.assert_awaited_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("kind", "status"),
+    [
+        ("apply", "queued"),
+        ("apply", "running"),
+        ("apply", "failed"),
+        ("retry", "queued"),
+        ("retry", "running"),
+        ("retry", "applying"),
+    ],
+)
+async def test_command_rejects_future_revision_before_sending_update(
+    session, svc_role, monkeypatch, kind, status
+):
+    inputs = SyncOperationCreate.model_validate(
+        {"id": str(uuid.uuid4()), "direction": "pull", "pull": {"commit_sha": "a" * 40}}
+    )
+    narrow = svc_role.model_copy(update={"scopes": frozenset({"workspace_sync:pull"})})
+    value = snapshot(inputs, narrow, status=status, revision=1)
+    _, handle = temporal_client(monkeypatch, [value])
+    command = SyncOperationCommand(
+        command_id=uuid.uuid4(), preview_revision=1, state_revision=2
+    )
+    with pytest.raises(SyncOperationConflictError):
+        await SyncLifecycleService(session, narrow).command(inputs.id, kind, command)
+    handle.execute_update.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", ["running", "applying"])
+async def test_lost_retry_response_retransmission_succeeds_while_in_progress(
+    session, svc_role, monkeypatch, status
+):
+    inputs = push_inputs()
+    # Retry was accepted at revision 2 and advanced the workflow to revision 3.
+    value = snapshot(inputs, svc_role, status=status, revision=3)
+    _, handle = temporal_client(monkeypatch, [value])
+    command = SyncOperationCommand(
+        command_id=uuid.uuid4(), preview_revision=0, state_revision=2
+    )
+    response = await SyncLifecycleService(session, svc_role).command(
+        inputs.id, "retry", command
+    )
+    assert response.status == status and response.state_revision == 3
     handle.execute_update.assert_awaited_once()

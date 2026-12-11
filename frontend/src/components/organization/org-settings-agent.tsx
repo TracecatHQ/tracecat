@@ -42,6 +42,7 @@ import { ProviderIcon } from "@/components/icons"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { AgentCredentialsDialog } from "@/components/organization/org-agent-credentials-dialog"
+import { getProviderIconId } from "@/components/organization/org-settings-agent-utils"
 import {
   RbacListContainer,
   RbacListItem,
@@ -655,35 +656,6 @@ function getProviderDisplayLabel(provider: string): string {
       return "Custom"
     default:
       return formatStatus(provider)
-  }
-}
-
-function getProviderIconId(provider?: string | null): string {
-  switch (provider) {
-    case "anthropic":
-      return "anthropic"
-    case "azure_ai":
-    case "azure_openai":
-      return "microsoft"
-    case "bedrock":
-      return "amazon-bedrock"
-    case "gemini":
-    case "vertex_ai":
-      return "google"
-    case "mistral":
-      return "mistral"
-    case "openai":
-      return "openai"
-    case "ollama":
-      return "ollama"
-    case "vllm":
-      return "vllm"
-    case "litellm":
-      return "litellm"
-    case "openrouter":
-      return "openrouter"
-    default:
-      return "custom"
   }
 }
 

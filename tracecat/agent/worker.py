@@ -17,16 +17,21 @@ from temporalio.worker.workflow_sandbox import (
     SandboxRestrictions,
 )
 
+_MIN_CONCURRENT_WORKFLOW_TASKS = 2
+
 with workflow.unsafe.imports_passed_through():
     import uvloop
     from tracecat_ee.agent.activities import AgentActivities
     from tracecat_ee.agent.approvals.service import ApprovalManager
     from tracecat_ee.agent.workflows.durable import DurableAgentWorkflow
     from tracecat_ee.agent.workflows.registry_tool import ExecuteRegistryToolWorkflow
+    from tracecat_ee.tunnels.gateways import validate_gateway_config
 
     from tracecat import config
     from tracecat.agent.mcp.activities import persist_stdio_mcp_connection_activity
+    from tracecat.agent.mcp.plugin_tools import log_loaded_internal_tool_plugins
     from tracecat.agent.preset.activities import (
+        prepare_agent_run_activity,
         resolve_agent_config_activity,
         resolve_agent_preset_config_activity,
         resolve_agent_preset_version_ref_activity,
@@ -34,7 +39,14 @@ with workflow.unsafe.imports_passed_through():
         resolve_custom_model_provider_config_activity,
     )
     from tracecat.agent.session.activities import get_session_activities
+    from tracecat.agent.session.retitle_workflow import (
+        RetitleBrokenSessionsWorkflow,
+        list_broken_title_sessions_activity,
+        retitle_single_session_activity,
+    )
     from tracecat.agent.workflow_turns.activities import (
+        check_channel_reply_thread_activity,
+        open_channel_reply_thread_activity,
         prepare_workflow_agent_turn_activity,
         read_workflow_agent_turn_activity,
         select_workflow_agent_backend_activity,
@@ -103,6 +115,7 @@ def get_activities() -> list[Callable[..., object]]:
     agent_activities = AgentActivities()
     activities.extend(agent_activities.get_activities())
     activities.extend(ApprovalManager.get_activities())
+    activities.append(prepare_agent_run_activity)
     activities.append(resolve_agent_config_activity)
     activities.append(resolve_agent_preset_config_activity)
     activities.append(resolve_agent_preset_version_ref_activity)
@@ -110,12 +123,16 @@ def get_activities() -> list[Callable[..., object]]:
     activities.append(resolve_custom_model_provider_config_activity)
     activities.append(persist_stdio_mcp_connection_activity)
     activities.extend(get_session_activities())
+    activities.append(list_broken_title_sessions_activity)
+    activities.append(retitle_single_session_activity)
     activities.append(complete_comment_agent_invocation_activity)
     activities.append(fail_comment_agent_invocation_activity)
     activities.append(prepare_comment_agent_invocation_activity)
     activities.append(prepare_workflow_agent_turn_activity)
     activities.append(read_workflow_agent_turn_activity)
     activities.append(select_workflow_agent_backend_activity)
+    activities.append(check_channel_reply_thread_activity)
+    activities.append(open_channel_reply_thread_activity)
     return activities
 
 
@@ -125,13 +142,26 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         shutdown_event = asyncio.Event()
 
     max_concurrent = int(
-        os.environ.get("TRACECAT__AGENT_MAX_CONCURRENT_ACTIVITIES", 100)
+        os.environ.get("TRACECAT__AGENT_MAX_CONCURRENT_ACTIVITIES") or 100
     )
     threadpool_max_workers = int(
-        os.environ.get("TEMPORAL__THREADPOOL_MAX_WORKERS", 100)
+        os.environ.get("TEMPORAL__THREADPOOL_MAX_WORKERS") or 100
     )
+    # Unset keeps the SDK default: 100 slots and a 500-thread activation pool.
+    workflow_tasks_env = os.environ.get("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS")
+    max_concurrent_workflow_tasks = (
+        int(workflow_tasks_env) if workflow_tasks_env else None
+    )
+    # Workflow caching is always on here, which needs at least 2 slots.
+    if (
+        max_concurrent_workflow_tasks is not None
+        and max_concurrent_workflow_tasks < _MIN_CONCURRENT_WORKFLOW_TASKS
+    ):
+        raise ValueError("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS must be at least 2.")
 
     logger.info("Starting AgentWorker")
+    log_loaded_internal_tool_plugins()
+    validate_gateway_config()
     await verify_rls_enforceable_login()
 
     initialize_platform_tracing("tracecat-agent-worker")
@@ -162,6 +192,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 WorkflowAgentTurnWorkflow,
                 ExecuteRegistryToolWorkflow,
                 StdioMCPProbeWorkflow,
+                RetitleBrokenSessionsWorkflow,
             ]
 
             async with Worker(
@@ -172,11 +203,15 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 workflow_runner=new_sandbox_runner(),
                 interceptors=interceptors,
                 max_concurrent_activities=max_concurrent,
+                max_concurrent_workflow_tasks=max_concurrent_workflow_tasks,
                 disable_eager_activity_execution=config.TEMPORAL__DISABLE_EAGER_ACTIVITY_EXECUTION,
                 activity_executor=executor,
                 graceful_shutdown_timeout=timedelta(seconds=30),
             ):
-                logger.info("AgentWorker started, ctrl+c to exit")
+                logger.info(
+                    "AgentWorker started, ctrl+c to exit",
+                    max_concurrent_workflow_tasks=max_concurrent_workflow_tasks,
+                )
                 await shutdown_event.wait()
                 logger.info("AgentWorker shutdown requested")
             logger.info("Temporal Worker context exited")

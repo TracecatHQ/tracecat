@@ -35,7 +35,11 @@ from sqlalchemy.schema import CreateTable
 from tests.database import TEST_DB_CONFIG
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
-from tracecat.db.models import AgentSession, AgentSessionHistory
+from tracecat.db.models import (
+    AgentSession,
+    AgentSessionCommand,
+    AgentSessionHistory,
+)
 from tracecat.dsl.schemas import ExecutionContext
 from tracecat.executor.schemas import (
     ActionImplementation,
@@ -467,7 +471,11 @@ async def connection() -> AsyncIterator[AsyncConnection]:
         async with engine.connect() as connection:
             # Temporary ORM-shaped tables isolate every test from app data.
             # Workspace/user foreign keys are irrelevant to dispatch atomicity.
-            for table in (AgentSession.__table__, AgentSessionHistory.__table__):
+            for table in (
+                AgentSession.__table__,
+                AgentSessionCommand.__table__,
+                AgentSessionHistory.__table__,
+            ):
                 assert isinstance(table, Table)
                 ddl = str(
                     CreateTable(table, include_foreign_key_constraints=[]).compile(

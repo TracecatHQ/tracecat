@@ -52,8 +52,10 @@ with workflow.unsafe.imports_passed_through():
         SecretReferenceCheckWorkflow,
         check_secret_reference_activity,
     )
+    from tracecat_ee.tunnels.gateways import validate_gateway_config
 
     from tracecat import config
+    from tracecat.admission.leases import shutdown_lease_store
     from tracecat.db.engine import verify_rls_enforceable_login
     from tracecat.dsl.client import get_temporal_client
     from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
@@ -66,8 +68,11 @@ with workflow.unsafe.imports_passed_through():
     )
     from tracecat.executor.startup import executor_lifecycle
     from tracecat.logger import logger
+    from tracecat.observability.loop_lag import sampler as loop_lag
     from tracecat.observability.otel import (
+        initialize_platform_metrics,
         initialize_platform_tracing,
+        shutdown_platform_metrics,
         shutdown_platform_tracing,
     )
     from tracecat.observability.sentry import (
@@ -102,9 +107,15 @@ def new_sandbox_runner() -> SandboxedWorkflowRunner:
     )
     del invalid_module_member_children["datetime"]
 
-    # Add beartype to passthrough modules to avoid circular import issues
-    # with its custom import hooks conflicting with Temporal's sandbox.
+    # Pass through Tracecat packages (matching tracecat/dsl/worker.py and
+    # tracecat/agent/worker.py) so Temporal's sandbox does not re-import the
+    # package tree on every workflow activation, and beartype to avoid circular
+    # import issues with its custom import hooks conflicting with Temporal's
+    # sandbox.
     passthrough_modules = SandboxRestrictions.passthrough_modules_default | {
+        "tracecat",
+        "tracecat_ee",
+        "tracecat_registry",
         "beartype",
     }
 
@@ -125,6 +136,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
     with executor_lifecycle() as readiness:
         if shutdown_event is None:
             shutdown_event = asyncio.Event()
+        validate_gateway_config()
         await verify_rls_enforceable_login()
 
         if config.TRACECAT__EXECUTOR_BACKEND.uses_nsjail:
@@ -143,7 +155,10 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             executor_backend=config.TRACECAT__EXECUTOR_BACKEND,
         )
         initialize_platform_tracing("tracecat-executor")
+        initialize_platform_metrics()
         initialize_executor_sentry_from_environment()
+        # The admission gate reads loop lag to tell overload from a Redis outage.
+        loop_lag.start()
         action_gateway = ActionGateway()
 
         try:
@@ -223,11 +238,21 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     logger.info("ExecutorWorker shutdown requested")
                 logger.info("Temporal Worker context exited")
         finally:
-            logger.info("Shutting down executor backend")
-            await shutdown_executor_backend()
-            await close_storage_client_cache()
-            await action_gateway.stop()
-            shutdown_platform_tracing()
+            try:
+                logger.info("Shutting down executor backend")
+                await shutdown_executor_backend()
+                await close_storage_client_cache()
+                await action_gateway.stop()
+            finally:
+                try:
+                    await shutdown_lease_store()
+                finally:
+                    try:
+                        await loop_lag.stop()
+                    finally:
+                        # Flush telemetry even when an earlier cleanup step raises.
+                        shutdown_platform_metrics()
+                        shutdown_platform_tracing()
 
 
 if __name__ == "__main__":

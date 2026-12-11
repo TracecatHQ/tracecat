@@ -33,6 +33,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/ruff-action@4919ec5cf1f49eff0871dbcea0da843445b837e6 # v3
         with:
@@ -46,11 +48,13 @@ jobs:
           version-file: "pyproject.toml"
           args: format --diff
 
-  pyright:
+  typecheck:
     runs-on: blacksmith-4vcpu-ubuntu-2204
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
@@ -64,5 +68,44 @@ jobs:
       - name: Install dependencies
         run: uv sync --no-install-project --group lint --group admin
 
-      - name: Run basedpyright
-        run: uv run --no-sync basedpyright --warnings --threads 4
+      - name: Run ty
+        run: uv run --no-sync ty check
+
+  typing-hygiene:
+    runs-on: blacksmith-2vcpu-ubuntu-2204
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: useblacksmith/setup-python@943b05a7c4ca70c2360391137527a37bee33fb1d # v6
+        with:
+          python-version: "3.12"
+
+      - name: Check Python typing hygiene
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_SHA="$PR_BASE_SHA"
+          elif [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            BASE_SHA="$PUSH_BEFORE_SHA"
+          else
+            BASE_SHA="HEAD~1"
+          fi
+          git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null
+          # Prefer the base-branch checker once it exists on BASE_SHA so edits
+          # to the script itself cannot weaken the check in the same PR.
+          if git cat-file -e "${BASE_SHA}:scripts/check_typing_hygiene.py" 2>/dev/null; then
+            git show "${BASE_SHA}:scripts/check_typing_hygiene.py" > "${RUNNER_TEMP}/check_typing_hygiene.py"
+            python -P "${RUNNER_TEMP}/check_typing_hygiene.py" --diff "${BASE_SHA}...HEAD"
+          else
+            python -P scripts/check_typing_hygiene.py --diff "${BASE_SHA}...HEAD"
+          fi

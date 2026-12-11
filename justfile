@@ -22,24 +22,6 @@ test-file file:
 test-k keyword:
 	uv run pytest tests/unit -k "{{keyword}}" -n auto -x
 
-# Run frontend smoke tests against PLAYWRIGHT_BASE_URL or the active cluster URL
-test-frontend-smoke *args:
-	#!/usr/bin/env sh
-	set -e
-	if [ -z "${PLAYWRIGHT_BASE_URL:-}" ]; then
-		PLAYWRIGHT_BASE_URL="$(./scripts/cluster ports | awk '/UI \(Caddy\):/ {print $3; exit}')"
-		if [ -z "${PLAYWRIGHT_BASE_URL}" ]; then
-			echo "Could not determine active cluster URL. Set PLAYWRIGHT_BASE_URL explicitly." >&2
-			exit 1
-		fi
-		export PLAYWRIGHT_BASE_URL
-	fi
-	pnpm -C frontend exec playwright test --workers="${PLAYWRIGHT_WORKERS:-1}" {{args}}
-
-# Open the frontend smoke Playwright report
-test-frontend-smoke-report *args:
-	pnpm -C frontend exec playwright show-report {{args}}
-
 # Run backend benchmarks inside Docker (required for nsjail on macOS)
 bench *args:
 	docker run --rm \
@@ -96,7 +78,7 @@ lint-fix: lint-fix-ui lint-fix-app
 fix: lint-fix
 
 typecheck:
-	uv run basedpyright --warnings --threads 4
+	uv run ty check
 gen-client:
 	pnpm -C frontend generate-client
 	just lint-fix
@@ -104,11 +86,11 @@ gen-client-ci:
 	pnpm -C frontend generate-client-ci
 	just lint-fix
 
-skill-library *args:
-	uv run python scripts/skill_library.py {{args}}
-
 gen-mcp-docs:
 	uv run python scripts/generate_mcp_docs.py
+
+gen-defend-catalog:
+	uv run python scripts/generate_defend_catalog.py
 
 gen-tool-docs:
 	uv run python scripts/generate_tool_docs.py

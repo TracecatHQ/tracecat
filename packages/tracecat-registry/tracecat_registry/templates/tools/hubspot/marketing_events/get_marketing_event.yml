@@ -1,0 +1,30 @@
+type: action
+definition:
+  title: Get marketing event
+  description: Returns the details of a Marketing Event with the specified objectId, if it exists. Requires the crm.objects.marketing_events.read scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/marketing/marketing-events/get-marketing-event-objectId
+  namespace: tools.hubspot
+  name: get_marketing_event
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    objectId:
+      type: str
+      description: The internal id of the marketing event in HubSpot.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/marketing/marketing-events/2026-09/${{ FN.url_encode(inputs.objectId) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+  returns: ${{ steps.request.result }}

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
-import orjson
+import meteorjson as orjson
 from pydantic_core import to_jsonable_python
 
 from tracecat_registry import types
@@ -15,6 +15,7 @@ from tracecat_registry.sdk.types import (
     CasePriority,
     CaseSeverity,
     CaseStatus,
+    CaseVerdict,
     Unset,
     is_set,
 )
@@ -68,6 +69,7 @@ class CasesClient:
         status: CaseStatus = "new",
         priority: CasePriority = "medium",
         severity: CaseSeverity = "medium",
+        verdict: CaseVerdict | None | Unset = UNSET,
         assignee_id: str | None | Unset = UNSET,
         payload: dict[str, Any] | None | Unset = UNSET,
         tags: list[str] | None | Unset = UNSET,
@@ -82,6 +84,7 @@ class CasesClient:
             status: Case status.
             priority: Case priority.
             severity: Case severity.
+            verdict: Case verdict. Omit or pass None for no verdict.
             assignee_id: User ID to assign the case to.
             payload: Additional JSON payload.
             tags: List of tag names or IDs to attach.
@@ -98,6 +101,8 @@ class CasesClient:
             "priority": priority,
             "severity": severity,
         }
+        if is_set(verdict):
+            data["verdict"] = verdict
         if is_set(assignee_id):
             data["assignee_id"] = assignee_id
         if is_set(payload):
@@ -138,6 +143,7 @@ class CasesClient:
         status: CaseStatus | Unset = UNSET,
         priority: CasePriority | Unset = UNSET,
         severity: CaseSeverity | Unset = UNSET,
+        verdict: CaseVerdict | None | Unset = UNSET,
         assignee_id: str | None | Unset = UNSET,
         payload: dict[str, Any] | None | Unset = UNSET,
         fields: dict[str, Any] | None | Unset = UNSET,
@@ -153,6 +159,7 @@ class CasesClient:
             status: New status.
             priority: New priority.
             severity: New severity.
+            verdict: New verdict. Pass None to clear.
             assignee_id: New assignee user ID. Pass None to unassign.
             payload: New payload (merged with existing). Pass None to clear.
             fields: Custom field values to update.
@@ -173,6 +180,8 @@ class CasesClient:
             data["priority"] = priority
         if is_set(severity):
             data["severity"] = severity
+        if is_set(verdict):
+            data["verdict"] = verdict
         if is_set(assignee_id):
             data["assignee_id"] = assignee_id
         if is_set(payload):
@@ -320,7 +329,7 @@ class CasesClient:
         An empty string in the selector selects the literal empty key.
 
         order_by accepts relevance, created_at, updated_at, priority, severity,
-        status, tasks, assignee, and tags. Assignee uses lowercase email; tags uses the
+        verdict, status, tasks, assignee, and tags. Assignee uses lowercase email; tags uses the
         first normalized tag alphabetically. Missing values sort last.
         """
         params: dict[str, Any] = {"limit": limit}
@@ -774,6 +783,7 @@ class CasesClient:
         status: CaseStatus = "new",
         priority: CasePriority = "medium",
         severity: CaseSeverity = "medium",
+        verdict: CaseVerdict | None | Unset = UNSET,
         assignee_id: str | None | Unset = UNSET,
         payload: dict[str, Any] | None | Unset = UNSET,
         tags: list[str] | None | Unset = UNSET,
@@ -781,6 +791,7 @@ class CasesClient:
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = UNSET,
         create_missing_tags: bool = False,
         parent_case_id: str | Unset = UNSET,
+        case_type: str | Unset = UNSET,
     ) -> types.Case:
         """Create a new case and return simple dict format.
 
@@ -792,6 +803,7 @@ class CasesClient:
             status: Case status.
             priority: Case priority.
             severity: Case severity.
+            verdict: Case verdict. Omit or pass None for no verdict.
             assignee_id: User ID to assign the case to.
             payload: Additional JSON payload.
             tags: List of tag names or IDs to attach.
@@ -799,6 +811,7 @@ class CasesClient:
             dropdown_values: Dropdown selections to set on the case.
             parent_case_id: UUID or short ID of a top-level case to create
                 this case under as a sub-case.
+            case_type: Name of the case type to create the case with.
 
         Returns:
             Created case data (CaseDict format).
@@ -810,6 +823,8 @@ class CasesClient:
             "priority": priority,
             "severity": severity,
         }
+        if is_set(verdict):
+            data["verdict"] = verdict
         if is_set(assignee_id):
             data["assignee_id"] = assignee_id
         if is_set(payload):
@@ -822,12 +837,56 @@ class CasesClient:
             # Write payloads use `dropdown_values` because they represent persisted
             # per-case selections (definition/option IDs).
             data["dropdown_values"] = self._serialize_dropdown_values(dropdown_values)
+        if is_set(case_type):
+            data["case_type"] = case_type
         if create_missing_tags:
             data["create_missing_tags"] = create_missing_tags
         if is_set(parent_case_id):
             data["parent_case_id"] = parent_case_id
 
         return await self._client.post("/cases/simple", json=data)
+
+    async def list_case_types(
+        self,
+        *,
+        search: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """List the workspace's case types by ref, as a cursor page."""
+        params: dict[str, Any] = {"limit": limit}
+        if search is not None:
+            params["search"] = search
+        if cursor is not None:
+            params["cursor"] = cursor
+        return await self._client.get("/case-types", params=params)
+
+    async def get_case_type(
+        self, ref: str, *, version: int | None = None
+    ) -> dict[str, Any]:
+        """Get a case type version with the fields its cases can set."""
+        params = {"version": version} if version is not None else {}
+        return await self._client.get(f"/case-types/{ref}", params=params)
+
+    async def preview_case_type(
+        self,
+        *,
+        ref: str | None = None,
+        version: int | None = None,
+        definition: dict[str, Any] | None = None,
+        case_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Render a saved case type or an unsaved definition without saving."""
+        data: dict[str, Any] = {}
+        if ref is not None:
+            data["ref"] = ref
+        if version is not None:
+            data["version"] = version
+        if definition is not None:
+            data["definition"] = definition
+        if case_id is not None:
+            data["case_id"] = case_id
+        return await self._client.post("/case-types/previews", json=data)
 
     async def batch_set_parent(
         self, *, case_ids: list[str], parent_case_id: str
@@ -870,6 +929,7 @@ class CasesClient:
         status: CaseStatus | Unset = UNSET,
         priority: CasePriority | Unset = UNSET,
         severity: CaseSeverity | Unset = UNSET,
+        verdict: CaseVerdict | None | Unset = UNSET,
         assignee_id: str | None | Unset = UNSET,
         payload: dict[str, Any] | None | Unset = UNSET,
         fields: dict[str, Any] | None | Unset = UNSET,
@@ -889,6 +949,7 @@ class CasesClient:
             status: New status.
             priority: New priority.
             severity: New severity.
+            verdict: New verdict. Pass None to clear.
             assignee_id: New assignee user ID. Pass None to unassign.
             payload: New payload (merged with existing). Pass None to clear.
             fields: Custom field values to update.
@@ -910,6 +971,8 @@ class CasesClient:
             data["priority"] = priority
         if is_set(severity):
             data["severity"] = severity
+        if is_set(verdict):
+            data["verdict"] = verdict
         if is_set(assignee_id):
             data["assignee_id"] = assignee_id
         if is_set(payload):

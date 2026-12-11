@@ -28,6 +28,7 @@ class AuditWebhookConfig:
 
 AuditAction = Literal[
     "create",
+    "read",
     "update",
     "upsert",
     "delete",
@@ -48,17 +49,23 @@ AuditAction = Literal[
     "detach",
     "preview",
     "apply",
+    # Security enforcement
+    "deny",
 ]
 AuditResourceType = Literal[
     "user",
     "security_key",
     "organization",
     "auth",
+    "ip_allowlist",
     "workspace",
     "workflow",
     "workflow_execution",
     "schedule",
     "case_trigger",
+    "event_source",
+    "trigger",
+    "trigger_binding",
     "form",
     "form_submission",
     "webhook",
@@ -79,6 +86,8 @@ AuditResourceType = Literal[
     "agent_model_access",
     "agent_preset",
     "agent_session",
+    "agent_peer_group",
+    "agent_peer_group_member",
     "organization_domain",
     "organization_member",
     "organization_session",
@@ -111,6 +120,7 @@ AuditResourceType = Literal[
     "managed_rollout",
     "managed_reference_match",
     "managed_package_release",
+    "content_pack",
 ]
 
 

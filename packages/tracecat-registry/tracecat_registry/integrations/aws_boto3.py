@@ -466,27 +466,98 @@ async def _read_streaming_body(body: StreamingBody) -> bytes:
     return bytes(buffer)
 
 
-async def _read_streaming_values(obj: Any) -> Any:
-    """Recursively read StreamingBody and bytes values in a boto3 response.
-
-    Content is decoded as UTF-8, falling back to base64 for binary data.
-    """
-    if isinstance(obj, StreamingBody):
-        content = await _read_streaming_body(obj)
+def _decode_bytes(content: bytes, *, base64_bytes: bool) -> str:
+    if not base64_bytes:
         try:
             return content.decode("utf-8")
         except UnicodeDecodeError:
-            return base64.b64encode(content).decode("ascii")
+            pass
+    return base64.b64encode(content).decode("ascii")
+
+
+async def _read_streaming_values(obj: Any, *, base64_bytes: bool = False) -> Any:
+    """Recursively read StreamingBody and bytes values in a boto3 response.
+
+    Content is decoded as UTF-8, falling back to base64 for binary data. With
+    `base64_bytes`, all content is base64-encoded.
+    """
+    if isinstance(obj, StreamingBody):
+        content = await _read_streaming_body(obj)
+        return _decode_bytes(content, base64_bytes=base64_bytes)
     if isinstance(obj, bytes):
-        try:
-            return obj.decode("utf-8")
-        except UnicodeDecodeError:
-            return base64.b64encode(obj).decode("ascii")
+        return _decode_bytes(obj, base64_bytes=base64_bytes)
     if isinstance(obj, dict):
-        return {k: await _read_streaming_values(v) for k, v in obj.items()}
+        return {
+            k: await _read_streaming_values(v, base64_bytes=base64_bytes)
+            for k, v in obj.items()
+        }
     if isinstance(obj, list):
-        return [await _read_streaming_values(item) for item in obj]
+        return [
+            await _read_streaming_values(item, base64_bytes=base64_bytes)
+            for item in obj
+        ]
     return obj
+
+
+def _input_shape(client: Any, method_name: str) -> Any:
+    if operation_name := client.meta.method_to_api_mapping.get(method_name):
+        return client.meta.service_model.operation_model(operation_name).input_shape
+    return None
+
+
+def _decode_base64_blobs(shape: Any, value: Any) -> Any:
+    """Decode base64 strings in the blob members of `value`, following its shape."""
+    match shape.type_name:
+        case "blob" if isinstance(value, str):
+            return base64.b64decode(value, validate=True)
+        case "structure" if isinstance(value, dict):
+            return {
+                k: _decode_base64_blobs(shape.members[k], v)
+                if k in shape.members
+                else v
+                for k, v in value.items()
+            }
+        case "list" if isinstance(value, list):
+            return [_decode_base64_blobs(shape.member, item) for item in value]
+        case "map" if isinstance(value, dict):
+            return {k: _decode_base64_blobs(shape.value, v) for k, v in value.items()}
+    return value
+
+
+def decode_base64_blob_params(
+    client: Any, method_name: str, params: dict[str, Any]
+) -> dict[str, Any]:
+    """Decode base64 strings passed for blob parameters into bytes.
+
+    Botocore encodes a `str` blob value as UTF-8 text, so a base64 value read
+    from a previous response would otherwise be sent as its literal base64 text.
+    """
+    if (input_shape := _input_shape(client, method_name)) is None:
+        return params
+    return _decode_base64_blobs(input_shape, params)
+
+
+def drop_none_params(
+    client: Any, method_name: str, params: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Drop top-level `None` parameters that botocore would reject.
+
+    Botocore rejects `None` for every parameter type except documents, where
+    it is a JSON null. An unset optional template input must therefore be
+    omitted rather than forwarded, while document nulls are kept.
+    """
+    params = params or {}
+    input_shape = _input_shape(client, method_name)
+    members: dict[str, Any] = input_shape.members if input_shape else {}
+    return {
+        k: v
+        for k, v in params.items()
+        if v is not None
+        or (
+            (shape := members.get(k)) is not None
+            and getattr(shape, "is_document_type", False)
+        )
+    }
 
 
 @registry.register(
@@ -522,8 +593,15 @@ async def call_api(
     role_session_name: RoleSessionName = None,
     external_id: ExternalId = None,
     duration_seconds: DurationSeconds = None,
+    base64_blobs: Annotated[
+        bool,
+        Doc(
+            "Exchange blob (binary) fields as base64 strings: blob values in params "
+            "are base64-decoded, and every blob in the response is base64-encoded. "
+            "Blob values returned by one call can then be passed to another unchanged."
+        ),
+    ] = False,
 ) -> dict[str, Any]:
-    params = params or {}
     session = await get_session(
         region_name=region_name,
         role_arn=role_arn,
@@ -532,8 +610,11 @@ async def call_api(
         duration_seconds=duration_seconds,
     )
     async with session.client(service_name, endpoint_url=endpoint_url) as client:  # type: ignore
-        response = await getattr(client, method_name)(**params)
-        return await _read_streaming_values(response)
+        call_params = drop_none_params(client, method_name, params)
+        if base64_blobs:
+            call_params = decode_base64_blob_params(client, method_name, call_params)
+        response = await getattr(client, method_name)(**call_params)
+        return await _read_streaming_values(response, base64_bytes=base64_blobs)
 
 
 @registry.register(
@@ -570,7 +651,6 @@ async def call_paginated_api(
     external_id: ExternalId = None,
     duration_seconds: DurationSeconds = None,
 ) -> list[dict[str, Any]]:
-    params = params or {}
     session = await get_session(
         region_name=region_name,
         role_arn=role_arn,
@@ -580,7 +660,7 @@ async def call_paginated_api(
     )
     async with session.client(service_name, endpoint_url=endpoint_url) as client:  # type: ignore
         paginator = client.get_paginator(paginator_name)
-        pages = paginator.paginate(**params)
+        pages = paginator.paginate(**drop_none_params(client, paginator_name, params))
 
         results = []
         async for page in pages:

@@ -1,0 +1,138 @@
+type: action
+definition:
+  title: Analyze IAM policy
+  description: >-
+    Analyzes IAM policies to answer which identities have what accesses on which resources.
+  display_group: Google Cloud Asset Inventory
+  doc_url: https://cloud.google.com/asset-inventory/docs/reference/rest/v1/TopLevel/analyzeIamPolicy
+  namespace: tools.google_cloud_asset
+  name: analyze_iam_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    scope:
+      type: str
+      description: >-
+        Required. The relative name of the root asset. Only resources and IAM policies within
+        the scope will be analyzed.
+    analysisQuery_accessSelector_permissions:
+      type: list[str] | None
+      description: >-
+        Optional. The permissions to appear in result.
+      default: null
+    analysisQuery_accessSelector_roles:
+      type: list[str] | None
+      description: >-
+        Optional. The roles to appear in result.
+      default: null
+    analysisQuery_conditionContext_accessTime:
+      type: str | None
+      description: >-
+        The hypothetical access timestamp to evaluate IAM conditions. Note that this value must
+        not be earlier than the current time; otherwise, an INVALID_ARGUMENT error will be
+        returned.
+      default: null
+    analysisQuery_identitySelector_identity:
+      type: str | None
+      description: >-
+        Required. The identity appear in the form of principals in IAM policy binding. The
+        examples of supported forms are: "user:mike@example.com", "group:admins@example.com",
+        "domain:google.com", "serviceAccount:my-project-id@appspot.gserviceaccount.com".
+      default: null
+    analysisQuery_options_analyzeServiceAccountImpersonation:
+      type: bool | None
+      description: >-
+        Optional. If true, the response will include access analysis from identities to
+        resources via service account impersonation. This is a very expensive operation, because
+        many derived queries will be executed.
+      default: null
+    analysisQuery_options_expandGroups:
+      type: bool | None
+      description: >-
+        Optional. If true, the identities section of the result will expand any Google groups
+        appearing in an IAM policy binding. If IamPolicyAnalysisQuery.identity_selector is
+        specified, the identity in the result will be determined by the selector, and this flag
+        is not allowed to set.
+      default: null
+    analysisQuery_options_expandResources:
+      type: bool | None
+      description: >-
+        Optional. If true and IamPolicyAnalysisQuery.resource_selector is not specified, the
+        resource section of the result will expand any resource attached to an IAM policy to
+        include resources lower in the resource hierarchy. For example, if the request analyzes
+        for which resources user A has permission P, and the results include an IAM policy with
+        P on a Google Cloud folder, the results will also include resources in that folder with
+        permission P.
+      default: null
+    analysisQuery_options_expandRoles:
+      type: bool | None
+      description: >-
+        Optional. If true, the access section of result will expand any roles appearing in IAM
+        policy bindings to include their permissions. If IamPolicyAnalysisQuery.access_selector
+        is specified, the access section of the result will be determined by the selector, and
+        this flag is not allowed to set.
+      default: null
+    analysisQuery_options_outputGroupEdges:
+      type: bool | None
+      description: >-
+        Optional. If true, the result will output the relevant membership relationships between
+        groups and other groups, and between groups and principals. Default is false.
+      default: null
+    analysisQuery_options_outputResourceEdges:
+      type: bool | None
+      description: >-
+        Optional. If true, the result will output the relevant parent/child relationships
+        between resources. Default is false.
+      default: null
+    analysisQuery_resourceSelector_fullResourceName:
+      type: str | None
+      description: >-
+        Required. The full resource name of a resource of supported resource types.
+      default: null
+    executionTimeout:
+      type: str | None
+      description: >-
+        Optional. Amount of time executable has to complete. See JSON representation of
+        Duration.
+      default: null
+    savedAnalysisQuery:
+      type: str | None
+      description: >-
+        Optional. The name of a saved query, which must be in the format of: *
+        projects/project_number/savedQueries/saved_query_id *
+        folders/folder_number/savedQueries/saved_query_id *
+        organizations/organization_number/savedQueries/saved_query_id If both `analysis_query`
+        and `saved_analysis_query` are provided, they will be merged together with the
+        `saved_analysis_query` as base and the `analysis_query` as overrides. For more details
+        of the merge behavior, refer to the MergeFrom page.
+      default: null
+  steps:
+    - ref: analyze_iam_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudasset
+        version: v1
+        resource: v1
+        method_name: analyzeIamPolicy
+        params:
+          scope: ${{ inputs.scope }}
+          analysisQuery_accessSelector_permissions: ${{ inputs.analysisQuery_accessSelector_permissions }}
+          analysisQuery_accessSelector_roles: ${{ inputs.analysisQuery_accessSelector_roles }}
+          analysisQuery_conditionContext_accessTime: ${{ inputs.analysisQuery_conditionContext_accessTime }}
+          analysisQuery_identitySelector_identity: ${{ inputs.analysisQuery_identitySelector_identity }}
+          analysisQuery_options_analyzeServiceAccountImpersonation: ${{ inputs.analysisQuery_options_analyzeServiceAccountImpersonation }}
+          analysisQuery_options_expandGroups: ${{ inputs.analysisQuery_options_expandGroups }}
+          analysisQuery_options_expandResources: ${{ inputs.analysisQuery_options_expandResources }}
+          analysisQuery_options_expandRoles: ${{ inputs.analysisQuery_options_expandRoles }}
+          analysisQuery_options_outputGroupEdges: ${{ inputs.analysisQuery_options_outputGroupEdges }}
+          analysisQuery_options_outputResourceEdges: ${{ inputs.analysisQuery_options_outputResourceEdges }}
+          analysisQuery_resourceSelector_fullResourceName: ${{ inputs.analysisQuery_resourceSelector_fullResourceName }}
+          executionTimeout: ${{ inputs.executionTimeout }}
+          savedAnalysisQuery: ${{ inputs.savedAnalysisQuery }}
+  returns: ${{ steps.analyze_iam_policy.result }}

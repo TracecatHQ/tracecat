@@ -158,7 +158,7 @@ variable "tracecat_ui_image" {
 
 variable "tracecat_image_tag" {
   type    = string
-  default = "1.0.0"
+  default = "1.5.2"
 }
 
 variable "tracecat_migrations_image" {
@@ -171,6 +171,31 @@ variable "tracecat_migrations_image_tag" {
   type        = string
   description = "Docker image tag for the Tracecat migrations init container. Defaults to tracecat_image_tag."
   default     = null
+}
+
+variable "mist" {
+  type = object({
+    version                       = string
+    source_registry               = string
+    source_credentials_secret_arn = string
+  })
+  description = "Run mist from Tracecat's private ECR registry. The module mirrors the tracecat/mist-api and tracecat/mist-ui images into this account and runs them on every Tracecat service instead of tracecat_image and tracecat_ui_image. version is the image tag to copy (for example \"1.2.3\"), source_registry is the registry host Tracecat provides (<account>.dkr.ecr.<region>.amazonaws.com), and source_credentials_secret_arn is a Secrets Manager secret whose JSON holds the aws_access_key_id and aws_secret_access_key of the read-only key Tracecat provides."
+  default     = null
+
+  validation {
+    condition     = var.mist == null ? true : can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.mist.version))
+    error_message = "mist.version must be a valid image tag such as 1.2.3."
+  }
+
+  validation {
+    condition     = var.mist == null ? true : can(regex("^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?$", var.mist.source_registry))
+    error_message = "mist.source_registry must look like <account>.dkr.ecr.<region>.amazonaws.com."
+  }
+
+  validation {
+    condition     = var.mist == null ? true : can(regex("^arn:[a-z0-9-]+:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", var.mist.source_credentials_secret_arn))
+    error_message = "mist.source_credentials_secret_arn must be a Secrets Manager secret ARN."
+  }
 }
 
 variable "temporal_server_image" {
@@ -434,6 +459,12 @@ variable "tracecat_db_encryption_key_arn" {
 variable "tracecat_service_key_arn" {
   type        = string
   description = "The ARN of the secret containing the Tracecat service key"
+}
+
+variable "ui_legacy_service_key_enabled" {
+  type        = bool
+  description = "Attach TRACECAT__SERVICE_KEY and its Secrets Manager IAM policy to the UI task. Defaults to true while tracecat_image_tag defaults to 1.5.2; set to false once running a Tracecat release where the UI no longer needs the service key."
+  default     = true
 }
 
 variable "tracecat_signing_secret_arn" {
@@ -1152,5 +1183,40 @@ variable "alb_log_bucket_name" {
       ]),
     ])
     error_message = "alb_log_bucket_name must follow S3 bucket naming rules, including reserved prefixes and suffixes."
+  }
+}
+
+### Managed SNS event sources
+
+variable "managed_sns_enabled" {
+  description = "Enable platform-owned SNS topics for managed object storage event sources (TRACECAT__MANAGED_SNS_ENABLED). Attaches a scoped SNS IAM policy to a dedicated task role used only by api and background-worker."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "managed_sns_allowed_regions" {
+  description = "AWS regions where Tracecat may provision managed SNS topics (TRACECAT__MANAGED_SNS_ALLOWED_REGIONS). Empty allows no regions."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for region in var.managed_sns_allowed_regions : can(regex("^[a-z]{2}(?:-[a-z]+)+-[0-9]$", lower(trimspace(region))))
+    ])
+    error_message = "Every entry in managed_sns_allowed_regions must be an AWS region code such as us-east-1."
+  }
+}
+
+variable "managed_sns_topic_prefix" {
+  description = "Name prefix for platform-owned SNS topics (TRACECAT__MANAGED_SNS_TOPIC_PREFIX) and the IAM topic ARN pattern. Use a unique, non-overlapping prefix for each stack sharing an AWS account."
+  type        = string
+  default     = "tracecat-ingest-"
+  nullable    = false
+
+  validation {
+    condition     = length(var.managed_sns_topic_prefix) >= 6 && length(var.managed_sns_topic_prefix) <= 64 && can(regex("^[A-Za-z0-9][A-Za-z0-9_-]*$", var.managed_sns_topic_prefix))
+    error_message = "managed_sns_topic_prefix must be 6 to 64 ASCII letters, digits, hyphens, or underscores starting with a letter or digit."
   }
 }

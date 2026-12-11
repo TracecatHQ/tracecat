@@ -3,13 +3,13 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from tracecat import config
 from tracecat.agent.common.types import (
     MCPServerConfig,
     read_reasoning_effort_as_enable_thinking,
 )
 from tracecat.agent.subagents import AgentSubagentsConfig
 from tracecat.agent.types import OutputType
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 
 # ``extra="ignore"`` keeps Temporal activity replay working after the legacy
 # ``use_workspace_credentials`` field was dropped — in-flight workflow history
@@ -22,6 +22,7 @@ class AgentActionArgs(BaseModel):
     model_config = _BASE_CONFIG
 
     user_prompt: str
+    environment: str = Field(default=DEFAULT_SECRETS_ENVIRONMENT)
     model_name: str
     model_provider: str
     catalog_id: uuid.UUID | None = None
@@ -55,17 +56,15 @@ class AgentActionArgs(BaseModel):
     output_type: OutputType | None = None
     session_id: uuid.UUID | None = None
     model_settings: dict[str, Any] | None = None
-    max_tool_calls: int = Field(
-        default=15,
+    max_tool_calls: int | None = Field(
+        default=None,
         ge=1,
-        le=config.TRACECAT__AGENT_MAX_TOOL_CALLS,
-        description="The maximum number of tool calls to make per agent run",
+        description="The maximum number of tool calls per agent run. None is unlimited.",
     )
-    max_requests: int = Field(
-        default=45,
+    max_requests: int | None = Field(
+        default=None,
         ge=1,
-        le=config.TRACECAT__AGENT_MAX_REQUESTS,
-        description="The maximum number of model requests to make per agent run",
+        description="The maximum number of model requests per agent run. None is unlimited.",
     )
     retries: int = 3
     enable_thinking: bool = True
@@ -92,19 +91,26 @@ class PresetAgentActionArgs(BaseModel):
     preset: str
     preset_version: int | None = None
     user_prompt: str
+    environment: str = Field(default=DEFAULT_SECRETS_ENVIRONMENT)
     actions: list[str] | None = None
     instructions: str | None = None
     output_type: OutputType | None = None
     session_id: uuid.UUID | None = None
-    max_tool_calls: int = Field(
-        default=15,
+    max_tool_calls: int | None = Field(
+        default=None,
         ge=1,
-        le=config.TRACECAT__AGENT_MAX_TOOL_CALLS,
-        description="The maximum number of tool calls to make per agent run",
+        description="The maximum number of tool calls per agent run. None is unlimited.",
     )
-    max_requests: int = Field(
-        default=45,
+    max_requests: int | None = Field(
+        default=None,
         ge=1,
-        le=config.TRACECAT__AGENT_MAX_REQUESTS,
-        description="The maximum number of model requests to make per agent run",
+        description="The maximum number of model requests per agent run. None is unlimited.",
     )
+    # A Slack channel ID, or a linked user's email for a DM; see `ai.preset_agent`.
+    channel: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def channel_starts_a_session(self) -> "PresetAgentActionArgs":
+        if self.channel is not None and self.session_id is not None:
+            raise ValueError("`channel` starts a new session; drop `session_id`")
+        return self

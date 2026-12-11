@@ -11,12 +11,15 @@ from typing import TYPE_CHECKING
 
 import uvloop
 from temporalio.worker import Worker
+from tracecat_ee.tunnels.gateways import validate_gateway_config
 
 from tracecat import config
+from tracecat.admission.leases import shutdown_lease_store
 from tracecat.agent.executor.activity import (
     probe_stdio_mcp_connection_activity,
     run_agent_activity,
 )
+from tracecat.agent.mcp.plugin_tools import log_loaded_internal_tool_plugins
 from tracecat.agent.runtime_services import (
     start_claude_runtime_broker,
     start_mcp_server,
@@ -31,6 +34,7 @@ from tracecat.db.engine import verify_rls_enforceable_login
 from tracecat.dsl.client import get_temporal_client
 from tracecat.executor.startup import executor_lifecycle
 from tracecat.logger import logger
+from tracecat.observability.loop_lag import sampler as loop_lag
 from tracecat.observability.otel import (
     initialize_platform_metrics,
     initialize_platform_tracing,
@@ -96,6 +100,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         if shutdown_event is None:
             shutdown_event = asyncio.Event()
         runtime_failure_reason = None
+        validate_gateway_config()
         await verify_rls_enforceable_login()
         if config.TRACECAT__EXECUTOR_BACKEND.uses_nsjail:
             sandbox_cgroup()
@@ -111,17 +116,23 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
             task_queue=config.TRACECAT__AGENT_EXECUTOR_QUEUE,
             max_concurrent_activities=max_concurrent,
         )
+        log_loaded_internal_tool_plugins()
         initialize_platform_tracing("tracecat-agent-executor")
         initialize_platform_metrics()
         initialize_worker_sentry_from_environment()
+        # The admission gate reads loop lag to tell overload from a Redis outage.
+        loop_lag.start()
 
-        # LIFO teardown: storage cache, then runtime services, then metrics and
-        # tracing. The stack still runs later callbacks when an earlier one raises.
+        # LIFO teardown: loop lag, storage cache, runtime services, lease store,
+        # then metrics and tracing. The stack still runs later callbacks when an
+        # earlier one raises.
         async with AsyncExitStack() as cleanup:
             cleanup.callback(shutdown_platform_tracing)
             cleanup.callback(shutdown_platform_metrics)
+            cleanup.push_async_callback(shutdown_lease_store)
             cleanup.push_async_callback(_stop_runtime_services)
             cleanup.push_async_callback(close_storage_client_cache)
+            cleanup.push_async_callback(loop_lag.stop)
 
             client = await _start_runtime_services()
             with ThreadPoolExecutor(max_workers=threadpool_max_workers) as executor:

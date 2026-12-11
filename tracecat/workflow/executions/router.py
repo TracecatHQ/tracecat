@@ -1,26 +1,34 @@
 import base64
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from temporalio.client import WorkflowExecution
+from temporalio.client import WorkflowExecution, WorkflowExecutionStatus
 
 import tracecat.agent.adapter.vercel
 from tracecat import config
 from tracecat.agent.schemas import AgentOutput
 from tracecat.agent.types import ClaudeSDKMessageTA
+from tracecat.audit.logger import emit_audit_event
 from tracecat.auth.dependencies import (
     WorkspaceActorRouteRole,
     WorkspaceUserRouteRole,
 )
 from tracecat.auth.types import Role
-from tracecat.authz.controls import require_scope
+from tracecat.authz.controls import has_scope, require_scope
+from tracecat.case_types.service import (
+    read_case_task_run_texts,
+    record_case_task_run,
+    render_case_task_run_text,
+)
 from tracecat.db.dependencies import AsyncDBSession
-from tracecat.db.models import CaseTask, Workflow
+from tracecat.db.models import AgentPreset, CaseTask, ResponseAction, Workflow
 from tracecat.dsl.common import (
     DSLInput,
     get_execution_type_from_search_attr,
@@ -44,6 +52,9 @@ from tracecat.observability.otel import (
 )
 from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.case_events import prepare_case_response_run
+from tracecat.response_actions.revert_runs import revert_run_failed
+from tracecat.response_actions.service import ResponseActionsService
 from tracecat.settings.service import get_setting
 from tracecat.storage import blob
 from tracecat.storage.object import (
@@ -54,6 +65,7 @@ from tracecat.storage.object import (
 )
 from tracecat.storage.utils import serialize_object
 from tracecat.validation.service import validate_dsl
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.dependencies import (
     UnquotedExecutionID,
@@ -299,7 +311,25 @@ async def _resolve_workflow_ids_by_search_term(
         )
         .limit(5000)
     )
-    rows = (await session.execute(statement)).scalars().all()
+    # Action and agent runs use the response action's ID as their workflow ID.
+    action_statement = (
+        select(ResponseAction.id)
+        .where(ResponseAction.workspace_id == role.workspace_id)
+        .where(
+            or_(
+                ResponseAction.action_name.is_not(None),
+                ResponseAction.agent_preset_id.is_not(None),
+            )
+        )
+        .where(
+            or_(
+                ResponseAction.title.ilike(like_term),
+                ResponseAction.action_name.ilike(like_term),
+            )
+        )
+        .limit(5000)
+    )
+    rows = (await session.execute(statement.union(action_statement))).scalars().all()
     return [WorkflowUUID.new(workflow_id) for workflow_id in rows]
 
 
@@ -323,9 +353,139 @@ async def _load_workflow_metadata_map(
     }
 
 
+@dataclass(frozen=True, slots=True)
+class _ActionRunMetadata:
+    """Names of the actions and agents a response action runs as one-step workflows."""
+
+    title: str
+    action_name: str | None
+    revert_action_name: str | None
+    check_action_name: str | None
+    agent: tuple[uuid.UUID, str] | None = None
+    """ID and name of the agent it runs."""
+    revert_agent: tuple[uuid.UUID, str] | None = None
+    check_agent: tuple[uuid.UUID, str] | None = None
+
+
+async def _load_action_run_metadata_map(
+    *,
+    session: AsyncSession,
+    role: Role,
+    workflow_ids: list[WorkflowUUID],
+) -> dict[WorkflowIDShort, _ActionRunMetadata]:
+    """Names of the response actions behind action runs.
+
+    A registry action or an agent that a response action runs, reverts with
+    or checks with runs as a one-step workflow whose workflow ID is the
+    response action's ID.
+    """
+    if role.workspace_id is None or not workflow_ids:
+        return {}
+
+    statement = select(ResponseAction).where(
+        ResponseAction.workspace_id == role.workspace_id,
+        ResponseAction.id.in_(workflow_ids),
+        sa.or_(
+            ResponseAction.action_name.is_not(None),
+            ResponseAction.revert_action_name.is_not(None),
+            ResponseAction.check_action_name.is_not(None),
+            ResponseAction.agent_preset_id.is_not(None),
+            ResponseAction.revert_agent_preset_id.is_not(None),
+            ResponseAction.check_agent_preset_id.is_not(None),
+        ),
+    )
+    response_actions = (await session.execute(statement)).scalars().all()
+    agent_ids = {
+        agent_preset_id
+        for response_action in response_actions
+        for agent_preset_id in (
+            response_action.agent_preset_id,
+            response_action.revert_agent_preset_id,
+            response_action.check_agent_preset_id,
+        )
+        if agent_preset_id is not None
+    }
+    agent_names: dict[uuid.UUID, str] = {}
+    if agent_ids:
+        agent_rows = await session.execute(
+            select(AgentPreset.id, AgentPreset.name).where(
+                AgentPreset.workspace_id == role.workspace_id,
+                AgentPreset.id.in_(agent_ids),
+            )
+        )
+        agent_names = dict(agent_rows.tuples().all())
+
+    def agent_of(agent_preset_id: uuid.UUID | None) -> tuple[uuid.UUID, str] | None:
+        if agent_preset_id is None or agent_preset_id not in agent_names:
+            return None
+        return agent_preset_id, agent_names[agent_preset_id]
+
+    return {
+        WorkflowUUID.new(response_action.id).short(): _ActionRunMetadata(
+            title=response_action.title
+            or response_action.action_name
+            or agent_names.get(response_action.agent_preset_id or uuid.UUID(int=0))
+            or "",
+            action_name=response_action.action_name,
+            revert_action_name=response_action.revert_action_name,
+            check_action_name=response_action.check_action_name,
+            agent=agent_of(response_action.agent_preset_id),
+            revert_agent=agent_of(response_action.revert_agent_preset_id),
+            check_agent=agent_of(response_action.check_agent_preset_id),
+        )
+        for response_action in response_actions
+    }
+
+
+def _run_workflow_id(wf_exec_id: str) -> WorkflowIDShort | None:
+    """Short ID of the workflow, or response action, an execution ID names."""
+    try:
+        wf_id, _ = exec_id_to_parts(wf_exec_id)
+    except ValueError:
+        return None
+    return wf_id.short()
+
+
+def _call_agent(
+    item: WorkflowRunReadMinimal,
+    action_metadata: dict[WorkflowIDShort, _ActionRunMetadata],
+) -> tuple[uuid.UUID, str] | None:
+    """ID and name of the agent a run of a response action ran, if it ran one."""
+    try:
+        wf_id, _ = exec_id_to_parts(item.id)
+    except ValueError:
+        return None
+    if (metadata := action_metadata.get(wf_id.short())) is None:
+        return None
+    if item.check:
+        return metadata.check_agent
+    if item.reverts_wf_exec_id is not None:
+        return metadata.revert_agent
+    return metadata.agent
+
+
+def _call_action_title(
+    item: WorkflowRunReadMinimal,
+    action_metadata: dict[WorkflowIDShort, _ActionRunMetadata],
+) -> str | None:
+    """Name of the action a revert or check run ran, if it ran one."""
+    try:
+        wf_id, _ = exec_id_to_parts(item.id)
+    except ValueError:
+        return None
+    if (metadata := action_metadata.get(wf_id.short())) is None:
+        return None
+    if item.check:
+        return metadata.check_action_name
+    if item.reverts_wf_exec_id is not None:
+        return metadata.revert_action_name
+    return None
+
+
 def _to_workflow_run_read_minimal(
     execution: WorkflowExecution,
     workflow_metadata: dict[WorkflowIDShort, tuple[str, str | None]],
+    action_metadata: dict[WorkflowIDShort, _ActionRunMetadata] | None = None,
 ) -> WorkflowRunReadMinimal:
     workflow_id: WorkflowIDShort | None = None
     workflow_title: str | None = None
@@ -341,6 +501,15 @@ def _to_workflow_run_read_minimal(
         workflow_title, alias = metadata
         if alias:
             workflow_alias = alias
+    elif workflow_id and action_metadata and workflow_id in action_metadata:
+        # An action run has no workflow to open: name it after the action
+        # that ran and leave the workflow ID out
+        metadata = action_metadata[workflow_id]
+        if metadata.action_name is not None:
+            workflow_title, workflow_alias = metadata.title, metadata.action_name
+        elif metadata.agent is not None:
+            workflow_title, workflow_alias = metadata.title, None
+        workflow_id = None
     return WorkflowRunReadMinimal.from_dataclass(
         execution,
         workflow_id=workflow_id,
@@ -508,10 +677,82 @@ async def search_workflow_executions(
         role=role,
         workflow_ids=page_workflow_ids,
     )
+    action_metadata = await _load_action_run_metadata_map(
+        session=session,
+        role=role,
+        workflow_ids=page_workflow_ids,
+    )
     items = [
-        _to_workflow_run_read_minimal(execution, workflow_metadata)
+        _to_workflow_run_read_minimal(execution, workflow_metadata, action_metadata)
         for execution in page.items
     ]
+    if role.workspace_id is not None:
+        response_actions = ResponseActionsService(session, role=role)
+        agent_runs = await response_actions.agent_run_sessions(
+            # Runs of an action or agent target are not runs of a workflow.
+            # Not narrowed to targets that are an agent today: the target may
+            # have changed since the run.
+            [
+                item.id
+                for item in items
+                if _run_workflow_id(item.id) not in workflow_metadata
+            ]
+        )
+        revert_states = await response_actions.revert_states(
+            {(item.id, item.run_id) for item in items}
+        )
+        for item in items:
+            state = revert_states[item.id, item.run_id]
+            item.reverts_wf_exec_id = state.reverts
+            item.reverts_run_id = state.reverts_run_id
+            item.reverted_by_wf_exec_id = state.reverted_by
+            item.check = state.is_check
+            item.response_action_id = state.response_action_id
+            if call_title := _call_action_title(item, action_metadata):
+                item.workflow_title = item.workflow_alias = call_title
+            if (agent_run := agent_runs.get(item.id)) is not None:
+                item.agent_session_id = agent_run.session_id
+                item.awaiting_approval = (
+                    agent_run.awaiting_approval
+                    and item.status == WorkflowExecutionStatus.RUNNING
+                )
+                item.agent_preset_id = agent_run.agent_preset_id
+                item.agent_name = agent_run.agent_name
+            elif item.status == WorkflowExecutionStatus.RUNNING and (
+                agent := _call_agent(item, action_metadata)
+            ):
+                # The agent has not started yet, so no session names it
+                item.agent_preset_id, item.agent_name = agent
+            if item.agent_name is not None and (
+                item.check or item.reverts_wf_exec_id is not None
+            ):
+                item.workflow_title, item.workflow_alias = item.agent_name, None
+            if item.status != WorkflowExecutionStatus.COMPLETED:
+                continue
+            item.checkable = state.has_check
+            if not state.has_revert:
+                continue
+            if state.revert_started_at is None:
+                item.revertible = True
+            else:
+                # A revert that failed can be tried again
+                item.revertible = await revert_run_failed(
+                    service, state.reverted_by, state.revert_started_at
+                )
+    if (
+        case_task_id is not None
+        and role.workspace_id is not None
+        and has_scope(role.scopes or frozenset(), "case:read")
+    ):
+        # Runs of a case type task carry the task text they started with,
+        # which holds case field and table values.
+        texts = await read_case_task_run_texts(
+            session, role.workspace_id, [item.id for item in items]
+        )
+        for item in items:
+            if (text := texts.get(item.id)) is not None:
+                item.case_task_title = text.title
+                item.case_task_description = text.description
     return CursorPaginatedResponse(
         items=items,
         next_cursor=page.next_cursor,
@@ -719,23 +960,63 @@ async def get_workflow_execution(
     )
 
 
+async def _record_run_view(
+    *, role: Role, session: AsyncSession, execution_id: str
+) -> None:
+    """Record a deduped run view and its audit event; failures never fail the read."""
+    try:
+        wf_id, _ = exec_id_to_parts(execution_id)
+        recorded = await WorkflowEventsService(session, role=role).record_run_viewed(
+            wf_id, execution_id
+        )
+        if not recorded:
+            return
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        logger.exception("Failed to record run view", wf_exec_id=execution_id)
+        return
+    await emit_audit_event(
+        resource_type="workflow_execution",
+        action="read",
+        data={"workflow_id": str(wf_id), "wf_exec_id": execution_id},
+        role=role,
+        session=session,
+    )
+
+
 @router.get("/{execution_id:path}/compact")
 @require_scope("workflow:read")
 async def get_workflow_execution_compact(
     role: WorkspaceActorRouteRole,
     execution_id: UnquotedExecutionID,
     session: AsyncDBSession,
+    run_id: uuid.UUID | None = Query(
+        default=None,
+        description=(
+            "Temporal run ID of the attempt to read after a reset. "
+            "When omitted, reads the latest run of the execution."
+        ),
+    ),
+    track_view: bool = Query(
+        default=False, description="Record that the current user viewed this run."
+    ),
 ) -> WorkflowExecutionReadCompact[Any, AgentOutput | Any, Any]:
     """Get a workflow execution."""
+    selected_run_id = str(run_id) if run_id is not None else None
     service = await WorkflowExecutionsService.connect(role=role)
-    execution = await service.get_execution(execution_id)
+    execution = await service.get_execution(execution_id, run_id=selected_run_id)
     if not execution:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Workflow execution not found",
         )
+    if track_view:
+        await _record_run_view(role=role, session=session, execution_id=execution_id)
 
-    compact_events = await service.list_workflow_execution_events_compact(execution_id)
+    compact_events = await service.list_workflow_execution_events_compact(
+        execution_id, run_id=selected_run_id
+    )
 
     for event in compact_events:
         # Project AgentOutput to UIMessages only in the compact workflow execution view
@@ -800,8 +1081,9 @@ async def get_workflow_execution_object_download(
             detail=f"Unsupported field: {params.field}",
         )
 
+    run_id = str(params.run_id) if params.run_id is not None else None
     service = await WorkflowExecutionsService.connect(role=role)
-    execution = await service.get_execution(execution_id)
+    execution = await service.get_execution(execution_id, run_id=run_id)
     if not execution:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -813,6 +1095,7 @@ async def get_workflow_execution_object_download(
             external = await service.get_external_action_result(
                 execution_id,
                 params.event_id,
+                run_id=run_id,
             )
             return await _external_download_response(external, event_id=params.event_id)
 
@@ -820,6 +1103,7 @@ async def get_workflow_execution_object_download(
             execution_id,
             params.event_id,
             index=params.collection_index,
+            run_id=run_id,
         )
         match item:
             case ExternalObject() as external:
@@ -885,8 +1169,9 @@ async def get_workflow_execution_object_preview(
             detail=f"Unsupported field: {params.field}",
         )
 
+    run_id = str(params.run_id) if params.run_id is not None else None
     service = await WorkflowExecutionsService.connect(role=role)
-    execution = await service.get_execution(execution_id)
+    execution = await service.get_execution(execution_id, run_id=run_id)
     if not execution:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -898,6 +1183,7 @@ async def get_workflow_execution_object_preview(
             external = await service.get_external_action_result(
                 execution_id,
                 params.event_id,
+                run_id=run_id,
             )
             return await _external_preview_response(external)
 
@@ -905,6 +1191,7 @@ async def get_workflow_execution_object_preview(
             execution_id,
             params.event_id,
             index=params.collection_index,
+            run_id=run_id,
         )
         match item:
             case ExternalObject() as external:
@@ -956,8 +1243,9 @@ async def get_workflow_execution_collection_page(
             detail=f"Unsupported field: {params.field}",
         )
 
+    run_id = str(params.run_id) if params.run_id is not None else None
     service = await WorkflowExecutionsService.connect(role=role)
-    execution = await service.get_execution(execution_id)
+    execution = await service.get_execution(execution_id, run_id=run_id)
     if not execution:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -970,6 +1258,7 @@ async def get_workflow_execution_collection_page(
             params.event_id,
             offset=params.offset,
             limit=params.limit,
+            run_id=run_id,
         )
     except WorkflowExecutionResultNotFoundError as e:
         raise HTTPException(
@@ -1079,25 +1368,41 @@ async def create_workflow_execution(
             status_code=status.HTTP_404_NOT_FOUND, detail="Invalid workflow ID"
         )
     correlation_id: str | None = None
+    task: CaseTask | None = None
     if params.case_task_id is not None:
-        task_id = await session.scalar(
-            select(CaseTask.id).where(
+        task = await session.scalar(
+            select(CaseTask).where(
                 CaseTask.workspace_id == role.workspace_id,
                 CaseTask.id == params.case_task_id,
             )
         )
-        if task_id is None:
+        if task is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Case task not found"
             )
-        correlation_id = build_case_task_correlation_id(task_id)
+        correlation_id = build_case_task_correlation_id(task.id)
     dsl_input = DSLInput(**defn.content)
+    run_text = (
+        await render_case_task_run_text(session, role, task)
+        if task is not None
+        else None
+    )
     try:
         service = await WorkflowExecutionsService.connect(role=role)
+        execution_id = None
+        if (
+            task is not None
+            and task.response_action_id is not None
+            and task.workflow_id == wf_id
+        ):
+            execution_id = await prepare_case_response_run(
+                session, role, wf_id, task.case_id, task.response_action_id
+            )
         response = service.create_workflow_execution_nowait(
             correlation_id=correlation_id,
             dsl=dsl_input,
             wf_id=wf_id,
+            wf_exec_id=execution_id,
             payload=params.inputs,
             time_anchor=params.time_anchor,
             # For regular workflow executions, use the registry lock from the workflow definition
@@ -1108,6 +1413,8 @@ async def create_workflow_execution(
             ),
         )
         _annotate_execution_trace(role, response)
+        if task is not None:
+            await record_case_task_run(session, task, response["wf_exec_id"], run_text)
         return response
     except TracecatValidationError as e:
         raise HTTPException(

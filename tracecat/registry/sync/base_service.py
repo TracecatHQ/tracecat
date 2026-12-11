@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol, Self, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, Self, cast
 
 import aiofiles
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Mapped
 from temporalio.client import WorkflowFailureError
 
 from tracecat import config
@@ -49,6 +48,7 @@ from tracecat.secrets.service import SecretsService
 from tracecat.service import BaseService
 from tracecat.storage import blob
 from tracecat.temporal.errors import extract_error_classifications
+from tracecat.temporal.fairness import org_priority
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -57,16 +57,20 @@ if TYPE_CHECKING:
 
 
 class RepositoryProtocol(Protocol):
-    id: Mapped[uuid.UUID]
-    origin: Mapped[str]
-    current_version_id: Mapped[uuid.UUID | None]
+    id: uuid.UUID
+    origin: str
+    current_version_id: uuid.UUID | None
 
 
 class VersionProtocol(Protocol):
-    id: Mapped[uuid.UUID]
-    version: Mapped[str]
-    tarball_uri: Mapped[str]
-    manifest: Mapped[dict[str, object]]
+    @property
+    def id(self) -> uuid.UUID: ...
+    @property
+    def version(self) -> str: ...
+    @property
+    def tarball_uri(self) -> str: ...
+    @property
+    def manifest(self) -> Mapping[str, Any]: ...
 
 
 class VersionsServiceProtocol[VersionT: VersionProtocol](Protocol):
@@ -97,14 +101,14 @@ class VersionsServiceProtocol[VersionT: VersionProtocol](Protocol):
     ) -> Sequence[object]: ...
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class ArtifactsBuildResult:
     """Result of building and uploading execution artifacts."""
 
     artifact_uri: str
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class BaseSyncResult[VersionT: VersionProtocol]:
     """Result of a registry sync operation."""
 
@@ -249,7 +253,7 @@ class BaseRegistrySyncService[
     def _generate_collision_version(self, base_version: str) -> str:
         """Append a unique local collision label without changing the release."""
         suffix = datetime.now(UTC).strftime("%Y%m%d%H%M%S%f")
-        tiebreaker = cast(int, uuid.uuid4().int) % 1_000_000
+        tiebreaker = uuid.uuid4().int % 1_000_000
         collision_label = f"collision.{suffix}.{tiebreaker:06d}"
         separator = "." if "+" in base_version else "+"
         return f"{base_version}{separator}{collision_label}"
@@ -729,6 +733,7 @@ class BaseRegistrySyncService[
                 request,
                 id=workflow_id,
                 task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                priority=org_priority(request.organization_id),
                 execution_timeout=REGISTRY_SYNC_WORKFLOW_EXECUTION_TIMEOUT,
             )
         except WorkflowFailureError as exc:

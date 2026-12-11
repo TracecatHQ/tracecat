@@ -99,7 +99,7 @@ class TestValidateUrlCredentialValues:
         server-side URL check."""
         with pytest.raises(ValueError, match="http://"):
             validate_url_credential_values(
-                {"CONSOLE_BASE_URL": value},  # type: ignore[dict-item]
+                {"CONSOLE_BASE_URL": value},  # type: ignore[dict-item]  # ty: ignore[invalid-argument-type]
                 {"CONSOLE_BASE_URL"},
             )
 

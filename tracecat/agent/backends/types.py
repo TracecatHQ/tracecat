@@ -13,11 +13,14 @@ from tracecat.agent.backends.schemas import (
     WorkflowApprovalSubmission,
     WorkflowCancelRequest,
 )
+from tracecat.agent.control.enums import CommandState
+from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
 from tracecat.db.models import AgentSession, AgentSessionHistory
 from tracecat.exceptions import TracecatConflictError
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 
 
 class SessionDispatchUncertain(RuntimeError):
@@ -41,6 +44,15 @@ class SessionTurnActiveError(TracecatConflictError):
     def __init__(self, run_id: UUID) -> None:
         super().__init__("This chat already has an active turn")
         self.run_id = run_id
+
+
+class SteerAlreadyDeliveredError(TracecatConflictError):
+    """A steer request ID was already admitted to an earlier turn."""
+
+    def __init__(self, turn_id: UUID, state: CommandState) -> None:
+        super().__init__("Steer request was already delivered")
+        self.turn_id = turn_id
+        self.state = state
 
 
 # How a turn's workflow ID stands: free, taken by the turn, or claimed by recovery.
@@ -70,6 +82,8 @@ class PendingMessage:
     type: PendingMessageType
     text: str
     created_at: datetime
+    # None when the backend did not record it; only CHANNEL text is decoded.
+    origin: UserMessageOrigin | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +162,21 @@ class SessionWorkflowContext:
     timeout_seconds: int | None = None
     max_requests: int | None = None
     max_tool_calls: int | None = None
+    # Environment the turn's tools resolve secrets from. A workflow agent
+    # action sets its own; chat turns use the default.
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT
+    # Where the turn's prompt entered the session, recorded on its history row.
+    origin: UserMessageOrigin = UserMessageOrigin.TRACECAT
+    # The prompt's author when it is not the role's user: a linked channel sender.
+    author_id: UUID | None = None
+    # The run that first sent a retried prompt; None for a new message.
+    prompt_run_id: UUID | None = None
+    # The agent session that sent the prompt and how many agent-to-agent hops
+    # led to it; None for a person's prompt.
+    from_session_id: UUID | None = None
+    hop_count: int | None = None
+    # Triggers that led to this turn when started by a trigger; empty for chat.
+    trigger_chain: tuple[UUID, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +190,22 @@ class SessionTurnContext:
     prompt: str
     run_id: UUID
     stream_id: UUID
+    origin: UserMessageOrigin = UserMessageOrigin.TRACECAT
+    # The prompt's author when it is not the role's user: a linked channel sender.
+    author_id: UUID | None = None
+    # The run that first sent a retried prompt; None for a new message.
+    prompt_run_id: UUID | None = None
+    # As on `SessionWorkflowContext`.
+    from_session_id: UUID | None = None
+    hop_count: int | None = None
+    # The trigger that sent the prompt, set on the turn as TracecatTriggerId.
+    trigger_id: UUID | None = None
+    # Triggers that led to this turn when started by a trigger; empty for chat.
+    trigger_chain: tuple[UUID, ...] = ()
+    # Client steer ID when starting a fallback turn; checked under the session
+    # lock against AgentSessionCommand so a concurrent steer delivery never
+    # executes a second time as a new turn.
+    steer_request_id: str | None = None
 
 
 @runtime_checkable

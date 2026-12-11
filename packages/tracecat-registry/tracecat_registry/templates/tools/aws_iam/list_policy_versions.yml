@@ -1,0 +1,57 @@
+type: action
+definition:
+  title: List policy versions
+  description: List the versions of a managed IAM policy.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/list_policy_versions.html
+  namespace: tools.aws_iam
+  name: list_policy_versions
+  expects:
+    PolicyArn:
+      type: str
+      description: >-
+        The Amazon Resource Name (ARN) of the IAM policy for which you want the versions.
+    Marker:
+      type: str | None
+      description: >-
+        Use this parameter only when paginating results and only after you receive a response
+        indicating that the results are truncated. Set it to the value of the Marker element
+        in the response that you received to indicate where the next call should start.
+      default: null
+    MaxItems:
+      type: int | None
+      description: >-
+        Use this only when paginating results to indicate the maximum number of items you
+        want in the response. If additional items exist beyond the maximum you specify, the
+        IsTruncated response element is true.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_policy_versions
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: list_policy_versions
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          PolicyArn: ${{ inputs.PolicyArn }}
+          Marker: ${{ inputs.Marker }}
+          MaxItems: ${{ inputs.MaxItems }}
+  returns: ${{ steps.list_policy_versions.result }}

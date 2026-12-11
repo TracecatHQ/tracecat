@@ -1,15 +1,16 @@
 "use client"
 
-import { CheckIcon, Copy, ExternalLink } from "lucide-react"
+import { CheckIcon, ExternalLink } from "lucide-react"
 import type { ReactNode } from "react"
+import type { ChannelBotAppManifest } from "@/client"
 import {
+  AppManifestButton,
   CredentialField,
   EndpointField,
 } from "@/components/agents/external-channels/channel-bot-fields"
-import { slackCreateAppUrl } from "@/components/agents/external-channels/slack-manifest"
+import { httpsUrlOrNull } from "@/components/agents/external-channels/channel-bot-utils"
 import { CopyField } from "@/components/copy-field"
 import { Button } from "@/components/ui/button"
-import { copyToClipboard } from "@/lib/utils"
 
 /** Opens the setup instructions for the custom Slack app flow on screen. */
 export function CustomSlackAppDocsLink({
@@ -17,10 +18,10 @@ export function CustomSlackAppDocsLink({
 }: {
   legacy?: boolean
 }) {
-  const section = legacy ? "earlier-setup-flow" : "connect-a-slack-app"
+  const section = legacy ? "earlier-setup-flow" : "connect-a-custom-bot"
   return (
     <a
-      href={`https://docs.tracecat.com/agents/channels#${section}`}
+      href={`https://docs.tracecat.com/cheatsheets/connection-guides/connect-to-slack-channels#${section}`}
       target="_blank"
       rel="noreferrer"
       className="underline underline-offset-2"
@@ -30,18 +31,10 @@ export function CustomSlackAppDocsLink({
   )
 }
 
-/** Where each credential lives in the Slack app's Basic Information page. */
-export const SLACK_CREDENTIAL_HINTS = {
-  appId: "App Credentials → App ID",
-  clientId: "App Credentials → Client ID",
-  clientSecret: "App Credentials → Client Secret",
-  signingSecret: "App Credentials → Signing Secret",
-} as const
-
 /** Shown in a secret field whose saved value a blank entry keeps. */
 export const SLACK_SAVED_SECRET_PLACEHOLDER = "Saved; leave blank to keep"
 
-/** The Slack app's Client ID and its two secrets. */
+/** The Slack app's Client ID and its two secrets, from Basic Information → App Credentials. */
 export function SlackClientCredentialFields({
   idPrefix,
   clientId,
@@ -76,7 +69,6 @@ export function SlackClientCredentialFields({
         onChange={onClientIdChange}
         disabled={disabled}
         placeholder="1234567890.1234567890"
-        help={SLACK_CREDENTIAL_HINTS.clientId}
       />
       <CredentialField
         id={`${idPrefix}-client-secret`}
@@ -86,7 +78,6 @@ export function SlackClientCredentialFields({
         onChange={onClientSecretChange}
         disabled={disabled}
         placeholder={secretPlaceholder(clientSecretSaved)}
-        help={SLACK_CREDENTIAL_HINTS.clientSecret}
       />
       <CredentialField
         id={`${idPrefix}-signing-secret`}
@@ -96,38 +87,35 @@ export function SlackClientCredentialFields({
         onChange={onSigningSecretChange}
         disabled={disabled}
         placeholder={secretPlaceholder(signingSecretSaved)}
-        help={SLACK_CREDENTIAL_HINTS.signingSecret}
       />
     </>
   )
 }
 
-/** Opens Slack's create-app page in a new tab with the manifest filled in. */
+/** Opens Slack's create-app page, which the API filled the manifest into, in a new tab. */
 export function CreateInSlackButton({
-  manifest,
+  createUrl,
   disabled = false,
+  variant = "default",
   onOpen,
 }: {
-  manifest: Record<string, unknown>
+  createUrl: string | null
   disabled?: boolean
+  variant?: "default" | "outline"
   onOpen?: () => void
 }) {
-  if (disabled) {
+  const href = httpsUrlOrNull(createUrl)
+  if (disabled || !href) {
     return (
-      <Button type="button" size="sm" disabled>
+      <Button type="button" size="sm" variant={variant} disabled>
         Create in Slack
         <ExternalLink className="ml-2 size-4" />
       </Button>
     )
   }
   return (
-    <Button type="button" size="sm" asChild>
-      <a
-        href={slackCreateAppUrl(manifest)}
-        target="_blank"
-        rel="noreferrer"
-        onClick={onOpen}
-      >
+    <Button type="button" size="sm" variant={variant} asChild>
+      <a href={href} target="_blank" rel="noreferrer" onClick={onOpen}>
         Create in Slack
         <ExternalLink className="ml-2 size-4" />
       </a>
@@ -156,18 +144,8 @@ export function SlackManualSetup({
   /** Null over Socket Mode, which needs no request URL. */
   requestUrl: string | null
   oauthRedirectUrl: string
-  manifest: Record<string, unknown> | null
+  manifest: ChannelBotAppManifest | null
 }) {
-  function handleCopyManifest(): void {
-    if (!manifest) {
-      return
-    }
-    void copyToClipboard({
-      value: JSON.stringify(manifest, null, 2),
-      message: "Slack manifest copied",
-    })
-  }
-
   return (
     <details className="group text-xs">
       <summary className="cursor-pointer text-muted-foreground">
@@ -195,16 +173,7 @@ export function SlackManualSetup({
             Settings → Socket Mode; no request URL is needed.
           </p>
         )}
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={handleCopyManifest}
-          disabled={!manifest}
-        >
-          <Copy className="mr-2 size-4" />
-          Copy app manifest
-        </Button>
+        <AppManifestButton manifest={manifest} />
       </div>
     </details>
   )

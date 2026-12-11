@@ -13,28 +13,32 @@ resource "aws_ecs_task_definition" "ui_task_definition" {
   }
 
   container_definitions = jsonencode([
-    {
-      name  = "TracecatUiContainer"
-      image = "${var.tracecat_ui_image}:${local.tracecat_image_tag}"
-      portMappings = [
-        {
-          containerPort = 3000
-          hostPort      = 3000
-          name          = "ui"
-          appProtocol   = "http"
+    merge(
+      {
+        name  = "TracecatUiContainer"
+        image = "${local.tracecat_ui_image}:${local.tracecat_image_tag}"
+        portMappings = [
+          {
+            containerPort = 3000
+            hostPort      = 3000
+            name          = "ui"
+            appProtocol   = "http"
+          }
+        ]
+        logConfiguration = {
+          logDriver = "awslogs"
+          options = {
+            awslogs-group         = aws_cloudwatch_log_group.tracecat_log_group.name
+            awslogs-region        = var.aws_region
+            awslogs-stream-prefix = "ui"
+          }
         }
-      ]
-      logConfiguration = {
-        logDriver = "awslogs"
-        options = {
-          awslogs-group         = aws_cloudwatch_log_group.tracecat_log_group.name
-          awslogs-region        = var.aws_region
-          awslogs-stream-prefix = "ui"
-        }
-      }
-      environment = local.ui_env
-      secrets     = local.tracecat_ui_secrets
-    }
+        environment = local.ui_env
+      },
+      var.ui_legacy_service_key_enabled ? {
+        secrets = local.tracecat_ui_secrets
+      } : {}
+    )
   ])
 }
 

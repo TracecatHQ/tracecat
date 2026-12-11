@@ -19,6 +19,15 @@ from temporalio.service import RPCError, RPCStatusCode
 from tracecat_ee.agent.workflows.registry_tool import ExecuteRegistryToolWorkflow
 
 from tracecat import config
+from tracecat.admission.live import CapacityBusyError, run_with_capacity_wait
+from tracecat.admission.types import (
+    ConcurrencyResource,
+    NotAdmitted,
+    NotAdmittedReason,
+    parse_not_admitted,
+)
+from tracecat.agent.resources.exceptions import ResourceToolError
+from tracecat.agent.resources.kinds import granted_operation
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.agent.workflows.tool_execution import (
     AGENT_TOOL_PRIORITY,
@@ -40,11 +49,13 @@ from tracecat.identifiers import WorkflowUUID
 from tracecat.identifiers.workflow import ExecutionUUID
 from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.storage.object import (
     StoredObject,
     StoredObjectValidator,
     retrieve_stored_object,
 )
+from tracecat.temporal.fairness import org_priority
 from tracecat.workflow.executions.correlation import build_agent_session_correlation_id
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 
@@ -91,6 +102,8 @@ async def execute_action(
     claims: MCPTokenClaims,
     registry_lock: RegistryLock,
     tool_call_id: str | None = None,
+    *,
+    granted_by: str | None = None,
 ) -> Any:
     """Execute a registry UDF through the shared executor queue.
 
@@ -99,6 +112,8 @@ async def execute_action(
         args: Arguments to pass to the action
         claims: Token claims containing role and allowed_actions
         registry_lock: Registry lock with origin→version mappings for action resolution
+        granted_by: Resource tool whose signed grant authorizes the action,
+            instead of ``allowed_actions``
 
     Returns:
         The action result
@@ -108,15 +123,33 @@ async def execute_action(
         ActionExecutionError: If execution fails
     """
     # Validate action is allowed
-    if action_name not in claims.allowed_actions:
-        logger.warning(
-            "Action not allowed",
-            action_name=action_name,
-            allowed_actions=claims.allowed_actions,
-        )
-        raise ActionNotAllowedError(
-            f"Action '{action_name}' is not in allowed actions for this token"
-        )
+    if granted_by is None:
+        if action_name not in claims.allowed_actions:
+            logger.warning(
+                "Action not allowed",
+                action_name=action_name,
+                allowed_actions=claims.allowed_actions,
+            )
+            raise ActionNotAllowedError(
+                f"Action '{action_name}' is not in allowed actions for this token"
+            )
+    else:
+        grant = claims.resource_grants.get(granted_by)
+        try:
+            granted = (
+                grant is not None and granted_operation(grant).action == action_name
+            )
+        except ResourceToolError:
+            granted = False
+        if not granted:
+            logger.warning(
+                "Action not granted by resource tool",
+                action_name=action_name,
+                granted_by=granted_by,
+            )
+            raise ActionNotAllowedError(
+                f"Tool '{granted_by}' does not grant action '{action_name}'"
+            )
 
     role = build_role_from_claims(claims)
     ctx_role.set(role)
@@ -127,28 +160,63 @@ async def execute_action(
         action_name,
         args,
         registry_lock,
+        environment=claims.environment,
         agent_session_id=claims.session_id,
-        tunnel=claims.tool_tunnels.get(action_name),
+        tool_call_id=tool_call_id,
+        # Resource tools run internal core actions, never customer tunnels.
+        tunnel=None if granted_by else claims.tool_tunnels.get(action_name),
     )
-    stored = await _execute_action_workflow(
-        ExecuteRegistryToolWorkflowInput(role=role, run_input=run_input),
-        workflow_id=build_agent_tool_workflow_id(),
-        memo=ExecuteRegistryToolWorkflowMemo(
-            parent_agent_workflow_id=claims.parent_agent_workflow_id,
-            parent_agent_run_id=claims.parent_agent_run_id,
-            parent_agent_session_id=claims.session_id,
-            tool_call_id=tool_call_id,
-            action_name=action_name,
-        ),
-        search_attributes=TypedSearchAttributes(
-            search_attributes=[
-                build_tool_workflow_correlation_attr(claims.session_id),
-                *build_tool_workflow_alias_attrs(tool_call_id),
-                build_tool_workflow_workspace_attr(claims),
-                *build_tool_workflow_user_attrs(claims),
-            ]
-        ),
+    workflow_input = ExecuteRegistryToolWorkflowInput(role=role, run_input=run_input)
+    memo = ExecuteRegistryToolWorkflowMemo(
+        parent_agent_workflow_id=claims.parent_agent_workflow_id,
+        parent_agent_run_id=claims.parent_agent_run_id,
+        parent_agent_session_id=claims.session_id,
+        tool_call_id=tool_call_id,
+        action_name=action_name,
     )
+    search_attributes = TypedSearchAttributes(
+        search_attributes=[
+            build_tool_workflow_correlation_attr(claims.session_id),
+            *build_tool_workflow_alias_attrs(tool_call_id),
+            build_tool_workflow_workspace_attr(claims),
+            *build_tool_workflow_user_attrs(claims),
+        ]
+    )
+
+    async def run() -> StoredObject | NotAdmitted:
+        # A not-admitted attempt executed nothing; the next one is a fresh workflow.
+        return await _execute_action_workflow(
+            workflow_input,
+            workflow_id=build_agent_tool_workflow_id(),
+            memo=memo,
+            search_attributes=search_attributes,
+        )
+
+    if role.organization_id is None:
+        stored = await run()
+    else:
+        try:
+            stored = await run_with_capacity_wait(
+                run,
+                org_id=role.organization_id,
+                resource=ConcurrencyResource.TOOL_CALLS,
+                wait_seconds=config.TRACECAT__AGENT_TOOL_CALL_CAPACITY_WAIT_SECONDS,
+            )
+        except CapacityBusyError as e:
+            if e.reason == NotAdmittedReason.AT_LIMIT:
+                detail = (
+                    "this organization is already running its limit of "
+                    f"{e.limit} concurrent tool calls"
+                )
+            else:
+                detail = "the platform is busy and couldn't start it in time"
+            raise ActionExecutionError(
+                f"Tool call not started: {detail}. Nothing was executed; "
+                "retry this tool call in a few seconds."
+            ) from e
+    if isinstance(stored, NotAdmitted):
+        # Only reachable without an organization, which the gate never limits.
+        raise ActionExecutionError("Tool call not started: capacity busy")
     return await retrieve_stored_object(stored)
 
 
@@ -161,8 +229,9 @@ def build_run_input(
     run_id: UUID | None = None,
     execution_id: UUID | None = None,
     logical_time: datetime | None = None,
-    environment: str = "default",
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     agent_session_id: UUID | None = None,
+    tool_call_id: str | None = None,
     tunnel: str | None = None,
 ) -> RunActionInput:
     """Build a minimal RunActionInput for ActionRunner.
@@ -172,6 +241,7 @@ def build_run_input(
         args: Arguments for the action
         registry_lock: Registry lock with origin→version mappings for action resolution
         agent_session_id: Verified agent session provenance, when available.
+        tool_call_id: The agent's tool call that runs the action, when known.
         tunnel: Workspace tunnel to route the action through, if any.
     """
     task = ActionStatement(
@@ -195,6 +265,7 @@ def build_run_input(
         run_context=run_context,
         exec_context=ExecutionContext(ACTIONS={}, TRIGGER=None),
         agent_session_id=agent_session_id,
+        tool_call_id=tool_call_id,
         registry_lock=registry_lock,
     )
 
@@ -205,18 +276,24 @@ async def _execute_action_workflow(
     workflow_id: str,
     memo: ExecuteRegistryToolWorkflowMemo,
     search_attributes: TypedSearchAttributes,
-) -> StoredObject:
-    """Execute a single registry UDF via a short workflow on agent-worker."""
+) -> StoredObject | NotAdmitted:
+    """Execute a single registry UDF via a short workflow on agent-worker.
+
+    Returns ``NotAdmitted`` when the organization was at its tool-call limit and
+    nothing ran.
+    """
     client = await get_temporal_client()
 
-    async def start() -> WorkflowHandle[ExecuteRegistryToolWorkflow, StoredObject]:
+    async def start() -> WorkflowHandle[
+        ExecuteRegistryToolWorkflow, StoredObject | NotAdmitted
+    ]:
         try:
             return await client.start_workflow(
                 ExecuteRegistryToolWorkflow.run,
                 input,
                 id=workflow_id,
                 task_queue=config.TRACECAT__AGENT_QUEUE,
-                priority=AGENT_TOOL_PRIORITY,
+                priority=org_priority(input.role.organization_id, AGENT_TOOL_PRIORITY),
                 memo=memo.model_dump(mode="json", exclude_none=True),
                 search_attributes=search_attributes,
                 rpc_timeout=_WORKFLOW_RPC_TIMEOUT,
@@ -263,12 +340,18 @@ async def _execute_action_workflow(
             raise asyncio.CancelledError() from error
         message = str(cause) if isinstance(cause, ApplicationError) else str(error)
         raise ActionExecutionError(message) from error
+    if (not_admitted := parse_not_admitted(stored)) is not None:
+        return not_admitted
     return StoredObjectValidator.validate_python(stored)
 
 
 async def _cancel_started_workflow(
-    start_task: asyncio.Task[WorkflowHandle[ExecuteRegistryToolWorkflow, StoredObject]],
-    fallback_handle: WorkflowHandle[ExecuteRegistryToolWorkflow, StoredObject],
+    start_task: asyncio.Task[
+        WorkflowHandle[ExecuteRegistryToolWorkflow, StoredObject | NotAdmitted]
+    ],
+    fallback_handle: WorkflowHandle[
+        ExecuteRegistryToolWorkflow, StoredObject | NotAdmitted
+    ],
 ) -> None:
     """Request cancellation without replacing the caller's original failure."""
     try:

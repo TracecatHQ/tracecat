@@ -24,8 +24,18 @@ import {
   agentSessionsListPendingMessages,
 } from "@/client"
 
-import { ChatSessionPane } from "@/components/chat/chat-session-pane"
+import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  AGENT_EXECUTE_REQUIRED_MESSAGE,
+  ChatSessionPane,
+} from "@/components/chat/chat-session-pane"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import {
+  useAgentPreset,
+  useAgentPresetVersion,
+} from "@/hooks/use-agent-presets"
 import { useGetChatVercel } from "@/hooks/use-chat"
+import { useSessionChannelSync } from "@/hooks/use-session-channel-sync"
 import type { RunningComposer, RunningComposerContext } from "@/lib/extensions"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
@@ -75,12 +85,17 @@ jest.mock("@/components/chat/chat-empty-hero", () => ({
 jest.mock("@/components/icons", () => ({
   getIcon: () => null,
   ProviderIcon: () => <span data-testid="provider-icon" />,
+  SlackIcon: () => <span data-testid="slack-icon" />,
 }))
 
 jest.mock("@/components/ai-elements/tool", () => ({
-  Tool: ({ children }: { children?: ReactNode }) => (
-    <div data-testid="tool">{children}</div>
-  ),
+  Tool: ({
+    children,
+    "data-testid": testId = "tool",
+  }: {
+    children?: ReactNode
+    "data-testid"?: string
+  }) => <div data-testid={testId}>{children}</div>,
   ToolContent: ({ children }: { children?: ReactNode }) => (
     <div>{children}</div>
   ),
@@ -160,9 +175,19 @@ jest.mock("@/lib/hooks", () => ({
     mcpIntegrationsIsLoading: false,
     mcpIntegrationsError: null,
   }),
+  useUnconfiguredRegistryActions: () => ({
+    unconfiguredActions: undefined,
+    unconfiguredActionsIsLoading: false,
+    unconfiguredActionsError: null,
+  }),
 }))
 jest.mock("@/components/auth/scope-guard", () => ({
   useScopeCheck: jest.fn(() => true),
+}))
+jest.mock("@/hooks/use-auth", () => ({
+  useAuth: () => ({
+    user: { id: "user-1", email: "al@example.com", firstName: "Al" },
+  }),
 }))
 jest.mock("@/hooks/use-entitlements", () => ({
   useEntitlements: jest.fn(() => ({
@@ -174,7 +199,17 @@ jest.mock("@/hooks/use-entitlements", () => ({
 jest.mock("@/hooks/use-forms-access", () => ({
   useFormsAccess: () => "locked",
 }))
+jest.mock("@/hooks/use-session-channel-sync", () => ({
+  useSessionChannelSync: jest.fn(() => ({
+    sync: undefined,
+    isLoading: false,
+    changeSync: jest.fn(),
+    isPending: false,
+  })),
+}))
 jest.mock("@/hooks/use-agent-presets", () => ({
+  useAgentPreset: jest.fn(() => ({ preset: undefined })),
+  useAgentPresetVersion: jest.fn(() => ({ presetVersion: undefined })),
   useAgentPresets: jest.fn(() => ({
     presets: [],
     presetsIsLoading: false,
@@ -195,15 +230,17 @@ function renderChatSessionPane(
   function renderPane(nextProps = props) {
     return (
       <QueryClientProvider client={queryClient}>
-        <ChatSessionPane
-          workspaceId="workspace-1"
-          modelInfo={{ name: "gpt-test", provider: "openai" }}
-          placeholder="Ask Tracecat..."
-          inputDisabledPlaceholder="Creating chat..."
-          surface="workspace-chat"
-          toolsEnabled={false}
-          {...nextProps}
-        />
+        <TooltipProvider>
+          <ChatSessionPane
+            workspaceId="workspace-1"
+            modelInfo={{ name: "gpt-test", provider: "openai" }}
+            placeholder="Ask Tracecat..."
+            inputDisabledPlaceholder="Creating chat..."
+            surface="workspace-chat"
+            toolsEnabled={false}
+            {...nextProps}
+          />
+        </TooltipProvider>
       </QueryClientProvider>
     )
   }
@@ -1097,6 +1134,42 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     }
   })
 
+  it("names the missing scope when a shared session is read-only", async () => {
+    jest.mocked(useScopeCheck).mockReturnValue(false)
+    try {
+      renderChatSessionPane({
+        chat: {
+          id: "channel-session",
+          workspace_id: "workspace-1",
+          title: "Slack thread",
+          created_by: null,
+          is_readonly: true,
+          entity_type: "external_channel",
+          entity_id: "preset-1",
+          channel_context: null,
+          tools: [],
+          mcp_integrations: [],
+          agent_preset_id: "preset-1",
+          agent_preset_version_id: null,
+          harness_type: "pi",
+          created_at: "2026-09-25T00:00:00Z",
+          updated_at: "2026-09-25T00:00:00Z",
+          messages: [],
+        },
+      })
+
+      const badge = await screen.findByText("Read only")
+      expect(badge.parentElement).toHaveTextContent(
+        AGENT_EXECUTE_REQUIRED_MESSAGE
+      )
+      expect(
+        screen.getByPlaceholderText(AGENT_EXECUTE_REQUIRED_MESSAGE)
+      ).toBeDisabled()
+    } finally {
+      jest.mocked(useScopeCheck).mockReturnValue(true)
+    }
+  })
+
   it("lets a member decide a read-only channel session's approvals", async () => {
     const channel = { is_readonly: true, can_decide_approvals: true }
     mockUseVercelChatResult.messages = [PROMPT, ...STORED_PAUSED]
@@ -1121,7 +1194,7 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     renderServerBackedPane()
     const first = within(await screen.findByTestId("approval-card-first"))
 
-    // The Inbox decided the batch before this tab refreshed.
+    // The Sessions page decided the batch before this tab refreshed.
     fetchSession.mockResolvedValue(serverChat(RESOLVED))
     fireEvent.click(first.getByRole("button", { name: "Approve" }))
     fireEvent.click(approvalSubmit())
@@ -1167,7 +1240,7 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     renderServerBackedPane()
     await waitFor(() => expect(approveButton("first")).toBeEnabled())
 
-    // The Inbox approves only the first call; the others still wait. Only the
+    // The Sessions page approves only the first call; the others still wait. Only the
     // approval payload changes, so the transcript's shape is the same.
     fetchSession.mockResolvedValue(
       serverChat(pausedWith((id) => (id === "first" ? "approved" : "pending")))
@@ -1223,7 +1296,7 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
       expect(card("first").getByRole("button", { name: "Deny" })).toBeEnabled()
     )
 
-    // This tab denies the first call and approves the second, but the Inbox
+    // This tab denies the first call and approves the second, but the Sessions page
     // already approved the first.
     fireEvent.click(card("first").getByRole("button", { name: "Deny" }))
     fireEvent.click(card("second").getByRole("button", { name: "Approve" }))
@@ -1248,6 +1321,169 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     expect(
       card("second").queryByRole("button", { name: "Approve" })
     ).not.toBeInTheDocument()
+  })
+})
+
+describe("ChatSessionPane author labels", () => {
+  const AUTHORED: UIMessage = {
+    id: "authored",
+    role: "user",
+    metadata: {
+      author: { id: "user-2", email: "sam@example.com", first_name: "Sam" },
+    },
+    parts: [{ type: "text", text: "triage this" }],
+  }
+  const webChat = {
+    id: "web-session",
+    workspace_id: "workspace-1",
+    title: "Chat",
+    created_by: "user-1",
+    is_readonly: false,
+    entity_type: "agent_preset",
+    entity_id: "preset-1",
+    channel_context: null,
+    tools: [],
+    mcp_integrations: [],
+    agent_preset_id: "preset-1",
+    agent_preset_version_id: null,
+    harness_type: "pi",
+    created_at: "2026-09-25T00:00:00Z",
+    updated_at: "2026-09-25T00:00:00Z",
+    messages: [],
+  } as Parameters<typeof ChatSessionPane>[0]["chat"]
+
+  beforeEach(() => {
+    mockUseVercelChatResult.messages = [AUTHORED]
+    mockUseVercelChatResult.status = "ready"
+  })
+
+  it("hides authors in a private web session", async () => {
+    mockUseVercelChatResult.messages = [
+      {
+        ...AUTHORED,
+        metadata: { author: { id: "user-1", email: "al@example.com" } },
+      },
+    ]
+    renderChatSessionPane({ chat: webChat })
+
+    await screen.findByText("triage this")
+    expect(screen.queryByText("al@example.com")).not.toBeInTheDocument()
+  })
+
+  it("shows authors once a teammate sent in a private web session", async () => {
+    renderChatSessionPane({ chat: webChat })
+
+    expect(await screen.findByText("Sam")).toBeInTheDocument()
+  })
+
+  it("shows authors in a workflow session", async () => {
+    const workflowChat = {
+      ...webChat,
+      entity_type: "workflow",
+      entity_id: "wf-1",
+    } as Parameters<typeof ChatSessionPane>[0]["chat"]
+    renderChatSessionPane({ chat: workflowChat })
+
+    expect(await screen.findByText("Sam")).toBeInTheDocument()
+  })
+
+  it("draws the agent's avatar and name beside its turn in a shared session", async () => {
+    const preset = jest
+      .mocked(useAgentPreset)
+      .mockReturnValue({ preset: { name: "Triage bot" } } as ReturnType<
+        typeof useAgentPreset
+      >)
+    mockUseVercelChatResult.messages = [
+      AUTHORED,
+      {
+        id: "reply",
+        role: "assistant",
+        parts: [{ type: "text", text: "on it" }],
+      },
+    ]
+    try {
+      renderChatSessionPane({
+        chat: {
+          ...webChat,
+          entity_type: "workflow",
+          entity_id: "wf-1",
+        } as Parameters<typeof ChatSessionPane>[0]["chat"],
+      })
+
+      expect(await screen.findByText("on it")).toBeInTheDocument()
+      expect(
+        screen.getByRole("img", { name: "Triage bot" })
+      ).toBeInTheDocument()
+      expect(screen.getByText("Triage bot")).toBeInTheDocument()
+      expect(screen.getByRole("img", { name: "Sam" })).toBeInTheDocument()
+    } finally {
+      preset.mockReturnValue({ preset: undefined } as ReturnType<
+        typeof useAgentPreset
+      >)
+    }
+  })
+
+  it("reads the session's pinned preset version only with agent:read", async () => {
+    const pinned = {
+      ...webChat,
+      agent_preset_version_id: "version-1",
+    } as Parameters<typeof ChatSessionPane>[0]["chat"]
+    renderChatSessionPane({ chat: pinned })
+    await screen.findByText("triage this")
+    expect(useAgentPresetVersion).toHaveBeenLastCalledWith(
+      "workspace-1",
+      "preset-1",
+      "version-1",
+      { enabled: true }
+    )
+
+    jest.mocked(useScopeCheck).mockReturnValue(false)
+    try {
+      renderChatSessionPane({ chat: pinned })
+      await waitFor(() =>
+        expect(useAgentPreset).toHaveBeenLastCalledWith(
+          "workspace-1",
+          "preset-1",
+          { enabled: false }
+        )
+      )
+      expect(useAgentPresetVersion).toHaveBeenLastCalledWith(
+        "workspace-1",
+        "preset-1",
+        "version-1",
+        { enabled: false }
+      )
+    } finally {
+      jest.mocked(useScopeCheck).mockReturnValue(true)
+    }
+  })
+
+  it("shows authors once a web session syncs with a channel", async () => {
+    const synced = jest.mocked(useSessionChannelSync).mockReturnValue({
+      sync: { available: true, enabled: true },
+      isLoading: false,
+      changeSync: jest.fn(),
+      isPending: false,
+    })
+    // No author id, so only the sync makes the session shared.
+    mockUseVercelChatResult.messages = [
+      {
+        ...AUTHORED,
+        metadata: { author: { email: "sam@example.com", first_name: "Sam" } },
+      },
+    ]
+    try {
+      renderChatSessionPane({ chat: webChat })
+
+      expect(await screen.findByText("Sam")).toBeInTheDocument()
+    } finally {
+      synced.mockReturnValue({
+        sync: undefined,
+        isLoading: false,
+        changeSync: jest.fn(),
+        isPending: false,
+      })
+    }
   })
 })
 

@@ -115,7 +115,7 @@ _MISSING_SECRET_ID = "00000000-0000-4000-8000-000000000000"
             "GET",
             "/secrets/nonexistent",
             None,
-            "get_secret_by_name",
+            "read_secret_by_name",
             TracecatNotFoundError("Secret not found"),
             status.HTTP_404_NOT_FOUND,
             id="get-by-name-not-found",

@@ -17,6 +17,7 @@ from tracecat.dsl.client import get_temporal_client
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.service import BaseWorkspaceService
 from tracecat.sync import PullResult
+from tracecat.temporal.fairness import org_priority
 from tracecat.workspace_sync.operations.domain import fingerprint
 from tracecat.workspace_sync.operations.lifecycle import WorkspaceSyncLifecycleWorkflow
 from tracecat.workspace_sync.operations.lifecycle_types import (
@@ -161,6 +162,7 @@ class SyncLifecycleService(BaseWorkspaceService):
                 start,
                 id=self.workflow_id(inputs.id),
                 task_queue=config.TRACECAT__BACKGROUND_QUEUE,
+                priority=org_priority(self.role.organization_id),
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                 rpc_timeout=_RPC_TIMEOUT,
             )
@@ -288,6 +290,15 @@ class SyncLifecycleService(BaseWorkspaceService):
             )
         ):
             await self._check_pull_confirmation_scopes(operation_id, kind)
+        # Never send a speculative future-revision update: workflow updates wait
+        # when command.state_revision > self.state.revision, so rejecting ahead
+        # revisions here prevents bypassing pull confirmation preflight or
+        # parking updates on an active activity, while preserving idempotent
+        # retransmissions of accepted commands (state_revision <= current).
+        if params.state_revision > current.state_revision:
+            raise SyncOperationConflictError(
+                "This operation changed or expired. Refresh its state before confirming."
+            )
         history = await self._history(operation_id)
         if (
             history is not None
@@ -322,7 +333,7 @@ class SyncLifecycleService(BaseWorkspaceService):
                 # workflow's command-ID collision check instead of SDK caching.
                 id=f"{kind}/{params.command_id}/{params.preview_revision}/{params.state_revision}",
                 rpc_timeout=_RPC_TIMEOUT,
-            )
+            )  # ty: ignore[no-matching-overload]
         except WorkflowUpdateFailedError as exc:
             conflict = (
                 isinstance(exc.cause, ApplicationError)

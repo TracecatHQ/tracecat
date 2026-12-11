@@ -94,10 +94,13 @@ export function CustomFloatingHandle({
   position,
   className,
 }: HandleProps & React.HTMLProps<HTMLDivElement>) {
+  // Custom nodes must forward the canvas-level `nodesConnectable` themselves.
+  const nodesConnectable = useStore((s) => s.nodesConnectable)
   return (
     <Handle
       type={type}
       position={position}
+      isConnectable={nodesConnectable}
       className={cn(
         "group left-1/2 !size-8 !-translate-x-1/2 !border-none !bg-transparent",
         position === Position.Top && "!-top-8",
@@ -152,6 +155,7 @@ export function ActionTargetHandle({
 
   // Determine if there are no effects based on the conditions - exclude forEach since it's moved
   const hasEffects = hasRunIf || hasJoin
+  const nodesConnectable = useStore((s) => s.nodesConnectable)
 
   return (
     <>
@@ -179,6 +183,7 @@ export function ActionTargetHandle({
         type="target"
         position={Position.Top}
         draggable={false}
+        isConnectable={nodesConnectable}
         className={
           "group !-top-8 left-1/2 !size-8 !-translate-x-1/2 !border-none !bg-transparent"
         }
@@ -201,7 +206,10 @@ export function ActionTargetHandle({
               "flex items-end justify-center transition-all duration-200",
               runIfStacked && "gap-1",
               "group-hover:cursor-pointer",
-              hasEffects ? "scale-100 opacity-100" : "scale-75 opacity-0"
+              // Non-connectable handles set pointer-events: none; keep badges clickable.
+              hasEffects
+                ? "pointer-events-auto scale-100 opacity-100"
+                : "scale-75 opacity-0"
             )}
             onClick={() => {
               const ref = actionPanelRef.current
@@ -249,6 +257,7 @@ export function ActionSoruceSuccessHandle({
   type,
   className,
 }: Omit<HandleProps, "position"> & React.HTMLProps<HTMLDivElement>) {
+  const nodesConnectable = useStore((s) => s.nodesConnectable)
   return (
     <TooltipProvider>
       <Tooltip>
@@ -256,6 +265,7 @@ export function ActionSoruceSuccessHandle({
           <Handle
             id="success"
             type={type}
+            isConnectable={nodesConnectable}
             position={Position.Bottom}
             className={cn(
               "group !-bottom-8 !size-8 !-translate-x-1/2 !border-none !bg-transparent",
@@ -275,6 +285,7 @@ export function ActionSourceErrorHandle({
   type,
   className,
 }: Omit<HandleProps, "position"> & React.HTMLProps<HTMLDivElement>) {
+  const nodesConnectable = useStore((s) => s.nodesConnectable)
   return (
     <TooltipProvider>
       <Tooltip>
@@ -282,6 +293,7 @@ export function ActionSourceErrorHandle({
           <Handle
             id="error"
             type={type}
+            isConnectable={nodesConnectable}
             position={Position.Bottom}
             className={cn(
               "group !-bottom-8 !left-[56%] !size-8 !-translate-x-1/2 !border-none !bg-transparent",

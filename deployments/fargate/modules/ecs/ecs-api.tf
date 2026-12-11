@@ -6,7 +6,7 @@ resource "aws_ecs_task_definition" "api_task_definition" {
   cpu                      = var.api_cpu
   memory                   = var.api_memory
   execution_role_arn       = aws_iam_role.api_execution.arn
-  task_role_arn            = aws_iam_role.api_worker_task.arn
+  task_role_arn            = var.managed_sns_enabled ? aws_iam_role.api_managed_sns_task[0].arn : aws_iam_role.api_worker_task.arn
 
   runtime_platform {
     operating_system_family = "LINUX"
@@ -31,7 +31,7 @@ resource "aws_ecs_task_definition" "api_task_definition" {
     },
     {
       name      = "TracecatApiContainer"
-      image     = "${var.tracecat_image}:${local.tracecat_image_tag}"
+      image     = "${local.tracecat_image}:${local.tracecat_image_tag}"
       essential = true
       dependsOn = [
         {

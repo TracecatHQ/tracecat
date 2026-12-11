@@ -10,10 +10,15 @@ import {
   GitSyncHeader,
   GitSyncView,
 } from "@/components/workspace-sync/git-sync-view"
+import {
+  formatDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
 
 export default function WorkspaceGitSyncPage() {
+  useDocumentTitle(formatDocumentTitle("Workspace", "Git sync"))
   const { workspace, workspaceLoading, workspaceError } = useWorkspaceDetails()
   const {
     hasEntitlement,
@@ -22,15 +27,18 @@ export default function WorkspaceGitSyncPage() {
   } = useEntitlements()
   const canPush = useScopeCheck("workspace_sync:push")
   const canPull = useScopeCheck("workspace_sync:pull")
-  // Matches the connection's former settings gate and the workspace update API.
-  const canManageConnection = useScopeCheck("workspace:update")
+  const canReadConnection = useScopeCheck("workspace_sync:read")
+  const canUpdateConnection = useScopeCheck("workspace_sync:update")
+  const canDeleteConnection = useScopeCheck("workspace_sync:delete")
 
   if (
     workspaceLoading ||
     entitlementsLoading ||
     canPush === undefined ||
     canPull === undefined ||
-    canManageConnection === undefined
+    canReadConnection === undefined ||
+    canUpdateConnection === undefined ||
+    canDeleteConnection === undefined
   ) {
     return <CenteredSpinner />
   }
@@ -48,7 +56,7 @@ export default function WorkspaceGitSyncPage() {
   if (!hasEntitlementData) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader workspaceName={workspace.name} />
+        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center">
           <EntitlementRequiredEmptyState
             icon={<AlertTriangleIcon className="size-6" />}
@@ -70,7 +78,7 @@ export default function WorkspaceGitSyncPage() {
   if (!hasEntitlement("git_sync")) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader workspaceName={workspace.name} />
+        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center">
           <EntitlementRequiredEmptyState
             title="Upgrade required"
@@ -95,10 +103,16 @@ export default function WorkspaceGitSyncPage() {
       </div>
     )
   }
-  if (!canPush && !canPull && !canManageConnection) {
+  if (
+    !canPush &&
+    !canPull &&
+    !canReadConnection &&
+    !canUpdateConnection &&
+    !canDeleteConnection
+  ) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader workspaceName={workspace.name} />
+        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
           You don&apos;t have permission to sync this workspace.
         </div>
@@ -110,7 +124,9 @@ export default function WorkspaceGitSyncPage() {
       workspace={workspace}
       canPush={canPush}
       canPull={canPull}
-      canManageConnection={canManageConnection}
+      canReadConnection={canReadConnection}
+      canUpdateConnection={canUpdateConnection}
+      canDeleteConnection={canDeleteConnection}
     />
   )
 }

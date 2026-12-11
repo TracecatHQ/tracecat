@@ -15,7 +15,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Any, cast
+from typing import Any
 
 from lark import Token, Tree
 
@@ -366,6 +366,7 @@ class SecretValueObserver:
                 | "local_vars"
                 | "template_action_steps"
                 | "trigger"
+                | "run"
                 | "vars"
                 | "env"
             ):
@@ -408,7 +409,7 @@ class SecretValueObserver:
                     # second time while observing an already evaluated node.
                     if type(base) not in (dict, list, tuple, str):
                         return selected.collapsed()
-                    base = cast(Any, base)[index]
+                    base = base[index]
                 return selected
             case "ternary":
                 condition = children[1]

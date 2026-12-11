@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from types import TracebackType
-from typing import cast
+from typing import Any, Literal, cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
@@ -14,8 +14,7 @@ import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
 import tracecat.agent.executor.loopback as loopback_module
-from tracecat.agent.channels.sinks.session import AgentStreamSink, FanoutStreamSink
-from tracecat.agent.channels.sinks.slack import SlackStreamSink
+from tracecat.agent.channels.legacy.sinks.slack import SlackStreamSink
 from tracecat.agent.common.protocol import RuntimeEventEnvelope
 from tracecat.agent.common.socket_io import MAX_PAYLOAD_SIZE, MessageType, build_message
 from tracecat.agent.common.stream_types import (
@@ -23,17 +22,22 @@ from tracecat.agent.common.stream_types import (
     ToolCallContent,
     UnifiedStreamEvent,
 )
+from tracecat.agent.common.types import SessionLine
 from tracecat.agent.error_policy import (
     agent_executor_unclassified,
     user_agent_execution_failed,
 )
+from tracecat.agent.executor.activity import AgentExecutorInput, prompt_author_id
 from tracecat.agent.executor.loopback import (
     LoopbackHandler,
     LoopbackInput,
     RuntimeEnvelopeProtocolError,
     _runtime_envelope_from_json,
 )
+from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.stream.connector import AgentStream
+from tracecat.agent.stream.sinks import AgentStreamSink, FanoutStreamSink
+from tracecat.agent.types import AgentConfig
 from tracecat.artifacts.bindings import ArtifactSideEffect
 from tracecat.artifacts.schemas import CaseArtifact
 from tracecat.auth.types import Role
@@ -84,6 +88,10 @@ class _FakeHistoryPersistenceSession:
         assert isinstance(entry, AgentSessionHistory)
         self.entries.append(entry)
 
+    def add_all(self, entries: Iterable[object]) -> None:
+        for entry in entries:
+            self.add(entry)
+
 
 def _reader_for_envelopes(*envelopes: RuntimeEventEnvelope) -> asyncio.StreamReader:
     reader = asyncio.StreamReader()
@@ -115,15 +123,13 @@ async def test_terminal_error_falls_back_to_redis_on_external_lookup_error(
     handler = LoopbackHandler(input=loopback_input)
     external_lookup = AsyncMock(side_effect=SQLAlchemyError("database unavailable"))
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session._build_external_channel_sink",
+        "tracecat.agent.executor.sinks.build_legacy_channel_sink",
         external_lookup,
     )
 
     fake_stream = _FakeStream()
     stream_new = AsyncMock(return_value=fake_stream)
-    monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session.AgentStream.new", stream_new
-    )
+    monkeypatch.setattr("tracecat.agent.stream.sinks.AgentStream.new", stream_new)
 
     emitted = await handler.emit_terminal_error(
         "runtime exited before connect",
@@ -151,15 +157,13 @@ async def test_emit_terminal_error_emits_failed_compaction_when_pending(
 ) -> None:
     handler = LoopbackHandler(input=loopback_input)
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session._build_external_channel_sink",
+        "tracecat.agent.executor.sinks.build_legacy_channel_sink",
         AsyncMock(side_effect=SQLAlchemyError("database unavailable")),
     )
 
     fake_stream = _FakeStream()
     stream_new = AsyncMock(return_value=fake_stream)
-    monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session.AgentStream.new", stream_new
-    )
+    monkeypatch.setattr("tracecat.agent.stream.sinks.AgentStream.new", stream_new)
 
     handler._started_compaction_event = True
 
@@ -195,7 +199,7 @@ async def test_emit_terminal_error_bounds_stalled_stream_sink(
     handler = LoopbackHandler(input=loopback_input)
     fake_stream = _FakeStream()
     fake_stream.error.side_effect = stalled_error
-    handler._stream_sink = fake_stream
+    handler._stream_sink = fake_stream  # ty: ignore[invalid-assignment]
 
     classification = agent_executor_unclassified()
     emitted = await handler.emit_terminal_error(
@@ -219,7 +223,7 @@ async def test_emit_terminal_error_retains_state_when_stream_sink_fails(
     handler = LoopbackHandler(input=loopback_input)
     fake_stream = _FakeStream()
     fake_stream.error.side_effect = OSError("stream unavailable")
-    handler._stream_sink = fake_stream
+    handler._stream_sink = fake_stream  # ty: ignore[invalid-assignment]
     classification = agent_executor_unclassified()
 
     emitted = await handler.emit_terminal_error(
@@ -306,6 +310,40 @@ def _tenant_session_for(
 
 
 @pytest.mark.anyio
+async def test_persist_session_lines_commits_a_batch_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A batch is one transaction; repeated UUIDs, in or across batches, persist once."""
+    handler = _make_handler()
+    handler._sdk_session_id = "sdk-session"
+    session = _FakeHistoryPersistenceSession()
+    monkeypatch.setattr(
+        "tracecat.agent.executor.loopback.get_async_session_tenant_context_manager",
+        _tenant_session_for(handler.input.workspace_id, session),
+    )
+
+    def line(uuid: str) -> SessionLine:
+        return SessionLine(
+            line=orjson.dumps({"type": "queue-operation", "uuid": uuid}).decode(),
+            internal=True,
+        )
+
+    await handler._persist_session_lines(
+        "sdk-session", [line("a"), line("b"), line("a"), line("c")]
+    )
+    await handler._persist_session_lines("sdk-session", [line("b"), line("d")])
+
+    assert session.commit.await_count == 2
+    assert [entry.content["uuid"] for entry in session.entries] == [
+        "a",
+        "b",
+        "c",
+        "d",
+    ]
+    assert {entry.kind for entry in session.entries} == {"internal"}
+
+
+@pytest.mark.anyio
 async def test_persist_session_line_preserves_raw_nul_content(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -321,7 +359,7 @@ async def test_persist_session_line_preserves_raw_nul_content(
         r'"content":"left\u0000right"}}'
     )
 
-    await handler._persist_session_line("sdk-session", raw_line)
+    await handler._persist_session_lines("sdk-session", [SessionLine(line=raw_line)])
 
     assert len(session.entries) == 1
     [entry] = session.entries
@@ -333,6 +371,111 @@ async def test_persist_session_line_preserves_raw_nul_content(
     )
     assert handler._persisted_line_uuids == {"line-uuid"}
     session.commit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("role_type", ["user", "service"])
+@pytest.mark.parametrize("linked", [True, False], ids=["linked", "unlinked"])
+def test_prompt_author_is_the_linked_sender_else_the_role_user(
+    role_type: Literal["user", "service"], linked: bool
+) -> None:
+    user_id, sender_id = uuid.uuid4(), uuid.uuid4()
+    role = (
+        Role(type="user", user_id=user_id, service_id="tracecat-api")
+        if role_type == "user"
+        else Role(type="service", service_id="tracecat-api")
+    )
+    executor_input = AgentExecutorInput(
+        session_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        user_prompt="triage this",
+        author_id=sender_id if linked else None,
+        config=AgentConfig(model_name="test", model_provider="anthropic"),
+        role=role,
+        mcp_auth_token="mcp",
+        llm_gateway_auth_token="llm",
+    )
+
+    expected = sender_id if linked else (user_id if role_type == "user" else None)
+    assert prompt_author_id(executor_input) == expected
+
+
+def test_an_unlinked_channel_prompt_never_credits_the_role_user() -> None:
+    """A web user retrying an unlinked sender's channel message is not its author."""
+    executor_input = AgentExecutorInput(
+        session_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        user_prompt="triage this",
+        origin=UserMessageOrigin.CHANNEL,
+        config=AgentConfig(model_name="test", model_provider="anthropic"),
+        role=Role(type="user", user_id=uuid.uuid4(), service_id="tracecat-api"),
+        mcp_auth_token="mcp",
+        llm_gateway_auth_token="llm",
+    )
+
+    assert prompt_author_id(executor_input) is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("line", "internal", "authored"),
+    [
+        pytest.param({"content": "triage this"}, False, True, id="text-prompt"),
+        pytest.param(
+            {"content": [{"type": "text", "text": "triage this"}]},
+            False,
+            True,
+            id="block-prompt",
+        ),
+        pytest.param(
+            {"content": [{"type": "tool_result", "tool_use_id": "t1"}]},
+            False,
+            False,
+            id="tool-result",
+        ),
+        pytest.param(
+            {"content": "skill text", "isMeta": True}, False, False, id="meta"
+        ),
+        pytest.param({"content": "triage this"}, True, False, id="internal"),
+    ],
+)
+async def test_persist_session_line_records_the_prompt_author_and_origin(
+    monkeypatch: pytest.MonkeyPatch,
+    line: dict[str, Any],
+    internal: bool,
+    authored: bool,
+) -> None:
+    author_id = uuid.uuid4()
+    handler = LoopbackHandler(
+        input=LoopbackInput(
+            session_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            author_id=author_id,
+            origin=UserMessageOrigin.CHANNEL,
+        )
+    )
+    handler._sdk_session_id = "sdk-session"
+    session = _FakeHistoryPersistenceSession()
+    monkeypatch.setattr(
+        "tracecat.agent.executor.loopback.get_async_session_tenant_context_manager",
+        _tenant_session_for(handler.input.workspace_id, session),
+    )
+    content = line.pop("content")
+    raw_line = orjson.dumps(
+        {
+            "type": "user",
+            "uuid": "line-uuid",
+            "message": {"role": "user", "content": content},
+            **line,
+        }
+    ).decode()
+
+    await handler._persist_session_lines(
+        "sdk-session", [SessionLine(line=raw_line, internal=internal)]
+    )
+
+    [entry] = session.entries
+    assert entry.author_id == (author_id if authored else None)
+    assert entry.origin == (UserMessageOrigin.CHANNEL if authored else None)
 
 
 @pytest.mark.parametrize(
@@ -393,7 +536,7 @@ async def test_interrupted_tool_call_ids_collected_from_cancel_state() -> None:
     unresolved calls - never from inspecting error text."""
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
 
     def _tool_start(tool_call_id: str) -> UnifiedStreamEvent:
         return UnifiedStreamEvent(
@@ -433,7 +576,7 @@ async def test_interrupted_tool_call_ids_collected_from_cancel_state() -> None:
         )
     )
 
-    await handler._emit_interrupt_notice_if_cancelled(stream)
+    await handler._emit_interrupt_notice_if_cancelled(stream)  # ty: ignore[invalid-argument-type]
 
     result = handler.build_result()
     assert result.interrupted_tool_call_ids == ["tool-aborted", "tool-unresolved"]
@@ -463,7 +606,7 @@ def test_interrupted_tool_call_ids_empty_without_cancellation() -> None:
 async def test_tool_result_emits_artifact_side_effect_from_tracked_call() -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
 
     async def persist_passthrough(
         effects: list[ArtifactSideEffect],
@@ -583,7 +726,7 @@ async def test_terminal_success_closes_only_external_sink() -> None:
         sinks=(
             AgentStreamSink(stream=cast(AgentStream, redis_stream)),
             external_stream,
-        )
+        )  # ty: ignore[invalid-argument-type]
     )
 
     await handler.send_result(output={"status": "done"})
@@ -605,7 +748,7 @@ async def test_terminal_error_streams_error_and_closes_only_external_sink() -> N
         sinks=(
             AgentStreamSink(stream=cast(AgentStream, redis_stream)),
             external_stream,
-        )
+        )  # ty: ignore[invalid-argument-type]
     )
 
     await handler.send_error("runtime failed")
@@ -709,7 +852,7 @@ async def test_close_external_stream_is_deduplicated_on_approval_pause() -> None
         sinks=(
             AgentStreamSink(stream=cast(AgentStream, redis_stream)),
             external_stream,
-        )
+        )  # ty: ignore[invalid-argument-type]
     )
     handler._result.approval_requested = True
 
@@ -727,7 +870,7 @@ async def test_process_runtime_events_emits_failed_compaction_on_runtime_error()
 ):
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = _reader_for_envelopes(
         RuntimeEventEnvelope.from_stream_event(
             UnifiedStreamEvent.compaction_event(phase="started")
@@ -772,7 +915,7 @@ async def test_process_runtime_events_emits_failed_compaction_on_done_without_bo
 ):
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = _reader_for_envelopes(
         RuntimeEventEnvelope.from_stream_event(
             UnifiedStreamEvent.compaction_event(phase="started")
@@ -803,7 +946,7 @@ async def test_process_runtime_events_emits_failed_compaction_on_done_without_bo
 async def test_process_runtime_events_fails_when_done_arrives_without_result() -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = _reader_for_envelopes(RuntimeEventEnvelope.done())
 
     await handler._process_runtime_events(reader)
@@ -823,7 +966,7 @@ async def test_process_runtime_events_fails_when_done_arrives_without_result() -
 async def test_process_runtime_events_fails_zero_work_completion() -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = _reader_for_envelopes(
         RuntimeEventEnvelope.from_result(
             usage={
@@ -860,7 +1003,7 @@ async def test_process_runtime_events_classifies_disconnect_and_marks_streamed(
 ) -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
 
     receipt = PlatformErrorCapture.for_error("a" * 32, agent_executor_unclassified())
     capture = MagicMock(return_value=receipt)
@@ -917,7 +1060,7 @@ async def test_handle_connection_classifies_invalid_runtime_envelope_as_protocol
 ) -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = asyncio.StreamReader()
     reader.feed_data(build_message(MessageType.EVENT, payload))
     reader.feed_eof()
@@ -954,7 +1097,7 @@ async def test_handle_connection_classifies_invalid_runtime_frame_as_protocol_fa
 ) -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = asyncio.StreamReader()
     reader.feed_data(frame)
     reader.feed_eof()
@@ -992,7 +1135,7 @@ async def test_handle_connection_bounds_protocol_error_stream_emission(
     handler = _make_handler()
     stream = _FakeStream()
     stream.error.side_effect = stalled_error
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = asyncio.StreamReader()
     reader.feed_data(build_message(MessageType.EVENT, b"{"))
     reader.feed_eof()
@@ -1020,7 +1163,7 @@ async def test_handle_connection_preserves_protocol_error_when_stream_sink_fails
     handler = _make_handler()
     stream = _FakeStream()
     stream.error.side_effect = ConnectionError("stream unavailable")
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = asyncio.StreamReader()
     reader.feed_data(build_message(MessageType.EVENT, b"{"))
     reader.feed_eof()
@@ -1243,7 +1386,7 @@ async def test_handle_connection_classifies_malformed_session_line_as_protocol_f
 ) -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     reader = _reader_for_envelopes(
         RuntimeEventEnvelope.from_session_line(
             "sdk-session",
@@ -1273,7 +1416,7 @@ async def test_handle_connection_classifies_malformed_session_line_as_protocol_f
 async def test_send_done_preserves_existing_error_state() -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     handler._result.error = "runtime failed"
 
     await handler.send_done()
@@ -1291,7 +1434,7 @@ async def test_emit_terminal_error_preserves_state_when_runtime_sends_done(
     """A runtime cleanup ``send_done`` must preserve an earlier terminal error."""
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     capture = MagicMock()
     monkeypatch.setattr(loopback_module, "capture_activity_failure", capture)
     error = "provider request failed"
@@ -1322,7 +1465,7 @@ async def test_executor_error_survives_concurrent_runtime_error(
 ) -> None:
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     capture = MagicMock()
     monkeypatch.setattr(loopback_module, "capture_activity_failure", capture)
     stream_entered = asyncio.Event()
@@ -1392,7 +1535,7 @@ async def test_executor_error_overrides_in_flight_runtime_error(
     """Executor failure arriving mid runtime stream delivery wins without duplicates."""
     handler = _make_handler()
     stream = _FakeStream()
-    handler._stream_sink = stream
+    handler._stream_sink = stream  # ty: ignore[invalid-assignment]
     capture = MagicMock()
     monkeypatch.setattr(loopback_module, "capture_activity_failure", capture)
     stream_entered = asyncio.Event()
@@ -1438,7 +1581,7 @@ async def test_executor_error_overrides_in_flight_runtime_error(
 async def test_parallel_approval_requests_accumulate_across_events() -> None:
     """N parallel gated tool calls arrive as N approval events; keep them all."""
     handler = _make_handler()
-    handler._stream_sink = _FakeStream()
+    handler._stream_sink = _FakeStream()  # ty: ignore[invalid-assignment]
 
     first = UnifiedStreamEvent.approval_request_event(
         [ToolCallContent(id="call-1", name="core.http_request", input={"n": 1})]
@@ -1459,7 +1602,7 @@ async def test_parallel_approval_requests_accumulate_across_events() -> None:
 @pytest.mark.anyio
 async def test_accumulated_approval_request_copies_input() -> None:
     handler = _make_handler()
-    handler._stream_sink = _FakeStream()
+    handler._stream_sink = _FakeStream()  # ty: ignore[invalid-assignment]
     original_input = {"n": 1, "nested": {"flag": True}}
 
     event = UnifiedStreamEvent.approval_request_event(
@@ -1484,7 +1627,7 @@ async def test_accumulated_approval_request_copies_input() -> None:
 @pytest.mark.anyio
 async def test_duplicate_approval_request_events_are_deduped() -> None:
     handler = _make_handler()
-    handler._stream_sink = _FakeStream()
+    handler._stream_sink = _FakeStream()  # ty: ignore[invalid-assignment]
 
     event = UnifiedStreamEvent.approval_request_event(
         [ToolCallContent(id="call-1", name="core.http_request", input={"n": 1})]
@@ -1515,7 +1658,7 @@ async def test_first_token_at_marks_first_model_output_only(
     first_output: UnifiedStreamEvent,
 ) -> None:
     handler = _make_handler()
-    handler._stream_sink = _FakeStream()
+    handler._stream_sink = _FakeStream()  # ty: ignore[invalid-assignment]
 
     await handler._handle_stream_event(
         UnifiedStreamEvent(type=StreamEventType.MESSAGE_START)

@@ -68,7 +68,7 @@ export TF_VAR_user_auth_secret_arn=<secret-arn>
 export TF_VAR_auth_superadmin_email=<email>
 
 # Optional but recommended
-export TF_VAR_tracecat_image_tag=1.1.0
+export TF_VAR_tracecat_image_tag=1.5.2
 
 terraform apply
 ```
@@ -79,7 +79,7 @@ Provisioning takes about 10-20 minutes due to RDS and ECS startup.
 
 Once deployed, access your instance at:
 - UI: `https://<domain>`
-- API docs: `https://<domain>/api/docs`
+- OpenAPI schema: `https://<domain>/api/openapi.json` (Swagger UI at `/api/docs` and ReDoc at `/api/redoc` are off by default; set `extra_environment = { TRACECAT__API_DOCS_ENABLED = "true" }` in your Terraform configuration to enable them. The base schema is built at image build time with default settings and trimmed or extended to the API's own routes and server URL at startup; if you override settings that change the schema (for example `TRACECAT__LIMIT_AGG_GROUPS_DEFAULT` or `TRACECAT__LIMIT_AGG_GROUPS_MAX`) and need `/openapi.json` to reflect them exactly, set `TRACECAT__API_DOCS_ENABLED=true` to build it in process. Values in `extra_environment` are stored in plaintext in ECS task definitions and Terraform state; do not put secrets there.)
 - MCP: `https://<domain>/mcp`
 
 ## First login
@@ -101,7 +101,7 @@ cd tracecat/deployments/fargate
 git pull origin main
 
 # Set variables as before, then update the image tag
-export TF_VAR_tracecat_image_tag=1.1.0
+export TF_VAR_tracecat_image_tag=1.5.2
 
 terraform apply
 ```
@@ -148,6 +148,22 @@ terraform apply
 ```
 
 With the Deny off, every workspace user can assume any role in that account whose trust policy names the account root or the executor task role and doesn't require a different `ExternalId`. Keep other roles in that account from trusting either. Cross-account roles are unaffected by this setting; their trust policy, including its `ExternalId` condition, still applies.
+
+## Managed SNS topics (operator setup)
+
+When `managed_sns_enabled = true`, this Terraform configuration wires the environment variables and scoped IAM policy for platform-owned SNS topics, and the background worker provisions, reconciles, and tears down `aws_sns_managed` event sources created in the UI, the API or the MCP server.
+
+Leave `managed_sns_enabled` set to `false` (the default) unless you are enabling managed SNS. With the switch off, Terraform adds no managed SNS resources or environment variables. Bring-your-own-topic [object storage triggers](/automations/triggers/object-storage) need none of these variables, and customer-owned topics must not use the managed prefix.
+
+When `managed_sns_enabled = true`, Terraform configures:
+
+- Dedicated task role: creates `<iam_name_prefix>APIManagedSNSTaskRole` for `api` and `background-worker` only and attaches `<iam_name_prefix>ManagedSNSAccessPolicy` to it. These two services stop using `<iam_name_prefix>APIWorkerTaskRole`, so update any custom IAM or bucket policy that names that role.
+- Variables passed: sets `managed_sns_allowed_regions` (default `[]`) and `managed_sns_topic_prefix` (default `"tracecat-ingest-"`) on `api`, `background-worker`, and `mcp`.
+- Multi-stack isolation: when several stacks share one AWS account, set a unique, non-overlapping `managed_sns_topic_prefix` per stack.
+
+**Draining before disabling or rotating prefixes:** Before setting `managed_sns_enabled = false` (which removes `<iam_name_prefix>ManagedSNSAccessPolicy` and stops the reconciler) or changing `managed_sns_topic_prefix`, delete all managed SNS event sources via the API, monitor the background worker logs until teardown completes, and verify directly in PostgreSQL (`event_source` table) that no `aws_sns_managed` rows in `deleting` state remain because the API hides them. If sources were left in `deleting` after disabling the flag or rotating the prefix, re-enable `managed_sns_enabled = true` with the previous `managed_sns_topic_prefix` until teardown finishes, then apply the change.
+
+See [Managed SNS topics (operator setup)](/self-hosting/environment-variables#managed-sns-topics-operator-setup) for the required IAM actions, `sns:Subscribe` restrictions, and environment variable details.
 
 ## FAQ
 

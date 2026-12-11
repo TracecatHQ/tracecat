@@ -27,11 +27,11 @@ from temporalio.exceptions import (
 )
 
 with workflow.unsafe.imports_passed_through():
-    import dateparser  # noqa: F401  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.ext.parser  # noqa: F401  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.lexer  # noqa  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.parser  # noqa  # pyright: ignore[reportUnusedImport]
-    import tracecat_registry  # noqa  # pyright: ignore[reportUnusedImport]
+    import dateparser  # noqa: F401
+    import jsonpath_ng.ext.parser  # noqa: F401
+    import jsonpath_ng.lexer  # noqa
+    import jsonpath_ng.parser  # noqa
+    import tracecat_registry  # noqa
     from pydantic import ValidationError
     from tracecat_ee.agent.schemas import AgentActionArgs
     from tracecat_ee.agent.types import AgentWorkflowID
@@ -42,7 +42,14 @@ with workflow.unsafe.imports_passed_through():
     from tracecat_registry.integrations.agents.slack import SlackbotContext
 
     from tracecat import config, identifiers
+    from tracecat.admission.types import (
+        ADMISSION_ACK_SIGNAL,
+        ADMISSION_WAKE_SIGNAL,
+        ConcurrencyResource,
+    )
+    from tracecat.admission.waiting import RunAdmission
     from tracecat.agent.aliases import build_agent_alias
+    from tracecat.agent.channel_notifier import ChannelDestinationRef
     from tracecat.agent.preset.activities import (
         ResolveAgentPresetVersionRefActivityInput,
         resolve_agent_preset_version_ref_activity,
@@ -51,9 +58,12 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.agent.session.types import AgentSessionEntity
     from tracecat.agent.types import AgentConfig
     from tracecat.agent.workflow_turns.activities import (
+        check_channel_reply_thread_activity,
+        open_channel_reply_thread_activity,
         select_workflow_agent_backend_activity,
     )
     from tracecat.agent.workflow_turns.schemas import (
+        ChannelReplyThreadInput,
         WorkflowAgentTurnInput,
         workflow_agent_turn_workflow_id,
     )
@@ -94,10 +104,12 @@ with workflow.unsafe.imports_passed_through():
         build_terminal_application_error,
         is_worker_shutdown_error,
         raise_child_failures_application_error,
+        raise_heartbeat_timeout_error,
         raise_worker_shutdown_error,
     )
     from tracecat.dsl.init_activities import (
         ResolveTimeAnchorActivityInputs,
+        resolve_run_limits_activity,
         resolve_time_anchor_activity,
         resolve_workflow_concurrency_limits_enabled_activity,
     )
@@ -125,6 +137,11 @@ with workflow.unsafe.imports_passed_through():
         TracecatException,
         TracecatExpressionError,
         TracecatNotFoundError,
+    )
+    from tracecat.executor.outcomes import (
+        PendingResultPersistence,
+        PersistActionResultInput,
+        parse_pending_result_persistence,
     )
     from tracecat.expressions.eval import is_template_only
     from tracecat.identifiers.workflow import (
@@ -160,22 +177,9 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.temporal.exceptions import UserError
     from tracecat.temporal.patches import WorkflowPatch
     from tracecat.tiers.activities import (
-        AcquireActionPermitInput,
-        AcquireWorkflowPermitInput,
         GetTierLimitsInput,
-        HeartbeatActionPermitInput,
-        HeartbeatWorkflowPermitInput,
-        ReleaseActionPermitInput,
-        ReleaseWorkflowPermitInput,
-        acquire_action_permit_activity,
-        acquire_workflow_permit_activity,
         get_tier_limits_activity,
-        heartbeat_action_permit_activity,
-        heartbeat_workflow_permit_activity,
-        release_action_permit_activity,
-        release_workflow_permit_activity,
     )
-    from tracecat.tiers.schemas import EffectiveLimits
     from tracecat.validation.schemas import ValidationDetailListTA
     from tracecat.workflow.executions.enums import (
         ExecutionType,
@@ -264,7 +268,6 @@ class DSLWorkflow:
     """
 
     # Instance variables initialized in run() before _run_workflow()
-    # pyright: ignore[reportUninitializedInstanceVariable]
     dsl: DSLInput
     dispatch_type: str
     registry_lock: RegistryLock
@@ -280,11 +283,18 @@ class DSLWorkflow:
     dependency_plan: DSLDependencyPlan | None = None
 
     # Tier limit tracking
-    _tier_limits: EffectiveLimits | None = None
-    workflow_concurrency_limits_enabled: bool
-    _workflow_permit_acquired: bool = False
-    _workflow_permit_heartbeat_task: asyncio.Task[None] | None = None
+    _max_actions_per_run: int | None = None
     _action_execution_count: int = 0
+    _action_admission: RunAdmission
+    _admission_acks_enabled: bool = False
+    _admission_wake_enabled: bool = False
+    """Whether this run is queued at the org's limit and woken on release."""
+    _run_throttle: asyncio.Semaphore | None = None
+    """Run throttle: keeps at most the org's action limit of action activities
+    outstanding, so the run stops asking for slots it can't get. ``None`` means
+    no throttle; the org's lease pool stays the only limit."""
+    _deferred_persist_semaphore: asyncio.Semaphore | None = None
+    """Serialize deferred persist activities so one workflow task never batches N x 1 MiB (>4 MiB gRPC cap)."""
 
     @workflow.init
     def __init__(self, args: DSLRunArgs) -> None:
@@ -294,6 +304,7 @@ class DSLWorkflow:
         """The activity execution timeout."""
         self.execution_type = args.execution_type
         """Execution type (draft or published). Draft executions use draft aliases for child workflows."""
+        self._deferred_persist_semaphore = asyncio.Semaphore(1)
 
     def _initialize_run(self, args: DSLRunArgs) -> None:
         """Initialize fallible workflow runtime state inside the interceptor."""
@@ -316,6 +327,9 @@ class DSLWorkflow:
             wf_run_id=self.wf_run_id,
             role=self.role,
             service="dsl-workflow-runner",
+        )
+        self._action_admission = RunAdmission(
+            resource=ConcurrencyResource.ACTIONS, logger=self.logger
         )
         # Set runtime args
         ctx_role.set(self.role)
@@ -424,36 +438,7 @@ class DSLWorkflow:
             dispatch_type=self.dispatch_type,
         )
 
-        # Snapshot flag value in workflow history for deterministic replay behavior.
-        self.workflow_concurrency_limits_enabled = (
-            await workflow.execute_local_activity(
-                resolve_workflow_concurrency_limits_enabled_activity,
-                start_to_close_timeout=timedelta(seconds=5),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
-            )
-        )
-
-        # Fetch tier limits for this organization
-        if self.workflow_concurrency_limits_enabled:
-            self._tier_limits = await workflow.execute_activity(
-                get_tier_limits_activity,
-                arg=GetTierLimitsInput(org_id=self.organization_id),
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
-            )
-            self.logger.debug(
-                "Fetched tier limits",
-                limits=self._tier_limits.model_dump() if self._tier_limits else None,
-            )
-
-            # Acquire workflow permit if limit is set
-            if (
-                self._tier_limits is not None
-                and self._tier_limits.max_concurrent_workflows is not None
-            ):
-                await self._acquire_workflow_permit(
-                    self._tier_limits.max_concurrent_workflows
-                )
+        await self._resolve_run_limits()
 
         # Note that we can't run the error handler above this
         # Run the workflow with error handling
@@ -481,18 +466,68 @@ class DSLWorkflow:
                     error=e,
                 )
             raise e
-        finally:
-            await self._run_cancellation_safe_cleanup(
-                self._stop_workflow_permit_heartbeat,
-                operation="stop_workflow_permit_heartbeat",
-            )
-            # Release workflow permit if acquired
-            if self._workflow_permit_acquired:
-                self.logger.warning("Releasing workflow permit")
-                await self._run_cancellation_safe_cleanup(
-                    self._release_workflow_permit,
-                    operation="release_workflow_permit",
+
+    @workflow.signal(name=ADMISSION_ACK_SIGNAL)
+    def _on_admission_ack(self, activity_id: str) -> None:
+        """An executor admitted one of this run's probes."""
+        if self._admission_acks_enabled:
+            self._action_admission.acknowledge(activity_id)
+
+    @workflow.signal(name=ADMISSION_WAKE_SIGNAL)
+    def _on_admission_wake(self) -> None:
+        """An executor freed units while this run was queued at the org's limit."""
+        if self._admission_wake_enabled:
+            self._action_admission.wake()
+
+    async def _resolve_run_limits(self) -> None:
+        """Freeze this run's action budget into history at the start of the run."""
+        if workflow.patched(WorkflowPatch.ADMISSION_RUN_LIMITS):
+            if workflow.patched(WorkflowPatch.RUN_LIMITS_REGULAR_ACTIVITY):
+                snapshot = await workflow.execute_activity(
+                    resolve_run_limits_activity,
+                    arg=self.organization_id,
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RETRY_POLICIES["activity:platform_retry"],
                 )
+            else:
+                snapshot = await workflow.execute_local_activity(
+                    resolve_run_limits_activity,
+                    arg=self.organization_id,
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                )
+            self._max_actions_per_run = snapshot.max_action_executions_per_workflow
+            # Histories recorded before this field decode it as None: no
+            # throttle, so they issue the same commands on replay. A limit of 0
+            # or less is no limit, as in the gate.
+            limit = snapshot.max_concurrent_actions
+            if limit is not None and limit > 0:
+                self._run_throttle = asyncio.Semaphore(limit)
+                # Only a run with a limit can be refused, so only it records the
+                # marker. Histories recorded before it keep the plain timer wait.
+                if workflow.patched(WorkflowPatch.ADMISSION_WAKE_ON_RELEASE):
+                    self._admission_wake_enabled = True
+                    self._action_admission.wake_enabled = True
+            # Admission signals exist only in histories that recorded this patch.
+            self._admission_acks_enabled = True
+            self._action_admission.acks_enabled = True
+            return
+
+        # Pre-patch histories: flag snapshot, then a tier-limits activity when on.
+        # Their permit activities are gone; the flag was never on in Cloud.
+        limits_enabled = await workflow.execute_local_activity(
+            resolve_workflow_concurrency_limits_enabled_activity,
+            start_to_close_timeout=timedelta(seconds=5),
+            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+        )
+        if limits_enabled:
+            tier_limits = await workflow.execute_activity(
+                get_tier_limits_activity,
+                arg=GetTierLimitsInput(org_id=self.organization_id),
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            )
+            self._max_actions_per_run = tier_limits.max_action_executions_per_workflow
 
     async def _run_workflow(self, args: DSLRunArgs) -> StoredObject:
         """Actual workflow execution logic."""
@@ -556,8 +591,8 @@ class DSLWorkflow:
                         trigger_inputs=trigger_inputs,
                         key=trigger_key(str(self.workspace_id), self.wf_exec_id),
                     ),
-                    start_to_close_timeout=timedelta(seconds=10),
-                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                    start_to_close_timeout=timedelta(seconds=60),
+                    retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                 )
             except ActivityError as e:
                 match cause := e.cause:
@@ -640,6 +675,12 @@ class DSLWorkflow:
             environment=self.runtime_config.environment,
             logical_time=self.time_anchor,
             tunnel=self.runtime_config.tunnel,
+            # A child run (subflow or error handler) continues its parent's chain.
+            trigger_chain=(
+                args.parent_run_context.trigger_chain
+                if args.parent_run_context is not None
+                else args.trigger_chain
+            ),
         )
         ctx_run.set(self.run_context)
 
@@ -817,7 +858,7 @@ class DSLWorkflow:
                 DSLActivities.evaluate_single_expression_activity,
                 args=(retry_until.strip(), ctx),
                 start_to_close_timeout=timedelta(seconds=60),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
             if not isinstance(retry_until_result, bool):
                 try:
@@ -932,29 +973,9 @@ class DSLWorkflow:
             "Begin task execution", task_ref=task.ref, stream_id=stream_id
         )
         task_result = TaskResult.from_result(None)
-        action_permit_id: str | None = None
-        action_permit_heartbeat_task: asyncio.Task[None] | None = None
 
         try:
-            # Handle timing control flow logic before consuming action permits.
             await self._handle_timers(task)
-
-            max_concurrent_actions = (
-                self._tier_limits.max_concurrent_actions
-                if self._tier_limits is not None
-                else None
-            )
-            if max_concurrent_actions is not None and self._is_executable_action(task):
-                action_permit_id = self._action_permit_id(
-                    task=task, stream_id=stream_id
-                )
-                await self._acquire_action_permit(
-                    action_id=action_permit_id,
-                    limit=max_concurrent_actions,
-                )
-                action_permit_heartbeat_task = asyncio.create_task(
-                    self._action_permit_heartbeat_loop(action_id=action_permit_id)
-                )
 
             # Do action stuff
             match task.action:
@@ -1050,7 +1071,9 @@ class DSLWorkflow:
                     finally:
                         await self._run_cancellation_safe_cleanup(
                             lambda: self._finalize_slackbot(
-                                prepared.context, succeeded=succeeded
+                                prepared.context,
+                                succeeded=succeeded,
+                                environment=prepared.args.environment,
                             ),
                             operation="finalize_slackbot",
                         )
@@ -1095,6 +1118,7 @@ class DSLWorkflow:
                     session_id = workflow.uuid4()
                     arg = AgentWorkflowArgs(
                         role=self.role,
+                        environment=action_args.environment,
                         agent_args=RunAgentArgs(
                             user_prompt=action_args.user_prompt,
                             session_id=session_id,
@@ -1122,6 +1146,8 @@ class DSLWorkflow:
                         title=self.dsl.title,
                         entity_type=AgentSessionEntity.WORKFLOW,
                         entity_id=self.run_context.wf_id,
+                        trigger_chain=self.run_context.trigger_chain,
+                        source_wf_exec_id=self.run_context.wf_exec_id,
                     )
                     action_result = await self._run_agent_turn(task, arg, stream_id)
                 case PlatformAction.AI_PRESET_AGENT:
@@ -1139,7 +1165,7 @@ class DSLWorkflow:
                             default_environment=self.run_context.environment,
                         ),
                         start_to_close_timeout=timedelta(seconds=60),
-                        retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                        retry_policy=RETRY_POLICIES["activity:platform_retry"],
                     )
                     preset_ref = await workflow.execute_activity(
                         resolve_agent_preset_version_ref_activity,
@@ -1149,7 +1175,7 @@ class DSLWorkflow:
                             preset_version=preset_action_args.preset_version,
                         ),
                         start_to_close_timeout=timedelta(seconds=30),
-                        retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                        retry_policy=RETRY_POLICIES["activity:platform_retry"],
                     )
 
                     # Create override config with placeholder model/provider
@@ -1170,8 +1196,35 @@ class DSLWorkflow:
                         )
 
                     session_id = preset_action_args.session_id or workflow.uuid4()
+                    agent_role = self.role
+                    entity_type = AgentSessionEntity.WORKFLOW
+                    entity_id = self.run_context.wf_id
+                    reply_thread = None
+                    if preset_action_args.channel is not None and workflow.patched(
+                        WorkflowPatch.PRESET_AGENT_CHANNEL_REPLY
+                    ):
+                        # An ownerless channel session, as if the channel had started it.
+                        agent_role = self.role.model_copy(update={"user_id": None})
+                        entity_type = AgentSessionEntity.EXTERNAL_CHANNEL
+                        entity_id = preset_ref.preset_id
+                        reply_thread = ChannelReplyThreadInput(
+                            role=agent_role,
+                            preset_id=preset_ref.preset_id,
+                            session_id=session_id,
+                            destination=ChannelDestinationRef.from_input(
+                                preset_action_args.channel
+                            ),
+                        )
+                        await workflow.execute_activity(
+                            check_channel_reply_thread_activity,
+                            reply_thread,
+                            task_queue=config.TRACECAT__AGENT_QUEUE,
+                            start_to_close_timeout=timedelta(seconds=60),
+                            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                        )
                     arg = AgentWorkflowArgs(
-                        role=self.role,
+                        role=agent_role,
+                        environment=preset_action_args.environment,
                         agent_args=RunAgentArgs(
                             user_prompt=preset_action_args.user_prompt,
                             session_id=session_id,
@@ -1183,14 +1236,24 @@ class DSLWorkflow:
                             timeout_seconds=task.retry_policy.timeout,
                         ),
                         title=self.dsl.title,
-                        entity_type=AgentSessionEntity.WORKFLOW,
-                        entity_id=self.run_context.wf_id,
+                        entity_type=entity_type,
+                        entity_id=entity_id,
                         agent_preset_id=preset_ref.preset_id,
                         agent_preset_version_id=preset_ref.preset_version_id,
                         continue_existing_session=preset_action_args.session_id
                         is not None,
+                        trigger_chain=self.run_context.trigger_chain,
+                        source_wf_exec_id=self.run_context.wf_exec_id,
                     )
                     action_result = await self._run_agent_turn(task, arg, stream_id)
+                    if reply_thread is not None:
+                        await workflow.execute_activity(
+                            open_channel_reply_thread_activity,
+                            reply_thread,
+                            task_queue=config.TRACECAT__AGENT_QUEUE,
+                            start_to_close_timeout=timedelta(seconds=60),
+                            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                        )
                 case _:
                     # Below this point, we're executing the task
                     self.logger.trace(
@@ -1297,18 +1360,6 @@ class DSLWorkflow:
             task_result = task_result.with_error(msg, err_type)
             raise ApplicationError(msg, non_retryable=True, type=err_type) from e
         finally:
-            if action_permit_heartbeat_task is not None:
-                await self._run_cancellation_safe_cleanup(
-                    lambda: self._stop_action_permit_heartbeat(
-                        action_permit_heartbeat_task
-                    ),
-                    operation="stop_action_permit_heartbeat",
-                )
-            if action_permit_id is not None:
-                await self._run_cancellation_safe_cleanup(
-                    lambda: self._release_action_permit(action_id=action_permit_id),
-                    operation="release_action_permit",
-                )
             self.logger.trace("Setting action result", task_result=task_result)
             context = self.get_context(stream_id)
             context["ACTIONS"][task.ref] = task_result
@@ -1351,7 +1402,7 @@ class DSLWorkflow:
                     key=key,
                 ),
                 start_to_close_timeout=timedelta(seconds=60),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
 
             runtime_config = prepared.get_config(0)
@@ -1457,7 +1508,7 @@ class DSLWorkflow:
                 ),
             ),
             start_to_close_timeout=timedelta(seconds=60),
-            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
         return collection
 
@@ -1637,7 +1688,7 @@ class DSLWorkflow:
         try:
             self.dependency_plan = await workflow.execute_activity(
                 DSLActivities.compile_dsl_dependencies_activity,
-                arg=self.dsl,
+                args=[self.dsl],
                 start_to_close_timeout=self.start_to_close_timeout,
                 retry_policy=RETRY_POLICIES["activity:fail_slow"],
             )
@@ -1675,7 +1726,7 @@ class DSLWorkflow:
                 obj=self.dsl.returns, operand=operand, key=key
             ),
             start_to_close_timeout=self.start_to_close_timeout,
-            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
 
     async def _load_published_workflow_definition(
@@ -1832,6 +1883,7 @@ class DSLWorkflow:
         session_id = action_args.session_id or workflow.uuid4()
         arg = AgentWorkflowArgs(
             role=self.role,
+            environment=action_args.environment,
             agent_args=RunAgentArgs(
                 user_prompt=action_args.user_prompt,
                 session_id=session_id,
@@ -1859,6 +1911,8 @@ class DSLWorkflow:
             entity_type=AgentSessionEntity.WORKFLOW,
             entity_id=self.run_context.wf_id,
             continue_existing_session=action_args.session_id is not None,
+            trigger_chain=self.run_context.trigger_chain,
+            source_wf_exec_id=self.run_context.wf_exec_id,
         )
         return await self._run_agent_turn(task, arg, stream_id)
 
@@ -1965,7 +2019,7 @@ class DSLWorkflow:
                     DSLActivities.evaluate_single_expression_activity,
                     args=(task.environment, new_context),
                     start_to_close_timeout=timedelta(seconds=60),
-                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                    retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                 )
             # Create a new run context with the overridden environment
             run_context = self.run_context.model_copy(
@@ -2023,9 +2077,73 @@ class DSLWorkflow:
                 raise_worker_shutdown_error(
                     exc.cause, ref=task.ref, stream_id=arg.stream_id
                 )
+            if (
+                isinstance(exc.cause, TemporalTimeoutError)
+                and exc.cause.type is TimeoutType.HEARTBEAT
+                and workflow.patched(
+                    WorkflowPatch.ACTION_HEARTBEAT_TIMEOUT_CLASSIFICATION
+                )
+            ):
+                raise_heartbeat_timeout_error(
+                    exc.cause, ref=task.ref, stream_id=arg.stream_id
+                )
             raise
 
+        if (pending := parse_pending_result_persistence(stored)) is not None:
+            stored = await self._persist_deferred_action_result(task, arg, pending)
+
         return StoredObjectValidator.validate_python(stored)
+
+    async def _persist_deferred_action_result(
+        self,
+        task: ActionStatement,
+        arg: RunActionInput,
+        pending: PendingResultPersistence,
+    ) -> Any:
+        """Persist an inline action result via the write-only persistence activity."""
+        if self._deferred_persist_semaphore is None:
+            self._deferred_persist_semaphore = asyncio.Semaphore(1)
+        # Serialize deferred persist dispatches per workflow so N parallel 1 MiB
+        # deferrals in one workflow task never batch >4 MiB into a single gRPC
+        # RespondWorkflowTaskCompleted request.
+        async with self._deferred_persist_semaphore:
+            self.logger.warning(
+                "Action result deferred for persistence; scheduling write-only persist activity",
+                task_ref=task.ref,
+                storage_key=pending.key,
+            )
+            try:
+                return await workflow.execute_activity(
+                    "persist_action_result_activity",
+                    args=(
+                        PersistActionResultInput(
+                            key=pending.key,
+                            data=pending.data,
+                            typename=pending.typename,
+                            task_ref=task.ref,
+                            wf_id=str(arg.run_context.wf_id),
+                            wf_exec_id=arg.run_context.wf_exec_id,
+                            stream_id=str(arg.stream_id),
+                        ),
+                        self.role,
+                    ),
+                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                    start_to_close_timeout=timedelta(minutes=2),
+                    retry_policy=RetryPolicy(
+                        initial_interval=timedelta(seconds=2),
+                        maximum_interval=timedelta(minutes=5),
+                        maximum_attempts=0,
+                    ),
+                )
+            except ActivityError as exc:
+                if is_cancelled_exception(exc) and workflow.patched(
+                    WorkflowPatch.PRESERVE_TEMPORAL_CANCELLATION
+                ):
+                    raise
+                # A persistence failure happens after the action already ran; treat
+                # it as a platform failure so action `.error` edges cannot mask it.
+                cause = exc.cause if isinstance(exc.cause, Exception) else exc
+                raise PlatformExecutionError(cause) from exc
 
     @staticmethod
     def _should_retry_interrupted_action(
@@ -2049,27 +2167,52 @@ class DSLWorkflow:
     async def _execute_action_activity_once(
         self, task: ActionStatement, arg: RunActionInput
     ) -> Any:
-        # Dispatch to ExecutorWorker on shared-action-queue
-        # Using string activity name since it's registered on a different worker
-        return await workflow.execute_activity(
-            "execute_action_activity",
-            args=(arg, self.role),
-            task_queue=config.TRACECAT__EXECUTOR_QUEUE,
-            # The executor enforces the action timeout around the function call.
-            # This ceiling also allows for platform work in the activity.
-            start_to_close_timeout=timedelta(
-                seconds=task.retry_policy.timeout
-                + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
-            ),
-            heartbeat_timeout=timedelta(
-                seconds=config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT
+        """Dispatch to the executor, waiting durably while the org is at its limit."""
+
+        async def dispatch(max_attempts: int, probe_id: str | None) -> Any:
+            # A probe asks the executor to signal its admission, and a run that
+            # handles the wake asks to be queued if refused (see RunAdmission).
+            update: dict[str, bool] = {}
+            if probe_id is not None:
+                update["ack_admission"] = True
+            if self._admission_wake_enabled:
+                update["wake_on_release"] = True
+            if config.TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED:
+                update["allow_inline_persist_fallback"] = True
+            run_input = arg.model_copy(update=update) if update else arg
+            # Dispatch to ExecutorWorker on shared-action-queue
+            # Using string activity name since it's registered on a different worker
+            return await workflow.execute_activity(
+                "execute_action_activity",
+                args=(run_input, self.role),
+                activity_id=probe_id,
+                task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                # The executor enforces the action timeout around the function call.
+                # This ceiling also allows for platform work in the activity.
+                start_to_close_timeout=timedelta(
+                    seconds=task.retry_policy.timeout
+                    + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
+                ),
+                heartbeat_timeout=timedelta(
+                    seconds=config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT
+                )
+                if config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT > 0
+                else None,
+                retry_policy=RetryPolicy(maximum_attempts=max_attempts),
             )
-            if config.TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT > 0
-            else None,
-            retry_policy=RetryPolicy(
-                maximum_attempts=task.retry_policy.max_attempts,
-            ),
-        )
+
+        if self._run_throttle is None:
+            return await self._action_admission.execute(
+                dispatch, max_attempts=task.retry_policy.max_attempts
+            )
+        # Run throttle: hold one place from dispatch to result, including any
+        # wait for capacity. The executor frees its lease before the result
+        # arrives, so the next dispatch here is admitted unless another run
+        # took the unit.
+        async with self._run_throttle:
+            return await self._action_admission.execute(
+                dispatch, max_attempts=task.retry_policy.max_attempts
+            )
 
     async def _run_child_workflow(
         self, task: ActionStatement, run_args: DSLRunArgs, loop_index: int | None = None
@@ -2351,26 +2494,8 @@ class DSLWorkflow:
         dispatch_window = config.TRACECAT__CHILD_WORKFLOW_DISPATCH_WINDOW
         return logical_batch_size, dispatch_window
 
-    def _action_permit_id(self, *, task: ActionStatement, stream_id: StreamID) -> str:
-        return f"{workflow.info().workflow_id}:{stream_id}:{task.ref}"
-
-    def _next_permit_backoff_seconds(self, *, attempt: int) -> float:
-        """Compute deterministic exponential backoff with jitter."""
-        base = max(config.TRACECAT__WORKFLOW_PERMIT_BACKOFF_BASE_SECONDS, 0.1)
-        max_backoff = max(config.TRACECAT__WORKFLOW_PERMIT_BACKOFF_MAX_SECONDS, base)
-        exponential = min(base * (2**attempt), max_backoff)
-        jitter = workflow.random().uniform(0.8, 1.2)
-        return exponential * jitter
-
-    def _next_permit_heartbeat_sleep_seconds(
-        self, *, heartbeat_interval: float
-    ) -> float:
-        """Compute deterministic heartbeat sleep interval with jitter."""
-        jitter = workflow.random().uniform(0.9, 1.1)
-        return max(heartbeat_interval * jitter, 0.1)
-
     async def _finalize_slackbot(
-        self, context: SlackbotContext, *, succeeded: bool
+        self, context: SlackbotContext, *, succeeded: bool, environment: str
     ) -> None:
         """Clear the Slack ack; never let a cleanup failure mask the agent error."""
         try:
@@ -2381,6 +2506,7 @@ class DSLWorkflow:
                     registry_lock=self.registry_lock,
                     context=context,
                     succeeded=succeeded,
+                    environment=environment,
                 ),
                 start_to_close_timeout=timedelta(seconds=60),
                 retry_policy=RETRY_POLICIES["activity:fail_fast"],
@@ -2418,267 +2544,12 @@ class DSLWorkflow:
             )
             await asyncio.shield(cleanup_task)
 
-    async def _workflow_permit_heartbeat_loop(self) -> None:
-        heartbeat_interval = config.TRACECAT__WORKFLOW_PERMIT_HEARTBEAT_SECONDS
-        if heartbeat_interval <= 0:
-            self.logger.info("Workflow permit heartbeat disabled")
-            return
-
-        wf_id = workflow.info().workflow_id
-        org_id = self.organization_id
-        while self._workflow_permit_acquired:
-            await asyncio.sleep(
-                self._next_permit_heartbeat_sleep_seconds(
-                    heartbeat_interval=heartbeat_interval
-                )
-            )
-            if not self._workflow_permit_acquired:
-                return
-            try:
-                refreshed = await workflow.execute_activity(
-                    heartbeat_workflow_permit_activity,
-                    arg=HeartbeatWorkflowPermitInput(
-                        org_id=org_id,
-                        workflow_id=wf_id,
-                    ),
-                    start_to_close_timeout=timedelta(seconds=30),
-                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
-                )
-                if not refreshed:
-                    self.logger.warning(
-                        "Workflow permit heartbeat did not find active permit",
-                        workflow_id=wf_id,
-                        org_id=org_id,
-                    )
-            except Exception as e:
-                self.logger.warning("Workflow permit heartbeat failed", error=e)
-
-    async def _action_permit_heartbeat_loop(self, *, action_id: str) -> None:
-        heartbeat_interval = config.TRACECAT__WORKFLOW_PERMIT_HEARTBEAT_SECONDS
-        if heartbeat_interval <= 0:
-            return
-        org_id = self.organization_id
-        while True:
-            await asyncio.sleep(
-                self._next_permit_heartbeat_sleep_seconds(
-                    heartbeat_interval=heartbeat_interval
-                )
-            )
-            try:
-                refreshed = await workflow.execute_activity(
-                    heartbeat_action_permit_activity,
-                    arg=HeartbeatActionPermitInput(
-                        org_id=org_id,
-                        action_id=action_id,
-                    ),
-                    start_to_close_timeout=timedelta(seconds=30),
-                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
-                )
-                if not refreshed:
-                    self.logger.warning(
-                        "Action permit heartbeat did not find active permit",
-                        action_id=action_id,
-                        org_id=org_id,
-                    )
-            except Exception as e:
-                self.logger.warning(
-                    "Action permit heartbeat failed",
-                    error=e,
-                    action_id=action_id,
-                )
-
-    def _start_workflow_permit_heartbeat(self) -> None:
-        task = self._workflow_permit_heartbeat_task
-        if task is not None and not task.done():
-            return
-        self._workflow_permit_heartbeat_task = asyncio.create_task(
-            self._workflow_permit_heartbeat_loop()
-        )
-
-    async def _stop_action_permit_heartbeat(self, task: asyncio.Task[None]) -> None:
-        if not task.done():
-            task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-
-    async def _stop_workflow_permit_heartbeat(self) -> None:
-        task = self._workflow_permit_heartbeat_task
-        if task is None:
-            return
-        if not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-        self._workflow_permit_heartbeat_task = None
-
-    async def _acquire_workflow_permit(self, limit: int) -> None:
-        """Acquire a workflow execution permit or wait with exponential backoff.
-
-        Retries until a permit is acquired or max wait time is exceeded.
-        """
-        wf_id = workflow.info().workflow_id
-        org_id = self.organization_id
-        attempt = 0
-        started_at = workflow.now()
-
-        while True:
-            result = await workflow.execute_activity(
-                acquire_workflow_permit_activity,
-                arg=AcquireWorkflowPermitInput(
-                    org_id=org_id,
-                    workflow_id=wf_id,
-                    limit=limit,
-                ),
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
-            )
-
-            if result.acquired:
-                self._workflow_permit_acquired = True
-                self._start_workflow_permit_heartbeat()
-                self.logger.info(
-                    "Workflow permit acquired",
-                    current_count=result.current_count,
-                    limit=limit,
-                )
-                return
-
-            elapsed_seconds = (workflow.now() - started_at).total_seconds()
-            max_wait_seconds = config.TRACECAT__WORKFLOW_PERMIT_MAX_WAIT_SECONDS
-            if elapsed_seconds >= max_wait_seconds:
-                classification = RuntimeErrorClassification.user(
-                    kind=RuntimeErrorKind.TENANT_QUOTA_EXHAUSTED,
-                    message="The workflow concurrency limit is currently exhausted",
-                    retry_disposition=RetryDisposition.NON_RETRYABLE,
-                )
-                raise_application_error_from_classification(classification)
-
-            sleep_duration = min(
-                self._next_permit_backoff_seconds(attempt=attempt),
-                max_wait_seconds - elapsed_seconds,
-            )
-
-            self.logger.info(
-                "Waiting for workflow permit",
-                current_count=result.current_count,
-                limit=limit,
-                attempt=attempt,
-                elapsed_seconds=elapsed_seconds,
-                sleep_seconds=sleep_duration,
-            )
-
-            # Use asyncio.sleep which becomes a durable timer in Temporal
-            await asyncio.sleep(sleep_duration)
-            attempt += 1
-
-    async def _acquire_action_permit(self, *, action_id: str, limit: int) -> None:
-        """Acquire an action execution permit or wait with exponential backoff."""
-        org_id = self.organization_id
-        attempt = 0
-        started_at = workflow.now()
-
-        while True:
-            result = await workflow.execute_activity(
-                acquire_action_permit_activity,
-                arg=AcquireActionPermitInput(
-                    org_id=org_id,
-                    action_id=action_id,
-                    limit=limit,
-                ),
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
-            )
-
-            if result.acquired:
-                self.logger.info(
-                    "Action permit acquired",
-                    action_id=action_id,
-                    current_count=result.current_count,
-                    limit=limit,
-                )
-                return
-
-            elapsed_seconds = (workflow.now() - started_at).total_seconds()
-            max_wait_seconds = config.TRACECAT__ACTION_PERMIT_MAX_WAIT_SECONDS
-            if elapsed_seconds >= max_wait_seconds:
-                classification = RuntimeErrorClassification.user(
-                    kind=RuntimeErrorKind.TENANT_QUOTA_EXHAUSTED,
-                    message="The action concurrency limit is currently exhausted",
-                    retry_disposition=RetryDisposition.NON_RETRYABLE,
-                )
-                raise_application_error_from_classification(classification)
-
-            sleep_duration = min(
-                self._next_permit_backoff_seconds(attempt=attempt),
-                max_wait_seconds - elapsed_seconds,
-            )
-            self.logger.info(
-                "Waiting for action permit",
-                action_id=action_id,
-                current_count=result.current_count,
-                limit=limit,
-                attempt=attempt,
-                elapsed_seconds=elapsed_seconds,
-                sleep_seconds=sleep_duration,
-            )
-            await asyncio.sleep(sleep_duration)
-            attempt += 1
-
-    async def _release_workflow_permit(self) -> None:
-        """Release the workflow execution permit."""
-        if not self._workflow_permit_acquired:
-            return
-
-        wf_id = workflow.info().workflow_id
-        org_id = self.organization_id
-
-        try:
-            await workflow.execute_activity(
-                release_workflow_permit_activity,
-                arg=ReleaseWorkflowPermitInput(
-                    org_id=org_id,
-                    workflow_id=wf_id,
-                ),
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
-            )
-            self._workflow_permit_acquired = False
-            self.logger.info("Workflow permit released")
-        except Exception as e:
-            # Log but don't fail - permit will expire via TTL
-            self.logger.error(
-                "Failed to release workflow permit",
-                error=e,
-            )
-
-    async def _release_action_permit(self, *, action_id: str) -> None:
-        """Release an action execution permit."""
-        org_id = self.organization_id
-        try:
-            await workflow.execute_activity(
-                release_action_permit_activity,
-                arg=ReleaseActionPermitInput(
-                    org_id=org_id,
-                    action_id=action_id,
-                ),
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
-            )
-            self.logger.info("Action permit released", action_id=action_id)
-        except Exception as e:
-            self.logger.error(
-                "Failed to release action permit",
-                error=e,
-                action_id=action_id,
-            )
-
     def _check_action_execution_limit(self) -> None:
         """Check if action execution limit has been exceeded.
 
         Raises ApplicationError if the limit is exceeded.
         """
-        if self._tier_limits is None:
-            return
-
-        max_actions = self._tier_limits.max_action_executions_per_workflow
+        max_actions = self._max_actions_per_run
         if max_actions is None:
             return
 

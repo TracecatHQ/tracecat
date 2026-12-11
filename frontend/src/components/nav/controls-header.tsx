@@ -1,11 +1,9 @@
 "use client"
 
-import { formatDistanceToNow } from "date-fns"
 import {
   AlertTriangle,
   Check,
   ChevronDown,
-  ClockPlus,
   ExternalLinkIcon,
   FileText,
   FileUpIcon,
@@ -19,7 +17,6 @@ import {
   MessageSquare,
   MousePointerClickIcon,
   PanelRight,
-  PenLine,
   Plus,
   TagsIcon,
   Trash2,
@@ -30,13 +27,7 @@ import {
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react"
+import { type ReactNode, useCallback, useEffect, useState } from "react"
 import {
   type CaseStatus,
   casesAddTag,
@@ -56,16 +47,16 @@ import { useScopeCheck } from "@/components/auth/scope-guard"
 import { AddCaseDropdown } from "@/components/cases/add-case-dropdown"
 import { AddCaseDuration } from "@/components/cases/add-case-duration"
 import { AddCaseTag } from "@/components/cases/add-case-tag"
+import { AddCaseType } from "@/components/cases/add-case-type"
 import { AddCustomField } from "@/components/cases/add-custom-field"
-import { CaseAgentRunsAction } from "@/components/cases/case-agent-runs-action"
 import {
+  getCategoryTextClass,
   PRIORITIES,
   SEVERITIES,
   STATUSES,
 } from "@/components/cases/case-categories"
 import { CaseClosureDialog } from "@/components/cases/case-closure-dialog"
 import { CreateCaseDialog } from "@/components/cases/case-create-dialog"
-import { CaseDurationMetrics } from "@/components/cases/case-duration-metrics"
 import { UNASSIGNED } from "@/components/cases/case-panel-selectors"
 import { useCaseSelection } from "@/components/cases/case-selection-context"
 import { CasePickerDialog } from "@/components/cases/case-sub-cases"
@@ -75,6 +66,7 @@ import {
   CasesViewMode,
   CasesViewToggle,
 } from "@/components/cases/cases-view-toggle"
+import { RetitleBrokenChatsButton } from "@/components/chat/retitle-broken-chats-button"
 import { AddWorkflowTag } from "@/components/dashboard/add-workflow-tag"
 import { CreateWorkflowButton } from "@/components/dashboard/create-workflow-button"
 import {
@@ -87,29 +79,33 @@ import { CreateFormDialog } from "@/components/forms/forms-dashboard"
 import { CreateCustomProviderDialog } from "@/components/integrations/create-custom-provider-dialog"
 import { Spinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
-import { FolderPathBreadcrumb } from "@/components/nav/folder-path-breadcrumb"
+import {
+  FolderPathBreadcrumb,
+  normalizeFolderPath,
+} from "@/components/nav/folder-path-breadcrumb"
+import { CreateResponseActionButton } from "@/components/response-actions/create-response-action-dialog"
 import { CreateSkillButton } from "@/components/skills/create-skill-button"
-import { SkillLibrarySkillActions } from "@/components/skills/skill-library-skill-view"
 import {
   SkillsCatalogViewMode,
   SkillsCatalogViewToggle,
 } from "@/components/skills/skills-catalog-view-toggle"
 import { SkillFolderCreateDialog } from "@/components/skills/skills-dashboard"
 import { SkillsDetailActions } from "@/components/skills/skills-detail-actions"
-import { TableSelectionActionsBar } from "@/components/tables/ag-grid-bulk-actions"
+import { TableSelectionCount } from "@/components/tables/ag-grid-bulk-actions"
+import { TableActionsButton } from "@/components/tables/table-actions-button"
 import { CreateTableDialog } from "@/components/tables/table-create-dialog"
 import {
   normalizeTableFolderPath,
   TableFolderCreateDialog,
 } from "@/components/tables/table-folder-dialogs"
 import { TableImportTableDialog } from "@/components/tables/table-import-table-dialog"
-import { TableInsertButton } from "@/components/tables/table-insert-button"
 import { TableSearchBadge } from "@/components/tables/table-search-badge"
 import { TableSearchProvider } from "@/components/tables/table-search-context"
 import { CreateTagDialog } from "@/components/tags/create-tag-dialog"
+import { CreateTriggerButton } from "@/components/triggers/create-trigger-dialog"
+import { EventSourcesButton } from "@/components/triggers/object-storage/event-sources-dialog"
 import { CreateTunnelButton } from "@/components/tunnels/workspace-tunnels"
 import { useQueryClient } from "@/lib/query"
-import { groupLibraryProviders } from "@/lib/skill-library"
 
 const SimpleEditor = dynamic(
   () =>
@@ -181,30 +177,46 @@ import {
   useAgentPreset,
   useAgentTagCatalog,
 } from "@/hooks/use-agent-presets"
+import { VIEW_PARAM } from "@/hooks/use-case-view-state"
+import { useCaseView } from "@/hooks/use-case-views"
+import {
+  formatCaseDocumentTitle,
+  formatDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormDetail, useUpdateForm } from "@/hooks/use-forms"
 import { useFormsAccess } from "@/hooks/use-forms-access"
-import { useSkillLibrary } from "@/hooks/use-skill-library"
 import { useSkillTagCatalog } from "@/hooks/use-skill-tags"
 import { useSkill } from "@/hooks/use-skills"
+import { useTrigger } from "@/hooks/use-triggers"
 import { holdDoubleTapKey } from "@/hooks/use-type-to-focus"
 import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
 import { getFormErrorDetail } from "@/lib/forms/errors"
 import {
   useCaseDropdownDefinitions,
-  useCaseDurationDefinitions,
-  useCaseDurations,
   useCaseFields,
   useCaseTagCatalog,
   useGetCase,
   useGetTable,
 } from "@/lib/hooks"
-import { capitalizeFirst, cn } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 interface PageConfig {
   title: string | ReactNode
   actions?: ReactNode
+  /**
+   * Browser tab title. Defaults to `title` when it is a string; pages whose
+   * header title is a component set the tab title from that component.
+   */
+  documentTitle?: string
+}
+
+/** Tab title for a folder view: the section, then the open folder. */
+function folderDocumentTitle(rootLabel: string, path: string | null) {
+  const segments = normalizeFolderPath(path).split("/").filter(Boolean)
+  return formatDocumentTitle(rootLabel, segments.at(-1))
 }
 
 interface ControlsHeaderProps {
@@ -258,6 +270,7 @@ function WorkflowsBreadcrumb({
   workspaceId: string
   path: string | null
 }) {
+  useDocumentTitle(folderDocumentTitle("Workflows", path))
   return (
     <FolderPathBreadcrumb
       rootLabel="Workflows"
@@ -347,6 +360,20 @@ function TablesActions() {
   )
 }
 
+function ResponseActionsHeaderActions() {
+  const canManage = useScopeCheck("workflow:update") === true
+  return (
+    <>
+      <WorkspaceResourceSyncActions
+        label="response actions"
+        branchSlug="response-actions"
+        resources={["response_action"]}
+      />
+      {canManage ? <CreateResponseActionButton /> : null}
+    </>
+  )
+}
+
 function IntegrationsActions() {
   const [oauthDialogOpen, setOauthDialogOpen] = useState(false)
   const [credentialDialogOpen, setCredentialDialogOpen] = useState(false)
@@ -419,12 +446,9 @@ function SkillsActions() {
   let catalogView = SkillsCatalogViewMode.Skills
   if (pathname?.includes("/skills/tags")) {
     catalogView = SkillsCatalogViewMode.Tags
-  } else if (pathname?.includes("/skills/library")) {
-    catalogView = SkillsCatalogViewMode.Library
   }
   const skillsHref = `/workspaces/${workspaceId}/skills`
   const tagsHref = `/workspaces/${workspaceId}/skills/tags`
-  const libraryHref = `/workspaces/${workspaceId}/skills/library`
   const isFoldersView =
     organizationEnabled && searchParams?.get("view") !== "list"
   const currentPath = normalizeAgentActionPath(
@@ -460,21 +484,6 @@ function SkillsActions() {
           ) : null}
         </>
       )
-    } else if (catalogView === SkillsCatalogViewMode.Library) {
-      // Library skills are installed per row; keep a disabled placeholder so
-      // the header doesn't shift when switching tabs.
-      skillActionControls = (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 bg-background"
-          disabled
-        >
-          <Plus className="mr-1 h-3.5 w-3.5" />
-          Create
-          <ChevronDown className="ml-1 h-3.5 w-3.5" />
-        </Button>
-      )
     }
   }
 
@@ -484,7 +493,6 @@ function SkillsActions() {
         view={catalogView}
         skillsHref={skillsHref}
         tagsHref={organizationEnabled ? tagsHref : undefined}
-        libraryHref={libraryHref}
       />
       <WorkspaceResourceSyncActions
         label="skills"
@@ -559,6 +567,7 @@ function SkillsBreadcrumb({
   skillId: string
 }) {
   const { skill } = useSkill(workspaceId, skillId)
+  useDocumentTitle(formatDocumentTitle("Skills", skill?.name))
 
   return (
     <Breadcrumb>
@@ -590,100 +599,6 @@ function SkillsBreadcrumb({
   )
 }
 
-function SkillLibraryProviderBreadcrumb({
-  workspaceId,
-  providerSlug,
-  skillSlug,
-}: {
-  workspaceId: string
-  /** Omitted on the library index, where Library is the current page. */
-  providerSlug?: string
-  /** Set on a skill preview; the provider crumb then links to its page. */
-  skillSlug?: string
-}) {
-  const canRead = useScopeCheck("agent:read") === true
-  const { librarySkills } = useSkillLibrary(workspaceId, { enabled: canRead })
-  const provider = useMemo(
-    () =>
-      groupLibraryProviders(librarySkills ?? []).find((candidate) =>
-        skillSlug
-          ? candidate.skills.some((skill) => skill.slug === skillSlug)
-          : candidate.slug === providerSlug
-      ),
-    [librarySkills, providerSlug, skillSlug]
-  )
-  // A one-skill entry has no overview page to link back to.
-  const showProviderCrumb =
-    providerSlug !== undefined &&
-    (!skillSlug || (provider?.skills.length ?? 0) > 1)
-
-  return (
-    <Breadcrumb>
-      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
-        <BreadcrumbItem>
-          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
-            <Link href={`/workspaces/${workspaceId}/skills`}>Skills</Link>
-          </BreadcrumbLink>
-        </BreadcrumbItem>
-        <BreadcrumbSeparator className="shrink-0">
-          <span className="text-muted-foreground">/</span>
-        </BreadcrumbSeparator>
-        <BreadcrumbItem className="gap-1.5">
-          {providerSlug === undefined ? (
-            <BreadcrumbPage className="font-semibold text-muted-foreground">
-              Library
-            </BreadcrumbPage>
-          ) : (
-            <BreadcrumbLink asChild className="text-muted-foreground">
-              <Link href={`/workspaces/${workspaceId}/skills/library`}>
-                Library
-              </Link>
-            </BreadcrumbLink>
-          )}
-          <span className="shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-none text-muted-foreground">
-            Beta
-          </span>
-        </BreadcrumbItem>
-        {showProviderCrumb ? (
-          <>
-            <BreadcrumbSeparator className="shrink-0">
-              <span className="text-muted-foreground">/</span>
-            </BreadcrumbSeparator>
-            <BreadcrumbItem>
-              {skillSlug ? (
-                <BreadcrumbLink asChild className="text-muted-foreground">
-                  <Link
-                    href={`/workspaces/${workspaceId}/skills/library/${providerSlug}`}
-                  >
-                    {provider?.name ?? providerSlug}
-                  </Link>
-                </BreadcrumbLink>
-              ) : (
-                <BreadcrumbEntityPage
-                  label={provider?.name}
-                  skeletonClassName="h-4 w-20"
-                />
-              )}
-            </BreadcrumbItem>
-          </>
-        ) : null}
-        {skillSlug ? (
-          <>
-            <BreadcrumbSeparator className="shrink-0">
-              <span className="text-muted-foreground">/</span>
-            </BreadcrumbSeparator>
-            <BreadcrumbItem>
-              <BreadcrumbPage className="font-semibold text-muted-foreground">
-                {skillSlug}
-              </BreadcrumbPage>
-            </BreadcrumbItem>
-          </>
-        ) : null}
-      </BreadcrumbList>
-    </Breadcrumb>
-  )
-}
-
 function normalizeAgentActionPath(rawPath: string | null): string {
   if (!rawPath || rawPath === "/") {
     return "/"
@@ -703,6 +618,9 @@ function AgentFoldersBreadcrumb({
 }) {
   const { hasEntitlement } = useEntitlements()
   const organizationEnabled = hasEntitlement("agent_addons")
+  useDocumentTitle(
+    folderDocumentTitle("Agents", organizationEnabled ? path : "/")
+  )
   return (
     <FolderPathBreadcrumb
       rootLabel="Agents"
@@ -721,6 +639,9 @@ function SkillsFoldersBreadcrumb({
 }) {
   const { hasEntitlement } = useEntitlements()
   const organizationEnabled = hasEntitlement("agent_addons")
+  useDocumentTitle(
+    folderDocumentTitle("Skills", organizationEnabled ? path : "/")
+  )
   return (
     <FolderPathBreadcrumb
       rootLabel="Skills"
@@ -888,17 +809,19 @@ function CasesActions() {
   const workspaceId = useWorkspaceId()
   const [dialogOpen, setDialogOpen] = useState(false)
 
-  const view = pathname?.includes("/cases/custom-fields")
-    ? CasesViewMode.CustomFields
-    : pathname?.includes("/cases/closure-requirements")
-      ? CasesViewMode.ClosureRequirements
-      : pathname?.includes("/cases/durations")
-        ? CasesViewMode.Durations
-        : pathname?.includes("/cases/tags")
-          ? CasesViewMode.Tags
-          : pathname?.includes("/cases/dropdowns")
-            ? CasesViewMode.Dropdowns
-            : CasesViewMode.Cases
+  const view = pathname?.includes("/cases/case-types")
+    ? CasesViewMode.CaseTypes
+    : pathname?.includes("/cases/custom-fields")
+      ? CasesViewMode.CustomFields
+      : pathname?.includes("/cases/closure-requirements")
+        ? CasesViewMode.ClosureRequirements
+        : pathname?.includes("/cases/durations")
+          ? CasesViewMode.Durations
+          : pathname?.includes("/cases/tags")
+            ? CasesViewMode.Tags
+            : pathname?.includes("/cases/dropdowns")
+              ? CasesViewMode.Dropdowns
+              : CasesViewMode.Cases
 
   const casesHref = workspaceId ? `/workspaces/${workspaceId}/cases` : undefined
   const tagsHref = workspaceId
@@ -916,8 +839,19 @@ function CasesActions() {
   const durationsHref = workspaceId
     ? `/workspaces/${workspaceId}/cases/durations`
     : undefined
+  const caseTypesHref = workspaceId
+    ? `/workspaces/${workspaceId}/cases/case-types`
+    : undefined
   let syncActions: ReactNode = null
-  if (view === CasesViewMode.CustomFields) {
+  if (view === CasesViewMode.CaseTypes) {
+    syncActions = (
+      <WorkspaceResourceSyncActions
+        label="case types"
+        branchSlug="case-types"
+        resources={["case_type"]}
+      />
+    )
+  } else if (view === CasesViewMode.CustomFields) {
     syncActions = (
       <WorkspaceResourceSyncActions
         label="case custom fields"
@@ -977,6 +911,7 @@ function CasesActions() {
       <CasesViewToggle
         view={view}
         casesHref={casesHref}
+        caseTypesHref={caseTypesHref}
         tagsHref={tagsHref}
         customFieldsHref={customFieldsHref}
         dropdownsHref={dropdownsHref}
@@ -984,7 +919,9 @@ function CasesActions() {
         durationsHref={durationsHref}
       />
       {syncActions}
-      {view === CasesViewMode.CustomFields ? (
+      {view === CasesViewMode.CaseTypes ? (
+        <AddCaseType />
+      ) : view === CasesViewMode.CustomFields ? (
         <AddCustomField />
       ) : view === CasesViewMode.Durations ? (
         <AddCaseDuration />
@@ -1341,7 +1278,10 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
                   >
                     {status.icon && (
                       <status.icon
-                        className="size-3 text-muted-foreground"
+                        className={cn(
+                          "size-3",
+                          getCategoryTextClass(status.color)
+                        )}
                         aria-hidden
                       />
                     )}
@@ -1381,7 +1321,10 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
                   >
                     {priority.icon && (
                       <priority.icon
-                        className="size-3 text-muted-foreground"
+                        className={cn(
+                          "size-3",
+                          getCategoryTextClass(priority.color)
+                        )}
                         aria-hidden
                       />
                     )}
@@ -1418,7 +1361,10 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
                   >
                     {severity.icon && (
                       <severity.icon
-                        className="size-3 text-muted-foreground"
+                        className={cn(
+                          "size-3",
+                          getCategoryTextClass(severity.color)
+                        )}
                         aria-hidden
                       />
                     )}
@@ -1659,40 +1605,36 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
                 )}
               </DropdownMenuSubContent>
             </DropdownMenuSub>
-            {caseAddonsEnabled && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  disabled={!canChangeParent}
-                  onSelect={(event) => {
-                    event.preventDefault()
-                    setParentPickerOpen(true)
-                  }}
-                >
-                  <span className="flex items-center gap-2">
-                    <ListTreeIcon
-                      className="size-3 text-muted-foreground"
-                      aria-hidden
-                    />
-                    <span>Group case</span>
-                  </span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={!canChangeParent}
-                  onSelect={async () => {
-                    await setParentForSelectedCases?.(null)
-                  }}
-                >
-                  <span className="flex items-center gap-2">
-                    <UngroupIcon
-                      className="size-3 text-muted-foreground"
-                      aria-hidden
-                    />
-                    <span>Ungroup case</span>
-                  </span>
-                </DropdownMenuItem>
-              </>
-            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              disabled={!canChangeParent}
+              onSelect={(event) => {
+                event.preventDefault()
+                setParentPickerOpen(true)
+              }}
+            >
+              <span className="flex items-center gap-2">
+                <ListTreeIcon
+                  className="size-3 text-muted-foreground"
+                  aria-hidden
+                />
+                <span>Group case</span>
+              </span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!canChangeParent}
+              onSelect={async () => {
+                await setParentForSelectedCases?.(null)
+              }}
+            >
+              <span className="flex items-center gap-2">
+                <UngroupIcon
+                  className="size-3 text-muted-foreground"
+                  aria-hidden
+                />
+                <span>Ungroup case</span>
+              </span>
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
               disabled={isBusy}
@@ -1748,7 +1690,7 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
         onOpenChange={setParentPickerOpen}
         workspaceId={workspaceId}
         title="Group under parent case"
-        description={`Make ${pluralisedCases} sub-cases of a top-level case. Sub-cases are hidden from the cases list by default and listed on the parent case.`}
+        placeholder={`Group ${pluralisedCases} under a parent case...`}
         // Parents must be top-level cases.
         hierarchy="top_level"
         isCandidate={(item) => !selectedCaseIds.includes(item.id)}
@@ -2072,6 +2014,7 @@ function CaseBreadcrumb({
   workspaceId: string
 }) {
   const { caseData } = useGetCase({ caseId, workspaceId })
+  useDocumentTitle(caseData ? formatCaseDocumentTitle(caseData) : "Cases")
 
   return (
     <Breadcrumb>
@@ -2090,90 +2033,18 @@ function CaseBreadcrumb({
             skeletonClassName="h-4 w-20"
           />
         </BreadcrumbItem>
+        {caseData?.summary ? (
+          <BreadcrumbItem className="min-w-0">
+            <span
+              className="max-w-[28rem] truncate text-muted-foreground"
+              title={caseData.summary}
+            >
+              {caseData.summary}
+            </span>
+          </BreadcrumbItem>
+        ) : null}
       </BreadcrumbList>
     </Breadcrumb>
-  )
-}
-
-function CaseTimestamp({
-  caseId,
-  workspaceId,
-  className,
-}: {
-  caseId: string
-  workspaceId: string
-  className?: string
-}) {
-  const { caseData } = useGetCase({ caseId, workspaceId })
-
-  if (!caseData) {
-    return null
-  }
-
-  return (
-    <div
-      className={cn(
-        "flex items-center gap-2 text-xs text-muted-foreground min-w-0",
-        className
-      )}
-    >
-      <span className="hidden sm:flex items-center gap-1 min-w-0">
-        <ClockPlus className="h-3 w-3 flex-shrink-0" />
-        <span className="truncate min-w-0">
-          {capitalizeFirst(
-            formatDistanceToNow(new Date(caseData.created_at), {
-              addSuffix: true,
-            })
-          )}
-        </span>
-      </span>
-      <span className="hidden sm:inline flex-shrink-0">•</span>
-      <span className="flex items-center gap-1 min-w-0">
-        <PenLine className="h-3 w-3 flex-shrink-0" />
-        <span className="truncate min-w-0">
-          {capitalizeFirst(
-            formatDistanceToNow(new Date(caseData.updated_at), {
-              addSuffix: true,
-            })
-          )}
-        </span>
-      </span>
-    </div>
-  )
-}
-
-function CaseStatusControl({
-  caseId,
-  workspaceId,
-}: {
-  caseId: string
-  workspaceId: string
-}) {
-  const { hasEntitlement } = useEntitlements()
-  const caseAddonsEnabled = hasEntitlement("case_addons")
-  const { caseDurations, caseDurationsIsLoading } = useCaseDurations({
-    caseId,
-    workspaceId,
-    enabled: caseAddonsEnabled,
-  })
-  const { caseDurationDefinitions, caseDurationDefinitionsIsLoading } =
-    useCaseDurationDefinitions(workspaceId, caseAddonsEnabled)
-
-  return (
-    <div className="flex min-w-0 items-center">
-      {caseAddonsEnabled ? (
-        <div className="no-scrollbar max-w-[min(48vw,36rem)] overflow-x-auto">
-          <CaseDurationMetrics
-            durations={caseDurations}
-            definitions={caseDurationDefinitions}
-            isLoading={
-              caseDurationsIsLoading || caseDurationDefinitionsIsLoading
-            }
-            variant="inline"
-          />
-        </div>
-      ) : null}
-    </div>
   )
 }
 
@@ -2186,18 +2057,14 @@ function CaseDetailActions({
 }) {
   const { caseData } = useGetCase({ caseId, workspaceId })
 
+  if (!caseData) return null
+
   return (
-    <>
-      <CaseStatusControl caseId={caseId} workspaceId={workspaceId} />
-      <CaseAgentRunsAction caseId={caseId} workspaceId={workspaceId} />
-      {caseData ? (
-        <CaseVersionHistory
-          workspaceId={workspaceId}
-          caseId={caseId}
-          caseLabel={caseData.short_id}
-        />
-      ) : null}
-    </>
+    <CaseVersionHistory
+      workspaceId={workspaceId}
+      caseId={caseId}
+      caseLabel={caseData.short_id}
+    />
   )
 }
 
@@ -2259,6 +2126,12 @@ function FormBreadcrumb({
       workspaceId,
       formId,
     })
+  useDocumentTitle(
+    formatDocumentTitle(
+      "Forms",
+      enabled && form ? form.config.title || form.workflow_title : null
+    )
+  )
 
   if (!enabled) {
     return (
@@ -2352,6 +2225,48 @@ function FormDetailActions({
   )
 }
 
+function TriggerBreadcrumb({
+  triggerId,
+  workspaceId,
+}: {
+  triggerId: string
+  workspaceId: string
+}) {
+  const canRead = useScopeCheck("trigger:read")
+  const canLoad = canRead === true
+  const { data: trigger } = useTrigger(workspaceId, triggerId, {
+    enabled: canLoad,
+  })
+  useDocumentTitle(
+    formatDocumentTitle("Triggers", canLoad ? trigger?.name : null)
+  )
+
+  if (!canLoad) {
+    return <h1 className="text-sm font-semibold">Triggers</h1>
+  }
+
+  return (
+    <Breadcrumb>
+      <BreadcrumbList className="relative z-10 flex items-center gap-2 text-sm flex-nowrap overflow-hidden whitespace-nowrap min-w-0 bg-transparent pr-1">
+        <BreadcrumbItem>
+          <BreadcrumbLink asChild className="font-semibold hover:no-underline">
+            <Link href={`/workspaces/${workspaceId}/triggers`}>Triggers</Link>
+          </BreadcrumbLink>
+        </BreadcrumbItem>
+        <BreadcrumbSeparator className="shrink-0">
+          <span className="text-muted-foreground">/</span>
+        </BreadcrumbSeparator>
+        <BreadcrumbItem>
+          <BreadcrumbEntityPage
+            label={trigger?.name}
+            skeletonClassName="h-4 w-28"
+          />
+        </BreadcrumbItem>
+      </BreadcrumbList>
+    </Breadcrumb>
+  )
+}
+
 function TableBreadcrumb({
   tableId,
   workspaceId,
@@ -2360,6 +2275,7 @@ function TableBreadcrumb({
   workspaceId: string
 }) {
   const { table } = useGetTable({ tableId, workspaceId })
+  useDocumentTitle(formatDocumentTitle("Tables", table?.name))
 
   return (
     <Breadcrumb>
@@ -2402,8 +2318,8 @@ function TableDetailsActions({ tableId }: { tableId: string }) {
         branchSlug="tables"
         resources={["table"]}
       />
-      <TableSelectionActionsBar />
-      <TableInsertButton />
+      <TableSelectionCount />
+      <TableActionsButton />
     </>
   )
 }
@@ -2426,6 +2342,7 @@ function AgentPresetBreadcrumb({
     organizationEnabled && preset?.folder_id
       ? folders?.find((folder) => folder.id === preset.folder_id)?.path
       : null
+  useDocumentTitle(formatDocumentTitle("Agents", preset?.name))
 
   return (
     <FolderPathBreadcrumb
@@ -2448,6 +2365,28 @@ function AgentPresetBreadcrumb({
       currentPageFallback={<Skeleton className="h-4 w-32" />}
     />
   )
+}
+
+const CASE_SETTINGS_PAGE_TITLES: Record<string, string | undefined> = {
+  "/cases/case-types": "Case types",
+  "/cases/custom-fields": "Custom fields",
+  "/cases/dropdowns": "Dropdowns",
+  "/cases/closure-requirements": "Closure requirements",
+  "/cases/durations": "Durations",
+  "/cases/tags": "Tags",
+}
+
+/** Tab title for the cases list: the open case view, if any. */
+function CasesListDocumentTitle({ workspaceId }: { workspaceId: string }) {
+  const searchParams = useSearchParams()
+  const { hasEntitlement } = useEntitlements()
+  const viewsEnabled = hasEntitlement("case_addons")
+  const viewId = viewsEnabled ? (searchParams?.get(VIEW_PARAM) ?? null) : null
+  const { data: view } = useCaseView(workspaceId, viewId)
+  useDocumentTitle(
+    formatDocumentTitle("Cases", view?.id === viewId ? view?.name : null)
+  )
+  return null
 }
 
 function getPageConfig(
@@ -2496,6 +2435,7 @@ function getPageConfig(
     if (pagePath === "/agents/tags") {
       return {
         title: "Agents",
+        documentTitle: formatDocumentTitle("Agents", "Tags"),
         actions: <AgentsActions />,
       }
     }
@@ -2553,15 +2493,11 @@ function getPageConfig(
   }
 
   if (pagePath.startsWith("/cases")) {
-    if (
-      pagePath === "/cases/custom-fields" ||
-      pagePath === "/cases/dropdowns" ||
-      pagePath === "/cases/closure-requirements" ||
-      pagePath === "/cases/durations" ||
-      pagePath === "/cases/tags"
-    ) {
+    const caseSettingsPage = CASE_SETTINGS_PAGE_TITLES[pagePath]
+    if (caseSettingsPage) {
       return {
         title: "Cases",
+        documentTitle: formatDocumentTitle("Cases", caseSettingsPage),
         actions: <CasesActions />,
       }
     }
@@ -2613,6 +2549,10 @@ function getPageConfig(
 
     return {
       title: "Tables",
+      documentTitle: folderDocumentTitle(
+        "Tables",
+        searchParams?.get("path") ?? null
+      ),
       actions: <TablesActions />,
     }
   }
@@ -2630,46 +2570,19 @@ function getPageConfig(
     }
   }
 
-  if (pagePath.startsWith("/skills")) {
-    if (pagePath === "/skills/library") {
-      return {
-        title: <SkillLibraryProviderBreadcrumb workspaceId={workspaceId} />,
-        actions: <SkillsActions />,
-      }
+  if (pagePath.startsWith("/response-actions")) {
+    return {
+      title: "Response actions",
+      actions: <ResponseActionsHeaderActions />,
     }
+  }
 
+  if (pagePath.startsWith("/skills")) {
     if (pagePath === "/skills/tags") {
       return {
         title: "Skills",
+        documentTitle: formatDocumentTitle("Skills", "Tags"),
         actions: <SkillsActions />,
-      }
-    }
-
-    const librarySkillMatch = pagePath.match(
-      /^\/skills\/library\/([^/]+)\/([^/]+)$/
-    )
-    if (librarySkillMatch) {
-      return {
-        title: (
-          <SkillLibraryProviderBreadcrumb
-            workspaceId={workspaceId}
-            providerSlug={librarySkillMatch[1]}
-            skillSlug={librarySkillMatch[2]}
-          />
-        ),
-        actions: <SkillLibrarySkillActions slug={librarySkillMatch[2]} />,
-      }
-    }
-
-    const providerMatch = pagePath.match(/^\/skills\/library\/([^/]+)$/)
-    if (providerMatch) {
-      return {
-        title: (
-          <SkillLibraryProviderBreadcrumb
-            workspaceId={workspaceId}
-            providerSlug={providerMatch[1]}
-          />
-        ),
       }
     }
 
@@ -2708,6 +2621,7 @@ function getPageConfig(
   if (pagePath.startsWith("/credentials")) {
     return {
       title: "Credentials",
+      documentTitle: formatDocumentTitle("Workspace", "Credentials"),
       actions: <CredentialsActions />,
     }
   }
@@ -2722,6 +2636,7 @@ function getPageConfig(
   if (pagePath.startsWith("/service-accounts")) {
     return {
       title: "Service accounts",
+      documentTitle: formatDocumentTitle("Workspace", "Service accounts"),
       actions: <ServiceAccountsActions />,
     }
   }
@@ -2729,13 +2644,38 @@ function getPageConfig(
   if (pagePath.startsWith("/mcp")) {
     return {
       title: "MCP access",
+      documentTitle: formatDocumentTitle("Workspace", "MCP access"),
       actions: <McpAccessActions />,
+    }
+  }
+
+  if (pagePath.startsWith("/triggers")) {
+    const triggerMatch = pagePath.match(/^\/triggers\/([^/]+)$/)
+    if (triggerMatch) {
+      return {
+        title: (
+          <TriggerBreadcrumb
+            triggerId={triggerMatch[1]}
+            workspaceId={workspaceId}
+          />
+        ),
+      }
+    }
+    return {
+      title: "Triggers",
+      actions: (
+        <>
+          <EventSourcesButton />
+          <CreateTriggerButton />
+        </>
+      ),
     }
   }
 
   if (pagePath === "/tunnels") {
     return {
       title: "Tunnels",
+      documentTitle: formatDocumentTitle("Workspace", "Tunnels"),
       actions: <CreateTunnelButton />,
     }
   }
@@ -2750,13 +2690,21 @@ function getPageConfig(
   if (pagePath === "/members") {
     return {
       title: "Members",
+      documentTitle: formatDocumentTitle("Workspace", "Members"),
       actions: <MembersActions />,
     }
   }
 
-  if (pagePath.startsWith("/inbox")) {
+  if (pagePath.startsWith("/chat")) {
     return {
-      title: "Inbox",
+      title: "Chat",
+      actions: <RetitleBrokenChatsButton />,
+    }
+  }
+
+  if (pagePath.startsWith("/sessions")) {
+    return {
+      title: "Sessions",
     }
   }
 
@@ -2779,6 +2727,12 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
   const pageConfig = pathname
     ? getPageConfig(pathname, workspaceId, searchParams ?? null)
     : null
+  let documentTitle = pageConfig?.documentTitle ?? null
+  if (!documentTitle && typeof pageConfig?.title === "string") {
+    documentTitle = pageConfig.title
+  }
+  // The cases list names its open view in the tab instead.
+  useDocumentTitle(isCasesListPage ? null : documentTitle)
 
   useEffect(() => {
     if (!onToggleChat) {
@@ -2866,19 +2820,16 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
       {/* Left section: sidebar toggle + title */}
       <div className="flex items-center gap-3 min-w-0">
         <SidebarTrigger className="h-7 w-7 flex-shrink-0" />
-        {caseId ? (
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="min-w-0">{titleContent}</div>
-            <CaseTimestamp
-              caseId={caseId}
-              workspaceId={workspaceId}
-              className="ml-3 pl-3"
-            />
-          </div>
-        ) : (
-          titleContent
+        {caseId ? <div className="min-w-0">{titleContent}</div> : titleContent}
+        {(pagePath === "/sessions" || pagePath === "/runs") && (
+          <CaseViewHeaderSlot />
         )}
-        {isCasesListPage && <CaseViewHeaderSlot />}
+        {isCasesListPage && (
+          <>
+            <CaseViewHeaderSlot />
+            <CasesListDocumentTitle workspaceId={workspaceId} />
+          </>
+        )}
       </div>
 
       {/* Middle section: bulk selection actions */}

@@ -1,6 +1,6 @@
 "use client"
 
-import { ArrowUpRight, PlayIcon } from "lucide-react"
+import { ArrowUpRight } from "lucide-react"
 import Link from "next/link"
 import { useCallback, useMemo } from "react"
 import type { ApiError, CaseRead, WorkflowRead } from "@/client"
@@ -25,6 +25,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Switch } from "@/components/ui/switch"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
+import { useReturnFocus } from "@/hooks/use-return-focus"
 import { useWorkflowTriggerInputs } from "@/hooks/use-workflow-trigger-inputs"
 import { useCreateManualWorkflowExecution } from "@/lib/hooks"
 import { useQuery } from "@/lib/query"
@@ -56,6 +57,7 @@ export function WorkflowTriggerDialog({
   onOpenChange,
 }: WorkflowTriggerDialogProps) {
   const workspaceId = useWorkspaceId()
+  const returnFocus = useReturnFocus()
 
   const { createExecution, createExecutionIsPending } =
     useCreateManualWorkflowExecution(workflowId || "")
@@ -67,6 +69,12 @@ export function WorkflowTriggerDialog({
     groupCaseFields,
     setGroupCaseFields,
   } = useWorkflowTriggerInputs(caseData, taskId)
+
+  // Without an input schema the saved defaults still seed the trigger payload.
+  const schemalessInputs = useMemo(
+    () => ({ ...(defaultTriggerValues ?? {}), ...fallbackInputs }),
+    [defaultTriggerValues, fallbackInputs]
+  )
 
   const { data: selectedWorkflowDetail } = useQuery<
     WorkflowWithSchema | null,
@@ -165,14 +173,14 @@ export function WorkflowTriggerDialog({
     if (!workflowId) return
     await createExecution({
       workflow_id: workflowId,
-      inputs: withTaskContextInputs(fallbackInputs),
+      inputs: withTaskContextInputs(schemalessInputs),
       case_task_id: taskId ?? null,
     })
     showExecutionStartedToast()
     onOpenChange(false)
   }, [
     createExecution,
-    fallbackInputs,
+    schemalessInputs,
     onOpenChange,
     showExecutionStartedToast,
     withTaskContextInputs,
@@ -185,7 +193,10 @@ export function WorkflowTriggerDialog({
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="flex max-h-[85vh] max-w-md flex-col overflow-hidden [overflow-wrap:anywhere]">
+      <AlertDialogContent
+        {...returnFocus}
+        className="flex max-h-[85vh] max-w-2xl flex-col overflow-hidden [overflow-wrap:anywhere]"
+      >
         <AlertDialogHeader>
           <AlertDialogTitle className="text-sm">
             {triggerSchema
@@ -230,7 +241,7 @@ export function WorkflowTriggerDialog({
                 </div>
                 <TooltipProvider>
                   <JsonViewWithControls
-                    src={fallbackInputs}
+                    src={schemalessInputs}
                     showControls={false}
                     defaultExpanded
                   />
@@ -245,8 +256,7 @@ export function WorkflowTriggerDialog({
                 className="text-xs"
                 disabled={createExecutionIsPending}
               >
-                <PlayIcon className="mr-1.5 h-3 w-3" />
-                Trigger
+                Submit
               </Button>
             </AlertDialogFooter>
           </>

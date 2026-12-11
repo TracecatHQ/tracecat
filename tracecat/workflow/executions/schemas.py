@@ -180,16 +180,98 @@ class WorkflowExecutionReadMinimal(WorkflowExecutionBase):
 class WorkflowRunReadMinimal(WorkflowExecutionReadMinimal):
     workflow_id: str | None = Field(
         default=None,
-        description="Short workflow ID parsed from workflow execution ID.",
+        description=(
+            "Short workflow ID parsed from workflow execution ID. Null for a "
+            "run of a response action that runs a registry action."
+        ),
     )
     workflow_title: str | None = Field(
         default=None,
-        description="Workflow title from workspace metadata when available.",
+        description=(
+            "Workflow title from workspace metadata when available, or the "
+            "title of the registry action a response action ran."
+        ),
     )
     workflow_alias: str | None = Field(
         default=None,
         description=(
             "Workflow alias from workspace metadata or execution search attributes."
+        ),
+    )
+    case_task_title: str | None = Field(
+        default=None,
+        description=(
+            "Title of the case type task as it read when this run started. Set "
+            "when filtering by `case_task_id` on a task that comes from a case type."
+        ),
+    )
+    case_task_description: str | None = Field(
+        default=None,
+        description="Description of the case type task as it read when this run started.",
+    )
+    revertible: bool = Field(
+        default=False,
+        description=(
+            "Whether the run can be reverted: it completed, its response "
+            "action has a revert, it has no running or successful revert, and "
+            "it is not itself a revert or a check."
+        ),
+    )
+    response_action_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "The response action this is a run, a revert or a check of. Start "
+            "a check of a checkable run on it."
+        ),
+    )
+    checkable: bool = Field(
+        default=False,
+        description=(
+            "Whether the run can be checked: it completed, its response "
+            "action has a check, and it is not itself a revert or a check. "
+            "The check reads its inputs from `TRIGGER` and what it returned "
+            "from `RUN.result`."
+        ),
+    )
+    reverted_by_wf_exec_id: str | None = Field(
+        default=None, description="The run that reverts this run."
+    )
+    reverts_wf_exec_id: str | None = Field(
+        default=None, description="The run this run reverts."
+    )
+    reverts_run_id: str | None = Field(
+        default=None,
+        description=(
+            "The Temporal run ID of the run this run reverts. A reset run "
+            "keeps its execution ID and gets a new run ID."
+        ),
+    )
+    check: bool = Field(
+        default=False,
+        description="Whether the run checks a run of a response action.",
+    )
+    agent_name: str | None = Field(
+        default=None,
+        description=(
+            "Name of the agent the run ran, when a response action ran, "
+            "reverted or checked with an agent."
+        ),
+    )
+    agent_preset_id: uuid.UUID | None = Field(
+        default=None, description="ID of the agent the run ran."
+    )
+    agent_session_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "The session the agent ran in. Null until the agent starts. The "
+            "session holds the agent's messages, tool calls and approval "
+            "requests."
+        ),
+    )
+    awaiting_approval: bool = Field(
+        default=False,
+        description=(
+            "Whether the agent waits for a tool call to be approved in its session."
         ),
     )
 
@@ -241,6 +323,13 @@ class WorkflowExecutionObjectField(StrEnum):
 
 class WorkflowExecutionObjectRequest(BaseModel):
     event_id: int = Field(..., ge=1, description="Temporal history event ID")
+    run_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Temporal run ID of the attempt to read after a reset. "
+            "When omitted, reads the latest run of the execution."
+        ),
+    )
     field: WorkflowExecutionObjectField = Field(
         default=WorkflowExecutionObjectField.ACTION_RESULT
     )
@@ -256,6 +345,13 @@ class WorkflowExecutionObjectRequest(BaseModel):
 
 class WorkflowExecutionCollectionPageRequest(BaseModel):
     event_id: int = Field(..., ge=1, description="Temporal history event ID")
+    run_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Temporal run ID of the attempt to read after a reset. "
+            "When omitted, reads the latest run of the execution."
+        ),
+    )
     field: WorkflowExecutionObjectField = Field(
         default=WorkflowExecutionObjectField.ACTION_RESULT
     )
@@ -1050,6 +1146,8 @@ class WorkflowExecutionCreateResponse(TypedDict):
     trace_id: NotRequired[str]
     payload: NotRequired[Any]
     """The HTTP request body of the request that triggered the workflow."""
+    agent_session_id: NotRequired[uuid.UUID]
+    """The session the run's agent runs in, for a response action's agent."""
 
 
 class WorkflowDispatchResponse(TypedDict):

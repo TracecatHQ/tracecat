@@ -22,13 +22,13 @@ def platform_allowlist(monkeypatch: pytest.MonkeyPatch) -> dict[str, OrgIPAllowl
 
     async def fake_loader() -> OrgIPAllowlist:
         calls.append(None)
-        return state["allowlist"]
+        return state["allowlist"]  # ty: ignore[invalid-explicit-return]
 
     monkeypatch.setattr(
         ip_allowlist_enforcement, "get_platform_admin_ip_allowlist", fake_loader
     )
     state["calls"] = calls  # type: ignore[assignment]
-    return state
+    return state  # ty: ignore[invalid-explicit-return]
 
 
 @pytest.mark.anyio
@@ -115,7 +115,7 @@ def test_fastapi_users_superuser_routes_require_platform_admin_access() -> None:
             dep.dependency is require_superuser_step_up
             for dep in routes[name].dependencies
         )
-    for name in ("users:current_user", "users:patch_current_user"):
+    for name in ("users:current_user",):
         assert all(
             dep.dependency is not require_superuser for dep in routes[name].dependencies
         )

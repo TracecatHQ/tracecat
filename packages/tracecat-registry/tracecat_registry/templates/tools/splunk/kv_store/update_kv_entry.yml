@@ -25,7 +25,7 @@ definition:
         Example: {"status": "completed", "updated_at": "2024-01-15"}
     base_url:
       type: str | None
-      description: Splunk base URL (e.g. https://localhost:8089 or https://tracecat.splunkcloud.com:8089).
+      description: Splunk base URL (e.g. https://localhost:8089 or https://tracecat.splunkcloud.com:8089). Used only when the `splunk.base_url` workspace variable is not set.
       default: null
     owner:
       type: str
@@ -43,7 +43,7 @@ definition:
     - ref: update_entry
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.splunk.base_url }}/servicesNS/${{ inputs.owner }}/${{ inputs.app }}/storage/collections/data/${{ inputs.collection }}/${{ inputs.entry_key }}
+        url: ${{ VARS.splunk.base_url || inputs.base_url }}/servicesNS/${{ inputs.owner }}/${{ inputs.app }}/storage/collections/data/${{ inputs.collection }}/${{ inputs.entry_key }}
         method: POST
         verify_ssl: ${{ inputs.verify_ssl }}
         headers:

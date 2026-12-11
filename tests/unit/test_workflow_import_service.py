@@ -12,6 +12,7 @@ from tracecat.db.models import (
     Schedule,
     Workflow,
     WorkflowDefinition,
+    WorkflowEvent,
     WorkflowTag,
     WorkflowTagLink,
 )
@@ -22,6 +23,8 @@ from tracecat.expressions.expectations import ExpectedField
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig
 from tracecat.workflow.case_triggers.service import CaseTriggersService
+from tracecat.workflow.events.enums import WorkflowEventType
+from tracecat.workflow.events.schemas import WorkflowUpdatedEvent
 from tracecat.workflow.store.import_service import WorkflowImportService
 from tracecat.workflow.store.schemas import (
     RemoteCaseTrigger,
@@ -629,6 +632,63 @@ class TestWorkflowImportService:
         # Verify statuses
         schedule_statuses = {s.status for s in new_schedules}
         assert "online" in schedule_statuses
+
+    @pytest.mark.anyio
+    async def test_reimport_records_one_update_and_the_publish(
+        self,
+        import_service: WorkflowImportService,
+        remote_workflow_definition: RemoteWorkflowDefinition,
+        sample_dsl: DSLInput,
+        session: AsyncSession,
+    ) -> None:
+        """Schedule writes inside a sync update leave the event to the import."""
+        result = await import_service.import_workflows_atomic(
+            remote_workflows=[remote_workflow_definition],
+            commit_sha="abc123",
+            sync_schedules=True,
+        )
+        assert result.success is True
+        updated_remote = remote_workflow_definition.model_copy(
+            update={
+                "definition": sample_dsl.model_copy(update={"title": "Renamed"}),
+                "schedules": [
+                    RemoteWorkflowSchedule(status="online", cron="0 0 * * *")
+                ],
+            }
+        )
+
+        result = await import_service.import_workflows_atomic(
+            remote_workflows=[updated_remote],
+            commit_sha="def456",
+            sync_schedules=True,
+        )
+        assert result.success is True
+
+        wf_id = WorkflowUUID.new("wf_testworkflow001")
+        events = (
+            await session.scalars(
+                select(WorkflowEvent)
+                .where(WorkflowEvent.workflow_id == wf_id)
+                .order_by(WorkflowEvent.seq)
+            )
+        ).all()
+        assert [(event.type, event.data.get("version")) for event in events] == [
+            (WorkflowEventType.WORKFLOW_CREATED, None),
+            (WorkflowEventType.WORKFLOW_PUBLISHED, 1),
+            (WorkflowEventType.WORKFLOW_UPDATED, None),
+            (WorkflowEventType.WORKFLOW_PUBLISHED, 2),
+        ]
+        update = WorkflowUpdatedEvent.model_validate(events[2].data)
+        assert update.metadata is not None
+        assert update.metadata.new == {"title": "Renamed", "version": 2}
+        assert update.metadata.old == {"title": "Test Import Workflow", "version": 1}
+        assert {
+            (change.old or {}).get("cron") or (change.new or {}).get("cron")
+            for change in update.schedules
+        } == {"0 */6 * * *", "0 0 * * *"}
+        assert all(
+            change.old is None or change.new is None for change in update.schedules
+        )
 
     @pytest.mark.anyio
     async def test_import_validation_error(self):

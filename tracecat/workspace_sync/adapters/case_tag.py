@@ -17,6 +17,8 @@ from tracecat.workspace_sync.adapters.base import (
     ProjectedResource,
     ResourceProjection,
     SyncMappingService,
+    SyncNames,
+    ref_order,
 )
 from tracecat.workspace_sync.adapters.bundled import BundledManifestAdapter
 from tracecat.workspace_sync.enums import SyncResourceType
@@ -49,18 +51,19 @@ class CaseTagAdapter(BundledManifestAdapter):
         self, workspace_service: SyncMappingService
     ) -> ResourceProjection:
         """Project case tags into specs."""
-        # Deterministic order (ref, then id) keeps the serialized output stable.
-        stmt = (
-            select(CaseTag)
-            .where(CaseTag.workspace_id == workspace_service.workspace_id)
-            .order_by(CaseTag.ref.asc(), CaseTag.id.asc())
-        )
-        tags = list((await workspace_service.session.execute(stmt)).scalars().all())
+        tags = (
+            await workspace_service.session.scalars(
+                select(CaseTag)
+                .where(CaseTag.workspace_id == workspace_service.workspace_id)
+                .order_by(*ref_order(CaseTag))
+            )
+        ).all()
         assigner = await self.source_id_assigner(workspace_service)
+        source_ids = assigner.assign_all((tag.id, tag.ref) for tag in tags)
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
         for tag in tags:
-            source_id = assigner.assign(tag.id, tag.ref)
+            source_id = source_ids[tag.id]
             specs[source_id] = CaseTagResourceSpec(
                 id=source_id,
                 name=tag.name,
@@ -68,6 +71,24 @@ class CaseTagAdapter(BundledManifestAdapter):
             )
             resources.append(self.projected_resource(source_id, tag.id))
         return ResourceProjection(specs=specs, resources=resources)
+
+    async def sync_names(self, workspace_service: SyncMappingService) -> SyncNames:
+        """Name every tag both ways, as its own file and its import do.
+
+        ``source_ids`` is what ``project`` names each tag's spec, so other
+        adapters use it to name tags in their own files. ``local_ids``
+        resolves a tag's Git name back to the tag (see ``SyncNames``).
+
+        Args:
+            workspace_service: Workspace-scoped sync service.
+
+        Returns:
+            Every tag in the workspace, named both ways.
+        """
+        return await self._sync_names(
+            workspace_service,
+            CaseTag,
+        )
 
     async def import_specs(
         self,

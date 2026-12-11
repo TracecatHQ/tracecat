@@ -24,7 +24,7 @@ from tracecat.webhooks.dependencies import (
     validate_workflow_definition,
 )
 from tracecat.webhooks.router import _incoming_webhook
-from tracecat.webhooks.schemas import _normalize_cidrs
+from tracecat.webhooks.schemas import normalize_cidrs
 
 _JSON_BODY = orjson.dumps({"key": "value", "number": 42})
 _NDJSON_BODY = b'{"line": 1}\n{"line": 2}'
@@ -125,7 +125,7 @@ class TestParseWebhookPayload:
 class TestWebhookNetworkHelpers:
     def test_normalize_cidrs(self):
         cidrs = ["192.168.1.0/24", "192.168.1.0/24", "10.0.0.1", "10.0.0.1/32"]
-        normalized = _normalize_cidrs(cidrs)
+        normalized = normalize_cidrs(cidrs)
         assert normalized == ["192.168.1.0/24", "10.0.0.1/32"]
 
     def test_ip_allowed_positive(self):
@@ -134,9 +134,25 @@ class TestWebhookNetworkHelpers:
     def test_ip_allowed_negative(self):
         assert _ip_allowed("203.0.113.10", ["192.168.1.0/24"]) is False
 
-    def test_normalize_cidrs_rejects_ipv6(self):
-        with pytest.raises(ValueError, match="Only IPv4"):
-            _normalize_cidrs(["2001:db8::/32"])
+    def test_normalize_cidrs_supports_ipv6(self):
+        cidrs = [
+            "2001:0db8::1",
+            "2001:db8::1/128",
+            "2001:db8::1/32",
+            "2001:db8::/32",
+            "192.168.1.5/24",
+        ]
+        assert normalize_cidrs(cidrs) == [
+            "2001:db8::1/128",
+            "2001:db8::/32",
+            "192.168.1.0/24",
+        ]
+
+    def test_ip_allowed_ipv6(self):
+        assert _ip_allowed("2001:db8::42", ["2001:db8::/32"]) is True
+        assert _ip_allowed("2001:db9::42", ["2001:db8::/32"]) is False
+        assert _ip_allowed("2001:db8::42", ["192.168.1.0/24"]) is False
+        assert _ip_allowed("192.168.1.5", ["2001:db8::/32"]) is False
 
 
 class TestValidateIncomingWebhook:

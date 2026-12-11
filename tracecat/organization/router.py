@@ -6,7 +6,9 @@ from sqlalchemy.exc import IntegrityError, NoResultFound
 
 from tracecat.auth.credentials import AuthenticatedUserOnly
 from tracecat.auth.dependencies import OrgActorRole, OrgUserRole
+from tracecat.auth.enums import CredentialChangeErrorCode
 from tracecat.auth.schemas import SessionRead, UserUpdate
+from tracecat.auth.users import CredentialChangeError
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession, AsyncDBSessionBypass
 from tracecat.db.models import (
@@ -34,13 +36,15 @@ from tracecat.organization.schemas import (
     OrgDomainRead,
     OrgMemberAccess,
     OrgMemberDetail,
+    OrgMemberEmailUpdate,
     OrgMemberRead,
     OrgMemberStatus,
+    OrgMemberUpdate,
     OrgRead,
 )
 from tracecat.organization.service import OrgService
-from tracecat.tiers.schemas import EffectiveEntitlements
-from tracecat.tiers.service import TierService
+from tracecat.tiers.schemas import EffectiveEntitlements, OrganizationLimitsRead
+from tracecat.tiers.service import OrgLimitsService, TierService
 
 router = APIRouter(prefix="/organization", tags=["organization"])
 
@@ -202,6 +206,23 @@ async def get_organization_entitlements(
     return await tier_service.get_effective_entitlements(role.organization_id)
 
 
+@router.get("/limits", response_model=OrganizationLimitsRead)
+@require_scope("org:read")
+async def get_organization_limits(
+    *,
+    role: OrgActorRole,
+    session: AsyncDBSession,
+) -> OrganizationLimitsRead:
+    """Get the current organization's concurrency limits and observed usage."""
+    if role.organization_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No organization context",
+        )
+
+    return await OrgLimitsService(session, role=role).get_limits()
+
+
 @router.get("/members/me", response_model=OrgMemberDetail)
 @require_scope("org:member:read")
 async def get_current_org_member(
@@ -233,12 +254,12 @@ async def get_current_org_member(
         select(User)
         .join(
             OrganizationMembership,
-            OrganizationMembership.user_id == User.id,  # pyright: ignore[reportArgumentType]
+            OrganizationMembership.user_id == User.id,
         )
         .where(
             and_(
-                User.id == role.user_id,  # pyright: ignore[reportArgumentType]
-                OrganizationMembership.organization_id == role.organization_id,  # pyright: ignore[reportArgumentType]
+                User.id == role.user_id,  # ty: ignore[invalid-argument-type]
+                OrganizationMembership.organization_id == role.organization_id,
             )
         )
     )
@@ -247,9 +268,7 @@ async def get_current_org_member(
 
     if user is None and role.is_platform_superuser:
         # Superusers have implicit owner access to all organizations
-        user_result = await session.execute(
-            select(User).where(User.id == role.user_id)  # pyright: ignore[reportArgumentType]
-        )
+        user_result = await session.execute(select(User).where(User.id == role.user_id))  # ty: ignore[invalid-argument-type]
         user = user_result.scalar_one_or_none()
 
     if user is None:
@@ -408,11 +427,13 @@ async def update_org_member(
     role: OrgUserRole,
     session: AsyncDBSession,
     user_id: UserID,
-    params: UserUpdate,
+    params: OrgMemberUpdate,
 ) -> OrgMemberDetail:
     service = OrgService(session, role=role)
     try:
-        user = await service.update_member(user_id, params)
+        user = await service.update_member(
+            user_id, UserUpdate(**params.model_dump(exclude_unset=True))
+        )
         # Get role name from RBAC assignment
         rbac_stmt = (
             select(DBRole.name)
@@ -442,6 +463,49 @@ async def update_org_member(
     except TracecatAuthorizationError as e:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden"
+        ) from e
+
+
+@router.patch(
+    "/members/{user_id}/email",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        status.HTTP_400_BAD_REQUEST: {"description": "The email can't be used."},
+        status.HTTP_403_FORBIDDEN: {
+            "description": (
+                "The member is a superuser or belongs to another organization."
+            )
+        },
+    },
+)
+@require_scope("org:member:update")
+async def change_org_member_email(
+    *,
+    role: OrgUserRole,
+    session: AsyncDBSession,
+    user_id: UserID,
+    params: OrgMemberEmailUpdate,
+) -> None:
+    """Change a member's sign-in email and sign them out of every session."""
+    service = OrgService(session, role=role)
+    try:
+        await service.change_member_email(user_id, str(params.email))
+    except NoResultFound as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
+        ) from e
+    except TracecatAuthorizationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden"
+        ) from e
+    except CredentialChangeError as e:
+        status_code = (
+            status.HTTP_403_FORBIDDEN
+            if e.code is CredentialChangeErrorCode.MEMBER_OF_OTHER_ORGANIZATION
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(
+            status_code=status_code, detail={"code": e.code, "message": str(e)}
         ) from e
 
 

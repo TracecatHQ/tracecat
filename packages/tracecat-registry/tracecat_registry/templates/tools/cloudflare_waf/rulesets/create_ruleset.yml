@@ -1,0 +1,75 @@
+type: action
+definition:
+  title: Create ruleset
+  description: >-
+    Creates an account or zone ruleset.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/rulesets/methods/create/
+  namespace: tools.cloudflare_waf
+  name: create_ruleset
+  expects:
+    account_id:
+      type: str | None
+      description: >-
+        The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+      default: null
+    zone_id:
+      type: str | None
+      description: >-
+        The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
+      default: null
+    dry_run:
+      type: bool | None
+      description: >-
+        Validates the request without persisting changes when set to `true`. Responses
+        that normally return 200 return `result: null`; endpoints that normally return
+        204 continue to return 204.
+      default: null
+    name:
+      type: str
+      description: >-
+        The human-readable name of the ruleset.
+    kind:
+      type: str
+      description: >-
+        The kind of the ruleset. Valid values: `managed`, `custom`, `root`, `zone`.
+    phase:
+      type: str
+      description: >-
+        The phase of the ruleset, e.g. `http_request_firewall_custom`, `http_ratelimit`
+        or `http_request_firewall_managed`.
+    description:
+      type: str | None
+      description: >-
+        An informative description of the ruleset.
+      default: null
+    rules:
+      type: list[dict[str, Any]] | None
+      description: >-
+        The list of rules in the ruleset.
+      default: null
+  steps:
+    - ref: build_params
+      action: core.script.run_python
+      args:
+        inputs:
+          params:
+            account_id: ${{ inputs.account_id }}
+            zone_id: ${{ inputs.zone_id }}
+            dry_run: ${{ inputs.dry_run }}
+            name: ${{ inputs.name }}
+            kind: ${{ inputs.kind }}
+            phase: ${{ inputs.phase }}
+            description: ${{ inputs.description }}
+            rules: ${{ inputs.rules }}
+        script: |
+          def main(params):
+              # The Cloudflare SDK sends None as a JSON null, and these body fields are not nullable.
+              return {key: value for key, value in params.items() if value is not None}
+    - ref: create_ruleset
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: rulesets
+        method_name: create
+        params: ${{ steps.build_params.result }}
+  returns: ${{ steps.create_ruleset.result }}

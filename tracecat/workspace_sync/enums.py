@@ -31,3 +31,7 @@ class SyncResourceType(StrEnum):
     CASE_DURATION = "case_duration"
     VARIABLE = "variable"
     SECRET_METADATA = "secret_metadata"
+    RESPONSE_ACTION = "response_action"
+    CASE_TYPE = "case_type"
+    TRIGGER = "trigger"
+    EVENT_SOURCE = "event_source"

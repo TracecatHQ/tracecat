@@ -24,6 +24,7 @@ from tracecat.cases.enums import (
     CaseStatus,
     CaseVersionField,
 )
+from tracecat.cases.event_schemas import CaseEventRead, CaseEventsWithUsers
 from tracecat.cases.hierarchy import CaseHierarchyService
 from tracecat.cases.schemas import (
     CaseBatchItemResult,
@@ -112,26 +113,26 @@ async def test_list_case_events_includes_comment_activity(
     test_admin_role: Role,
     mock_case: Case,
 ) -> None:
-    db_event = AsyncMock()
-    db_event.type = CaseEventType.COMMENT_REPLY_DELETED
-    db_event.user_id = test_admin_role.user_id
-    db_event.created_at = datetime(2024, 1, 1, tzinfo=UTC)
-    db_event.data = {
-        "comment_id": str(uuid.uuid4()),
-        "parent_id": str(uuid.uuid4()),
-        "thread_root_id": str(uuid.uuid4()),
-        "delete_mode": "hard",
-        "wf_exec_id": None,
-    }
+    event = CaseEventRead.model_validate(
+        {
+            "type": CaseEventType.COMMENT_REPLY_DELETED,
+            "user_id": test_admin_role.user_id,
+            "created_at": datetime(2024, 1, 1, tzinfo=UTC),
+            "actor": {"actor_type": "user", "actor_id": test_admin_role.user_id},
+            "comment_id": str(uuid.uuid4()),
+            "parent_id": str(uuid.uuid4()),
+            "thread_root_id": str(uuid.uuid4()),
+            "delete_mode": "hard",
+        }
+    )
 
-    with (
-        patch.object(cases_router, "CasesService") as mock_service_cls,
-        patch.object(cases_router, "search_users", new=AsyncMock(return_value=[])),
-    ):
+    with patch.object(cases_router, "CasesService") as mock_service_cls:
         mock_service = AsyncMock()
         mock_service.get_case.return_value = mock_case
         mock_service.events = AsyncMock()
-        mock_service.events.list_events.return_value = [db_event]
+        mock_service.events.list_events_with_users.return_value = CaseEventsWithUsers(
+            events=[event], users=[]
+        )
         mock_service_cls.return_value = mock_service
 
         response = client.get(
@@ -143,6 +144,46 @@ async def test_list_case_events_includes_comment_activity(
     data = response.json()
     assert data["events"][0]["type"] == "comment_reply_deleted"
     assert data["events"][0]["delete_mode"] == "hard"
+
+
+@pytest.mark.anyio
+async def test_list_case_events_keeps_null_patch_values(
+    client: TestClient,
+    test_admin_role: Role,
+    mock_case: Case,
+) -> None:
+    """A payload patch that sets a key to null stays a valid RFC 6902 patch."""
+    event = CaseEventRead.model_validate(
+        {
+            "type": CaseEventType.PAYLOAD_CHANGED,
+            "user_id": test_admin_role.user_id,
+            "created_at": datetime(2024, 1, 1, tzinfo=UTC),
+            "actor": {"actor_type": "user", "actor_id": test_admin_role.user_id},
+            "patch": [
+                {"op": "replace", "path": "/user", "value": None},
+                {"op": "remove", "path": "/ips"},
+            ],
+        }
+    )
+
+    with patch.object(cases_router, "CasesService") as mock_service_cls:
+        mock_service = AsyncMock()
+        mock_service.events = AsyncMock()
+        mock_service.events.list_events_with_users.return_value = CaseEventsWithUsers(
+            events=[event], users=[]
+        )
+        mock_service_cls.return_value = mock_service
+
+        response = client.get(
+            f"/cases/{mock_case.id}/events",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+        )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["events"][0]["patch"] == [
+        {"op": "replace", "path": "/user", "value": None},
+        {"op": "remove", "path": "/ips"},
+    ]
 
 
 @pytest.mark.anyio
@@ -1209,13 +1250,10 @@ async def test_search_cases_rejects_oversized_exact_short_id(
     detail: str,
 ) -> None:
     """Pasted oversized short IDs receive a readable 400 from real validation."""
-    with (
-        patch.object(
-            cases_router.CasesService,
-            "has_entitlement",
-            new=AsyncMock(return_value=True),
-        ),
-        patch.object(CaseHierarchyService, "enabled", new=AsyncMock(return_value=True)),
+    with patch.object(
+        cases_router.CasesService,
+        "has_entitlement",
+        new=AsyncMock(return_value=True),
     ):
         response = client.get(
             "/cases/search",

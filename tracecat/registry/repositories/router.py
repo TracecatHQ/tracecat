@@ -126,7 +126,7 @@ async def sync_registry_repository(
                 id=str(repo.id),
                 origin=repo.origin,
                 message=str(e),
-                errors=e.detail,
+                errors=e.detail,  # ty: ignore[invalid-argument-type]
             ).model_dump(),
         ) from e
     except RegistryError as e:

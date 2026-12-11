@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: List time off events
+  description: >-
+    Returns the parental-leave events linked to the time-off requests of a worker, which carry the
+    birth or adoption context behind that leave. Calls GET /rest/time_offs/time-off-events. Required
+    token scopes: time-off:read.
+  display_group: Deel
+  doc_url: https://developer.deel.com/api/hris-endpoints/time-off/get-time-off-events
+  namespace: tools.deel
+  name: list_time_off_events
+  secrets:
+    - name: deel
+      keys: ["DEEL_API_TOKEN"]
+  expects:
+    hris_profile_id:
+      type: str
+      description: >-
+        Worker hris profile id.
+    time_off_type_id:
+      type: str | None
+      description: >-
+        Time off type id.
+      default: null
+    policy_id:
+      type: str | None
+      description: >-
+        Policy id.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Deel API host. Defaults to production (https://api.letsdeel.com); use
+        https://api-staging.letsdeel.com for the Deel sandbox.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.deel.base_url || "https://api.letsdeel.com" }}/rest/time_offs/time-off-events
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.deel.DEEL_API_TOKEN }}
+          Accept: application/json
+        params:
+          hris_profile_id: ${{ inputs.hris_profile_id }}
+          time_off_type_id: ${{ inputs.time_off_type_id }}
+          policy_id: ${{ inputs.policy_id }}
+  returns: ${{ steps.request.result }}

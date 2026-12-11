@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: Create alert definition
+  description: Create a new Coralogix alert definition. Calls POST /mgmt/openapi/5/alerts/alerts/v3.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/alert-definitions-service/create-an-alert/
+  namespace: tools.coralogix
+  name: create_alert_definition
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    alertDefProperties:
+      # Discriminated union across 13 Coralogix alert types (logs, metrics, tracing, flow, SLO).
+      type: dict[str, Any]
+      description: Alert definition properties object (`name`, `description`, `enabled`, `priority`, `type`, `typeDefinition` such as `logsImmediate`/`logsThreshold`/`logsAnomaly`/`logsRatioThreshold`/`logsNewValue`/`logsUniqueCount`/`logsTimeRelativeThreshold`/`metricThreshold`/`metricAnomaly`/`tracingImmediate`/`tracingThreshold`/`flow`/`sloThreshold`, `groupByKeys`, `incidentsSettings`, `notificationGroup`, `entityLabels`, `phantomMode`, `activeOn`).
+    accessPolicy:
+      type: str | None
+      description: Optional access policy for the alert as a raw JSON string (requires `alerts:UpdateAccessPolicy`).
+      default: null
+    requestId:
+      type: str | None
+      description: Optional UUID for idempotent alert creation.
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/alerts/alerts/v3
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      payload:
+        alertDefProperties: ${{ inputs.alertDefProperties }}
+        accessPolicy: ${{ inputs.accessPolicy }}
+        requestId: ${{ inputs.requestId }}
+  returns: ${{ steps.request.result }}

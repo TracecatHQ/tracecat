@@ -1,0 +1,207 @@
+type: action
+definition:
+  title: List account audit logs
+  description: >-
+    Gets a list of audit logs for an account.
+  display_group: Cloudflare Accounts
+  doc_url: https://developers.cloudflare.com/api/resources/accounts/subresources/logs/subresources/audit/methods/list/
+  namespace: tools.cloudflare_accounts
+  name: list_audit_logs
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        The unique id that identifies the account.
+    since:
+      type: str
+      description: >-
+        Limits the returned results to logs newer than the specified date. This can be a date
+        string 2019-04-30 (interpreted in UTC) or an absolute timestamp that conforms to
+        RFC3339.
+    before:
+      type: str
+      description: >-
+        Limits the returned results to logs older than the specified date. This can be a date
+        string 2019-04-30 (interpreted in UTC) or an absolute timestamp that conforms to
+        RFC3339.
+    account_name:
+      type: list[str] | None
+      description: >-
+        Filters by the account name.
+      default: null
+    action_result:
+      type: list[str] | None
+      description: >-
+        Filters by whether the action was successful or not. Valid values: `success`, `failure`.
+      default: null
+    action_type:
+      type: list[str] | None
+      description: >-
+        Filters by the action type. Valid values: `create`, `delete`, `view`, `update`.
+      default: null
+    actor_context:
+      type: list[str] | None
+      description: >-
+        Filters by the actor context. - `api`: The action was performed through the API. The
+        specific credential type was not recorded. - `api_key`: The action was authenticated
+        with a Cloudflare Global API Key. - `api_token`: The action was authenticated with an
+        API token. - `dash`: The action was performed through the Cloudflare dashboard. -
+        `oauth`: The action was authenticated with an OAuth token. - `origin_ca_key`: The action
+        was authenticated with an Origin CA key.
+      default: null
+    actor_email:
+      type: list[str] | None
+      description: >-
+        Filters by the actor's email address.
+      default: null
+    actor_id:
+      type: list[str] | None
+      description: >-
+        Filters by the actor ID. This can be either the Account ID or User ID.
+      default: null
+    actor_ip_address:
+      type: list[str] | None
+      description: >-
+        The IP address where the action was initiated.
+      default: null
+    actor_token_id:
+      type: list[str] | None
+      description: >-
+        Filters by the API token ID when the actor context is an api_token or oauth.
+      default: null
+    actor_token_name:
+      type: list[str] | None
+      description: >-
+        Filters by the API token name when the actor context is an api_token or oauth.
+      default: null
+    actor_type:
+      type: list[str] | None
+      description: >-
+        Filters by the actor type. Valid values: `account`, `cloudflare_admin`,
+        `delegated_service`, `system`, `user`.
+      default: null
+    id:
+      type: list[str] | None
+      description: >-
+        Finds a specific log by its ID.
+      default: null
+    raw_cf_ray_id:
+      type: list[str] | None
+      description: >-
+        Filters by the response CF Ray ID.
+      default: null
+    raw_method:
+      type: list[str] | None
+      description: >-
+        The HTTP method for the API call.
+      default: null
+    raw_status_code:
+      type: list[int] | None
+      description: >-
+        The response status code that was returned.
+      default: null
+    raw_uri:
+      type: list[str] | None
+      description: >-
+        Filters by the request URI.
+      default: null
+    resource_id:
+      type: list[str] | None
+      description: >-
+        Filters by the resource ID.
+      default: null
+    resource_product:
+      type: list[str] | None
+      description: >-
+        Filters audit logs by the Cloudflare product associated with the changed resource.
+      default: null
+    resource_type:
+      type: list[str] | None
+      description: >-
+        Filters audit logs based on the unique type of resource changed by the action.
+      default: null
+    resource_scope:
+      type: list[str] | None
+      description: >-
+        Filters by the resource scope, specifying whether the resource is associated with an
+        user, an account, a zone, or a membership. Valid values: `accounts`, `user`, `zones`,
+        `memberships`.
+      default: null
+    product_category:
+      type: list[str] | None
+      description: >-
+        Filters audit logs by one or more predefined product categories. Each product category
+        expands into a curated set of resource_product values and is unioned with any explicit
+        resource_product filter. Matched case-insensitively; unknown product categories return
+        400.
+      default: null
+    zone_id:
+      type: list[str] | None
+      description: >-
+        Filters by the zone ID.
+      default: null
+    zone_name:
+      type: list[str] | None
+      description: >-
+        Filters by the zone name associated with the change.
+      default: null
+    direction:
+      type: str | None
+      description: >-
+        Sets sorting order. Valid values: `desc`, `asc`.
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        The number limits the objects to return. The cursor attribute may be used to iterate
+        over the next batch of objects if there are more than the limit. Maximum 1000.
+      default: null
+    cursor:
+      type: str | None
+      description: >-
+        The cursor is an opaque token used to paginate through large sets of records. It
+        indicates the position from which to continue when requesting the next set of records. A
+        valid cursor value can be obtained from the cursor object in the result_info structure
+        of a previous response.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/logs/audit
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        params:
+          account_name: ${{ inputs.account_name }}
+          action_result: ${{ inputs.action_result }}
+          action_type: ${{ inputs.action_type }}
+          actor_context: ${{ inputs.actor_context }}
+          actor_email: ${{ inputs.actor_email }}
+          actor_id: ${{ inputs.actor_id }}
+          actor_ip_address: ${{ inputs.actor_ip_address }}
+          actor_token_id: ${{ inputs.actor_token_id }}
+          actor_token_name: ${{ inputs.actor_token_name }}
+          actor_type: ${{ inputs.actor_type }}
+          id: ${{ inputs.id }}
+          raw_cf_ray_id: ${{ inputs.raw_cf_ray_id }}
+          raw_method: ${{ inputs.raw_method }}
+          raw_status_code: ${{ inputs.raw_status_code }}
+          raw_uri: ${{ inputs.raw_uri }}
+          resource_id: ${{ inputs.resource_id }}
+          resource_product: ${{ inputs.resource_product }}
+          resource_type: ${{ inputs.resource_type }}
+          resource_scope: ${{ inputs.resource_scope }}
+          product_category: ${{ inputs.product_category }}
+          zone_id: ${{ inputs.zone_id }}
+          zone_name: ${{ inputs.zone_name }}
+          since: ${{ inputs.since }}
+          before: ${{ inputs.before }}
+          direction: ${{ inputs.direction }}
+          limit: ${{ inputs.limit }}
+          cursor: ${{ inputs.cursor }}
+  returns: ${{ steps.request.result }}

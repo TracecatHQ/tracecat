@@ -20,12 +20,47 @@ import importlib
 import inspect
 import io
 import json
+import math
 import os
+import random
 import resource
 import sys
 import traceback
 import uuid
 from pathlib import Path
+
+_TENANT_BUSY_ERROR_CODE = "tenant_db_busy"
+_TENANT_BUSY_MIN_RETRY_AFTER_SECONDS = 1.0
+_TENANT_BUSY_MAX_RETRY_AFTER_SECONDS = 10.0
+
+
+def _is_tenant_busy(response):
+    # The Action Gateway's pre-route capacity refusal; safe to retry.
+    if response.status_code != 503:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return isinstance(detail, dict) and detail.get("code") == _TENANT_BUSY_ERROR_CODE
+
+
+def _tenant_busy_delay(response, retries):
+    # Jittered backoff from Retry-After (capped at 10 s) up, as the SDK does.
+    try:
+        floor = float(response.headers.get("Retry-After", "1"))
+    except ValueError:
+        floor = 1.0
+    if not math.isfinite(floor):
+        floor = 1.0
+    floor = min(
+        max(floor, _TENANT_BUSY_MIN_RETRY_AFTER_SECONDS),
+        _TENANT_BUSY_MAX_RETRY_AFTER_SECONDS,
+    )
+    ceiling = min(floor * 2 ** min(retries, 10), _TENANT_BUSY_MAX_RETRY_AFTER_SECONDS)
+    return random.uniform(floor, max(floor, ceiling))
+
 
 def _install_action_gateway_sdk_transport():
     socket_path = os.environ.get("TRACECAT__ACTION_GATEWAY_SOCKET")
@@ -43,11 +78,50 @@ def _install_action_gateway_sdk_transport():
     if tracecat_client_cls is None:
         return
 
-    if hasattr(tracecat_client_cls, "_request_url_and_transport"):
+    has_tenant_busy = getattr(sdk_client, "TENANT_BUSY_ERROR_CODE", None) is not None
+    has_error_owner = getattr(sdk_client, "ERROR_OWNER_HEADER", None) is not None
+    if has_tenant_busy and has_error_owner:
+        # This SDK handles gateway capacity retries and platform errors itself.
         return
 
     if getattr(tracecat_client_cls, "_tracecat_action_gateway_transport", False):
         return
+
+    if has_tenant_busy:
+        original_request = tracecat_client_cls.request
+        original_handle_error = getattr(
+            tracecat_client_cls, "_handle_error_response", None
+        )
+
+        async def wrapped_request(self, *args, **kwargs):
+            try:
+                return await original_request(self, *args, **kwargs)
+            except httpx.TransportError as exc:
+                setattr(exc, "_tracecat_gateway_unavailable", True)
+                raise
+
+        tracecat_client_cls.request = wrapped_request
+        if original_handle_error is not None:
+
+            def wrapped_handle_error(self, response):
+                try:
+                    return original_handle_error(self, response)
+                except Exception as exc:
+                    if (
+                        response.status_code >= 500
+                        and response.headers.get("x-tracecat-error-owner", "")
+                        .strip()
+                        .lower()
+                        == "platform"
+                    ):
+                        setattr(exc, "_tracecat_gateway_unavailable", True)
+                    raise
+
+            tracecat_client_cls._handle_error_response = wrapped_handle_error
+        tracecat_client_cls._tracecat_action_gateway_transport = True
+        return
+
+    has_native_transport = hasattr(tracecat_client_cls, "_request_url_and_transport")
 
     async def request(
         self,
@@ -58,24 +132,53 @@ def _install_action_gateway_sdk_transport():
         json=None,
         headers=None,
     ):
+        if has_native_transport:
+            url, transport = self._request_url_and_transport(path)
+        else:
+            url = "http://tracecat-action-gateway/internal" + path
+            transport = httpx.AsyncHTTPTransport(uds=socket_path)
         request_headers = self._get_headers()
         if headers:
             request_headers.update(headers)
 
         async with httpx.AsyncClient(
-            transport=httpx.AsyncHTTPTransport(uds=socket_path),
+            transport=transport,
             timeout=getattr(self, "_timeout", 120.0),
         ) as client:
-            response = await client.request(
-                method,
-                f"http://tracecat-action-gateway/internal{path}",
-                params=params,
-                json=json,
-                headers=request_headers,
-            )
+            # Retry only the pre-route capacity refusal, with no count limit;
+            # the action's own timeout ends the wait.
+            retries = 0
+            while True:
+                try:
+                    response = await client.request(
+                        method,
+                        url,
+                        params=params,
+                        json=json,
+                        headers=request_headers,
+                    )
+                except httpx.TransportError as exc:
+                    setattr(exc, "_tracecat_gateway_unavailable", True)
+                    raise
+                if not _is_tenant_busy(response):
+                    break
+                delay = _tenant_busy_delay(response, retries)
+                retries += 1
+                await asyncio.sleep(delay)
 
         if not response.is_success:
-            self._handle_error_response(response)
+            try:
+                self._handle_error_response(response)
+            except Exception as exc:
+                if (
+                    response.status_code >= 500
+                    and response.headers.get("x-tracecat-error-owner", "")
+                    .strip()
+                    .lower()
+                    == "platform"
+                ):
+                    setattr(exc, "_tracecat_gateway_unavailable", True)
+                raise
 
         if not response.content:
             return None
@@ -235,6 +338,31 @@ def _execute_script(inputs):
     return _resolve_output(call)
 
 
+def _is_gateway_unavailable_error(error):
+    sdk_exceptions = sys.modules.get("tracecat_registry.sdk.exceptions")
+    gateway_error_cls = (
+        getattr(sdk_exceptions, "TracecatGatewayUnavailableError", None)
+        if sdk_exceptions is not None
+        else None
+    )
+    has_gateway_cls = isinstance(gateway_error_cls, type)
+    seen = set()
+    pending = [error]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if getattr(current, "_tracecat_gateway_unavailable", False) is True:
+            return True
+        if has_gateway_cls and isinstance(current, gateway_error_cls):
+            return True
+        for following in (current.__cause__, current.__context__):
+            if following is not None:
+                pending.append(following)
+    return False
+
+
 def _capture_result():
     """Read inputs, execute the script, and capture ordinary workload errors."""
     inputs_path = Path("/work/inputs.json")
@@ -261,6 +389,8 @@ def _capture_result():
                 raise
             result["error"] = f"{type(exc).__name__}: {exc}"
             result["traceback"] = traceback.format_exc()
+            if _is_gateway_unavailable_error(exc):
+                result["error_code"] = "platform_gateway_unavailable"
 
         # Extraction can allocate another copy of the capture buffers. Keep
         # it inside the outer recovery boundary, but always restore streams.

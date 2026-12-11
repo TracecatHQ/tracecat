@@ -10,15 +10,11 @@ We need your Tracecat version, and your Helm chart version if you deploy with He
 
 ### Tracecat version
 
-Get the version from the running API:
-
-```bash
-curl -s https://<your-domain>/api/info | jq -r .version
-```
+Open the workspace switcher in the top-left of the app. The version appears at the bottom of the menu.
 
 You can also read it from your deployment configuration:
 
-- Docker Compose: use the `/api/info` command above, or run `docker compose images api ui`.
+- Docker Compose: run `docker compose images api ui`.
 - Kubernetes: run the command below. `image.tag` and `uiImage.tag` override the chart's `appVersion`, so check the running images rather than the `APP VERSION` column in `helm list`.
 
   ```bash
@@ -36,7 +32,7 @@ If you deploy with Helm, send the chart version from the `CHART` column:
 helm list -n tracecat
 ```
 
-`tracecat-0.6.0` means chart version `0.6.0`. Also tell us which values you changed from the defaults, with secrets removed.
+`tracecat-0.13.2` means chart version `0.13.2`. Also tell us which values you changed from the defaults, with secrets removed.
 
 ### Latest release
 

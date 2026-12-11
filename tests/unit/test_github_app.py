@@ -109,7 +109,7 @@ def mock_secret():
         encrypted_keys=b"encrypted-data",
         created_at=datetime.now(),
         tags={},
-    )  # type: ignore
+    )
 
 
 class TestGitHubAppService:
@@ -540,10 +540,14 @@ class TestGitHubAppService:
             mock_integration.close.assert_called_once()
 
     @pytest.mark.anyio
-    async def test_list_accessible_repositories_allows_workspace_update_scope(
-        self, github_service, github_admin_service, mock_credentials
+    @pytest.mark.parametrize(
+        "allowed_scope",
+        ["workspace_sync:read", "workspace_sync:update"],
+    )
+    async def test_list_accessible_repositories_allows_git_sync_read_or_update_scope(
+        self, github_service, github_admin_service, mock_credentials, allowed_scope
     ):
-        """Workspace settings users should list repos without workflow sync scope."""
+        """Git sync connection readers/updaters should list repos without push/pull scope."""
         await github_admin_service.register_app(
             app_id=mock_credentials.app_id,
             private_key_pem=mock_credentials.private_key,
@@ -551,12 +555,12 @@ class TestGitHubAppService:
             client_id=mock_credentials.client_id,
         )
 
-        workspace_settings_role = github_service.role.model_copy(
-            update={"scopes": frozenset({"workspace:update"})}
+        sync_connection_role = github_service.role.model_copy(
+            update={"scopes": frozenset({allowed_scope})}
         )
-        workspace_settings_service = GitHubAppService(
+        sync_connection_service = GitHubAppService(
             session=github_service.session,
-            role=workspace_settings_role,
+            role=sync_connection_role,
         )
 
         account = Mock()
@@ -581,14 +585,21 @@ class TestGitHubAppService:
             mock_integration.get_installations.return_value = [installation]
             mock_gh_integration.return_value = mock_integration
 
-            repositories = (
-                await workspace_settings_service.list_accessible_repositories()
-            )
+            repositories = await sync_connection_service.list_accessible_repositories()
 
             assert [repository.full_name for repository in repositories] == [
                 "test-org/repo-a"
             ]
             mock_integration.close.assert_called_once()
+
+        workspace_settings_only = GitHubAppService(
+            session=github_service.session,
+            role=github_service.role.model_copy(
+                update={"scopes": frozenset({"workspace:update"})}
+            ),
+        )
+        with pytest.raises(ScopeDeniedError):
+            await workspace_settings_only.list_accessible_repositories()
 
     @pytest.mark.anyio
     async def test_list_accessible_repositories_missing_credentials(

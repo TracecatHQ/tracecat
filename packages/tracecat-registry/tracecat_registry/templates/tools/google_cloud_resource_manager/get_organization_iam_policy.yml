@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: Get organization IAM policy
+  description: >-
+    Gets the access control policy for an organization resource. The policy may be empty if no
+    such policy or resource exists.
+  display_group: Google Cloud Resource Manager
+  doc_url: https://cloud.google.com/resource-manager/reference/rest/v3/organizations/getIamPolicy
+  namespace: tools.google_cloud_resource_manager
+  name: get_organization_iam_policy
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    resource:
+      type: str
+      description: >-
+        REQUIRED: The resource for which the policy is being requested. See Resource names for
+        the appropriate value for this field.
+    options_requestedPolicyVersion:
+      type: int | None
+      description: >-
+        Optional. The maximum policy version that will be used to format the policy. Valid
+        values are 0, 1, and 3.
+      default: null
+  steps:
+    - ref: get_organization_iam_policy
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudresourcemanager
+        version: v3
+        resource: organizations
+        method_name: getIamPolicy
+        params:
+          resource: ${{ inputs.resource }}
+          body:
+            options:
+              requestedPolicyVersion: ${{ inputs.options_requestedPolicyVersion }}
+  returns: ${{ steps.get_organization_iam_policy.result }}

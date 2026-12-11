@@ -18,7 +18,9 @@ from tracecat.auth.types import Role
 from tracecat.authz.membership import ensure_member
 from tracecat.authz.seeding import seed_system_roles_for_org
 from tracecat.cases.service import CaseFieldsService
-from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+from tracecat.db.engine import (
+    get_async_session_bypass_rls_context_manager,
+)
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.locks import lock_mcp_refresh_token_users
 from tracecat.db.models import (
@@ -34,19 +36,19 @@ from tracecat.db.models import (
     RegistryRepository,
     RegistryVersion,
     UserRoleAssignment,
-    WatchtowerAgent,
-    WatchtowerAgentSession,
-    WatchtowerAgentToolCall,
     Workspace,
 )
 from tracecat.db.models import Role as DBRole
 from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers import OrganizationID
+from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.logger import logger
 from tracecat.settings.service import SettingsService
 from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 from tracecat.tiers.service import TierService
+from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
+from tracecat.workspaces.delete_hooks import run_workspace_delete_hooks
 from tracecat.workspaces.service import WorkspaceService
 
 
@@ -56,6 +58,70 @@ class SingleTenantUserDefaultsResult:
 
     organization_id: OrganizationID | None
     changed: bool
+
+
+async def _check_single_tenant_steady_state(
+    *,
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    is_superuser: bool,
+) -> tuple[OrganizationID | None, bool]:
+    """Read live single-tenant default-org membership (and owner role) in one query.
+
+    Returns ``(default_org_id, is_steady_state)``:
+    - ``(None, False)`` when no organization exists yet (caller must bootstrap).
+    - ``(default_org_id, True)`` when membership (and superuser owner role) is
+      already satisfied with no repair needed.
+    - ``(default_org_id, False)`` when the user is not a member or is a
+      superuser missing the ``organization-owner`` assignment.
+
+    Runs live against PostgreSQL inside the caller's session rather than a
+    process-local cache so membership removals take effect immediately across
+    all API workers.
+    """
+    default_org_subq = (
+        select(Organization.id)
+        .order_by(Organization.created_at.asc())
+        .limit(1)
+        .subquery()
+    )
+    has_membership = (
+        select(1)
+        .select_from(OrganizationMembership)
+        .where(
+            OrganizationMembership.user_id == user_id,
+            OrganizationMembership.organization_id == default_org_subq.c.id,
+        )
+        .exists()
+    )
+    if not is_superuser:
+        row = (
+            await session.execute(select(default_org_subq.c.id, has_membership))
+        ).one_or_none()
+        if row is None:
+            return None, False
+        return row[0], bool(row[1])
+
+    has_owner_role = (
+        select(1)
+        .select_from(UserRoleAssignment)
+        .join(DBRole, UserRoleAssignment.role_id == DBRole.id)
+        .where(
+            UserRoleAssignment.user_id == user_id,
+            UserRoleAssignment.organization_id == default_org_subq.c.id,
+            UserRoleAssignment.workspace_id.is_(None),
+            DBRole.slug == "organization-owner",
+        )
+        .exists()
+    )
+    row = (
+        await session.execute(
+            select(default_org_subq.c.id, has_membership, has_owner_role)
+        )
+    ).one_or_none()
+    if row is None:
+        return None, False
+    return row[0], bool(row[1]) and bool(row[2])
 
 
 async def ensure_organization_defaults(
@@ -224,6 +290,15 @@ async def delete_organization_with_cleanup(
     )
     workspaces = list(result.scalars().all())
     workspace_ids = [workspace.id for workspace in workspaces]
+    if await has_managed_sns_sources(session, workspace_ids):
+        raise TracecatValidationError(
+            "Cannot delete this organization while managed SNS event"
+            " sources still exist or are tearing down. Delete them and"
+            " wait for teardown to finish first."
+        )
+
+    for workspace in workspaces:
+        await run_workspace_delete_hooks(session, workspace.id)
 
     for workspace in workspaces:
         bootstrap_role = Role(
@@ -237,7 +312,11 @@ async def delete_organization_with_cleanup(
             session=session, role=bootstrap_role
         )
         for schedule in await schedule_service.list_schedules():
-            await schedule_service.delete_schedule(schedule.id, commit=False)
+            # The workspace's workflow history goes with it, so record nothing.
+            async with schedule_service.events.recording_update(
+                WorkflowUUID.new(schedule.workflow_id), frozenset()
+            ):
+                await schedule_service.delete_schedule(schedule.id, commit=False)
 
         case_fields_service = CaseFieldsService(session=session, role=bootstrap_role)
         await case_fields_service.drop_workspace_schema()
@@ -284,21 +363,6 @@ async def delete_organization_with_cleanup(
             MCPRefreshToken.organization_id == organization.id
         )
     )
-    await session.execute(
-        delete(WatchtowerAgentToolCall).where(
-            WatchtowerAgentToolCall.organization_id == organization.id
-        )
-    )
-    await session.execute(
-        delete(WatchtowerAgentSession).where(
-            WatchtowerAgentSession.organization_id == organization.id
-        )
-    )
-    await session.execute(
-        delete(WatchtowerAgent).where(
-            WatchtowerAgent.organization_id == organization.id
-        )
-    )
 
     await session.delete(organization)
     await session.flush()
@@ -317,9 +381,9 @@ async def get_default_organization_id(session: AsyncSession) -> OrganizationID:
         NoResultFound: If no organization exists.
     """
     result = await session.execute(
-        select(Organization).order_by(Organization.created_at.asc()).limit(1)
+        select(Organization.id).order_by(Organization.created_at.asc()).limit(1)
     )
-    return result.scalar_one().id
+    return result.scalar_one()
 
 
 async def ensure_default_organization() -> OrganizationID:
@@ -413,6 +477,28 @@ async def ensure_single_tenant_user_defaults_for_session(
     if config.TRACECAT__EE_MULTI_TENANT:
         return SingleTenantUserDefaultsResult(organization_id=None, changed=False)
 
+    if organization_id is None and not allow_new_members:
+        default_org_id, is_steady_state = await _check_single_tenant_steady_state(
+            session=session,
+            user_id=user_id,
+            is_superuser=is_superuser,
+        )
+        if default_org_id is not None:
+            if is_steady_state:
+                return SingleTenantUserDefaultsResult(
+                    organization_id=default_org_id,
+                    changed=False,
+                )
+            if not is_superuser:
+                # Regular user with allow_new_members=False and no membership
+                # in the default org: nothing to admit or repair.
+                return SingleTenantUserDefaultsResult(
+                    organization_id=None,
+                    changed=False,
+                )
+            # Superuser needs membership/owner repair; reuse the fetched org ID.
+            organization_id = default_org_id
+
     if organization_id is None:
         try:
             organization_id = await get_default_organization_id(session)
@@ -460,6 +546,12 @@ async def ensure_single_tenant_user_defaults_in_session(
     # Self-service paths repair existing members but never admit new ones.
     if membership is None and not allow_new_members and not is_superuser:
         return None
+
+    # Regular members never receive a forced org-wide role assignment (any
+    # assignment comes from explicit RBAC or a group grant), so presence of the
+    # membership row alone satisfies steady state without querying roles.
+    if membership is not None and not is_superuser:
+        return False
 
     assignment_result = await session.execute(
         select(UserRoleAssignment, DBRole.slug)
@@ -529,7 +621,7 @@ async def ensure_single_tenant_user_defaults_in_session(
             )
         )
         assignment_result = await session.execute(assignment_insert)
-        changed = changed or (assignment_result.rowcount or 0) > 0  # pyright: ignore[reportAttributeAccessIssue]
+        changed = changed or (assignment_result.rowcount or 0) > 0  # ty: ignore[missing-attribute]
         return changed
 
     # A superuser still holding a non-owner org-wide role is repaired here.

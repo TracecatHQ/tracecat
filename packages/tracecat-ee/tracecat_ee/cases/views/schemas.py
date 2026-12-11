@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
-from tracecat.cases.enums import CaseViewVisibility
+from tracecat.cases.enums import CaseListLayout, CaseViewVisibility
 from tracecat.cases.search_adapters import parse_dropdown_entry
 from tracecat.cases.search_schemas import (
     CaseCriteria,
@@ -30,6 +30,8 @@ def _validate_stored_query(query: CaseCriteria) -> CaseCriteria:
     """A stored query must stay runnable as the view is kept."""
     # A malformed entry would later look like a deleted option, so reject it.
     for entry in query.dropdown or []:
+        parse_dropdown_entry(entry)
+    for entry in query.exclude_dropdown or []:
         parse_dropdown_entry(entry)
     return query
 
@@ -89,6 +91,7 @@ class CaseViewCreate(BaseModel):
     order_by: CaseSearchOrder | None = Field(default=None)
     sort: CaseViewSort | None = Field(default=None)
     columns: CaseViewColumns | None = Field(default=None)
+    layout: CaseListLayout | None = Field(default=None)
 
     @model_validator(mode="after")
     def validate_order(self) -> Self:
@@ -100,7 +103,8 @@ class CaseViewCreate(BaseModel):
 class CaseViewUpdate(BaseModel):
     """Change a saved view. Omitted fields stay as they are.
 
-    ``order_by``, ``sort``, and ``columns`` accept ``null`` to clear them.
+    ``order_by``, ``sort``, ``columns``, and ``layout`` accept ``null`` to
+    clear them.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -111,6 +115,7 @@ class CaseViewUpdate(BaseModel):
     order_by: CaseSearchOrder | None = Field(default=None)
     sort: CaseViewSort | None = Field(default=None)
     columns: CaseViewColumns | None = Field(default=None)
+    layout: CaseListLayout | None = Field(default=None)
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> Self:
@@ -170,6 +175,10 @@ class CaseViewRead(BaseModel):
     order_by: CaseSearchOrder | None = Field(default=None)
     sort: CaseViewSort | None = Field(default=None)
     columns: list[str] | None = Field(default=None)
+    layout: CaseListLayout | None = Field(
+        default=None,
+        description="The view's case list layout, or null to use the viewer's own.",
+    )
     can_edit: bool = Field(
         description="Whether the requesting user may rename, change, or delete it."
     )

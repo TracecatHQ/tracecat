@@ -9,15 +9,26 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from tracecat import config
+from tracecat.authz.controls import require_scope
 from tracecat.db.models import Organization, OrganizationTier, Tier
-from tracecat.service import BaseService
+from tracecat.service import BaseOrgService, BaseService
 from tracecat.tiers import defaults as tier_defaults
-from tracecat.tiers.access import get_org_tier_and_resolved_tier
+from tracecat.tiers.access import (
+    get_org_tier_and_resolved_tier,
+    invalidate_org_entitlement_cache,
+)
+from tracecat.tiers.enums import ConcurrencyLimitName
 from tracecat.tiers.exceptions import (
     DefaultTierNotConfiguredError,
     OrganizationNotFoundError,
 )
-from tracecat.tiers.schemas import EffectiveEntitlements, EffectiveLimits
+from tracecat.tiers.schemas import (
+    ConcurrencyLimitRead,
+    EffectiveEntitlements,
+    EffectiveLimits,
+    OrganizationLimitsRead,
+)
+from tracecat.tiers.usage import read_concurrency_usage
 
 if TYPE_CHECKING:
     from tracecat.identifiers import OrganizationID
@@ -77,6 +88,7 @@ class TierService(BaseService):
         org_tier = OrganizationTier(organization_id=org_id, tier_id=default_tier.id)
         self.session.add(org_tier)
         await self.session.commit()
+        invalidate_org_entitlement_cache(org_id)
         await self.session.refresh(org_tier)
 
         # Load the tier relationship
@@ -119,6 +131,12 @@ class TierService(BaseService):
         org_max_concurrent_actions = (
             org_tier.max_concurrent_actions if org_tier is not None else None
         )
+        org_max_concurrent_tool_calls = (
+            org_tier.max_concurrent_tool_calls if org_tier is not None else None
+        )
+        org_max_concurrent_agent_turns = (
+            org_tier.max_concurrent_agent_turns if org_tier is not None else None
+        )
 
         def resolve(org_value: int | None, tier_value: int | None) -> int | None:
             """Resolve value: org override takes precedence, then tier default."""
@@ -138,6 +156,14 @@ class TierService(BaseService):
             max_concurrent_actions=resolve(
                 org_max_concurrent_actions,
                 tier.max_concurrent_actions,
+            ),
+            max_concurrent_tool_calls=resolve(
+                org_max_concurrent_tool_calls,
+                tier.max_concurrent_tool_calls,
+            ),
+            max_concurrent_agent_turns=resolve(
+                org_max_concurrent_agent_turns,
+                tier.max_concurrent_agent_turns,
             ),
         )
 
@@ -164,7 +190,7 @@ class TierService(BaseService):
         def resolve_entitlement(key: str, default: bool = False) -> bool:
             """Resolve entitlement: org override takes precedence, then tier default."""
             if key in overrides:
-                return overrides[key]
+                return overrides[key]  # ty: ignore[non-literal-typed-dict-key]
             return tier_entitlements.get(key, default)
 
         return EffectiveEntitlements(
@@ -176,7 +202,6 @@ class TierService(BaseService):
             service_accounts=resolve_entitlement("service_accounts"),
             workspace_chat=resolve_entitlement("workspace_chat"),
             multi_workspace=resolve_entitlement("multi_workspace"),
-            watchtower=resolve_entitlement("watchtower"),
             external_secret_stores=resolve_entitlement("external_secret_stores"),
             agent_channels=resolve_entitlement("agent_channels"),
             semantic_search=resolve_entitlement("semantic_search"),
@@ -185,4 +210,44 @@ class TierService(BaseService):
             agent_runtime_preview=resolve_entitlement("agent_runtime_preview"),
             agent_runtime_workflows=resolve_entitlement("agent_runtime_workflows"),
             agent_channels_preview=resolve_entitlement("agent_channels_preview"),
+            object_triggers=resolve_entitlement("object_triggers"),
+            trigger_targets=resolve_entitlement("trigger_targets"),
+            table_triggers=resolve_entitlement("table_triggers"),
+            custom_branding=resolve_entitlement("custom_branding"),
+            custom_views=resolve_entitlement("custom_views"),
         )
+
+
+class OrgLimitsService(BaseOrgService):
+    """Reads the current organization's limits for its members."""
+
+    service_name = "org_limits"
+
+    @require_scope("org:read")
+    async def get_limits(self) -> OrganizationLimitsRead:
+        """Get each concurrency limit with its observed usage.
+
+        Usage that can't be read is reported as unknown, never as zero.
+        """
+        limits = await TierService(self.session).get_effective_limits(
+            self.organization_id
+        )
+        usage = await read_concurrency_usage(self.organization_id, limits)
+        values = {
+            ConcurrencyLimitName.MAX_CONCURRENT_WORKFLOWS: limits.max_concurrent_workflows,
+            ConcurrencyLimitName.MAX_CONCURRENT_ACTIONS: limits.max_concurrent_actions,
+            ConcurrencyLimitName.MAX_CONCURRENT_TOOL_CALLS: limits.max_concurrent_tool_calls,
+            ConcurrencyLimitName.MAX_CONCURRENT_AGENT_TURNS: limits.max_concurrent_agent_turns,
+        }
+        concurrency: list[ConcurrencyLimitRead] = []
+        for name in ConcurrencyLimitName:
+            observed = usage.get(name)
+            concurrency.append(
+                ConcurrencyLimitRead(
+                    name=name,
+                    limit=values[name],
+                    in_use=observed.in_use if observed else None,
+                    observed_at=observed.observed_at if observed else None,
+                )
+            )
+        return OrganizationLimitsRead(concurrency=concurrency)

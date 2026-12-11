@@ -1,0 +1,64 @@
+type: action
+definition:
+  title: List firewalls
+  description: List the firewall rules available to the specified project.
+  display_group: Google Compute Engine
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/firewalls/list
+  namespace: tools.google_compute_engine
+  name: list_firewalls
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    filter:
+      type: str | None
+      description: >-
+        A filter expression that filters resources listed in the response. Most Compute resources
+        support two types of filter expressions: expressions that support regular expressions
+        and expressions that follow API improvement proposal AIP-160. These two types of filter
+        expressions cannot be mixed in one request.
+      default: null
+    maxResults:
+      type: int | None
+      description: >-
+        The maximum number of results per page that should be returned. If the number of available
+        results is larger than `maxResults`, Compute Engine returns a `nextPageToken` that
+        can be used to get the next page of results in subsequent list requests. Acceptable
+        values are `0` to `500`, inclusive. (Default: `500`)
+      default: null
+    orderBy:
+      type: str | None
+      description: >-
+        Sorts list results by a certain order. By default, results are returned in alphanumerical
+        order based on the resource name. You can also sort results in descending order based
+        on the creation timestamp using `orderBy="creationTimestamp desc"`.
+      default: null
+    pageToken:
+      type: str | None
+      description: >-
+        Specifies a page token to use. Set `pageToken` to the `nextPageToken` returned by
+        a previous list request to get the next page of results.
+      default: null
+  steps:
+    - ref: list_firewalls
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: firewalls
+        method_name: list
+        params:
+          project: ${{ inputs.project }}
+          filter: ${{ inputs.filter }}
+          maxResults: ${{ inputs.maxResults }}
+          orderBy: ${{ inputs.orderBy }}
+          pageToken: ${{ inputs.pageToken }}
+  returns: ${{ steps.list_firewalls.result }}

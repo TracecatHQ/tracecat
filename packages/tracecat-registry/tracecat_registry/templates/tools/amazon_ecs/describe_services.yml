@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: Describe services
+  description: Describe the specified services running in an ECS cluster.
+  display_group: Amazon ECS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ecs/client/describe_services.html
+  namespace: tools.amazon_ecs
+  name: describe_services
+  expects:
+    services:
+      type: list[str]
+      description: >-
+        A list of services to describe. You may specify up to 10 services to describe in a
+        single operation.
+    cluster:
+      type: str | None
+      description: >-
+        The short name or full Amazon Resource Name (ARN)the cluster that hosts the service
+        to describe. If you do not specify a cluster, the default cluster is assumed.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_services
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ecs
+        method_name: describe_services
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          services: ${{ inputs.services }}
+          cluster: ${{ inputs.cluster }}
+  returns: ${{ steps.describe_services.result }}

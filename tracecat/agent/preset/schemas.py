@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from tracecat.agent.skill.schemas import SkillName
+from tracecat.agent.resources.enums import ResourceAccess
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.subagents import AgentSubagentsConfig, has_manual_tool_approvals
-from tracecat.agent.types import AgentConfig, OutputType
+from tracecat.agent.types import OutputType
 from tracecat.core.schemas import Schema
 from tracecat.identifiers import WorkspaceID
 from tracecat.identifiers.workflow import WorkflowIDShort
@@ -81,6 +82,46 @@ class AgentPresetSkillBindingRead(Schema):
     skill_version: int
 
 
+MAX_PRESET_RESOURCE_BINDINGS = 32
+"""Most tables and cases one preset can bind."""
+
+
+class AgentPresetResourceToolRead(Schema):
+    """One tool generated for a bound table or case."""
+
+    name: str = Field(description="Tool name, the `tool_approvals` key.")
+    operation: str
+    access: ResourceAccess = Field(description="Access the binding needs for it.")
+    action: str = Field(description="Registry action the tool runs.")
+    requires_approval: bool = Field(
+        description="Registry default for `action`; rules in `tool_approvals` "
+        "for `rule_names`, then `action`, take precedence."
+    )
+    rule_names: list[str] = Field(
+        description="`tool_approvals` keys that govern this tool, highest "
+        "precedence first: `name`, then stored older names of the same tool. "
+        "The first with a rule wins."
+    )
+
+
+class AgentPresetResourceBindingRead(ResourceBinding):
+    """A table or case bound to a preset, with its current name and tools."""
+
+    name: str | None = Field(
+        default=None,
+        description="Table name, or case short ID; null, with no tools, when "
+        "the caller cannot read the resource.",
+    )
+    tools: list[AgentPresetResourceToolRead]
+
+
+class AgentPresetSkillResourceBindingRead(AgentPresetResourceBindingRead):
+    """A table or case an attached skill declares, resolved in this workspace."""
+
+    skill_id: uuid.UUID
+    skill_name: str
+
+
 class AgentPresetSkillBindingChange(BaseModel):
     """Diff entry for skill binding changes between preset versions."""
 
@@ -109,13 +150,41 @@ PresetModelWriteField = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
 ]
 
+# Stored in both `model_name` and `model_provider` when a preset inherits the
+# organization default model. The pair is the only stored fact: API responses,
+# Git sync exports and diffs derive `inherit_default_model` from it and report
+# the model fields as None.
+INHERITED_MODEL_SENTINEL = "__workspace_default__"
+
+
+def is_inherited_model(model_name: str | None, model_provider: str | None) -> bool:
+    """Return whether a stored model pair means "inherit the default model".
+
+    Both fields must hold the sentinel. A row with the sentinel in only one
+    field is not inheriting, and run resolution rejects it.
+    """
+    return (
+        model_name == INHERITED_MODEL_SENTINEL
+        and model_provider == INHERITED_MODEL_SENTINEL
+    )
+
+
+def exposed_preset_model_field(
+    value: str | None, *, inherit_default_model: bool
+) -> str | None:
+    """Hide the DB compatibility sentinel when ``inherit_default_model`` is true."""
+    if inherit_default_model:
+        return None
+    return value
+
 
 class AgentPresetExecutionConfig(Schema):
     """Execution fields that define a preset version."""
 
     instructions: str | None = Field(default=None)
-    model_name: PresetModelField
-    model_provider: PresetModelField
+    inherit_default_model: bool = Field(default=False)
+    model_name: PresetModelField | None = Field(default=None)
+    model_provider: PresetModelField | None = Field(default=None)
     catalog_id: uuid.UUID | None = Field(default=None)
     base_url: str | None = Field(default=None, max_length=500)
     output_type: OutputType | None = Field(default=None)
@@ -124,19 +193,37 @@ class AgentPresetExecutionConfig(Schema):
     tool_approvals: dict[str, bool] | None = Field(default=None)
     tool_tunnels: dict[str, str] | None = Field(default=None)
     mcp_integrations: list[str] | None = Field(default=None)
-    library_skills: list[str] | None = Field(default=None)
     agents: AgentSubagentsConfig = Field(default_factory=AgentSubagentsConfig)
     retries: int = Field(default=3, ge=0)
     enable_thinking: bool = Field(default=True)
     enable_internet_access: bool = Field(default=False)
+
+    @model_validator(mode="after")
+    def normalize_inherited_model_fields(self) -> AgentPresetExecutionConfig:
+        # Read models are built from stored rows, so derive the flag from the
+        # sentinel pair. Never raise here: a bad row must not break a list.
+        if self.inherit_default_model or is_inherited_model(
+            self.model_name, self.model_provider
+        ):
+            self.inherit_default_model = True
+            self.model_name = None
+            self.model_provider = None
+        elif (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            self.model_name = None
+            self.model_provider = None
+        return self
 
 
 class AgentPresetExecutionConfigWrite(Schema):
     """Write-time execution validation for mutable preset fields."""
 
     instructions: str | None = Field(default=None)
-    model_name: PresetModelWriteField
-    model_provider: PresetModelWriteField
+    inherit_default_model: bool = Field(default=False)
+    model_name: PresetModelWriteField | None = Field(default=None)
+    model_provider: PresetModelWriteField | None = Field(default=None)
     catalog_id: uuid.UUID | None = Field(default=None)
     base_url: str | None = Field(default=None, max_length=500)
     output_type: OutputType | None = Field(default=None)
@@ -145,11 +232,41 @@ class AgentPresetExecutionConfigWrite(Schema):
     tool_approvals: dict[str, bool] | None = Field(default=None)
     tool_tunnels: dict[str, str] | None = Field(default=None)
     mcp_integrations: list[str] | None = Field(default=None)
-    library_skills: list[SkillName] | None = Field(default=None)
     agents: AgentSubagentsConfig = Field(default_factory=AgentSubagentsConfig)
     retries: int = Field(default=3, ge=0)
     enable_thinking: bool = Field(default=True)
     enable_internet_access: bool = Field(default=False)
+
+    @model_validator(mode="after")
+    def validate_model_inheritance(self) -> AgentPresetExecutionConfigWrite:
+        if self.inherit_default_model:
+            if any(
+                value is not None
+                for value in (
+                    self.model_name,
+                    self.model_provider,
+                    self.catalog_id,
+                    self.base_url,
+                )
+            ):
+                raise ValueError(
+                    "model_name, model_provider, catalog_id, and base_url cannot "
+                    "be set when inherit_default_model is true"
+                )
+            return self
+        if self.model_name is None or self.model_provider is None:
+            raise ValueError(
+                "model_name and model_provider are required when "
+                "inherit_default_model is false"
+            )
+        if (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            raise ValueError(
+                f"{INHERITED_MODEL_SENTINEL!r} is reserved for inherited default models"
+            )
+        return self
 
 
 class AgentPresetBase(AgentPresetExecutionConfigWrite):
@@ -158,6 +275,9 @@ class AgentPresetBase(AgentPresetExecutionConfigWrite):
     description: str | None = Field(default=None, max_length=1000)
     use_in_chat: bool = Field(default=False)
     skills: list[AgentPresetSkillBindingBase] | None = Field(default=None)
+    resource_bindings: list[ResourceBinding] | None = Field(
+        default=None, max_length=MAX_PRESET_RESOURCE_BINDINGS
+    )
 
 
 class AgentPresetCreate(AgentPresetBase):
@@ -181,6 +301,7 @@ class AgentPresetUpdate(BaseModel):
     slug: PresetSlug | None = None
     description: str | None = Field(default=None, max_length=1000)
     instructions: str | None = Field(default=None)
+    inherit_default_model: bool | None = Field(default=None)
     model_name: PresetModelWriteField | None = None
     model_provider: PresetModelWriteField | None = None
     catalog_id: uuid.UUID | None = None
@@ -191,17 +312,21 @@ class AgentPresetUpdate(BaseModel):
     tool_approvals: dict[str, bool] | None = Field(default=None)
     tool_tunnels: dict[str, str] | None = Field(default=None)
     mcp_integrations: list[str] | None = Field(default=None)
-    library_skills: list[SkillName] | None = Field(default=None)
     agents: AgentSubagentsConfig | None = Field(default=None)
     retries: int | None = Field(default=None, ge=0)
     enable_thinking: bool | None = Field(default=None)
     enable_internet_access: bool | None = Field(default=None)
     skills: list[AgentPresetSkillBindingBase] | None = Field(default=None)
+    resource_bindings: list[ResourceBinding] | None = Field(
+        default=None, max_length=MAX_PRESET_RESOURCE_BINDINGS
+    )
+    """Replaces the preset's bound tables and cases; omit to keep them."""
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> AgentPresetUpdate:
         non_nullable = {
             "use_in_chat": self.use_in_chat,
+            "inherit_default_model": self.inherit_default_model,
             "retries": self.retries,
             "enable_thinking": self.enable_thinking,
             "enable_internet_access": self.enable_internet_access,
@@ -211,6 +336,26 @@ class AgentPresetUpdate(BaseModel):
                 raise ValueError(
                     f"{field_name} cannot be null; omit the field to leave it unchanged"
                 )
+        if self.inherit_default_model is True and any(
+            value is not None
+            for value in (
+                self.model_name,
+                self.model_provider,
+                self.catalog_id,
+                self.base_url,
+            )
+        ):
+            raise ValueError(
+                "model_name, model_provider, catalog_id, and base_url cannot "
+                "be set when inherit_default_model is true"
+            )
+        if (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            raise ValueError(
+                f"{INHERITED_MODEL_SENTINEL!r} is reserved for inherited default models"
+            )
         return self
 
 
@@ -257,8 +402,9 @@ class AgentPresetReadMinimal(Schema):
     slug: str
     description: str | None
     use_in_chat: bool = Field(default=False)
-    model_provider: str
-    model_name: str
+    inherit_default_model: bool = Field(default=False)
+    model_provider: str | None = None
+    model_name: str | None = None
     folder_id: uuid.UUID | None = None
     tags: list[TagRead] = Field(default_factory=list)
     current_version_id: uuid.UUID | None = None
@@ -273,6 +419,23 @@ class AgentPresetReadMinimal(Schema):
     )
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def normalize_inherited_model_fields(self) -> AgentPresetReadMinimal:
+        # Derived from the stored sentinel pair; never raises (see above).
+        if self.inherit_default_model or is_inherited_model(
+            self.model_name, self.model_provider
+        ):
+            self.inherit_default_model = True
+            self.model_name = None
+            self.model_provider = None
+        elif (
+            self.model_name == INHERITED_MODEL_SENTINEL
+            or self.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            self.model_name = None
+            self.model_provider = None
+        return self
 
 
 def build_agent_preset_read_minimal(
@@ -398,6 +561,44 @@ class AgentPresetToolPolicyRead(Schema):
     has_approvals: bool = False
     blocked_tools: list[PresetToolSourceRead] = Field(default_factory=list)
     internet_sources: list[PresetToolSourceRead] = Field(default_factory=list)
+    resource_tool_count: int = Field(
+        default=0,
+        description="Tools generated for bound tables and cases, including skills'.",
+    )
+
+
+class AgentPresetChannelTool(Schema):
+    """One tool an agent's channel connection grants."""
+
+    name: str
+    title: str
+    description: str
+    requires_approval: bool = Field(
+        description="Default when `tool_approvals` has no rule for `name`."
+    )
+
+
+class AgentPresetChannelToolGroup(Schema):
+    """Tools one provider connection grants the agent in channel conversations."""
+
+    provider: str = Field(description="Provider id, such as `slack`.")
+    title: str = Field(description="Provider display name.")
+    label: str = Field(description="Which connection, such as `as @Tracecat`.")
+    tools: list[AgentPresetChannelTool]
+    supersedes: list[str] = Field(
+        default_factory=list,
+        description="Registry action namespaces the agent does not use while connected.",
+    )
+
+
+class AgentPresetChannelToolsRead(Schema):
+    """Tools granted by the agent's channel connections; empty when it has none."""
+
+    groups: list[AgentPresetChannelToolGroup] = Field(default_factory=list)
+    failed_plugins: list[str] = Field(
+        default_factory=list,
+        description="Plugins that failed to load or answer; their groups are missing.",
+    )
 
 
 class AgentPresetToolPolicyPreview(Schema):
@@ -408,6 +609,7 @@ class AgentPresetToolPolicyPreview(Schema):
     mcp_integrations: list[str] = Field(default_factory=list)
     skill_ids: list[uuid.UUID] = Field(default_factory=list)
     tool_approvals: dict[str, bool] = Field(default_factory=dict)
+    resource_bindings: list[ResourceBinding] = Field(default_factory=list)
 
 
 class AgentPresetRead(AgentPresetExecutionConfig):
@@ -425,41 +627,17 @@ class AgentPresetRead(AgentPresetExecutionConfig):
     current_version_id: uuid.UUID | None = None
     folder_id: uuid.UUID | None = None
     skills: list[AgentPresetSkillBindingRead] = Field(default_factory=list)
+    resource_bindings: list[AgentPresetResourceBindingRead] = Field(
+        default_factory=list
+    )
+    skill_resource_bindings: list[AgentPresetSkillResourceBindingRead] = Field(
+        default_factory=list,
+        description="Tables and cases the attached skills declare; read-only.",
+    )
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
-
-    def to_agent_config(self) -> AgentConfig:
-        """Convert the preset into an executable agent configuration."""
-
-        return AgentConfig(
-            model_name=self.model_name,
-            model_provider=self.model_provider,
-            catalog_id=self.catalog_id,
-            base_url=self.base_url,
-            instructions=self.instructions,
-            output_type=self.output_type,
-            actions=self.actions,
-            namespaces=self.namespaces,
-            tool_approvals=self.tool_approvals,
-            tool_tunnels=self.tool_tunnels,
-            agents=self.agents,
-            retries=self.retries,
-            enable_thinking=self.enable_thinking,
-            enable_internet_access=self.enable_internet_access,
-            library_skills=self.library_skills,
-        )
-
-
-class AgentPresetWithConfig(AgentPresetRead):
-    """Agent preset with the resolved configuration attached."""
-
-    config: AgentConfig
-
-    @classmethod
-    def from_preset(cls, preset: AgentPresetRead) -> AgentPresetWithConfig:
-        return cls(**preset.model_dump(), config=preset.to_agent_config())
 
 
 class AgentPresetVersionReadMinimal(Schema):
@@ -495,6 +673,13 @@ class AgentPresetVersionRead(AgentPresetExecutionConfig):
     )
     skills: list[AgentPresetSkillBindingRead] = Field(default_factory=list)
     restore_skills: list[AgentPresetSkillBindingRead]
+    resource_bindings: list[AgentPresetResourceBindingRead] = Field(
+        default_factory=list
+    )
+    skill_resource_bindings: list[AgentPresetSkillResourceBindingRead] = Field(
+        default_factory=list,
+        description="Tables and cases the attached skills declare; read-only.",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -549,3 +734,33 @@ class AgentPresetVersionDiff(BaseModel):
     tool_tunnel_changes: list[ToolTunnelFieldChange] = Field(default_factory=list)
     skill_changes: list[AgentPresetSkillBindingChange] = Field(default_factory=list)
     total_changes: int = 0
+
+
+type AgentPresetApproverKind = Literal["user", "group", "role"]
+
+# Cap on a preset's total grants and on one request body; far above any org's headcount.
+MAX_AGENT_PRESET_APPROVERS = 10_000
+
+
+class AgentPresetApproverRef(BaseModel):
+    """A user, group, or role named as an approver."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: AgentPresetApproverKind
+    id: uuid.UUID
+
+
+class AgentPresetApproverRead(AgentPresetApproverRef):
+    """An approver or approver option with its display name."""
+
+    name: str
+    email: str | None = Field(default=None, description="Set for users only.")
+
+
+class AgentPresetApproversUpdate(BaseModel):
+    """Approvers to add to or remove from a preset; repeats collapse to one."""
+
+    approvers: list[AgentPresetApproverRef] = Field(
+        max_length=MAX_AGENT_PRESET_APPROVERS
+    )

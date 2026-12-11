@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -20,6 +22,9 @@ from tracecat.agent.gateway_providers import resolve_gateway_provider_config
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import mint_llm_token
+from tracecat.agent.usage.parsers import usage_from_chat_completions
+from tracecat.agent.usage.service import record_llm_usage
+from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageClaim
 from tracecat.auth.types import Role
 from tracecat.exceptions import (
     TracecatAuthorizationError,
@@ -34,25 +39,31 @@ class LLMCompletionError(RuntimeError):
     """Raised when a lightweight LLM completion request fails."""
 
 
-async def complete(
+@dataclass(frozen=True, slots=True)
+class ResolvedCompletionTarget:
+    """Resolved default model routing and credentials for a lightweight completion.
+
+    Built while a DB session is open so callers can close and release the DB
+    connection before awaiting the outbound LLM HTTP request.
+    """
+
+    model_name: str
+    model_provider: str
+    catalog_id: uuid.UUID | None
+    passthrough: bool
+    base_url: str | None = None
+    api_key: str | None = field(default=None, repr=False)
+
+
+async def resolve_default_model_target(
     *,
-    prompt: str,
-    system_prompt: str,
     session: AsyncSession,
     role: Role,
-    max_tokens: int | None = None,
-    timeout_seconds: float = 8.0,
-) -> str:
-    """Single-turn LLM completion against the org's default model.
-
-    Resolves the default model and credentials internally. Routes through
-    LiteLLM (normal) or directly to the upstream (passthrough). Returns
-    the raw text content.
+) -> ResolvedCompletionTarget:
+    """Resolve the org's default model and credentials using ``session``.
 
     Raises:
-        LLMCompletionError: If the provider request fails, returns an
-            unexpected response, the model configuration is invalid, or the
-            workspace lacks access to the model.
+        LLMCompletionError: If the workspace lacks access to the default model.
         TracecatNotFoundError: If the default model or credentials are missing.
     """
     svc = AgentManagementService(session, role)
@@ -78,44 +89,85 @@ async def complete(
     if not creds:
         raise TracecatNotFoundError("No credentials for default model")
 
+    gateway_runtime = resolve_gateway_provider_config(
+        model_selection.model_provider, creds
+    )
+    if gateway_runtime is not None and gateway_runtime.passthrough:
+        return ResolvedCompletionTarget(
+            model_name=gateway_runtime.model_name or model_selection.model_name,
+            model_provider=model_selection.model_provider,
+            catalog_id=model_selection.catalog_id,
+            passthrough=True,
+            base_url=gateway_runtime.base_url,
+            api_key=gateway_runtime.api_key,
+        )
+    return ResolvedCompletionTarget(
+        model_name=model_selection.model_name,
+        model_provider=model_selection.model_provider,
+        catalog_id=model_selection.catalog_id,
+        passthrough=False,
+    )
+
+
+async def complete_with_target(
+    *,
+    target: ResolvedCompletionTarget,
+    prompt: str,
+    system_prompt: str,
+    role: Role,
+    agent_session_id: uuid.UUID,
+    max_tokens: int | None = None,
+    timeout_seconds: float = 8.0,
+) -> str:
+    """Execute a single-turn LLM completion against a pre-resolved target.
+
+    Holds no database session during the provider call; callers should release
+    theirs first. Passthrough usage is then recorded in a short session of its own.
+
+    Raises:
+        LLMCompletionError: If the provider request fails, returns an
+            unexpected response, or the model configuration is invalid.
+        TracecatAuthorizationError: If ``role`` has no workspace or
+            organization ID.
+    """
+    if role.workspace_id is None:
+        raise TracecatAuthorizationError("Role has no workspace_id")
+    if role.organization_id is None:
+        raise TracecatAuthorizationError("Role has no organization_id")
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": prompt},
     ]
-    gateway_runtime = resolve_gateway_provider_config(
-        model_selection.model_provider, creds
-    )
-
+    usage_claim = LLMUsageClaim(user_id=role.user_id)
     try:
         async with asyncio.timeout(timeout_seconds):
-            if gateway_runtime is not None and gateway_runtime.passthrough:
-                resp = await _call_passthrough(
+            if target.passthrough:
+                resp, usage = await _call_passthrough(
                     messages=messages,
-                    model_name=gateway_runtime.model_name or model_selection.model_name,
-                    base_url=gateway_runtime.base_url,
-                    api_key=gateway_runtime.api_key,
+                    model_name=target.model_name,
+                    base_url=target.base_url,
+                    api_key=target.api_key,
                     max_tokens=max_tokens,
                     timeout_seconds=timeout_seconds,
                 )
             else:
-                if role.workspace_id is None:
-                    raise TracecatAuthorizationError("Role has no workspace_id")
-                if role.organization_id is None:
-                    raise TracecatAuthorizationError("Role has no organization_id")
                 token = mint_llm_token(
                     workspace_id=role.workspace_id,
                     organization_id=role.organization_id,
-                    session_id=uuid.uuid4(),
-                    model=get_litellm_route_model(
-                        model_name=model_selection.model_name,
-                        model_provider=model_selection.model_provider,
-                        passthrough=False,
-                    ),
-                    provider=model_selection.model_provider,
-                    catalog_id=model_selection.catalog_id,
+                    session_id=agent_session_id,
+                    model=target.model_name,
+                    provider=target.model_provider,
+                    catalog_id=target.catalog_id,
+                    usage=usage_claim,
                 )
+                usage = None
                 resp = await _call_litellm(
                     messages=messages,
+                    model=get_litellm_route_model(
+                        model_name=target.model_name,
+                        model_provider=target.model_provider,
+                        passthrough=False,
+                    ),
                     token=token,
                     max_tokens=max_tokens,
                     timeout_seconds=timeout_seconds,
@@ -134,17 +186,69 @@ async def complete(
         detail = str(e) or "model configuration failed validation"
         raise LLMCompletionError(f"LLM model configuration is invalid: {detail}") from e
 
+    if usage is not None:
+        # Managed calls are recorded by the gateway from the minted token.
+        await record_llm_usage(
+            usage_claim.attribution(
+                session_id=agent_session_id,
+                workspace_id=role.workspace_id,
+                organization_id=role.organization_id,
+            ),
+            service_id=role.service_id,
+            target=LLMCallTarget(
+                model_provider=target.model_provider,
+                model_name=target.model_name,
+                catalog_id=target.catalog_id,
+            ),
+            usage=usage,
+        )
     return resp
+
+
+async def complete(
+    *,
+    prompt: str,
+    system_prompt: str,
+    session: AsyncSession,
+    role: Role,
+    agent_session_id: uuid.UUID,
+    max_tokens: int | None = None,
+    timeout_seconds: float = 8.0,
+) -> str:
+    """Single-turn LLM completion against the org's default model.
+
+    Resolves the default model and credentials internally. Routes through
+    LiteLLM (normal) or directly to the upstream (passthrough). Returns
+    the raw text content. Usage is recorded against ``agent_session_id``.
+
+    Raises:
+        LLMCompletionError: If the provider request fails, returns an
+            unexpected response, the model configuration is invalid, or the
+            workspace lacks access to the model.
+        TracecatNotFoundError: If the default model or credentials are missing.
+    """
+    target = await resolve_default_model_target(session=session, role=role)
+    return await complete_with_target(
+        target=target,
+        prompt=prompt,
+        system_prompt=system_prompt,
+        role=role,
+        agent_session_id=agent_session_id,
+        max_tokens=max_tokens,
+        timeout_seconds=timeout_seconds,
+    )
 
 
 async def _call_litellm(
     *,
     messages: list[dict[str, str]],
+    model: str,
     token: str,
     max_tokens: int | None,
     timeout_seconds: float,
 ) -> str:
-    body: dict[str, Any] = {"messages": messages}
+    # The gateway replaces ``model`` with the token's; it names LiteLLM's route.
+    body: dict[str, Any] = {"model": model, "messages": messages}
     if max_tokens is not None:
         body["max_tokens"] = max_tokens
     async with httpx.AsyncClient(timeout=timeout_seconds) as client:
@@ -154,7 +258,8 @@ async def _call_litellm(
             json=body,
         )
         resp.raise_for_status()
-    return _extract_chat_completion_content(resp)
+    content, _ = _read_chat_completion(resp)
+    return content
 
 
 async def _call_passthrough(
@@ -165,7 +270,8 @@ async def _call_passthrough(
     api_key: str | None,
     max_tokens: int | None,
     timeout_seconds: float,
-) -> str:
+) -> tuple[str, LLMUsage | None]:
+    """Return the completion text and the response's usage, if reported."""
     if not base_url:
         raise TracecatValidationError("Passthrough base URL is required")
     headers: dict[str, str] = {}
@@ -186,15 +292,24 @@ async def _call_passthrough(
             json=body,
         )
         resp.raise_for_status()
-    return _extract_chat_completion_content(resp)
+    content, usage = _read_chat_completion(resp)
+    if usage is None:
+        return content, None
+    return content, usage_from_chat_completions(usage)
 
 
-def _extract_chat_completion_content(resp: httpx.Response) -> str:
+def _read_chat_completion(
+    resp: httpx.Response,
+) -> tuple[str, Mapping[str, Any] | None]:
+    """Return a chat completion's text content and ``usage`` object, if any."""
     try:
         data = resp.json()
         content = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError, ValueError) as e:
         raise LLMCompletionError("LLM completion response was malformed") from e
+    if content is None:
+        content = ""
     if not isinstance(content, str):
         raise LLMCompletionError("LLM completion response content was not text")
-    return content
+    usage = data.get("usage")
+    return content, usage if isinstance(usage, dict) else None

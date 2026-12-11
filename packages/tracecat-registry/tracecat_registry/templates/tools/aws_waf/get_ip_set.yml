@@ -1,0 +1,57 @@
+type: action
+definition:
+  title: Get IP set
+  description: >-
+    Retrieves the specified IPSet.
+  display_group: AWS WAF
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/get_ip_set.html
+  namespace: tools.aws_waf
+  name: get_ip_set
+  expects:
+    Name:
+      type: str
+      description: >-
+        The name of the IP set. You cannot change the name of an IPSet after you create
+        it.
+    Scope:
+      type: str
+      description: >-
+        Specifies whether this is for a global resource type, such as a Amazon
+        CloudFront distribution. For an Amplify application, use `CLOUDFRONT`. To work
+        with CloudFront, you must also specify the Region US East (N. Virginia) with
+        region_name `us-east-1`. Valid values: `CLOUDFRONT`, `REGIONAL`.
+    Id:
+      type: str
+      description: >-
+        A unique identifier for the set. This ID is returned in the responses to create
+        and list commands. You provide it to operations like update and delete.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: get_ip_set
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: wafv2
+        method_name: get_ip_set
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          Name: ${{ inputs.Name }}
+          Scope: ${{ inputs.Scope }}
+          Id: ${{ inputs.Id }}
+  returns: ${{ steps.get_ip_set.result }}

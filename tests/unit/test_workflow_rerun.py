@@ -296,7 +296,7 @@ async def test_scheduler_does_not_apply_fixed_result_when_run_if_skips() -> None
         return False
 
     # Expression evaluation needs the workflow event loop.
-    scheduler.resolve_expression = resolve_expression  # type: ignore[method-assign]
+    scheduler.resolve_expression = resolve_expression  # type: ignore[method-assign]  # ty: ignore[invalid-assignment]
     await scheduler.start()
     assert sorted(executed) == ["a", "c"]
     assert scheduler.applied_fixed_refs == []

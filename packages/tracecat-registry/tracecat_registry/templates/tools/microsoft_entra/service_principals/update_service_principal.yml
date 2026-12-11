@@ -1,0 +1,71 @@
+type: action
+definition:
+  title: Update service principal
+  description: >-
+    Create a new servicePrincipal object if it doesn't exist, or update the properties of an
+    existing servicePrincipal object. Least privileged Microsoft Graph permission:
+    Application.ReadWrite.All.
+  display_group: Microsoft Entra
+  doc_url: https://learn.microsoft.com/en-us/graph/api/serviceprincipal-update?view=graph-rest-1.0
+  namespace: tools.microsoft_entra
+  name: update_service_principal
+  secrets:
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: microsoft_entra
+      grant_type: client_credentials
+      optional: true
+  expects:
+    servicePrincipal_id:
+      type: str
+      description: >-
+        The unique identifier of servicePrincipal.
+    payload:
+      # Generic: PATCH treats an explicit null as clearing the property, and a literal payload
+      # map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. Documented fields for PATCH
+        /servicePrincipals/{servicePrincipal-id}: `id`, `@odata.type`, `deletedDateTime`,
+        `accountEnabled`, `addIns`, `alternativeNames`, `appDescription`, `appDisplayName`,
+        `appId`, `applicationTemplateId`, `appOwnerOrganizationId`, `appRoleAssignmentRequired`,
+        `appRoles`, `createdByAppId`, `customSecurityAttributes`, `description`,
+        `disabledByMicrosoftStatus`, `displayName`, `homepage`, `info`, `isDisabled`,
+        `keyCredentials`, `loginUrl`, `logoutUrl`, `notes`, `notificationEmailAddresses`,
+        `oauth2PermissionScopes`, `passwordCredentials`, `preferredSingleSignOnMode`,
+        `preferredTokenSigningKeyThumbprint`, `replyUrls`,
+        `resourceSpecificApplicationPermissions`, `samlSingleSignOnSettings`,
+        `servicePrincipalNames`, `servicePrincipalType`, `signInAudience`, `tags`,
+        `tokenEncryptionKeyId`, `verifiedPublisher`, `appManagementPolicies`,
+        `appRoleAssignedTo`, `appRoleAssignments`, `claimsMappingPolicies`, `createdObjects`,
+        `delegatedPermissionClassifications`, `endpoints`, `federatedIdentityCredentials`,
+        `homeRealmDiscoveryPolicies`, `lifecycle`, `memberOf`, `oauth2PermissionGrants`,
+        `ownedObjects`, `owners`, `remoteDesktopSecurityConfiguration`, `synchronization`,
+        `tokenIssuancePolicies`, `tokenLifetimePolicies`, `transitiveMemberOf`. For example,
+        `{"accountEnabled": false}` disables sign-in for the service principal.
+    base_url:
+      type: str | None
+      description: >-
+        Microsoft Graph host, without the API version. If omitted, uses the workspace variable
+        `microsoft_entra.base_url`, then https://graph.microsoft.com. National clouds:
+        https://graph.microsoft.us (US Government L4) and https://dod-graph.microsoft.us (US
+        Government L5 DOD).
+      default: null
+    api_version:
+      type: str
+      description: >-
+        Microsoft Graph API version.
+      default: v1.0
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.microsoft_entra.base_url || "https://graph.microsoft.com" }}/${{ inputs.api_version }}/servicePrincipals/${{ FN.url_encode(inputs.servicePrincipal_id) }}
+        method: PATCH
+        headers:
+          Authorization: Bearer ${{ SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_USER_TOKEN || SECRETS.microsoft_entra_oauth.MICROSOFT_ENTRA_SERVICE_TOKEN }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

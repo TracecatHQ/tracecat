@@ -135,6 +135,37 @@ async def test_get_action_secrets_passes_sets_to_auth_sandbox(mocker):
     assert call_kwargs["environment"] == "test_env"
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("explicit_env", "expected_env"),
+    [
+        ("environment_a", "environment_a"),
+        ("", ""),
+        (None, "runtime_env"),
+    ],
+)
+async def test_get_action_secrets_uses_explicit_environment(
+    mocker, explicit_env: str | None, expected_env: str
+):
+    """Explicit environment overrides ctx_run, and empty string does not fall back."""
+    mocker.patch(
+        "tracecat.secrets.secrets_manager.get_runtime_env", return_value="runtime_env"
+    )
+    mock_sandbox = mocker.MagicMock()
+    mock_sandbox.secrets = {}
+    mock_sandbox.__aenter__.return_value = mock_sandbox
+    mock_sandbox.__aexit__.return_value = None
+    auth_sandbox_mock = mocker.patch(
+        "tracecat.secrets.secrets_manager.AuthSandbox", return_value=mock_sandbox
+    )
+
+    await secrets_manager.get_action_secrets(
+        secret_exprs=set(), action_secrets=set(), environment=explicit_env
+    )
+
+    assert auth_sandbox_mock.call_args.kwargs["environment"] == expected_env
+
+
 @pytest.mark.parametrize("secret_name", ["aws", "amazon_bedrock"])
 @pytest.mark.anyio
 async def test_get_action_secrets_injects_runtime_aws_external_id(
@@ -1879,7 +1910,8 @@ async def test_loop_context_mints_tunnel_token_per_item(mocker) -> None:
         workspace_id=UUID(int=2),
         gateway_ip="10.0.0.1",
         gateway_port=8080,
-        gateway_key="loop-gateway-key",
+        gateway_key=b"loop-gateway-key",
+        legacy_claims=True,
     )
     resolve_target = mocker.patch.object(
         executor_service,
@@ -2036,5 +2068,5 @@ async def test_get_workspace_variables_sends_no_statements_without_names(
         event.remove(Engine, "before_cursor_execute", record)
 
     assert skipped == 0
-    # RLS set_config twice, then the variable SELECT.
-    assert fetched == 3
+    # RLS set_config once, then the variable SELECT.
+    assert fetched == 2

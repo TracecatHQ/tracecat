@@ -4,16 +4,18 @@ import time
 import uuid
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import orjson
 import pytest
 
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
+from tracecat.agent.stream import connector as stream_connector
 from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.stream.events import (
     StreamDelta,
     StreamEnd,
+    StreamError,
     StreamKeepAlive,
     StreamSessionEvent,
 )
@@ -477,6 +479,136 @@ async def test_stream_events_skips_malformed_session_events_and_unknown_kinds() 
     assert len(events) == 1
     assert isinstance(events[0], StreamDelta)
     assert events[0].event.text == "after"
+
+
+@pytest.mark.anyio
+async def test_stream_events_skips_cache_usage_metadata_without_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warning = MagicMock()
+    monkeypatch.setattr(stream_connector.logger, "warning", warning)
+
+    workspace_id = uuid.uuid4()
+    session_id = uuid.uuid4()
+    stream_name = f"agent-stream:{workspace_id}:{session_id}"
+    cache_payload = {
+        "kind": "pi-cache-usage",
+        "event": {
+            "type": "cache_usage",
+            "call_index": 1,
+            "continuation": False,
+            "usage": {
+                "input": 100,
+                "output": 25,
+                "cacheRead": 500,
+                "cacheWrite": 0,
+            },
+        },
+    }
+    xread = AsyncMock(
+        side_effect=[
+            [(stream_name, [("1-0", {tokens.DATA_KEY: orjson.dumps(cache_payload)})])],
+            [
+                (
+                    stream_name,
+                    [
+                        (
+                            "2-0",
+                            {
+                                tokens.DATA_KEY: orjson.dumps(
+                                    {
+                                        "type": "text_delta",
+                                        "part_id": 0,
+                                        "text": "hello",
+                                    }
+                                )
+                            },
+                        )
+                    ],
+                )
+            ],
+        ]
+    )
+    stream = AgentStream(
+        client=cast(RedisClient, SimpleNamespace(xread=xread)),
+        workspace_id=workspace_id,
+        session_id=session_id,
+    )
+
+    events = [
+        event
+        async for event in stream._stream_events(
+            AsyncMock(side_effect=[False, False, True]), last_id="0-0"
+        )
+    ]
+
+    assert len(events) == 1
+    assert isinstance(events[0], StreamDelta)
+    assert events[0].id == "2-0"
+    assert events[0].event.text == "hello"
+    # Cursor still advances past the skipped metadata record.
+    assert xread.await_args_list[1].kwargs["streams"] == {stream._stream_key: "1-0"}
+    warning.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_stream_events_warns_on_unknown_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warning = MagicMock()
+    monkeypatch.setattr(stream_connector.logger, "warning", warning)
+
+    stream = _stream_with_entries(
+        [
+            ("1-0", {"kind": "some-unknown-kind", "value": 1}),
+            ("2-0", {"unexpected": True}),
+        ]
+    )
+
+    events = [
+        event
+        async for event in stream._stream_events(
+            AsyncMock(side_effect=[False, True]), last_id="0-0"
+        )
+    ]
+
+    assert events == []
+    assert warning.call_args_list == [
+        call(
+            "Invalid stream message",
+            error="Unexpected payload",
+            message_id="1-0",
+        ),
+        call(
+            "Invalid stream message",
+            error="Unexpected payload",
+            message_id="2-0",
+        ),
+    ]
+
+
+@pytest.mark.anyio
+async def test_stream_events_yields_error_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warning = MagicMock()
+    monkeypatch.setattr(stream_connector.logger, "warning", warning)
+
+    stream = _stream_with_entries([("1-0", {"kind": "error", "error": "boom"})])
+
+    events = [
+        event
+        async for event in stream._stream_events(
+            AsyncMock(side_effect=[False, True]), last_id="0-0"
+        )
+    ]
+
+    assert events == [StreamError(error="boom")]
+    warning.assert_called_once_with(
+        "Stream error received",
+        error="boom",
+        message_id="1-0",
+    )
 
 
 @pytest.mark.anyio

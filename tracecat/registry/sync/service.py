@@ -47,7 +47,7 @@ class RegistryActionShadowsBuiltinError(RegistrySyncError):
         self.shadowed_actions = shadowed_actions
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class SyncResult(BaseSyncResult[RegistryVersion]):
     """Result of a registry sync operation."""
 

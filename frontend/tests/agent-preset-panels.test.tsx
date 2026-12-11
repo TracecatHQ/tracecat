@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event"
 import { useEffect, useState } from "react"
 import { useFieldArray, useForm } from "react-hook-form"
 import {
+  type AgentPresetRead,
   type AgentPresetReadMinimal,
   type AgentPresetToolPolicyRead,
   agentPresetsPreviewToolPolicy,
@@ -55,14 +56,6 @@ jest.mock("@/components/editor/codemirror/code-editor", () => ({
   ),
 }))
 jest.mock("@/hooks/use-skills", () => ({ useSkills: jest.fn() }))
-jest.mock("@/hooks/use-skill-library", () => ({
-  useSkillLibrary: () => ({
-    librarySkills: [],
-    librarySkillsIsLoading: false,
-    librarySkillsError: null,
-  }),
-}))
-
 const preset: AgentPresetReadMinimal = {
   id: "preset-example",
   workspace_id: "workspace-example",
@@ -697,17 +690,41 @@ function ConfigurationTestForm({
       mcpIntegrations: ["mcp-example"],
       toolApprovals,
       skills: skillIds.map((skillId) => ({ skillId })),
+      resourceBindings: [],
     },
   })
+  const preset: AgentPresetRead | null =
+    savedSkillIds === undefined
+      ? null
+      : {
+          id: "preset-example",
+          workspace_id: "workspace-example",
+          name: "Example",
+          slug: "example",
+          model_name: "example-model",
+          model_provider: "openai",
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+          namespaces: savedNamespaces,
+          mcp_integrations: ["mcp-example"],
+          skills: savedSkillIds.map((skillId) => ({
+            skill_id: skillId,
+            skill_version_id: `${skillId}-v1`,
+            skill_name: skillId,
+            skill_version: 1,
+          })),
+          resource_bindings: [],
+          tool_policy: {
+            max_tools: 128,
+            skill_actions: ["tools.test.authored", "tools.test.saved"],
+          },
+        }
   return (
     <TooltipProvider>
       <Form {...form}>
         <AgentPresetConfigurationPanel
           workspaceId="workspace-example"
-          savedSkillIds={savedSkillIds}
-          savedNamespaces={savedNamespaces}
-          maxTools={savedSkillIds === undefined ? undefined : 128}
-          savedSkillActions={["tools.test.authored", "tools.test.saved"]}
+          preset={preset}
           form={form}
           isSaving={false}
           registryActions={[
@@ -824,15 +841,16 @@ it("lists ask rules for unlisted tools and clears them", async () => {
   expect(screen.queryByText("Other approval rules")).not.toBeInTheDocument()
 })
 
-it("previews changed skills and removes the group without a request when all skills are removed", async () => {
+it("previews changed skills and removes the group when all skills are removed", async () => {
   const user = userEvent.setup()
   const preview = jest
     .mocked(agentPresetsPreviewToolPolicy)
     .mockClear()
-    .mockResolvedValue({
+    .mockResolvedValueOnce({
       actions: ["tools.test.preview"],
       skill_actions: ["tools.test.preview"],
     })
+    .mockResolvedValueOnce({ actions: [], skill_actions: [], max_tools: 128 })
   renderConfiguration({ savedSkillIds: ["saved-skill"] })
   expect(preview).not.toHaveBeenCalled()
   await user.click(screen.getByRole("button", { name: "Change skills" }))
@@ -845,6 +863,7 @@ it("previews changed skills and removes the group without a request when all ski
         mcp_integrations: ["mcp-example"],
         skill_ids: ["new-skill"],
         tool_approvals: {},
+        resource_bindings: [],
       },
     })
   )
@@ -853,8 +872,10 @@ it("previews changed skills and removes the group without a request when all ski
   expect(within(group).getByText("tools.test.preview")).toBeInTheDocument()
   expect(screen.queryByText("tools.test.saved")).not.toBeInTheDocument()
   await user.click(screen.getByRole("button", { name: "Remove skills" }))
-  expect(screen.queryByText("From skills")).not.toBeInTheDocument()
-  expect(preview).toHaveBeenCalledTimes(1)
+  await waitFor(() =>
+    expect(screen.queryByText("From skills")).not.toBeInTheDocument()
+  )
+  expect(preview).toHaveBeenCalledTimes(2)
   await user.click(screen.getByRole("button", { name: "Add tools" }))
   expect(
     screen.getByText("1 of 128 tools · 1 MCP integration")
@@ -915,6 +936,7 @@ it("previews cleared namespace filters even when skills are unchanged", async ()
       mcp_integrations: ["mcp-example"],
       skill_ids: ["saved-skill"],
       tool_approvals: {},
+      resource_bindings: [],
     },
   })
   expect(screen.queryByText("tools.test.saved")).not.toBeInTheDocument()

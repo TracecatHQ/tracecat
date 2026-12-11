@@ -54,6 +54,7 @@ from tracecat.db.models import (
     CaseCommentMention,
     CaseEvent,
     CaseTriggerOutbox,
+    ResponseAction,
     User,
     Workflow,
 )
@@ -73,14 +74,8 @@ pytestmark = pytest.mark.usefixtures("db")
 
 
 @pytest.fixture(autouse=True)
-def stub_case_duration_sync() -> Iterator[None]:
-    with (
-        patch(
-            "tracecat.cases.events.sync_case_duration",
-            new=AsyncMock(return_value=True),
-        ),
-        patch("tracecat.cases.service.invoke_comment_agent_turns_after_commit"),
-    ):
+def stub_comment_agent_turns() -> Iterator[None]:
+    with patch("tracecat.cases.service.invoke_comment_agent_turns_after_commit"):
         yield
 
 
@@ -253,6 +248,13 @@ async def workflow(session: AsyncSession, svc_role: Role) -> Workflow:
         workspace_id=svc_role.workspace_id,
     )
     session.add(workflow)
+    await session.flush()
+    # Comment commands may only run workflows that are response actions
+    session.add(
+        ResponseAction(
+            workspace_id=svc_role.workspace_id, kind="workflow", workflow_id=workflow.id
+        )
+    )
     await session.commit()
     await session.refresh(workflow)
     return workflow
@@ -270,6 +272,13 @@ async def draft_workflow(session: AsyncSession, svc_role: Role) -> Workflow:
         workspace_id=svc_role.workspace_id,
     )
     session.add(workflow)
+    await session.flush()
+    # Comment commands may only run workflows that are response actions
+    session.add(
+        ResponseAction(
+            workspace_id=svc_role.workspace_id, kind="workflow", workflow_id=workflow.id
+        )
+    )
     await session.commit()
     await session.refresh(workflow)
     return workflow
@@ -1391,10 +1400,8 @@ class TestCaseCommentsService:
                 ),
             )
 
-        # Only the duration sync is deferred; no trigger work runs after commit.
-        assert [getattr(cb, "__qualname__", None) for cb in callbacks] == [
-            "enqueue_case_duration_sync_after_commit.<locals>._publish"
-        ]
+        # No trigger work runs after commit.
+        assert callbacks == []
         rows = (
             await session.scalars(
                 select(CaseTriggerOutbox).where(
@@ -1412,8 +1419,16 @@ class TestCaseCommentsService:
         assert event.data["comment_id"] == str(created_comment.id)
         assert created_comment.workflow_wf_exec_id is not None
         trigger = CaseCommentWorkflowTrigger.model_validate(row.extras)
+        response_action_id = await session.scalar(
+            select(ResponseAction.id).where(
+                ResponseAction.workspace_id == test_case.workspace_id,
+                ResponseAction.workflow_id == workflow.id,
+            )
+        )
+        assert response_action_id is not None
         assert trigger == CaseCommentWorkflowTrigger(
             workflow_id=workflow.id,
+            case_activity_response_action_id=response_action_id,
             wf_exec_id=created_comment.workflow_wf_exec_id,
             comment_id=created_comment.id,
             parent_id=parent_id,

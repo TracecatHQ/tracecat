@@ -35,6 +35,7 @@ from tracecat.agent.sandbox.llm_proxy import (
     _error_object_retry_after,
     _http_error_classification,
 )
+from tracecat.outbound import OutboundRequestDenied
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorKind,
@@ -266,6 +267,31 @@ async def test_anthropic_endpoint_preserves_provider_auth_classification(
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert b"synthetic-sensitive-detail" not in body
+
+
+@pytest.mark.anyio
+async def test_egress_denial_is_not_provider_auth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    response = httpx.Response(
+        403,
+        request=httpx.Request("POST", "https://provider.example.invalid/v1/messages"),
+    )
+    error = PermissionDeniedError(
+        message="Host is not allowed",
+        llm_provider="synthetic-provider",
+        model="synthetic-model",
+        response=response,
+    )
+    # LiteLLM wraps our egress denial (a 403) in PermissionDeniedError.
+    error.__cause__ = OutboundRequestDenied("Host is not allowed")
+
+    failure = await _anthropic_failure(error, monkeypatch)
+
+    classification = _http_error_classification(
+        failure.status_code, route_is_direct=False, body=bytes(failure.body)
+    )
+    assert classification.kind is not RuntimeErrorKind.AGENT_LLM_PROVIDER_AUTH_FAILED
 
 
 @pytest.mark.anyio

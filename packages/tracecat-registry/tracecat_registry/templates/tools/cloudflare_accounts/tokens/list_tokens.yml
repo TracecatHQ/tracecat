@@ -1,0 +1,53 @@
+type: action
+definition:
+  title: List tokens
+  description: >-
+    List Account Owned API tokens created for this account. Callers with
+    `com.cloudflare.api.account.token.list_self` permission only receive tokens they created.
+  display_group: Cloudflare Accounts
+  doc_url: https://developers.cloudflare.com/api/resources/accounts/subresources/tokens/methods/list/
+  namespace: tools.cloudflare_accounts
+  name: list_tokens
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        Account identifier tag.
+    page:
+      type: int | None
+      description: >-
+        Page number of paginated results.
+      default: null
+    per_page:
+      type: int | None
+      description: >-
+        Maximum number of results per page.
+      default: null
+    direction:
+      type: str | None
+      description: >-
+        Direction to order results. Valid values: `asc`, `desc`.
+      default: null
+    include_expired:
+      type: bool | None
+      description: >-
+        When true, includes recently-expired tokens in the response.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/tokens
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        params:
+          page: ${{ inputs.page }}
+          per_page: ${{ inputs.per_page }}
+          direction: ${{ inputs.direction }}
+          include_expired: ${{ inputs.include_expired }}
+  returns: ${{ steps.request.result }}

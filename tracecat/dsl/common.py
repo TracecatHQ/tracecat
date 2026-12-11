@@ -75,6 +75,7 @@ from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.storage.object import CollectionObject, InlineObject, StoredObject
 from tracecat.temporal.codec import decode_payloads
+from tracecat.triggers.chain import TriggerChain
 from tracecat.workflow.actions.schemas import ActionControlFlow
 from tracecat.workflow.executions.enums import (
     ExecutionType,
@@ -967,6 +968,13 @@ class DSLRunArgs(BaseModel):
             "Matching root-scope actions use these instead of executing."
         ),
     )
+    trigger_chain: TriggerChain = Field(
+        default_factory=list,
+        description=(
+            "The triggers that led to this run, oldest first. Read only for a "
+            "run without a parent; a child run takes its parent's chain."
+        ),
+    )
 
     @field_validator("wf_id", mode="before")
     @classmethod
@@ -1500,6 +1508,35 @@ RETRY_POLICIES = {
         # XXX: Do not set max attempts to 0, it will default to unlimited
         maximum_attempts=1,
         non_retryable_error_types=NON_RETRYABLE_ERROR_TYPES,
+    ),
+    "activity:retry_idempotent": RetryPolicy(
+        # Retry transient failures (worker OOMKill/timeout, storage transport
+        # errors) for pure/idempotent DSL activities while failing fast on
+        # user/expression/validation errors.
+        maximum_attempts=3,
+        non_retryable_error_types=NON_RETRYABLE_ERROR_TYPES,
+    ),
+    "activity:retry_rollout": RetryPolicy(
+        # Ride out rolling deploys when a newly added idempotent activity lands
+        # on an older worker that has not registered it yet. Temporal's Python
+        # SDK fails unregistered activities with ApplicationError(type="NotFoundError",
+        # non_retryable=False), which is not in NON_RETRYABLE_ERROR_TYPES.
+        # Backoff: 1+2+4+8+16 + 9*30 = 301s (~5 min) across 15 attempts so
+        # retries survive a rolling worker replacement without retrying real
+        # transient failures forever, while domain/validation errors fail fast.
+        initial_interval=timedelta(seconds=1),
+        backoff_coefficient=2.0,
+        maximum_interval=timedelta(seconds=30),
+        maximum_attempts=15,
+        non_retryable_error_types=NON_RETRYABLE_ERROR_TYPES,
+    ),
+    "activity:platform_retry": RetryPolicy(
+        # Retry transient platform failures (DB/registry outages, rolling-deploy
+        # skew) indefinitely with capped backoff. Non-retryable classification is
+        # owned by explicit typed ApplicationError(non_retryable=True) raises at
+        # activity boundaries rather than non_retryable_error_types.
+        initial_interval=timedelta(seconds=1),
+        maximum_interval=timedelta(seconds=30),
     ),
     "activity:fail_slow": RetryPolicy(maximum_attempts=6),
     "workflow:fail_fast": RetryPolicy(

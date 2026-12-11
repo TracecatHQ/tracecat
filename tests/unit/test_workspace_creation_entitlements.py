@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
 import pytest
@@ -20,6 +21,7 @@ from sqlalchemy.schema import DropSchema
 from tests.database import TEST_DB_CONFIG
 from tracecat import config
 from tracecat.auth.types import Role
+from tracecat.db.engine import AuthSession
 from tracecat.db.models import (
     Organization,
     OrganizationTier,
@@ -30,6 +32,7 @@ from tracecat.db.models import (
 from tracecat.exceptions import EntitlementRequired
 from tracecat.identifiers.workflow import WorkspaceUUID
 from tracecat.tiers import defaults as tier_defaults
+from tracecat.tiers.access import invalidate_org_entitlement_cache
 from tracecat.tiers.enums import Entitlement
 from tracecat.workspaces.schemas import WorkspaceUpdate
 from tracecat.workspaces.service import WorkspaceService
@@ -194,9 +197,22 @@ async def workspace_db(
         poolclass=NullPool,
     )
     workspace_db = WorkspaceDatabase(async_sessionmaker(engine, expire_on_commit=False))
+
+    @asynccontextmanager
+    async def _auth_session_cm() -> AsyncIterator[AuthSession]:
+        async with workspace_db.session_factory() as auth_session:
+            await _set_transaction_timeouts(auth_session)
+            yield AuthSession(auth_session)
+
+    monkeypatch.setattr(
+        "tracecat.tiers.access.get_async_session_auth_context_manager",
+        _auth_session_cm,
+    )
+    invalidate_org_entitlement_cache()
     try:
         yield workspace_db
     finally:
+        invalidate_org_entitlement_cache()
         await workspace_db.cleanup()
         await engine.dispose()
 

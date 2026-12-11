@@ -1,7 +1,9 @@
 "use client"
 
+import { Plus } from "lucide-react"
 import { useMemo, useState } from "react"
-import type { CaseRead, CaseTaskRead, WorkflowReadMinimal } from "@/client"
+import type { CaseRead, CaseTaskRead, ResponseActionRead } from "@/client"
+import { CasePanelEmptyAction } from "@/components/cases/case-panel-empty-action"
 import {
   AddTaskRow,
   CaseTaskComposer,
@@ -11,8 +13,9 @@ import { sortCaseTasksByTitle } from "@/components/cases/case-task-status"
 import { DeleteCaseTaskDialog } from "@/components/cases/delete-case-task-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { useAllResponseActions } from "@/hooks/use-response-actions"
 import { useWorkspaceMembers } from "@/hooks/use-workspace"
-import { useCaseTasks, useWorkflowManager } from "@/lib/hooks"
+import { useCaseTasks } from "@/lib/hooks"
 import { cn, INSET_SURFACE } from "@/lib/utils"
 
 /**
@@ -60,7 +63,7 @@ export function CaseTasksPanel({
     caseId,
     workspaceId,
   })
-  const { workflows } = useWorkflowManager()
+  const { responseActions } = useAllResponseActions(workspaceId)
   const { members } = useWorkspaceMembers(workspaceId)
   // The one card allowed in edit mode: a task id, the new-task slot, or none.
   const [activeEditor, setActiveEditor] = useState<string | null>(null)
@@ -71,17 +74,50 @@ export function CaseTasksPanel({
     useState<CaseTaskRead | null>(null)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
 
-  const workflowById = useMemo(() => {
-    const map = new Map<string, WorkflowReadMinimal>()
-    workflows?.forEach((workflow) => map.set(workflow.id, workflow))
+  const responseActionById = useMemo(() => {
+    const map = new Map<string, ResponseActionRead>()
+    responseActions.forEach((item) => map.set(item.id, item))
     return map
-  }, [workflows])
+  }, [responseActions])
+  const responseActionByWorkflowId = useMemo(() => {
+    const map = new Map<string, ResponseActionRead>()
+    responseActions.forEach((item) => {
+      if (item.workflow_id) map.set(item.workflow_id, item)
+    })
+    return map
+  }, [responseActions])
+
+  /**
+   * The task's workflow wins over its response action link: an app version from
+   * before response actions writes only `workflow_id`, which leaves the link
+   * stale or empty until the task is next saved here.
+   */
+  function resolveResponseAction(
+    task: CaseTaskRead
+  ): ResponseActionRead | null {
+    if (task.workflow_id) {
+      const byWorkflow = responseActionByWorkflowId.get(task.workflow_id)
+      if (byWorkflow) return byWorkflow
+    }
+    if (task.response_action_id) {
+      return responseActionById.get(task.response_action_id) ?? null
+    }
+    return null
+  }
 
   // Alphabetical by title. Sorted here on a copy, so the shared query cache
-  // keeps its server order for the switcher's ring and hover card.
+  // keeps its server order for the switcher's ring and hover card. Each task
+  // carries its resolved response action ID, so an edit saves the link the row
+  // shows instead of a stale one.
   const sortedTasks = useMemo(
-    () => sortCaseTasksByTitle(caseTasks ?? []),
-    [caseTasks]
+    () =>
+      sortCaseTasksByTitle(caseTasks ?? []).map((task) => {
+        const resolvedId = resolveResponseAction(task)?.id ?? null
+        return resolvedId === (task.response_action_id ?? null)
+          ? task
+          : { ...task, response_action_id: resolvedId }
+      }),
+    [caseTasks, responseActionById, responseActionByWorkflowId]
   )
 
   function handleDeleteTask(task: CaseTaskRead) {
@@ -118,6 +154,17 @@ export function CaseTasksPanel({
     )
   }
 
+  if (sortedTasks.length === 0 && activeEditor !== NEW_TASK_EDITOR) {
+    return (
+      <CasePanelEmptyAction
+        icon={<Plus className="size-4" />}
+        onClick={() => setActiveEditor(NEW_TASK_EDITOR)}
+      >
+        Create task
+      </CasePanelEmptyAction>
+    )
+  }
+
   return (
     <TooltipProvider delayDuration={300}>
       {/* Rows are 40px lines with 2px between them: enough air that adjacent
@@ -133,12 +180,8 @@ export function CaseTasksPanel({
             key={task.id}
             task={task}
             editing={activeEditor === task.id}
-            workflow={
-              task.workflow_id
-                ? (workflowById.get(task.workflow_id) ?? null)
-                : null
-            }
-            workflows={workflows ?? []}
+            responseAction={resolveResponseAction(task)}
+            responseActions={responseActions}
             members={members ?? []}
             caseData={caseData}
             caseId={caseId}
@@ -153,7 +196,7 @@ export function CaseTasksPanel({
             task={null}
             caseId={caseId}
             workspaceId={workspaceId}
-            workflows={workflows ?? []}
+            responseActions={responseActions}
             members={members ?? []}
             onClose={() => closeEditor(NEW_TASK_EDITOR)}
           />

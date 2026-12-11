@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: List memberships
+  description: Retrieve the memberships of a specific list in your HubSpot account. This endpoint allows you to paginate through the list memberships using cursor-based pagination. It is useful for obtaining detailed membership information for a given list. Requires the crm.lists.read scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/lists/memberships/get-memberships-by-id
+  namespace: tools.hubspot
+  name: list_memberships
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    listId:
+      type: str
+      description: The unique identifier of the list whose memberships are to be retrieved.
+    after:
+      type: str | None
+      description: A cursor token for pagination. Use the value from the previous response's paging.next.after field to retrieve the next set of results.
+      default: null
+    before:
+      type: str | None
+      description: A cursor token for pagination. Use this to retrieve the previous set of results.
+      default: null
+    limit:
+      type: int | None
+      description: The maximum number of results to display per page. Defaults to 100.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/lists/2026-09/${{ FN.url_encode(inputs.listId) }}/memberships
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        after: ${{ inputs.after }}
+        before: ${{ inputs.before }}
+        limit: ${{ inputs.limit }}
+  returns: ${{ steps.request.result }}

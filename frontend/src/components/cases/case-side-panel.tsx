@@ -2,7 +2,12 @@
 
 import { Maximize2, X } from "lucide-react"
 import Link from "next/link"
-import { useCallback, useEffect, useRef } from "react"
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+} from "react"
 import type { CaseReadMinimal } from "@/client"
 import { CasePanelView } from "@/components/cases/case-panel-view"
 import { Button } from "@/components/ui/button"
@@ -22,6 +27,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import {
+  formatCaseDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { caseHref } from "@/lib/cases/urls"
 
 /** Load the next page once navigation gets this close to the loaded end. */
@@ -58,7 +67,7 @@ function shouldIgnoreArrowKey(target: EventTarget | null): boolean {
     }
     if (
       target.closest(
-        "[contenteditable='true'], [role='textbox'], [role='combobox'], [role='listbox'], [role='menu'], [role='menubar'], [role='tablist'], [role='radiogroup'], [role='slider'], [role='tree'], [role='grid'], [data-radix-popper-content-wrapper]"
+        "[contenteditable='true'], [role='textbox'], [role='combobox'], [role='listbox'], [role='menu'], [role='menubar'], [role='radiogroup'], [role='slider'], [role='tree'], [role='grid'], [data-radix-popper-content-wrapper]"
       )
     ) {
       return true
@@ -101,6 +110,7 @@ export function CaseSidePanel({
   const nextCase =
     foundIndex >= 0 ? cases[foundIndex + 1] : cases[lastIndexRef.current]
   const currentCase = foundIndex >= 0 ? cases[foundIndex] : undefined
+  useDocumentTitle(currentCase ? formatCaseDocumentTitle(currentCase) : null)
 
   useEffect(() => {
     if (
@@ -133,11 +143,8 @@ export function CaseSidePanel({
     }
   }, [nextCase, onCaseChange])
 
-  useEffect(() => {
-    if (!open) {
-      return
-    }
-    function handleKeyDown(event: KeyboardEvent) {
+  const handleArrowKey = useCallback(
+    (event: KeyboardEvent | ReactKeyboardEvent) => {
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
         return
       }
@@ -157,10 +164,20 @@ export function CaseSidePanel({
       } else {
         goNext()
       }
+    },
+    [goPrevious, goNext]
+  )
+
+  // Covers focus outside the panel (the list behind it). Keys pressed inside
+  // the panel never reach `window`: the Base UI drawer popup stops arrow-key
+  // propagation, so the popup's own `onKeyDown` below handles those.
+  useEffect(() => {
+    if (!open) {
+      return
     }
-    window.addEventListener("keydown", handleKeyDown)
-    return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [open, goPrevious, goNext])
+    window.addEventListener("keydown", handleArrowKey)
+    return () => window.removeEventListener("keydown", handleArrowKey)
+  }, [open, handleArrowKey])
 
   return (
     <Drawer
@@ -177,6 +194,7 @@ export function CaseSidePanel({
       <DrawerContent
         className="data-[swipe-direction=right]:w-full data-[swipe-direction=right]:sm:w-[40rem] data-[swipe-direction=right]:sm:max-w-[calc(100vw-3rem)]"
         initialFocus={false}
+        onKeyDown={handleArrowKey}
       >
         <DrawerHeader className="flex-row items-center justify-between gap-2 border-b px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">

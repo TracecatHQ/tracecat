@@ -1,0 +1,68 @@
+type: action
+definition:
+  title: Search lists
+  description: Search for lists within your HubSpot account using various criteria. This endpoint allows you to filter and retrieve lists based on specific search parameters, making it easier to manage and organize your lists effectively. Requires the crm.lists.read scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/lists/search/search-lists
+  namespace: tools.hubspot
+  name: search_lists
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    additionalProperties:
+      type: list[str]
+      description: An array of strings representing additional properties to include in the search.
+      default: []
+    count:
+      type: int | None
+      description: An integer specifying the number of results to return.
+      default: null
+    listIds:
+      type: list[str]
+      description: An array of strings specifying the IDs of the lists to search.
+      default: []
+    objectTypeId:
+      type: str | None
+      description: A string representing the object type ID to filter the lists.
+      default: null
+    offset:
+      type: int
+      description: An integer used for pagination, indicating the starting point for the search results.
+      default: 0
+    processingTypes:
+      type: list[str]
+      description: An array of strings indicating the types of processing to apply to the search results.
+      default: []
+    query:
+      type: str | None
+      description: A string representing the search query to filter the lists.
+      default: null
+    sort:
+      type: str | None
+      description: A string specifying the sorting criteria for the search results.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/lists/2026-09/search
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload:
+        additionalProperties: ${{ inputs.additionalProperties }}
+        count: ${{ inputs.count }}
+        listIds: ${{ inputs.listIds }}
+        objectTypeId: ${{ inputs.objectTypeId }}
+        offset: ${{ inputs.offset }}
+        processingTypes: ${{ inputs.processingTypes }}
+        query: ${{ inputs.query }}
+        sort: ${{ inputs.sort }}
+  returns: ${{ steps.request.result }}

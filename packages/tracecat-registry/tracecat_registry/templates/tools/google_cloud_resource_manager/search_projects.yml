@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Search projects
+  description: >-
+    Search for projects that the caller has the `resourcemanager.projects.get` permission on,
+    and also satisfy the specified query. This method returns projects in an unspecified order.
+  display_group: Google Cloud Resource Manager
+  doc_url: https://cloud.google.com/resource-manager/reference/rest/v3/projects/search
+  namespace: tools.google_cloud_resource_manager
+  name: search_projects
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    pageSize:
+      type: int | None
+      description: >-
+        Optional. The maximum number of projects to return in the response. The server can
+        return fewer projects than requested.
+      default: null
+    pageToken:
+      type: str | None
+      description: >-
+        Optional. A pagination token returned from a previous call to ListProjects that
+        indicates from where listing should continue.
+      default: null
+    query:
+      type: str | None
+      description: >-
+        Optional. A query string for searching for projects that the caller has
+        `resourcemanager.projects.get` permission to. If multiple fields are included in the
+        query, then it will return results that match any of the fields.
+      default: null
+  steps:
+    - ref: search_projects
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudresourcemanager
+        version: v3
+        resource: projects
+        method_name: search
+        params:
+          pageSize: ${{ inputs.pageSize }}
+          pageToken: ${{ inputs.pageToken }}
+          query: ${{ inputs.query }}
+  returns: ${{ steps.search_projects.result }}

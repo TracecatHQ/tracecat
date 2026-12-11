@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from typing import cast
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -21,9 +21,18 @@ from tracecat.agent.adapter.vercel import (
     convert_chat_messages_to_ui,
 )
 from tracecat.agent.approvals.enums import ApprovalStatus
+from tracecat.agent.channels.enums import ChannelBotProvider
+from tracecat.agent.channels.messages import (
+    ChannelMessage,
+    ChannelMessageSender,
+    QuotedMessage,
+    QuotedMessageKind,
+)
 from tracecat.agent.common.stream_types import UnifiedStreamEvent
+from tracecat.agent.session.enums import UserMessageOrigin
+from tracecat.agent.session.service import _extract_vercel_user_prompt
 from tracecat.chat.enums import MessageKind
-from tracecat.chat.schemas import ApprovalRead, ChatMessage
+from tracecat.chat.schemas import ApprovalRead, ChatMessage, MessageAuthor
 
 
 def _approval_message(
@@ -58,6 +67,19 @@ def test_convert_chat_messages_to_ui_carries_message_time() -> None:
     [ui_message] = convert_chat_messages_to_ui([message])
 
     assert ui_message.metadata == {"created_at": recorded.isoformat()}
+
+
+def test_convert_chat_messages_to_ui_carries_the_author() -> None:
+    author = MessageAuthor(id=uuid4(), email="sam@example.com", first_name="Sam")
+    message = ChatMessage(
+        id=str(uuid4()),
+        message=UserMessage(content="triage this"),
+        author=author,
+    )
+
+    [ui_message] = convert_chat_messages_to_ui([message])
+
+    assert ui_message.metadata == {"author": author.model_dump(mode="json")}
 
 
 def _decided_call(
@@ -317,3 +339,148 @@ async def test_stream_user_message_event_becomes_a_data_part(
     assert isinstance(payload, DataEventPayload)
     assert payload.type == "data-user-message"
     assert payload.data == {"id": message_id, "text": "Focus on the newest alert"}
+
+
+FORWARD = QuotedMessage(
+    kind=QuotedMessageKind.FORWARDED, author="alice", text="Disk at 95% on db-1"
+)
+
+
+def _channel_message(text: str) -> ChannelMessage:
+    return ChannelMessage(
+        provider=ChannelBotProvider.SLACK,
+        text=text,
+        sender=ChannelMessageSender(provider_user_id="U1", name="Dana"),
+        quoted=[FORWARD],
+    )
+
+
+@pytest.mark.parametrize("text", ["triage this", ""])
+def test_convert_chat_messages_to_ui_shows_a_channel_message_and_its_context(
+    text: str,
+) -> None:
+    channel_message = _channel_message(text)
+    messages = convert_chat_messages_to_ui(
+        [
+            ChatMessage(
+                id=str(uuid4()),
+                message=UserMessage(content=channel_message.render()),
+                channel_message=channel_message,
+            )
+        ]
+    )
+
+    assert len(messages) == 1
+    [part] = messages[0].parts
+    data_part = cast(DataUIPart, part)
+    assert data_part["type"] == "data-channel-message"
+    data = cast(dict[str, Any], data_part["data"])
+    assert data["text"] == text
+    assert data["quoted"][0]["text"] == "Disk at 95% on db-1"
+    assert data["sender"]["name"] == "Dana"
+
+
+def test_a_channel_message_carries_its_author() -> None:
+    author = MessageAuthor(id=uuid4(), email="sam@example.com", first_name="Sam")
+    channel_message = _channel_message("triage this")
+    [ui_message] = convert_chat_messages_to_ui(
+        [
+            ChatMessage(
+                id=str(uuid4()),
+                message=UserMessage(content=channel_message.render()),
+                channel_message=channel_message,
+                author=author,
+            )
+        ]
+    )
+
+    assert ui_message.metadata == {"author": author.model_dump(mode="json")}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "origin", [UserMessageOrigin.CHANNEL, UserMessageOrigin.TRACECAT, None]
+)
+async def test_a_steered_message_decodes_only_when_sent_from_a_channel(
+    origin: UserMessageOrigin | None,
+) -> None:
+    rendered = _channel_message("and db-2").render()
+    context = VercelStreamContext(message_id="msg_test")
+    event = UnifiedStreamEvent.user_message_event(
+        rendered, message_id="steer-1", origin=origin
+    )
+
+    payloads = [payload async for payload in context.handle_event(event)]
+
+    payload = payloads[0]
+    assert isinstance(payload, DataEventPayload)
+    if origin is UserMessageOrigin.CHANNEL:
+        assert payload.data["text"] == "and db-2"
+        assert payload.data["channel_message"]["quoted"][0]["author"] == "alice"
+    else:
+        assert payload.data == {"id": "steer-1", "text": rendered}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "origin", [UserMessageOrigin.CHANNEL, UserMessageOrigin.TRACECAT]
+)
+async def test_a_steered_message_carries_its_sender(
+    origin: UserMessageOrigin,
+) -> None:
+    author = MessageAuthor(id=uuid4(), email="sam@example.com", first_name="Sam")
+    context = VercelStreamContext(message_id="msg_test")
+    event = UnifiedStreamEvent.user_message_event(
+        _channel_message("and db-2").render(),
+        message_id="steer-1",
+        origin=origin,
+        author=author,
+    )
+
+    [payload] = [payload async for payload in context.handle_event(event)]
+
+    assert isinstance(payload, DataEventPayload)
+    assert payload.data["author"] == author.model_dump(mode="json")
+    assert ("channel_message" in payload.data) is (origin is UserMessageOrigin.CHANNEL)
+
+
+def test_quoted_interrupt_markers_do_not_hide_a_channel_message() -> None:
+    channel_message = ChannelMessage(
+        provider=ChannelBotProvider.SLACK,
+        text="what happened?",
+        sender=ChannelMessageSender(provider_user_id="U1"),
+        quoted=[
+            QuotedMessage(
+                kind=QuotedMessageKind.FORWARDED,
+                author="alice",
+                text="[Request interrupted by user for tool use]",
+            )
+        ],
+    )
+    messages = convert_chat_messages_to_ui(
+        [
+            ChatMessage(
+                id=str(uuid4()),
+                message=UserMessage(content=[TextBlock(text=channel_message.render())]),
+                channel_message=channel_message,
+            )
+        ]
+    )
+
+    assert len(messages) == 1
+
+
+@pytest.mark.parametrize("text", ["triage this", ""])
+def test_retrying_a_channel_message_resends_its_envelope(text: str) -> None:
+    channel_message = _channel_message(text)
+    [ui_message] = convert_chat_messages_to_ui(
+        [
+            ChatMessage(
+                id=str(uuid4()),
+                message=UserMessage(content=channel_message.render()),
+                channel_message=channel_message,
+            )
+        ]
+    )
+
+    assert _extract_vercel_user_prompt(ui_message) == channel_message.render()

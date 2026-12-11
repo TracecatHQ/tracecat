@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import nullcontext
@@ -13,7 +14,9 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from starlette import status
+from starlette.requests import Request as StarletteRequest
 
 from tracecat.agent.adapter.vercel import UIMessage
 from tracecat.agent.backends import registry
@@ -57,7 +60,16 @@ from tracecat.agent.session.schemas import (
     AgentSessionForkRequest,
     AgentSessionUpdate,
 )
-from tracecat.agent.session.types import AgentSessionEntity, TurnLifecycle
+from tracecat.agent.session.service import (
+    AgentSessionService,
+    SessionAwaitingApprovalsError,
+    SubagentSessionReadOnlyError,
+)
+from tracecat.agent.session.types import (
+    AgentSessionEntity,
+    SessionAccess,
+    TurnLifecycle,
+)
 from tracecat.agent.session.views import build_session_read
 from tracecat.agent.stream.feed import SessionFeedSnapshot
 from tracecat.api.app import (
@@ -70,6 +82,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CaseSeverity, CaseStatus
 from tracecat.chat.schemas import (
     ApprovalDecision,
+    ChatPageContext,
     ChatResponse,
     ContinueRunRequest,
     VercelChatRequest,
@@ -78,12 +91,15 @@ from tracecat.db.engine import get_async_session
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatConflictError,
     TracecatNotFoundError,
     TracecatServiceError,
     TracecatValidationError,
 )
+
+OWNER_ACCESS = SessionAccess(act=True, decide=True)
 
 
 async def _empty_event_stream() -> AsyncIterator[None]:
@@ -223,59 +239,28 @@ def test_list_sessions_http_fork_filter_compatibility(
         spawned_by_session_id=None,
         forked_from_session_id=source_id if filter_names else None,
         include_children=False,
+        participating=False,
         limit=1,
     )
 
 
 @pytest.mark.anyio
-async def test_list_sessions_service_account_defaults_to_workspace_sessions() -> None:
+@pytest.mark.parametrize("is_service_account", [True, False])
+async def test_list_sessions_defaults_to_workspace_sessions(
+    is_service_account: bool,
+) -> None:
     workspace_id = uuid.uuid4()
-    role = _service_account_role(workspace_id)
-    fake_svc = SimpleNamespace(list_sessions=AsyncMock(return_value=[]))
-
-    with (
-        patch(
-            "tracecat.agent.session.router.AgentSessionService", return_value=fake_svc
-        ),
-        _without_workspace_chat_entitlement(),
-    ):
-        raw_list_sessions = cast(Any, list_sessions).__wrapped__
-        response = await raw_list_sessions(
-            role=role,
-            session=AsyncMock(),
-            entity_type=None,
-            entity_id=None,
-            created_by=None,
-            exclude_entity_types=None,
-            spawned_by_session_id=None,
-            forked_from_session_id=None,
-            include_children=False,
-            limit=100,
+    role = (
+        _service_account_role(workspace_id)
+        if is_service_account
+        else Role(
+            type="user",
+            service_id="tracecat-api",
+            user_id=uuid.uuid4(),
+            workspace_id=workspace_id,
+            organization_id=uuid.uuid4(),
+            scopes=frozenset({"agent:read"}),
         )
-
-    assert response == []
-    fake_svc.list_sessions.assert_awaited_once_with(
-        created_by=None,
-        entity_type=None,
-        entity_id=None,
-        exclude_entity_types=None,
-        spawned_by_session_id=None,
-        forked_from_session_id=None,
-        include_children=False,
-        limit=100,
-    )
-
-
-@pytest.mark.anyio
-async def test_list_sessions_user_defaults_to_workspace_sessions() -> None:
-    workspace_id = uuid.uuid4()
-    role = Role(
-        type="user",
-        service_id="tracecat-api",
-        user_id=uuid.uuid4(),
-        workspace_id=workspace_id,
-        organization_id=uuid.uuid4(),
-        scopes=frozenset({"agent:read"}),
     )
     fake_svc = SimpleNamespace(list_sessions=AsyncMock(return_value=[]))
 
@@ -296,6 +281,7 @@ async def test_list_sessions_user_defaults_to_workspace_sessions() -> None:
             spawned_by_session_id=None,
             forked_from_session_id=None,
             include_children=False,
+            participating=False,
             limit=100,
         )
 
@@ -308,6 +294,7 @@ async def test_list_sessions_user_defaults_to_workspace_sessions() -> None:
         spawned_by_session_id=None,
         forked_from_session_id=None,
         include_children=False,
+        participating=False,
         limit=100,
     )
 
@@ -328,6 +315,7 @@ async def test_update_session_rejects_teammate_session() -> None:
         created_by=uuid.uuid4(),
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         is_legacy_session=AsyncMock(return_value=False),
         get_session=AsyncMock(return_value=session_stub),
         update_session=AsyncMock(),
@@ -358,6 +346,7 @@ async def test_update_session_rejects_teammate_session() -> None:
 async def test_get_session_includes_agents_binding(endpoint: Any) -> None:
     session_stub = _agent_session_stub()
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=session_stub),
         list_messages=AsyncMock(return_value=[]),
         build_initial_artifact=AsyncMock(return_value=None),
@@ -390,6 +379,7 @@ async def test_get_session_vercel_includes_persisted_artifacts() -> None:
     )
     session_stub.artifacts = [artifact.model_dump(mode="json")]
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=session_stub),
         list_messages=AsyncMock(return_value=[]),
         list_artifacts=Mock(return_value=[artifact]),
@@ -434,6 +424,7 @@ async def test_session_history_remains_readable_without_entitlement(
         forked_from_session_id=uuid.uuid4() if related else None,
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=session_stub),
         get_workspace_chat_session_ids=AsyncMock(return_value={session_stub.id}),
         list_messages=AsyncMock(return_value=[]),
@@ -450,7 +441,7 @@ async def test_session_history_remains_readable_without_entitlement(
             session=AsyncMock(),
         )
     assert response.is_readonly is True
-    fake_svc.list_messages.assert_awaited_once_with(session_stub.id)
+    fake_svc.list_messages.assert_awaited_once_with(session_stub.id, with_authors=True)
     fake_svc.get_workspace_chat_session_ids.assert_awaited_once_with([session_stub.id])
 
 
@@ -464,6 +455,7 @@ async def test_remove_session_artifact_removes_and_returns_artifacts() -> None:
         status=CaseStatus.NEW,
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         is_legacy_session=AsyncMock(return_value=False),
         get_session=AsyncMock(return_value=session_stub),
         remove_artifact=AsyncMock(return_value=[artifact]),
@@ -527,6 +519,7 @@ async def _call_send_message(
     request: Any,
     role: Role,
 ) -> tuple[Any, AsyncMock]:
+    db_session = fake_svc.session
     with (
         patch(
             "tracecat.agent.session.router.AgentSessionService.with_session",
@@ -546,8 +539,9 @@ async def _call_send_message(
                 Any,
                 SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
             ),
+            session=db_session,
         )
-    with_session_mock.assert_called_once_with(role=role)
+    with_session_mock.assert_called_once_with(role=role, session=db_session)
     return response, stream_new_mock
 
 
@@ -578,6 +572,7 @@ async def test_send_message_continue_attaches_rotated_stream_or_finishes(
         source="inbox",
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         session=AsyncMock(),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(return_value=agent_session),
@@ -611,6 +606,7 @@ async def test_send_message_continue_attaches_rotated_stream_or_finishes(
         session_id=session_id,
         request=request,
         active_stream_id=None,
+        validated_session=agent_session,
     )
     if not rotated:
         stream_new_mock.assert_not_awaited()
@@ -661,6 +657,7 @@ async def test_send_message_new_turn_uses_fresh_per_turn_stream(
         model_provider="openai",
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         session=AsyncMock(),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(return_value=agent_session),
@@ -699,6 +696,7 @@ async def test_send_message_new_turn_uses_fresh_per_turn_stream(
         request=request,
         active_stream_id=minted_stream_id,
         is_first_prompt=is_first_prompt,
+        validated_session=agent_session,
     )
     if not is_first_prompt:
         fake_svc.build_initial_artifact.assert_not_awaited()
@@ -752,6 +750,7 @@ async def test_send_message_new_turn_preserves_only_uncertain_dispatch(
     )
 
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         session=AsyncMock(),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(return_value=agent_session),
@@ -791,6 +790,7 @@ async def test_send_message_new_turn_preserves_only_uncertain_dispatch(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == 500
@@ -829,6 +829,7 @@ async def test_send_message_maps_conflicting_decision_to_409() -> None:
     )
 
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         session=Mock(),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(
@@ -862,6 +863,7 @@ async def test_send_message_maps_conflicting_decision_to_409() -> None:
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == 409
@@ -909,6 +911,7 @@ async def test_send_message_maps_missing_provider_credentials_to_409(
     )
 
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         session=AsyncMock(),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(return_value=agent_session),
@@ -944,11 +947,85 @@ async def test_send_message_maps_missing_provider_credentials_to_409(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == expected_status
     assert exc_info.value.detail == str(exc)
     # Nothing runs: the turn's stream and reservation are rolled back.
+    fake_svc.clear_active_turn.assert_awaited_once()
+    fake_stream.sse.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_send_message_maps_missing_default_model_to_409_with_code() -> None:
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
+    role = Role(
+        type="service",
+        service_id="tracecat-api",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"agent:execute"}),
+    )
+    request = VercelChatRequest(
+        message=UIMessage(
+            id="msg-1",
+            role="user",
+            parts=[{"type": "text", "text": "hello"}],
+        ),
+        model="gpt-5-mini",
+        model_provider="openai",
+    )
+    exc = PresetDefaultModelUnavailableError(
+        "This agent uses the workspace default model, but your organization "
+        "has no default model set. Choose a default model in organization "
+        "agent settings.",
+        detail={"code": "default_model_not_set"},
+    )
+    fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        session=AsyncMock(),
+        is_legacy_session=AsyncMock(return_value=False),
+        validate_turn_request=AsyncMock(return_value=agent_session),
+        get_session=AsyncMock(return_value=agent_session),
+        run_turn=AsyncMock(side_effect=exc),
+        is_first_prompt_for_session=AsyncMock(return_value=False),
+        build_initial_artifact=AsyncMock(return_value=None),
+        clear_active_turn=AsyncMock(return_value=None),
+    )
+    fake_stream = SimpleNamespace(
+        error=AsyncMock(return_value=None),
+        done=AsyncMock(return_value=None),
+        sse=Mock(return_value=_empty_event_stream()),
+    )
+
+    with (
+        patch(
+            "tracecat.agent.session.router.AgentSessionService.with_session",
+            return_value=_AsyncContext(fake_svc),
+        ),
+        patch(
+            "tracecat.agent.session.router.AgentStream.new",
+            AsyncMock(return_value=fake_stream),
+        ),
+    ):
+        raw_send_message = cast(Any, send_message).__wrapped__
+        with pytest.raises(HTTPException) as exc_info:
+            await raw_send_message(
+                session_id=session_id,
+                request=request,
+                role=role,
+                http_request=cast(
+                    Any,
+                    SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
+                ),
+                session=fake_svc.session,
+            )
+
+    assert exc_info.value.status_code == status.HTTP_409_CONFLICT
+    assert exc_info.value.detail == str(exc)
     fake_svc.clear_active_turn.assert_awaited_once()
     fake_stream.sse.assert_not_called()
 
@@ -969,10 +1046,12 @@ async def test_send_message_rejects_teammate_session() -> None:
         source="inbox",
     )
     fake_svc = SimpleNamespace(
+        session_access=_session_access(role),
         session=Mock(),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(
             return_value=SimpleNamespace(
+                id=session_id,
                 curr_run_id=None,
                 created_by=uuid.uuid4(),
                 entity_type=AgentSessionEntity.AGENT_PRESET,
@@ -995,6 +1074,7 @@ async def test_send_message_rejects_teammate_session() -> None:
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
@@ -1010,8 +1090,8 @@ async def test_send_message_rejects_teammate_session() -> None:
 @pytest.mark.parametrize(
     ("entity_type", "ownerless", "may_message", "may_decide"),
     [
-        # Anyone in a channel may decide on its session, but only decide.
-        (AgentSessionEntity.EXTERNAL_CHANNEL, True, False, True),
+        # A channel-started session belongs to the workspace.
+        (AgentSessionEntity.EXTERNAL_CHANNEL, True, True, True),
         (AgentSessionEntity.EXTERNAL_CHANNEL, False, False, False),
         # A workflow-started session belongs to the workspace.
         (AgentSessionEntity.WORKFLOW, True, True, True),
@@ -1040,6 +1120,7 @@ async def test_a_teammate_may_message_or_decide_only_on_shared_sessions(
     )
     allowed = may_decide if deciding else may_message
     fake_svc = SimpleNamespace(
+        session_access=_session_access(role),
         session=Mock(),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(return_value=agent_session),
@@ -1068,10 +1149,136 @@ async def test_a_teammate_may_message_or_decide_only_on_shared_sessions(
                 Any,
                 SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
             ),
+            session=fake_svc.session,
         )
 
     assert exc_info.value.status_code == (409 if allowed else 403)
     assert fake_svc.run_turn.await_count == (1 if allowed else 0)
+
+
+@pytest.mark.anyio
+async def test_send_message_skips_legacy_lookup_for_agent_session() -> None:
+    """Agent sessions skip the legacy chat table lookup on the hot path."""
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
+    role = _execute_role(workspace_id)
+    request = _vercel_chat_request()
+    fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        session=AsyncMock(),
+        is_legacy_session=AsyncMock(return_value=False),
+        validate_turn_request=AsyncMock(return_value=agent_session),
+        run_turn=AsyncMock(
+            return_value=ChatResponse(
+                stream_url="/stream",
+                chat_id=session_id,
+                curr_run_id=run_id,
+            )
+        ),
+        is_first_prompt_for_session=AsyncMock(return_value=False),
+        build_initial_artifact=AsyncMock(return_value=None),
+    )
+
+    await _call_send_message(
+        fake_svc, _fake_stream(), session_id=session_id, request=request, role=role
+    )
+
+    fake_svc.is_legacy_session.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_send_message_rejects_legacy_chat_when_agent_session_missing() -> None:
+    """Legacy chats still return 403 via real validate_turn_request -> is_legacy_session."""
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    role = _execute_role(workspace_id)
+    db_session = AsyncMock()
+    svc = AgentSessionService(db_session, role=role)
+
+    with (
+        patch(
+            "tracecat.agent.session.router.AgentSessionService.with_session",
+            return_value=_AsyncContext(svc),
+        ),
+        patch.object(svc, "get_session", AsyncMock(return_value=None)),
+        patch.object(
+            svc,
+            "get_legacy_chat",
+            AsyncMock(return_value=SimpleNamespace(id=session_id)),
+        ) as legacy_mock,
+    ):
+        raw_send_message = cast(Any, send_message).__wrapped__
+        with pytest.raises(HTTPException) as exc_info:
+            await raw_send_message(
+                session_id=session_id,
+                request=_vercel_chat_request(),
+                role=role,
+                http_request=cast(
+                    Any,
+                    SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
+                ),
+                session=db_session,
+            )
+
+    assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
+    assert "Legacy chat sessions are read-only" in str(exc_info.value.detail)
+    legacy_mock.assert_awaited_once_with(session_id)
+
+
+@pytest.mark.anyio
+async def test_run_turn_uses_validated_session_without_revalidating() -> None:
+    """Passing validated_session avoids repeating validate_turn_request in run_turn."""
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    role = _execute_role(workspace_id)
+    agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
+    svc = AgentSessionService(AsyncMock(), role=role)
+    request = _vercel_chat_request()
+
+    with (
+        patch.object(
+            svc, "validate_turn_request", AsyncMock(return_value=agent_session)
+        ) as validate_mock,
+        patch.object(svc, "_prompt_origin_run_id", AsyncMock(return_value=None)),
+        patch.object(svc, "_start_new_turn", AsyncMock(return_value=None)),
+    ):
+        await svc.run_turn(
+            session_id=session_id,
+            request=request,
+            validated_session=cast(Any, agent_session),
+        )
+        validate_mock.assert_not_awaited()
+
+        other_session = _agent_session_stub(id=uuid.uuid4(), workspace_id=workspace_id)
+        with pytest.raises(ValueError, match="does not match session_id"):
+            await svc.run_turn(
+                session_id=session_id,
+                request=request,
+                validated_session=cast(Any, other_session),
+            )
+        validate_mock.assert_not_awaited()
+
+        foreign_workspace_session = _agent_session_stub(
+            id=session_id, workspace_id=uuid.uuid4()
+        )
+        with pytest.raises(ValueError, match="does not match session_id"):
+            await svc.run_turn(
+                session_id=session_id,
+                request=request,
+                validated_session=cast(Any, foreign_workspace_session),
+            )
+        validate_mock.assert_not_awaited()
+
+        await svc.run_turn(
+            session_id=session_id,
+            request=request,
+        )
+        validate_mock.assert_awaited_once_with(
+            session_id=session_id,
+            request=request,
+        )
 
 
 @pytest.mark.anyio
@@ -1105,6 +1312,7 @@ async def test_send_message_does_not_reset_stream_when_validation_fails(
     )
 
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(side_effect=error),
         run_turn=AsyncMock(return_value=None),
@@ -1115,6 +1323,7 @@ async def test_send_message_does_not_reset_stream_when_validation_fails(
         sse=Mock(return_value=_empty_event_stream()),
     )
 
+    db_session = AsyncMock()
     with (
         patch(
             "tracecat.agent.session.router.AgentSessionService.with_session",
@@ -1135,11 +1344,12 @@ async def test_send_message_does_not_reset_stream_when_validation_fails(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=db_session,
             )
 
     assert exc_info.value.status_code == status_code
     assert exc_info.value.detail == str(error)
-    with_session_mock.assert_called_once_with(role=role)
+    with_session_mock.assert_called_once_with(role=role, session=db_session)
     # The stream is created only after validation passes, so a validation
     # failure never mints a stream.
     stream_new_mock.assert_not_awaited()
@@ -1161,6 +1371,7 @@ async def test_send_message_refuses_a_revoked_backend_with_403_and_no_stream() -
         "agent_runtime_preview", message=SESSION_BACKEND_NOT_ENTITLED_MESSAGE
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(side_effect=refusal),
         run_turn=AsyncMock(return_value=None),
@@ -1191,13 +1402,22 @@ async def test_send_message_refuses_a_revoked_backend_with_403_and_no_stream() -
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=AsyncMock(),
             )
 
     # Refused before any stream or turn state exists.
     stream_new_mock.assert_not_awaited()
     fake_svc.run_turn.assert_not_awaited()
     response = entitlement_exception_handler(
-        cast(Any, SimpleNamespace(url=SimpleNamespace(path="/agent/sessions"))),
+        StarletteRequest(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/agent/sessions",
+                "headers": [],
+                "client": None,
+            }
+        ),
         exc_info.value,
     )
     assert response.status_code == status.HTTP_403_FORBIDDEN
@@ -1245,6 +1465,7 @@ async def test_send_message_requires_entitlement_for_workspace_chat_parent(
     )
 
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         session=AsyncMock(),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(return_value=child_session),
@@ -1281,6 +1502,7 @@ async def test_send_message_requires_entitlement_for_workspace_chat_parent(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     fake_svc.run_turn.assert_not_awaited()
@@ -1297,6 +1519,7 @@ async def test_fork_session_requires_entitlement_for_workspace_chat_parent() -> 
         scopes=frozenset({"agent:execute"}),
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=parent_session),
         fork_session=AsyncMock(return_value=None),
     )
@@ -1336,6 +1559,7 @@ async def test_fork_session_maps_backend_rejection_to_bad_request() -> None:
         scopes=frozenset({"agent:execute"}),
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=source_session),
         fork_session=AsyncMock(
             side_effect=TracecatValidationError("Pi sessions do not support forks yet")
@@ -1379,6 +1603,7 @@ async def test_cancel_session_requires_entitlement_for_workspace_chat_parent() -
         scopes=frozenset({"agent:execute"}),
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=agent_session),
         request_cancel=AsyncMock(return_value=None),
     )
@@ -1491,6 +1716,7 @@ async def test_stream_session_events_lifecycle(
         curr_run_id=run_id,
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         session=AsyncMock(),
         get_session=AsyncMock(return_value=fake_session),
         get_stream_resume_state=AsyncMock(
@@ -1567,6 +1793,7 @@ async def test_stream_session_events_reads_legacy_workspace_chat_without_entitle
         last_stream_id="1234-0",
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         session=AsyncMock(),
         get_session=AsyncMock(return_value=None),
         get_legacy_chat=AsyncMock(return_value=legacy_chat),
@@ -1608,6 +1835,7 @@ async def test_session_read_surfaces_history_failure(endpoint) -> None:
         backend_id="uninstalled", harness_type="custom_harness"
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=session_stub),
         list_messages=AsyncMock(
             side_effect=TracecatServiceError(
@@ -1747,6 +1975,7 @@ async def test_session_responses_derive_readonly_from_backend_state(
     )
     provider = DefaultBackend()
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         is_legacy_session=AsyncMock(return_value=False),
         get_session=AsyncMock(return_value=session_stub),
         create_session=AsyncMock(return_value=session_stub),
@@ -1815,6 +2044,20 @@ def _control_role(workspace_id: uuid.UUID) -> Role:
             AgentSteerControl(type="steer", id=uuid.UUID(int=1), text="Stop"),
         ),
         (
+            {
+                "type": "steer",
+                "id": str(uuid.UUID(int=4)),
+                "text": "Follow up",
+                "page_context": {"kind": "form", "id": str(uuid.UUID(int=5))},
+            },
+            AgentSteerControl(
+                type="steer",
+                id=uuid.UUID(int=4),
+                text="Follow up",
+                page_context=ChatPageContext(kind="form", id=uuid.UUID(int=5)),
+            ),
+        ),
+        (
             {"type": "withdraw", "id": str(uuid.UUID(int=2))},
             AgentWithdrawControl(type="withdraw", id=uuid.UUID(int=2)),
         ),
@@ -1823,10 +2066,10 @@ def _control_role(workspace_id: uuid.UUID) -> Role:
             AgentCancelControl(type="cancel", id=uuid.UUID(int=3)),
         ),
     ],
-    ids=["steer", "withdraw", "cancel"],
+    ids=["steer", "steer-with-page-context", "withdraw", "cancel"],
 )
 def test_control_session_dispatches_each_type_to_the_service(
-    body: dict[str, str],
+    body: dict[str, Any],
     expected: AgentSteerControl | AgentWithdrawControl | AgentCancelControl,
 ) -> None:
     agent_session = _agent_session_stub(curr_run_id=uuid.uuid4())
@@ -1837,6 +2080,7 @@ def test_control_session_dispatches_each_type_to_the_service(
         status="accepted",
     )
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=agent_session),
         control=AsyncMock(return_value=receipt),
     )
@@ -1895,6 +2139,26 @@ def test_control_session_dispatches_each_type_to_the_service(
             503,
             "Control outcome is unknown; retry with the same ID",
         ),
+        (
+            SessionDispatchUncertain("Dispatch requires reconciliation"),
+            503,
+            "Control outcome is unknown; retry with the same ID",
+        ),
+        (
+            SessionAwaitingApprovalsError("Pending approvals"),
+            400,
+            "Pending approvals",
+        ),
+        (
+            SubagentSessionReadOnlyError("Subagent sessions are read-only"),
+            400,
+            "Subagent sessions are read-only",
+        ),
+        (
+            AgentProviderCredentialsNotFoundError("Configure provider credentials"),
+            409,
+            "Configure provider credentials",
+        ),
     ],
 )
 async def test_control_session_maps_control_outcomes(
@@ -1902,6 +2166,7 @@ async def test_control_session_maps_control_outcomes(
 ) -> None:
     agent_session = _agent_session_stub(curr_run_id=uuid.uuid4())
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=agent_session),
         control=AsyncMock(side_effect=error),
     )
@@ -1929,9 +2194,52 @@ async def test_control_session_maps_control_outcomes(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("error_kind", ["pydantic", "value_error"])
+async def test_control_session_does_not_map_internal_value_errors_to_400(
+    error_kind: str,
+) -> None:
+    agent_session = _agent_session_stub(curr_run_id=uuid.uuid4())
+    internal_error: Exception
+    if error_kind == "pydantic":
+        try:
+            AgentSteerControl.model_validate({"type": "steer"})
+        except ValidationError as validation_error:
+            internal_error = validation_error
+        else:
+            raise AssertionError("Expected ValidationError")
+    else:
+        internal_error = ValueError("Internal config resolution fault")
+    fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        get_session=AsyncMock(return_value=agent_session),
+        control=AsyncMock(side_effect=internal_error),
+    )
+
+    with (
+        patch(
+            "tracecat.agent.session.router.AgentSessionService",
+            return_value=fake_svc,
+        ),
+        patch(
+            "tracecat.agent.session.router.require_workspace_chat_entitlement_for_entity",
+            AsyncMock(return_value=None),
+        ),
+    ):
+        raw_control_session = cast(Any, control_session).__wrapped__
+        with pytest.raises(type(internal_error)):
+            await raw_control_session(
+                session_id=agent_session.id,
+                request=AgentSteerControl(type="steer", id=uuid.uuid4(), text="Stop"),
+                role=_control_role(agent_session.workspace_id),
+                session=AsyncMock(),
+            )
+
+
+@pytest.mark.anyio
 async def test_deprecated_cancel_route_calls_request_cancel() -> None:
     agent_session = _agent_session_stub(curr_run_id=uuid.uuid4())
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=agent_session),
         request_cancel=AsyncMock(return_value=None),
     )
@@ -1981,7 +2289,9 @@ def test_session_read_reports_backend_controls(
         patch.object(provider, "withdrawing", withdrawing),
     ):
         read = build_session_read(
-            cast(Any, session_stub), _control_role(session_stub.workspace_id)
+            cast(Any, session_stub),
+            _control_role(session_stub.workspace_id),
+            access=SessionAccess(act=True, decide=True),
         )
     # A disabled backend controls nothing.
     assert read.capabilities.steering is (enabled and steering)
@@ -2000,9 +2310,21 @@ def _teammate_role(workspace_id: uuid.UUID, scopes: frozenset[str] | None) -> Ro
     )
 
 
+def _session_access(role: Role, authored: tuple[uuid.UUID, ...] = ()) -> Any:
+    """The real access rule over a database that finds ``authored`` sessions."""
+    db = AsyncMock()
+    db.scalars.return_value = Mock(all=Mock(return_value=list(authored)))
+    return AgentSessionService(cast(Any, db), role).session_access
+
+
 def _session_read(
-    session_stub: SimpleNamespace, role: Role, *, enabled: bool = True
+    session_stub: SimpleNamespace,
+    role: Role,
+    *,
+    enabled: bool = True,
+    participated: bool = False,
 ) -> Any:
+    authored = (session_stub.id,) if participated else ()
     provider = DefaultBackend()
     with (
         patch.object(
@@ -2010,23 +2332,30 @@ def _session_read(
         ),
         patch.object(provider, "is_enabled", return_value=enabled),
     ):
-        return build_session_read(cast(Any, session_stub), role)
+        access = _session_access(role, authored)
+        return build_session_read(
+            cast(Any, session_stub), role, access=asyncio.run(access(session_stub))
+        )
 
 
 @pytest.mark.parametrize(
     ("entity_type", "ownerless", "subagent", "enabled", "readonly", "can_decide"),
     [
-        # Anyone in a channel may decide on its session, but only decide.
-        (AgentSessionEntity.EXTERNAL_CHANNEL, True, False, True, True, True),
+        # A channel-started session belongs to the workspace.
+        (AgentSessionEntity.EXTERNAL_CHANNEL, True, False, True, False, True),
         (AgentSessionEntity.EXTERNAL_CHANNEL, True, False, False, True, False),
+        (AgentSessionEntity.EXTERNAL_CHANNEL, True, True, True, True, False),
+        # A fork of one has a creator and stays theirs.
         (AgentSessionEntity.EXTERNAL_CHANNEL, False, False, True, True, False),
         # A workflow-started session belongs to the workspace.
         (AgentSessionEntity.WORKFLOW, True, False, True, False, True),
         (AgentSessionEntity.WORKFLOW, False, False, True, False, True),
         (AgentSessionEntity.WORKFLOW, False, False, False, True, False),
         (AgentSessionEntity.WORKFLOW, False, True, True, True, False),
+        # A preset session a service started (a trigger) belongs to the workspace.
+        (AgentSessionEntity.AGENT_PRESET, True, False, True, False, True),
+        (AgentSessionEntity.AGENT_PRESET, False, False, True, True, False),
         # Every other session stays its owner's.
-        (AgentSessionEntity.AGENT_PRESET, True, False, True, True, False),
         (AgentSessionEntity.CASE, False, False, True, True, False),
         (AgentSessionEntity.WORKSPACE_CHAT, False, False, True, True, False),
         (AgentSessionEntity.APPROVAL, False, False, True, True, False),
@@ -2053,9 +2382,65 @@ def test_a_teammate_may_act_only_on_shared_sessions(
     )
     assert read.is_readonly is readonly
     assert read.can_decide_approvals is can_decide
+    # Acting on a session never makes the actor its creator.
+    assert read.created_by == session_stub.created_by
 
 
-@pytest.mark.parametrize("teammate", [False, True])
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("entity_type", "ownerless", "queried"),
+    [
+        (AgentSessionEntity.WORKFLOW, False, False),
+        (AgentSessionEntity.EXTERNAL_CHANNEL, True, False),
+        (AgentSessionEntity.AGENT_PRESET, False, True),
+    ],
+)
+async def test_participation_is_read_only_when_it_can_change_the_answer(
+    entity_type: AgentSessionEntity, ownerless: bool, queried: bool
+) -> None:
+    session_stub = _agent_session_stub(
+        backend_id="external",
+        entity_type=entity_type,
+        created_by=None if ownerless else uuid.uuid4(),
+    )
+    role = _teammate_role(session_stub.workspace_id, EXECUTE_ONLY)
+    db = AsyncMock()
+    db.scalars.return_value = Mock(all=Mock(return_value=[]))
+    await AgentSessionService(cast(Any, db), role).session_access(
+        cast(Any, session_stub)
+    )
+    assert db.scalars.await_count == (1 if queried else 0)
+
+
+@pytest.mark.parametrize(
+    ("scopes", "readonly"),
+    [(frozenset({"agent:execute"}), False), (frozenset({"agent:read"}), True)],
+)
+def test_a_teammate_who_sent_a_message_may_act_on_a_private_session(
+    scopes: frozenset[str], readonly: bool
+) -> None:
+    session_stub = _agent_session_stub(
+        backend_id="external",
+        entity_type=AgentSessionEntity.AGENT_PRESET,
+        created_by=uuid.uuid4(),
+    )
+    role = _teammate_role(session_stub.workspace_id, scopes)
+
+    read = _session_read(session_stub, role, participated=True)
+
+    assert read.is_readonly is readonly
+    assert read.can_decide_approvals is not readonly
+    assert _session_read(session_stub, role).is_readonly is True
+
+
+@pytest.mark.parametrize(
+    ("entity_type", "teammate"),
+    [
+        (AgentSessionEntity.AGENT_PRESET, False),
+        (AgentSessionEntity.WORKFLOW, True),
+        (AgentSessionEntity.EXTERNAL_CHANNEL, True),
+    ],
+)
 @pytest.mark.parametrize(
     ("scopes", "can_decide"),
     [
@@ -2065,21 +2450,21 @@ def test_a_teammate_may_act_only_on_shared_sessions(
     ],
 )
 def test_deciding_approvals_needs_the_execute_scope(
-    scopes: frozenset[str] | None, can_decide: bool, teammate: bool
+    scopes: frozenset[str] | None,
+    can_decide: bool,
+    entity_type: AgentSessionEntity,
+    teammate: bool,
 ) -> None:
-    """Holds for the owner of any session and for a teammate on a workflow one."""
-    session_stub = _agent_session_stub(
-        backend_id="external",
-        entity_type=(
-            AgentSessionEntity.WORKFLOW if teammate else AgentSessionEntity.AGENT_PRESET
-        ),
-    )
+    """Holds for the owner of any session and for a teammate on a shared one."""
+    session_stub = _agent_session_stub(backend_id="external", entity_type=entity_type)
     role = _teammate_role(session_stub.workspace_id, scopes)
-    if not teammate:
+    if entity_type == AgentSessionEntity.EXTERNAL_CHANNEL:
+        session_stub.created_by = None
+    elif not teammate:
         session_stub.created_by = role.user_id
     read = _session_read(session_stub, role)
     assert read.can_decide_approvals is can_decide
-    # A workflow session is shared only with members who may run the agent.
+    # A shared session is shared only with members who may run the agent.
     assert read.is_readonly is (teammate and not can_decide)
 
 
@@ -2134,16 +2519,32 @@ def _vercel_chat_request() -> VercelChatRequest:
     )
 
 
-def test_stream_session_events_releases_request_session_before_streaming() -> None:
-    """The live stream reads only Redis, so it must not pin a DB connection."""
+@pytest.mark.parametrize("endpoint", ["stream", "feed", "messages"])
+def test_streaming_routes_release_request_session_before_streaming(
+    endpoint: str,
+) -> None:
+    """Streaming routes must release the DB session before yielding SSE chunks."""
     session_id = uuid.uuid4()
     workspace_id = uuid.uuid4()
     tracked = _TrackedSession()
-    app, released_at_first_chunk = _session_release_app(
-        tracked, _make_stream_role(workspace_id)
+    role = (
+        _execute_role(workspace_id)
+        if endpoint == "messages"
+        else _make_stream_role(workspace_id)
     )
+    app, released_at_first_chunk = _session_release_app(tracked, role)
     agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
+    sse = Mock(
+        side_effect=lambda *_a, **_kw: _released_event_stream(
+            tracked, released_at_first_chunk
+        )
+    )
+    fake_stream = _fake_stream()
+    fake_stream.sse = sse
+    fake_feed = SimpleNamespace(latest_id=AsyncMock(return_value="0-0"), sse=sse)
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        session=AsyncMock(),
         get_session=AsyncMock(return_value=agent_session),
         get_stream_resume_state=AsyncMock(
             return_value=_stream_state(
@@ -2153,98 +2554,19 @@ def test_stream_session_events_releases_request_session_before_streaming() -> No
                 has_live_stream=True,
             )
         ),
-    )
-    fake_stream = SimpleNamespace(
-        sse=Mock(
-            side_effect=lambda *_a, **_kw: _released_event_stream(
-                tracked, released_at_first_chunk
-            )
-        )
-    )
-    with (
-        patch(
-            "tracecat.agent.session.router.AgentSessionService.with_session",
-            return_value=_AsyncContext(fake_svc),
-        ),
-        patch(
-            "tracecat.agent.session.router.AgentStream.new",
-            AsyncMock(return_value=fake_stream),
-        ),
-        TestClient(app) as client,
-    ):
-        response = client.get(f"/agent/sessions/{session_id}/stream")
-
-    assert response.status_code == 200
-    assert response.text == "data: {}\n\n"
-    assert released_at_first_chunk == [True]
-
-
-def test_stream_session_feed_releases_request_session_before_streaming() -> None:
-    """The feed stays open as long as the tab, so it must not pin a DB connection."""
-    session_id = uuid.uuid4()
-    tracked = _TrackedSession()
-    app, released_at_first_chunk = _session_release_app(
-        tracked, _make_stream_role(uuid.uuid4())
-    )
-    fake_svc = SimpleNamespace(
         get_feed_snapshot=AsyncMock(
             return_value=SessionFeedSnapshot(run_id=None, stream_id=None, paused=False)
-        )
-    )
-    fake_feed = SimpleNamespace(
-        latest_id=AsyncMock(return_value="0-0"),
-        sse=Mock(
-            side_effect=lambda *_a, **_kw: _released_event_stream(
-                tracked, released_at_first_chunk
-            )
         ),
-    )
-    with (
-        patch(
-            "tracecat.agent.session.router.AgentSessionService.with_session",
-            return_value=_AsyncContext(fake_svc),
-        ),
-        patch(
-            "tracecat.agent.session.router.SessionFeed.new",
-            AsyncMock(return_value=fake_feed),
-        ),
-        TestClient(app) as client,
-    ):
-        response = client.get(f"/agent/sessions/{session_id}/feed")
-
-    assert response.status_code == 200
-    assert response.text == "data: {}\n\n"
-    assert released_at_first_chunk == [True]
-
-
-def test_send_message_releases_request_session_before_streaming() -> None:
-    """Sending a message streams the turn without pinning a DB connection."""
-    session_id = uuid.uuid4()
-    workspace_id = uuid.uuid4()
-    tracked = _TrackedSession()
-    app, released_at_first_chunk = _session_release_app(
-        tracked, _execute_role(workspace_id)
-    )
-    agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
-    fake_svc = SimpleNamespace(
-        session=AsyncMock(),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(return_value=agent_session),
         run_turn=AsyncMock(
             return_value=ChatResponse(
-                stream_url="/stream",
-                chat_id=session_id,
-                curr_run_id=uuid.uuid4(),
+                stream_url="/stream", chat_id=session_id, curr_run_id=uuid.uuid4()
             )
         ),
         is_first_prompt_for_session=AsyncMock(return_value=False),
     )
-    fake_stream = _fake_stream()
-    fake_stream.sse = Mock(
-        side_effect=lambda *_a, **_kw: _released_event_stream(
-            tracked, released_at_first_chunk
-        )
-    )
+
     with (
         patch(
             "tracecat.agent.session.router.AgentSessionService.with_session",
@@ -2253,6 +2575,10 @@ def test_send_message_releases_request_session_before_streaming() -> None:
         patch(
             "tracecat.agent.session.router.AgentStream.new",
             AsyncMock(return_value=fake_stream),
+        ),
+        patch(
+            "tracecat.agent.session.router.SessionFeed.new",
+            AsyncMock(return_value=fake_feed),
         ),
         patch(
             "tracecat.agent.session.router.require_workspace_chat_entitlement_for_entity",
@@ -2260,15 +2586,20 @@ def test_send_message_releases_request_session_before_streaming() -> None:
         ),
         TestClient(app) as client,
     ):
-        response = client.post(
-            f"/agent/sessions/{session_id}/messages",
-            json=_vercel_chat_request().model_dump(mode="json"),
+        response = (
+            client.post(
+                f"/agent/sessions/{session_id}/messages",
+                json=_vercel_chat_request().model_dump(mode="json"),
+            )
+            if endpoint == "messages"
+            else client.get(f"/agent/sessions/{session_id}/{endpoint}")
         )
 
     assert response.status_code == 200
     assert response.text == "data: {}\n\n"
-    fake_svc.run_turn.assert_awaited_once()
     assert released_at_first_chunk == [True]
+    if endpoint == "messages":
+        fake_svc.run_turn.assert_awaited_once()
 
 
 def test_send_message_still_requires_execute_scope() -> None:
@@ -2335,7 +2666,10 @@ def test_creating_a_builder_session_requires_agent_update(
     entity_type: AgentSessionEntity, scopes: frozenset[str], allowed: bool
 ) -> None:
     session_stub = _agent_session_stub(entity_type=entity_type)
-    fake_svc = SimpleNamespace(create_session=AsyncMock(return_value=session_stub))
+    fake_svc = SimpleNamespace(
+        create_session=AsyncMock(return_value=session_stub),
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+    )
     app = _scoped_app(_scoped_role(session_stub.workspace_id, scopes))
     with (
         patch(
@@ -2377,6 +2711,7 @@ def test_messaging_a_builder_session_requires_agent_update(
     app, _ = _session_release_app(tracked, role)
     app.add_exception_handler(ScopeDeniedError, scope_denied_exception_handler)
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         session=Mock(),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(return_value=session_stub),
@@ -2432,6 +2767,7 @@ async def test_other_builder_session_writes_require_agent_update(
     )
     role = _scoped_role(builder.workspace_id, EXECUTE_ONLY)
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         is_legacy_session=AsyncMock(return_value=False),
         get_session=AsyncMock(return_value=builder),
         update_session=AsyncMock(),
@@ -2496,6 +2832,7 @@ async def test_a_builder_session_owner_can_always_cancel(surface: str) -> None:
     )
     cancel = AgentCancelControl(type="cancel", id=uuid.uuid4())
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         get_session=AsyncMock(return_value=builder),
         request_cancel=AsyncMock(),
         control=AsyncMock(
@@ -2534,7 +2871,9 @@ async def test_forking_into_a_builder_session_requires_agent_update() -> None:
     source = _agent_session_stub(entity_type=AgentSessionEntity.AGENT_PRESET)
     role = _scoped_role(source.workspace_id, EXECUTE_ONLY)
     fake_svc = SimpleNamespace(
-        get_session=AsyncMock(return_value=source), fork_session=AsyncMock()
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        get_session=AsyncMock(return_value=source),
+        fork_session=AsyncMock(),
     )
     with (
         patch(
@@ -2558,9 +2897,20 @@ async def test_forking_into_a_builder_session_requires_agent_update() -> None:
 
 
 SHARING = pytest.mark.parametrize(
-    ("entity_type", "shared"),
-    [(AgentSessionEntity.WORKFLOW, True), (AgentSessionEntity.CASE, False)],
+    ("entity_type", "ownerless", "shared"),
+    [
+        (AgentSessionEntity.WORKFLOW, False, True),
+        # A channel-started session has no creator and belongs to the workspace.
+        (AgentSessionEntity.EXTERNAL_CHANNEL, True, True),
+        (AgentSessionEntity.EXTERNAL_CHANNEL, False, False),
+        (AgentSessionEntity.CASE, False, False),
+    ],
 )
+
+
+def _creator(ownerless: bool) -> uuid.UUID | None:
+    """No creator for an ownerless session, else someone other than the actor."""
+    return None if ownerless else uuid.uuid4()
 
 
 def _refused_unless(shared: bool) -> Any:
@@ -2581,12 +2931,19 @@ def _refused_unless(shared: bool) -> Any:
     ids=["steer", "withdraw", "cancel"],
 )
 def test_a_teammate_may_control_only_shared_sessions(
-    entity_type: AgentSessionEntity, shared: bool, body: dict[str, str]
+    entity_type: AgentSessionEntity,
+    ownerless: bool,
+    shared: bool,
+    body: dict[str, str],
 ) -> None:
     agent_session = _agent_session_stub(
-        entity_type=entity_type, curr_run_id=uuid.uuid4()
+        entity_type=entity_type,
+        created_by=_creator(ownerless),
+        curr_run_id=uuid.uuid4(),
     )
+    role = _teammate_role(agent_session.workspace_id, EXECUTE_ONLY)
     fake_svc = SimpleNamespace(
+        session_access=_session_access(role),
         get_session=AsyncMock(return_value=agent_session),
         control=AsyncMock(
             return_value=AgentControlReceipt(
@@ -2597,7 +2954,7 @@ def test_a_teammate_may_control_only_shared_sessions(
             )
         ),
     )
-    app = _scoped_app(_teammate_role(agent_session.workspace_id, EXECUTE_ONLY))
+    app = _scoped_app(role)
     with (
         patch(
             "tracecat.agent.session.router.AgentSessionService", return_value=fake_svc
@@ -2614,15 +2971,59 @@ def test_a_teammate_may_control_only_shared_sessions(
     assert fake_svc.control.await_count == (1 if shared else 0)
 
 
+def test_a_teammate_who_sent_in_a_private_session_may_control_it() -> None:
+    agent_session = _agent_session_stub(
+        entity_type=AgentSessionEntity.CASE,
+        created_by=uuid.uuid4(),
+        curr_run_id=uuid.uuid4(),
+    )
+    control_id = uuid.UUID(int=4)
+    role = _teammate_role(agent_session.workspace_id, EXECUTE_ONLY)
+    fake_svc = SimpleNamespace(
+        session_access=_session_access(role, (agent_session.id,)),
+        get_session=AsyncMock(return_value=agent_session),
+        control=AsyncMock(
+            return_value=AgentControlReceipt(
+                id=control_id,
+                type="cancel",
+                run_id=agent_session.curr_run_id,
+                status="accepted",
+            )
+        ),
+    )
+    app = _scoped_app(role)
+    with (
+        patch(
+            "tracecat.agent.session.router.AgentSessionService", return_value=fake_svc
+        ),
+        patch(
+            "tracecat.agent.session.router.require_workspace_chat_entitlement_for_entity",
+            AsyncMock(return_value=None),
+        ),
+        TestClient(app) as client,
+    ):
+        response = client.post(
+            f"/agent/sessions/{agent_session.id}/control",
+            json={"type": "cancel", "id": str(control_id)},
+        )
+
+    assert response.status_code == 200
+    fake_svc.control.assert_awaited_once()
+
+
 @SHARING
 @pytest.mark.anyio
 async def test_a_teammate_may_cancel_only_shared_sessions(
-    entity_type: AgentSessionEntity, shared: bool
+    entity_type: AgentSessionEntity, ownerless: bool, shared: bool
 ) -> None:
-    agent_session = _agent_session_stub(entity_type=entity_type)
+    agent_session = _agent_session_stub(
+        entity_type=entity_type, created_by=_creator(ownerless)
+    )
     role = _teammate_role(agent_session.workspace_id, EXECUTE_ONLY)
     fake_svc = SimpleNamespace(
-        get_session=AsyncMock(return_value=agent_session), request_cancel=AsyncMock()
+        session_access=_session_access(role),
+        get_session=AsyncMock(return_value=agent_session),
+        request_cancel=AsyncMock(),
     )
     with (
         patch(
@@ -2643,10 +3044,12 @@ async def test_a_teammate_may_cancel_only_shared_sessions(
 @SHARING
 @pytest.mark.anyio
 async def test_a_teammate_may_fork_only_shared_sessions(
-    entity_type: AgentSessionEntity, shared: bool
+    entity_type: AgentSessionEntity, ownerless: bool, shared: bool
 ) -> None:
     """The inbox sends a follow-up on a workflow session by forking it."""
-    source = _agent_session_stub(entity_type=entity_type)
+    source = _agent_session_stub(
+        entity_type=entity_type, created_by=_creator(ownerless)
+    )
     role = _teammate_role(source.workspace_id, EXECUTE_ONLY)
     forked = _agent_session_stub(
         workspace_id=source.workspace_id,
@@ -2655,6 +3058,7 @@ async def test_a_teammate_may_fork_only_shared_sessions(
         forked_from_session_id=source.id,
     )
     fake_svc = SimpleNamespace(
+        session_access=_session_access(role),
         get_session=AsyncMock(return_value=source),
         fork_session=AsyncMock(return_value=forked),
     )
@@ -2687,6 +3091,7 @@ async def test_a_teammate_still_cannot_manage_a_workflow_session() -> None:
     agent_session = _agent_session_stub(entity_type=AgentSessionEntity.WORKFLOW)
     role = _teammate_role(agent_session.workspace_id, EXECUTE_ONLY)
     fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
         is_legacy_session=AsyncMock(return_value=False),
         get_session=AsyncMock(return_value=agent_session),
         update_session=AsyncMock(),

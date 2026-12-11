@@ -1,7 +1,7 @@
 "use client"
 
 import Image from "next/image"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import TracecatIcon from "public/icon.png"
 import { useEffect, useMemo } from "react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
@@ -32,6 +32,7 @@ function NoAccessibleSections() {
 
 export default function WorkspacePage() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const workspaceId = useWorkspaceId()
   const canViewWorkflows = useScopeCheck("workflow:read")
   const canViewCases = useScopeCheck("case:read")
@@ -43,7 +44,7 @@ export default function WorkspacePage() {
   const canViewIntegrations = useScopeCheck("integration:read")
   const canViewServiceAccounts = useScopeCheck("workspace:service_account:read")
   const canViewMembers = useScopeCheck("workspace:member:read")
-  const canViewInbox = useScopeCheck("inbox:read")
+  const canViewSessions = useScopeCheck("agent:read")
   const canReadWorkspace = useScopeCheck("workspace:read")
 
   const { hasEntitlement, isLoading: entitlementsLoading } = useEntitlements()
@@ -63,7 +64,7 @@ export default function WorkspacePage() {
       canViewIntegrations,
       canViewServiceAccounts,
       canViewMembers,
-      canViewInbox,
+      canViewSessions,
       canReadWorkspace,
     ].some((value) => value === undefined)
 
@@ -112,8 +113,8 @@ export default function WorkspacePage() {
     if (canViewMembers === true) {
       return `${basePath}/members`
     }
-    if (canViewInbox === true) {
-      return `${basePath}/inbox`
+    if (canViewSessions === true) {
+      return `${basePath}/sessions`
     }
     return null
   }, [
@@ -121,7 +122,7 @@ export default function WorkspacePage() {
     workspaceChatEnabled,
     canViewAgents,
     canViewCases,
-    canViewInbox,
+    canViewSessions,
     canViewIntegrations,
     canViewMembers,
     canViewSecrets,
@@ -139,8 +140,9 @@ export default function WorkspacePage() {
     if (!landingPath) {
       return
     }
-    router.replace(landingPath)
-  }, [landingPath, router])
+    const query = searchParams?.toString()
+    router.replace(query ? `${landingPath}?${query}` : landingPath)
+  }, [landingPath, router, searchParams])
 
   if (landingPath === undefined || landingPath !== null) {
     return <CenteredSpinner />

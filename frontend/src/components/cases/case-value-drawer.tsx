@@ -12,6 +12,7 @@ import {
   useState,
 } from "react"
 import { createPortal } from "react-dom"
+import { isCodeEditorPanelEscape } from "@/components/ui/dialog"
 import {
   Sheet,
   SheetContent,
@@ -27,6 +28,7 @@ interface CaseValueDrawerEntry {
   title: string
   description?: string
   size?: CaseValueDrawerSize
+  hideHeader?: boolean
   /** Tells the owner to close, when the drawer is dismissed or taken over. */
   onClose: () => void
 }
@@ -47,11 +49,26 @@ const DRAWER_WIDTH_CLASS: Record<CaseValueDrawerSize, string> = {
   wide: "w-[min(60rem,100vw)]",
 }
 
+const DRAWER_ATTRIBUTE = "data-case-value-drawer"
+
 const CaseValueDrawerContext =
   createContext<CaseValueDrawerContextValue | null>(null)
 
 function preventDismiss(event: Event) {
   event.preventDefault()
+}
+
+/**
+ * Keep the drawer open on an Escape pressed outside it, or one that closes a
+ * code editor's panel inside it.
+ */
+function keepOpenOnEscape(event: KeyboardEvent) {
+  const inside =
+    event.target instanceof Element &&
+    event.target.closest(`[${DRAWER_ATTRIBUTE}]`) !== null
+  if (!inside || isCodeEditorPanelEscape(event)) {
+    event.preventDefault()
+  }
 }
 
 interface CaseValueDrawerShellProps {
@@ -60,6 +77,7 @@ interface CaseValueDrawerShellProps {
   title: string
   description?: string
   size?: CaseValueDrawerSize
+  hideHeader?: boolean
   bodyRef?: (element: HTMLDivElement | null) => void
   children?: ReactNode
 }
@@ -70,17 +88,31 @@ interface CaseValueDrawerShellProps {
  * hides nothing from assistive tech, so the rest of the page (the chat on the
  * right in particular) stays fully usable while a value is open.
  *
- * It closes only through its close button, the editor's own Save, or another
- * value taking it over. Nothing outside dismisses it, and neither does Escape:
- * the dialogs this replaced blocked Escape so a draft could not be lost to it,
- * and Escape elsewhere on the page stays that surface's own.
+ * It closes through its close button, the editor's own Save, another value
+ * taking it over, or Escape while focus is inside it. Nothing outside dismisses
+ * it: Escape elsewhere on the page stays that surface's own.
  */
+/** Marks the element a drawer focuses on open, instead of its first control. */
+export const DRAWER_AUTOFOCUS_ATTRIBUTE = "data-drawer-autofocus"
+
+function focusMarkedTarget(event: Event) {
+  if (!(event.currentTarget instanceof Element)) return
+  const target = event.currentTarget.querySelector(
+    `[${DRAWER_AUTOFOCUS_ATTRIBUTE}]`
+  )
+  if (target instanceof HTMLElement) {
+    event.preventDefault()
+    target.focus({ preventScroll: true })
+  }
+}
+
 function CaseValueDrawerShell({
   open,
   onClose,
   title,
   description,
   size = "default",
+  hideHeader = false,
   bodyRef,
   children,
 }: CaseValueDrawerShellProps) {
@@ -101,9 +133,16 @@ function CaseValueDrawerShell({
         onPointerDownOutside={preventDismiss}
         onInteractOutside={preventDismiss}
         onFocusOutside={preventDismiss}
-        onEscapeKeyDown={preventDismiss}
+        onEscapeKeyDown={keepOpenOnEscape}
+        onOpenAutoFocus={focusMarkedTarget}
+        {...{ [DRAWER_ATTRIBUTE]: "" }}
       >
-        <SheetHeader className="shrink-0 space-y-1 border-b px-4 py-3 pr-12 text-left">
+        <SheetHeader
+          className={cn(
+            "shrink-0 space-y-1 border-b px-4 py-3 pr-12 text-left",
+            hideHeader && "sr-only"
+          )}
+        >
           <SheetTitle className="truncate text-sm font-medium">
             {title}
           </SheetTitle>
@@ -164,6 +203,7 @@ export function CaseValueDrawerProvider({ children }: { children: ReactNode }) {
         title={shown?.title ?? ""}
         description={shown?.description}
         size={shown?.size}
+        hideHeader={shown?.hideHeader}
         bodyRef={setBodyElement}
       />
     </CaseValueDrawerContext.Provider>
@@ -181,6 +221,12 @@ export interface CaseValueDrawerProps {
   description?: string
   /** Drawer width; defaults to `default`. */
   size?: CaseValueDrawerSize
+  /**
+   * Keep the title and description for assistive tech only, for content
+   * that draws its own header. The close button stays in the top-right
+   * corner, so leave room for it.
+   */
+  hideHeader?: boolean
   /**
    * The viewer or editor. It fills the drawer below the header, so lay it out
    * as a full-height column with any footer pinned and the body scrolling.
@@ -203,6 +249,7 @@ export function CaseValueDrawer({
   title,
   description,
   size,
+  hideHeader,
   children,
 }: CaseValueDrawerProps) {
   const id = useId()
@@ -215,8 +262,8 @@ export function CaseValueDrawer({
 
   useEffect(() => {
     if (!claim || !open) return
-    claim({ id, title, description, size, onClose: handleClose })
-  }, [claim, open, id, title, description, size, handleClose])
+    claim({ id, title, description, size, hideHeader, onClose: handleClose })
+  }, [claim, open, id, title, description, size, hideHeader, handleClose])
 
   useEffect(() => {
     if (!release || !open) return
@@ -231,6 +278,7 @@ export function CaseValueDrawer({
         title={title}
         description={description}
         size={size}
+        hideHeader={hideHeader}
       >
         {children}
       </CaseValueDrawerShell>

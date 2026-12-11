@@ -56,6 +56,7 @@ from tracecat.db.models import (
     CaseTag,
     CaseTrigger,
     CaseTriggerOutbox,
+    Trigger,
     Workflow,
     Workspace,
 )
@@ -64,15 +65,6 @@ from tracecat.tags.schemas import TagCreate
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
 pytestmark = pytest.mark.usefixtures("db")
-
-
-@pytest.fixture(autouse=True)
-def stub_case_duration_sync() -> Iterator[None]:
-    with patch(
-        "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
-        return_value=None,
-    ):
-        yield
 
 
 @pytest.fixture
@@ -279,12 +271,17 @@ class PickedComment:
 
 
 async def _add_picked_comment(
-    session: AsyncSession, role: Role, case: Case
+    session: AsyncSession,
+    role: Role,
+    case: Case,
+    *,
+    case_activity_response_action_id: uuid.UUID | None = None,
 ) -> PickedComment:
     """Post a comment that picks a workflow, writing its outbox row."""
     picked = await _add_trigger(
         session, role, event_types=["comment_created"], status="offline"
     )
+    assert picked.workflow_id is not None
     exec_id = generate_exec_id(WorkflowUUID.new(picked.workflow_id))
     comment = CaseComment(
         workspace_id=case.workspace_id,
@@ -301,6 +298,7 @@ async def _add_picked_comment(
         CommentCreatedEvent(comment_id=comment.id, thread_root_id=comment.id),
         comment_workflow=CaseCommentWorkflowTrigger(
             workflow_id=picked.workflow_id,
+            case_activity_response_action_id=case_activity_response_action_id,
             wf_exec_id=exec_id,
             comment_id=comment.id,
             comment="Run this",
@@ -447,7 +445,19 @@ class TestOutboxDispatch:
         same run and Temporal's REJECT_DUPLICATE stops a second run.
         """
         trigger = await _add_trigger(session, svc_role, event_types=["case_updated"])
+        # The Triggers tab's row for this case trigger; its runs carry its ID.
+        trigger_row = Trigger(
+            workspace_id=trigger.workspace_id,
+            kind="case_trigger",
+            name="Case updates",
+            status="online",
+        )
+        session.add(trigger_row)
+        await session.flush()
+        trigger.trigger_id = trigger_row.id
+        await session.commit()
         event = await _add_update_event(session, svc_role, test_case)
+        assert trigger.workflow_id is not None
         expected_exec_id = case_trigger_exec_id(event.id, trigger.workflow_id)
 
         start = AsyncMock()
@@ -457,6 +467,8 @@ class TestOutboxDispatch:
         assert start.await_count == 1
         assert start.await_args is not None
         assert start.await_args.kwargs["wf_exec_id"] == expected_exec_id
+        # Links the run to the case trigger's trigger row (TracecatTriggerId).
+        assert start.await_args.kwargs["trigger_id"] == trigger_row.id
         assert await _outbox_rows(session, test_case) == []
 
         # A crash before the delete repeats the row; the duplicate start is
@@ -698,7 +710,10 @@ class TestCommentWorkflowDispatch:
         self, session: AsyncSession, svc_role: Role, test_case: Case
     ) -> None:
         """The picked workflow starts once with its ID; a same-workflow trigger is skipped."""
-        picked = await _add_picked_comment(session, svc_role, test_case)
+        action_id = uuid.uuid4()
+        picked = await _add_picked_comment(
+            session, svc_role, test_case, case_activity_response_action_id=action_id
+        )
         await session.execute(
             update(CaseTrigger)
             .where(CaseTrigger.workflow_id == picked.workflow_id)
@@ -715,6 +730,16 @@ class TestCommentWorkflowDispatch:
         assert start.await_args.kwargs["wf_exec_id"] == picked.exec_id
         assert start.await_args.kwargs["payload"]["comment"] == "Run this"
         assert await _outbox_rows(session, picked.case_id) == []
+        activity = (
+            await session.scalars(
+                select(CaseEvent).where(
+                    CaseEvent.case_id == picked.case_id,
+                    CaseEvent.type == CaseEventType.RESPONSE_ACTION_RUN,
+                )
+            )
+        ).one()
+        assert activity.data["execution_id"] == picked.exec_id
+        assert activity.data["response_action_id"] == str(action_id)
 
     async def test_settled_comment_workflow_is_not_handled_again_on_retry(
         self, session: AsyncSession, svc_role: Role, test_case: Case
@@ -726,6 +751,7 @@ class TestCommentWorkflowDispatch:
         """
         sibling = await _add_trigger(session, svc_role, event_types=["comment_created"])
         sibling_id = sibling.workflow_id
+        assert sibling_id is not None
         picked = await _add_picked_comment(session, svc_role, test_case)
 
         # The picked workflow starts; the sibling fails and keeps the row.
@@ -832,7 +858,10 @@ class TestCommentWorkflowDispatch:
         row_kept: bool,
     ) -> None:
         """A missing definition fails the comment only if its run never started."""
-        picked = await _add_picked_comment(session, svc_role, test_case)
+        action_id = uuid.uuid4()
+        picked = await _add_picked_comment(
+            session, svc_role, test_case, case_activity_response_action_id=action_id
+        )
 
         start = AsyncMock()
         with _dispatch_mocks(
@@ -849,6 +878,28 @@ class TestCommentWorkflowDispatch:
         service.settle_lost_start.assert_awaited_once_with(picked.exec_id)
         assert await _comment_status(session, picked.comment_id) == status.value
         assert len(await _outbox_rows(session, picked.case_id)) == int(row_kept)
+        activity = (
+            await session.scalars(
+                select(CaseEvent)
+                .where(
+                    CaseEvent.case_id == picked.case_id,
+                    CaseEvent.type == CaseEventType.RESPONSE_ACTION_RUN,
+                )
+                .order_by(CaseEvent.surrogate_id)
+            )
+        ).all()
+        expected_outcomes = {
+            "not_started": [None, "failed"],
+            "started": [None],
+            "unknown": [],
+        }
+        assert [event.data["outcome"] for event in activity] == expected_outcomes[
+            outcome
+        ]
+        assert all(event.data["execution_id"] == picked.exec_id for event in activity)
+        if outcome == "not_started":
+            assert activity[-1].data["started_at"] is None
+            assert activity[-1].data["finished_at"] is not None
 
     async def test_disabled_case_triggers_write_no_rows(
         self,
@@ -1255,13 +1306,14 @@ def test_comment_workflow_exec_id_must_belong_to_the_workflow() -> None:
         "triggered_by_type": "service",
     }
     CaseCommentWorkflowTrigger(
-        **fields, wf_exec_id=generate_exec_id(WorkflowUUID.new(workflow_id))
+        **fields,  # ty: ignore[invalid-argument-type]
+        wf_exec_id=generate_exec_id(WorkflowUUID.new(workflow_id)),
     )
     own = generate_exec_id(WorkflowUUID.new(workflow_id))
     other = generate_exec_id(WorkflowUUID.new(uuid.uuid4()))
     for bad in (other, f"{own}/../../other", f"{own}:x"):
         with pytest.raises(ValueError, match="does not belong"):
-            CaseCommentWorkflowTrigger(**fields, wf_exec_id=bad)
+            CaseCommentWorkflowTrigger(**fields, wf_exec_id=bad)  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.anyio

@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Get organization structure
+  description: >-
+    Retrieves detailed information about a specific organizational structure including its teams and
+    roles. Calls GET /rest/hris/organization_structures/{hris_org_structure_id}. Required token
+    scopes: organizations:read.
+  display_group: Deel
+  doc_url: https://developer.deel.com/api/hris-endpoints/organization-structure/get-organization-structure
+  namespace: tools.deel
+  name: get_organization_structure
+  secrets:
+    - name: deel
+      keys: ["DEEL_API_TOKEN"]
+  expects:
+    hris_org_structure_id:
+      type: str
+      description: >-
+        HRIS Organization Structure ID.
+    base_url:
+      type: str | None
+      description: >-
+        Deel API host. Defaults to production (https://api.letsdeel.com); use
+        https://api-staging.letsdeel.com for the Deel sandbox.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.deel.base_url || "https://api.letsdeel.com" }}/rest/hris/organization_structures/${{ FN.url_encode(inputs.hris_org_structure_id) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.deel.DEEL_API_TOKEN }}
+          Accept: application/json
+  returns: ${{ steps.request.result }}

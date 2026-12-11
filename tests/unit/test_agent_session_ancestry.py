@@ -167,6 +167,8 @@ async def test_first_fork_turn_uses_captured_sdk_identity_and_history_boundary()
     entry = SimpleNamespace(
         id=uuid.uuid4(),
         kind="chat-message",
+        author_id=None,
+        origin=None,
         raw_session_line=None,
         content={"type": "user", "uuid": "prompt", "message": {"content": "Hi"}},
     )
@@ -361,6 +363,7 @@ async def test_send_message_to_child_session_is_bad_request() -> None:
                 request=_user_message(),
                 role=role,
                 http_request=Mock(),
+                session=db,
             )
     assert exc_info.value.status_code == status.HTTP_400_BAD_REQUEST
     assert exc_info.value.detail == CHILD_TURN_REJECTION
@@ -383,6 +386,8 @@ async def test_child_session_messages_remain_readable(entitled: bool) -> None:
     entry = SimpleNamespace(
         id=uuid.uuid4(),
         kind=MessageKind.CHAT_MESSAGE.value,
+        author_id=None,
+        origin=None,
         content={
             "type": "user",
             "uuid": "task",

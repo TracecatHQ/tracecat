@@ -1,4 +1,4 @@
-"""Manifest rules shared by workspace skills and platform library entries."""
+"""Manifest rules for workspace skills."""
 
 from __future__ import annotations
 

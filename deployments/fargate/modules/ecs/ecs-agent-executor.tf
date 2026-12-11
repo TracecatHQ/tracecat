@@ -16,7 +16,7 @@ resource "aws_ecs_task_definition" "agent_executor_task_definition" {
   container_definitions = jsonencode([
     {
       name    = "TracecatAgentExecutorContainer"
-      image   = "${var.tracecat_image}:${local.tracecat_image_tag}"
+      image   = "${local.tracecat_image}:${local.tracecat_image_tag}"
       command = ["python", "-m", "tracecat.agent.executor_worker"]
       logConfiguration = {
         logDriver = "awslogs"

@@ -148,7 +148,7 @@ def test_generate_model_extracts_base_type_from_annotated() -> None:
     assert input_model.model_fields["count"].description == "The count"
 
     # Verify the model accepts correct types
-    instance: Any = input_model(name="test", count=42)
+    instance: Any = input_model(name="test", count=42)  # ty: ignore[pydantic-discarded-extra-argument]
     assert instance.name == "test"
     assert instance.count == 42
 

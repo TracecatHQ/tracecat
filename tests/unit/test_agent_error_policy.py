@@ -19,7 +19,6 @@ from tracecat_ee.agent.workflows.durable import (
     _executor_activity_classification,
 )
 
-from tracecat.agent.channels.sinks.session import SessionEventSink
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
     AgentSandboxProcessExitError,
@@ -57,6 +56,7 @@ from tracecat.agent.executor.loopback import (
     LoopbackInput,
     LoopbackResult,
 )
+from tracecat.agent.stream.sinks import SessionEventSink
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorClassification,
@@ -237,63 +237,76 @@ def test_agent_executor_result_accepts_legacy_output_aliases(legacy_key: str) ->
     assert result.output == "legacy"
 
 
-def test_agent_activity_does_not_infer_user_owner_from_non_retryable() -> None:
-    error = _activity_error(ApplicationError("invalid", non_retryable=True))
+@pytest.mark.parametrize(
+    ("cause", "incidental_context", "owner", "kind", "retry"),
+    [
+        (
+            ApplicationError("invalid", non_retryable=True),
+            False,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+            RetryDisposition.NON_RETRYABLE,
+        ),
+        (
+            RuntimeError(),
+            False,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+            RetryDisposition.RETRYABLE,
+        ),
+        (
+            application_error_from_classification(invalid_agent_configuration()),
+            False,
+            RuntimeErrorOwner.USER,
+            RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+            RetryDisposition.NON_RETRYABLE,
+        ),
+        (
+            RuntimeError("current platform failure"),
+            True,
+            RuntimeErrorOwner.PLATFORM,
+            RuntimeErrorKind.AGENT_PREPARATION_FAILED,
+            RetryDisposition.RETRYABLE,
+        ),
+    ],
+)
+def test_agent_activity_classification(
+    cause: BaseException,
+    incidental_context: bool,
+    owner: RuntimeErrorOwner,
+    kind: RuntimeErrorKind,
+    retry: RetryDisposition,
+) -> None:
+    error = _activity_error(cause)
+    if incidental_context:
+        error.__context__ = application_error_from_classification(
+            invalid_agent_configuration()
+        )
+    c = _agent_activity_classification(error)
+    assert (c.owner, c.kind, c.retry_disposition) == (owner, kind, retry)
+    if kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID:
+        assert c == invalid_agent_configuration()
 
-    classification = _agent_activity_classification(error)
 
-    assert classification.owner is RuntimeErrorOwner.PLATFORM
-    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
-    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
-
-
-def test_agent_activity_classifies_untyped_crash_as_platform_preparation() -> None:
-    classification = _agent_activity_classification(_activity_error(RuntimeError()))
-
-    assert classification.owner is RuntimeErrorOwner.PLATFORM
-    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
-    assert classification.retry_disposition is RetryDisposition.RETRYABLE
-
-
-def test_agent_activity_preserves_existing_classification() -> None:
-    expected = invalid_agent_configuration()
-    error = _activity_error(application_error_from_classification(expected))
-
-    assert _agent_activity_classification(error) == expected
-
-
-def test_agent_activity_ignores_incidental_classified_context() -> None:
-    error = _activity_error(RuntimeError("current platform failure"))
-    error.__context__ = application_error_from_classification(
-        invalid_agent_configuration()
-    )
-
-    classification = _agent_activity_classification(error)
-
-    assert classification.owner is RuntimeErrorOwner.PLATFORM
-    assert classification.kind is RuntimeErrorKind.AGENT_PREPARATION_FAILED
-
-
-def test_executor_activity_classifies_timeout_without_message_inspection() -> None:
-    timeout = TimeoutError(
-        "opaque timeout",
-        type=TimeoutType.START_TO_CLOSE,
-        last_heartbeat_details=[],
-    )
-
-    classification = _executor_activity_classification(_activity_error(timeout))
-
-    assert classification.kind is RuntimeErrorKind.AGENT_EXECUTOR_TIMED_OUT
-    assert classification.retry_disposition is RetryDisposition.RETRYABLE
-
-
-def test_executor_activity_classifies_crash_as_unavailable() -> None:
-    classification = _executor_activity_classification(
-        _activity_error(RuntimeError("opaque crash"))
-    )
-
-    assert classification.kind is RuntimeErrorKind.AGENT_EXECUTOR_UNCLASSIFIED
-    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+@pytest.mark.parametrize(
+    ("cause", "kind"),
+    [
+        (
+            TimeoutError(
+                "opaque timeout",
+                type=TimeoutType.START_TO_CLOSE,
+                last_heartbeat_details=[],
+            ),
+            RuntimeErrorKind.AGENT_EXECUTOR_TIMED_OUT,
+        ),
+        (RuntimeError("opaque crash"), RuntimeErrorKind.AGENT_EXECUTOR_UNCLASSIFIED),
+    ],
+)
+def test_executor_activity_classification(
+    cause: BaseException, kind: RuntimeErrorKind
+) -> None:
+    c = _executor_activity_classification(_activity_error(cause))
+    assert (c.kind, c.retry_disposition) == (kind, RetryDisposition.RETRYABLE)
 
 
 class _StreamSink:

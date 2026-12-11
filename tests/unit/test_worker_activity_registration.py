@@ -19,17 +19,24 @@ from tracecat.agent.executor_worker import (
 )
 from tracecat.agent.mcp.activities import persist_stdio_mcp_connection_activity
 from tracecat.agent.preset.activities import (
+    prepare_agent_run_activity,
     resolve_agent_config_activity,
     resolve_agent_preset_config_activity,
     resolve_agent_preset_version_ref_activity,
 )
+from tracecat.agent.usage import partitions as usage_partitions
 from tracecat.agent.worker import get_activities as get_agent_worker_activities
+from tracecat.cases.durations import move as case_duration_move
 from tracecat.cases.triggers import dispatcher as case_trigger_dispatcher
 from tracecat.cases.triggers.dispatcher import CaseTriggerDispatcher
+from tracecat.dsl.init_activities import resolve_run_limits_activity
 from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
 from tracecat.dsl.worker import get_activities as get_dsl_worker_activities
 from tracecat.search import indexing_schedule
 from tracecat.search.indexing_workflow import SearchIndexDispatcher
+from tracecat.tables import row_change_partitions
+from tracecat.triggers import dispatcher as trigger_event_dispatcher
+from tracecat.triggers.dispatcher import TriggerEventDispatcher
 
 
 @pytest.fixture(autouse=True)
@@ -60,12 +67,13 @@ def _activity_names(activities: Sequence[object]) -> set[str]:
 def test_dsl_worker_registers_preset_version_resolution_activity() -> None:
     names = _activity_names(get_dsl_worker_activities())
     assert _activity_name(resolve_agent_preset_version_ref_activity) in names
+    assert _activity_name(resolve_run_limits_activity) in names
     # Semantic-search indexing runs on the background worker instead.
     assert not {"discover_search_collections", "index_search_collection"} & names
 
 
 @pytest.mark.anyio
-async def test_background_worker_runs_search_and_case_triggers_on_background_queue(
+async def test_background_worker_runs_search_and_trigger_dispatchers_on_background_queue(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tracecat.background import worker
@@ -75,7 +83,13 @@ async def test_background_worker_runs_search_and_case_triggers_on_background_que
 
     def _started(name: str) -> None:
         started.add(name)
-        if started == {"search", "case_triggers"}:
+        if started == {
+            "search",
+            "case_triggers",
+            "trigger_events",
+            "partitions",
+            "usage_partitions",
+        }:
             shutdown_event.set()
 
     schedule = AsyncMock(side_effect=lambda *_: _started("search"))
@@ -83,6 +97,25 @@ async def test_background_worker_runs_search_and_case_triggers_on_background_que
     dispatcher = AsyncMock(side_effect=lambda *_: _started("case_triggers"))
     monkeypatch.setattr(
         case_trigger_dispatcher, "ensure_case_trigger_dispatcher", dispatcher
+    )
+    event_dispatcher = AsyncMock(side_effect=lambda *_: _started("trigger_events"))
+    monkeypatch.setattr(
+        trigger_event_dispatcher,
+        "ensure_trigger_event_dispatcher",
+        event_dispatcher,
+    )
+    # Partition maintenance is a plain task, not a Temporal workflow.
+    partitions = AsyncMock(side_effect=lambda *_: _started("partitions"))
+    monkeypatch.setattr(row_change_partitions, "run_partition_maintenance", partitions)
+    # The one-off duration move is a workflow started once; don't run it here.
+    monkeypatch.setattr(
+        case_duration_move, "start_move_unless_done", AsyncMock(return_value=False)
+    )
+    usage_partition_maintenance = AsyncMock(
+        side_effect=lambda *_: _started("usage_partitions")
+    )
+    monkeypatch.setattr(
+        usage_partitions, "run_partition_maintenance", usage_partition_maintenance
     )
     captured: dict[str, object] = {}
 
@@ -112,19 +145,28 @@ async def test_background_worker_runs_search_and_case_triggers_on_background_que
     dispatcher.assert_awaited_once()
     assert dispatcher.await_args is not None
     assert dispatcher.await_args.args[1] == "test-bg-queue"
+    event_dispatcher.assert_awaited_once()
+    assert event_dispatcher.await_args is not None
+    assert event_dispatcher.await_args.args[1] == "test-bg-queue"
+    partitions.assert_awaited_once()
+    usage_partition_maintenance.assert_awaited_once()
     workflows = cast(Sequence[type], captured["workflows"])
     assert SearchIndexDispatcher in workflows
     assert CaseTriggerDispatcher in workflows
+    assert TriggerEventDispatcher in workflows
     assert {
         "discover_search_collections",
         "index_search_collection",
         "wait_for_case_trigger_outbox",
         "dispatch_case_trigger_outbox_batch",
+        "wait_for_trigger_events",
+        "dispatch_trigger_event_batch",
     } <= _activity_names(cast(Sequence[object], captured["activities"]))
 
 
 def test_agent_worker_registers_preset_resolution_activities() -> None:
     names = _activity_names(get_agent_worker_activities())
+    assert _activity_name(prepare_agent_run_activity) in names
     assert _activity_name(resolve_agent_config_activity) in names
     assert _activity_name(resolve_agent_preset_config_activity) in names
     assert _activity_name(resolve_agent_preset_version_ref_activity) in names
@@ -299,10 +341,16 @@ async def test_executor_worker_continues_after_registry_cache_warmup_failure(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("max_cached_workflows", [None, 200, 0])
 async def test_dsl_worker_treats_empty_concurrency_env_vars_as_defaults(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, max_cached_workflows: int | None
 ) -> None:
+    from tracecat import config
     from tracecat.dsl import worker
+
+    # Pin the setting: the default case must not read the developer's env.
+    expected_cache = 1000 if max_cached_workflows is None else max_cached_workflows
+    monkeypatch.setattr(config, "TEMPORAL__MAX_CACHED_WORKFLOWS", expected_cache)
 
     shutdown_event = asyncio.Event()
     captured: dict[str, object] = {}
@@ -321,6 +369,7 @@ async def test_dsl_worker_treats_empty_concurrency_env_vars_as_defaults(
             activity_executor: ThreadPoolExecutor,
             max_concurrent_activities: int,
             max_concurrent_workflow_tasks: int,
+            max_cached_workflows: int,
             graceful_shutdown_timeout: timedelta,
         ) -> None:
             del (
@@ -337,6 +386,7 @@ async def test_dsl_worker_treats_empty_concurrency_env_vars_as_defaults(
             captured["threadpool_max_workers"] = activity_executor._max_workers
             captured["max_concurrent_activities"] = max_concurrent_activities
             captured["max_concurrent_workflow_tasks"] = max_concurrent_workflow_tasks
+            captured["max_cached_workflows"] = max_cached_workflows
             captured["graceful_shutdown_timeout"] = graceful_shutdown_timeout
 
         async def __aenter__(self) -> _FakeWorker:
@@ -369,25 +419,33 @@ async def test_dsl_worker_treats_empty_concurrency_env_vars_as_defaults(
         "threadpool_max_workers": 100,
         "max_concurrent_activities": 100,
         "max_concurrent_workflow_tasks": 100,
+        # Unset keeps the Temporal SDK default; 0 disables the cache.
+        "max_cached_workflows": expected_cache,
         "graceful_shutdown_timeout": timedelta(seconds=30),
         "interceptor_types": ("RuntimeErrorAttributionInterceptor",),
     }
 
 
 @pytest.mark.anyio
-async def test_agent_worker_registers_runtime_error_attribution_interceptor(
+@pytest.mark.parametrize(
+    ("env_value", "expected_workflow_tasks"),
+    [(None, None), ("", None), ("8", 8)],
+    ids=["unset", "empty", "explicit"],
+)
+async def test_agent_worker_registers_interceptor_and_workflow_task_slots(
     monkeypatch: pytest.MonkeyPatch,
+    env_value: str | None,
+    expected_workflow_tasks: int | None,
 ) -> None:
     from tracecat.agent import worker
 
-    captured_interceptors: Sequence[object] = ()
+    captured: dict[str, object] = {}
     shutdown_event = asyncio.Event()
 
     class _FakeWorker:
         def __init__(self, *args: object, **kwargs: object) -> None:
-            nonlocal captured_interceptors
             del args
-            captured_interceptors = cast(Sequence[object], kwargs["interceptors"])
+            captured.update(kwargs)
 
         async def __aenter__(self) -> _FakeWorker:
             shutdown_event.set()
@@ -401,6 +459,10 @@ async def test_agent_worker_registers_runtime_error_attribution_interceptor(
         ) -> None:
             del exc_type, exc, tb
 
+    if env_value is None:
+        monkeypatch.delenv("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS", raising=False)
+    else:
+        monkeypatch.setenv("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS", env_value)
     monkeypatch.delenv("SENTRY_DSN", raising=False)
     monkeypatch.setattr(worker, "get_temporal_client", AsyncMock(return_value=object()))
     monkeypatch.setattr(worker, "get_activities", lambda: [])
@@ -410,8 +472,31 @@ async def test_agent_worker_registers_runtime_error_attribution_interceptor(
 
     await worker.main(shutdown_event=shutdown_event)
 
-    assert len(captured_interceptors) == 1
-    assert isinstance(captured_interceptors[0], RuntimeErrorAttributionInterceptor)
+    interceptors = cast(Sequence[object], captured["interceptors"])
+    assert len(interceptors) == 1
+    assert isinstance(interceptors[0], RuntimeErrorAttributionInterceptor)
+    assert captured["max_concurrent_workflow_tasks"] == expected_workflow_tasks
+
+
+@pytest.mark.anyio
+async def test_agent_worker_rejects_single_workflow_task_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.agent import worker
+
+    temporal_worker = Mock()
+    monkeypatch.delenv("SENTRY_DSN", raising=False)
+    monkeypatch.setenv("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS", "1")
+    monkeypatch.setattr(worker, "get_temporal_client", AsyncMock(return_value=object()))
+    monkeypatch.setattr(worker, "get_activities", lambda: [])
+    monkeypatch.setattr(worker, "Worker", temporal_worker)
+
+    with pytest.raises(
+        ValueError, match="TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS must be at least 2"
+    ):
+        await worker.main(shutdown_event=asyncio.Event())
+
+    temporal_worker.assert_not_called()
 
 
 @pytest.mark.anyio
@@ -434,9 +519,11 @@ async def test_agent_worker_registers_runtime_error_attribution_interceptor(
 async def test_dsl_worker_rejects_invalid_slot_counts(
     monkeypatch: pytest.MonkeyPatch, env_var: str, value: str, message: str
 ) -> None:
+    from tracecat import config
     from tracecat.dsl import worker
 
     temporal_worker = Mock()
+    monkeypatch.setattr(config, "TEMPORAL__MAX_CACHED_WORKFLOWS", 1000)
     monkeypatch.delenv("SENTRY_DSN", raising=False)
     monkeypatch.setenv(env_var, value)
     monkeypatch.setattr(worker, "get_temporal_client", AsyncMock(return_value=object()))
@@ -447,6 +534,49 @@ async def test_dsl_worker_rejects_invalid_slot_counts(
         await worker.main(shutdown_event=asyncio.Event())
 
     temporal_worker.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_dsl_worker_allows_one_workflow_task_without_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The two-task minimum applies only while workflow caching is on."""
+    from tracecat import config
+    from tracecat.dsl import worker
+
+    shutdown_event = asyncio.Event()
+    captured: dict[str, int] = {}
+
+    class _FakeWorker:
+        def __init__(
+            self,
+            *_args: object,
+            max_concurrent_workflow_tasks: int,
+            max_cached_workflows: int,
+            **_kwargs: object,
+        ) -> None:
+            captured["max_concurrent_workflow_tasks"] = max_concurrent_workflow_tasks
+            captured["max_cached_workflows"] = max_cached_workflows
+
+        async def __aenter__(self) -> _FakeWorker:
+            shutdown_event.set()
+            return self
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(config, "TEMPORAL__MAX_CACHED_WORKFLOWS", 0)
+    monkeypatch.delenv("SENTRY_DSN", raising=False)
+    monkeypatch.setenv("TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS", "1")
+    monkeypatch.setattr(worker, "get_temporal_client", AsyncMock(return_value=object()))
+    monkeypatch.setattr(worker, "get_activities", lambda: [])
+    monkeypatch.setattr(worker, "Worker", _FakeWorker)
+    monkeypatch.setattr(worker, "new_sandbox_runner", lambda: object())
+    monkeypatch.setattr(worker, "close_storage_client_cache", AsyncMock())
+
+    await asyncio.wait_for(worker.main(shutdown_event=shutdown_event), 2)
+
+    assert captured == {"max_concurrent_workflow_tasks": 1, "max_cached_workflows": 0}
 
 
 @pytest.mark.anyio

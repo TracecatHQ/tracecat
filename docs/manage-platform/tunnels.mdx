@@ -13,6 +13,8 @@ A tunnel lets actions in one workspace reach hosts on a private network without 
 - Pangolin grants the tunnel's machine client access to each allowed target, on its listed TCP ports only. UDP and ICMP are off.
 - A tunnel gateway runs the machine client and forwards action traffic. It accepts only short-lived tokens for its own tunnel and workspace, connects only to the tunnel's allowed targets, and logs every connection.
 
+Self-hosted Tracecat can also run native tunnels, which need no Pangolin server. See [Native tunnels](#native-tunnels).
+
 Tunnels belong to one workspace. Every lookup, update, delete, and status check is scoped to the workspace in the request, so one workspace cannot read or use another workspace's tunnel.
 
 Actions use a tunnel when you select it on the action or as the workflow's default tunnel. See [Route actions through a tunnel](#route-actions-through-a-tunnel).
@@ -21,11 +23,14 @@ Actions use a tunnel when you select it on the action or as the workflow's defau
 
 - The `tunnels` Enterprise entitlement.
 - `tunnel:read` to list tunnels and check status, and `tunnel:create`, `tunnel:update`, or `tunnel:delete` to manage them. Workspace admins and organization owners and admins hold all four; workspace viewers hold `tunnel:read`.
-- A Pangolin server: Pangolin Cloud for Tracecat Cloud, or your own Pangolin deployment for self-hosted Tracecat. See [Configure Pangolin for self-hosted Tracecat](#configure-pangolin-for-self-hosted-tracecat).
+- For Pangolin tunnels, a Pangolin server: Pangolin Cloud for Tracecat Cloud, or your own Pangolin deployment for self-hosted Tracecat. See [Configure Pangolin for self-hosted Tracecat](#configure-pangolin-for-self-hosted-tracecat).
+- For native tunnels, the tunnel server. See [Run the tunnel server](#run-the-tunnel-server).
 
 ## Set up a tunnel from start to finish
 
 This guide takes you from nothing to a workflow that calls an internal URL, using an on-premises Splunk at `https://splunk.internal:8089` as the example. On Tracecat Cloud you only run the site connector inside your network; Tracecat runs the gateway.
+
+These steps set up a Pangolin tunnel. When the tunnel server is enabled, **Create tunnel** creates native tunnels, so follow [Create a native tunnel](#create-a-native-tunnel) instead.
 
 ### Before you start
 
@@ -208,6 +213,120 @@ curl -X POST "https://<tracecat-host>/api/tunnels?workspace_id=<workspace_id>" \
 
 `endpoint` must use `https`. Tracecat encrypts `client_secret` and never returns it. Keep `allowed_targets` in step with the Pangolin resources; Tracecat enforces both, so a port must appear in each.
 
+## Native tunnels
+
+A native tunnel connects a site to Tracecat without a third-party service:
+
+- A site agent runs inside your network. It opens one outbound TLS connection to Tracecat's tunnel server and keeps it open. It needs no inbound ports.
+- The agent proves which tunnel it serves with a client certificate. Tracecat signs that certificate with a certificate authority (CA) that belongs to your installation.
+- Actions send traffic to the tunnel server with a short-lived token. The server checks the token and the tunnel's allowed targets, then asks the agent to open the connection. The agent resolves and dials the target from inside your network.
+
+When the tunnel server is enabled, **Create tunnel** creates native tunnels.
+
+### Create a native tunnel
+
+<Steps>
+  <Step title="Create the tunnel">
+    In the workspace sidebar, open **Tunnels** and select **Create tunnel**. Enter a name and list one target per line as `host:port`, or `host:port,port` for several ports. With the API, send the same fields to `POST /tunnels/native`:
+
+    ```bash
+    curl -X POST "https://<tracecat-host>/api/tunnels/native?workspace_id=<workspace_id>" \
+      -H "Authorization: Bearer <api_key>" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "onprem-splunk",
+        "allowed_targets": [{"host": "splunk.internal", "ports": [8089]}]
+      }'
+    ```
+  </Step>
+  <Step title="Copy an install command">
+    Tracecat shows the install commands once. Each contains a single-use enrollment code that expires after `TRACECAT__TUNNEL_ENROLL_CODE_TTL_SECONDS`, 24 hours by default. Tracecat stores only a hash of the code. The API returns the commands in `enrollment.docker_install_command`, `enrollment.kubernetes_install_command` and `enrollment.linux_install_command`.
+
+    The Docker and Kubernetes commands appear when `TRACECAT__TUNNEL_AGENT_IMAGE` is set. The Linux command appears once the tunnel server has started and reported its install script. Until then, use the Docker or Kubernetes command, or issue a new code later.
+  </Step>
+  <Step title="Run the agent on a host or cluster in your network">
+    The host needs outbound TCP access to the tunnel server's public host and port, and must reach every target. To use the Docker command, the host must be able to pull the agent image with the registry credentials your Tracecat deployment uses. Otherwise, use the Linux command, which appears once the tunnel server has reported its install script. With Docker:
+
+    ```bash
+    docker run -d --name tracecat-tunnel-<id> --restart unless-stopped \
+      -v tracecat-tunnel-<id>:/var/lib/tracecat-tunnel \
+      <agent-image> agent --server <host>:<port> --ca-sha256 <ca_sha256> --enroll <code>
+    ```
+
+    `<id>` is the first 8 characters of the tunnel ID. Every install command names the agent after its tunnel, so one host can run agents for several tunnels.
+
+    The Kubernetes command applies the agent to a cluster. See [Run the agent in Kubernetes](#run-the-agent-in-kubernetes).
+
+    The Linux command downloads an install script from the tunnel server, checks its SHA-256 hash, and installs the agent as the `tracecat-tunnel-<id>` service, with its state in `/var/lib/tracecat-tunnel-<id>`. The agent checks the server's CA against `--ca-sha256` before it enrolls.
+  </Step>
+  <Step title="Check the site status">
+    The tunnel shows **Site online** while the agent is connected. `GET /tunnels/{tunnel_id}/status` returns `site_online`.
+  </Step>
+</Steps>
+
+### Run the agent in Kubernetes
+
+The Kubernetes command pipes a manifest to `kubectl apply` and creates three objects named `tracecat-tunnel-<id>`, where `<id>` is the first 8 characters of the tunnel ID:
+
+- A Secret holding the enrollment code.
+- A PersistentVolumeClaim of 64 MiB that keeps the agent's key and certificate across restarts. Once the agent has enrolled, it ignores the spent code in the Secret.
+- A Deployment with one replica and the `Recreate` strategy, so two agents never run with the same identity. The pod runs as a non-root user with a read-only root filesystem and no Kubernetes API token.
+
+The command applies to the current namespace. Add `-n <namespace>` after `kubectl apply` to choose another. Before you run it:
+
+- The cluster needs a default StorageClass for the PersistentVolumeClaim.
+- If the agent image is in a private registry, add `imagePullSecrets` to the Deployment's pod spec.
+
+The agent resolves targets with the cluster's DNS, so a target can be an in-cluster service name such as `splunk.monitoring.svc.cluster.local`.
+
+### Reinstall or move the site agent
+
+Open the tunnel's menu and click **Install site agent**, or call `POST /tunnels/{tunnel_id}/enroll-code`. Tracecat issues a new code and new install commands, and the previous unused code stops working. Run the new command where the agent should run. The running agent keeps working until a site enrolls with the new code; enrolling revokes the earlier agent's certificate.
+
+To enroll again on the same host or in the same namespace, first remove the old agent and its stored identity. The new command reuses the same names, and an agent that already holds a certificate ignores the code:
+
+- Docker: `docker rm -f tracecat-tunnel-<id> && docker volume rm tracecat-tunnel-<id>`
+- Linux: stop and disable `tracecat-tunnel-<id>.service`, then delete `/var/lib/tracecat-tunnel-<id>`.
+- Kubernetes: `kubectl delete deployment,pvc -l app.kubernetes.io/instance=tracecat-tunnel-<id>`
+
+Agent certificates last 90 days. The agent renews its certificate before it expires, so you don't rotate anything by hand. Disabling or deleting the tunnel stops the agent from connecting and renewing.
+
+### Run the tunnel server
+
+Run one tunnel server per Tracecat installation. It keeps no state. It authenticates to the API with `TRACECAT__TUNNEL_SERVER_KEY`, a secret only the tunnel server and Tracecat share, and never holds `TRACECAT__SERVICE_KEY`. Executors sign each action's proxy token with a key derived from the same secret.
+
+| Port | Use | Exposure |
+| :--- | :-- | :------- |
+| `8443` | Site agents | Public, as raw TCP with no TLS termination in front. Usually published as `443`. |
+| `8080` | Action traffic from executors | Internal only. |
+
+On Docker Compose, set these in `.env` and restart:
+
+```bash
+COMPOSE_PROFILES=tunnels
+TRACECAT__TUNNEL_GATEWAY_BACKEND=server
+TRACECAT__TUNNEL_SERVER_KEY=<output of openssl rand -hex 32>
+TRACECAT__TUNNEL_PUBLIC_HOST=tunnels.example.com
+TRACECAT__TUNNEL_PUBLIC_PORT=443
+TRACECAT__TUNNEL_SERVER_IMAGE=<tunnel-server-image>
+TRACECAT__TUNNEL_AGENT_IMAGE=<agent-image>
+```
+
+`TRACECAT__TUNNEL_PUBLIC_HOST` is the hostname or IP address agents dial. The `tunnel-server` service publishes `TRACECAT__TUNNEL_PUBLIC_PORT`; pick another port if Caddy already uses `443`. Without `TRACECAT__TUNNEL_AGENT_IMAGE`, Tracecat shows only the Linux command.
+
+On Kubernetes, enable the tunnel server in the Helm chart's values. This needs a chart release with tunnel server support:
+
+```yaml
+tunnelServer:
+  enabled: true
+  publicHost: tunnels.example.com
+  publicPort: 443
+  image:
+    tag: <tunnel-server-image-tag>
+```
+
+`tunnelServer.enabled` sets `TRACECAT__TUNNEL_GATEWAY_BACKEND=server` on the `api`, executor and agent services. Keep `tunnels.enabled`, the Pangolin gateway backend, off; the chart refuses to install with both on. The chart exposes port `8443` through a `LoadBalancer` Service by default. See the chart's `values.yaml` for the Service type and the agent image.
+
 ## Route actions through a tunnel
 
 Set the tunnel in the action's **Control flow** tab, or set **Default tunnel** in the workflow settings to route every action. An action's own tunnel overrides the workflow default. In a workflow definition, use `tunnel` on the action or `config.tunnel`:
@@ -322,10 +441,10 @@ Only the listed tools use a tunnel. An action's `tunnel` field and the workflow'
 
 ## Run the tunnel gateway
 
-Each tunnel has one gateway that forwards traffic through Pangolin. Tracecat Cloud runs gateways for you. If you self-host, the Helm chart runs them on Kubernetes; see [Tunnels](/self-hosting/kubernetes#tunnels).
+Each Pangolin tunnel has one gateway that forwards traffic through Pangolin. Tracecat Cloud runs gateways for you. If you self-host, the Helm chart runs them on Kubernetes; see [Tunnels](/self-hosting/kubernetes#tunnels). Native tunnels use the shared tunnel server instead; see [Run the tunnel server](#run-the-tunnel-server).
 
 <Note>
-  Tunnels require Kubernetes. On Docker Compose and AWS ECS Fargate, `TRACECAT__TUNNEL_GATEWAY_BACKEND` is `none`. Tracecat rejects creating a tunnel or issuing a gateway key there. Any action, agent tool, or MCP server set to use a tunnel fails instead of connecting directly.
+  `TRACECAT__TUNNEL_GATEWAY_BACKEND` picks which tunnels work: `kubernetes` for Pangolin tunnels, `server` for native tunnels. With `none`, the default, Tracecat rejects creating a tunnel, and any action, agent tool, or MCP server set to use a tunnel fails instead of connecting directly.
 </Note>
 
 ## Use TLS with private services

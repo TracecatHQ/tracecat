@@ -33,6 +33,7 @@ import {
   type VercelChatRequest,
 } from "@/client"
 import { toast } from "@/components/ui/use-toast"
+import { sessionChannelSyncQueryKey } from "@/hooks/use-session-channel-sync"
 import { useSessionFeed } from "@/hooks/use-session-feed"
 import { getBaseUrl } from "@/lib/api"
 import {
@@ -270,15 +271,23 @@ export function useListChats(
     entityType,
     entityId,
     createdBy,
+    participantId,
     limit = 50,
   }: {
     workspaceId: string
     entityType?: AgentSessionEntity
     entityId?: string
     createdBy?: string
+    /** Only the viewer's chats: created by them or sent a message in. The
+     * server reads the viewer from the session; the id keys the cache per user. */
+    participantId?: string
     limit?: number
   },
-  options?: { enabled?: boolean }
+  options?: {
+    enabled?: boolean
+    /** Poll while the page is visible, so sessions started elsewhere appear. */
+    pollMs?: number
+  }
 ): {
   chats: AgentSessionsListSessionsResponse | undefined
   chatsLoading: boolean
@@ -294,18 +303,28 @@ export function useListChats(
     error: chatsError,
     refetch,
   } = useQuery<AgentSessionsListSessionsResponse, ApiError>({
-    queryKey: ["chats", workspaceId, entityType, entityId, createdBy, limit],
+    queryKey: [
+      "chats",
+      workspaceId,
+      entityType,
+      entityId,
+      createdBy,
+      participantId,
+      limit,
+    ],
     queryFn: () =>
       agentSessionsListSessions({
         workspaceId,
         entityType: entityType || null,
         entityId: entityId || null,
         createdBy: createdBy || null,
+        participating: participantId !== undefined,
         limit,
       }),
     enabled: options?.enabled ?? true,
     staleTime: 60 * 1000,
     refetchOnWindowFocus: false,
+    refetchInterval: options?.pollMs ?? false,
   })
 
   return { chats, chatsLoading, chatsError, refetchChats: refetch }
@@ -674,12 +693,18 @@ export function invalidateChatTurnQueries(
     queryKey: ["chat", chatId, workspaceId, "vercel"],
   })
   queryClient.invalidateQueries({ queryKey: ["chats", workspaceId] })
-  // A completed turn can change a session's inbox status (e.g. an approval
-  // continuation moves a row from "Review required" to "Completed"). The inbox
+  // Another participant may have toggled Slack sync since this view loaded.
+  if (chatId) {
+    queryClient.invalidateQueries({
+      queryKey: sessionChannelSyncQueryKey(workspaceId, chatId),
+    })
+  }
+  // A completed turn can change a session's session status (e.g. an approval
+  // continuation moves a row from "Approval required" to "Completed"). The sessions list
   // detail pane derives its status/approval state from these queries, so refresh
   // them here too. Both are already polled, so this just makes the update
-  // prompt; it is a no-op when no inbox view is mounted to observe them.
-  queryClient.invalidateQueries({ queryKey: ["inbox-items"] })
+  // prompt; it is a no-op when no sessions list is mounted to observe them.
+  queryClient.invalidateQueries({ queryKey: ["agent-sessions-search"] })
   queryClient.invalidateQueries({
     queryKey: ["pending-approvals-count", workspaceId],
   })

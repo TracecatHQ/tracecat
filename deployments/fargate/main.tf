@@ -63,6 +63,9 @@ module "ecs" {
   temporal_ui_image_tag         = var.temporal_ui_image_tag
   force_new_deployment          = var.force_new_deployment
 
+  # mist images mirrored from Tracecat's private ECR registry
+  mist = var.mist
+
   # Temporal configuration
   disable_temporal_ui        = var.disable_temporal_ui
   disable_temporal_autosetup = var.disable_temporal_autosetup
@@ -115,6 +118,7 @@ module "ecs" {
   # Secrets from AWS Secrets Manager
   tracecat_db_encryption_key_arn          = var.tracecat_db_encryption_key_arn
   tracecat_service_key_arn                = var.tracecat_service_key_arn
+  ui_legacy_service_key_enabled           = var.ui_legacy_service_key_enabled
   tracecat_signing_secret_arn             = var.tracecat_signing_secret_arn
   temporal_payload_encryption_keyring_arn = var.temporal_payload_encryption_keyring_arn
 
@@ -236,6 +240,11 @@ module "ecs" {
   mcp_max_input_size_bytes        = var.mcp_max_input_size_bytes
   mcp_startup_max_attempts        = var.mcp_startup_max_attempts
   mcp_startup_retry_delay_seconds = var.mcp_startup_retry_delay_seconds
+
+  # Managed SNS event sources
+  managed_sns_enabled         = var.managed_sns_enabled
+  managed_sns_allowed_regions = var.managed_sns_allowed_regions
+  managed_sns_topic_prefix    = var.managed_sns_topic_prefix
 
   # Sentry configuration
   sentry_dsn = var.sentry_dsn

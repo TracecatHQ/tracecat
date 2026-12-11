@@ -1,3 +1,4 @@
+import uuid
 from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any, Literal, TypeGuard
@@ -8,9 +9,14 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from temporalio.api.enums.v1 import EventType
 from temporalio.api.history.v1 import HistoryEvent
 
+from tracecat.admission.types import NotAdmitted, parse_not_admitted
 from tracecat.dsl.action import DSLActivities
 from tracecat.executor.activities import ExecutorActivities
-from tracecat.identifiers import UserID, WorkflowID, WorkspaceID
+from tracecat.executor.outcomes import (
+    PendingResultPersistence,
+    parse_pending_result_persistence,
+)
+from tracecat.identifiers import ScheduleUUID, UserID, WorkflowID, WorkspaceID
 from tracecat.logger import logger
 from tracecat.storage.object import (
     CollectionObject,
@@ -20,6 +26,7 @@ from tracecat.storage.object import (
 )
 from tracecat.temporal.codec import TemporalPayloadCodecError, decode_payloads
 from tracecat.workflow.executions.enums import (
+    TEMPORAL_SCHEDULED_BY_ID,
     ExecutionType,
     TemporalSearchAttr,
     TriggerType,
@@ -174,12 +181,27 @@ async def unwrap_action_result(task_result: StoredObject) -> Any:
 _stored_object_validator: TypeAdapter[StoredObject] = TypeAdapter(StoredObject)
 
 
-async def get_result(event: HistoryEvent) -> Any:
+async def get_result(
+    event: HistoryEvent,
+    *,
+    detect_not_admitted: bool = False,
+    detect_pending_persistence: bool = False,
+) -> Any:
     """Extract and unwrap result from a completed workflow history event.
 
     For activity completions, this unwraps TaskResult/StoredObject to return
     the raw result data for UI display. Falls back to raw result for backward
     compatibility with pre-TaskResult workflow history.
+
+    Args:
+        event: A completed event.
+        detect_not_admitted: Return a ``NotAdmitted`` when the executor did
+            not admit the attempt. Pass it only for ``execute_action_activity`` completions
+            (see ``schedules_executor_action``): other activities can return
+            user-shaped values.
+        detect_pending_persistence: Return a ``PendingResultPersistence`` when
+            ``execute_action_activity`` deferred result persistence inline. Pass
+            it only for ``execute_action_activity`` completions.
     """
     match event.event_type:
         case EventType.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED:
@@ -194,7 +216,78 @@ async def get_result(event: HistoryEvent) -> Any:
             raise ValueError("Event is not a completed event")
 
     result = await extract_first(payload)
+    # Checked before unwrapping, so an action whose own output looks like an
+    # executor control outcome is never mistaken for one.
+    if detect_not_admitted and (not_admitted := parse_not_admitted(result)) is not None:
+        return not_admitted
+    if (
+        detect_pending_persistence
+        and (pending := parse_pending_result_persistence(result)) is not None
+    ):
+        return pending
+    return await _unwrap_result(result)
 
+
+EXECUTOR_ACTION_ACTIVITY = ExecutorActivities.execute_action_activity.__name__
+"""The only activity whose result can be an executor's control outcome."""
+
+PERSIST_ACTION_RESULT_ACTIVITY = (
+    ExecutorActivities.persist_action_result_activity.__name__
+)
+"""Write-only activity that persists an inline ``PendingResultPersistence`` result."""
+
+
+def schedules_executor_action(event: HistoryEvent) -> bool:
+    """Whether a history event schedules ``execute_action_activity``.
+
+    Control outcomes count only for these: other activities (an expression
+    evaluation, say) can return arbitrary user-shaped values.
+    """
+    return (
+        event.event_type is EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
+        and event.activity_task_scheduled_event_attributes.activity_type.name
+        == EXECUTOR_ACTION_ACTIVITY
+    )
+
+
+def schedules_persist_action_result(event: HistoryEvent) -> bool:
+    """Whether a history event schedules ``persist_action_result_activity``."""
+    return (
+        event.event_type is EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
+        and event.activity_task_scheduled_event_attributes.activity_type.name
+        == PERSIST_ACTION_RESULT_ACTIVITY
+    )
+
+
+async def get_persist_action_result_key(event: HistoryEvent) -> str | None:
+    """Extract the storage key from a scheduled ``persist_action_result_activity`` event."""
+    if not schedules_persist_action_result(event):
+        return None
+    payload = await extract_first(event.activity_task_scheduled_event_attributes.input)
+    if isinstance(payload, dict) and isinstance(key := payload.get("key"), str):
+        return key
+    return None
+
+
+async def get_not_admitted(event: HistoryEvent) -> NotAdmitted | None:
+    """The executor's not-admitted answer in a completed activity, if it is one."""
+    if event.event_type is not EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED:
+        return None
+    result = await extract_first(event.activity_task_completed_event_attributes.result)
+    return parse_not_admitted(result)
+
+
+async def get_pending_result_persistence(
+    event: HistoryEvent,
+) -> PendingResultPersistence | None:
+    """The executor's deferred-persistence outcome in a completed activity, if it is one."""
+    if event.event_type is not EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED:
+        return None
+    result = await extract_first(event.activity_task_completed_event_attributes.result)
+    return parse_pending_result_persistence(result)
+
+
+async def _unwrap_result(result: Any) -> Any:
     # Try to unwrap TaskResult/StoredObject for display
     # Fall back to raw result for backward compatibility
     logger.debug("Unwrapping result", result=result, type=type(result).__name__)
@@ -335,6 +428,9 @@ def build_query(
     duration_gte_seconds: int | None = None,
     duration_lte_seconds: int | None = None,
     correlation_id: str | None = None,
+    trigger_id: uuid.UUID | None = None,
+    scheduled_by: ScheduleUUID | None = None,
+    workflow_types: Collection[str] | None = None,
     _include_legacy: bool = True,
 ) -> str:
     query = []
@@ -408,6 +504,35 @@ def build_query(
         if "'" in correlation_id or "\\" in correlation_id:
             raise ValueError("Invalid correlation ID")
         query.append(f"{TemporalSearchAttr.CORRELATION_ID.value} = '{correlation_id}'")
+
+    trigger_clause = (
+        f"{TemporalSearchAttr.TRIGGER_ID.value} = '{trigger_id}'"
+        if trigger_id is not None
+        else None
+    )
+    # The schedule's Temporal ID, as the schedules bridge creates it.
+    scheduled_clause = (
+        f"{TEMPORAL_SCHEDULED_BY_ID.name} = '{scheduled_by.to_legacy()}'"
+        if scheduled_by is not None
+        else None
+    )
+    if trigger_clause and scheduled_clause:
+        # A schedule's runs: started by its action, or by the starter
+        # workflow on its trigger's behalf.
+        query.append(f"({scheduled_clause} OR {trigger_clause})")
+    elif trigger_clause:
+        query.append(trigger_clause)
+    elif scheduled_clause:
+        query.append(scheduled_clause)
+
+    if workflow_types:
+        if any("'" in t or "\\" in t for t in workflow_types):
+            raise ValueError("Invalid workflow type")
+        include_type_query = " OR ".join(
+            f"WorkflowType = '{workflow_type}'"
+            for workflow_type in sorted(workflow_types)
+        )
+        query.append(f"({include_type_query})")
 
     if exclude_workflow_types:
         workflow_type_query = " AND ".join(

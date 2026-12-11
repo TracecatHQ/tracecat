@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: Set node pool size
+  description: >-
+    Set the size for a specific node pool, for example to scale it down to zero.
+  display_group: Google Kubernetes Engine
+  doc_url: https://cloud.google.com/kubernetes-engine/docs/reference/rest/v1/projects.locations.clusters.nodePools/setSize
+  namespace: tools.google_kubernetes_engine
+  name: set_node_pool_size
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        The name (project, location, cluster, node pool id) of the node pool to set size.
+        Specified in the format `projects/*/locations/*/clusters/*/nodePools/*`.
+    nodeCount:
+      type: int
+      description: Required. The desired node count for the pool.
+  steps:
+    - ref: set_node_pool_size
+      action: tools.google_api.call_api
+      args:
+        service_name: container
+        version: v1
+        resource: projects.locations.clusters.nodePools
+        method_name: setSize
+        params:
+          name: ${{ inputs.name }}
+          body:
+            nodeCount: ${{ inputs.nodeCount }}
+  returns: ${{ steps.set_node_pool_size.result }}

@@ -1,0 +1,29 @@
+type: action
+definition:
+  title: Get action execution
+  description: Get an action execution. Calls GET /secure/response-actions/v1alpha1/action-executions/{actionExecutionId}.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: get_action_execution
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    actionExecutionId:
+      type: str
+      description: ID of the action execution
+    base_url:
+      type: str | None
+      description: Sysdig base URL for your region, for example https://us2.app.sysdig.com or https://eu1.app.sysdig.com. Defaults to https://app.sysdigcloud.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://app.sysdigcloud.com" }}/secure/response-actions/v1alpha1/action-executions/${{ FN.url_encode(inputs.actionExecutionId) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

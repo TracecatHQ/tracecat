@@ -11,16 +11,20 @@ import { useEffect, useMemo, useState } from "react"
 import { ApiError } from "@/client"
 import { NoOrganizationAccess } from "@/components/auth/no-organization-access"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { OrganizationBrandingStyle } from "@/components/branding/branding-style"
 import { CaseSelectionProvider } from "@/components/cases/case-selection-context"
+import { CaseViewHeaderSlotProvider } from "@/components/cases/case-view-header-slot"
 import { CommandPalette } from "@/components/command-palette/command-palette"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ControlsHeader } from "@/components/nav/controls-header"
 import { DynamicNavbar } from "@/components/nav/dynamic-nav"
+import { SetupTracecatDialog } from "@/components/onboarding/setup-tracecat-dialog"
 import { SettingsModal } from "@/components/settings/settings-modal"
 import { AppSidebar } from "@/components/sidebar/app-sidebar"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { useAuth, useAuthActions } from "@/hooks/use-auth"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormsAccess } from "@/hooks/use-forms-access"
 import { useLandingWorkspace } from "@/hooks/use-landing-workspace"
@@ -195,21 +199,29 @@ export default function WorkspaceLayout({
             workspaceId={selectedWorkspaceId}
             workflowId={workflowId}
           >
-            <WorkspaceChildren>{children}</WorkspaceChildren>
+            <WorkspaceChildren workspaceId={selectedWorkspaceId}>
+              {children}
+            </WorkspaceChildren>
           </WorkflowView>
         ) : skillId ? (
           <SkillsStudioProvider
             workspaceId={selectedWorkspaceId}
             skillId={skillId}
           >
-            <WorkspaceChildren>{children}</WorkspaceChildren>
+            <WorkspaceChildren workspaceId={selectedWorkspaceId}>
+              {children}
+            </WorkspaceChildren>
           </SkillsStudioProvider>
         ) : presetId ? (
           <AgentPresetDetailProvider>
-            <WorkspaceChildren>{children}</WorkspaceChildren>
+            <WorkspaceChildren workspaceId={selectedWorkspaceId}>
+              {children}
+            </WorkspaceChildren>
           </AgentPresetDetailProvider>
         ) : (
-          <WorkspaceChildren>{children}</WorkspaceChildren>
+          <WorkspaceChildren workspaceId={selectedWorkspaceId}>
+            {children}
+          </WorkspaceChildren>
         )}
         <SettingsModal />
         <CommandPalette />
@@ -240,10 +252,34 @@ function LastWorkspaceWriter({
   return null
 }
 
-function WorkspaceChildren({ children }: { children: React.ReactNode }) {
+function WorkspaceChildren({
+  workspaceId,
+  children,
+}: {
+  workspaceId: string
+  children: React.ReactNode
+}) {
+  return (
+    <CaseViewHeaderSlotProvider>
+      <WorkspaceChildrenContent workspaceId={workspaceId}>
+        {children}
+      </WorkspaceChildrenContent>
+    </CaseViewHeaderSlotProvider>
+  )
+}
+
+function WorkspaceChildrenContent({
+  workspaceId,
+  children,
+}: {
+  workspaceId: string
+  children: React.ReactNode
+}) {
   const params = useParams<{ workflowId?: string }>()
   const router = useRouter()
   const canReadWorkspace = useScopeCheck("workspace:read")
+  const canViewAgents = useScopeCheck("agent:read")
+  const ossSetupEnabled = useBuiltinContentPackEnabled()
   const canReadForms = useScopeCheck("form:read")
   const formsAccess = useFormsAccess()
   const pathname = usePathname()
@@ -268,7 +304,7 @@ function WorkspaceChildren({ children }: { children: React.ReactNode }) {
 
   const isWorkflowBuilder = !!params?.workflowId
   const isCasesPage = Boolean(pathname?.match(/\/cases(\/|$)/))
-  const isInboxPage = pathname?.includes("/inbox")
+  const isSessionsPage = pathname?.includes("/sessions")
   const isTablesPage = Boolean(pathname?.match(/\/tables(\/|$)/))
   const isSettingsPage = pathname?.includes("/settings")
   const isOrganizationPage = pathname?.includes("/organization")
@@ -301,18 +337,22 @@ function WorkspaceChildren({ children }: { children: React.ReactNode }) {
     return <>{children}</>
   }
 
-  // Cases, Inbox, Tables and Forms layouts render their own inset and side
+  // Cases, Sessions, Tables and Forms layouts render their own inset and side
   // panels. The app sidebar stays here, outside the route loading boundary,
   // so it is not unmounted while those segments load.
   const routeOwnsInset =
     isCasesPage ||
-    isInboxPage ||
+    isSessionsPage ||
     isTablesPage ||
     Boolean(pathname?.match(/\/forms(\/|$)/))
 
   return (
     <SidebarProvider>
+      <OrganizationBrandingStyle />
       <AppSidebar />
+      {canViewAgents === true && ossSetupEnabled && (
+        <SetupTracecatDialog workspaceId={workspaceId} />
+      )}
       {routeOwnsInset ? (
         children
       ) : (

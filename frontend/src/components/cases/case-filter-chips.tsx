@@ -3,10 +3,14 @@
 import { format } from "date-fns"
 import {
   ArrowLeftIcon,
+  BriefcaseIcon,
   CalendarIcon,
   Check,
   ListFilterIcon,
+  MoonIcon,
   PlusIcon,
+  SunIcon,
+  SunriseIcon,
   XIcon,
 } from "lucide-react"
 import { type ReactNode, useMemo, useState } from "react"
@@ -36,7 +40,12 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import type { CaseDateFilterValue, CaseDatePreset } from "@/lib/case-query"
+import {
+  type CaseDateFilterValue,
+  type CaseDatePreset,
+  type CaseTimeOfDayFilter,
+  getBrowserTimezone,
+} from "@/lib/case-query"
 import { cn } from "@/lib/utils"
 
 /** Option lists this long or longer get a search box. */
@@ -56,6 +65,53 @@ export const DATE_PRESET_OPTIONS: Array<{
   { value: "1m", label: "1 month ago" },
 ]
 
+export const TIME_OF_DAY_PRESETS: Array<{
+  label: string
+  start: string
+  end: string
+  icon: typeof SunIcon
+}> = [
+  {
+    label: "Business hours",
+    start: "09:00",
+    end: "17:00",
+    icon: BriefcaseIcon,
+  },
+  { label: "After hours", start: "17:00", end: "09:00", icon: MoonIcon },
+  { label: "Morning", start: "06:00", end: "12:00", icon: SunriseIcon },
+  { label: "Afternoon", start: "12:00", end: "18:00", icon: SunIcon },
+]
+
+const FALLBACK_TIMEZONES = [
+  "UTC",
+  "America/New_York",
+  "America/Chicago",
+  "America/Denver",
+  "America/Los_Angeles",
+  "Europe/London",
+  "Europe/Berlin",
+  "Asia/Tokyo",
+  "Asia/Singapore",
+  "Australia/Sydney",
+]
+
+function getSupportedTimezones(extra?: string): string[] {
+  const supported =
+    typeof Intl !== "undefined" &&
+    "supportedValuesOf" in Intl &&
+    typeof Intl.supportedValuesOf === "function"
+      ? Intl.supportedValuesOf("timeZone")
+      : FALLBACK_TIMEZONES
+  const set = new Set<string>(["UTC", getBrowserTimezone(), ...supported])
+  if (extra) set.add(extra)
+  return Array.from(set)
+}
+
+/** A short label for a daily time-of-day filter, e.g. "09:00–17:00 UTC". */
+export function getTimeOfDayFilterLabel(filter: CaseTimeOfDayFilter): string {
+  return `${filter.start}–${filter.end} ${filter.timezone}`
+}
+
 /** A short label for a date filter, or null when it matches any time. */
 export function getDateFilterLabel(filter: CaseDateFilterValue): string | null {
   if (filter.type === "preset") {
@@ -70,6 +126,9 @@ export function getDateFilterLabel(filter: CaseDateFilterValue): string | null {
     }
     return format(filter.value.from, "MMM d")
   }
+  if (filter.value.to) {
+    return `Before ${format(filter.value.to, "MMM d")}`
+  }
   return null
 }
 
@@ -78,7 +137,7 @@ export function isDateFilterActive(filter: CaseDateFilterValue): boolean {
   if (filter.type === "preset") {
     return filter.value !== null
   }
-  return filter.value.from !== undefined
+  return filter.value.from !== undefined || filter.value.to !== undefined
 }
 
 /** One property the add-filter menu offers. */
@@ -99,6 +158,14 @@ export type CaseFilterProperty =
       icon: ReactNode
       value: CaseDateFilterValue
       onChange: (value: CaseDateFilterValue) => void
+    }
+  | {
+      kind: "custom"
+      key: string
+      label: string
+      icon: ReactNode
+      /** The filter's own editor; call `onDone` to close the menu. */
+      render: (onDone: () => void) => ReactNode
     }
 
 function OptionIcon({ option }: { option: FilterOption<string> }) {
@@ -513,6 +580,260 @@ export function CaseDateFilterChip({
   )
 }
 
+/** Editor for picking a daily wall-clock time-of-day range and timezone. */
+export function TimeOfDayFilterOptions({
+  value,
+  onChange,
+  onDone,
+}: {
+  value: CaseTimeOfDayFilter | null
+  onChange: (value: CaseTimeOfDayFilter | null) => void
+  onDone?: () => void
+}) {
+  const [start, setStart] = useState(value?.start ?? "09:00")
+  const [end, setEnd] = useState(value?.end ?? "17:00")
+  const [timezone, setTimezone] = useState(
+    value?.timezone ?? getBrowserTimezone()
+  )
+  const timezones = useMemo(() => getSupportedTimezones(timezone), [timezone])
+  const isIncomplete = !start || !end
+  const isSame = !isIncomplete && start === end
+  const isOvernight = !isIncomplete && start > end
+
+  const applyValue = (
+    nextStart: string,
+    nextEnd: string,
+    nextTimezone: string
+  ) => {
+    if (!nextStart || !nextEnd || nextStart === nextEnd) return
+    onChange({ start: nextStart, end: nextEnd, timezone: nextTimezone })
+  }
+
+  const applyPreset = (presetStart: string, presetEnd: string) => {
+    setStart(presetStart)
+    setEnd(presetEnd)
+    onChange({ start: presetStart, end: presetEnd, timezone })
+    onDone?.()
+  }
+
+  return (
+    <div className="w-64">
+      <div className="space-y-0.5 p-1">
+        {TIME_OF_DAY_PRESETS.map((preset) => {
+          const PresetIcon = preset.icon
+          const isSelected =
+            value?.start === preset.start &&
+            value?.end === preset.end &&
+            value?.timezone === timezone
+          return (
+            <button
+              key={preset.label}
+              type="button"
+              aria-pressed={isSelected}
+              onClick={() => applyPreset(preset.start, preset.end)}
+              className={cn(
+                "flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground",
+                isSelected && "bg-accent font-medium text-accent-foreground"
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <PresetIcon
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    isSelected
+                      ? "text-accent-foreground"
+                      : "text-muted-foreground"
+                  )}
+                />
+                <span className="truncate">{preset.label}</span>
+              </span>
+              <span
+                className={cn(
+                  "shrink-0 tabular-nums",
+                  isSelected
+                    ? "text-accent-foreground"
+                    : "text-muted-foreground"
+                )}
+              >
+                {preset.start}–{preset.end}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="space-y-2.5 border-t p-2.5">
+        <div className="grid grid-cols-2 gap-2">
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">From</span>
+            <input
+              type="time"
+              aria-label="Start time"
+              aria-invalid={!start || isSame}
+              value={start}
+              onChange={(e) => {
+                const nextStart = e.target.value
+                setStart(nextStart)
+                applyValue(nextStart, end, timezone)
+              }}
+              className={cn(
+                "flex h-7 w-full rounded-md border border-input bg-background px-2 text-xs tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                (!start || isSame) && "border-destructive"
+              )}
+            />
+          </label>
+          <label className="space-y-1 text-xs">
+            <span className="text-muted-foreground">To</span>
+            <input
+              type="time"
+              aria-label="End time"
+              aria-invalid={!end || isSame}
+              value={end}
+              onChange={(e) => {
+                const nextEnd = e.target.value
+                setEnd(nextEnd)
+                applyValue(start, nextEnd, timezone)
+              }}
+              className={cn(
+                "flex h-7 w-full rounded-md border border-input bg-background px-2 text-xs tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                (!end || isSame) && "border-destructive"
+              )}
+            />
+          </label>
+        </div>
+        <label className="block space-y-1 text-xs">
+          <span className="text-muted-foreground">Timezone</span>
+          <select
+            aria-label="Timezone"
+            value={timezone}
+            onChange={(e) => {
+              const nextTimezone = e.target.value
+              setTimezone(nextTimezone)
+              applyValue(start, end, nextTimezone)
+            }}
+            className="flex h-7 w-full rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {timezones.map((tz) => (
+              <option key={tz} value={tz}>
+                {tz}
+              </option>
+            ))}
+          </select>
+        </label>
+        {isIncomplete && (
+          <p className="text-[11px] text-destructive">
+            Enter both start and end times.
+          </p>
+        )}
+        {isSame && (
+          <p className="text-[11px] text-destructive">
+            Start and end times must differ.
+          </p>
+        )}
+        {isOvernight && (
+          <p className="text-[11px] text-muted-foreground">
+            Wraps overnight across midnight.
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** An applied daily time-of-day filter, such as "Time of day between 09:00–17:00 UTC". */
+export function CaseTimeOfDayFilterChip({
+  label,
+  icon,
+  value,
+  onChange,
+  onRemove,
+}: {
+  label: string
+  icon: ReactNode
+  value: CaseTimeOfDayFilter
+  onChange: (value: CaseTimeOfDayFilter | null) => void
+  onRemove: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <FilterChipFrame
+      icon={icon}
+      label={label}
+      operator={
+        <span className="flex h-full shrink-0 items-center border-l border-input px-2 text-muted-foreground">
+          between
+        </span>
+      }
+      onRemove={onRemove}
+    >
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={`${label} range`}
+            className={SEGMENT_CLASS}
+          >
+            <span className="truncate tabular-nums">
+              {getTimeOfDayFilterLabel(value)}
+            </span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent className="w-auto p-0 shadow-sm" align="start">
+          <TimeOfDayFilterOptions
+            value={value}
+            onChange={onChange}
+            onDone={() => setOpen(false)}
+          />
+        </PopoverContent>
+      </Popover>
+    </FilterChipFrame>
+  )
+}
+
+/** An applied filter whose value is edited by a custom form. */
+export function CaseCustomFilterChip({
+  label,
+  icon,
+  summary,
+  onRemove,
+  children,
+}: {
+  label: string
+  icon: ReactNode
+  /** The applied value, such as "After 2 days ago". */
+  summary: string
+  onRemove: () => void
+  /** The filter's editor; call `onDone` to close it. */
+  children: (onDone: () => void) => ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <FilterChipFrame
+      icon={icon}
+      label={label}
+      operator={null}
+      onRemove={onRemove}
+    >
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={`${label} value`}
+            className={SEGMENT_CLASS}
+          >
+            <span className="truncate">{summary}</span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          className="w-auto max-w-[95vw] p-0 shadow-sm"
+          align="start"
+        >
+          {children(() => setOpen(false))}
+        </PopoverContent>
+      </Popover>
+    </FilterChipFrame>
+  )
+}
+
 /**
  * The "Filter" button: pick a property, then its values.
  *
@@ -567,6 +888,13 @@ export function CaseAddFilterMenu({
           onChange={property.onChange}
           onDone={() => handleOpenChange(false)}
         />
+      </>
+    )
+  } else if (property?.kind === "custom") {
+    body = (
+      <>
+        <BackRow label={property.label} onBack={() => setPropertyKey(null)} />
+        {property.render(() => handleOpenChange(false))}
       </>
     )
   } else {
@@ -652,7 +980,9 @@ export function CaseAddFilterMenu({
       <PopoverContent
         className={cn(
           "p-0 shadow-sm",
-          property?.kind === "date" ? "w-auto" : "w-60"
+          property?.kind === "date" || property?.kind === "custom"
+            ? "w-auto max-w-[95vw]"
+            : "w-60"
         )}
         align="start"
       >

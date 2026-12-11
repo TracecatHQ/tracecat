@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "VCS Settings",
+  title: "Organization › VCS",
   description:
     "Configure version control system integrations for your organization",
 }

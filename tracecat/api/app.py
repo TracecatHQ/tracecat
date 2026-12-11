@@ -1,6 +1,9 @@
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
 
+import orjson
 from fastapi import (
     APIRouter,
     Depends,
@@ -11,15 +14,24 @@ from fastapi import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import ORJSONResponse
-from fastapi.routing import APIRoute
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import JSONResponse, ORJSONResponse
+
+# Private FastAPI 0.137 class (pinned in pyproject.toml; fails loudly on upgrade).
+# Walk metadata directly instead of calling _iter_routes_with_context(), which
+# eagerly materializes Dependant trees and Pydantic TypeAdapters (~77 MiB).
+from fastapi.routing import APIRoute, _IncludedRouter
 from pydantic import BaseModel
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException
+from starlette.routing import BaseRoute, compile_path
 from temporalio.service import RPCError
 from tracecat_ee.admin.router import router as admin_router
 from tracecat_ee.agent.approvals.router import router as approvals_router
+from tracecat_ee.agent.session_views.router import (
+    router as agent_session_views_router,
+)
 from tracecat_ee.cases.views.router import router as case_views_router
 from tracecat_ee.scim.protocol import (
     is_scim_path,
@@ -38,39 +50,53 @@ from tracecat_ee.secrets.stores.router import router as org_secret_stores_router
 from tracecat_ee.tunnels.gateways import (
     kubernetes_enabled,
     start_tunnel_gateway_reconciler,
+    validate_gateway_config,
 )
 from tracecat_ee.tunnels.router import gateway_router as tunnel_gateway_router
 from tracecat_ee.tunnels.router import router as tunnels_router
-from tracecat_ee.watchtower.router import router as watchtower_router
+from tracecat_ee.tunnels.server_router import router as tunnel_server_router
+from tracecat_ee.workflow_run_views.router import router as workflow_run_views_router
 
-from tracecat import __version__ as APP_VERSION
 from tracecat import config
 from tracecat.admin.agent.router import router as admin_agent_router
 from tracecat.admin.build_info.router import router as admin_build_router
 from tracecat.admin.maintenance.router import router as admin_maintenance_router
 from tracecat.admin.registry.router import router as admin_registry_router
 from tracecat.admin.slack_app.router import router as admin_slack_app_router
+from tracecat.admission.leases import shutdown_lease_store
 from tracecat.agent.access.router import router as agent_model_access_router
+from tracecat.agent.approvals.policy import ApproverNotAllowedError
+from tracecat.agent.approvals.schemas import (
+    ApproverNotAllowedErrorBody,
+    ApproverNotAllowedResponse,
+)
 from tracecat.agent.backends.registry import get_agent_backends
 from tracecat.agent.catalog.loader import load_platform_catalog_on_startup
 from tracecat.agent.catalog.router import router as agent_catalog_router
-from tracecat.agent.channel_bots.provider import get_channel_bot_admin
-from tracecat.agent.channel_bots.router import (
+from tracecat.agent.channels.bots.provider import get_channel_bot_admin
+from tracecat.agent.channels.bots.router import (
     public_router as agent_channel_bots_public_router,
 )
-from tracecat.agent.channel_bots.router import router as agent_channel_bots_router
-from tracecat.agent.channels.management_router import (
+from tracecat.agent.channels.bots.router import router as agent_channel_bots_router
+from tracecat.agent.channels.legacy.management_router import (
     router as agent_channels_management_router,
 )
-from tracecat.agent.channels.router import router as agent_channels_router
+from tracecat.agent.channels.legacy.router import router as agent_channels_router
+from tracecat.agent.channels.users.router import (
+    link_router as agent_channel_links_router,
+)
+from tracecat.agent.channels.users.router import router as agent_channel_users_router
 from tracecat.agent.folders.router import router as agent_folders_router
+from tracecat.agent.peers.router import router as agent_peer_groups_router
 from tracecat.agent.preset.router import router as agent_preset_router
 from tracecat.agent.provider.router import router as agent_custom_provider_router
 from tracecat.agent.router import router as agent_router
 from tracecat.agent.router import workspace_router as agent_workspace_router
 from tracecat.agent.session.router import router as agent_session_router
+from tracecat.agent.session.views_router import (
+    router as agent_session_builtin_views_router,
+)
 from tracecat.agent.skill.folders.router import router as skill_folders_router
-from tracecat.agent.skill.library.router import router as skill_library_router
 from tracecat.agent.skill.router import router as agent_skill_router
 from tracecat.agent.skill.tags.definitions_router import (
     router as skill_tag_definitions_router,
@@ -81,6 +107,8 @@ from tracecat.agent.tags.definitions_router import (
 )
 from tracecat.agent.tags.router import router as agent_preset_tags_router
 from tracecat.api.common import (
+    DB_CONNECTION_LOST_MESSAGE,
+    DB_CONNECTION_LOST_RETRY_AFTER_SECONDS,
     add_temporal_search_attributes,
     auth_pool_exhausted_exception_handler,
     bootstrap_role,
@@ -90,7 +118,9 @@ from tracecat.api.common import (
     http_exception_handler,
     query_overflow_exception_handler,
     query_timeout_exception_handler,
+    report_db_connection_lost,
     serialize_validation_errors,
+    sort_openapi_paths_by_tag,
     table_row_exception_handler,
     temporal_rpc_exception_handler,
     tracecat_exception_handler,
@@ -107,6 +137,7 @@ from tracecat.auth.credentials import (
     require_superuser_step_up,
 )
 from tracecat.auth.dependencies import (
+    UserOrServiceAccountRole,
     require_any_auth_type_enabled,
     require_workspace_id_path,
 )
@@ -131,11 +162,16 @@ from tracecat.authz.rbac.router import (
 )
 from tracecat.authz.rbac.router import user_scopes_router
 from tracecat.authz.seeding import seed_all_system_data
+from tracecat.branding.router import public_router as public_branding_router
+from tracecat.branding.router import router as branding_router
+from tracecat.build_info import AppVersionRead, get_app_version_info
+from tracecat.case_types.router import router as case_types_router
 from tracecat.cases.attachments.router import router as case_attachments_router
 from tracecat.cases.dropdowns.router import definitions_router as case_dropdowns_router
 from tracecat.cases.dropdowns.router import values_router as case_dropdown_values_router
-from tracecat.cases.durations.consumer import start_case_duration_sync_consumer
+from tracecat.cases.durations.legacy_sync_keys import delete_legacy_sync_keys
 from tracecat.cases.durations.router import router as case_durations_router
+from tracecat.cases.router import CASE_SEARCH_PATH_SUFFIXES
 from tracecat.cases.router import case_fields_router as case_fields_router
 from tracecat.cases.router import cases_router as cases_router
 from tracecat.cases.rows.router import linked_cases_router as case_linked_cases_router
@@ -144,15 +180,20 @@ from tracecat.cases.tag_definitions.router import (
     router as case_tag_definitions_router,
 )
 from tracecat.cases.tags.router import router as case_tags_router
-from tracecat.cases.triggers.consumer import start_case_trigger_consumer
 from tracecat.cases.versions.router import router as case_versions_router
+from tracecat.change_sets.router import router as overrides_router
+from tracecat.content_pack.router import router as content_pack_router
 from tracecat.contexts import ctx_role
 from tracecat.db.dependencies import AsyncDBSessionBypass
 from tracecat.db.engine import (
     get_async_session_bypass_rls_context_manager,
     verify_rls_enforceable_login,
 )
-from tracecat.db.errors import is_data_error
+from tracecat.db.errors import (
+    CONNECTION_LOST_ERRORS,
+    is_connection_lost,
+    is_data_error,
+)
 from tracecat.db.exceptions import AuthPoolExhaustedError
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.db.soft_delete import assert_soft_delete_listener_registered
@@ -173,7 +214,6 @@ from tracecat.forms.exceptions import FormError, form_error_handler
 from tracecat.forms.router import intake_router as forms_intake_router
 from tracecat.forms.router import router as forms_router
 from tracecat.forms.storage import run_file_expiry
-from tracecat.inbox.router import router as inbox_router
 from tracecat.integrations.router import (
     integrations_router,
     mcp_router,
@@ -185,11 +225,17 @@ from tracecat.integrations.router import (
 from tracecat.invitations.consumer import start_invitation_email_consumer
 from tracecat.invitations.router import router as invitations_router
 from tracecat.logger import logger
+from tracecat.logger.redaction import (
+    install_uvicorn_url_secret_redaction,
+    redact_query_string,
+    redact_url_secrets,
+)
 from tracecat.managed_resources.guard import (
     LOCKED_MESSAGE,
     ManagedResourceLockedError,
 )
 from tracecat.managed_resources.router import router as managed_resources_router
+from tracecat.mcp.access.router import router as mcp_access_router
 from tracecat.mcp.oidc import router as mcp_oidc_router
 from tracecat.mcp.personal_access_tokens.router import (
     router as mcp_personal_access_tokens_router,
@@ -197,7 +243,10 @@ from tracecat.mcp.personal_access_tokens.router import (
 from tracecat.middleware import (
     RequestLoggingMiddleware,
 )
+from tracecat.middleware.disconnect import CancelOnDisconnectMiddleware
+from tracecat.middleware.request import build_request_log_context
 from tracecat.middleware.security import SecurityHeadersMiddleware
+from tracecat.middleware.url_secret_errors import URLSecretErrorMiddleware
 from tracecat.observability.otel import (
     TRACE_ID_HEADER,
     TRACE_SAMPLED_HEADER,
@@ -217,6 +266,8 @@ from tracecat.query.errors import (
 from tracecat.registry.actions.router import router as registry_actions_router
 from tracecat.registry.repositories.router import router as registry_repos_router
 from tracecat.registry.sync.jobs import sync_platform_registry_on_startup
+from tracecat.response_actions.router import defend_router
+from tracecat.response_actions.router import router as response_actions_router
 from tracecat.search.embeddings.router import router as embedding_configuration_router
 from tracecat.secrets.router import org_router as org_secrets_router
 from tracecat.secrets.router import router as secrets_router
@@ -237,10 +288,15 @@ from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.folders.router import router as table_folders_router
 from tracecat.tables.router import router as tables_router
 from tracecat.tags.router import router as tags_router
+from tracecat.triggers.exceptions import TriggerError, trigger_error_handler
+from tracecat.triggers.ingest.aws_sns.router import router as trigger_ingest_router
+from tracecat.triggers.router import event_sources_router, triggers_router
+from tracecat.triggers.runs.router import router as trigger_runs_router
 from tracecat.variables.router import router as variables_router
 from tracecat.vcs.router import org_router as vcs_router
 from tracecat.webhooks.router import router as webhook_router
 from tracecat.workflow.actions.router import router as workflow_actions_router
+from tracecat.workflow.events.router import router as workflow_events_router
 from tracecat.workflow.executions.router import (
     router as workflow_executions_router,
 )
@@ -269,6 +325,7 @@ async def lifespan(app: FastAPI):
     # by tests and OpenAPI generation, before secrets are available.
     get_user_auth_secret()
     assert_soft_delete_listener_registered()
+    validate_gateway_config()
     await verify_rls_enforceable_login()
 
     # Storage
@@ -323,15 +380,10 @@ async def lifespan(app: FastAPI):
         kind="finite",
     )
 
-    if config.TRACECAT__CASE_TRIGGERS_ENABLED:
-        supervisor.spawn_stoppable(
-            start_case_trigger_consumer,
-            name="case_trigger_consumer",
-        )
-
-    supervisor.spawn_stoppable(
-        start_case_duration_sync_consumer,
-        name="case_duration_sync_consumer",
+    supervisor.spawn(
+        delete_legacy_sync_keys(),
+        name="case_duration_sync_key_cleanup",
+        kind="finite",
     )
     supervisor.spawn_stoppable(run_file_expiry, name="form_file_expiry")
 
@@ -360,6 +412,7 @@ async def lifespan(app: FastAPI):
 
     await supervisor.drain()
     await close_storage_client_cache()
+    await shutdown_lease_store()
     shutdown_platform_tracing()
 
 
@@ -422,6 +475,16 @@ def _install_scim_exception_handlers(app: FastAPI) -> None:
         return handler
 
     async def _database(request: Request, exc: Exception) -> Response:
+        if is_scim_path(request) and is_connection_lost(exc):
+            report_db_connection_lost(request, exc)
+            response = scim_error_response(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=DB_CONNECTION_LOST_MESSAGE,
+            )
+            response.headers["Retry-After"] = str(
+                DB_CONNECTION_LOST_RETRY_AFTER_SECONDS
+            )
+            return response
         if is_scim_path(request) and is_data_error(exc):
             return scim_error_response(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -450,7 +513,7 @@ def _install_scim_exception_handlers(app: FastAPI) -> None:
             "Unexpected SCIM error",
             error_type=type(exc).__name__,
             role=ctx_role.get(),
-            path=request.url.path,
+            path=redact_url_secrets(request.url.path),
         )
         return scim_error_response(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -458,7 +521,8 @@ def _install_scim_exception_handlers(app: FastAPI) -> None:
         )
 
     app.add_exception_handler(Exception, _unexpected)
-    app.add_exception_handler(DBAPIError, _database)
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, _database)
     app.add_exception_handler(TracecatAuthorizationError, _authorization)
     app.add_exception_handler(ScopeDeniedError, _scope_denied)
     app.add_exception_handler(
@@ -492,11 +556,13 @@ def validation_exception_handler(request: Request, exc: Exception) -> Response:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             content={"detail": ser_errors},
         )
-    logger.error(
+    # A client error, not a server fault: WARNING keeps it out of ERROR counts.
+    logger.warning(
         "API Model Validation error",
         method=request.method,
-        path=request.url.path,
+        path=redact_url_secrets(request.url.path),
         errors=without_inputs(ser_errors),
+        **build_request_log_context(request),
     )
     return response
 
@@ -507,8 +573,9 @@ def fastapi_users_auth_exception_handler(request: Request, exc: Exception) -> Re
         "Handling FastAPI Users exception",
         msg=msg,
         role=ctx_role.get(),
-        params=request.query_params,
-        path=request.url.path,
+        params=redact_query_string(str(request.query_params)),
+        path=redact_url_secrets(request.url.path),
+        **build_request_log_context(request),
     )
     match exc:
         case InvalidEmailException():
@@ -528,7 +595,7 @@ def entitlement_exception_handler(request: Request, exc: Exception) -> Response:
     logger.warning(
         "Entitlement required",
         entitlement=exc.entitlement,
-        path=request.url.path,
+        path=redact_url_secrets(request.url.path),
     )
     return ORJSONResponse(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -555,14 +622,36 @@ def authorization_exception_handler(request: Request, exc: Exception) -> Respons
     """
     logger.warning(
         "Authorization denied",
-        path=request.url.path,
+        path=redact_url_secrets(request.url.path),
         role=ctx_role.get(),
         exception_type=type(exc).__name__,
         detail=exc.detail if isinstance(exc, TracecatException) else None,
+        **build_request_log_context(request),
     )
     return ORJSONResponse(
         status_code=status.HTTP_403_FORBIDDEN,
         content={"detail": "Forbidden"},
+    )
+
+
+def approver_not_allowed_exception_handler(
+    request: Request, exc: Exception
+) -> Response:
+    """Answer 403 with why the decider may not decide this agent's tool calls.
+
+    The messages are fixed text naming no ids, matching the fixed-body rule.
+    """
+    message = str(exc) if isinstance(exc, ApproverNotAllowedError) else "Forbidden"
+    logger.info(
+        "Refused approval decision",
+        path=redact_url_secrets(request.url.path),
+        role=ctx_role.get(),
+    )
+    return ORJSONResponse(
+        status_code=status.HTTP_403_FORBIDDEN,
+        content=ApproverNotAllowedResponse(
+            detail=message, error=ApproverNotAllowedErrorBody(message=message)
+        ).model_dump(),
     )
 
 
@@ -580,7 +669,7 @@ def managed_resource_locked_exception_handler(
     )
     logger.info(
         "Refused change to managed resource",
-        path=request.url.path,
+        path=redact_url_secrets(request.url.path),
         role=ctx_role.get(),
         resource_type=resource_type,
     )
@@ -615,8 +704,9 @@ def scope_denied_exception_handler(request: Request, exc: Exception) -> Response
         "Scope denied",
         required_scopes=exc.required_scopes,
         missing_scopes=exc.missing_scopes,
-        path=request.url.path,
+        path=redact_url_secrets(request.url.path),
         role=ctx_role.get(),
+        **build_request_log_context(request),
     )
     return ORJSONResponse(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -667,6 +757,15 @@ def _users_router() -> APIRouter:
     verification, like the other privileged platform admin actions.
     """
     users_router = fastapi_users.get_users_router(UserRead, UserUpdate)
+    # PATCH /users/me lives in tracecat.auth.router: the fastapi-users version
+    # accepts email and password changes without the current password.
+    users_router.routes = [
+        route
+        for route in users_router.routes
+        if not (
+            isinstance(route, APIRoute) and route.name == "users:patch_current_user"
+        )
+    ]
     for route in users_router.routes:
         if not isinstance(route, APIRoute):
             continue
@@ -686,7 +785,6 @@ def root() -> HealthResponse:
 
 
 class AppInfo(BaseModel):
-    version: str
     public_app_url: str
     auth_allowed_types: list[AuthType]
     saml_enabled: bool
@@ -714,7 +812,6 @@ async def info(session: AsyncDBSessionBypass) -> AppInfo:
         else:
             keyvalues[key] = keyvalues.get(key, False)
     return AppInfo(
-        version=APP_VERSION,
         public_app_url=config.TRACECAT__PUBLIC_APP_URL,
         auth_allowed_types=list(config.TRACECAT__AUTH_TYPES),
         saml_enabled=keyvalues["saml_enabled"],
@@ -723,15 +820,280 @@ async def info(session: AsyncDBSessionBypass) -> AppInfo:
     )
 
 
+async def get_app_version(role: UserOrServiceAccountRole) -> AppVersionRead:
+    """Platform version and build details, for signed-in users and API keys."""
+    del role
+    return get_app_version_info()
+
+
 async def check_health() -> HealthResponse:
     return HealthResponse(status="ok")
 
 
+_OPENAPI_CACHE_HEADERS = {"Cache-Control": "public, max-age=300"}
+
+
+def _walk_schema_routes(
+    routes: list[BaseRoute],
+    *,
+    prefix: str = "",
+    include_in_schema: bool = True,
+    out: dict[str, set[str]],
+) -> None:
+    """Collect ``path -> methods`` without materializing lazy ``_IncludedRouter`` state."""
+    for route in routes:
+        if isinstance(route, _IncludedRouter):
+            child_include = (
+                include_in_schema and route.include_context.include_in_schema
+            )
+            if not child_include:
+                continue
+            _walk_schema_routes(
+                route.original_router.routes,
+                prefix=prefix + route.include_context.prefix,
+                include_in_schema=child_include,
+                out=out,
+            )
+        elif (
+            isinstance(route, APIRoute)
+            and include_in_schema
+            and route.include_in_schema
+        ):
+            methods = {m.lower() for m in (route.methods or ())}
+            if not methods:
+                continue
+            path_format = (
+                compile_path(prefix + route.path)[1] if prefix else route.path_format
+            )
+            out.setdefault(path_format, set()).update(methods)
+
+
+def _collect_runtime_schema_routes(
+    app: FastAPI,
+) -> tuple[dict[str, set[str]], list[tuple[BaseRoute, dict[str, set[str]]]]]:
+    """Return all runtime schema ``path -> methods`` and each top-level route's slice."""
+    all_routes: dict[str, set[str]] = {}
+    top_level_slices: list[tuple[BaseRoute, dict[str, set[str]]]] = []
+    for top_route in app.routes:
+        route_slice: dict[str, set[str]] = {}
+        _walk_schema_routes([top_route], out=route_slice)
+        if route_slice:
+            top_level_slices.append((top_route, route_slice))
+            for path_format, methods in route_slice.items():
+                all_routes.setdefault(path_format, set()).update(methods)
+    return all_routes, top_level_slices
+
+
+def _merge_partial_openapi(
+    spec: dict[str, Any],
+    partial_spec: dict[str, Any],
+    missing_ops: dict[str, set[str]],
+) -> str | None:
+    """Merge missing operations and their components into ``spec``; return conflict key on mismatch."""
+    spec_paths = spec["paths"]
+    partial_paths = partial_spec.get("paths", {})
+    for path_key, methods in missing_ops.items():
+        incoming_ops = partial_paths.get(path_key)
+        if not isinstance(incoming_ops, dict):
+            return f"paths.{path_key}"
+        target_ops = spec_paths.setdefault(path_key, {})
+        for method in methods:
+            if method not in incoming_ops:
+                return f"paths.{path_key}.{method}"
+            target_ops[method] = incoming_ops[method]
+
+    partial_components = partial_spec.get("components")
+    if isinstance(partial_components, dict):
+        spec_components = spec.setdefault("components", {})
+        if not isinstance(spec_components, dict):
+            return "components"
+        for section, incoming_map in partial_components.items():
+            if not isinstance(incoming_map, dict):
+                continue
+            target_map = spec_components.setdefault(section, {})
+            if not isinstance(target_map, dict):
+                return f"components.{section}"
+            for name, definition in incoming_map.items():
+                if name in target_map:
+                    if target_map[name] != definition:
+                        return f"components.{section}.{name}"
+                else:
+                    target_map[name] = definition
+    return None
+
+
+def _build_prebuilt_openapi_bytes(
+    app: FastAPI,
+    spec_path: Path,
+    runtime_root_path: str,
+) -> bytes | None:
+    """Load, trim/extend, and serialize ``spec_path`` once at startup for ``app``.
+
+    Extra paths baked into the image that are not mounted on ``app`` (e.g. disabled
+    auth flows) are removed. Missing paths mounted at runtime (e.g. API extensions
+    or deployment-specific auth routes) are generated via ``get_openapi()`` for
+    only those routes and merged strictly. Returns ``None`` (logging one warning)
+    on any missing file, parse error, or component conflict so the handler falls
+    back lazily to ``app.openapi()``.
+    """
+    try:
+        raw = spec_path.read_bytes()
+    except OSError as exc:
+        logger.warning(
+            "Prebuilt OpenAPI spec not available; falling back to in-process generation",
+            path=str(spec_path),
+            error=str(exc),
+        )
+        return None
+
+    try:
+        spec = orjson.loads(raw)
+    except orjson.JSONDecodeError as exc:
+        logger.warning(
+            "Prebuilt OpenAPI spec could not be parsed; falling back to in-process generation",
+            path=str(spec_path),
+            error=str(exc),
+        )
+        return None
+
+    if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
+        logger.warning(
+            "Prebuilt OpenAPI spec has invalid structure; falling back to in-process generation",
+            path=str(spec_path),
+        )
+        return None
+
+    try:
+        runtime_routes, top_level_slices = _collect_runtime_schema_routes(app)
+        spec_paths: dict[str, Any] = spec["paths"]
+
+        # 1. Trim paths/methods baked into the image that are not mounted at runtime.
+        dropped_paths = 0
+        for baked_path in list(spec_paths.keys()):
+            runtime_methods = runtime_routes.get(baked_path)
+            if runtime_methods is None:
+                del spec_paths[baked_path]
+                dropped_paths += 1
+                continue
+            baked_ops = spec_paths[baked_path]
+            if not isinstance(baked_ops, dict):
+                del spec_paths[baked_path]
+                dropped_paths += 1
+                continue
+            for method in list(baked_ops.keys()):
+                if method not in runtime_methods:
+                    del baked_ops[method]
+            if not baked_ops:
+                del spec_paths[baked_path]
+                dropped_paths += 1
+
+        # 2. Identify paths/methods mounted at runtime that are absent from the baked file.
+        missing_ops: dict[str, set[str]] = {}
+        added_paths = 0
+        for path_key, runtime_methods in runtime_routes.items():
+            baked_ops = spec_paths.get(path_key)
+            if not isinstance(baked_ops, dict):
+                missing_ops[path_key] = set(runtime_methods)
+                added_paths += 1
+                continue
+            absent_methods = runtime_methods - set(baked_ops.keys())
+            if absent_methods:
+                missing_ops[path_key] = absent_methods
+
+        if missing_ops:
+            missing_top_routes = [
+                top_route
+                for top_route, route_slice in top_level_slices
+                if any(
+                    path_key in missing_ops and bool(methods & missing_ops[path_key])
+                    for path_key, methods in route_slice.items()
+                )
+            ]
+            partial_spec = get_openapi(
+                title=app.title,
+                version=app.version,
+                openapi_version=app.openapi_version,
+                routes=missing_top_routes,
+                separate_input_output_schemas=app.separate_input_output_schemas,
+            )
+            if (
+                conflict := _merge_partial_openapi(spec, partial_spec, missing_ops)
+            ) is not None:
+                logger.warning(
+                    "Prebuilt OpenAPI spec merge conflict; falling back to in-process generation",
+                    path=str(spec_path),
+                    conflict=conflict,
+                )
+                return None
+
+        if dropped_paths or missing_ops:
+            spec["paths"] = sort_openapi_paths_by_tag(spec_paths)
+
+        if runtime_root_path:
+            spec["servers"] = [{"url": runtime_root_path}]
+        else:
+            spec.pop("servers", None)
+        payload = orjson.dumps(spec)
+    except Exception as exc:
+        logger.warning(
+            "Prebuilt OpenAPI spec preparation failed; falling back to in-process generation",
+            path=str(spec_path),
+            error=str(exc),
+        )
+        return None
+
+    logger.info(
+        "Prebuilt OpenAPI spec ready",
+        path=str(spec_path),
+        dropped_paths=dropped_paths,
+        added_paths=added_paths,
+        bytes=len(payload),
+    )
+    return payload
+
+
+def _register_prebuilt_openapi_route(app: FastAPI) -> Callable[[], None]:
+    """Register ``/openapi.json`` and return a startup loader to run after extensions mount."""
+    spec_path = Path(config.TRACECAT__API_OPENAPI_SPEC_PATH)
+    runtime_root_path = config.TRACECAT__API_ROOT_PATH
+    prebuilt_bytes: bytes | None = None
+
+    def load_at_startup() -> None:
+        nonlocal prebuilt_bytes
+        prebuilt_bytes = _build_prebuilt_openapi_bytes(
+            app, spec_path, runtime_root_path
+        )
+
+    async def serve_prebuilt_openapi(_request: Request) -> Response:
+        if prebuilt_bytes is not None:
+            return Response(
+                content=prebuilt_bytes,
+                media_type="application/json",
+                headers=_OPENAPI_CACHE_HEADERS,
+            )
+        return JSONResponse(app.openapi(), headers=_OPENAPI_CACHE_HEADERS)
+
+    app.add_route(
+        "/openapi.json",
+        serve_prebuilt_openapi,
+        methods=["GET"],
+        include_in_schema=False,
+    )
+    return load_at_startup
+
+
 def create_app(**kwargs) -> FastAPI:
+    # uvicorn's access log writes the raw request path, which carries the
+    # secret segment of webhook and ingest URLs.
+    install_uvicorn_url_secret_redaction()
     if config.TRACECAT__ALLOW_ORIGINS is not None:
         allow_origins = config.TRACECAT__ALLOW_ORIGINS.split(",")
     else:
         allow_origins = ["*"]
+    docs_enabled = config.TRACECAT__API_DOCS_ENABLED
+    openapi_url = kwargs.pop("openapi_url", "/openapi.json" if docs_enabled else None)
+    docs_url = kwargs.pop("docs_url", "/docs" if docs_enabled else None)
+    redoc_url = kwargs.pop("redoc_url", "/redoc" if docs_enabled else None)
     app = FastAPI(
         title="Tracecat API",
         description=(
@@ -745,6 +1107,9 @@ def create_app(**kwargs) -> FastAPI:
             "name": "AGPL-3.0",
             "url": "https://www.gnu.org/licenses/agpl-3.0.html",
         },
+        openapi_url=openapi_url,
+        docs_url=docs_url,
+        redoc_url=redoc_url,
         openapi_tags=[
             {"name": "public", "description": "Public facing endpoints"},
             {"name": "workflows", "description": "Workflow management"},
@@ -767,13 +1132,18 @@ def create_app(**kwargs) -> FastAPI:
 
     # Routers
     app.include_router(webhook_router)
+    app.include_router(trigger_ingest_router)
     app.include_router(agent_channels_router)
     app.include_router(agent_channel_bots_public_router)
+    app.include_router(agent_channel_links_router)
+    app.include_router(agent_channel_users_router)
     app.include_router(workspaces_router)
     app.include_router(embedding_configuration_router)
     app.include_router(workspace_service_accounts_router)
     app.include_router(mcp_personal_access_tokens_router)
+    app.include_router(mcp_access_router)
     _include_workspace_scoped_router(app, workflow_management_router)
+    _include_workspace_scoped_router(app, workflow_events_router)
     _include_workspace_scoped_router(app, workflow_executions_workflow_router)
     _include_workspace_scoped_router(app, workflow_graph_router)
     _include_workspace_scoped_router(app, workflow_executions_router)
@@ -781,14 +1151,19 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, workflow_tags_router)
     _include_workspace_scoped_router(app, workflow_store_router)
     _include_workspace_scoped_router(app, managed_resources_router)
+    _include_workspace_scoped_router(app, response_actions_router)
+    _include_workspace_scoped_router(app, case_types_router)
+    _include_workspace_scoped_router(app, defend_router)
     _include_workspace_scoped_router(app, sync_operations_router)
     # EE references register first so POST /secrets/aws wins over /secrets/{secret_id}.
     _include_workspace_scoped_router(app, external_secrets_router)
     _include_workspace_scoped_router(app, workspace_secret_stores_router)
     _include_workspace_scoped_router(app, secrets_router)
     _include_workspace_scoped_router(app, variables_router)
+    _include_workspace_scoped_router(app, content_pack_router)
     _include_workspace_scoped_router(app, tunnels_router)
     app.include_router(tunnel_gateway_router)
+    app.include_router(tunnel_server_router)
     _include_workspace_scoped_router(app, schedules_router)
     _include_workspace_scoped_router(app, tags_router)
     app.include_router(users_router)
@@ -808,19 +1183,17 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, agent_tag_definitions_router)
     _include_workspace_scoped_router(app, agent_skill_router)
     _include_workspace_scoped_router(app, skill_folders_router)
-    _include_workspace_scoped_router(app, skill_library_router)
     _include_workspace_scoped_router(app, skill_tag_definitions_router)
     _include_workspace_scoped_router(app, skill_tags_router)
     _include_workspace_scoped_router(app, agent_session_router)
+    _include_workspace_scoped_router(app, agent_peer_groups_router)
     _include_workspace_scoped_router(app, approvals_router)
-    app.include_router(watchtower_router)
     app.include_router(admin_router)
     app.include_router(admin_agent_router, prefix="/admin")
     app.include_router(admin_build_router, prefix="/admin")
     app.include_router(admin_maintenance_router, prefix="/admin")
     app.include_router(admin_registry_router, prefix="/admin")
     app.include_router(admin_slack_app_router, prefix="/admin")
-    _include_workspace_scoped_router(app, inbox_router)
     _include_workspace_scoped_router(app, editor_router)
     app.include_router(registry_repos_router)
     app.include_router(registry_actions_router)
@@ -828,8 +1201,12 @@ def create_app(**kwargs) -> FastAPI:
     app.include_router(org_secrets_router)
     app.include_router(org_secret_stores_router)
     _include_workspace_scoped_router(app, tables_router)
+    _include_workspace_scoped_router(app, overrides_router)
     _include_workspace_scoped_router(app, table_folders_router)
     _include_workspace_scoped_router(app, forms_router)
+    _include_workspace_scoped_router(app, event_sources_router)
+    _include_workspace_scoped_router(app, triggers_router)
+    _include_workspace_scoped_router(app, trigger_runs_router)
     app.include_router(forms_intake_router)
     _include_workspace_scoped_router(app, cases_router)
     _include_workspace_scoped_router(app, case_versions_router)
@@ -839,6 +1216,10 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, case_tags_router)
     _include_workspace_scoped_router(app, case_tag_definitions_router)
     _include_workspace_scoped_router(app, case_views_router)
+    # Built-in session views register first so `/builtins` is not read as an ID.
+    _include_workspace_scoped_router(app, agent_session_builtin_views_router)
+    _include_workspace_scoped_router(app, agent_session_views_router)
+    _include_workspace_scoped_router(app, workflow_run_views_router)
     _include_workspace_scoped_router(app, case_attachments_router)
     _include_workspace_scoped_router(app, case_dropdowns_router)
     _include_workspace_scoped_router(app, case_dropdown_values_router)
@@ -935,6 +1316,8 @@ def create_app(**kwargs) -> FastAPI:
     app.include_router(saml_router)
     app.include_router(mfa_router)
     app.include_router(auth_discovery_router)
+    app.include_router(public_branding_router)
+    app.include_router(branding_router)
 
     if AuthType.BASIC not in config.TRACECAT__AUTH_TYPES:
         # Need basic auth router for `logout` endpoint
@@ -948,7 +1331,13 @@ def create_app(**kwargs) -> FastAPI:
     app.add_api_route("/", root, methods=["GET"], include_in_schema=False)
     app.add_api_route("/info", info, methods=["GET"], include_in_schema=False)
     app.add_api_route("/health", check_health, methods=["GET"], tags=["public"])
+    app.add_api_route("/version", get_app_version, methods=["GET"], tags=["info"])
+    validate_prebuilt_openapi: Callable[[], None] | None = None
+    if not docs_enabled and openapi_url is None:
+        validate_prebuilt_openapi = _register_prebuilt_openapi_route(app)
     include_api_extension_routers(app)
+    if validate_prebuilt_openapi is not None:
+        validate_prebuilt_openapi()
     get_channel_bot_admin()  # Fail startup on two installed channel bot admins.
 
     # Exception handlers
@@ -957,10 +1346,12 @@ def create_app(**kwargs) -> FastAPI:
         AuthPoolExhaustedError,
         auth_pool_exhausted_exception_handler,
     )
-    app.add_exception_handler(DBAPIError, database_exception_handler)
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, database_exception_handler)
     app.add_exception_handler(TracecatException, tracecat_exception_handler)
     app.add_exception_handler(TableRowError, table_row_exception_handler)
     app.add_exception_handler(FormError, form_error_handler)
+    app.add_exception_handler(TriggerError, trigger_error_handler)
     app.add_exception_handler(RPCError, temporal_rpc_exception_handler)
     app.add_exception_handler(
         TracecatQueryTimeoutError,
@@ -982,12 +1373,19 @@ def create_app(**kwargs) -> FastAPI:
         TracecatAuthorizationError, authorization_exception_handler
     )
     app.add_exception_handler(ScopeDeniedError, scope_denied_exception_handler)
+    app.add_exception_handler(
+        ApproverNotAllowedError, approver_not_allowed_exception_handler
+    )
     app.add_exception_handler(HTTPException, http_exception_handler)
     # SCIM paths answer with the spec's error envelope, so their handlers wrap
     # the app-wide ones rather than replacing them.
     _install_scim_exception_handlers(app)
 
     # Middleware
+    # Innermost, so it catches errors on secret-bearing URLs before Starlette's
+    # server-error layer re-raises them to uvicorn, and its 500 still passes
+    # through the security-header and CORS layers.
+    app.add_middleware(URLSecretErrorMiddleware)
     app.add_middleware(RequestLoggingMiddleware)
     if config.TRACECAT__APP_ENV != "development":
         app.add_middleware(SecurityHeadersMiddleware)
@@ -999,7 +1397,21 @@ def create_app(**kwargs) -> FastAPI:
         allow_headers=["*"],
         expose_headers=[TRACE_ID_HEADER, TRACE_SAMPLED_HEADER],
     )
+    # Added last so it wraps the BaseHTTPMiddleware layers and sees the
+    # server's own disconnect message. The UI aborts superseded searches.
+    app.add_middleware(
+        CancelOnDisconnectMiddleware, path_suffixes=CASE_SEARCH_PATH_SUFFIXES
+    )
     instrument_fastapi_app(app, service_name="tracecat-api")
+
+    def openapi() -> dict[str, Any]:
+        if (schema := app.openapi_schema) is None:
+            schema = FastAPI.openapi(app)
+            schema["paths"] = sort_openapi_paths_by_tag(schema.get("paths", {}))
+            app.openapi_schema = schema
+        return schema
+
+    app.openapi = openapi
 
     logger.info(
         "App started",

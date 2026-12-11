@@ -9,7 +9,10 @@ from temporalio.exceptions import ApplicationError
 
 from tracecat.agent.backends.registry import find_agent_backend
 from tracecat.agent.backends.turns import build_child_agent_turn
-from tracecat.agent.error_policy import agent_provider_credentials_missing
+from tracecat.agent.error_policy import (
+    agent_default_model_unavailable,
+    agent_provider_credentials_missing,
+)
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.cases.agent_invocations.completion import (
     CaseCommentAgentInvocationCompletionService,
@@ -33,10 +36,12 @@ from tracecat.contexts import ctx_role
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     TracecatConflictError,
     TracecatValidationError,
 )
 from tracecat.logger import logger
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.temporal.errors import raise_application_error_from_classification
 
 _MAX_STORED_ERROR_LENGTH = 2_000
@@ -88,6 +93,10 @@ async def prepare_comment_agent_invocation_activity(
             raise_application_error_from_classification(
                 agent_provider_credentials_missing(e)
             )
+        except PresetDefaultModelUnavailableError as e:
+            raise_application_error_from_classification(
+                agent_default_model_unavailable(e)
+            )
         config = replace(
             prepared_turn.config,
             actions=_without_comment_reply_actions(prepared_turn.config.actions),
@@ -97,6 +106,7 @@ async def prepare_comment_agent_invocation_activity(
             role=session_service.execution_role,
             config=config,
             tools=_without_comment_reply_actions(prepared_turn.tools),
+            environment=DEFAULT_SECRETS_ENVIRONMENT,
         )
     return PrepareCommentAgentInvocationResult(turn=turn)
 

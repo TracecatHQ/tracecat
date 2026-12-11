@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Resolve case
+  description: Mark a Coralogix case as resolved. Calls PUT /mgmt/openapi/5/cases/resolved/v1/{id}.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/cases-service/resolve-a-case/
+  namespace: tools.coralogix
+  name: resolve_case
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    id:
+      type: str
+      description: Case UUID or readable identifier (e.g. `CASE-123`).
+    reason:
+      type: str | None
+      description: Optional reason for resolving the case (up to 500 characters).
+      default: null
+    resolutionCode:
+      # Discriminated union (`systemCode` or `customCodeId`) documented as `ResolutionCode`.
+      type: dict[str, Any] | None
+      description: 'Optional `ResolutionCode` object (`{systemCode: "..."}` or `{customCodeId: "..."}`).'
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/cases/resolved/v1/${{ FN.url_encode(inputs.id) }}
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      payload:
+        reason: ${{ inputs.reason }}
+        resolutionCode: ${{ inputs.resolutionCode }}
+  returns: ${{ steps.request.result }}

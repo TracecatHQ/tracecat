@@ -5,6 +5,7 @@ import { LockKeyhole, Search } from "lucide-react"
 import {
   type KeyboardEvent,
   memo,
+  type ReactNode,
   useCallback,
   useDeferredValue,
   useId,
@@ -41,6 +42,8 @@ export interface ToolPickerDialogProps {
   onChange: (value: ToolSelectionValue) => void
   maxTools?: number | null
   skillActions?: string[]
+  /** Tools the bound tables and cases add toward `maxTools`. */
+  resourceToolCount?: number
   disabled?: boolean
   /** Prune approval overrides of removed tools. Defaults to true. */
   approvalsEnabled?: boolean
@@ -50,6 +53,10 @@ export interface ToolPickerDialogProps {
   onLockedSelect?: (entry: ToolEntry) => void
   /** Group ids to open on instead of all tools; several open together. */
   initialSource?: string | string[]
+  /** Cap on selected MCP integrations, enforced on Done like `maxTools`. */
+  maxMcpIntegrations?: number | null
+  /** Extra footer content, such as links to set up more tools. */
+  footer?: ReactNode
 }
 
 // Catalogue rows share one grid: a leading column exactly as wide as the
@@ -135,6 +142,7 @@ function PickerBody({
   onOpenChange,
   maxTools,
   skillActions,
+  resourceToolCount = 0,
   disabled,
   value,
   onChange,
@@ -142,6 +150,8 @@ function PickerBody({
   approvalsEnabled = true,
   onLockedSelect,
   initialSource,
+  maxMcpIntegrations,
+  footer,
   searchRef,
 }: Omit<ToolPickerDialogProps, "open"> & {
   searchRef: React.RefObject<HTMLInputElement>
@@ -177,8 +187,12 @@ function PickerBody({
     [...selection.actions],
     value.namespaces ?? []
   ).length
-  const totalCount = count - blockedCount + skillCount
-  const overLimit = maxTools != null && totalCount > maxTools
+  const totalCount = count - blockedCount + skillCount + resourceToolCount
+  const toolsOverLimit = maxTools != null && totalCount > maxTools
+  const mcpCount = mcpEnabled ? selection.mcpIntegrations.size : 0
+  const mcpOverBy =
+    maxMcpIntegrations != null ? mcpCount - maxMcpIntegrations : 0
+  const overLimit = toolsOverLimit || mcpOverBy > 0
   const toolLabel = count === 1 ? "tool" : "tools"
   const selectedIds = useMemo(
     () =>
@@ -414,11 +428,7 @@ function PickerBody({
       toolApprovals = removeTools(
         { actions: current.actions, toolApprovals },
         removed,
-        new Set(
-          index.entries
-            .filter((entry) => entry.defaultAsk)
-            .map((entry) => entry.key)
-        ),
+        index,
         new Set(skillActions)
       ).toolApprovals
     }
@@ -689,10 +699,16 @@ function PickerBody({
             ? `${totalCount} of ${maxTools} tools`
             : `${count} ${toolLabel} selected`}
           {maxTools != null && skillCount > 0 && ` (${skillCount} from skills)`}
-          {overLimit && ` · remove ${totalCount - maxTools} to continue`}
+          {maxTools != null &&
+            resourceToolCount > 0 &&
+            ` (${resourceToolCount} from tables and cases)`}
+          {toolsOverLimit && ` · remove ${totalCount - maxTools} to continue`}
           {selection.mcpIntegrations.size > 0 &&
             ` · ${selection.mcpIntegrations.size} MCP ${selection.mcpIntegrations.size === 1 ? "integration" : "integrations"}`}
+          {mcpOverBy > 0 &&
+            ` · remove ${mcpOverBy} MCP ${mcpOverBy === 1 ? "integration" : "integrations"} to continue`}
         </span>
+        {footer}
         <div className="ml-auto hidden items-center gap-2 text-muted-foreground sm:flex">
           <Kbd>↑↓</Kbd> Navigate <Kbd>Enter</Kbd> Select
         </div>

@@ -52,7 +52,7 @@ def _serialize_secret_read_minimal(
     store_name = None
     remote_reference = None
     if is_external_reference(secret):
-        source = SecretSource.AWS_SECRETS_MANAGER
+        source = SecretSource(secret.source)
         store_id = secret.store_id
         store_name = secret.store.name if secret.store is not None else None
         remote_reference = secret.remote_reference
@@ -189,7 +189,7 @@ async def get_secret_by_name(
 
     service = SecretsService(session, role=role)
     try:
-        secret = await service.get_secret_by_name(secret_name)
+        secret = await service.read_secret_by_name(secret_name)
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Secret not found"

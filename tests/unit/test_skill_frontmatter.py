@@ -1,9 +1,12 @@
 """Tests for the portable SKILL.md frontmatter contract."""
 
+import uuid
+
 import pytest
 from pydantic import ValidationError
 
 from tracecat.agent.skill.frontmatter import parse_skill_markdown
+from tracecat.agent.skill.types import MAX_SKILL_RESOURCES
 
 
 def test_parse_skill_frontmatter_canonicalizes_and_deduplicates_tools() -> None:
@@ -103,3 +106,60 @@ def test_parse_skill_frontmatter_accepts_portable_delimiters(markdown: str) -> N
     assert parsed is not None
     assert parsed.name == "portable-skill"
     assert parsed.description == "Portable"
+
+
+def test_parse_skill_frontmatter_reads_resources() -> None:
+    parsed = parse_skill_markdown(
+        "---\nname: triage\nmetadata:\n  resources:\n    tables:\n"
+        "      - name: alerts\n        access: write\n    cases:\n"
+        "      - id: 00000000-0000-0000-0000-000000000001\n---\n"
+    )
+
+    assert parsed is not None
+    resources = parsed.metadata.resources
+    assert [(t.name, t.access) for t in resources.tables] == [("alerts", "write")]
+    assert [str(c.id) for c in resources.cases] == [
+        "00000000-0000-0000-0000-000000000001"
+    ]
+    assert resources.cases[0].access == "read"
+
+
+@pytest.mark.parametrize(
+    "resources",
+    [
+        "    tables:\n      - name: alerts\n        access: admin\n",
+        "    tables:\n      - name: alerts\n        table_id: x\n",
+        "    cases:\n      - id: not-a-uuid\n",
+        pytest.param('    tables:\n      - name: ""\n', id="empty-table-name"),
+        pytest.param(f"    tables:\n      - name: {'t' * 101}\n", id="long-table-name"),
+        pytest.param("    tables:\n      - name: my-table\n", id="not-a-table-name"),
+        pytest.param(
+            "    tables:\n"
+            + "".join(f"      - name: t{i}\n" for i in range(MAX_SKILL_RESOURCES + 1)),
+            id="too-many-tables",
+        ),
+        pytest.param(
+            "    cases:\n"
+            + "".join(
+                f"      - id: {uuid.UUID(int=i)}\n"
+                for i in range(MAX_SKILL_RESOURCES + 1)
+            ),
+            id="too-many-cases",
+        ),
+    ],
+)
+def test_parse_skill_frontmatter_rejects_invalid_resources(resources: str) -> None:
+    with pytest.raises(ValidationError):
+        parse_skill_markdown(
+            f"---\nname: triage\nmetadata:\n  resources:\n{resources}---\n"
+        )
+
+
+def test_parse_skill_frontmatter_accepts_uppercase_table_name() -> None:
+    parsed = parse_skill_markdown(
+        "---\nname: triage\nmetadata:\n  resources:\n    tables:\n"
+        "      - name: Customers\n---\n"
+    )
+
+    assert parsed is not None
+    assert [t.name for t in parsed.metadata.resources.tables] == ["Customers"]

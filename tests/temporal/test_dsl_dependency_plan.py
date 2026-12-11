@@ -2,31 +2,43 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from temporalio import activity, workflow
+from temporalio.converter import DataConverter, DefaultFailureConverter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
 from tests.shared import recorded_patch_ids
 from tracecat import config
 from tracecat.auth.types import Role
-from tracecat.dsl._converter import get_data_converter
+from tracecat.dsl._converter import PydanticPayloadConverter, get_data_converter
 from tracecat.dsl.action import (
     DSLActivities,
     EvaluateTemplatedObjectActivityInput,
+    clear_dsl_dependency_plan_cache,
     materialize_context,
 )
 from tracecat.dsl.common import DSLEntrypoint, DSLInput, DSLRunArgs
+from tracecat.dsl.init_activities import RunLimitsSnapshot
 from tracecat.dsl.schemas import ActionStatement, RunActionInput
 from tracecat.dsl.worker import new_sandbox_runner
 from tracecat.dsl.workflow import DSLWorkflow
 from tracecat.expressions.eval import eval_templated_object
+from tracecat.identifiers import OrganizationID
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.storage.object import InlineObject, StoredObject
+from tracecat.temporal.codec import (
+    TRACECAT_TEMPORAL_ENCODING,
+    CompositePayloadCodec,
+    CompressionPayloadCodec,
+    EncryptionPayloadCodec,
+    reset_temporal_payload_secret_cache,
+)
 from tracecat.temporal.patches import WorkflowPatch
 
 pytestmark = [pytest.mark.temporal, pytest.mark.integration, pytest.mark.anyio]
@@ -40,6 +52,11 @@ def anyio_backend() -> str:
 @activity.defn(name="resolve_workflow_concurrency_limits_enabled_activity")
 async def _disable_limits() -> bool:
     return False
+
+
+@activity.defn(name="resolve_run_limits_activity")
+async def _unlimited_run_limits(_org_id: OrganizationID) -> RunLimitsSnapshot:
+    return RunLimitsSnapshot()
 
 
 @activity.defn(name="execute_action_activity")
@@ -138,33 +155,36 @@ async def test_dependency_plan_activity_payloads_and_replay(
         data_converter=converter,
         dev_server_log_level="error",
     ) as env:
-        async with (
-            Worker(
-                env.client,
-                task_queue=task_queue,
-                workflows=[workflow_class],
-                workflow_runner=new_sandbox_runner(),
-                activities=[
-                    _disable_limits,
-                    DSLActivities.compile_dsl_dependencies_activity,
-                    _evaluate_return,
-                ],
-            ),
-            Worker(
-                env.client,
-                task_queue=config.TRACECAT__EXECUTOR_QUEUE,
-                activities=[_produce_result],
-            ),
-        ):
-            handle = await env.client.start_workflow(
-                "DSLWorkflow",
-                args,
-                id=generate_exec_id(args.wf_id),
-                task_queue=task_queue,
-                execution_timeout=timedelta(seconds=60),
-                result_type=InlineObject,
-            )
-            assert await handle.result() == InlineObject(data=count)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            async with (
+                Worker(
+                    env.client,
+                    task_queue=task_queue,
+                    workflows=[workflow_class],
+                    workflow_runner=new_sandbox_runner(),
+                    activities=[
+                        _disable_limits,
+                        _unlimited_run_limits,
+                        DSLActivities.compile_dsl_dependencies_activity,
+                        _evaluate_return,
+                    ],
+                    activity_executor=executor,
+                ),
+                Worker(
+                    env.client,
+                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                    activities=[_produce_result],
+                ),
+            ):
+                handle = await env.client.start_workflow(
+                    "DSLWorkflow",
+                    args,
+                    id=generate_exec_id(args.wf_id),
+                    task_queue=task_queue,
+                    execution_timeout=timedelta(seconds=60),
+                    result_type=InlineObject,
+                )
+                assert await handle.result() == InlineObject(data=count)
         history = await handle.fetch_history()
         patch_ids = await recorded_patch_ids(env.client, history)
         assert (WorkflowPatch.COMPILE_DSL_DEPENDENCIES in patch_ids) is compiled
@@ -211,3 +231,109 @@ async def test_dependency_plan_activity_payloads_and_replay(
             workflow_runner=new_sandbox_runner(),
             data_converter=converter,
         ).replay_workflow(history)
+
+
+async def test_dependency_plan_encrypted_compressed_codec_and_replay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sync RawValue compile activity decodes compressed+encrypted payloads and replays cleanly."""
+    clear_dsl_dependency_plan_cache()
+    reset_temporal_payload_secret_cache()
+    monkeypatch.setattr(config, "TEMPORAL__PAYLOAD_ENCRYPTION_KEYRING_ARN", None)
+    monkeypatch.setattr(
+        config,
+        "TEMPORAL__PAYLOAD_ENCRYPTION_KEYRING",
+        '{"current_key_id":"k1","keys":{"k1":"synthetic-test-temporal-payload-key-32b"}}',
+    )
+    args = _run_args(count=4)
+    assert args.dsl is not None
+    args.dsl.returns = "${{ ACTIONS.summary.result.count }}"
+    task_queue = f"dependency-plan-codec-{uuid4()}"
+
+    codec = CompositePayloadCodec(
+        [
+            CompressionPayloadCodec(
+                threshold_bytes=1,
+                algorithm="zstd",
+                enabled=True,
+            ),
+            EncryptionPayloadCodec(enabled=True),
+        ]
+    )
+    converter = DataConverter(
+        payload_converter_class=PydanticPayloadConverter,
+        payload_codec=codec,
+        failure_converter_class=DefaultFailureConverter,
+    )
+
+    try:
+        async with await WorkflowEnvironment.start_local(
+            data_converter=converter,
+            dev_server_log_level="error",
+        ) as env:
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                async with (
+                    Worker(
+                        env.client,
+                        task_queue=task_queue,
+                        workflows=[DSLWorkflow],
+                        workflow_runner=new_sandbox_runner(),
+                        activities=[
+                            _disable_limits,
+                            _unlimited_run_limits,
+                            DSLActivities.compile_dsl_dependencies_activity,
+                            _evaluate_return,
+                        ],
+                        activity_executor=executor,
+                    ),
+                    Worker(
+                        env.client,
+                        task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                        activities=[_produce_result],
+                    ),
+                ):
+                    handle = await env.client.start_workflow(
+                        "DSLWorkflow",
+                        args,
+                        id=generate_exec_id(args.wf_id),
+                        task_queue=task_queue,
+                        execution_timeout=timedelta(seconds=60),
+                        result_type=InlineObject,
+                    )
+                    assert await handle.result() == InlineObject(data=4)
+
+            history = await handle.fetch_history()
+            compile_events = [
+                event.activity_task_scheduled_event_attributes
+                for event in history.events
+                if event.HasField("activity_task_scheduled_event_attributes")
+                and event.activity_task_scheduled_event_attributes.activity_type.name
+                == "compile_dsl_dependencies_activity"
+            ]
+            assert len(compile_events) == 1
+            wire_payload = compile_events[0].input.payloads[0]
+            assert wire_payload.metadata.get("encoding") == TRACECAT_TEMPORAL_ENCODING
+            assert (
+                wire_payload.metadata.get("tracecat_original_encoding")
+                == b"binary/zstd"
+            )
+
+            return_call = next(
+                event.activity_task_scheduled_event_attributes
+                for event in history.events
+                if event.HasField("activity_task_scheduled_event_attributes")
+                and event.activity_task_scheduled_event_attributes.activity_type.name
+                == "resolve_return_expression_activity"
+            )
+            [return_input] = await converter.decode(
+                return_call.input.payloads, [EvaluateTemplatedObjectActivityInput]
+            )
+            assert set(return_input.operand["ACTIONS"]) == {"summary"}
+
+            await Replayer(
+                workflows=[DSLWorkflow],
+                workflow_runner=new_sandbox_runner(),
+                data_converter=converter,
+            ).replay_workflow(history)
+    finally:
+        reset_temporal_payload_secret_cache()

@@ -26,7 +26,7 @@ def _mint(**overrides: object) -> str:
         "action_ref": "search_events",
     }
     params.update(overrides)
-    return mint_tunnel_token(**params)  # pyright: ignore[reportArgumentType]
+    return mint_tunnel_token(**params)  # ty: ignore[invalid-argument-type]
 
 
 def _verify(token: str, **overrides: object):
@@ -36,7 +36,7 @@ def _verify(token: str, **overrides: object):
         "workspace_id": WORKSPACE_ID,
     }
     params.update(overrides)
-    return verify_tunnel_token(token, **params)  # pyright: ignore[reportArgumentType]
+    return verify_tunnel_token(token, **params)
 
 
 def test_generated_keys_are_unique_and_long() -> None:

@@ -2,8 +2,11 @@
 locals {
 
   # Tracecat version
-  tracecat_image_tag            = var.tracecat_image_tag
-  tracecat_migrations_image     = coalesce(var.tracecat_migrations_image, var.tracecat_image)
+  # Mirrored mist images replace the configured images when enabled.
+  tracecat_image                = local.mist_image_mirror_enabled ? aws_ecr_repository.mist_image_mirror["app"].repository_url : var.tracecat_image
+  tracecat_ui_image             = local.mist_image_mirror_enabled ? aws_ecr_repository.mist_image_mirror["ui"].repository_url : var.tracecat_ui_image
+  tracecat_image_tag            = local.mist_image_mirror_enabled ? local.mist_image_mirror_tag : var.tracecat_image_tag
+  tracecat_migrations_image     = coalesce(var.tracecat_migrations_image, local.tracecat_image)
   tracecat_migrations_image_tag = coalesce(var.tracecat_migrations_image_tag, local.tracecat_image_tag)
 
   # Tracecat common URLs
@@ -94,12 +97,25 @@ locals {
     TRACECAT__BLOB_STORAGE_BUCKET_AGENT       = aws_s3_bucket.agent.bucket
   }
 
+  tracecat_managed_sns_env = {
+    TRACECAT__MANAGED_SNS_ENABLED         = var.managed_sns_enabled
+    TRACECAT__MANAGED_SNS_ALLOWED_REGIONS = join(",", distinct([for r in var.managed_sns_allowed_regions : lower(trimspace(r))]))
+    TRACECAT__MANAGED_SNS_TOPIC_PREFIX    = var.managed_sns_topic_prefix
+  }
+
+  managed_sns_effective_public_api_url = replace(
+    lookup(var.extra_environment, "TRACECAT__PUBLIC_API_URL", local.public_api_url),
+    "/\\/+$/",
+    "",
+  )
+
   api_env = [
     for k, v in merge(
       local.tracecat_common_env,
       local.tracecat_litellm_env,
       local.tracecat_temporal_payload_encryption_env,
       local.tracecat_blob_storage_env,
+      var.managed_sns_enabled ? local.tracecat_managed_sns_env : {},
       local.tracecat_db_configs,
       {
         TRACECAT__ALLOW_ORIGINS                    = local.allow_origins
@@ -161,6 +177,7 @@ locals {
   background_worker_env = [
     for k, v in merge(
       { for item in local.worker_env : item.name => item.value },
+      var.managed_sns_enabled ? local.tracecat_managed_sns_env : {},
       {
         TRACECAT__SERVICE_NAME                         = "background-worker"
         TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES = var.background_worker_max_concurrent_activities
@@ -173,6 +190,7 @@ locals {
   agent_worker_env = [
     for k, v in merge(
       local.tracecat_common_env,
+      local.tracecat_litellm_env,
       local.tracecat_temporal_payload_encryption_env,
       local.tracecat_blob_storage_env,
       local.tracecat_db_configs,
@@ -294,6 +312,7 @@ locals {
       local.tracecat_common_env,
       local.tracecat_temporal_payload_encryption_env,
       local.tracecat_blob_storage_env,
+      var.managed_sns_enabled ? local.tracecat_managed_sns_env : {},
       local.tracecat_db_configs,
       {
         TRACECAT__DB_ENDPOINT                     = local.core_db_hostname

@@ -13,6 +13,8 @@ from temporalio.exceptions import (
     TimeoutError as TemporalTimeoutError,
 )
 
+from tracecat.admission.types import ConcurrencyResource
+from tracecat.admission.waiting import RunAdmission
 from tracecat.dsl.schemas import (
     ROOT_STREAM,
     ActionRetryPolicy,
@@ -20,6 +22,7 @@ from tracecat.dsl.schemas import (
     RunActionInput,
 )
 from tracecat.dsl.workflow import DSLWorkflow
+from tracecat.dsl.workflow_logging import get_workflow_logger
 from tracecat.runtime.errors import RetryDisposition, RuntimeErrorKind
 from tracecat.storage.object import InlineObject
 from tracecat.temporal.errors import extract_error_classification
@@ -68,6 +71,9 @@ def _workflow() -> DSLWorkflow:
     dsl_workflow = object.__new__(DSLWorkflow)
     dsl_workflow.role = cast(Any, object())
     dsl_workflow.logger = Mock()
+    dsl_workflow._action_admission = RunAdmission(
+        resource=ConcurrencyResource.ACTIONS, logger=get_workflow_logger()
+    )
     return dsl_workflow
 
 
@@ -107,24 +113,32 @@ async def test_action_retries_once_after_heartbeat_timeout() -> None:
 
 
 @pytest.mark.anyio
-async def test_action_propagates_second_heartbeat_timeout() -> None:
+@pytest.mark.parametrize("max_attempts", [1, 2], ids=["dsl-retry", "temporal-retry"])
+async def test_final_heartbeat_timeout_is_classified(max_attempts: int) -> None:
     dsl_workflow = _workflow()
-    second_timeout = _timeout_error(TimeoutType.HEARTBEAT)
     execute_activity = AsyncMock(
-        side_effect=[_timeout_error(TimeoutType.HEARTBEAT), second_timeout]
+        side_effect=[
+            _timeout_error(TimeoutType.HEARTBEAT),
+            _timeout_error(TimeoutType.HEARTBEAT),
+        ]
     )
 
     with (
         patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity),
         patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
-        pytest.raises(ActivityError) as raised,
+        pytest.raises(ApplicationError) as raised,
     ):
         await dsl_workflow._execute_action_activity(
-            _task(), cast(RunActionInput, object())
+            _task(max_attempts=max_attempts), _action_input()
         )
 
-    assert raised.value is second_timeout
-    assert execute_activity.await_count == 2
+    # max_attempts > 1 leaves retries to Temporal: no extra DSL dispatch.
+    assert execute_activity.await_count == (2 if max_attempts == 1 else 1)
+    classification = extract_error_classification(raised.value)
+    assert classification is not None
+    assert classification.kind is RuntimeErrorKind.EXECUTOR_ACTIVITY_TIMED_OUT
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert raised.value.non_retryable is False
 
 
 @pytest.mark.anyio
@@ -161,10 +175,11 @@ async def test_action_with_configured_retries_has_no_extra_heartbeat_retry() -> 
 
     with (
         patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity),
+        patch("tracecat.dsl.workflow.workflow.patched", return_value=False),
         pytest.raises(ActivityError) as raised,
     ):
         await dsl_workflow._execute_action_activity(
-            _task(max_attempts=2), cast(RunActionInput, object())
+            _task(max_attempts=2), _action_input()
         )
 
     assert raised.value is heartbeat_timeout

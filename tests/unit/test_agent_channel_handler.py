@@ -5,24 +5,27 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 from slack_sdk.errors import SlackApiError
 
 from tracecat import config
+from tracecat.agent.approvals.policy import UNLINKED_APPROVER_MESSAGE
 from tracecat.agent.backends.access import SESSION_BACKEND_NOT_ENTITLED_MESSAGE
-from tracecat.agent.channels.handlers.slack import (
+from tracecat.agent.channels.legacy.handlers.slack import (
+    BOT_LINKED_THREAD_MESSAGE,
     SLACK_EVENT_DEDUP_TTL_SECONDS,
+    SlackApprovalActionContext,
     SlackChannelHandler,
     SlackMentioningUserProfile,
 )
-from tracecat.agent.channels.schemas import (
+from tracecat.agent.channels.legacy.schemas import (
     ChannelType,
     SlackChannelTokenConfig,
     ValidatedChannelToken,
 )
-from tracecat.agent.channels.service import AgentChannelService
+from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.exceptions import EntitlementRequired, TracecatValidationError
@@ -64,7 +67,7 @@ class _FakeSlackClient:
         return _FakeSlackResponse(self.responses.get(api_method))
 
 
-_SLACK = "tracecat.agent.channels.handlers.slack"
+_SLACK = "tracecat.agent.channels.legacy.handlers.slack"
 _APP_MENTION_EVENT = {
     "type": "app_mention",
     "ts": "1700000000.123",
@@ -351,6 +354,7 @@ async def test_resolve_or_create_session_reuses_existing_thread_context_session(
             "_resolve_session_id_from_channel_context",
             AsyncMock(return_value=existing_session_id),
         ),
+        patch.object(handler, "_is_bot_linked", AsyncMock(return_value=False)),
         patch.object(
             handler,
             "_persist_session_channel_context",
@@ -370,6 +374,58 @@ async def test_resolve_or_create_session_reuses_existing_thread_context_session(
     assert session_id == existing_session_id
     persist_mock.assert_awaited_once()
     create_session_mock.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_handle_ignores_old_app_mention_in_a_thread_a_channel_bot_took_over(
+    handler: SlackChannelHandler,
+    token: ValidatedChannelToken,
+) -> None:
+    fake_client = _FakeSlackClient(token="xoxb-test")
+    bot_linked_session_id = uuid.uuid4()
+
+    with (
+        patch(f"{_SLACK}.AsyncWebClient", return_value=fake_client),
+        patch(
+            f"{_SLACK}.get_redis_client",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("redis unavailable"),
+        ),
+        patch(f"{_SLACK}.ack_event", new_callable=AsyncMock),
+        patch(f"{_SLACK}.set_in_progress", new_callable=AsyncMock) as set_in_progress,
+        patch.object(
+            handler,
+            "_resolve_session_id_from_thread_metadata",
+            AsyncMock(return_value=bot_linked_session_id),
+        ),
+        patch.object(handler, "_is_bot_linked", AsyncMock(return_value=True)),
+        patch.object(
+            handler, "_persist_session_channel_context", AsyncMock()
+        ) as persist_mock,
+        patch(
+            f"{_SLACK}.AgentSessionService.create_session", new_callable=AsyncMock
+        ) as create_session_mock,
+        patch(
+            f"{_SLACK}.AgentSessionService.run_turn", new_callable=AsyncMock
+        ) as run_turn_mock,
+    ):
+        await handler.handle(payload=_APP_MENTION_PAYLOAD, token=token)
+
+    run_turn_mock.assert_not_awaited()
+    create_session_mock.assert_not_awaited()
+    persist_mock.assert_not_awaited()
+    set_in_progress.assert_not_awaited()
+    assert fake_client.calls == [
+        (
+            "chat.postEphemeral",
+            {
+                "channel": "C1",
+                "user": "U1",
+                "text": BOT_LINKED_THREAD_MESSAGE,
+                "thread_ts": "1700000000.100",
+            },
+        )
+    ]
 
 
 @pytest.mark.anyio
@@ -598,3 +654,83 @@ async def test_handle_falls_back_to_user_id_when_profile_lookup_missing_scope(
     assert request.instructions is not None
     assert '- Slack user ID: "U1"' in request.instructions
     assert "Slack email:" not in request.instructions
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("has_policy", [True, False])
+async def test_approval_click_with_no_tracecat_user_needs_an_empty_policy(
+    handler: SlackChannelHandler,
+    token: ValidatedChannelToken,
+    workspace_id: uuid.UUID,
+    has_policy: bool,
+) -> None:
+    session_id = uuid.uuid4()
+    context = SlackApprovalActionContext(
+        batch_id="batch-1",
+        tool_call_id="tool-1",
+        action="approve",
+        channel_id="C1",
+        thread_ts="1700000000.100",
+        message_ts="1700000000.111",
+        user_id="U1",
+    )
+    batch_context = {
+        "channel_id": "C1",
+        "workspace_id": str(workspace_id),
+        "tool_call_ids": ["tool-1"],
+        "session_id": str(session_id),
+    }
+    slack_client = _FakeSlackClient(token="xoxb-test")
+    record = AsyncMock(return_value=False)
+    # The session switched away after the pause; the run's stamped preset decides.
+    cast(AsyncMock, handler.session).scalar.return_value = SimpleNamespace(
+        agent_preset_id=token.agent_preset_id
+    )
+    with (
+        patch(f"{_SLACK}.AsyncWebClient", return_value=slack_client),
+        patch(f"{_SLACK}.get_redis_client", new_callable=AsyncMock),
+        patch.object(
+            SlackChannelHandler,
+            "_parse_approval_action_context",
+            return_value=context,
+        ),
+        patch.object(
+            handler, "_load_batch_context", AsyncMock(return_value=batch_context)
+        ),
+        patch(
+            f"{_SLACK}.AgentSessionService.get_session",
+            new_callable=AsyncMock,
+            return_value=SimpleNamespace(agent_preset_id=None),
+        ),
+        patch(
+            "tracecat.agent.approvals.policy._listed_approver_matches",
+            new_callable=AsyncMock,
+            return_value={token.agent_preset_id: False} if has_policy else {},
+        ) as listed_approver_matches,
+        patch(
+            "tracecat.agent.approvals.policy.is_org_entitled",
+            new_callable=AsyncMock,
+            return_value=True,
+        ),
+        patch.object(handler, "_record_tool_decision", record),
+    ):
+        await handler._handle_approval_action(payload={}, token=token)
+
+    listed_approver_matches.assert_awaited_once_with(
+        handler.session,
+        organization_id=ANY,
+        workspace_id=workspace_id,
+        preset_ids={token.agent_preset_id},
+        approved_by=None,
+    )
+    notices = [
+        payload["text"]
+        for method, payload in slack_client.calls
+        if method == "chat.postEphemeral"
+    ]
+    if has_policy:
+        record.assert_not_awaited()
+        assert notices == [UNLINKED_APPROVER_MESSAGE]
+    else:
+        record.assert_awaited_once()
+        assert UNLINKED_APPROVER_MESSAGE not in notices

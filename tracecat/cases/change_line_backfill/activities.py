@@ -1,0 +1,57 @@
+"""The change line backfill as a Temporal activity.
+
+``tracecat.cases.durations.move_workflow`` runs it twice per deployment,
+before and after the rollback window, then moves duration definitions onto
+change lines.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import suppress
+
+from temporalio import activity
+
+from tracecat.cases.change_line_backfill.backfill import (
+    CaseEventChangeBackfill,
+    report_from_heartbeat,
+)
+from tracecat.cases.change_line_backfill.types import CaseEventChangeBackfillReport
+from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+
+_KEEP_ALIVE_SECONDS = 60
+"""How often the activity heartbeats while a batch is still running."""
+
+
+@activity.defn
+async def case_event_change_backfill_activity() -> CaseEventChangeBackfillReport:
+    """Run the backfill with an unrestricted system database session, from
+    the first event, or from where a retried attempt's heartbeat left off."""
+    resume_from = (
+        report_from_heartbeat(activity.info().heartbeat_details)
+        or CaseEventChangeBackfillReport()
+    )
+    latest = resume_from
+
+    def heartbeat(report: CaseEventChangeBackfillReport) -> None:
+        nonlocal latest
+        latest = report
+        activity.heartbeat(report)
+
+    async def keep_alive() -> None:
+        # One batch query can outlast the heartbeat timeout, such as the last
+        # one, which reads every newer event before it finds none left.
+        while True:
+            await asyncio.sleep(_KEEP_ALIVE_SECONDS)
+            activity.heartbeat(latest)
+
+    keep_alive_task = asyncio.create_task(keep_alive())
+    try:
+        async with get_async_session_bypass_rls_context_manager() as session:
+            return await CaseEventChangeBackfill(session).run(
+                resume_from=resume_from, on_progress=heartbeat
+            )
+    finally:
+        keep_alive_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await keep_alive_task

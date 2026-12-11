@@ -219,7 +219,7 @@ def _pkce_pair() -> tuple[str, str]:
 
 
 @pytest.fixture(autouse=True)
-def _setup_config(monkeypatch: pytest.MonkeyPatch):  # pyright: ignore[reportUnusedFunction]
+def _setup_config(monkeypatch: pytest.MonkeyPatch):
     """Set config values and clear signing caches."""
     monkeypatch.setattr(
         "tracecat.mcp.oidc.signing.get_user_auth_secret",

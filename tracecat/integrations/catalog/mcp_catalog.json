@@ -162,6 +162,13 @@
       "icon": "https://raw.githubusercontent.com/MISP/MISP/2.5/INSTALL/logos/misp-logo.svg"
     },
     {
+      "slug": "opencti-mcp",
+      "name": "OpenCTI",
+      "description": "Search, read, and update threat intelligence entities, observables, indicators, relationships, and containers in OpenCTI",
+      "category": "Threat Intelligence",
+      "icon": "https://raw.githubusercontent.com/OpenCTI-Platform/opencti/master/opencti-platform/opencti-front/src/static/images/logo_light.svg"
+    },
+    {
       "slug": "microsoft-entra-id-mcp",
       "name": "Microsoft Entra ID",
       "description": "Query users, groups, and access policies through Microsoft Graph",
@@ -212,6 +219,13 @@
       "category": "Network",
       "status": "coming_soon",
       "icon": "https://cdn.simpleicons.org/paloaltonetworks"
+    },
+    {
+      "slug": "hubspot-mcp",
+      "name": "HubSpot",
+      "description": "Search, read, and update HubSpot CRM records",
+      "category": "Productivity",
+      "icon": "https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/hubspot.svg"
     },
     {
       "slug": "linear-mcp",
@@ -451,6 +465,69 @@
       "description": "Check dependency security scores, alerts, and threat feed data with Socket",
       "category": "AppSec",
       "icon": "https://socket.dev/apple-touch-icon.png"
+    },
+    {
+      "slug": "cribl-mcp",
+      "name": "Cribl",
+      "description": "Query Cribl Search, inspect Stream pipelines, Sources, and Destinations, and check system health",
+      "category": "SIEM / Datalake",
+      "icon": "https://www.google.com/s2/favicons?domain=cribl.io&sz=128"
+    },
+    {
+      "slug": "sysdig-mcp",
+      "name": "Sysdig",
+      "description": "Explore Kubernetes clusters, workloads, and logs, run PromQL queries, and troubleshoot with Sysdig Monitor",
+      "category": "Observability",
+      "icon": "https://cdn.prod.website-files.com/681a1c8e5b6ebfc0f8529533/6949b653bba4e2246dc01ebb_webclip.png"
+    },
+    {
+      "slug": "workday-mcp",
+      "name": "Workday",
+      "description": "Look up workers, organizations, and business processes with Workday Agent-Ready MCP tools",
+      "category": "HR",
+      "icon": "https://www.google.com/s2/favicons?domain=www.workday.com&sz=128"
+    },
+    {
+      "slug": "deel-mcp",
+      "name": "Deel",
+      "description": "Look up people, organization structure, time off, and contracts in Deel HR",
+      "category": "HR",
+      "icon": "https://www.google.com/s2/favicons?domain=deel.com&sz=128"
+    },
+    {
+      "slug": "coralogix-mcp",
+      "name": "Coralogix",
+      "description": "Run DataPrime queries, investigate logs, spans, and metrics, and manage SIEM alerts and cases in Coralogix",
+      "category": "SIEM / Datalake",
+      "icon": "https://coralogix.com/docs/img/logo.svg"
+    },
+    {
+      "slug": "anvilogic-docs-mcp",
+      "name": "Anvilogic (Documentation)",
+      "description": "Search and read Anvilogic's public product documentation",
+      "category": "SIEM / Datalake",
+      "icon": "https://cdn.prod.website-files.com/6a4cfd0a31bb60a376cd1ee9/6a4cfd0a31bb60a376cd2f1f_anvilogic-icon.svg"
+    },
+    {
+      "slug": "salesforce-mcp",
+      "name": "Salesforce (Platform)",
+      "description": "Query and retrieve Salesforce records using the read-only sObject server",
+      "category": "CRM",
+      "icon": "https://images.ctfassets.net/ct4bxoykjwgb/4d9QNKh54Xnpy6bT3mgffN/0da717aa8debd3941435a18bce842d80/logo-salesforce-no-type.svg"
+    },
+    {
+      "slug": "flashpoint-mcp",
+      "name": "Flashpoint (Ignite)",
+      "description": "Research threat intelligence and investigate indicators with Flashpoint",
+      "category": "Threat Intelligence",
+      "icon": "https://flashpoint.io/favicon.ico"
+    },
+    {
+      "slug": "spycloud-mcp",
+      "name": "SpyCloud (Investigations)",
+      "description": "Research exposure and breach intelligence with SpyCloud Investigations",
+      "category": "Threat Intelligence",
+      "icon": "https://spycloud.com/wp-content/uploads/2025/04/cropped-fav-icon-32x32.png"
     }
   ]
 }

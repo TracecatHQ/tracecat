@@ -27,6 +27,7 @@ from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowUUID
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.storage.object import InlineObject, StoredObject
+from tracecat.triggers.chain import TriggerChain
 
 SLUG_PATTERN = r"^[a-z0-9_]+$"
 ACTION_TYPE_PATTERN = r"^[a-z0-9_.]+$"
@@ -471,6 +472,8 @@ class RunContext(BaseModel):
     """The logical start time for the workflow run."""
     tunnel: str | None = None
     """The workflow's default tunnel name, if any."""
+    trigger_chain: TriggerChain = Field(default_factory=list)
+    """The triggers that led to this run, oldest first; empty when none did."""
 
     @field_validator("wf_id", mode="before")
     @classmethod
@@ -585,6 +588,14 @@ class RunActionInput(BaseModel):
     """ID for a streamable session, if any."""
     agent_session_id: uuid.UUID | None = None
     """Trusted agent session provenance supplied by the MCP execution boundary."""
+    tool_call_id: str | None = None
+    """The agent's tool call that runs this action; set with ``agent_session_id``."""
+    ack_admission: bool = False
+    """Signal the run when this attempt is admitted (set on admission probes only)."""
+    wake_on_release: bool = False
+    """If not admitted, queue the run to be woken when units free (actions only)."""
+    allow_inline_persist_fallback: bool = Field(default=False)
+    """Return ``PendingResultPersistence`` if in-activity result storage fails transiently and payload fits inline."""
     registry_lock: RegistryLock
     """Registry version lock from workflow definition. Required and must be non-empty."""
 

@@ -5,14 +5,26 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import math
+import ssl
 import threading
 import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 import orjson
-from aiohttp import ClientPayloadError
-from botocore.exceptions import HTTPClientError
+from aiohttp import (
+    ClientConnectionError,
+    ClientPayloadError,
+    ClientSSLError,
+    ServerFingerprintMismatch,
+)
+from botocore.exceptions import (
+    ClientError,
+    HTTPClientError,
+    IncompleteReadError,
+    SSLError,
+)
+from botocore.exceptions import ConnectionError as BotoConnectionError
 from cachetools import TTLCache
 
 from tracecat.logger import logger
@@ -28,19 +40,64 @@ BLOB_CACHE_TTL = 300.0  # 5 minutes
 STORAGE_TRANSPORT_RETRY_ATTEMPTS = 3
 STORAGE_TRANSPORT_RETRY_BASE_DELAY_SECONDS = 0.25
 
+_TRANSIENT_S3_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+_TRANSIENT_S3_ERROR_CODES = frozenset(
+    {
+        "InternalError",
+        "PriorRequestNotComplete",
+        "RequestTimeout",
+        "RequestTimeoutException",
+        "ServiceUnavailable",
+        "SlowDown",
+        "TooManyRequests",
+        "TooManyRequestsException",
+    }
+)
+_NON_RETRYABLE_TLS_ERRORS = (
+    SSLError,
+    ClientSSLError,
+    ServerFingerprintMismatch,
+    ssl.SSLError,
+)
 
-def is_retryable_storage_transport_error(exc: BaseException) -> bool:
-    """Return true for transient blob-storage transport failures.
 
-    Keep this deliberately narrow: retry aiobotocore/botocore HTTP client
-    transport failures and aiohttp response-body errors (including truncated
-    or malformed responses), but do not retry S3 service errors, missing
-    objects, integrity failures, validation errors,
-    or user/data errors. Walk the exception chain so a wrapped transport error
-    is still detected.
-    """
+def _is_transient_s3_client_error(exc: ClientError) -> bool:
+    """Return true for transient S3/MinIO 5xx, timeout, or throttling errors."""
+    match exc.response:
+        case {"ResponseMetadata": {"HTTPStatusCode": int(status_code)}} if (
+            status_code in _TRANSIENT_S3_STATUS_CODES
+        ):
+            return True
+        case {"ResponseMetadata": {"HTTPStatusCode": 501}}:
+            return False
+        case {"Error": {"Code": str(code)}} if code in _TRANSIENT_S3_ERROR_CODES:
+            return True
+        case _:
+            return False
+
+
+def _is_retryable_exception_node(exc: BaseException) -> bool:
+    if isinstance(
+        exc,
+        HTTPClientError
+        | BotoConnectionError
+        | IncompleteReadError
+        | ClientPayloadError
+        | ClientConnectionError,
+    ):
+        return True
+    return isinstance(exc, ClientError) and _is_transient_s3_client_error(exc)
+
+
+def _is_retryable_storage_error_chain(
+    exc: BaseException,
+    active_groups: frozenset[int] = frozenset(),
+) -> bool:
     seen: set[int] = set()
     stack: list[BaseException | None] = [exc]
+    groups: list[BaseExceptionGroup[BaseException]] = []
+    matched_retryable = False
+
     while stack:
         current = stack.pop()
         if current is None:
@@ -49,13 +106,45 @@ def is_retryable_storage_transport_error(exc: BaseException) -> bool:
         if current_id in seen:
             continue
         seen.add(current_id)
-        if isinstance(current, HTTPClientError | ClientPayloadError):
-            return True
+        if isinstance(current, _NON_RETRYABLE_TLS_ERRORS):
+            return False
         if isinstance(current, BaseExceptionGroup):
-            stack.extend(current.exceptions)
+            if current_id not in active_groups:
+                groups.append(current)
+        elif _is_retryable_exception_node(current):
+            matched_retryable = True
         stack.append(current.__cause__)
         stack.append(current.__context__)
+
+    if matched_retryable:
+        return True
+
+    for group in groups:
+        next_active = active_groups | {id(group)}
+        if any(
+            _is_retryable_storage_error_chain(child, next_active)
+            for child in group.exceptions
+        ):
+            return True
     return False
+
+
+def is_retryable_storage_transport_error(exc: BaseException) -> bool:
+    """Return true for transient blob-storage transport or 5xx service failures.
+
+    Matches aiobotocore/botocore connection and HTTP client transport errors
+    (EndpointConnectionError, ConnectTimeoutError, ReadTimeoutError,
+    ConnectionClosedError, ProxyConnectionError, IncompleteReadError),
+    aiohttp connection and payload errors (excluding TLS/fingerprint errors),
+    and transient S3 5xx/timeout/throttling ClientErrors. Excludes TLS errors
+    (SSLError, ClientSSLError, ServerFingerprintMismatch, ssl.SSLError)
+    anywhere in an exception's cause/context chain, permanent 4xx/501
+    ClientErrors (AccessDenied, NoSuchKey, NoSuchBucket, NotImplemented),
+    integrity failures, and validation/data errors. Walk the exception chain so
+    a wrapped transport error is still detected, and evaluate exception group
+    members independently.
+    """
+    return _is_retryable_storage_error_chain(exc)
 
 
 async def retry_storage_transport_error[T](
@@ -63,7 +152,7 @@ async def retry_storage_transport_error[T](
     fn: Callable[[], Awaitable[T]],
     **log_context: Any,
 ) -> T:
-    """Retry a storage operation only for transient HTTP transport failures."""
+    """Retry a storage operation only for transient transport or 5xx failures."""
     max_attempts = max(1, STORAGE_TRANSPORT_RETRY_ATTEMPTS)
     for attempt in range(1, max_attempts + 1):
         try:
@@ -89,7 +178,7 @@ class SizedMemoryCache:
     """Thread-safe byte-aware memory cache with TTL and LRU eviction."""
 
     def __init__(self, max_bytes: int, ttl: float = 300.0):
-        self._cache: TTLCache[str, bytes] = TTLCache(
+        self._cache: TTLCache[str, bytes] = TTLCache(  # ty: ignore[invalid-type-form]
             maxsize=max_bytes,
             ttl=ttl if ttl > 0 else math.inf,
             timer=time.monotonic,
@@ -168,6 +257,11 @@ def deserialize_object(content: bytes) -> Any:
     return orjson.loads(content)
 
 
+# Offload GIL-releasing SHA-256 above this size so multi-megabyte hashes do not
+# block a shared event loop. Stays below the 128 KB default externalization threshold.
+_SHA256_OFFLOAD_THRESHOLD_BYTES = 64 * 1024
+
+
 def compute_sha256(content: bytes) -> str:
     """Compute SHA-256 hash of content.
 
@@ -178,6 +272,13 @@ def compute_sha256(content: bytes) -> str:
         Hex-encoded SHA-256 hash
     """
     return hashlib.sha256(content).hexdigest()
+
+
+async def compute_sha256_async(content: bytes) -> str:
+    """Compute SHA-256, offloading large payloads to a worker thread."""
+    if len(content) >= _SHA256_OFFLOAD_THRESHOLD_BYTES:
+        return await asyncio.to_thread(compute_sha256, content)
+    return compute_sha256(content)
 
 
 async def cached_blob_download(sha256: str, bucket: str, key: str) -> bytes:
@@ -200,6 +301,8 @@ async def cached_blob_download(sha256: str, bucket: str, key: str) -> bytes:
     cached = await _blob_cache.get(sha256)
     if cached is not None:
         logger.debug("Blob cache hit", sha256=sha256[:16])
+        # Yield once on cache hits so multi-blob gathers do not parse bursts back-to-back.
+        await asyncio.sleep(0)
         return cached
 
     content = await retry_storage_transport_error(

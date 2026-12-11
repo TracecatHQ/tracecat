@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: Stop task
+  description: Stop a running ECS task.
+  display_group: Amazon ECS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ecs/client/stop_task.html
+  namespace: tools.amazon_ecs
+  name: stop_task
+  expects:
+    task:
+      type: str
+      description: Thefull Amazon Resource Name (ARN) of the task.
+    cluster:
+      type: str | None
+      description: >-
+        The short name or full Amazon Resource Name (ARN) of the cluster that hosts the task
+        to stop. If you do not specify a cluster, the default cluster is assumed.
+      default: null
+    reason:
+      type: str | None
+      description: An optional message specified when a task is stopped.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: stop_task
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ecs
+        method_name: stop_task
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          task: ${{ inputs.task }}
+          cluster: ${{ inputs.cluster }}
+          reason: ${{ inputs.reason }}
+  returns: ${{ steps.stop_task.result }}

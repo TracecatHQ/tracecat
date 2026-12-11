@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Describe account
+  description: >-
+    Retrieves Organizations-related information about the specified account. This operation can
+    be called only from the organization's management account or by a member account that is a
+    delegated administrator.
+  display_group: AWS Organizations
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/organizations/client/describe_account.html
+  namespace: tools.aws_organizations
+  name: describe_account
+  expects:
+    AccountId:
+      type: str
+      description: >-
+        The unique identifier (ID) of the Amazon Web Services account that you want information
+        about. You can get the ID from the ListAccounts or ListAccountsForParent operations.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: describe_account
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: organizations
+        method_name: describe_account
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          AccountId: ${{ inputs.AccountId }}
+  returns: ${{ steps.describe_account.result }}

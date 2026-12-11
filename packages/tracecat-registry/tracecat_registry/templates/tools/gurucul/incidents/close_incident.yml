@@ -1,0 +1,38 @@
+type: action
+definition:
+  title: "Close incident"
+  description: "Close a GRA incident with a disposition and comment."
+  display_group: Gurucul (Risk Analytics)
+  doc_url: https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-incident-action
+  namespace: tools.gurucul
+  name: close_incident
+  secrets:
+    - name: gurucul
+      keys: [GURUCUL_API_KEY]
+  expects:
+    base_url:
+      type: str | None
+      description: "Gurucul Risk Analytics server URL, without /api."
+      default: null
+    incidentId:
+      type: int
+      description: "The incident ID."
+    subOption:
+      type: str
+      description: "The sub option. Use True Incident, Correct Detection, Tuning Required or Others."
+    incidentComment:
+      type: str
+      description: "The incident comment."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.gurucul.base_url }}/api/incidents/closeIncident
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.gurucul.GURUCUL_API_KEY }}
+        payload:
+          incidentId: ${{ inputs.incidentId }}
+          subOption: ${{ inputs.subOption }}
+          incidentComment: ${{ inputs.incidentComment }}
+  returns: ${{ steps.request.result }}

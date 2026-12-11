@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Revoke all Access tokens for a user
+  description: >-
+    Revokes a user's access across all applications.
+  display_group: Cloudflare Zero Trust
+  doc_url: https://developers.cloudflare.com/api/resources/zero_trust/subresources/organizations/methods/revoke_users/
+  namespace: tools.cloudflare_zero_trust
+  name: revoke_users
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        Identifier.
+    payload:
+      # Generic: Cloudflare rejects explicit nulls on optional body fields, and a literal
+      # payload map cannot omit an unset optional.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. Documented fields for POST
+        /accounts/{account_id}/access/organizations/revoke_user: `devices`, `email` (required),
+        `user_uid`, `warp_session_reauth`.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/access/organizations/revoke_user
+        method: POST
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

@@ -43,13 +43,6 @@ jest.mock("@/components/auth/scope-guard", () => ({
   useScopeCheck: jest.fn(),
 }))
 
-jest.mock("@/hooks/use-entitlements", () => ({
-  useEntitlements: () => ({
-    hasEntitlement: () => true,
-    hasEntitlementData: true,
-  }),
-}))
-
 /** Every `rows` prop the mocked grid received, per table, in render order. */
 const mockRowsByTable = new Map<string, unknown[]>()
 
@@ -69,6 +62,8 @@ jest.mock("@/components/tables/table-rows-grid", () => ({
     autoHeight,
     sizeColumnsToContent,
     isPlaceholderData,
+    pinnedColumnDefs,
+    onRowClicked,
   }: {
     columns: readonly { name: string }[]
     rows: readonly { id: string }[]
@@ -86,6 +81,8 @@ jest.mock("@/components/tables/table-rows-grid", () => ({
     autoHeight?: boolean
     sizeColumnsToContent?: boolean
     isPlaceholderData?: boolean
+    pinnedColumnDefs?: readonly { colId?: string }[]
+    onRowClicked?: (row: { id: string }) => void
   }) => {
     mockRowsByTable.set(tableId, [
       ...(mockRowsByTable.get(tableId) ?? []),
@@ -101,6 +98,9 @@ jest.mock("@/components/tables/table-rows-grid", () => ({
         data-content-sized={String(Boolean(sizeColumnsToContent))}
         data-placeholder={String(Boolean(isPlaceholderData))}
         data-columns={columns.map((column) => column.name).join(",")}
+        data-pinned-columns={(pinnedColumnDefs ?? [])
+          .map((def) => def.colId)
+          .join(",")}
       >
         {rows.map((row) => (
           <div key={row.id}>
@@ -119,6 +119,11 @@ jest.mock("@/components/tables/table-rows-grid", () => ({
                 onSelectedRowIdsChange?.([...next])
               }}
             />
+            {onRowClicked && (
+              <button type="button" onClick={() => onRowClicked(row)}>
+                Open row {row.id}
+              </button>
+            )}
             {onCellValueChange && (isRowEditable?.(row) ?? true) && (
               <button
                 type="button"
@@ -184,6 +189,28 @@ jest.mock("@/components/cases/case-insert-row-dialog", () => ({
       data-columns={columns.map((column) => column.name).join(",")}
     />
   ),
+}))
+
+// The profile is covered by its own suite; a marker records its target.
+jest.mock("@/components/cases/case-row-profile-drawer", () => ({
+  CaseRowProfileDrawer: ({
+    target,
+    onClose,
+  }: {
+    target: { tableId: string; rowId: string | null } | null
+    onClose: () => void
+  }) =>
+    target ? (
+      <div
+        data-testid="row-profile"
+        data-table-id={target.tableId}
+        data-row-id={target.rowId ?? ""}
+      >
+        <button type="button" onClick={onClose}>
+          Close profile
+        </button>
+      </div>
+    ) : null,
 }))
 
 // The dialog is covered by its own suite; a marker records how it was opened.
@@ -789,6 +816,29 @@ describe("CaseLinkedRowsSection", () => {
     }
   })
 
+  it("pins a related cases column ahead of the table's columns", () => {
+    renderSection()
+
+    for (const grid of screen.getAllByTestId("rows-grid")) {
+      expect(grid).toHaveAttribute("data-pinned-columns", "__tc_related_cases")
+    }
+  })
+
+  it("opens a row's profile on row click and closes it", async () => {
+    const user = userEvent.setup()
+    renderSection()
+
+    expect(screen.queryByTestId("row-profile")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Open row r2" }))
+
+    const profile = screen.getByTestId("row-profile")
+    expect(profile).toHaveAttribute("data-table-id", "table-1")
+    expect(profile).toHaveAttribute("data-row-id", "r2")
+
+    await user.click(screen.getByRole("button", { name: "Close profile" }))
+    expect(screen.queryByTestId("row-profile")).not.toBeInTheDocument()
+  })
+
   it("sizes the inline grids' columns to their content", () => {
     renderSection()
 
@@ -821,6 +871,24 @@ describe("CaseLinkedRowsSection", () => {
         expand.compareDocumentPosition(previous) &
           Node.DOCUMENT_POSITION_FOLLOWING
       ).toBeTruthy()
+    })
+
+    it("closes itself to open a row's profile on the page", async () => {
+      const user = userEvent.setup()
+      renderSection()
+
+      const dialog = await expandFirstTable(user)
+      await user.click(
+        within(dialog).getByRole("button", { name: "Open row r1" })
+      )
+
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      )
+      expect(screen.getByTestId("row-profile")).toHaveAttribute(
+        "data-row-id",
+        "r1"
+      )
     })
 
     it("opens the same table with a grid that fills the dialog", async () => {

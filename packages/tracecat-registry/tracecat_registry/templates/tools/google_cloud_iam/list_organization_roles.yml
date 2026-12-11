@@ -1,0 +1,65 @@
+type: action
+definition:
+  title: List organization custom roles
+  description: >-
+    Lists every predefined Role that IAM supports, or every custom role that is defined for an
+    organization or project.
+  display_group: Google Cloud IAM
+  doc_url: https://cloud.google.com/iam/docs/reference/rest/v1/organizations.roles/list
+  namespace: tools.google_cloud_iam
+  name: list_organization_roles
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    parent:
+      type: str
+      description: >-
+        The `parent` parameter's value depends on the target resource for the request, namely
+        roles, projects, or organizations. Each resource type's `parent` value format is
+        described below: * roles.list: An empty string. This method doesn't require a resource;
+        it simply returns all predefined roles in IAM.
+    pageSize:
+      type: int | None
+      description: >-
+        Optional limit on the number of roles to include in the response. The default is 300,
+        and the maximum is 1,000.
+      default: null
+    pageToken:
+      type: str | None
+      description: >-
+        Optional pagination token returned in an earlier ListRolesResponse.
+      default: null
+    showDeleted:
+      type: bool | None
+      description: >-
+        Include Roles that have been deleted.
+      default: null
+    view:
+      type: str | None
+      description: >-
+        Optional view for the returned Role objects. When `FULL` is specified, the
+        `includedPermissions` field is returned, which includes a list of all permissions in the
+        role. The default value is `BASIC`, which does not return the `includedPermissions`
+        field. Valid values: `BASIC`, `FULL`.
+      default: null
+  steps:
+    - ref: list_organization_roles
+      action: tools.google_api.call_api
+      args:
+        service_name: iam
+        version: v1
+        resource: organizations.roles
+        method_name: list
+        params:
+          parent: ${{ inputs.parent }}
+          pageSize: ${{ inputs.pageSize }}
+          pageToken: ${{ inputs.pageToken }}
+          showDeleted: ${{ inputs.showDeleted }}
+          view: ${{ inputs.view }}
+  returns: ${{ steps.list_organization_roles.result }}

@@ -1,0 +1,65 @@
+type: action
+definition:
+  title: Create list
+  description: Create a new list in your HubSpot account using the specified parameters. This endpoint allows you to define the properties and criteria for the list, which can be used for organizing and managing contacts or other CRM objects. Requires the crm.lists.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/lists/create-list
+  namespace: tools.hubspot
+  name: create_list
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    customProperties:
+      type: dict[str, Any] | None
+      description: An object containing custom properties for the list. These properties allow for additional customization of the list.
+      default: null
+    filterBranch:
+      type: dict[str, Any] | None
+      description: An object that defines the filter criteria for the list. It determines which records are included in the list based on specified conditions.
+      default: null
+    listFolderId:
+      type: int | None
+      description: A string representing the ID of the folder where the list will be stored. This helps in organizing lists into folders.
+      default: null
+    listPermissions:
+      type: dict[str, Any] | None
+      description: ''
+      default: null
+    membershipSettings:
+      type: dict[str, Any] | None
+      description: ''
+      default: null
+    name:
+      type: str
+      description: A string representing the name of the list. This is used to identify the list within the system.
+    objectTypeId:
+      type: str
+      description: A string indicating the type of objects that the list will contain. This helps in categorizing the list based on the object type.
+    processingType:
+      type: str
+      description: A string that specifies the processing type of the list. It defines how the list is processed within the system.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/lists/2026-09
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload:
+        customProperties: ${{ inputs.customProperties }}
+        filterBranch: ${{ inputs.filterBranch }}
+        listFolderId: ${{ inputs.listFolderId }}
+        listPermissions: ${{ inputs.listPermissions }}
+        membershipSettings: ${{ inputs.membershipSettings }}
+        name: ${{ inputs.name }}
+        objectTypeId: ${{ inputs.objectTypeId }}
+        processingType: ${{ inputs.processingType }}
+  returns: ${{ steps.request.result }}

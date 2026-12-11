@@ -11,7 +11,7 @@ from sqlalchemy.exc import MultipleResultsFound, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from tracecat.audit.logger import audit_log
+from tracecat.audit.logger import AuditEventDetails, audit_log, emit_audit_event
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, require_scope
@@ -41,19 +41,19 @@ from tracecat.registry.constants import REGISTRY_GIT_SSH_KEY_SECRET_NAME
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.secrets.encryption import decrypt_keyvalues, encrypt_keyvalues
 from tracecat.secrets.enums import (
-    SecretSource,
     SecretStoreProvider,
     SecretType,
+    is_external_source,
 )
 from tracecat.secrets.schemas import (
     EXPRESSION_SECRET_NAME_PATTERN,
-    AwsSecretKeyMapping,
     SecretCreate,
+    SecretKeyMapping,
     SecretKeyValue,
     SecretSearch,
-    SecretStoreConfig,
     SecretUpdate,
     SSHKeyTarget,
+    parse_secret_store_config,
     validate_ca_cert_values,
     validate_mtls_key_values,
     validate_ssh_key_values,
@@ -72,9 +72,7 @@ REGISTRY_SSH_KEY_SCOPES = (
 
 def is_external_reference(secret: BaseSecret) -> TypeGuard[Secret]:
     """Return True when a secret row resolves its values from an external store."""
-    return (
-        isinstance(secret, Secret) and secret.source == SecretSource.AWS_SECRETS_MANAGER
-    )
+    return isinstance(secret, Secret) and is_external_source(secret.source)
 
 
 class KeyDecryptor(Protocol):
@@ -86,11 +84,11 @@ class KeyDecryptor(Protocol):
 def secret_key_names(decryptor: KeyDecryptor, secret: BaseSecret) -> list[str]:
     """Return declared key names without contacting any remote store.
 
-    Local secrets are decrypted synchronously; AWS-backed secrets return the
-    declared output keys from their stored mapping.
+    Local secrets are decrypted synchronously; externally backed secrets return
+    the declared output keys from their stored mapping.
     """
     if is_external_reference(secret):
-        mapping = AwsSecretKeyMapping.model_validate(secret.remote_key_mapping or {})
+        mapping = SecretKeyMapping.model_validate(secret.remote_key_mapping or {})
         return mapping.output_keys()
     return [kv.key for kv in decryptor.decrypt_keys(secret.encrypted_keys)]
 
@@ -112,9 +110,12 @@ def build_external_secret_reference(secret: Secret) -> ExternalSecretReference:
         store_id=secret.store.id,
         provider=SecretStoreProvider(secret.store.provider),
         store_enabled=secret.store.enabled,
-        store_config=SecretStoreConfig.model_validate(secret.store.config),
+        store_config=parse_secret_store_config(
+            secret.store.config, provider=secret.store.provider
+        ),
+        encrypted_access_token=secret.store.encrypted_access_token,
         key=secret.remote_reference,
-        mapping=AwsSecretKeyMapping.model_validate(secret.remote_key_mapping or {}),
+        mapping=SecretKeyMapping.model_validate(secret.remote_key_mapping or {}),
     )
 
 
@@ -148,6 +149,42 @@ class SecretsService(BaseOrgService):
         """Return declared key names without contacting any remote store."""
         return secret_key_names(self, secret)
 
+    # === Audit metadata ===
+
+    def _secret_create_audit_details(self, params: SecretCreate) -> AuditEventDetails:
+        return AuditEventDetails(
+            data={
+                "secret_name": params.name,
+                "key_names": [kv.key for kv in params.keys],
+            }
+        )
+
+    def _secret_update_audit_details[S: BaseSecret](
+        self, secret: S, params: SecretUpdate
+    ) -> AuditEventDetails:
+        key_names = (
+            [kv.key for kv in params.keys]
+            if params.keys is not None
+            else self.secret_key_names(secret)
+        )
+        return AuditEventDetails(
+            data={
+                "secret_name": secret.name,
+                "key_names": key_names,
+                "changed_fields": sorted(params.model_fields_set),
+            }
+        )
+
+    def _secret_delete_audit_details[S: BaseSecret](
+        self, secret: S
+    ) -> AuditEventDetails:
+        return AuditEventDetails(
+            data={
+                "secret_name": secret.name,
+                "key_names": self.secret_key_names(secret),
+            }
+        )
+
     # === Base secrets ===
 
     async def _update_secret(self, secret: BaseSecret, params: SecretUpdate) -> None:
@@ -155,18 +192,18 @@ class SecretsService(BaseOrgService):
         if is_external_reference(secret):
             if params.keys is not None:
                 raise ValueError(
-                    "AWS-backed secrets do not store values in Tracecat. Update the"
+                    "Externally backed secrets do not store values in Tracecat. Update the"
                     " reference or key mapping instead."
                 )
             if params.type is not None and SecretType(params.type) != SecretType(
                 secret.type
             ):
-                raise ValueError("AWS-backed secrets cannot change type.")
+                raise ValueError("Externally backed secrets cannot change type.")
             if params.name is not None and not re.fullmatch(
                 EXPRESSION_SECRET_NAME_PATTERN, params.name
             ):
                 raise ValueError(
-                    "AWS-backed secret names must be snake_case and start with a"
+                    "Externally backed secret names must be snake_case and start with a"
                     " letter or underscore."
                 )
             for field, value in params.model_dump(exclude_unset=True).items():
@@ -366,8 +403,31 @@ class SecretsService(BaseOrgService):
                 " Please double check that the name was correctly input."
             ) from e
 
+    @require_scope("secret:read")
+    async def read_secret_by_name(
+        self, secret_name: str, environment: str | None = None
+    ) -> Secret:
+        """Get a workspace secret by name for an actor and audit the read.
+
+        Internal reads, such as workflow validation, use ``get_secret_by_name``.
+        """
+        secret = await self.get_secret_by_name(secret_name, environment)
+        await emit_audit_event(
+            resource_type="secret",
+            action="read",
+            resource_id=secret.id,
+            data={"secret_name": secret.name},
+            role=self.role,
+            session=self.session,
+        )
+        return secret
+
     @require_scope("secret:create")
-    @audit_log(resource_type="secret", action="create")
+    @audit_log(
+        resource_type="secret",
+        action="create",
+        attempt_metadata=_secret_create_audit_details,
+    )
     async def create_secret(self, params: SecretCreate) -> Secret:
         """Create a workspace secret."""
         workspace_id = self._require_workspace_id()
@@ -392,7 +452,11 @@ class SecretsService(BaseOrgService):
         return secret
 
     @require_scope("secret:update")
-    @audit_log(resource_type="secret", action="update")
+    @audit_log(
+        resource_type="secret",
+        action="update",
+        attempt_metadata=_secret_update_audit_details,
+    )
     async def update_secret(self, secret: Secret, params: SecretUpdate) -> Secret:
         """Update a workspace secret.
 
@@ -426,7 +490,11 @@ class SecretsService(BaseOrgService):
         return secret
 
     @require_scope("secret:delete")
-    @audit_log(resource_type="secret", action="delete")
+    @audit_log(
+        resource_type="secret",
+        action="delete",
+        attempt_metadata=_secret_delete_audit_details,
+    )
     async def delete_secret(self, secret: Secret) -> None:
         """Delete a workspace secret."""
 
@@ -539,7 +607,11 @@ class SecretsService(BaseOrgService):
         """Create a new organization secret."""
         return await self._create_org_secret(params)
 
-    @audit_log(resource_type="organization_secret", action="create")
+    @audit_log(
+        resource_type="organization_secret",
+        action="create",
+        attempt_metadata=_secret_create_audit_details,
+    )
     async def _create_org_secret(self, params: SecretCreate) -> OrganizationSecret:
         """Create an organization secret for callers with their own access gate."""
         if params.type == SecretType.SSH_KEY:
@@ -568,7 +640,11 @@ class SecretsService(BaseOrgService):
         await self._update_org_secret(secret=secret, params=params)
         return secret
 
-    @audit_log(resource_type="organization_secret", action="update")
+    @audit_log(
+        resource_type="organization_secret",
+        action="update",
+        attempt_metadata=_secret_update_audit_details,
+    )
     async def _update_org_secret(
         self, secret: OrganizationSecret, params: SecretUpdate
     ) -> None:
@@ -582,10 +658,11 @@ class SecretsService(BaseOrgService):
     @audit_log(
         resource_type="organization_secret",
         action="delete",
+        attempt_metadata=_secret_delete_audit_details,
     )
-    async def _delete_org_secret(self, org_secret: OrganizationSecret) -> None:
+    async def _delete_org_secret(self, secret: OrganizationSecret) -> None:
         """Delete an organization secret for callers with their own access gate."""
-        await self._delete_secret(org_secret)
+        await self._delete_secret(secret)
 
     @require_scope(*REGISTRY_SSH_KEY_SCOPES, require_all=False)
     async def get_ssh_key(

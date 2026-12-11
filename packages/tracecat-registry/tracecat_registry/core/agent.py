@@ -93,9 +93,13 @@ async def agent(
         dict[str, Any] | None, Doc("Model settings for the agent.")
     ] = None,
     max_tool_calls: Annotated[
-        int, Doc("Maximum number of tool calls for the agent.")
-    ] = 15,
-    max_requests: Annotated[int, Doc("Maximum number of requests for the agent.")] = 45,
+        int | None,
+        Doc("Maximum number of tool calls for the agent. Unlimited by default."),
+    ] = None,
+    max_requests: Annotated[
+        int | None,
+        Doc("Maximum number of requests for the agent. Unlimited by default."),
+    ] = None,
     retries: Annotated[int, Doc("Number of retries for the agent.")] = 3,
     enable_thinking: Annotated[
         bool,
@@ -179,9 +183,21 @@ async def preset_agent(
         ),
     ] = None,
     max_tool_calls: Annotated[
-        int, Doc("Maximum number of tool calls for the agent.")
-    ] = 15,
-    max_requests: Annotated[int, Doc("Maximum number of requests for the agent.")] = 45,
+        int | None,
+        Doc("Maximum number of tool calls for the agent. Unlimited by default."),
+    ] = None,
+    max_requests: Annotated[
+        int | None,
+        Doc("Maximum number of requests for the agent. Unlimited by default."),
+    ] = None,
+    channel: Annotated[
+        str | None,
+        Doc(
+            "Optional. Posts the agent's reply as a new synced thread: a Slack "
+            "channel ID, or the email of a user who linked Slack for a DM. Replies "
+            "in the thread continue the session. Needs the preset's channel bot."
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     raise ActionIsInterfaceError()
 
@@ -232,7 +248,10 @@ async def action(
     model_settings: Annotated[
         dict[str, Any] | None, Doc("Model settings for the agent.")
     ] = None,
-    max_requests: Annotated[int, Doc("Maximum number of requests for the agent.")] = 45,
+    max_requests: Annotated[
+        int | None,
+        Doc("Maximum number of requests for the agent. Unlimited by default."),
+    ] = None,
     retries: Annotated[int, Doc("Number of retries for the agent.")] = 3,
     enable_thinking: Annotated[
         bool,

@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: Get tags at scope
+  description: Get the entire set of tags on a resource or subscription.
+  display_group: Azure Resources
+  doc_url: https://learn.microsoft.com/en-us/rest/api/resources/tags/get-at-scope?view=rest-resources-2021-04-01
+  namespace: tools.azure_resources
+  name: get_tags_at_scope
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    scope:
+      type: str
+      description: The resource scope.
+    api_version:
+      type: str
+      description: API version.
+      default: "2021-04-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: get_tags_at_scope
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/${{ inputs.scope }}/providers/Microsoft.Resources/tags/default
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+  returns: ${{ steps.get_tags_at_scope.result }}

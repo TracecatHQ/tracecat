@@ -16,11 +16,18 @@ import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Literal, TypedDict, cast
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from tracecat_registry import RegistryOAuthSecret, RegistrySecret
 
 from tracecat import config
 from tracecat.agent.common.types import MCPToolDefinition
+from tracecat.agent.peers.constants import PEER_MESSAGE_MAX_LENGTH
+from tracecat.agent.peers.types import (
+    PeerAccessError,
+    PeerBudgetExceededError,
+    PeerBusyError,
+    PeerDelivery,
+)
 from tracecat.agent.preset.schemas import AgentPresetUpdate
 from tracecat.agent.session.schemas import (
     AgentSessionRead,
@@ -33,6 +40,7 @@ from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.contexts import ctx_role
 from tracecat.exceptions import (
+    TracecatAuthorizationError,
     TracecatValidationError,
 )
 from tracecat.integrations.enums import OAuthGrantType
@@ -41,6 +49,8 @@ from tracecat.integrations.service import IntegrationService
 from tracecat.logger import logger
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+
+INTERNAL_TOOL_PREFIX = "internal."
 
 # Tool name constants - these are the canonical names for internal tools
 BUILDER_INTERNAL_TOOL_NAMES = [
@@ -51,9 +61,15 @@ BUILDER_INTERNAL_TOOL_NAMES = [
     "internal.builder.get_session",
 ]
 
+# Peer messaging tools, granted to a root session while it is in a peer group.
+PEER_LIST_PEERS_TOOL = "internal.peers.list_peers"
+PEER_SEND_MESSAGE_TOOL = "internal.peers.send_message"
+PEER_INTERNAL_TOOL_NAMES = [PEER_LIST_PEERS_TOOL, PEER_SEND_MESSAGE_TOOL]
+
 # Registry actions that are bundled with the builder assistant
 # These are standard registry tools, not internal tools
 BUILDER_BUNDLED_ACTIONS = [
+    "core.cases.search_cases",
     "core.table.download",
     "core.table.get_table_metadata",
     "core.table.list_tables",
@@ -471,7 +487,9 @@ async def get_session(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str,
 
             messages = await service.list_messages(session.id)
             return AgentSessionReadWithMessages(
-                **build_session_read(session, role).model_dump(),
+                **build_session_read(
+                    session, role, access=await service.session_access(session)
+                ).model_dump(),
                 messages=messages,
             ).model_dump(mode="json")
     except InternalToolError:
@@ -479,6 +497,118 @@ async def get_session(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str,
     except Exception as e:
         logger.error("Failed to get session", error=str(e), session_id=session_id_str)
         raise InternalToolError(f"Unable to retrieve session {session_id_str}.") from e
+
+
+def _peer_role(claims: MCPTokenClaims) -> Role:
+    """The role peer tools look up sessions as: the workspace's gateway.
+
+    Delivery itself acts as the person running the sending turn
+    (``claims.user_id``), not as the sending session's owner.
+    """
+    return Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=claims.workspace_id,
+        organization_id=claims.organization_id,
+        user_id=None,
+        scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-mcp"],
+    )
+
+
+class _SendPeerMessageParams(BaseModel):
+    """Parameters for the peer send_message tool.
+
+    The sender and hop count never come from here: the sender is the calling
+    token's session, and the hop count is computed server-side.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: uuid.UUID = Field(
+        ..., description="The peer's session ID, from list_peers."
+    )
+    message: str = Field(
+        ...,
+        description="The message to send.",
+        min_length=1,
+        max_length=PEER_MESSAGE_MAX_LENGTH,
+    )
+    interrupt: bool = Field(
+        default=False,
+        description=(
+            "Deliver into the peer's running turn now instead of queueing the"
+            " message for its next turn. Only for urgent corrections."
+        ),
+    )
+
+
+async def list_peers(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str, Any]:
+    """List the other sessions in this session's peer group."""
+    from tracecat.agent.session.service import AgentSessionService
+
+    role = _peer_role(claims)
+    ctx_role.set(role)
+    try:
+        async with AgentSessionService.with_session(role=role) as service:
+            peers = await service.list_peer_sessions(
+                claims.session_id, sender_user_id=claims.user_id
+            )
+    except PeerAccessError as e:
+        raise InternalToolError(str(e)) from e
+    return {
+        "peers": [
+            {"session_id": str(peer.session_id), "title": peer.title} for peer in peers
+        ]
+    }
+
+
+async def send_peer_message(
+    args: dict[str, Any], claims: MCPTokenClaims
+) -> dict[str, Any]:
+    """Send a message to a peer session without waiting for a reply."""
+    from tracecat.agent.session.service import (
+        AgentSessionService,
+        SessionAwaitingApprovalsError,
+    )
+
+    try:
+        params = _SendPeerMessageParams.model_validate(args)
+    except ValueError as e:
+        raise InternalToolError(f"Invalid arguments: {e}") from e
+    role = _peer_role(claims)
+    ctx_role.set(role)
+    try:
+        async with AgentSessionService.with_session(role=role) as service:
+            result = await service.deliver_peer_message(
+                from_session_id=claims.session_id,
+                to_session_id=params.session_id,
+                text=params.message,
+                interrupt=params.interrupt,
+                sender_user_id=claims.user_id,
+            )
+    except SessionAwaitingApprovalsError as e:
+        raise InternalToolError(
+            "The peer is waiting for a person to decide approvals. Try again later."
+        ) from e
+    except (
+        # Includes PeerAccessError, and a session the sender may not run turns in.
+        TracecatAuthorizationError,
+        PeerBudgetExceededError,
+        PeerBusyError,
+        TracecatValidationError,
+    ) as e:
+        raise InternalToolError(str(e)) from e
+    note = (
+        "The outcome was lost and the message may have arrived; do not send it again."
+        if result.delivery is PeerDelivery.UNCERTAIN
+        else "Replies arrive later as new messages; do not wait for one."
+    )
+    return {
+        "status": result.delivery.value,
+        "message_id": str(result.message_id),
+        "hop_count": result.hop_count,
+        "note": note,
+    }
 
 
 # -----------------------------------------------------------------------------
@@ -491,6 +621,8 @@ INTERNAL_TOOL_HANDLERS: dict[str, InternalToolHandler] = {
     "internal.builder.update_preset": update_preset,
     "internal.builder.list_sessions": list_sessions,
     "internal.builder.get_session": get_session,
+    PEER_LIST_PEERS_TOOL: list_peers,
+    PEER_SEND_MESSAGE_TOOL: send_peer_message,
 }
 
 
@@ -563,7 +695,9 @@ def get_builder_internal_tool_definitions() -> dict[str, MCPToolDefinition]:
                 "Supported fields: instructions (system prompt), actions (list of tool identifiers), "
                 "namespaces (scope for tool discovery), tool_approvals"
                 " (map of tool_name to bool. If true, require human-in-the-loop approval. "
-                "If false, auto-run tool without approval). "
+                "If false, auto-run tool without approval), resource_bindings"
+                " (tables and cases as {kind: table|case, resource_id, access: read|write};"
+                " replaces the whole list, so include the current bindings you keep). "
                 "New actions can only be added when they are configured (required secrets/keys available)."
             ),
             parameters_json_schema=AgentPresetUpdate.model_json_schema(),
@@ -580,5 +714,35 @@ def get_builder_internal_tool_definitions() -> dict[str, MCPToolDefinition]:
             name="internal.builder.get_session",
             description="Get the full message history and metadata for a specific agent session.",
             parameters_json_schema=_GetSessionParams.model_json_schema(),
+        ),
+    }
+
+
+def get_peer_internal_tool_definitions() -> dict[str, MCPToolDefinition]:
+    """Return MCPToolDefinition for each peer messaging tool."""
+    return {
+        PEER_LIST_PEERS_TOOL: MCPToolDefinition(
+            name=PEER_LIST_PEERS_TOOL,
+            description=(
+                "List the other agent sessions in your peer group, with their"
+                " session IDs and titles. Only these peers can receive your"
+                " peer messages."
+            ),
+            parameters_json_schema={
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        ),
+        PEER_SEND_MESSAGE_TOOL: MCPToolDefinition(
+            name=PEER_SEND_MESSAGE_TOOL,
+            description=(
+                "Send a message to a peer agent session from list_peers. Returns"
+                " at once: an idle peer starts working on it, a busy peer gets it"
+                " after its current turn. Never wait for a reply; replies arrive"
+                " later as new messages naming the sender. Message chains have a"
+                " hop limit, so do not reply to a reply unless needed."
+            ),
+            parameters_json_schema=_SendPeerMessageParams.model_json_schema(),
         ),
     }

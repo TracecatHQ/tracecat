@@ -357,7 +357,7 @@ function TableContents<TData>({
             key={row.id}
             data-state={row.getIsSelected() && "selected"}
             onClick={!href ? onClickRow?.(row) : undefined}
-            className="cursor-pointer"
+            className={cn((href || onClickRow) && "cursor-pointer")}
           >
             {row.getVisibleCells().map((cell) => {
               const columnId = cell.column.id?.toString().toLowerCase()

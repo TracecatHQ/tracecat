@@ -2,6 +2,7 @@ from typing import Final
 
 from tracecat.integrations.providers.atlassian.oauth import AtlassianOAuthProvider
 from tracecat.integrations.providers.base import BaseOAuthProvider
+from tracecat.integrations.providers.cribl.oauth import CriblOAuthProvider
 from tracecat.integrations.providers.databricks import (
     DatabricksACProvider,
     DatabricksCCProvider,
@@ -33,6 +34,7 @@ from tracecat.integrations.providers.google import (
     GoogleSlidesACProvider,
     GoogleSlidesCCProvider,
 )
+from tracecat.integrations.providers.hubspot import HubSpotOAuthProvider
 from tracecat.integrations.providers.jamf.oauth import JamfOAuthProvider
 from tracecat.integrations.providers.jira.mcp import JiraMCPProvider
 from tracecat.integrations.providers.linear.mcp import LinearMCPProvider
@@ -76,6 +78,7 @@ from tracecat.integrations.providers.snowflake import (
     SnowflakeCCProvider,
 )
 from tracecat.integrations.providers.wiz.mcp import WizMCPProvider
+from tracecat.integrations.providers.workday import WorkdayOAuthProvider
 from tracecat.integrations.providers.zendesk import ZendeskOAuthProvider
 from tracecat.integrations.schemas import ProviderKey
 
@@ -85,6 +88,7 @@ _PROVIDER_CLASSES: list[type[BaseOAuthProvider]] = [
     GitHubAppInstallationProvider,
     GitHubAppUserProvider,
     GitHubMCPProvider,
+    CriblOAuthProvider,
     DatabricksACProvider,
     DatabricksCCProvider,
     GoogleAdminACProvider,
@@ -144,6 +148,8 @@ _PROVIDER_CLASSES: list[type[BaseOAuthProvider]] = [
     SnowflakeCCProvider,
     ServiceNowOAuthProvider,
     ZendeskOAuthProvider,
+    WorkdayOAuthProvider,
+    HubSpotOAuthProvider,
 ]
 
 

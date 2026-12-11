@@ -1,0 +1,82 @@
+type: action
+definition:
+  title: List business process events
+  description: "Retrieve business process events, such as hires, terminations, and job changes."
+  display_group: Workday
+  doc_url: https://developer.workday.com/rest-api-explorer/docs/businessProcess/v1#get-/events
+  namespace: tools.workday
+  name: list_business_process_events
+  secrets:
+  - type: oauth
+    provider_id: workday
+    grant_type: authorization_code
+  expects:
+    businessProcess:
+      type: list[str] | None
+      description: "The Workday ID of the business process type."
+      default: null
+    completedOnOrAfter:
+      type: str | None
+      description: "Return events completed on or after this date and time."
+      default: null
+    completedOnOrBefore:
+      type: str | None
+      description: "Return events completed on or before this date and time."
+      default: null
+    initiatedOnOrAfter:
+      type: str | None
+      description: "Return events initiated on or after this date and time."
+      default: null
+    initiatedOnOrBefore:
+      type: str | None
+      description: "Return events initiated on or before this date and time."
+      default: null
+    initiator:
+      type: list[str] | None
+      description: "The Workday ID of the event initiator."
+      default: null
+    status:
+      type: list[str] | None
+      description: "The Workday ID of the event status."
+      default: null
+    worker:
+      type: str | None
+      description: "The Workday ID of the worker the event is for."
+      default: null
+    limit:
+      type: int | None
+      description: "The maximum number of objects in a single response. The default is 20. The maximum is 100."
+      default: null
+    offset:
+      type: int | None
+      description: "The zero-based index of the first object in a response collection. The default is 0. Use offset with the limit parameter to control paging of a response collection."
+      default: null
+    base_url:
+      type: str | None
+      description: Workday services host, e.g. https://wd2-impl-services1.workday.com. Defaults to the `workday.base_url` workspace variable.
+      default: null
+    tenant:
+      type: str | None
+      description: Workday tenant name. Defaults to the `workday.tenant` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.workday.base_url }}/ccx/api/businessProcess/v1/${{ inputs.tenant || VARS.workday.tenant }}/events
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.workday_oauth.WORKDAY_USER_TOKEN }}
+        Accept: application/json
+      params:
+        businessProcess: ${{ inputs.businessProcess }}
+        completedOnOrAfter: ${{ inputs.completedOnOrAfter }}
+        completedOnOrBefore: ${{ inputs.completedOnOrBefore }}
+        initiatedOnOrAfter: ${{ inputs.initiatedOnOrAfter }}
+        initiatedOnOrBefore: ${{ inputs.initiatedOnOrBefore }}
+        initiator: ${{ inputs.initiator }}
+        status: ${{ inputs.status }}
+        worker: ${{ inputs.worker }}
+        limit: ${{ inputs.limit }}
+        offset: ${{ inputs.offset }}
+  returns: ${{ steps.request.result }}

@@ -316,7 +316,7 @@ async def test_template_action_fetches_nested_secrets(
                 step_action = repo.get(step.action)
                 step_secrets = get_secrets(step_action)
                 secrets.extend(step_secrets)
-        return secrets
+        return secrets  # ty: ignore[invalid-explicit-return]
 
     bound_action = BoundRegistryAction(
         fn=lambda: None,

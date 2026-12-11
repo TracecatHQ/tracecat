@@ -1,12 +1,14 @@
 import {
   type AgentChannelBotRead,
   type AgentChannelRouteRead,
+  type AgentChannelWorkspaceRouteRead,
   type AgentPresetRead,
   type AgentPresetReadMinimal,
   agentChannelBotsAddBotRoute,
   agentChannelBotsCreateBot,
   agentChannelBotsDeleteBotRoute,
   agentChannelBotsDisconnectBot,
+  agentChannelBotsGetBotAppManifest,
   agentChannelBotsInstallBot,
   agentChannelBotsInstallPlatformBot,
   agentChannelBotsListBotChannels,
@@ -14,9 +16,11 @@ import {
   agentChannelBotsListBotRoutes,
   agentChannelBotsListBots,
   agentChannelBotsListPlatformApps,
+  agentChannelBotsListWorkspaceRoutes,
   agentChannelBotsSetBotRoute,
   agentChannelBotsUpdateBot,
   agentPresetsListAgentPresets,
+  type ChannelBotAppManifest,
   type ChannelBotChannel,
   type ChannelBotDetails,
   type OrganizationGetOrganizationEntitlementsResponse,
@@ -33,9 +37,11 @@ export const api = {
   installBot: jest.mocked(agentChannelBotsInstallBot),
   updateBot: jest.mocked(agentChannelBotsUpdateBot),
   disconnectBot: jest.mocked(agentChannelBotsDisconnectBot),
+  appManifest: jest.mocked(agentChannelBotsGetBotAppManifest),
   listPlatformApps: jest.mocked(agentChannelBotsListPlatformApps),
   installPlatformBot: jest.mocked(agentChannelBotsInstallPlatformBot),
   listRoutes: jest.mocked(agentChannelBotsListBotRoutes),
+  listWorkspaceRoutes: jest.mocked(agentChannelBotsListWorkspaceRoutes),
   addRoute: jest.mocked(agentChannelBotsAddBotRoute),
   listChannels: jest.mocked(agentChannelBotsListBotChannels),
   listRoutableChannels: jest.mocked(agentChannelBotsListBotRoutableChannels),
@@ -72,6 +78,7 @@ export function slackBot(
     provider_tenant_id: "T1",
     provider_app_id: "A1",
     endpoint_url: SLACK_ENDPOINT,
+    channel_access_policy: "linked_approvals",
     created_at: "2026-11-12T00:00:00Z",
     updated_at: "2026-11-12T00:00:00Z",
     details: {
@@ -118,6 +125,26 @@ export function reservedSlackBot(
   )
 }
 
+/** A Slack app manifest naming `appName`, as the API serves it. */
+export function slackAppManifest(appName: string): ChannelBotAppManifest {
+  const body = { display_information: { name: appName } }
+  return {
+    filename: "slack-app-manifest.json",
+    media_type: "application/json",
+    encoding: "text",
+    content: JSON.stringify(body, null, 2),
+    create_url: `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(body))}`,
+  }
+}
+
+/** Serves an app manifest naming the app it was asked for. */
+export function serveAppManifest(): void {
+  api.appManifest.mockImplementation(
+    ({ appName }) =>
+      new CancelablePromise((resolve) => resolve(slackAppManifest(appName)))
+  )
+}
+
 /** Serves `bots` from the list call, filtered as the API filters them. The
  * deployment registers no platform app unless a test serves one. */
 export function serveBots(bots: AgentChannelBotRead[]): void {
@@ -138,6 +165,7 @@ export function serveBots(bots: AgentChannelBotRead[]): void {
   )
   api.listPlatformApps.mockResolvedValue([])
   api.listRoutes.mockResolvedValue(routePage([]))
+  api.listWorkspaceRoutes.mockResolvedValue(routePage([]))
   api.listChannels.mockResolvedValue(channelPage([]))
   api.listRoutableChannels.mockResolvedValue(channelPage([]))
   api.listPresets.mockResolvedValue(AGENTS)
@@ -161,9 +189,50 @@ export function serveRoutes(routes: AgentChannelRouteRead[]): void {
   )
 }
 
-/** One page of an install's routes; `nextCursor` means more follow. */
-export function routePage(
-  items: AgentChannelRouteRead[],
+/** A channel a workspace bot answers in, as the workspace routes list reads it. */
+export function workspaceRoute(
+  overrides: Partial<AgentChannelWorkspaceRouteRead> = {}
+): AgentChannelWorkspaceRouteRead {
+  return {
+    bot_id: "platform-1",
+    provider: "slack",
+    app_owner: "platform",
+    provider_channel_id: "C1",
+    routed: true,
+    agent_preset_id: PRESET.id,
+    agent_name: PRESET.name,
+    channel_name: "soc-alerts",
+    is_private: false,
+    is_member: true,
+    name_unavailable: false,
+    ...overrides,
+  }
+}
+
+/** Serves `rows` as one page, searched by name or ID as the API does. */
+export function serveWorkspaceRoutes(
+  rows: AgentChannelWorkspaceRouteRead[]
+): void {
+  api.listWorkspaceRoutes.mockImplementation(({ q }) => {
+    const needle = (q ?? "").replace(/^#/, "").trim().toLowerCase()
+    return new CancelablePromise((resolve) =>
+      resolve(
+        routePage(
+          rows.filter(
+            (row) =>
+              !needle ||
+              (row.channel_name ?? "").toLowerCase().includes(needle) ||
+              row.provider_channel_id.toLowerCase().includes(needle)
+          )
+        )
+      )
+    )
+  })
+}
+
+/** One page of routes; `nextCursor` means more follow. */
+export function routePage<T = AgentChannelRouteRead>(
+  items: T[],
   nextCursor: string | null = null
 ) {
   return { items, next_cursor: nextCursor, has_more: nextCursor !== null }
@@ -179,15 +248,19 @@ export function channelPage(
 
 /** An install of the platform app for Slack, by default for `PRESET`. */
 export function platformSlackBot(
-  overrides: Partial<AgentChannelBotRead> = {}
+  overrides: Partial<AgentChannelBotRead> = {},
+  details: Partial<SlackBotDetails> = {}
 ): AgentChannelBotRead {
-  return slackBot({
-    id: "platform-1",
-    app_owner: "platform",
-    provider_app_id: "APLAT",
-    endpoint_url: null,
-    ...overrides,
-  })
+  return slackBot(
+    {
+      id: "platform-1",
+      app_owner: "platform",
+      provider_app_id: "APLAT",
+      endpoint_url: null,
+      ...overrides,
+    },
+    details
+  )
 }
 
 /** Serves the organization's entitlements; by default both channel ones. */

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from tracecat import config
-from tracecat.agent.channels.service import AgentChannelService
+from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.exceptions import TracecatValidationError
 
 

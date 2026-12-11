@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import shutil
 import tempfile
+import threading
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -1148,3 +1149,352 @@ class TestActionRunner:
         assert cache._refcount(cache_key) == 0
         assert paths.squashfs_mount_dir not in mounted
         assert paths.squashfs_image_path.is_file()
+
+    @pytest.mark.anyio
+    async def test_sandbox_prep_and_cleanup_run_off_event_loop(
+        self,
+        temp_cache_dir: Path,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        delegated_cgroup: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Sandbox prep and rmtree cleanup execute on the dedicated offload pool."""
+        del delegated_cgroup
+        runner = ActionRunner(cache_dir=temp_cache_dir)
+        loop_thread_id = threading.get_ident()
+        observed_threads: dict[str, tuple[int, str]] = {}
+        seen_job_dirs: list[Path] = []
+
+        real_to_json = action_runner.to_json
+        real_rmtree = action_runner.shutil.rmtree
+
+        def tracked_to_json(data: Any) -> bytes:
+            observed_threads["to_json"] = (
+                threading.get_ident(),
+                threading.current_thread().name,
+            )
+            return real_to_json(data)
+
+        def tracked_rmtree(path: Any, *args: Any, **kwargs: Any) -> None:
+            observed_threads["rmtree"] = (
+                threading.get_ident(),
+                threading.current_thread().name,
+            )
+            real_rmtree(path, *args, **kwargs)
+
+        async def fake_execute_action(
+            _self: action_runner.NsjailExecutor,
+            job_dir: Path,
+            _config: action_runner.ActionSandboxConfig,
+        ) -> SandboxResult:
+            seen_job_dirs.append(job_dir)
+            assert (job_dir / "input.json").is_file()
+            assert (job_dir / "minimal_runner.py").is_file()
+            return SandboxResult(success=True, output={"ok": True})
+
+        monkeypatch.setattr(action_runner, "to_json", tracked_to_json)
+        monkeypatch.setattr(action_runner.shutil, "rmtree", tracked_rmtree)
+        monkeypatch.setattr(
+            action_runner.NsjailExecutor, "execute_action", fake_execute_action
+        )
+
+        resolved_context = ResolvedContext(
+            action_impl=ActionImplementation(
+                type="udf",
+                action_name="core.http_request",
+                module="tracecat_registry.core.http",
+                name="http_request",
+            ),
+            evaluated_args={"url": "https://example.com"},
+            workspace_id=str(mock_role.workspace_id),
+            workflow_id=str(mock_run_action_input.run_context.wf_id),
+            run_id=str(mock_run_action_input.run_context.wf_run_id),
+            executor_token="token",
+        )
+
+        result = await runner._execute_sandboxed(
+            input=mock_run_action_input,
+            role=mock_role,
+            registry_paths=[],
+            secret_projection=_empty_secret_projection(),
+            resolved_context=resolved_context,
+        )
+
+        assert result == {"ok": True}
+        assert len(seen_job_dirs) == 1
+        assert not seen_job_dirs[0].exists()
+        for phase in ("to_json", "rmtree"):
+            tid, name = observed_threads[phase]
+            assert tid != loop_thread_id
+            assert name.startswith("tracecat-blocking-io")
+
+    @pytest.mark.anyio
+    async def test_sandbox_cancel_during_prep_still_cleans_up_job_dir(
+        self,
+        temp_cache_dir: Path,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        delegated_cgroup: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Cancellation mid-prep joins prep and deletes the job dir (no leaked secrets)."""
+        del delegated_cgroup
+        runner = ActionRunner(cache_dir=temp_cache_dir)
+        prep_entered = threading.Event()
+        release_prep = threading.Event()
+        created_dirs: list[Path] = []
+        real_mkdtemp = action_runner.tempfile.mkdtemp
+        real_copy2 = action_runner.shutil.copy2
+
+        def tracked_mkdtemp(*args: Any, **kwargs: Any) -> str:
+            path = real_mkdtemp(*args, **kwargs)
+            created_dirs.append(Path(path))
+            return path
+
+        def paused_copy2(src: Any, dst: Any, *args: Any, **kwargs: Any) -> Any:
+            prep_entered.set()
+            release_prep.wait(timeout=5)
+            return real_copy2(src, dst, *args, **kwargs)
+
+        monkeypatch.setattr(action_runner.tempfile, "mkdtemp", tracked_mkdtemp)
+        monkeypatch.setattr(action_runner.shutil, "copy2", paused_copy2)
+
+        resolved_context = ResolvedContext(
+            action_impl=ActionImplementation(
+                type="udf",
+                action_name="core.http_request",
+                module="tracecat_registry.core.http",
+                name="http_request",
+            ),
+            evaluated_args={"url": "https://example.com"},
+            workspace_id=str(mock_role.workspace_id),
+            workflow_id=str(mock_run_action_input.run_context.wf_id),
+            run_id=str(mock_run_action_input.run_context.wf_run_id),
+            executor_token="token",
+        )
+
+        task = asyncio.create_task(
+            runner._execute_sandboxed(
+                input=mock_run_action_input,
+                role=mock_role,
+                registry_paths=[],
+                secret_projection=_empty_secret_projection(),
+                resolved_context=resolved_context,
+            )
+        )
+        try:
+            assert await asyncio.to_thread(prep_entered.wait, 5)
+            task.cancel()
+            await asyncio.sleep(0)
+            # Prep thread is still paused; cancellation must rejoin it first.
+            assert not task.done()
+            assert created_dirs and created_dirs[0].exists()
+
+            release_prep.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            release_prep.set()
+            if not task.done():
+                task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+        assert len(created_dirs) == 1
+        assert not created_dirs[0].exists()
+
+    @pytest.mark.anyio
+    async def test_sandbox_repeated_cancel_during_cleanup_still_removes_job_dir(
+        self,
+        temp_cache_dir: Path,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        delegated_cgroup: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Repeated cancellation during rmtree still completes cleanup before unwinding."""
+        del delegated_cgroup
+        runner = ActionRunner(cache_dir=temp_cache_dir)
+        cleanup_entered = threading.Event()
+        release_cleanup = threading.Event()
+        execute_entered = asyncio.Event()
+        seen_job_dirs: list[Path] = []
+        real_rmtree = action_runner.shutil.rmtree
+
+        def paused_rmtree(path: Any, *args: Any, **kwargs: Any) -> None:
+            cleanup_entered.set()
+            release_cleanup.wait(timeout=5)
+            real_rmtree(path, *args, **kwargs)
+
+        async def failing_execute_action(
+            _self: action_runner.NsjailExecutor,
+            job_dir: Path,
+            _config: action_runner.ActionSandboxConfig,
+        ) -> SandboxResult:
+            seen_job_dirs.append(job_dir)
+            execute_entered.set()
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        monkeypatch.setattr(action_runner.shutil, "rmtree", paused_rmtree)
+        monkeypatch.setattr(
+            action_runner.NsjailExecutor, "execute_action", failing_execute_action
+        )
+
+        resolved_context = ResolvedContext(
+            action_impl=ActionImplementation(
+                type="udf",
+                action_name="core.http_request",
+                module="tracecat_registry.core.http",
+                name="http_request",
+            ),
+            evaluated_args={"url": "https://example.com"},
+            workspace_id=str(mock_role.workspace_id),
+            workflow_id=str(mock_run_action_input.run_context.wf_id),
+            run_id=str(mock_run_action_input.run_context.wf_run_id),
+            executor_token="token",
+        )
+
+        task = asyncio.create_task(
+            runner._execute_sandboxed(
+                input=mock_run_action_input,
+                role=mock_role,
+                registry_paths=[],
+                secret_projection=_empty_secret_projection(),
+                resolved_context=resolved_context,
+            )
+        )
+        try:
+            await asyncio.wait_for(execute_entered.wait(), timeout=5)
+            task.cancel()
+            assert await asyncio.to_thread(cleanup_entered.wait, 5)
+            # Deliver a second cancel while cleanup is running on the worker thread.
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+
+            release_cleanup.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            release_cleanup.set()
+            if not task.done():
+                task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+        assert len(seen_job_dirs) == 1
+        assert not seen_job_dirs[0].exists()
+
+    @pytest.mark.anyio
+    async def test_direct_action_offloads_input_serialize_and_stdout_parse(
+        self,
+        temp_cache_dir: Path,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Direct mode offloads payload JSON encoding and stdout JSON decoding."""
+        runner = ActionRunner(cache_dir=temp_cache_dir)
+        base_dir = temp_cache_dir / "base"
+        base_dir.mkdir()
+        loop_thread_id = threading.get_ident()
+        thread_ids: dict[str, int] = {}
+
+        real_to_json = action_runner.to_json
+        real_orjson_loads = action_runner.orjson.loads
+
+        def tracked_to_json(data: Any) -> bytes:
+            thread_ids["to_json"] = threading.get_ident()
+            return real_to_json(data)
+
+        def tracked_loads(raw: bytes) -> Any:
+            thread_ids["loads"] = threading.get_ident()
+            return real_orjson_loads(raw)
+
+        monkeypatch.setattr(action_runner, "to_json", tracked_to_json)
+        monkeypatch.setattr(action_runner.orjson, "loads", tracked_loads)
+
+        with patch("asyncio.create_subprocess_exec") as mock_subprocess:
+            mock_proc = AsyncMock()
+            mock_proc.returncode = 0
+            mock_proc.communicate = AsyncMock(
+                return_value=(orjson.dumps({"success": True, "result": {"v": 9}}), b"")
+            )
+            mock_subprocess.return_value = mock_proc
+
+            result = await runner._execute_direct(
+                input=mock_run_action_input,
+                role=mock_role,
+                registry_paths=[base_dir],
+                secret_projection=_empty_secret_projection(),
+            )
+
+        assert result == {"v": 9}
+        assert thread_ids["to_json"] != loop_thread_id
+        assert thread_ids["loads"] != loop_thread_id
+
+    @pytest.mark.anyio
+    async def test_sandbox_cleanup_falls_back_synchronously_when_pool_shut_down(
+        self,
+        temp_cache_dir: Path,
+        mock_run_action_input: RunActionInput,
+        mock_role: Role,
+        delegated_cgroup: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """If the offload pool rejects scheduling during teardown, job_dir is still deleted."""
+        del delegated_cgroup
+        runner = ActionRunner(cache_dir=temp_cache_dir)
+        seen_job_dirs: list[Path] = []
+        real_run_blocking = action_runner.run_blocking_rejoin_on_cancel
+        calls = 0
+
+        async def fail_on_cleanup(op: Any, *, executor: Any = None) -> Any:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("cannot schedule new futures after shutdown")
+            return await real_run_blocking(op, executor=executor)
+
+        async def fake_execute_action(
+            _self: action_runner.NsjailExecutor,
+            job_dir: Path,
+            _config: action_runner.ActionSandboxConfig,
+        ) -> SandboxResult:
+            seen_job_dirs.append(job_dir)
+            return SandboxResult(success=True, output={"ok": True})
+
+        monkeypatch.setattr(
+            action_runner, "run_blocking_rejoin_on_cancel", fail_on_cleanup
+        )
+        monkeypatch.setattr(
+            action_runner.NsjailExecutor, "execute_action", fake_execute_action
+        )
+
+        resolved_context = ResolvedContext(
+            action_impl=ActionImplementation(
+                type="udf",
+                action_name="core.http_request",
+                module="tracecat_registry.core.http",
+                name="http_request",
+            ),
+            evaluated_args={"url": "https://example.com"},
+            workspace_id=str(mock_role.workspace_id),
+            workflow_id=str(mock_run_action_input.run_context.wf_id),
+            run_id=str(mock_run_action_input.run_context.wf_run_id),
+            executor_token="token",
+        )
+
+        result = await runner._execute_sandboxed(
+            input=mock_run_action_input,
+            role=mock_role,
+            registry_paths=[],
+            secret_projection=_empty_secret_projection(),
+            resolved_context=resolved_context,
+        )
+
+        assert result == {"ok": True}
+        assert len(seen_job_dirs) == 1
+        assert not seen_job_dirs[0].exists()

@@ -23,6 +23,13 @@ class CaseTableRowRead(Schema):
     row_id: uuid.UUID
     row_data: dict[str, Any] | None = None
     is_row_available: bool = True
+    related_case_count: int | None = Field(
+        default=None,
+        description=(
+            "Other cases in the workspace linked to the same row. Set when "
+            "listing one case's linked rows; None elsewhere."
+        ),
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -33,7 +40,7 @@ class CaseTableRowLinkCreate(Schema):
 
 
 class CaseLinkedTableRead(Schema):
-    """One table with at least one row linked to a case.
+    """One table linked to a case, or always shown by the case type with no rows.
 
     ``row_count`` counts links, including links whose source row was deleted.
 

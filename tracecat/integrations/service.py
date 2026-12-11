@@ -23,6 +23,7 @@ from pydantic import SecretStr
 from slugify import slugify
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.orm.attributes import flag_modified
 from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import TerminatedError
@@ -155,6 +156,7 @@ from tracecat.sanitization import sanitize_urls_in_text
 from tracecat.secrets.encryption import decrypt_value, encrypt_value, is_set
 from tracecat.secrets.masking import SecretMaskCollector
 from tracecat.service import BaseWorkspaceService
+from tracecat.temporal.fairness import org_priority
 
 MCP_TEST_CONNECTION_TIMEOUT_CAP = 15
 """Maximum seconds an MCP connection verification may take."""
@@ -1095,7 +1097,8 @@ class IntegrationService(BaseWorkspaceService):
         await self._validate_mcp_oauth_endpoint_reachable(url)
         async with create_mcp_oauth_http_client() as client:
             response = await client.get(url, timeout=10.0)
-        if response.status_code == 404:
+        # Some hosts redirect unknown root .well-known paths to their web app.
+        if response.status_code == 404 or response.is_redirect:
             return None
         response.raise_for_status()
         return OAuthServerMetadata.from_json(response.json())
@@ -1112,15 +1115,21 @@ class IntegrationService(BaseWorkspaceService):
         if resource_host is None:
             raise ValueError("MCP server URI is missing a hostname")
 
-        # Two-tier OAuth discovery (RFC 9728 + RFC 8414): first try the server's
-        # own .well-known metadata. If it advertises the endpoints directly we use
-        # them; otherwise it points at separate authorization servers whose
-        # .well-known metadata we fetch in the second pass below.
-        auth_server_metadata_urls: list[str] = []
+        # Two-tier OAuth discovery (RFC 9728 + RFC 8414): try the server's own
+        # .well-known metadata in order. If a document names authorization
+        # server(s), probe those issuer URLs before falling back to root
+        # .well-known paths (some hosts return 503 on root paths once
+        # path-scoped metadata succeeds), and fall through to root fallbacks if
+        # none of the advertised issuer URLs yield usable metadata.
         direct_metadata: OAuthServerMetadata | None = None
         direct_metadata_host: str | None = None
+        last_http_error: httpx.HTTPStatusError | None = None
         for metadata_url in self._mcp_oauth_metadata_urls(server_uri):
-            metadata = await self._fetch_oauth_json(metadata_url)
+            try:
+                metadata = await self._fetch_oauth_json(metadata_url)
+            except httpx.HTTPStatusError as exc:
+                last_http_error = exc
+                continue
             if not metadata:
                 continue
             # Metadata may override the canonical resource identifier we send as
@@ -1132,17 +1141,27 @@ class IntegrationService(BaseWorkspaceService):
                 direct_metadata_host = urlparse(metadata_url).hostname
                 break
             for issuer in metadata.authorization_servers:
-                auth_server_metadata_urls.extend(
-                    oauth_authorization_server_metadata_urls(issuer)
-                )
-
-        if direct_metadata is None:
-            for metadata_url in auth_server_metadata_urls:
-                metadata = await self._fetch_oauth_json(metadata_url)
-                if metadata and metadata.is_complete:
-                    direct_metadata = metadata
-                    direct_metadata_host = urlparse(metadata_url).hostname
+                for issuer_metadata_url in oauth_authorization_server_metadata_urls(
+                    issuer
+                ):
+                    try:
+                        issuer_metadata = await self._fetch_oauth_json(
+                            issuer_metadata_url
+                        )
+                    except httpx.HTTPStatusError as exc:
+                        last_http_error = exc
+                        continue
+                    if issuer_metadata and issuer_metadata.is_complete:
+                        direct_metadata = issuer_metadata
+                        direct_metadata_host = urlparse(issuer_metadata_url).hostname
+                        break
+                if direct_metadata is not None:
                     break
+            if direct_metadata is not None:
+                break
+
+        if direct_metadata is None and last_http_error is not None:
+            raise last_http_error
 
         if direct_metadata is None:
             raise ValueError(f"Could not discover OAuth endpoints from {server_uri}")
@@ -2895,7 +2914,7 @@ class IntegrationService(BaseWorkspaceService):
         is_mcp_provider = issubclass(provider_impl, MCPAuthProvider)
         if not is_mcp_provider:
             return
-        mcp_provider_impl = cast(type[MCPAuthProvider], provider_impl)
+        mcp_provider_impl = provider_impl
 
         catalog_entry = get_platform_mcp_catalog_entry_by_provider_id(
             mcp_provider_impl.id,
@@ -4204,6 +4223,7 @@ class IntegrationService(BaseWorkspaceService):
                 ),
                 id=workflow_id,
                 task_queue=config.TRACECAT__AGENT_QUEUE,
+                priority=org_priority(self.role.organization_id),
                 run_timeout=timedelta(seconds=MCP_STDIO_PROBE_TIMEOUT_CAP + 90),
                 id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
                 id_conflict_policy=WorkflowIDConflictPolicy.TERMINATE_EXISTING,
@@ -4259,6 +4279,9 @@ class IntegrationService(BaseWorkspaceService):
             mcp_integration_id=mcp_integration.id,
         )
         mcp_integration.tools = [tool.model_dump() for tool in merged_tools]
+        # Force an UPDATE even if names/descriptions match so updated_at bumps
+        # and remote workers miss stale cached inputSchemas after re-verify.
+        flag_modified(mcp_integration, "tools")
         self.session.add(mcp_integration)
         await self.session.commit()
         await self.session.refresh(mcp_integration)
@@ -4488,6 +4511,7 @@ class IntegrationService(BaseWorkspaceService):
             ),
             id=workflow_id,
             task_queue=config.TRACECAT__AGENT_QUEUE,
+            priority=org_priority(self.role.organization_id),
             run_timeout=timedelta(seconds=MCP_STDIO_PROBE_TIMEOUT_CAP + 90),
             id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
             id_conflict_policy=WorkflowIDConflictPolicy.TERMINATE_EXISTING,
@@ -5075,6 +5099,7 @@ class IntegrationService(BaseWorkspaceService):
                 mcp_integration_id=mcp_integration.id,
             )
             mcp_integration.tools = [tool.model_dump() for tool in merged_tools]
+            flag_modified(mcp_integration, "tools")
 
         self.session.add(mcp_integration)
         await self._commit_integration()

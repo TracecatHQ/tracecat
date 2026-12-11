@@ -1,6 +1,6 @@
 # Tracecat AWS ECS Fargate stack
 
-Terraform stack for Tracecat on AWS ECS Fargate (`>1.0.0-beta.xx`).
+Terraform stack for Tracecat on AWS ECS Fargate (`>=1.0.0`).
 
 ## Services
 
@@ -39,6 +39,16 @@ Workflows reach AWS through the `AWS_ROLE_ARN` key in a protected `aws` or `amaz
 
 Set `executor_deny_same_account_assume_role = false` only for a single-account self-hosted install whose AWS integration roles live in this account. That reopens the hole: every workspace user can then assume any role in this account whose trust policy names the account root or the executor task role and doesn't require a different `ExternalId`, so keep other roles in that account from trusting either. The setting doesn't change cross-account assumption; the target role's trust policy, including its `ExternalId` condition, still decides it.
 
+### Managed SNS topics (operator setup)
+
+When `managed_sns_enabled = true`, this module wires the settings and scoped IAM policy for platform-owned SNS topics so the background worker provisions, reconciles, and tears down `aws_sns_managed` event sources created through the API (UI and MCP support follow in the next release). When `managed_sns_enabled = false` (default), Terraform adds no managed SNS resources or environment variables. Before disabling `managed_sns_enabled` or changing `managed_sns_topic_prefix`, drain all managed sources and confirm no `deleting` rows remain (see `docs/self-hosting/aws-fargate.mdx`).
+
+- `managed_sns_enabled` (default `false`): creates `<iam_name_prefix>APIManagedSNSTaskRole` for `api` and `background-worker` only and attaches `<iam_name_prefix>ManagedSNSAccessPolicy` (`modules/ecs/iam.tf`), leaving `worker` and `agent-worker` on `<iam_name_prefix>APIWorkerTaskRole` without SNS permissions. Turning this on changes the task role name for `api` and `background-worker`; update anything outside this module (such as custom bucket policies or out-of-band IAM policies) that names `<iam_name_prefix>APIWorkerTaskRole`.
+- `managed_sns_allowed_regions` (default `[]`): AWS region codes passed as `TRACECAT__MANAGED_SNS_ALLOWED_REGIONS` when enabled (empty allows no regions).
+- `managed_sns_topic_prefix` (default `"tracecat-ingest-"`): 6 to 64 character topic name prefix used for `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` and the prefix-scoped IAM ARN `arn:<partition>:sns:*:<account>:<prefix>*`. Give each stack in the same AWS account a unique, non-overlapping prefix.
+
+Bring-your-own SNS event sources (`aws_sns`) need none of these settings, and customer-owned topics must not use the managed prefix. See `docs/snippets/environment-variables.mdx` (Managed SNS topics) for the full IAM action list and runtime settings (including `TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE`, overridable via `extra_environment`).
+
 ## Default sizing
 
 - `api_cpu=2048`
@@ -75,7 +85,7 @@ export TF_VAR_hosted_zone_id=Z1234567890
 export TF_VAR_tracecat_db_encryption_key_arn=arn:aws:secretsmanager:...
 export TF_VAR_tracecat_service_key_arn=arn:aws:secretsmanager:...
 export TF_VAR_tracecat_signing_secret_arn=arn:aws:secretsmanager:...
-export TF_VAR_tracecat_image_tag=1.0.0
+export TF_VAR_tracecat_image_tag=1.5.2
 
 terraform apply
 ```
@@ -118,6 +128,68 @@ Tasks can pull `tracecat_image` and `tracecat_ui_image` from an ECR repository
 in the deployment's account. The S3 VPC endpoint allows ECR's layer bucket
 (`prod-<region>-starport-layer-bucket`). Each task's execution role still needs
 ECR pull permissions for the repository.
+
+## Running mist from Tracecat's private registry
+
+ECS in your account, including AWS GovCloud, cannot pull from Tracecat's private
+ECR registry, which lives in another account and partition. The module can copy
+the mist images into your account instead. Tracecat provides the registry host
+and a read-only access key. Write the key to a file as
+`{"aws_access_key_id":"...","aws_secret_access_key":"..."}`, store it in Secrets
+Manager in the deployment's region, then delete the file. Reading it from a file
+keeps the key out of shell history and process arguments:
+
+```bash
+aws secretsmanager create-secret \
+  --name tracecat/mist-source-credentials \
+  --secret-string file://mist-source-credentials.json
+rm mist-source-credentials.json
+```
+
+Then set `mist`:
+
+```hcl
+mist = {
+  version                       = "1.2.3"
+  source_registry               = "<account>.dkr.ecr.<region>.amazonaws.com"
+  source_credentials_secret_arn = "arn:aws-us-gov:secretsmanager:<region>:<account>:secret:tracecat/mist-source-credentials-AbCdEf"
+}
+```
+
+- `version`: the mist image tag to copy.
+- `source_registry`: the registry host Tracecat provides.
+- `source_credentials_secret_arn`: the ARN of the secret above.
+
+On apply, the module creates two immutable ECR repositories,
+`<name_prefix>/mist-api` and `<name_prefix>/mist-ui`, a Lambda function that
+copies `mist.version` from `tracecat/mist-api` and `tracecat/mist-ui` into them
+by digest, and execution-role pull permissions. Every Tracecat service then runs
+the copied images instead of `tracecat_image` and `tracecat_ui_image`, and ECS
+rolls out only after the copy succeeds. The migrations container also runs the
+copied app image unless `tracecat_migrations_image` is set. If you override
+`tracecat_migrations_image_tag`, use only a version that is already mirrored.
+
+To upgrade, change `mist.version` and run `terraform apply`. Tags already
+copied are kept, so a rollback copies nothing. Rolling back `mist.version` also
+rolls back the migrations image, so pin `tracecat_migrations_image_tag` to a
+mirrored version that understands the current Alembic revision first. Removing
+`mist` deletes the repositories and every image in them.
+
+If a mirrored tag is deleted or the repositories are recreated, copy it again:
+
+```bash
+terraform apply -replace='module.ecs.aws_lambda_invocation.mist_image_mirror[0]'
+```
+
+The Lambda package is built at plan time by `archive_file` into the module
+directory, so run `terraform plan` and `terraform apply` from the same working
+directory.
+
+The Lambda function runs in the private subnets and needs outbound HTTPS through
+the NAT gateways to the source registry's ECR API and S3 layer URLs. If you
+restrict egress, allow those endpoints in the registry's region. If the secret
+uses a customer-managed KMS key, grant `<iam_name_prefix>MistImageMirrorRole`
+`kms:Decrypt` on it.
 
 ## Extra environment variables
 

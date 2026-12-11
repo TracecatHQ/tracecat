@@ -1,0 +1,131 @@
+type: action
+definition:
+  title: List people
+  description: >-
+    Returns a paginated list of people records in the organization. Calls GET /rest/people. Required
+    token scopes: people:read, worker:read.
+  display_group: Deel
+  doc_url: https://developer.deel.com/api/hris-endpoints/people/get-people
+  namespace: tools.deel
+  name: list_people
+  secrets:
+    - name: deel
+      keys: ["DEEL_API_TOKEN"]
+  expects:
+    search:
+      type: str | None
+      description: >-
+        Include a contract if by name or contractor name contains given search term.
+      default: null
+    teams:
+      type: list[str] | None
+      description: >-
+        Filter the results based on the team(group) the users contract is associated with.
+      default: null
+    fields:
+      type: list[str] | None
+      description: >-
+        Pick the fields you want to see in the response in order to avoid a bloated people list
+        output. Supports dot notation (e.g., 'employments[0].contract_status') to access nested
+        fields. Allowed values include id, full_name, emails, job_title, direct_manager,
+        hiring_status, person_status, and employments.
+      default: null
+    sort_by:
+      type: str | None
+      description: >-
+        Sort people by given field name. Allowed values: id, first_name, last_name, full_name,
+        email, country, birth_date, hiring_type, start_date, team, job_title, hiring_status,
+        completion_date, direct_manager, direct_reports_count, band_placement, comparative_ratio.
+      default: null
+    sort_order:
+      type: str | None
+      description: >-
+        Order direction of results; ascending or descending. Allowed values: asc, desc.
+      default: null
+    hiring_statuses:
+      type: list[str] | None
+      description: >-
+        Employee's current hiring status. Allowed values: pending_invite, draft, invited,
+        onboarding, onboarding_at_risk, onboarding_overdue, onboarded, offboarding, active,
+        inactive, in_review, quote_requires_changes.
+      default: null
+    band_placements:
+      type: list[str] | None
+      description: >-
+        Employee's current band placement. Allowed values: ABOVE, WITHIN, BELOW.
+      default: null
+    comparative_ratios_from:
+      type: float | None
+      description: >-
+        Employee's minimum band placement.
+      default: null
+    comparative_ratios_to:
+      type: float | None
+      description: >-
+        Employee's maximum band placement.
+      default: null
+    hiring_types:
+      type: list[str] | None
+      description: >-
+        Filter people by hiring types. Allowed values: contractor, eor, peo, hris_direct_employee,
+        hris_direct_contractor, direct_employee, contractor_outside_deel, person_without_contract.
+      default: null
+    person_statuses:
+      type: list[str] | None
+      description: >-
+        Filter people by person (worker profile) lifecycle status. Allowed values: ACTIVE,
+        NOT_STARTED, INACTIVE.
+      default: null
+    countries:
+      type: list[str] | None
+      description: >-
+        Filter people by country (ISO 3166-1 alpha-2 code). Matches the country of the person's
+        primary employment, returned as `country`.
+      default: null
+    direct_managers:
+      type: list[str] | None
+      description: >-
+        Filter people by the public ID of their direct manager (HRIS profile).
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        Return a page of results with given number of records. Maximum: 200.
+      default: null
+    offset:
+      type: int | None
+      description: >-
+        Return a page of results with given number of records.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Deel API host. Defaults to production (https://api.letsdeel.com); use
+        https://api-staging.letsdeel.com for the Deel sandbox.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.deel.base_url || "https://api.letsdeel.com" }}/rest/people
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.deel.DEEL_API_TOKEN }}
+          Accept: application/json
+        params:
+          search: ${{ inputs.search }}
+          teams: ${{ inputs.teams }}
+          fields: ${{ inputs.fields }}
+          sort_by: ${{ inputs.sort_by }}
+          sort_order: ${{ inputs.sort_order }}
+          hiring_statuses: ${{ inputs.hiring_statuses }}
+          band_placements: ${{ inputs.band_placements }}
+          comparative_ratios_from: ${{ inputs.comparative_ratios_from }}
+          comparative_ratios_to: ${{ inputs.comparative_ratios_to }}
+          hiring_types: ${{ inputs.hiring_types }}
+          person_statuses: ${{ inputs.person_statuses }}
+          countries: ${{ inputs.countries }}
+          direct_managers: ${{ inputs.direct_managers }}
+          limit: ${{ inputs.limit }}
+          offset: ${{ inputs.offset }}
+  returns: ${{ steps.request.result }}

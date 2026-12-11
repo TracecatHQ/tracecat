@@ -149,6 +149,25 @@ SYSTEM_SCOPE_DEFINITIONS: list[ScopeDefinition] = [
         "delete",
         "Delete organization settings and configuration",
     ),
+    # Org VCS provider credentials management
+    ScopeDefinition(
+        "org:vcs:read",
+        "org:vcs",
+        "read",
+        "View organization Git provider credentials status and manifest",
+    ),
+    ScopeDefinition(
+        "org:vcs:update",
+        "org:vcs",
+        "update",
+        "Configure organization Git provider credentials",
+    ),
+    ScopeDefinition(
+        "org:vcs:delete",
+        "org:vcs",
+        "delete",
+        "Delete organization Git provider credentials",
+    ),
     # Registry administration
     ScopeDefinition(
         "org:registry:read",
@@ -258,6 +277,24 @@ SYSTEM_SCOPE_DEFINITIONS: list[ScopeDefinition] = [
         "workflow:read", "workflow", "read", "View workflows and their details"
     ),
     ScopeDefinition(
+        "workspace_sync:read",
+        "workspace_sync",
+        "read",
+        "View workspace Git sync connection and accessible repositories",
+    ),
+    ScopeDefinition(
+        "workspace_sync:update",
+        "workspace_sync",
+        "update",
+        "Connect or update the workspace Git repository configuration",
+    ),
+    ScopeDefinition(
+        "workspace_sync:delete",
+        "workspace_sync",
+        "delete",
+        "Disconnect the workspace Git repository configuration",
+    ),
+    ScopeDefinition(
         "workspace_sync:push",
         "workspace_sync",
         "push",
@@ -323,8 +360,6 @@ SYSTEM_SCOPE_DEFINITIONS: list[ScopeDefinition] = [
         "delete",
         "Delete form submissions",
     ),
-    # Inbox scopes
-    ScopeDefinition("inbox:read", "inbox", "read", "View inbox items"),
     # Table scopes
     ScopeDefinition("table:read", "table", "read", "View tables"),
     ScopeDefinition("table:create", "table", "create", "Create new tables"),
@@ -352,6 +387,11 @@ SYSTEM_SCOPE_DEFINITIONS: list[ScopeDefinition] = [
         "schedule:update", "schedule", "update", "Modify existing schedules"
     ),
     ScopeDefinition("schedule:delete", "schedule", "delete", "Delete schedules"),
+    # Trigger scopes (object sources, triggers and their bindings)
+    ScopeDefinition("trigger:read", "trigger", "read", "View triggers"),
+    ScopeDefinition("trigger:create", "trigger", "create", "Create new triggers"),
+    ScopeDefinition("trigger:update", "trigger", "update", "Modify existing triggers"),
+    ScopeDefinition("trigger:delete", "trigger", "delete", "Delete triggers"),
     # Agent scopes
     ScopeDefinition("agent:read", "agent", "read", "View agents"),
     ScopeDefinition("agent:create", "agent", "create", "Create new agents"),
@@ -496,7 +536,7 @@ async def seed_system_scopes(session: AsyncSession) -> int:
     result = await session.execute(stmt)
     await session.commit()
 
-    inserted_count = result.rowcount or 0  # pyright: ignore[reportAttributeAccessIssue]
+    inserted_count = result.rowcount or 0  # ty: ignore[missing-attribute]
     logger.info(
         "System scopes seeded",
         inserted=inserted_count,
@@ -585,7 +625,7 @@ async def _upsert_registry_scope_rows(
         stmt = stmt.on_conflict_do_nothing(index_elements=["organization_id", "name"])
 
     result = await session.execute(stmt)
-    inserted_count = result.rowcount or 0  # pyright: ignore[reportAttributeAccessIssue]
+    inserted_count = result.rowcount or 0  # ty: ignore[missing-attribute]
 
     logger.info(
         "Registry scopes seeded",

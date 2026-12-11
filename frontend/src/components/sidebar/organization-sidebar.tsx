@@ -10,6 +10,7 @@ import {
   LogInIcon,
   LogsIcon,
   MousePointerClickIcon,
+  PaletteIcon,
   RadioTowerIcon,
   RefreshCwIcon,
   Settings2,
@@ -46,10 +47,12 @@ export function OrganizationSidebar({
   const serviceAccountsEnabled = hasEntitlement("service_accounts")
   const externalSecretStoresEnabled = hasEntitlement("external_secret_stores")
   const rbacAddonsEnabled = hasEntitlement("rbac_addons")
+  const customBrandingEnabled = hasEntitlement("custom_branding")
 
   // Scope checks for org sidebar items
   const canViewSecretStores = useScopeCheck("org:secret:read")
   const canViewSettings = useScopeCheck("org:settings:read")
+  const canViewVcs = useScopeCheck("org:vcs:read")
   const canViewServiceAccounts = useScopeCheck("org:service_account:read")
   const canViewMembers = useScopeCheck("org:member:read")
   const canManageScim = useScopeCheck("org:scim:manage")
@@ -126,6 +129,14 @@ export function OrganizationSidebar({
       locked: false,
     },
     {
+      title: "Branding",
+      url: "/organization/settings/branding",
+      icon: PaletteIcon,
+      isActive: pathname?.includes("/organization/settings/branding"),
+      visible: canViewSettings === true,
+      locked: !customBrandingEnabled,
+    },
+    {
       title: "Audit Logs",
       url: "/organization/settings/audit",
       icon: LogsIcon,
@@ -146,7 +157,7 @@ export function OrganizationSidebar({
       url: "/organization/vcs",
       icon: GitBranchIcon,
       isActive: pathname?.includes("/organization/vcs"),
-      visible: canViewSettings === true,
+      visible: canViewVcs === true,
       locked: !gitSyncEnabled,
     },
     // MCP settings page not yet implemented — hidden until route exists

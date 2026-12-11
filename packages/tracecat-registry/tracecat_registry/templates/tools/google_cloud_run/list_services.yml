@@ -1,0 +1,53 @@
+type: action
+definition:
+  title: List services
+  description: >-
+    List Cloud Run services in a project and location. Results are sorted by creation time,
+    descending.
+  display_group: Google Cloud Run
+  doc_url: https://cloud.google.com/run/docs/reference/rest/v2/projects.locations.services/list
+  namespace: tools.google_cloud_run
+  name: list_services
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    parent:
+      type: str
+      description: >-
+        Required. The location and project to list resources on. Location must be a valid
+        Google Cloud region, and cannot be the "-" wildcard.
+    pageSize:
+      type: int | None
+      description: Maximum number of Services to return in this call.
+      default: null
+    pageToken:
+      type: str | None
+      description: >-
+        A page token received from a previous call to ListServices. All other parameters must
+        match.
+      default: null
+    showDeleted:
+      type: bool | None
+      description: >-
+        If true, returns deleted (but unexpired) resources along with active ones.
+      default: null
+  steps:
+    - ref: list_services
+      action: tools.google_api.call_api
+      args:
+        service_name: run
+        version: v2
+        resource: projects.locations.services
+        method_name: list
+        params:
+          parent: ${{ inputs.parent }}
+          pageSize: ${{ inputs.pageSize }}
+          pageToken: ${{ inputs.pageToken }}
+          showDeleted: ${{ inputs.showDeleted }}
+  returns: ${{ steps.list_services.result }}

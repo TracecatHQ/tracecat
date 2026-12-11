@@ -11,11 +11,30 @@ icon: "lock"
 
 Use Git sync to export workspace configuration to a repository you own as a pull request, then pull a reviewed commit into a workspace.
 
+<Frame caption="Connect a GitLab repository, push the workspace, and review the merge request and repository it creates.">
+  <video
+    controls
+    muted
+    playsInline
+    className="w-full"
+    src="/img/manage-platform/git-sync-walkthrough.mp4"
+  ></video>
+</Frame>
+
 ## Permissions
 
-Organization admins configure providers. Workspace admins connect or change a workspace repository. Workspace editors can push from an existing connection, and workspace admins can also pull; viewers cannot sync.
+| Task | Built-in roles | Custom role scope |
+| --- | --- | --- |
+| View provider credentials | `organization-admin`, `organization-owner` | `org:vcs:read` |
+| Configure provider credentials | `organization-admin`, `organization-owner` | `org:vcs:update` |
+| Delete provider credentials | `organization-admin`, `organization-owner` | `org:vcs:delete` |
+| View workspace repository connection | `workspace-admin` and above | `workspace_sync:read` |
+| Connect or change a workspace repository | `workspace-admin` and above | `workspace_sync:update` |
+| Disconnect a workspace repository | `workspace-admin` and above | `workspace_sync:delete` |
+| Push | `workspace-editor` and above | `workspace_sync:push` |
+| Pull | `workspace-admin` and above | `workspace_sync:pull` |
 
-For custom roles, provider setup requires `org:settings:update`, changing the workspace connection requires `workspace:update`, and the workspace Git sync page requires `workspace_sync:push` to push and `workspace_sync:pull` to pull. `workspace-editor` can push but not pull; `workspace-admin`, `organization-admin`, and `organization-owner` can do both.
+Viewers cannot sync.
 
 ## Connect a provider
 
@@ -24,36 +43,48 @@ For custom roles, provider setup requires `org:settings:update`, changing the wo
     Open `Git providers` in the organization sidebar (`/organization/vcs`).
 
     <Frame>
-      ![Organization Git providers with GitHub, GitLab, and Bitbucket connections](/img/manage-platform/git-sync-settings.jpg)
+      ![Organization Git providers with GitHub, GitLab, and Bitbucket connections](/img/manage-platform/git-sync-settings.png)
     </Frame>
   </Step>
   <Step title="Connect your provider">
-    For GitHub, click `Connect`, then create a GitHub App through the manifest flow or enter the ID and private key of an existing GitHub App. Install it under the GitHub account or organization that owns the repositories you want to sync, and grant it access to them.
+    Click `Connect` on your provider, then follow its tab below.
 
-    The `Create app` tab shows the URLs Tracecat writes into the GitHub App manifest, each with a copy button. Copy them when your GitHub Enterprise allowlist or app review needs them:
+    <Tabs>
+      <Tab title="GitHub">
+        - Create a GitHub App through the manifest flow, or enter the App ID and private key of an existing GitHub App.
+        - Install the app under the account or organization that owns your repositories, and grant it access to them.
+        - The `Create app` tab lists the URLs Tracecat writes into the manifest, each with a copy button for GitHub Enterprise allowlists or app review:
 
-    | URL | Value |
-    | --- | --- |
-    | Redirect URL and callback URL | `<PUBLIC_APP_URL>/organization/vcs/github/install` |
-    | Setup URL | `<PUBLIC_APP_URL>/organization/vcs` |
-    | Webhook URL | `<PUBLIC_API_URL>/organization/vcs/github/webhook` |
+        | URL | Value |
+        | --- | --- |
+        | Redirect URL and callback URL | `<PUBLIC_APP_URL>/organization/vcs/github/install` |
+        | Setup URL | `<PUBLIC_APP_URL>/organization/vcs` |
+        | Webhook URL | `<PUBLIC_API_URL>/organization/vcs/github/webhook` |
 
-    `PUBLIC_APP_URL` and `PUBLIC_API_URL` are your `TRACECAT__PUBLIC_APP_URL` and `TRACECAT__PUBLIC_API_URL` values. On a `localhost` deployment, Tracecat creates the webhook inactive with a placeholder URL. An existing GitHub App needs only its App ID and private key.
+        `PUBLIC_APP_URL` and `PUBLIC_API_URL` are your `TRACECAT__PUBLIC_APP_URL` and `TRACECAT__PUBLIC_API_URL` values. On a `localhost` deployment, Tracecat creates the webhook inactive with a placeholder URL.
+      </Tab>
+      <Tab title="GitLab">
+        - Enter your GitLab base URL, such as `https://gitlab.example.com`.
+        - Enter a project or group access token with both `api` and `write_repository` scopes. Personal access tokens with `api` already include Git write access; see [GitLab access token scopes](https://docs.gitlab.com/security/tokens/access_token_scopes/).
+        - The worker pushes commits over Git-over-HTTPS and manages merge requests through the API.
 
-    For GitLab, click `Connect`, then enter your base URL and a project or group access token with both `api` and `write_repository` scopes. Before upgrading an existing GitLab connection to durable Git sync, replace an `api`-only project or group token with one that has both scopes. The worker uses Git-over-HTTPS to push the reviewed commit and the API to manage merge requests. Personal access tokens with `api` already include Git write access; see [GitLab access token scopes](https://docs.gitlab.com/security/tokens/access_token_scopes/).
+        <Info>
+          Upgrading an existing GitLab connection to durable Git sync? Replace an `api`-only project or group token with one that has both scopes first.
+        </Info>
+      </Tab>
+      <Tab title="Bitbucket Cloud">
+        - Click `Connect` (or `Manage`), then choose Cloud.
+        - Enter your Atlassian account email and a [scoped API token](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/) with all four [permissions](https://support.atlassian.com/bitbucket-cloud/docs/api-token-permissions/): `read:repository:bitbucket`, `write:repository:bitbucket`, `read:pullrequest:bitbucket`, and `write:pullrequest:bitbucket`.
+        - The account must have access to the repository, and the repository needs at least one commit before you sync.
+      </Tab>
+      <Tab title="Bitbucket Data Center">
+        - Click `Connect` (or `Manage`), then choose Data Center.
+        - Enter your HTTPS instance URL, including any port and context path, such as `https://bitbucket.example.com:8443/bitbucket`.
+        - Enter an [HTTP access token](https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html) with repository write permission.
+      </Tab>
+    </Tabs>
 
-    For Bitbucket, click `Connect` (or `Manage` for an existing connection) to choose Cloud or Data Center.
-
-    For Cloud, click `Connect`, then enter your Atlassian account email and a [scoped API token](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/). Select all four [permissions](https://support.atlassian.com/bitbucket-cloud/docs/api-token-permissions/):
-
-    - `read:repository:bitbucket`
-    - `write:repository:bitbucket`
-    - `read:pullrequest:bitbucket`
-    - `write:pullrequest:bitbucket`
-
-    The account must have access to the repository. Initialize the repository with a commit before syncing. For Bitbucket Data Center, click `Connect` on the Data Center connection with your HTTPS instance URL and an [HTTP access token](https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html) granting repository write permission. Include any port and context path in the instance URL, such as `https://bitbucket.example.com:8443/bitbucket`.
-
-    Use `Update` to rotate the token before it expires. Deleting these credentials disconnects sync across the organization; it preserves workspace resources, repository branches, and custom-registry credentials.
+    Use `Update` to rotate a token before it expires. Deleting credentials disconnects sync across the organization; it preserves workspace resources, repository branches, and custom-registry credentials.
   </Step>
 </Steps>
 
@@ -66,52 +97,315 @@ For custom roles, provider setup requires `org:settings:update`, changing the wo
   <Step title="Connect the repository">
     Paste the repository's SSH clone URL and click `Connect`. For GitHub, you can also choose a repository from the GitHub App installation list.
 
-    Use `git@github.com:example-org/example-repo.git`, `ssh://git@github.com/example-org/example-repo.git`, or `git+ssh://git@github.com/example-org/example-repo.git`. HTTPS repository URLs and bare paths such as `example-org/example-repo` are not accepted.
-
-    For Bitbucket Cloud, use `git@bitbucket.org:example-workspace/example-repo.git`. For Data Center, use `git+ssh://git@bitbucket.example.com/PROJECT/repository.git`. Its hostname must match the configured instance. Put the port and context path in the organization instance URL; Tracecat uses HTTPS with your HTTP access token for Git and API requests.
-
     <Frame>
-      ![Connect a repository with a GitLab provider and SSH clone URL](/img/manage-platform/git-sync-connect.jpg)
+      ![Connect a repository with a GitLab provider and SSH clone URL](/img/manage-platform/git-sync-connect.png)
     </Frame>
+
+    | Provider | Accepted URL |
+    | --- | --- |
+    | GitHub | `git@github.com:example-org/example-repo.git`, `ssh://git@github.com/example-org/example-repo.git`, or `git+ssh://git@github.com/example-org/example-repo.git` |
+    | GitLab | `git@gitlab.example.com:example-org/example-repo.git` |
+    | Bitbucket Cloud | `git@bitbucket.org:example-workspace/example-repo.git` |
+    | Bitbucket Data Center | `git+ssh://git@bitbucket.example.com/PROJECT/repository.git` |
+
+    - Tracecat rejects HTTPS repository URLs and bare paths such as `example-org/example-repo`.
+    - For Bitbucket Data Center, the hostname must match the configured instance. Tracecat uses HTTPS with your HTTP access token for Git and API requests.
   </Step>
 </Steps>
 
 ### Change the connection
 
-Click `Edit` beside the repository name. Use `Branch` to choose the base branch for new exports and the commit list for pulls. A stored URL ending in `@branch` pins that branch; a URL without the suffix uses the repository default.
+Click `Edit` beside the repository name.
 
-Click `Change` beside the repository to edit its SSH URL, then `Save`. Changing the repository or pinned branch clears the current previews. `Disconnect` stops push and pull until you connect a repository again; it preserves workspace and repository content.
+- `Branch` sets the base branch for new exports and the commit list for pulls. A stored URL ending in `@branch` pins that branch; without the suffix, Tracecat uses the repository default.
+- `Change` edits the SSH URL. Click `Save` to apply it. Changing the repository or pinned branch clears the current previews.
+- `Disconnect` stops push and pull until you connect a repository again. It preserves workspace and repository content.
 
 <Frame>
-  ![Repository connection editor with an SSH URL, branch selector, and disconnect action](/img/manage-platform/git-sync-edit-repository.jpg)
+  ![Repository connection editor with an SSH URL, branch selector, and disconnect action](/img/manage-platform/git-sync-edit-repository.png)
 </Frame>
 
 ## What an export contains
 
-A full export writes `tracecat.json` and one directory per resource type: workflows, agent presets, skills, tables, case fields, case tags, case dropdowns, case durations, variables, and secret metadata. Tracecat excludes schedules.
+A full export writes `tracecat.json` plus one folder per resource type. Here is a workspace with three workflows, two tables, two variables, a secret, case tags, and case fields after its first push:
 
-Tracecat names each resource's folder or file after its current name: workflows after their title, agent presets and skills after their slug, variables and secret metadata after their environment and name, and other resources after their name. For example, `workflows/Triage-alerts/definition.yml`, `variables/prod/vendor_token.yml`, or `tables/indicators/table.yml`. The `id` field inside each file identifies the resource, so renaming a resource moves its file on the next push and pullers update the same resource in place. Case tags are the exception: every tag shares one `case_tags/_all.yml` file, listed under `tags`.
+```text
+example-repo/
+├── tracecat.json                    # Manifest: resource type → folder
+├── workflows/
+│   ├── Daily-alert-digest/
+│   │   └── definition.yml
+│   ├── Enrich-IP-address/
+│   │   ├── definition.yml
+│   │   └── scripts/score_ip.py      # One file per Python action
+│   └── Triage-phishing-alerts/
+│       ├── definition.yml
+│       └── scripts/extract_iocs.py
+├── tables/
+│   ├── asset_inventory/table.yml    # Schema only, no rows
+│   └── indicators/table.yml
+├── variables/
+│   └── default/                     # Workflow environment
+│       ├── slack.yml
+│       └── threat_intel.yml
+├── secret_metadata/
+│   └── default/threat_intel.yml     # Keys only, no values
+├── case_fields/
+│   ├── affected_hosts.yml
+│   └── reporter_email.yml
+└── case_tags/
+    └── _all.yml                     # Every tag in one file
+```
 
-When two resources of one type share a name, the one that already holds the path keeps it, and Tracecat appends the `id` to the other: `workflows/Triage-alerts-wf_4f2a.../definition.yml`. If neither has been pushed yet, the resource with the lower `id` gets the plain name. A resource keeps its path, suffix included, until you rename it.
+<Frame caption="The same export in GitLab after the merge request merges.">
+  ![GitLab repository tree with tracecat.json and folders for workflows, tables, variables, secret metadata, case fields, and case tags](/img/manage-platform/git-sync-repo-tree.png)
+</Frame>
 
-Tracecat writes the script of each `core.script.run_python` action to its own file in the workflow's `scripts/` folder, named after the action's ref: `workflows/Triage-alerts/scripts/enrich_ip.py`. The action in `definition.yml` keeps its other arguments and has no `script` key. An action with no script yet, such as an empty Python step in a draft, gets no file. Edit the `.py` file to change the script; a pull reads it back into the action. If you rename an action's `ref` in `definition.yml`, rename its script file too: a pull fails on any `.py` file in `scripts/` that matches no Python action, and names the file. Pushing a workflow deletes every file in its folder that Tracecat does not write, so keep your own notes outside `workflows/`.
+Exports also include agent presets, skills, case dropdowns, case durations, Response Actions, case types, table and object storage triggers, and event sources when the workspace has them. Tracecat excludes schedules.
 
-Pulls still read scripts written inline in `definition.yml` by earlier versions, and an inline script wins over a file for the same action. Instances on earlier versions ignore script files: they import Python actions without their scripts, and their pushes can leave stale script files that fail later pulls.
+### Response Actions
 
-Keep each `id` unique: a pull rejects two files with the same `id`, so duplicate a resource in Tracecat rather than by copying its folder. If two branches rename the same resource and both merge, the repository holds two copies with one `id`; push that resource from Tracecat to remove the extra copy.
+Tracecat writes one file per [Response Action](/response-actions/create-response-action) under `response_actions/`, named after its title in lowercase kebab case.
 
-Repositories pushed by earlier versions name each resource's path by `id`, such as `workflows/wf_4f2a.../definition.yml` or `case_tags/<id>.yml`, or keep one file per case tag. Pulls still read them, and the next push moves each resource it writes to its readable path, or into `case_tags/_all.yml`, and deletes the old file. A push of selected resources keeps every other tag already in `case_tags/_all.yml`. A full push replaces the file with your workspace's tags, so it deletes tags that exist only on the branch. Instances on earlier versions reject resources at readable paths and `case_tags/_all.yml`, and ignore workflow script files, so upgrade every Tracecat instance that uses a repository before you push to it.
+```yaml response_actions/isolate-endpoint.yml
+version: 1
+type: response_action
+id: 0b8d7e31-4a2f-4d0c-9c65-7f3a1e52d840
+ref: isolate_endpoint
+title: Isolate endpoint
+description: Network-isolate the host on the case.
+workflow_alias: isolate_endpoint
+args:
+  severity: high
+icon: lucide:shield-check
+icon_color: "#ef4444"
+```
 
-Exports carry configuration, not data:
+```yaml response_actions/lookup-ip-address.yml
+version: 1
+type: response_action
+id: 6f1c2a54-9b0e-4c57-8a3d-2e7f41c0b9d2
+ref: lookup_ip_address
+title: Lookup IP address
+action: tools.virustotal.lookup_ip_address
+args:
+  ip_address: ${{ TRIGGER.ip_address }}
+```
 
-- Forms export as a [`form:` block](/automations/triggers/forms#git-sync) in their workflow's `definition.yml`, with no submissions.
-- Tables export their column schema and no rows.
-- Variables export key names and no values.
-- Secrets export metadata only; a secret file with a `value` or `values` key fails import.
-  [AWS-backed secrets](/automations/core-concepts/external-secret-stores) also export
-  their store name, secret name or ARN, and key mapping. If the target workspace
-  has no authorized store with that name, the pull preview asks you to choose one.
-  The choice applies to every secret that uses that store name.
+```yaml response_actions/delete-database.yml
+version: 1
+type: response_action
+id: 3c9e1f70-5d2b-4a86-b1c4-8e0d7a2f6b15
+ref: delete_database
+title: Delete database
+agent: rds-operator
+prompt: Delete ${{ TRIGGER.db_instance_id }} after taking a final snapshot.
+```
+
+| Field | Value |
+| --- | --- |
+| `id` | A UUID. Use any new UUID in a file you write by hand. |
+| `ref` | Name that case type files use for the Response Action. Lowercase letters, digits, and underscores, starting with a letter. Optional: Tracecat builds one from the workflow alias or title. |
+| `title`, `description` | Display text. Optional. |
+| `workflow_alias` | Alias of the workflow to run. A push writes this when the workflow has an alias. |
+| `workflow_id` | The `id` in the workflow's `definition.yml`. A push writes this when the workflow has no alias. |
+| `action` | Registry action to run, such as a Python UDF or YAML template. |
+| `agent` | Slug of the agent to run. |
+| `prompt` | What the agent is asked to do. Required with `agent`, which takes no `args`. |
+| `args` | Saved inputs. Optional. |
+| `icon`, `icon_color` | Workflows only. `icon_color` applies to `lucide:` icons. |
+
+- Set exactly one of `workflow_alias`, `workflow_id`, `action`, or `agent`.
+- A pull imports Response Actions after workflows. The preview fails when a Response Action names a workflow or agent that is in neither the commit nor the workspace.
+- A pull updates the existing Response Action for the same workflow or action in place.
+- The preview fails when a pull changes the `ref` of a Response Action that a case type or case task uses. Add a Response Action with a new `ref` instead.
+- `Push` on the `Response actions` page exports every Response Action and the workflows they run.
+- Tracecat keeps case tasks and run history out of the repository.
+
+### Case types
+
+Tracecat writes one file per case type under `case_types/`, named after its `ref`. The file holds the latest version only.
+
+```yaml case_types/phishing.yml
+version: 1
+type: case_type
+id: 3c1f6f0e-6d0b-4f0e-9a51-0e9b7f1d2a44
+ref: phishing
+name: Phishing
+description: Reported phishing email.
+icon: lucide:mail-warning
+icon_color: "#ef4444"
+fields:
+  - sender_domain
+  - reporter_email
+tables:
+  - iocs
+task_groups:
+  - title: Triage ${{ case.fields.sender_domain }}
+    tasks:
+      - title: Check reputation of ${{ case.fields.sender_domain }}
+        description: |
+          Reporter: ${{ case.fields.reporter_email }}
+
+          ${{ case.tables.iocs }}
+        priority: high
+        response_action: lookup_ip_address
+        args: {}
+tasks:
+  - title: Notify reporter
+```
+
+| Field | Value |
+| --- | --- |
+| `id` | Stable UUID that identifies the case type. A push writes it. |
+| `ref` | Slug cases are created with. Lowercase letters, digits, and underscores. It cannot change. |
+| `name`, `description` | Display text. `name` holds at most 64 characters. |
+| `icon`, `icon_color` | Lucide icon as `lucide:<icon name>` and its hex color. Optional. |
+| `fields` | Names of the case fields a case of this type has. |
+| `tables` | Names of the tables always shown on the case, even with no rows. |
+| `task_groups` | Ordered groups, each with a `title` and `tasks`. |
+| `tasks` | Tasks outside any group, shown after the groups. |
+| `response_action` | The `ref` of a Response Action. A pull also reads the `id` in a Response Action file. Optional. |
+| `args` | Static inputs for the Response Action. Optional. |
+
+- Titles accept `${{ case.fields.<field> }}`. Task descriptions also accept `${{ case.tables.<table> }}`. Nothing else is allowed inside `${{ }}`, and the fields and tables must be listed in the file.
+- A pull imports case types after case fields, tables, and Response Actions. The preview fails when a case type names a field, table, or Response Action that is in neither the commit nor the workspace.
+- A pull that changes `fields`, `tables`, `task_groups`, or `tasks` saves a new version. Cases keep the version they were created with.
+- Tracecat keeps earlier versions and cases out of the repository.
+
+### Triggers
+
+Tracecat writes one file per table or object storage trigger under `triggers/`, named after the trigger. Table triggers need the `table_triggers` plan feature, and object storage triggers the `object_triggers` plan feature, to push or pull them.
+
+```yaml triggers/New-high-severity-alerts.yml
+version: 1
+type: trigger
+id: 3c9f0a71-5e2b-4b8d-9f14-6a2d7c8e0b53
+name: New high severity alerts
+kind: table
+status: online
+settings:
+  table: alerts
+  operations:
+  - insert
+  filter:
+    field: severity
+    op: eq
+    value: high
+bindings:
+- agent: triage
+  instruction: Summarize the alert and suggest next steps.
+  status: online
+- workflow: wf_4f2a8c1d0e9b7a65f3c2d1e0
+  status: online
+```
+
+| Field | Value |
+| --- | --- |
+| `id` | A UUID. Use any new UUID in a file you write by hand. |
+| `kind` | `table` or `object_storage`. Schedules, webhooks and case triggers do not sync. |
+| `status` | `online` or `offline`. A pull applies it as written. |
+| `settings.table` | Table triggers: the table's `name`, as in its `table.yml`. |
+| `settings.filter` | Table triggers: the table query filter, over column names. Optional. |
+| `settings.source` | Object storage triggers: the `id` in the event source's file. |
+| `settings.key_prefix` | Object storage triggers: only object keys starting with it fire. Optional. |
+| `bindings[].workflow` | The `id` in the workflow's `definition.yml`. |
+| `bindings[].agent`, `instruction` | The agent preset's `slug`, and what the agent does with each row. |
+
+- A push of triggers needs `trigger:read`, and `table:read` when it carries table triggers. It refuses a trigger whose filter no longer fits its table (for example, after a column it uses was deleted).
+- Trigger files hold the filter's values and each agent instruction as written. Anyone who can read the repository can read them.
+- A pull imports triggers after workflows, through the same checks as the Triggers tab: it needs `trigger:read`, `trigger:create` and `trigger:update`, `table:read` for table triggers, `workflow:execute` or `agent:execute` for each target it binds, turns online, or gives a new instruction, and `trigger:delete` to remove a binding the file no longer lists.
+- A trigger's table or event source must be in the same commit, and a binding's workflow or agent preset must be too, or the binding is skipped. A push of triggers also exports the tables, event sources, workflows, and agent presets they reference.
+- The preview fails when a trigger's table or event source is not in the commit.
+- The preview fails when a trigger file has a field Tracecat does not recognize, or a `kind` other than `table` or `object_storage`.
+- A pull makes a trigger's bindings exactly the targets its file names that are in the commit. It removes any other binding, including one to a target the file names but the commit does not carry. The preview shows removed binding lines in the file diff.
+- A binding whose workflow or agent preset is not in the commit does not block the pull. A pull from the app applies only changed files, so its preview lists the binding under `To fix after pulling` when the trigger's file changes, and an unchanged trigger file keeps its bindings. The pull API applies every trigger file and lists every skipped binding.
+- A pull binds each trigger only to what the commit imports into the workspace you pull into.
+- Managed resource rollouts do not carry triggers or event sources.
+- Triggers that reference a managed table, workflow or agent preset do not sync yet. A push leaves managed resources out, so a pull blocks on a managed table and skips a binding to a managed target.
+
+### Event sources
+
+Tracecat writes one file per event source under `event_sources/`, named after the source. Each object storage trigger names its source by the source's `id`.
+
+```yaml event_sources/S3-uploads.yml
+version: 1
+type: event_source
+id: 8d1e6b2a-4f3c-4a9e-b7d5-2c0f9e8a1b64
+name: S3 uploads
+kind: aws_sns_managed
+status: online
+settings:
+  bucket: uploads
+  aws_account_id: '123456789012'
+  region: us-east-1
+```
+
+| Field | Value |
+| --- | --- |
+| `kind` | `aws_sns` for your own SNS topic, or `aws_sns_managed` for a topic Tracecat provisions. |
+| `status` | `online` or `offline`. A pull applies it as written. |
+| `settings.topic_arn` | `aws_sns`: your SNS topic's ARN. |
+| `settings.bucket` | `aws_sns`: accept events for this bucket only. Optional. It checks the bucket named in each message, so it adds to the topic policy's `aws:SourceArn` and `aws:SourceAccount` conditions and does not replace them. `aws_sns_managed`: the bucket allowed to publish. |
+| `settings.aws_account_id`, `region` | `aws_sns_managed`: the bucket's account and region. |
+
+- Files never hold a source's endpoint URL or its token, its subscription, or a managed source's topic ARN. Each workspace makes its own.
+- A pull that creates a source, or points one at another topic or bucket, lists the step to take in AWS under `To fix after pulling`:
+  - `aws_sns`: copy the source's new endpoint URL from Triggers and subscribe it to your topic.
+  - `aws_sns_managed`: wait until Triggers shows the source's topic as ready, then point the bucket's S3 event notifications at its topic ARN.
+- A workspace has one source per SNS topic. A pull updates the source that already reads the file's topic, unless another source file was pulled into it, in which case the preview fails.
+- A source's kind, and a managed source's region, cannot change. The preview fails when the file and the workspace disagree on either.
+- Without the `object_triggers` plan feature, a pull skips every event source and object storage trigger, lists them under `To fix after pulling`, and pulls the rest. A later pull brings them in once the plan has the feature. A push leaves them out.
+- A managed source this deployment can't provision (managed SNS is off, or its region is not allowed) is skipped the same way, with the object storage triggers that read it.
+- A full push from an organization with only one of `table_triggers` and `object_triggers` deletes stale trigger files of that kind only, and leaves files of the other kind that another workspace pushed.
+- A pull needs `trigger:read`, `trigger:create`, and `trigger:update`, and the right to run what an online source feeds when it turns one online or changes its feed.
+
+### File names and identity
+
+- Tracecat names each folder or file after the resource's current name: workflows after their title, agent presets and skills after their slug, and variables and secret metadata after their environment and name.
+- The `id` field inside each file identifies the resource. Renaming a resource moves its file on the next push, and a pull updates the same resource in place.
+- When two resources of one type share a name, the one that already holds the path keeps it, and Tracecat appends the `id` to the other: `workflows/Triage-alerts-wf_4f2a.../definition.yml`. If neither has been pushed, the lower `id` gets the plain name. A resource keeps its path, suffix included, until you rename it.
+- Case tags share one `case_tags/_all.yml` file, listed under `tags`.
+
+<Warning>
+  Keep each `id` unique. A pull rejects two files with the same `id`, so duplicate a resource in Tracecat instead of copying its folder. If two branches rename the same resource and both merge, push that resource from Tracecat to remove the extra copy.
+</Warning>
+
+### Workflow scripts
+
+- Tracecat writes the script of each `core.script.run_python` action to `workflows/<workflow>/scripts/<ref>.py`. The action in `definition.yml` keeps its other arguments and has no `script` key.
+- Edit the `.py` file to change a script; a pull reads it back into the action. An action with no script, such as an empty Python step in a draft, gets no file.
+- If you rename an action's `ref`, rename its script file too. A pull fails on any `.py` file in `scripts/` that matches no Python action, and names the file.
+- Pushing a workflow deletes every file in its folder that Tracecat does not write, so keep your own notes outside `workflows/`.
+
+<Frame caption="A workflow folder holds its definition and one script per Python action.">
+  ![GitLab workflow folder with definition.yml and a scripts folder](/img/manage-platform/git-sync-repo-workflow.png)
+</Frame>
+
+### Configuration, not data
+
+| Resource | Exported | Not exported |
+| --- | --- | --- |
+| Forms | A [`form:` block](/automations/triggers/forms#git-sync) in the workflow's `definition.yml` | Submissions |
+| Tables | Column schema | Rows |
+| Variables | Key names | Values |
+| Secrets | Metadata | Values |
+| Schedules | — | Everything |
+
+- A secret file with a `value` or `values` key fails import.
+- [Externally backed secrets](/automations/core-concepts/external-secret-stores) also export their store name, remote reference (a secret name, ARN, or ID), and key mapping. If the target workspace has no authorized store with that name, the pull preview asks you to choose one for every secret that uses it.
+
+### Repositories from earlier versions
+
+Earlier versions named paths by `id` (such as `workflows/wf_4f2a.../definition.yml` or `case_tags/<id>.yml`), kept one file per case tag, and wrote scripts inline in `definition.yml`.
+
+- Pulls still read these layouts. An inline script wins over a script file for the same action.
+- The next push moves each resource it writes to its readable path, or into `case_tags/_all.yml`, and deletes the old file.
+- A push of selected resources keeps every other tag in `case_tags/_all.yml`. A full push replaces the file with your workspace's tags, deleting tags that exist only on the branch.
+
+<Warning>
+  Upgrade every Tracecat instance that uses a repository before you push to it. Earlier versions reject readable paths and `case_tags/_all.yml`, import Python actions without their script files, and can leave stale script files that fail later pulls.
+</Warning>
 
 ## Related pages
 

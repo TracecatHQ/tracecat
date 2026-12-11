@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from tracecat.auth.types import Role
 from tracecat.db.models import Table, TableColumn, TableFolder, Workspace
-from tracecat.exceptions import TracecatNotFoundError
+from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.pagination import CursorPaginatedResponse
 from tracecat.tables import internal_router as internal_tables_router
 from tracecat.tables import router as tables_router
@@ -28,6 +28,7 @@ def mock_table(test_workspace: Workspace) -> Table:
         id=uuid.UUID("ffffffff-ffff-4fff-ffff-ffffffffffff"),
         workspace_id=test_workspace.id,
         name="test_table",
+        audit_enabled=True,
         created_at=datetime(2024, 1, 1, tzinfo=UTC),
         updated_at=datetime(2024, 1, 1, tzinfo=UTC),
     )
@@ -134,6 +135,62 @@ async def test_table_errors_map_to_http_status(
         )
 
     assert response.status_code == status_code
+
+
+@pytest.mark.anyio
+async def test_create_table_preserves_validation_details(
+    client: TestClient,
+    test_admin_role: Role,
+) -> None:
+    with patch.object(tables_router, "TablesService") as MockService:
+        mock_svc = AsyncMock()
+        mock_svc.create_table.side_effect = TracecatValidationError(
+            "Reserved name",
+            detail={"code": "reserved_builtin_prefix", "prefix": "tc_"},
+        )
+        MockService.return_value = mock_svc
+
+        response = client.post(
+            "/tables",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+            json={"name": "tc_reserved_table"},
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["detail"] == {
+        "message": "Reserved name",
+        "code": "reserved_builtin_prefix",
+        "prefix": "tc_",
+    }
+
+
+@pytest.mark.anyio
+async def test_update_table_preserves_validation_details(
+    client: TestClient,
+    test_admin_role: Role,
+    mock_table: Table,
+) -> None:
+    with patch.object(tables_router, "TablesService") as MockService:
+        mock_svc = AsyncMock()
+        mock_svc.get_table.return_value = mock_table
+        mock_svc.update_table.side_effect = TracecatValidationError(
+            "Reserved name",
+            detail={"code": "reserved_builtin_prefix", "prefix": "tc_"},
+        )
+        MockService.return_value = mock_svc
+
+        response = client.patch(
+            f"/tables/{mock_table.id}",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+            json={"name": "tc_reserved_table"},
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["detail"] == {
+        "message": "Reserved name",
+        "code": "reserved_builtin_prefix",
+        "prefix": "tc_",
+    }
 
 
 _TABLE_SURFACE_PARAMS = [
@@ -487,3 +544,52 @@ async def test_import_table_from_csv_unknown_folder_returns_404(
     assert response.status_code == status.HTTP_404_NOT_FOUND
     assert response.json()["detail"] == "Folder with path '/missing/' not found"
     mock_svc.import_table_from_csv.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_get_table_csv_streams_attachment(
+    client: TestClient,
+    test_admin_role: Role,
+    mock_table: Table,
+) -> None:
+    async def iter_rows_csv(_table: Table):
+        yield "city\r\n"
+        yield "NYC\r\n"
+
+    with patch.object(tables_router, "TablesService") as MockService:
+        mock_svc = AsyncMock()
+        mock_svc.get_table.return_value = mock_table
+        mock_svc.iter_rows_csv = iter_rows_csv
+        MockService.return_value = mock_svc
+
+        response = client.get(
+            f"/tables/{mock_table.id}/csv",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+        )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.headers["content-type"].startswith("text/csv")
+    assert (
+        response.headers["content-disposition"]
+        == 'attachment; filename="test_table.csv"'
+    )
+    assert response.text == "city\r\nNYC\r\n"
+
+
+@pytest.mark.anyio
+async def test_get_table_csv_unknown_table_returns_404(
+    client: TestClient,
+    test_admin_role: Role,
+    mock_table: Table,
+) -> None:
+    with patch.object(tables_router, "TablesService") as MockService:
+        mock_svc = AsyncMock()
+        mock_svc.get_table.side_effect = TracecatNotFoundError("Table not found")
+        MockService.return_value = mock_svc
+
+        response = client.get(
+            f"/tables/{mock_table.id}/csv",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+        )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND

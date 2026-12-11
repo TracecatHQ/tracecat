@@ -23,9 +23,15 @@ from tracecat.db.models import (
 from tracecat.dsl.enums import PlatformAction
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.managed_resources.include import PACKAGE_INCLUDE_FILENAME
-from tracecat.secrets.enums import SecretSource
-from tracecat.sync import PullResult, PushStatus, first_diff_per_resource
+from tracecat.secrets.enums import is_external_source
+from tracecat.sync import (
+    PullDiagnostic,
+    PullResult,
+    PushStatus,
+    first_diff_per_resource,
+)
 from tracecat.tiers.enums import Entitlement
+from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.operations.catalog import catalog_target_state
 from tracecat.workspace_sync.operations.mappings import surviving_mapping_targets
 from tracecat.workspace_sync.operations.schemas import (
@@ -98,7 +104,7 @@ class DurableSyncService(WorkspaceSyncService):
         names = {
             spec.store
             for spec in snapshot.spec.secret_metadata.values()
-            if spec.source == SecretSource.AWS_SECRETS_MANAGER and spec.store
+            if is_external_source(spec.source) and spec.store
         }
         if not names:
             return None
@@ -492,6 +498,9 @@ class DurableSyncService(WorkspaceSyncService):
                 for mapping in params.secret_store_mappings
             },
         )
+        preview = prepared.preview
+        if isinstance(preview, PullResult):
+            preview = durable_pull_preview(preview)
         return PreparedSync(
             snapshot=prepared.snapshot,
             catalog_target_fingerprint=await self.catalog_target_fingerprint(
@@ -501,7 +510,7 @@ class DurableSyncService(WorkspaceSyncService):
             secret_store_fingerprint=await self.secret_store_fingerprint(
                 prepared.snapshot
             ),
-            preview=prepared.preview,
+            preview=preview,
             workspace_fingerprint=await self.local_fingerprint(inputs),
             repository_fingerprint=repository_fingerprint,
             compare_ref=fetched.compare_ref,
@@ -651,6 +660,12 @@ class DurableSyncService(WorkspaceSyncService):
             # this import commits, so a rollout cannot claim one in between.
             if (await self._skip_managed_incoming(snapshot))[1]:
                 raise StaleSyncPreviewError("Managed resources changed; preview again")
+            # The preview left out event sources this workspace couldn't
+            # create; one it kept may have become uncreatable since.
+            if (await self._skip_unavailable_sources(snapshot))[1]:
+                raise StaleSyncPreviewError(
+                    "Object storage triggers are no longer available; preview again"
+                )
             if (
                 await self.secret_store_fingerprint(snapshot)
                 != prepared.secret_store_fingerprint
@@ -704,7 +719,44 @@ class DurableSyncService(WorkspaceSyncService):
                     "Database import failed and was rolled back",
                     non_retryable=True,
                 )
+            # Non-blocking problems (skipped trigger bindings) come from the
+            # reviewed preview; the apply does not recompute them.
+            if isinstance(prepared.preview, PullResult) and prepared.preview.warnings:
+                result = replace(result, warnings=prepared.preview.warnings)
             return result
+
+
+def durable_pull_preview(preview: PullResult) -> PullResult:
+    """Keep only the warnings the durable apply acts on.
+
+    The durable apply writes only changed resources: a skipped binding on an
+    unchanged trigger, or the AWS step of an unchanged event source, changes
+    nothing, so it is not listed. Resources the pull skips entirely are
+    always listed.
+    """
+    if not preview.warnings:
+        return preview
+    changed = first_diff_per_resource(preview.resource_diffs or [])
+    return replace(
+        preview,
+        warnings=[
+            warning
+            for warning in preview.warnings
+            if (key := _written_resource(warning)) is None or key in changed
+        ],
+    )
+
+
+def _written_resource(warning: PullDiagnostic) -> tuple[str, str] | None:
+    """The resource whose write a warning is about, or ``None`` if the
+    warning holds whether or not anything is written."""
+    match warning.details:
+        case {"code": "trigger_binding_target_not_found", "trigger": str(trigger)}:
+            return (SyncResourceType.TRIGGER.value, trigger)
+        case {"code": "event_source_setup_required", "event_source": str(source)}:
+            return (SyncResourceType.EVENT_SOURCE.value, source)
+        case _:
+            return None
 
 
 def preview_summary(prepared: PreparedSync) -> SyncPreviewSummary:

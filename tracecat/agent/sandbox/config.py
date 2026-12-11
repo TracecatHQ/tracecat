@@ -50,6 +50,7 @@ from tracecat.agent.runtime.session_paths import (
     JAILED_AGENT_JOB_DIR,
     JAILED_AGENT_UV_STATE_DIR,
     JAILED_AGENT_WORK_DIR,
+    JAILED_PLATFORM_SKILL_PLUGIN_DIR,
     job_uv_state_dir,
 )
 from tracecat.process_env import LOADER_ENV_VAR_ERROR, is_loader_env_var
@@ -269,6 +270,7 @@ def build_agent_nsjail_config(
     session_work_dir: Path | None = None,
     network: SandboxNetworkRequest | None = None,
     skills_dir: Path | None = None,
+    platform_plugin_dir: Path | None = None,
     otel_socket_path: Path | None = None,
     cgroup_mount: Path | None = None,
 ) -> str:
@@ -293,6 +295,8 @@ def build_agent_nsjail_config(
         network: Requested outbound capability. None leaves the private network
             namespace without an outbound backend.
         skills_dir: Optional host path containing staged workspace skills.
+        platform_plugin_dir: Optional host path of the worker's shared platform
+            skill plugin, mounted read-only.
 
     Returns:
         nsjail protobuf configuration as a string.
@@ -323,6 +327,8 @@ def build_agent_nsjail_config(
         _validate_path(otel_socket_path, "otel_socket_path")
     if skills_dir is not None:
         _validate_path(skills_dir, "skills_dir")
+    if platform_plugin_dir is not None:
+        _validate_path(platform_plugin_dir, "platform_plugin_dir")
 
     # Derive control socket path from socket_dir using well-known name when enabled.
     resolved_control_socket_path: Path | None
@@ -524,6 +530,15 @@ def build_agent_nsjail_config(
                     f'mount {{ src: "{skills_dir}" dst: "/home/agent/.claude/skills" is_bind: true rw: false }}',
                 ]
             )
+
+    if platform_plugin_dir is not None:
+        lines.extend(
+            [
+                "",
+                "# Worker-shared platform skill plugin (read-only; reused across runs)",
+                f'mount {{ src: "{platform_plugin_dir}" dst: "{JAILED_PLATFORM_SKILL_PLUGIN_DIR}" is_bind: true rw: false }}',
+            ]
+        )
 
     # Resource limits
     lines.extend(

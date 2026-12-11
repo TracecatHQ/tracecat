@@ -1,0 +1,59 @@
+type: action
+definition:
+  title: List user grants
+  description: >-
+    Lists all grants for the specified user.
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/usergrant/#tag/UserGrant/operation/listUserGrants
+  namespace: tools.okta
+  name: list_user_grants
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    userId:
+      type: str
+      description: >-
+        ID of an existing Okta user.
+    scopeId:
+      type: str | None
+      description: >-
+        The scope ID to filter on.
+      default: null
+    expand:
+      type: str | None
+      description: >-
+        Valid value: `scope`. If specified, scope details are included in the `_embedded`
+        attribute.
+      default: null
+    after:
+      type: str | None
+      description: >-
+        The cursor to use for pagination. It is an opaque string that specifies your current
+        location in the list and is obtained from the `Link` response header. See Pagination.
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        Specifies the number of grants to return. Maximum 200.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/users/${{ FN.url_encode(inputs.userId) }}/grants
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+        params:
+          scopeId: ${{ inputs.scopeId }}
+          expand: ${{ inputs.expand }}
+          after: ${{ inputs.after }}
+          limit: ${{ inputs.limit }}
+  returns: ${{ steps.request.result }}

@@ -6,10 +6,18 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal, TypedDict
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from tracecat.agent.resources.enums import ResourceAccess
+from tracecat.tables.schemas import IDENTIFIER_PATTERN
 
 if TYPE_CHECKING:
     from tracecat.db.models import MCPIntegration, SkillVersion
+
+
+MAX_SKILL_RESOURCES = 16
 
 
 class SkillOrigin(StrEnum):
@@ -65,3 +73,68 @@ class SkillToolMetadata:
 
     versions: Mapping[uuid.UUID, SkillVersion]
     integrations: Mapping[uuid.UUID, MCPIntegration]
+
+
+class SkillTableResource(BaseModel):
+    """A workspace table a skill uses, by its workspace-unique name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Matches table names case-insensitively, as tables store them lowercase.
+    name: Annotated[
+        str,
+        StringConstraints(
+            min_length=1, max_length=100, pattern=IDENTIFIER_PATTERN.pattern
+        ),
+    ]
+    access: ResourceAccess = ResourceAccess.READ
+
+
+class SkillCaseResource(BaseModel):
+    """A case a skill uses, by ID."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    access: ResourceAccess = ResourceAccess.READ
+
+
+class SkillResources(BaseModel):
+    """Resources a skill binds; resolved to IDs when an agent runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tables: list[SkillTableResource] = Field(
+        default_factory=list, max_length=MAX_SKILL_RESOURCES
+    )
+    cases: list[SkillCaseResource] = Field(
+        default_factory=list, max_length=MAX_SKILL_RESOURCES
+    )
+
+    def stored(self) -> StoredSkillResources:
+        """Shape kept in ``skill_version.resources``."""
+        return {
+            "tables": [
+                {"name": table.name, "access": table.access} for table in self.tables
+            ],
+            "cases": [
+                {"id": str(case.id), "access": case.access} for case in self.cases
+            ],
+        }
+
+
+class StoredSkillTable(TypedDict):
+    name: str
+    access: ResourceAccess
+
+
+class StoredSkillCase(TypedDict):
+    id: str
+    access: ResourceAccess
+
+
+class StoredSkillResources(TypedDict):
+    """``skill_version.resources`` JSONB; read back with ``SkillResources``."""
+
+    tables: list[StoredSkillTable]
+    cases: list[StoredSkillCase]

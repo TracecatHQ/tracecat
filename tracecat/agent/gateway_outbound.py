@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
+from litellm.rust_bridge.host import http_transport as litellm_rust_http_transport
 from openai import AsyncAzureOpenAI
 
 from tracecat.outbound import OutboundHTTPTransport, create_outbound_http_client
@@ -54,6 +55,7 @@ def _create_guarded_transport(
     ssl_context: ssl.SSLContext | None = None,
     ssl_verify: bool | None = None,
     shared_session: Any = None,
+    **_pool_options: Any,
 ) -> OutboundHTTPTransport:
     # Never reuse an aiohttp session that could bypass the socket policy.
     del shared_session
@@ -62,11 +64,23 @@ def _create_guarded_transport(
 
 
 def _create_guarded_proxy_mounts(
-    transport: object, verify: object, cert: object
+    transport: object, verify: object, cert: object, **_pool_options: Any
 ) -> Mapping[str, httpx.AsyncHTTPTransport | None]:
     """Keep environment proxy transports from bypassing the socket policy."""
     del transport, verify, cert
     return {}
+
+
+# LiteLLM's HTTP handler and OpenAI SDK factories build transports here.
+_GUARDED_FACTORIES: dict[str, Callable[..., Any]] = {
+    "create_async_transport": _create_guarded_transport,
+    "create_httpx_proxy_mounts": _create_guarded_proxy_mounts,
+}
+
+
+def _always_send_through_python(client: object, timeout: object = None) -> bool:
+    del client, timeout
+    return True
 
 
 def install_outbound_http_policy() -> None:
@@ -79,7 +93,17 @@ def install_outbound_http_policy() -> None:
     would take precedence over the guarded default transport.
     This compatibility shim is covered against the pinned LiteLLM version.
     """
-    AsyncHTTPHandler._create_async_transport = staticmethod(_create_guarded_transport)
-    AsyncHTTPHandler._create_httpx_proxy_mounts = staticmethod(
-        _create_guarded_proxy_mounts
-    )
+    # A renamed hook would leave LiteLLM egress unguarded: fail startup before
+    # patching anything.
+    for name in _GUARDED_FACTORIES:
+        if not callable(getattr(AsyncHTTPHandler, name, None)):
+            raise RuntimeError(f"LiteLLM AsyncHTTPHandler.{name} is missing")
+    if not callable(getattr(litellm_rust_http_transport, "sends_through_python", None)):
+        raise RuntimeError("LiteLLM Rust sends_through_python hook is missing")
+
+    for name, factory in _GUARDED_FACTORIES.items():
+        setattr(AsyncHTTPHandler, name, staticmethod(factory))
+        setattr(AsyncHTTPHandler, f"_{name}", staticmethod(factory))
+    # LiteLLM's Rust core sends native Messages calls on its own client unless
+    # this hook says Python must send them; ours always must.
+    litellm_rust_http_transport.sends_through_python = _always_send_through_python  # ty: ignore[invalid-assignment]

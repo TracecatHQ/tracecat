@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: Put user policy
+  description: >-
+    Add or update an inline policy document that is embedded in an IAM user.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/put_user_policy.html
+  namespace: tools.aws_iam
+  name: put_user_policy
+  expects:
+    UserName:
+      type: str
+      description: The name of the user to associate the policy with.
+    PolicyName:
+      type: str
+      description: The name of the policy document.
+    PolicyDocument:
+      type: str
+      description: The policy document.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: put_user_policy
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: put_user_policy
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          UserName: ${{ inputs.UserName }}
+          PolicyName: ${{ inputs.PolicyName }}
+          PolicyDocument: ${{ inputs.PolicyDocument }}
+  returns: ${{ steps.put_user_policy.result }}

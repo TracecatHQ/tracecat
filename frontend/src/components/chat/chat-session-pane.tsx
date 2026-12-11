@@ -32,7 +32,11 @@ import {
   ConversationContent,
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation"
-import { Message, MessageContent } from "@/components/ai-elements/message"
+import {
+  Message,
+  MessageAvatar,
+  MessageContent,
+} from "@/components/ai-elements/message"
 import {
   PromptInput,
   PromptInputBody,
@@ -67,6 +71,17 @@ import {
   MessageParts,
   RunningLine,
 } from "@/components/chat/message-part"
+import {
+  getResourceToolNames,
+  ResourceToolNamesContext,
+} from "@/components/chat/resource-tool-display"
+import { SlackSyncButton } from "@/components/chat/slack-sync-button"
+import {
+  buildTranscriptOutline,
+  getOutlineId,
+  TranscriptOutlineContext,
+} from "@/components/chat/transcript-outline"
+import { SessionChannelThreadContext } from "@/components/chat/user-bubble"
 import { getIcon, ProviderIcon } from "@/components/icons"
 import { MentionHint } from "@/components/mentions/mention-hint"
 import { MentionPopover } from "@/components/mentions/mention-popover"
@@ -74,6 +89,11 @@ import { Badge } from "@/components/ui/badge"
 import { Trace } from "@/components/ui/trace"
 import { toast } from "@/components/ui/use-toast"
 import { extensions } from "@/extensions"
+import {
+  useAgentPreset,
+  useAgentPresetVersion,
+} from "@/hooks/use-agent-presets"
+import { useAuth } from "@/hooks/use-auth"
 import {
   makeContinueMessage,
   parseChatError,
@@ -92,13 +112,16 @@ import {
 import { useFormsAccess } from "@/hooks/use-forms-access"
 import { useMentions } from "@/hooks/use-mentions"
 import { useOverflowBadges } from "@/hooks/use-overflow-badges"
+import { useSessionChannelSync } from "@/hooks/use-session-channel-sync"
 import { SubagentStreamContext } from "@/hooks/use-subagent-stream"
 import { useTypeToFocus } from "@/hooks/use-type-to-focus"
 import { isAgentToolSelectable } from "@/lib/agent-tools"
 import {
   CANCELLED_DATA_PART_TYPE,
+  CHANNEL_MESSAGE_DATA_PART_TYPE,
   collectCancelledTurns,
   ENTITY_TO_INVALIDATION,
+  getAuthorId,
   getPendingApprovalIds,
   getSessionLastError,
   isApprovalCardArray,
@@ -109,7 +132,11 @@ import {
   withoutStreamedError,
 } from "@/lib/chat"
 import type { RunningComposer } from "@/lib/extensions"
-import { useBuilderRegistryActions, useListMcpIntegrations } from "@/lib/hooks"
+import {
+  useBuilderRegistryActions,
+  useListMcpIntegrations,
+  useUnconfiguredRegistryActions,
+} from "@/lib/hooks"
 import { findAgentMention, type MentionRange } from "@/lib/mentions"
 import { useQueryClient } from "@/lib/query"
 import { cn } from "@/lib/utils"
@@ -127,7 +154,7 @@ function messageHasVisibleParts(message: Pick<UIMessage, "parts">): boolean {
 
 /**
  * Whether a message is a request the server can run as a turn: a user prompt
- * with text, or an approval submission. Reloaded history can also hold
+ * with text, a channel message, or an approval submission. Reloaded history can also hold
  * user-role tool results, which are neither.
  */
 function isTurnRequest({ role, parts }: UIMessage): boolean {
@@ -136,7 +163,8 @@ function isTurnRequest({ role, parts }: UIMessage): boolean {
     parts.some(
       (part) =>
         (part.type === "text" && part.text.length > 0) ||
-        part.type === "data-continue"
+        part.type === "data-continue" ||
+        part.type === CHANNEL_MESSAGE_DATA_PART_TYPE
     )
   )
 }
@@ -239,7 +267,7 @@ export interface ChatSessionPaneProps {
    * Called before sending a message. If provided, receives the message text
    * and should handle sending it (e.g., to a forked session). Returns the
    * new session ID to switch to, or null to cancel.
-   * Used for inbox fork-on-send behavior.
+   * Used for approval fork-on-send behavior.
    */
   onBeforeSend?: (
     messageText: string,
@@ -256,6 +284,10 @@ export interface ChatSessionPaneProps {
    * to send the user's message to the newly forked session.
    */
   pendingMessage?: string
+  /**
+   * Initial text pre-filled in the composer (not auto-sent).
+   */
+  initialInput?: string
   /**
    * Callback when the pending message has been sent.
    * Used to clear the pending message state in the parent.
@@ -312,6 +344,7 @@ export function ChatSessionPane({
   onBeforeSend,
   optimisticBeforeSend = false,
   pendingMessage,
+  initialInput,
   onPendingMessageSent,
   inputDisabled = false,
   inputDisabledPlaceholder,
@@ -337,7 +370,18 @@ export function ChatSessionPane({
     | undefined
   >(undefined)
 
-  const [input, setInput] = useState<string>("")
+  const [input, setInput] = useState<string>(() => initialInput ?? "")
+  const lastAppliedInitialInputRef = useRef<string | undefined>(initialInput)
+  useEffect(() => {
+    if (initialInput === undefined) {
+      lastAppliedInitialInputRef.current = undefined
+      return
+    }
+    if (initialInput !== lastAppliedInitialInputRef.current) {
+      lastAppliedInitialInputRef.current = initialInput
+      setInput(initialInput)
+    }
+  }, [initialInput])
   const [isInputFocused, setIsInputFocused] = useState(false)
   const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const getInputText = useCallback(() => input, [input])
@@ -374,6 +418,9 @@ export function ChatSessionPane({
   const { mcpIntegrations } = useListMcpIntegrations(workspaceId, undefined, {
     enabled: toolsEnabled && sessionMcpEnabled,
   })
+  const { unconfiguredActions } = useUnconfiguredRegistryActions(workspaceId, {
+    enabled: toolsEnabled,
+  })
 
   // Read-only state includes ownership, backend availability, and entitlements.
   const isReadonly = chat ? "is_readonly" in chat && chat.is_readonly : false
@@ -385,17 +432,24 @@ export function ChatSessionPane({
   // Sending, retrying and approving all run the agent. `undefined` means the
   // scopes are still loading, which must not disable anything.
   const cannotExecuteAgents = useScopeCheck("agent:execute") === false
+  const { user } = useAuth()
+  // Labels the sender's own message until history reloads with its author.
+  const authorMetadata = useMemo(
+    () =>
+      user
+        ? {
+            author: {
+              id: user.id,
+              email: user.email,
+              first_name: user.firstName,
+              last_name: user.lastName,
+            },
+          }
+        : undefined,
+    [user]
+  )
   const cannotDecideApprovals =
     !canDecideApprovals || approvalsDisabled || cannotExecuteAgents
-  let readonlyDescription =
-    chat && "user_id" in chat
-      ? "This legacy conversation is read-only."
-      : "This conversation is read-only."
-  if (chat && "spawned_by_session_id" in chat && chat.spawned_by_session_id) {
-    readonlyDescription =
-      "This subagent conversation is read-only. Message the parent conversation instead."
-  }
-
   const uiMessages = useMemo(
     () => (chat?.messages || []).map(toUIMessage),
     [chat?.messages]
@@ -440,6 +494,65 @@ export function ChatSessionPane({
     pageContext,
     resume: resume && !openedToSend.value,
   })
+  // A teammate who joined a private chat makes it shared too (J2).
+  const teammateSent = messages.some((message) => {
+    const metadata = message.metadata
+    const author =
+      metadata && typeof metadata === "object" && "author" in metadata
+        ? metadata.author
+        : null
+    const authorId = getAuthorId(author)
+    return authorId !== null && authorId !== user?.id
+  })
+  // Author labels are noise in a private chat; show them where several people talk.
+  const sharedByType = Boolean(
+    chat &&
+      "entity_type" in chat &&
+      (chat.entity_type === "workflow" ||
+        chat.entity_type === "external_channel" ||
+        ("channel_context" in chat && chat.channel_context))
+  )
+  // A web session is shared while it syncs; the thread names Slack messages' channel.
+  const { sync: channelSync } = useSessionChannelSync(
+    workspaceId,
+    chat && "channel_context" in chat ? chat.id : undefined
+  )
+  const showMessageAuthors =
+    sharedByType || teammateSent || Boolean(channelSync?.enabled)
+  // Execute-only members can open the chat without reading the preset.
+  const canReadAgents = useScopeCheck("agent:read") === true
+  const agentPresetId =
+    chat && "agent_preset_id" in chat ? chat.agent_preset_id : null
+  const { preset: agentPreset } = useAgentPreset(workspaceId, agentPresetId, {
+    enabled: canReadAgents,
+  })
+  // Tool names come from the version the session runs, not the current one.
+  const { presetVersion: agentPresetVersion } = useAgentPresetVersion(
+    workspaceId,
+    agentPresetId,
+    chat && "agent_preset_version_id" in chat
+      ? chat.agent_preset_version_id
+      : null,
+    { enabled: canReadAgents }
+  )
+  const agentName = agentPreset?.name ?? "Agent"
+  const resourceToolNames = useMemo(
+    () => getResourceToolNames(agentPresetVersion ?? agentPreset),
+    [agentPresetVersion, agentPreset]
+  )
+  // Name the missing scope only where it is why a shared session is read-only.
+  let readonlyDescription =
+    cannotExecuteAgents && showMessageAuthors
+      ? AGENT_EXECUTE_REQUIRED_MESSAGE
+      : "This conversation is read-only."
+  if (chat && "user_id" in chat) {
+    readonlyDescription = "This legacy conversation is read-only."
+  }
+  if (chat && "spawned_by_session_id" in chat && chat.spawned_by_session_id) {
+    readonlyDescription =
+      "This subagent conversation is read-only. Message the parent conversation instead."
+  }
+
   const [verbosity] = useChatVerbosityPreference()
   const verbosityPolicy = getChatVerbosityPolicy(verbosity)
   const subagentStreamContext = useMemo(
@@ -471,7 +584,7 @@ export function ChatSessionPane({
     setMessages,
   })
 
-  // Another tab or the Inbox can decide an approval this pane shows as
+  // Another tab or the Sessions page can decide an approval this pane shows as
   // waiting. Poll the session while one waits and the pane is idle, so the
   // decision replaces the stale card through the adoption above.
   const awaitingApproval = useMemo(
@@ -521,9 +634,10 @@ export function ChatSessionPane({
 
     pendingMessageSentRef.current = messageKey
     clearError()
-    sendMessage({ text: pendingMessage })
+    sendMessage({ text: pendingMessage, metadata: authorMetadata })
     onPendingMessageSent?.()
   }, [
+    authorMetadata,
     pendingMessage,
     isReadonly,
     cannotExecuteAgents,
@@ -537,6 +651,19 @@ export function ChatSessionPane({
   // Allow input when ready OR in error state (so user can retry after transient failures)
   const canSubmit = status === "ready" || status === "error"
   const isGeneratingTurn = status === "submitted" || status === "streaming"
+  // A transcript that is only being opened should appear already scrolled to
+  // its end: animate height changes only once a turn has run in this chat, so
+  // late layout (markdown, code blocks) cannot replay a scroll on every open.
+  const [turnStarted, setTurnStarted] = useState({
+    chatId: chat?.id,
+    value: isGeneratingTurn,
+  })
+  if (turnStarted.chatId !== chat?.id) {
+    setTurnStarted({ chatId: chat?.id, value: isGeneratingTurn })
+  } else if (isGeneratingTurn && !turnStarted.value) {
+    setTurnStarted({ chatId: chat?.id, value: true })
+  }
+  const animateResize = turnStarted.value && status !== "streaming"
   const capabilities =
     chat && "capabilities" in chat ? (chat.capabilities ?? {}) : {}
   const { pending, refreshPending, withdraw } = usePendingMessages({
@@ -733,7 +860,7 @@ export function ChatSessionPane({
   const handleSubmitApprovals = useCallback(
     async (decisionPayload: ApprovalDecision[]): Promise<string[]> => {
       if (cannotDecideApprovals || !decisionPayload.length) return []
-      // Another tab or the Inbox may have decided these since this pane last
+      // Another tab or the Sessions page may have decided these since this pane last
       // refreshed, so submit only the decisions the session still waits on.
       const pendingIds = await fetchPendingApprovalIds()
       const decisions = pendingIds
@@ -1095,6 +1222,18 @@ export function ChatSessionPane({
     () => groupThread(transformedMessages),
     [transformedMessages]
   )
+  const reportOutline = useContext(TranscriptOutlineContext)
+  useEffect(() => {
+    // Prompts with nothing visible are not rendered, so they have no target.
+    reportOutline?.(
+      buildTranscriptOutline(
+        threadBlocks.filter(
+          (block) =>
+            block.kind !== "prompt" || messageHasVisibleParts(block.message)
+        )
+      )
+    )
+  }, [reportOutline, threadBlocks])
   // The latest turn's undecided calls, answered from the prompt box.
   const composerApprovals = useMemo(() => {
     const lastBlock = threadBlocks.at(-1)
@@ -1419,6 +1558,7 @@ export function ChatSessionPane({
       clearError()
       sendMessage({
         text: messageText,
+        metadata: authorMetadata,
         ...(message.files?.length ? { files: message.files } : {}),
       })
     } catch (error) {
@@ -1509,9 +1649,18 @@ export function ChatSessionPane({
                   }
                   surface={surface}
                   formsEnabled={formsAccess === "enabled"}
+                  unconfiguredActions={unconfiguredActions}
                   mcpIntegrationsHref={`/workspaces/${workspaceId}/mcp-servers`}
+                  credentialsHref={`/workspaces/${workspaceId}/credentials`}
                 />
               )}
+              {isWorkspaceChat && chat && !isReadonly ? (
+                <SlackSyncButton
+                  workspaceId={workspaceId}
+                  sessionId={chat.id}
+                  disabled={cannotExecuteAgents}
+                />
+              ) : null}
               {!isReadonly && modelInfo ? (
                 <PromptModelIndicator modelInfo={modelInfo} />
               ) : null}
@@ -1595,100 +1744,122 @@ export function ChatSessionPane({
         <div className="flex min-h-0 flex-1 flex-col">
           <Conversation
             className="flex-1"
-            resize={status === "streaming" ? "instant" : "smooth"}
+            resize={animateResize ? "smooth" : "instant"}
+            // Re-pin when the transcript first fills in, so messages that
+            // load after mount also paint at the end.
+            scrollKey={`${chat?.id}:${messages.length > 0}`}
           >
             <ConversationContent className={chatContentCenterClass}>
-              {optimisticMessageText ? (
-                <OptimisticPendingMessage text={optimisticMessageText} />
-              ) : null}
-              {emptyState && isEmptyConversation ? (
-                <div className="flex min-h-[50vh] items-center justify-center">
-                  {emptyState}
-                </div>
-              ) : null}
-              {threadBlocks.map((block, blockIndex) => {
-                if (block.kind === "prompt") {
-                  const { message } = block
-                  if (!messageHasVisibleParts(message)) {
-                    return null
+              <SessionChannelThreadContext.Provider
+                value={channelSync?.thread ?? null}
+              >
+                {optimisticMessageText ? (
+                  <OptimisticPendingMessage text={optimisticMessageText} />
+                ) : null}
+                {emptyState && isEmptyConversation ? (
+                  <div className="flex min-h-[50vh] items-center justify-center">
+                    {emptyState}
+                  </div>
+                ) : null}
+                {threadBlocks.map((block, blockIndex) => {
+                  if (block.kind === "prompt") {
+                    const { message } = block
+                    if (!messageHasVisibleParts(message)) {
+                      return null
+                    }
+                    return (
+                      <div
+                        key={message.id}
+                        data-outline-id={getOutlineId(block)}
+                        className="group relative"
+                      >
+                        <MessageParts
+                          message={message}
+                          status={status}
+                          isLastMessage={message.id === lastMessageId}
+                          turnCancelled={cancelledTurnMessageIds.has(
+                            message.id
+                          )}
+                          interruptedToolCallIds={interruptedToolCallIds}
+                          showAuthor={showMessageAuthors}
+                          currentUserId={user?.id ?? null}
+                        />
+                      </div>
+                    )
                   }
+                  // Keep the latest response's actions visible.
+                  const holdsLatestResponse =
+                    latestResponseIndex >= block.startIndex &&
+                    latestResponseIndex <= block.endIndex
+                  const sourceUrlParts = block.messages.flatMap((message) =>
+                    message.parts.filter((part) => part.type === "source-url")
+                  )
                   return (
-                    <div key={message.id} className="group relative">
-                      <MessageParts
-                        message={message}
-                        status={status}
-                        isLastMessage={message.id === lastMessageId}
-                        turnCancelled={cancelledTurnMessageIds.has(message.id)}
-                        interruptedToolCallIds={interruptedToolCallIds}
-                      />
+                    <div
+                      key={`turn-${block.startIndex}`}
+                      data-outline-id={getOutlineId(block)}
+                      className="group relative"
+                    >
+                      {verbosityPolicy.showSources &&
+                        sourceUrlParts.length > 0 && (
+                          <Sources className="py-1">
+                            <SourcesTrigger count={sourceUrlParts.length} />
+                            <SourcesContent>
+                              {sourceUrlParts.map((part) => (
+                                <Source
+                                  key={part.sourceId}
+                                  href={part.url}
+                                  title={part.title ?? part.url}
+                                />
+                              ))}
+                            </SourcesContent>
+                          </Sources>
+                        )}
+                      <AgentTurnFrame
+                        agentName={showMessageAuthors ? agentName : null}
+                      >
+                        <AgentTurn
+                          messages={block.messages}
+                          startedAt={block.startedAt}
+                          status={status}
+                          isLive={
+                            blockIndex === threadBlocks.length - 1 &&
+                            isGeneratingTurn
+                          }
+                          isSuperseded={blockIndex < threadBlocks.length - 1}
+                          lastMessageId={lastMessageId}
+                          cancelledMessageIds={cancelledTurnMessageIds}
+                          interruptedToolCallIds={interruptedToolCallIds}
+                          showAuthor={showMessageAuthors}
+                          currentUserId={user?.id ?? null}
+                          onSubmitApprovals={
+                            cannotDecideApprovals
+                              ? undefined
+                              : handleSubmitApprovals
+                          }
+                        />
+                      </AgentTurnFrame>
+                      {/* A failed turn's Retry sits with its error below. */}
+                      {holdsLatestResponse && canRetry && !displayedError && (
+                        <RetryAction onRetry={handleRetry} />
+                      )}
                     </div>
                   )
-                }
-                // Keep the latest response's actions visible.
-                const holdsLatestResponse =
-                  latestResponseIndex >= block.startIndex &&
-                  latestResponseIndex <= block.endIndex
-                const sourceUrlParts = block.messages.flatMap((message) =>
-                  message.parts.filter((part) => part.type === "source-url")
-                )
-                return (
-                  <div
-                    key={`turn-${block.startIndex}`}
-                    className="group relative"
-                  >
-                    {verbosityPolicy.showSources &&
-                      sourceUrlParts.length > 0 && (
-                        <Sources className="py-1">
-                          <SourcesTrigger count={sourceUrlParts.length} />
-                          <SourcesContent>
-                            {sourceUrlParts.map((part) => (
-                              <Source
-                                key={part.sourceId}
-                                href={part.url}
-                                title={part.title ?? part.url}
-                              />
-                            ))}
-                          </SourcesContent>
-                        </Sources>
-                      )}
-                    <AgentTurn
-                      messages={block.messages}
-                      startedAt={block.startedAt}
-                      status={status}
-                      isLive={
-                        blockIndex === threadBlocks.length - 1 &&
-                        isGeneratingTurn
-                      }
-                      isSuperseded={blockIndex < threadBlocks.length - 1}
-                      lastMessageId={lastMessageId}
-                      cancelledMessageIds={cancelledTurnMessageIds}
-                      interruptedToolCallIds={interruptedToolCallIds}
-                      onSubmitApprovals={
-                        cannotDecideApprovals
-                          ? undefined
-                          : handleSubmitApprovals
-                      }
-                    />
-                    {/* A failed turn's Retry sits with its error below. */}
-                    {holdsLatestResponse && canRetry && !displayedError && (
-                      <RetryAction onRetry={handleRetry} />
-                    )}
-                  </div>
-                )
-              })}
-              {displayedError && (
-                <TurnErrorLine
-                  error={displayedError}
-                  dropped={lastErrorDisconnected}
-                  // A drop reconnects, so it needs no message to resend.
-                  onRetry={
-                    canRetry && (lastErrorDisconnected || messages.length > 0)
-                      ? handleRetry
-                      : undefined
-                  }
-                />
-              )}
-              {runningLineLabel && <ThinkingLine label={runningLineLabel} />}
+                })}
+                {displayedError && (
+                  <TurnErrorLine
+                    error={displayedError}
+                    dropped={lastErrorDisconnected}
+                    // A drop reconnects, so it needs no message to resend.
+                    onRetry={
+                      canRetry && (lastErrorDisconnected || messages.length > 0)
+                        ? handleRetry
+                        : undefined
+                    }
+                  />
+                )}
+                {runningLineLabel && <ThinkingLine label={runningLineLabel} />}
+              </SessionChannelThreadContext.Provider>
             </ConversationContent>
             <ConversationScrollButton />
           </Conversation>
@@ -1707,7 +1878,9 @@ export function ChatSessionPane({
     <ChatVerbosityContext.Provider value={verbosity}>
       <SubagentStreamContext.Provider value={subagentStreamContext}>
         <ApprovalComposerContext.Provider value={approvalComposerContext}>
-          {conversationView}
+          <ResourceToolNamesContext.Provider value={resourceToolNames}>
+            {conversationView}
+          </ResourceToolNamesContext.Provider>
         </ApprovalComposerContext.Provider>
       </SubagentStreamContext.Provider>
     </ChatVerbosityContext.Provider>
@@ -1959,5 +2132,29 @@ function isShownPart(part: UIMessage["parts"][number]): boolean {
     !part.type.startsWith("data-") ||
     part.type === CANCELLED_DATA_PART_TYPE ||
     part.type === "data-approval-request"
+  )
+}
+
+/** An agent's turn, with its avatar and name where several people talk. */
+function AgentTurnFrame({
+  agentName,
+  children,
+}: {
+  agentName: string | null
+  children: ReactNode
+}) {
+  if (!agentName) return <>{children}</>
+  return (
+    <div className="flex items-start gap-2.5">
+      <MessageAvatar
+        name={agentName}
+        aria-label={agentName}
+        icon={<MousePointerClickIcon className="size-3.5" />}
+      />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="text-sm font-medium leading-6">{agentName}</span>
+        {children}
+      </div>
+    </div>
   )
 }

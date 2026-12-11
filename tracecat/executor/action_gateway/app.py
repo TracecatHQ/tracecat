@@ -25,7 +25,20 @@ from tracecat.api.common import (
     table_row_exception_handler,
     without_inputs,
 )
+from tracecat.auth.credentials import get_bearer_token
 from tracecat.contexts import ctx_role
+from tracecat.db.errors import CONNECTION_LOST_ERRORS
+from tracecat.executor.action_gateway.db_gate import (
+    GatewayAdmissionRefusedError,
+    admission_refused_exception_handler,
+    hold_org_db_session_unit,
+)
+from tracecat.executor.action_gateway.error_tracker import (
+    ACTION_GATEWAY_ERROR_OWNER_HEADER,
+    ACTION_GATEWAY_PLATFORM_ERROR_OWNER,
+    GATEWAY_ADMISSION_REFUSED_SCOPE_KEY,
+    record_platform_gateway_error,
+)
 from tracecat.executor.action_gateway.policy import (
     enforce_agent_script_gateway_access,
 )
@@ -49,6 +62,19 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+def _mark_platform_gateway_response(request: Request, response: Response) -> Response:
+    """Tag Action Gateway 5xx responses as platform-owned and record host attestation."""
+    if response.status_code >= 500 and not request.scope.get(
+        GATEWAY_ADMISSION_REFUSED_SCOPE_KEY
+    ):
+        response.headers[ACTION_GATEWAY_ERROR_OWNER_HEADER] = (
+            ACTION_GATEWAY_PLATFORM_ERROR_OWNER
+        )
+        if token := get_bearer_token(request):
+            record_platform_gateway_error(token)
+    return response
+
+
 async def request_logging_middleware(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
@@ -57,7 +83,7 @@ async def request_logging_middleware(
     started_at = time.perf_counter()
     response: Response | None = None
     try:
-        response = await call_next(request)
+        response = _mark_platform_gateway_response(request, await call_next(request))
         return response
     finally:
         status_code = response.status_code if response is not None else 500
@@ -147,6 +173,9 @@ def _include_internal_routers(app: FastAPI) -> None:
     from tracecat.agent.skill.internal_router import (
         router as internal_agent_skill_router,
     )
+    from tracecat.case_types.internal_router import (
+        router as internal_case_types_router,
+    )
     from tracecat.cases.attachments.internal_router import (
         router as internal_case_attachments_router,
     )
@@ -177,6 +206,7 @@ def _include_internal_routers(app: FastAPI) -> None:
     app.include_router(internal_agent_skill_router)
     app.include_router(internal_case_attachments_router)
     app.include_router(internal_cases_router)
+    app.include_router(internal_case_types_router)
     app.include_router(internal_deduplicate_router)
     app.include_router(internal_case_rows_router)
     app.include_router(internal_case_linked_cases_router)
@@ -211,12 +241,23 @@ def _add_exception_handlers(app: FastAPI) -> None:
     )
     from tracecat.forms.exceptions import FormError, form_error_handler
 
-    app.add_exception_handler(Exception, generic_exception_handler)
+    async def action_gateway_generic_exception_handler(
+        request: Request, exc: Exception
+    ) -> Response:
+        response = await generic_exception_handler(request, exc)
+        return _mark_platform_gateway_response(request, response)
+
+    app.add_exception_handler(Exception, action_gateway_generic_exception_handler)
     app.add_exception_handler(
         AuthPoolExhaustedError,
         auth_pool_exhausted_exception_handler,
     )
-    app.add_exception_handler(DBAPIError, database_exception_handler)
+    app.add_exception_handler(
+        GatewayAdmissionRefusedError,
+        admission_refused_exception_handler,
+    )
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, database_exception_handler)
     app.add_exception_handler(TracecatException, tracecat_exception_handler)
     app.add_exception_handler(TableRowError, table_row_exception_handler)
     app.add_exception_handler(FormError, form_error_handler)
@@ -240,6 +281,8 @@ def create_app(**kwargs) -> FastAPI:
     dependencies = [
         *kwargs.pop("dependencies", ()),
         Depends(enforce_agent_script_gateway_access),
+        # After the policy, so a denied call never takes a unit.
+        Depends(hold_org_db_session_unit),
     ]
     app = FastAPI(
         title="Tracecat Action Gateway",

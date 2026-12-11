@@ -1,0 +1,44 @@
+type: action
+definition:
+  title: List organization structures
+  description: >-
+    Returns the organization's hierarchical structure, including departments and teams, with
+    offset-based pagination. Calls GET /rest/hris/organization_structures. Required token scopes:
+    organizations:read, worker:read.
+  display_group: Deel
+  doc_url: https://developer.deel.com/api/hris-endpoints/organization-structure/get-organization-structures
+  namespace: tools.deel
+  name: list_organization_structures
+  secrets:
+    - name: deel
+      keys: ["DEEL_API_TOKEN"]
+  expects:
+    limit:
+      type: int | None
+      description: >-
+        Return a page of results with given number of records. Maximum: 200.
+      default: null
+    offset:
+      type: int | None
+      description: >-
+        Return a page of results with given number of records.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Deel API host. Defaults to production (https://api.letsdeel.com); use
+        https://api-staging.letsdeel.com for the Deel sandbox.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.deel.base_url || "https://api.letsdeel.com" }}/rest/hris/organization_structures
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.deel.DEEL_API_TOKEN }}
+          Accept: application/json
+        params:
+          limit: ${{ inputs.limit }}
+          offset: ${{ inputs.offset }}
+  returns: ${{ steps.request.result }}

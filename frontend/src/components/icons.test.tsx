@@ -11,6 +11,7 @@ import {
   MicrosoftOutlookIcon,
   OnePasswordIcon,
   providerIcons,
+  SecretIcon,
   SnowflakeIcon,
   secretIcons,
   UDFIcons,
@@ -208,6 +209,38 @@ describe("Fortinet registry icon mappings", () => {
   })
 })
 
+describe("Cribl registry icon mappings", () => {
+  it.each(["tools.cribl", "tools.cribl.list_sources"])(
+    "renders the Cribl mark for %s",
+    (key) => {
+      expect(svgTitle(getIcon(key))).toBe("Cribl")
+    }
+  )
+
+  it("renders the Cribl mark for the cribl provider", () => {
+    const Icon = providerIcons.cribl
+    expect(svgTitle(<Icon />)).toBe("Cribl")
+  })
+})
+
+describe("Sysdig registry icon mappings", () => {
+  it.each(["tools.sysdig", "tools.sysdig.list_events"])(
+    "renders the Sysdig mark for %s",
+    (key) => {
+      expect(svgTitle(getIcon(key))).toBe("Sysdig")
+    }
+  )
+
+  it("renders the Sysdig mark for the sysdig provider", () => {
+    const Icon = providerIcons.sysdig
+    expect(svgTitle(<Icon />)).toBe("Sysdig")
+  })
+
+  it("registers the Sysdig MCP catalog icon", () => {
+    expect(providerIcons.sysdig_mcp).toBeDefined()
+  })
+})
+
 describe("Proofpoint registry icon mappings", () => {
   it.each([
     "tools.proofpoint_tap",
@@ -253,6 +286,19 @@ describe("Socket MCP catalog icon", () => {
   it("resolves the Socket catalog slug to its icon", () => {
     expect(providerIcons.socket_mcp).toBeDefined()
     expect(getMcpProviderIconId("socket-mcp")).toBe("socket_mcp")
+  })
+})
+
+describe("Deel icons", () => {
+  it("resolves the Deel catalog slug to its icon", () => {
+    expect(providerIcons.deel_mcp).toBeDefined()
+    expect(getMcpProviderIconId("deel-mcp")).toBe("deel_mcp")
+  })
+
+  it("registers the Deel mark for actions and secrets", () => {
+    const { container } = render(getIcon("tools.deel.list_people"))
+    expect(container.innerHTML).toContain("fill-[#1B1B1B]")
+    expect(secretIcons.deel).toBeDefined()
   })
 })
 
@@ -349,6 +395,7 @@ describe("icon source identities", () => {
     "tools.slack_sdk",
     "tools.slack_blocks",
     "tools.slack.post_message",
+    "internal.slack.post_message",
   ])("shares the Slack icon with %s", (key) => {
     expect(getIconSource(key)).toBe(getIconSource("tools.slack"))
   })
@@ -371,6 +418,23 @@ describe("icon source identities", () => {
     expect(getIconSource("tools.crowdstrike")).not.toBe(
       getIconSource("tools.splunk")
     )
+  })
+
+  it("reuses the OpenCTI catalog mark for actions and secrets", () => {
+    const catalogIcon = getIconSource("tools.opencti")
+    expect(catalogIcon).toBe(getIconSource("tools.opencti.list_indicators"))
+    expect(catalogIcon).not.toBe(getIconSource("tools"))
+    expect(providerIcons.opencti_mcp).toBeDefined()
+    expect(secretIcons.opencti).toBeDefined()
+  })
+
+  it("reuses the Coralogix catalog mark for actions, provider, and secrets", () => {
+    const catalogIcon = getIconSource("tools.coralogix")
+    expect(catalogIcon).toBe(getIconSource("tools.coralogix.query_dataprime"))
+    expect(catalogIcon).not.toBe(getIconSource("tools"))
+    expect(providerIcons.coralogix).toBeDefined()
+    expect(providerIcons.coralogix_mcp).toBeDefined()
+    expect(secretIcons.coralogix).toBeDefined()
   })
 
   it("reuses the incident.io catalog mark for actions and secrets", () => {
@@ -456,5 +520,42 @@ describe("Core and AI action icon mappings", () => {
     const container = renderIcon(getIcon("core.http_paginate"))
     expect(container.querySelector("svg.lucide-globe")).not.toBeNull()
     expect(container.firstElementChild).toHaveClass("bg-emerald-500/10")
+  })
+})
+
+describe("SecretIcon integration fallbacks", () => {
+  function svgMarkup(element: JSX.Element): string | undefined {
+    return renderIcon(element).querySelector("svg")?.outerHTML
+  }
+
+  it.each([
+    ["virustotal", [], "tools.virustotal"],
+    ["gitlab", [], "tools.gitlab"],
+    ["aws", ["tools.aws_boto3.call_api"], "tools.aws_boto3"],
+    ["wazuh_wui", ["tools.wazuh.run_rootcheck"], "tools.wazuh"],
+  ])(
+    "renders the %s secret with its integration icon",
+    (secretName, actions, iconKey) => {
+      expect(
+        svgMarkup(<SecretIcon secretName={secretName} actions={actions} />)
+      ).toBe(svgMarkup(getIcon(iconKey)))
+    }
+  )
+
+  it("renders the OpenSearch mark for the opensearch secret", () => {
+    expect(svgTitle(<SecretIcon secretName="opensearch" />)).toBe("OpenSearch")
+  })
+
+  it("ignores generic namespace icons for core secrets", () => {
+    const container = renderIcon(
+      <SecretIcon secretName="ssh" actions={["core.ssh.execute_command"]} />
+    )
+    expect(container.querySelector("svg.lucide-key-round")).not.toBeNull()
+  })
+
+  it("prefers dedicated secret badges over action icons", () => {
+    expect(svgMarkup(<SecretIcon secretName="slack" />)).toBe(
+      svgMarkup(secretIcons.slack({}))
+    )
   })
 })

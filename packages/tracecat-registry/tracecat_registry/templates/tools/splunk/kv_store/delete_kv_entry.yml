@@ -20,7 +20,7 @@ definition:
         Example: "5f3a1b2c3d4e5f6a7b8c9d0e"
     base_url:
       type: str | None
-      description: Splunk base URL (e.g. https://localhost:8089 or https://tracecat.splunkcloud.com:8089).
+      description: Splunk base URL (e.g. https://localhost:8089 or https://tracecat.splunkcloud.com:8089). Used only when the `splunk.base_url` workspace variable is not set.
       default: null
     owner:
       type: str
@@ -38,7 +38,7 @@ definition:
     - ref: delete_entry
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.splunk.base_url }}/servicesNS/${{ inputs.owner }}/${{ inputs.app }}/storage/collections/data/${{ inputs.collection }}/${{ inputs.entry_key }}
+        url: ${{ VARS.splunk.base_url || inputs.base_url }}/servicesNS/${{ inputs.owner }}/${{ inputs.app }}/storage/collections/data/${{ inputs.collection }}/${{ inputs.entry_key }}
         method: DELETE
         verify_ssl: ${{ inputs.verify_ssl }}
         headers:

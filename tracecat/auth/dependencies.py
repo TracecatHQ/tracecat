@@ -1,17 +1,21 @@
 import uuid
 from collections.abc import Sequence
-from typing import Annotated, Any
+from typing import Annotated, Any, get_args
 
-from fastapi import Depends, HTTPException, Path, status
+from fastapi import Depends, HTTPException, Path, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.api.common import bootstrap_role
 from tracecat.auth.credentials import (
+    OptionalTracecatApiKeyDep,
+    OptionalUserDep,
     RoleACL,
+    authenticated_user_only,
 )
 from tracecat.auth.enums import AuthType
 from tracecat.auth.types import Role
+from tracecat.db.dependencies import AsyncDBSession
 from tracecat.settings.constants import AUTH_TYPE_TO_SETTING_KEY
 from tracecat.settings.service import get_setting
 
@@ -164,6 +168,27 @@ OrganizationServiceAccountRole = Annotated[
     ),
 ]
 """Dependency for a service-account role at the organization level."""
+
+_service_account_role = get_args(OrganizationServiceAccountRole)[1].dependency
+
+
+async def user_or_service_account_role(
+    request: Request,
+    session: AsyncDBSession,
+    user: OptionalUserDep = None,
+    tracecat_api_key: OptionalTracecatApiKeyDep = None,
+) -> Role:
+    """Accept any signed-in user (with or without an organization), else an
+    organization or workspace service-account API key."""
+    if user is not None:
+        return await authenticated_user_only(user)
+    return await _service_account_role(
+        request=request, session=session, tracecat_api_key=tracecat_api_key
+    )
+
+
+UserOrServiceAccountRole = Annotated[Role, Depends(user_or_service_account_role)]
+"""Dependency for ``AuthenticatedUserOnly`` callers plus service-account API keys."""
 
 
 async def verify_auth_type(

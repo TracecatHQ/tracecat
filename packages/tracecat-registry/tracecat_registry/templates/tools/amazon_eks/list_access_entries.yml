@@ -1,0 +1,62 @@
+type: action
+definition:
+  title: List access entries
+  description: List the access entries of an Amazon EKS cluster.
+  display_group: Amazon EKS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/eks/client/list_access_entries.html
+  namespace: tools.amazon_eks
+  name: list_access_entries
+  expects:
+    clusterName:
+      type: str
+      description: The name of your cluster.
+    associatedPolicyArn:
+      type: str | None
+      description: >-
+        The ARN of an AccessPolicy. When you specify an access policy ARN, only the access
+        entries associated to that access policy are returned.
+      default: null
+    maxResults:
+      type: int | None
+      description: >-
+        The maximum number of results, returned in paginated output. You receive maxResults
+        in a single page, along with a nextToken response element.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        The nextToken value returned from a previous paginated request, where maxResults was
+        used and the results exceeded the value of that parameter. Pagination continues from
+        the end of the previous results that returned the nextToken value.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_access_entries
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: eks
+        method_name: list_access_entries
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          clusterName: ${{ inputs.clusterName }}
+          associatedPolicyArn: ${{ inputs.associatedPolicyArn }}
+          maxResults: ${{ inputs.maxResults }}
+          nextToken: ${{ inputs.nextToken }}
+  returns: ${{ steps.list_access_entries.result }}

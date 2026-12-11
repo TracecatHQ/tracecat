@@ -35,6 +35,16 @@ SeverityType = Literal[
     "other",
 ]
 
+VerdictType = Literal[
+    "unknown",
+    "false_positive",
+    "true_positive",
+    "disregard",
+    "suspicious",
+    "benign",
+    "test",
+]
+
 StatusType = Literal[
     "unknown",
     "new",
@@ -74,8 +84,8 @@ async def aggregate_cases(
             "\n"
             "Fields you can group by:\n"
             "\n"
-            "- Built-in fields: `status`, `priority`, `severity`, and `assignee_id` (a "
-            "user UUID).\n"
+            "- Built-in fields: `status`, `priority`, `severity`, `verdict`, and "
+            "`assignee_id` (a user UUID).\n"
             "- Custom fields: `fields.region`, replacing `region` with a defined field name. URL "
             "fields use the URL, not the display label. LONG_TEXT fields work as text. "
             "Other JSONB fields and MULTI_SELECT fields are unsupported.\n"
@@ -139,6 +149,9 @@ async def aggregate_cases(
             "- Priority, from lowest to highest: `low`, `medium`, `high`, `critical`.\n"
             "- Severity, from lowest to highest: `informational`, `low`, `medium`, "
             "`high`, `critical`, `fatal`.\n"
+            "- Verdict: `unknown`, `false_positive`, `true_positive`, `disregard`, "
+            "`suspicious`, `benign`, `test`. Verdict does not support range "
+            "comparisons; use `is_null` for cases without a verdict.\n"
             "- Priority and severity also accept `unknown` and `other` for equality or "
             "list matching. These values never match a range and cannot be range "
             "boundaries.\n"
@@ -267,6 +280,10 @@ async def create_case(
         StatusType,
         Doc("The status of the case."),
     ] = "unknown",
+    verdict: Annotated[
+        VerdictType | None,
+        Doc("The verdict of the case. Leave unset for no verdict."),
+    ] = None,
     fields: Annotated[
         dict[str, Any] | None,
         Doc("Custom fields for the case."),
@@ -294,11 +311,22 @@ async def create_case(
         str | None,
         Doc(
             "The ID or short ID (e.g. CASE-0042) of a top-level case to create "
-            "this case under as a sub-case. Requires the case add-ons entitlement."
+            "this case under as a sub-case."
+        ),
+    ] = None,
+    case_type: Annotated[
+        str | None,
+        Doc(
+            "Ref of the case type to create the case with. The case gets the "
+            "type's latest version and keeps it: only the type's fields can be "
+            "set and its tasks come from the type. Leave unset for the default "
+            "type."
         ),
     ] = None,
 ) -> types.Case:
     params: dict[str, Any] = {}
+    if case_type is not None:
+        params["case_type"] = case_type
     if summary is not None:
         params["summary"] = summary
     if description is not None:
@@ -309,6 +337,8 @@ async def create_case(
         params["severity"] = severity
     if status is not None:
         params["status"] = status
+    if verdict is not None:
+        params["verdict"] = verdict
     if fields is not None:
         params["fields"] = fields
     if payload is not None:
@@ -355,6 +385,10 @@ async def update_case(
         StatusType | None,
         Doc("The updated status of the case."),
     ] = None,
+    verdict: Annotated[
+        VerdictType | Literal["none"] | None,
+        Doc('The updated verdict of the case. Use "none" to clear the verdict.'),
+    ] = None,
     fields: Annotated[
         dict[str, Any] | None,
         Doc("Updated custom fields for the case."),
@@ -398,6 +432,8 @@ async def update_case(
         client_params["severity"] = severity
     if status is not None:
         client_params["status"] = status
+    if verdict is not None:
+        client_params["verdict"] = None if verdict == "none" else verdict
     if fields is not None:
         # Empty dict or None means fields are not updated
         # You must explicitly set fields to None to remove their values
@@ -561,7 +597,6 @@ async def get_linked_case_rows(
     display_group="Cases",
     description="List the cases that link a table row.",
     namespace="core.cases",
-    required_entitlements=["case_addons"],
 )
 async def list_cases_by_row(
     table_id: Annotated[
@@ -593,6 +628,7 @@ async def list_cases_by_row(
             "updated_at",
             "priority",
             "severity",
+            "verdict",
             "status",
             "tasks",
             "assignee",
@@ -657,6 +693,7 @@ async def list_cases(
             "updated_at",
             "priority",
             "severity",
+            "verdict",
             "status",
             "tasks",
             "assignee",
@@ -843,6 +880,7 @@ async def search_cases(
             "updated_at",
             "priority",
             "severity",
+            "verdict",
             "status",
             "tasks",
             "assignee",
@@ -880,7 +918,10 @@ async def search_cases(
         list[str] | None, Doc("Include requested custom field values.")
     ] = None,
     include_durations: Annotated[bool, Doc("Include duration values.")] = False,
-    include_count: Annotated[bool, Doc("Include exact total_estimate.")] = True,
+    include_count: Annotated[
+        bool,
+        Doc("Include exact total_estimate. Only returned when paginate is true."),
+    ] = True,
     paginate: Annotated[
         bool,
         Doc("If true, return cursor pagination metadata along with items."),
@@ -963,7 +1004,9 @@ async def search_cases(
         params["include_durations"] = True
     if include_payload:
         params["include_payload"] = True
-    if not include_count:
+    # Without paginate only the items are returned, so an exact count would be
+    # computed over every match and discarded.
+    if not include_count or not paginate:
         params["include_count"] = False
     for name, value in (
         ("search_mode", search_mode),
@@ -1029,7 +1072,6 @@ async def list_case_views(
         "duplicates under one primary case. Returns a result for each case."
     ),
     namespace="core.cases",
-    required_entitlements=["case_addons"],
 )
 async def add_sub_cases(
     parent_case_id: Annotated[
@@ -1065,7 +1107,6 @@ async def add_sub_cases(
         "Returns a result for each case."
     ),
     namespace="core.cases",
-    required_entitlements=["case_addons"],
 )
 async def remove_sub_cases(
     case_ids: Annotated[
@@ -1604,4 +1645,78 @@ async def insert_row(
         case_id,
         table_id=table_id,
         row=row,
+    )
+
+
+@registry.register(
+    default_title="List case types",
+    display_group="Cases",
+    description="List the workspace's case types by ref.",
+    namespace="core.cases",
+)
+async def list_case_types(
+    search: Annotated[
+        str | None, Doc("Text matched against the type ref and name.")
+    ] = None,
+    limit: Annotated[int, Doc("Maximum number of case types to return.")] = 20,
+    cursor: Annotated[str | None, Doc("`next_cursor` from a previous page.")] = None,
+) -> dict[str, Any]:
+    return await ctx.cases.aio.list_case_types(
+        search=search, limit=limit, cursor=cursor
+    )
+
+
+@registry.register(
+    default_title="Get case type",
+    display_group="Cases",
+    description=(
+        "Get a case type version: its definition and `eligible_fields`, the "
+        "definitions of the custom fields a case of this type can set."
+    ),
+    namespace="core.cases",
+)
+async def get_case_type(
+    ref: Annotated[
+        str,
+        Doc("The case type ref, or `default` for the built-in default type."),
+    ],
+    version: Annotated[
+        int | None, Doc("The version to read. Defaults to the latest.")
+    ] = None,
+) -> dict[str, Any]:
+    return await ctx.cases.aio.get_case_type(ref, version=version)
+
+
+@registry.register(
+    default_title="Preview case type",
+    display_group="Cases",
+    description=(
+        "Render a saved case type or an unsaved definition without saving "
+        "anything. Returns each title and description as raw and rendered "
+        "text, and the references that do not exist."
+    ),
+    namespace="core.cases",
+)
+async def preview_case_type(
+    ref: Annotated[
+        str | None, Doc("A saved case type to render. Give this or `definition`.")
+    ] = None,
+    version: Annotated[
+        int | None, Doc("Version of the saved type. Defaults to the latest.")
+    ] = None,
+    definition: Annotated[
+        dict[str, Any] | None,
+        Doc("An unsaved definition to render. Give this or `ref`."),
+    ] = None,
+    case_id: Annotated[
+        str | None,
+        Doc(
+            "The ID of a case whose field and linked table values fill the "
+            "expressions. Without it each expression renders as a `{name}` "
+            "placeholder."
+        ),
+    ] = None,
+) -> dict[str, Any]:
+    return await ctx.cases.aio.preview_case_type(
+        ref=ref, version=version, definition=definition, case_id=case_id
     )

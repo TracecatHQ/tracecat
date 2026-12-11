@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect } from "react"
 import {
   type ApiError,
   type TriggerType,
@@ -22,6 +23,7 @@ import {
   type CursorPaginationParams,
   useCursorPagination,
 } from "@/hooks/pagination/use-cursor-pagination"
+import { invalidateOpenCaseActivity } from "@/lib/cases/invalidation"
 import {
   useInfiniteQuery,
   useMutation,
@@ -364,7 +366,7 @@ export function useWorkflowRunMutations() {
           return
         }
         toast({
-          variant: "destructive",
+          variant: "warning",
           title: "Bulk cancel completed with errors",
           description: `${result.success} run(s) canceled, ${result.failed} failed.`,
         })
@@ -407,7 +409,7 @@ export function useWorkflowRunMutations() {
           return
         }
         toast({
-          variant: "destructive",
+          variant: "warning",
           title: "Bulk termination completed with errors",
           description: `${result.success} run(s) terminated, ${result.failed} failed.`,
         })
@@ -456,7 +458,7 @@ export function useWorkflowRunMutations() {
           })
         } else {
           toast({
-            variant: "destructive",
+            variant: "warning",
             title: "Bulk reset completed with errors",
             description: `${failures.length} run(s) failed to reset.`,
           })
@@ -480,32 +482,34 @@ export function useWorkflowRunMutations() {
   }
 }
 
-export function groupWorkflowRunsByStatus(runs: WorkflowRunReadMinimal[]) {
-  const groups: Record<string, WorkflowRunReadMinimal[]> = {
-    RUNNING: [],
-    FAILED: [],
-    CANCELED: [],
-    TERMINATED: [],
-    TIMED_OUT: [],
-    COMPLETED: [],
-    CONTINUED_AS_NEW: [],
-    UNKNOWN: [],
-  }
-
-  for (const run of runs) {
-    const key = run.status ?? "UNKNOWN"
-    if (key in groups) {
-      groups[key].push(run)
-    } else {
-      groups.UNKNOWN.push(run)
-    }
-  }
-
-  return groups
-}
-
 const CASE_TASK_RUNS_PAGE_SIZE = 20
 const CASE_TASK_RUNS_POLL_MS = 5000
+/** How often an open case's activity refreshes while a task's run is live. */
+const CASE_ACTIVITY_REFRESH_MS = 15_000
+/**
+ * How long after a run ends its case activity keeps refreshing: the outcome of
+ * a response action run is recorded on the case up to about 30 seconds later
+ * (see tracecat/response_actions/case_events.py).
+ */
+const RECENT_RUN_MS = 60_000
+
+/**
+ * Until when the runs' case activity should keep refreshing, in epoch
+ * milliseconds: forever while a run is running, else a minute after the last
+ * run ended.
+ */
+function refreshCaseActivityUntil(runs: WorkflowRunReadMinimal[]): number {
+  let until = 0
+  for (const run of runs) {
+    if (run.status === "RUNNING") {
+      return Number.POSITIVE_INFINITY
+    }
+    if (run.close_time) {
+      until = Math.max(until, Date.parse(run.close_time) + RECENT_RUN_MS)
+    }
+  }
+  return until
+}
 
 /** Workflow runs started from a case task, newest first. */
 export function useCaseTaskWorkflowRuns({
@@ -527,15 +531,37 @@ export function useCaseTaskWorkflowRuns({
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) =>
       lastPage.has_more ? (lastPage.next_cursor ?? null) : null,
-    refetchInterval: (query) =>
-      query.state.data?.pages.some((page) =>
-        page.items.some((run) => run.status === "RUNNING")
-      )
-        ? CASE_TASK_RUNS_POLL_MS
-        : false,
+    // Polls for as long as the list is on screen: a run started from the
+    // task row must appear without reopening the drawer.
+    refetchInterval: CASE_TASK_RUNS_POLL_MS,
   })
   const runs: WorkflowRunReadMinimal[] =
     query.data?.pages.flatMap((page) => page.items) ?? []
+  // A run, and later its outcome, is recorded on the task's case. While a run
+  // is live, keep the open case's activity (and durations) current.
+  const queryClient = useQueryClient()
+  // Changes when a run starts or ends, which restarts the timer below.
+  const refreshUntil = refreshCaseActivityUntil(runs)
+  useEffect(() => {
+    if (refreshUntil <= Date.now()) {
+      return
+    }
+    const timer = setInterval(() => {
+      // The runs poll doesn't re-render once a run's minute is up, so the
+      // timer stops itself.
+      if (Date.now() >= refreshUntil) {
+        clearInterval(timer)
+        return
+      }
+      // A hidden tab catches up when it is shown: the case query refetches on
+      // window focus.
+      if (document.hidden) {
+        return
+      }
+      void invalidateOpenCaseActivity(queryClient)
+    }, CASE_ACTIVITY_REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [refreshUntil, queryClient])
   return {
     runs,
     isLoading: query.isLoading,

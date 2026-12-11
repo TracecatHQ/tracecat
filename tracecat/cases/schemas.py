@@ -4,11 +4,12 @@ import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AfterValidator,
     Field,
+    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -24,12 +25,14 @@ from tracecat.cases.dropdowns.schemas import (
 from tracecat.cases.durations.schemas import CaseDurationRead
 from tracecat.cases.enums import (
     CaseCommentAgentInvocationStatus,
+    CaseErrorCode,
     CaseFieldKind,
     CaseFieldReadType,
     CasePriority,
     CaseSeverity,
     CaseStatus,
     CaseTaskStatus,
+    CaseVerdict,
     MentionTargetType,
 )
 from tracecat.cases.rows.schemas import CaseTableRowRead
@@ -47,6 +50,7 @@ from tracecat.identifiers.workflow import (
 )
 from tracecat.query.aggregations import AggregationSpec
 from tracecat.query.filters import Filter
+from tracecat.response_actions.refs import ResponseActionIdentifier
 from tracecat.tables.common import parse_postgres_default
 from tracecat.tables.enums import SqlType
 
@@ -153,6 +157,7 @@ class CaseReadMinimal(Schema):
     status: CaseStatus
     priority: CasePriority
     severity: CaseSeverity
+    verdict: CaseVerdict | None = None
     assignee: UserRead | None = None
     tags: list[CaseTagRead] = Field(default_factory=list)
     dropdown_values: list[CaseDropdownValueRead]
@@ -177,8 +182,62 @@ class CaseStatusGroupCounts(Schema):
 
 
 class CaseSearchAggregateRead(Schema):
-    total: int
-    status_groups: CaseStatusGroupCounts
+    total: int = Field(
+        description=(
+            "Number of matching cases. When capped is true, more cases match "
+            "and this is the cap."
+        )
+    )
+    status_groups: CaseStatusGroupCounts | None = Field(
+        description="Matching cases per status. Null when capped is true."
+    )
+    capped: bool = Field(
+        default=False,
+        description=(
+            "True when a keyword search matched more cases than the count cap "
+            "(10,000), so counting stopped there."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def per_status_counts_unless_capped(self) -> Self:
+        """A capped count has no per-status counts; an exact one has them."""
+        if self.capped != (self.status_groups is None):
+            raise ValueError("status_groups must be null exactly when capped")
+        return self
+
+
+CASE_TYPE_NAME_MAX_LENGTH = 64
+CaseTypeIcon = Annotated[
+    str, StringConstraints(max_length=255, pattern=r"^lucide:[a-z0-9-]+$")
+]
+CaseTypeIconColor = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
+CASE_TYPE_ICON_DOC = (
+    "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`."
+)
+CASE_TYPE_ICON_COLOR_DOC = "Hex color of the icon, such as `#ef4444`."
+
+
+class CaseTypeRef(Schema):
+    """The type of a case."""
+
+    ref: str = Field(description="`default` for a case with no case type.")
+    name: str
+    version: int
+    icon: CaseTypeIcon | None = Field(default=None, description=CASE_TYPE_ICON_DOC)
+    icon_color: CaseTypeIconColor | None = Field(
+        default=None, description=CASE_TYPE_ICON_COLOR_DOC
+    )
+
+
+DEFAULT_CASE_TYPE = CaseTypeRef(ref="default", name="Default", version=1)
+
+
+class CaseTaskGroupRead(Schema):
+    """The case type task group a task belongs to."""
+
+    index: int = Field(description="Position of the group in the case type.")
+    title: str = Field(description="Group title with expressions rendered.")
 
 
 class CaseRead(Schema):
@@ -190,6 +249,7 @@ class CaseRead(Schema):
     status: CaseStatus
     priority: CasePriority
     severity: CaseSeverity
+    verdict: CaseVerdict | None = None
     description: str
     fields: list[CaseFieldRead]
     assignee: UserRead | None = None
@@ -199,6 +259,10 @@ class CaseRead(Schema):
     rows: list[CaseTableRowRead] = Field(default_factory=list)
     parent: CaseParentRead | None = None
     num_sub_cases: int
+    case_type: CaseTypeRef = Field(
+        default=DEFAULT_CASE_TYPE,
+        description="The case's type, pinned to the version it was created with.",
+    )
 
 
 class CaseCreate(Schema):
@@ -207,6 +271,7 @@ class CaseCreate(Schema):
     status: CaseStatus
     priority: CasePriority
     severity: CaseSeverity
+    verdict: CaseVerdict | None = None
     fields: dict[str, Any] | None = None
     # Write payload field for persisted per-case dropdown selections.
     # Search filters use the `dropdown` query parameter in routes.
@@ -217,6 +282,14 @@ class CaseCreate(Schema):
         default=None,
         description="Create the case as a sub-case of this top-level case.",
     )
+    case_type: str | None = Field(
+        default=None,
+        description=(
+            "Ref of the case type to create the case with. The case gets the "
+            "type's latest version and keeps it. Omit or `default` for the "
+            "default type."
+        ),
+    )
 
 
 class CaseUpdate(Schema):
@@ -225,6 +298,9 @@ class CaseUpdate(Schema):
     status: CaseStatus | None = None
     priority: CasePriority | None = None
     severity: CaseSeverity | None = None
+    verdict: CaseVerdict | None = Field(
+        default=None, description="Set to null to clear the verdict."
+    )
     fields: dict[str, Any] | None = None
     # Same persisted write payload shape as create; values here set/clear
     # dropdown selections for this case.
@@ -314,7 +390,10 @@ def _normalize_case_field_read_type(raw_type: Any) -> CaseFieldReadType:
 class CaseFieldReadMinimal(Schema):
     """Minimal read model for a case field."""
 
-    id: str
+    id: str = Field(description="Alias of `name`, kept for backwards compatibility.")
+    name: str = Field(
+        description="Field name: the case column name used to create, update, and reference the field."
+    )
     display_name: str
     type: CaseFieldReadType
     description: str
@@ -358,6 +437,7 @@ class CaseFieldReadMinimal(Schema):
         return cls.model_validate(
             {
                 "id": column["name"],
+                "name": column["name"],
                 "display_name": display_name,
                 "type": read_type,
                 "description": column.get("comment") or "",
@@ -399,7 +479,7 @@ class CaseFieldUpdate(CustomFieldUpdate):
 
     @model_validator(mode="before")
     @classmethod
-    def reject_kind_updates(cls, data: Any) -> Any:
+    def reject_kind_updates(cls, data: object) -> object:
         """Reject create-only kind updates."""
         if isinstance(data, dict) and "kind" in data:
             raise ValueError("Case field kind can only be set when creating a field")
@@ -425,6 +505,13 @@ class CaseCommentWorkflowRead(Schema):
     workflow_id: uuid.UUID | None = None
     title: str
     alias: str | None = None
+    action_name: str | None = Field(
+        default=None,
+        description=(
+            "Registry action the comment ran instead of a workflow. Its run "
+            "has no workflow to open."
+        ),
+    )
     wf_exec_id: str | None = None
     status: CaseCommentWorkflowStatus
 
@@ -486,7 +573,17 @@ CASE_COMMENT_MAX_LENGTH = 25_000
 class CaseCommentCreate(Schema):
     content: str = Field(default=..., max_length=CASE_COMMENT_MAX_LENGTH)
     parent_id: uuid.UUID | None = Field(default=None)
-    workflow_id: AnyWorkflowID | None = Field(default=None)
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None,
+        description="Workflow to run. It must be a response action.",
+    )
+    response_action_id: ResponseActionIdentifier | None = Field(
+        default=None,
+        description=(
+            "Ref or ID of the response action to run. Takes precedence over "
+            "workflow_id."
+        ),
+    )
 
     @field_validator("content")
     @classmethod
@@ -495,8 +592,12 @@ class CaseCommentCreate(Schema):
 
     @model_validator(mode="after")
     def validate_content(self) -> CaseCommentCreate:
-        """Allow an empty body only when the comment runs a workflow."""
-        if not self.content and self.workflow_id is None:
+        """Allow an empty body only when the comment runs a response action."""
+        if (
+            not self.content
+            and self.workflow_id is None
+            and self.response_action_id is None
+        ):
             raise ValueError("Comment content cannot be blank")
         return self
 
@@ -533,7 +634,22 @@ class CaseTaskRead(Schema):
     status: CaseTaskStatus
     assignee: UserRead | None = None
     workflow_id: WorkflowIDShort | None
+    response_action_id: uuid.UUID | None = None
+    action_name: str | None = Field(
+        default=None,
+        description="Registry action the task runs, when its response action is an action.",
+    )
     default_trigger_values: dict[str, Any] | None = None
+    position: int | None = Field(
+        default=None,
+        description=(
+            "Order of a task that comes from the case's type. Null for a task "
+            "of a default-type case."
+        ),
+    )
+    group: CaseTaskGroupRead | None = Field(
+        default=None, description="Case type task group the task belongs to."
+    )
 
     @field_validator("workflow_id", mode="before")
     @classmethod
@@ -550,7 +666,17 @@ class CaseTaskCreate(Schema):
     priority: CasePriority = Field(default=CasePriority.UNKNOWN)
     status: CaseTaskStatus = Field(default=CaseTaskStatus.TODO)
     assignee_id: uuid.UUID | None = Field(default=None)
-    workflow_id: AnyWorkflowID | None = Field(default=None)
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None,
+        description="Workflow to attach. It must be a response action.",
+    )
+    response_action_id: ResponseActionIdentifier | None = Field(
+        default=None,
+        description=(
+            "Ref or ID of the response action to attach. Takes precedence over "
+            "workflow_id."
+        ),
+    )
     default_trigger_values: dict[str, Any] | None = Field(default=None)
 
 
@@ -560,7 +686,17 @@ class CaseTaskUpdate(Schema):
     priority: CasePriority | None = Field(default=None)
     status: CaseTaskStatus | None = Field(default=None)
     assignee_id: uuid.UUID | None = Field(default=None)
-    workflow_id: AnyWorkflowID | None = Field(default=None)
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None,
+        description="Workflow to attach. It must be a response action.",
+    )
+    response_action_id: ResponseActionIdentifier | None = Field(
+        default=None,
+        description=(
+            "Ref or ID of the response action to attach. Takes precedence over "
+            "workflow_id."
+        ),
+    )
     default_trigger_values: dict[str, Any] | None = Field(default=None)
 
 
@@ -586,6 +722,7 @@ class InternalCaseData(Schema):
     priority: CasePriority
     severity: CaseSeverity
     status: CaseStatus
+    verdict: CaseVerdict | None = None
     payload: dict[str, Any] | None
     assignee_id: uuid.UUID | None
     workspace_id: uuid.UUID
@@ -614,3 +751,25 @@ class InternalCaseCommentData(Schema):
     user_id: uuid.UUID | None = None
     last_edited_at: datetime | None = None
     deleted_at: datetime | None = None
+
+
+class ClosureRequirementsDetail(Schema):
+    """Structured detail when a case lacks fields or dropdowns required on closure."""
+
+    code: Literal[CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET] = Field(
+        default=CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET
+    )
+    missing_fields: list[str] = Field(default_factory=list)
+    missing_dropdowns: list[str] = Field(default_factory=list)
+
+
+class SubCaseClosureRequirementsDetail(Schema):
+    """Structured detail when a sub-case lacks fields required to close with its parent."""
+
+    code: Literal[CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET] = Field(
+        default=CaseErrorCode.CLOSURE_REQUIREMENTS_NOT_MET
+    )
+    case_id: str
+    case_short_id: str
+    missing_fields: list[str] = Field(default_factory=list)
+    missing_dropdowns: list[str] = Field(default_factory=list)

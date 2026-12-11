@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -14,6 +14,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from tracecat.agent.channel_notifier import RunUpdate
+from tracecat.agent.common.exceptions import AgentToolResolutionError
 from tracecat.agent.common.stream_types import UnifiedStreamEvent
 from tracecat.agent.common.types import (
     MCPHttpServerConfig,
@@ -31,10 +32,19 @@ from tracecat.agent.error_policy import (
     registry_lock_invalid_data,
     tenant_entitlement_denied,
 )
+from tracecat.agent.mcp.discovery_cache import (
+    UserMCPDiscoveryCacheKey,
+    build_user_mcp_discovery_cache_key,
+)
 from tracecat.agent.mcp.internal_tools import (
     BUILDER_BUNDLED_ACTIONS,
     BUILDER_INTERNAL_TOOL_NAMES,
     get_builder_internal_tool_definitions,
+)
+from tracecat.agent.mcp.plugin_tools import (
+    SessionPluginGrant,
+    is_superseded,
+    session_plugin_grant,
 )
 from tracecat.agent.mcp.stdio_runner import (
     stdio_mcp_tool_definition,
@@ -45,12 +55,20 @@ from tracecat.agent.mcp.utils import (
     REGISTRY_MCP_SERVER_NAME,
     normalize_mcp_tool_name,
 )
+from tracecat.agent.preset.tool_policy import PresetToolPolicyService
+from tracecat.agent.resources.exceptions import ResourceToolError
+from tracecat.agent.resources.kinds import granted_actions
+from tracecat.agent.resources.policy import resource_tool_approvals
+from tracecat.agent.resources.tools import ResourceToolBuild, build_resource_tools
+from tracecat.agent.resources.types import ResourceBinding, ResourceToolGrant
 from tracecat.agent.schemas import ToolFilters
 from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.tokens import InternalToolContext, UserMCPServerClaim
 from tracecat.agent.tools import build_agent_tools
 from tracecat.auth.types import Role
+from tracecat.authz.scopes import backfill_legacy_role_scopes
 from tracecat.common import all_activities
+from tracecat.concurrency import gather_or_cancel
 from tracecat.contexts import ctx_role
 from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
@@ -60,6 +78,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.logger import logger
+from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.runtime.errors import (
@@ -67,9 +86,19 @@ from tracecat.runtime.errors import (
     RuntimeErrorClassification,
     RuntimeErrorKind,
 )
-from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat.temporal.errors import (
+    raise_application_error_from_classification,
+    raise_wrapped_application_error,
+)
+from tracecat_ee.agent.http_mcp_compile import (
+    HTTPMCPCompileCoordinator,
+    build_http_mcp_compile_coordinator,
+    integration_updated_at,
+    resolve_http_refs_by_integration_id,
+)
 
 if TYPE_CHECKING:
+    from tracecat.db.models import MCPIntegration
     from tracecat.integrations.schemas import MCPToolSummary
 
 
@@ -82,6 +111,12 @@ class BuildToolDefsArgs(BaseModel):
     """User-defined MCP server configurations to discover tools from."""
     internal_tool_context: InternalToolContext | None = None
     """Context for internal tools (e.g., preset_id for builder assistant)."""
+    resource_bindings: list[ResourceBinding] | None = None
+    """Bound resources to generate pinned resource tools for."""
+    session_id: uuid.UUID | None = None
+    """The root agent's session, which plugins grant internal tools by.
+    Unset for subagent scopes, which get no plugin tools but drop the root's
+    superseded namespaces."""
     fail_on_mcp_discovery_error: bool = False
     """If true, fail closed when configured user MCP tools cannot be discovered."""
     include_stdio_mcp_servers: bool = False
@@ -102,6 +137,12 @@ class BuildAgentScopeToolDefsArgs(BaseModel):
     """User-defined MCP server configurations to discover tools from."""
     internal_tool_context: InternalToolContext | None = None
     """Context for internal tools (e.g., preset_id for builder assistant)."""
+    resource_bindings: list[ResourceBinding] | None = None
+    """Bound resources to generate pinned resource tools for."""
+    session_id: uuid.UUID | None = None
+    """The root agent's session, which plugins grant internal tools by.
+    Unset for subagent scopes, which get no plugin tools but drop the root's
+    superseded namespaces."""
     fail_on_mcp_discovery_error: bool = False
     """If true, fail closed when configured user MCP tools cannot be discovered."""
     include_stdio_mcp_servers: bool = False
@@ -124,6 +165,16 @@ class BuildToolDefsResult(BaseModel):
     """Effective tool approval policy for the compiled scope."""
     tool_tunnels: dict[str, str] | None = None
     """Tunnel name by registry action for the compiled scope's tools."""
+    resource_grants: dict[str, ResourceToolGrant] | None = None
+    """Grants for the generated resource tools in ``tool_definitions``.
+
+    Mint these as ``resource_grants``, never as allowed actions.
+    """
+
+    def allowed_actions(self) -> list[str]:
+        """Tool names a token may run as actions: everything but resource tools."""
+        grants = self.resource_grants or {}
+        return [name for name in self.tool_definitions if name not in grants]
 
 
 class BuildAgentToolDefsArgs(BaseModel):
@@ -140,6 +191,8 @@ class ToolApprovalPayload(BaseModel):
     tool_name: str
     args: dict[str, Any] | str | None = None
     metadata: dict[str, Any] | None = None
+    # Overrides the batch's preset; set for a subagent's call under its root.
+    agent_preset_id: uuid.UUID | None = None
 
 
 class ExecuteRemoteMCPToolArgs(BaseModel):
@@ -152,6 +205,8 @@ class PersistApprovalsActivityInputs(BaseModel):
     role: Role
     session_id: uuid.UUID
     approvals: list[ToolApprovalPayload]
+    # From the run's args, never the session row: a preset switch must not move it.
+    agent_preset_id: uuid.UUID | None = None
     # Pushed once the requests are durable; the notifier reads them.
     channel_updates: list[RunUpdate] = Field(default_factory=list)
 
@@ -364,6 +419,50 @@ async def _build_stdio_mcp_tool_definitions(
     )
 
 
+async def _resource_tool_scope(
+    bindings: list[ResourceBinding],
+    *,
+    role: Role,
+    tool_approvals: Mapping[str, bool],
+) -> tuple[ResourceToolBuild, dict[str, bool]]:
+    """Build pinned resource tools and the approval rules they add."""
+    if role.workspace_id is None:
+        raise_application_error_from_classification(
+            agent_preparation_failed(retryable=False)
+        )
+    try:
+        # The tools run as a service principal; grant only actions the invoker
+        # could execute itself. Roles from older histories carry no scopes.
+        scopes = backfill_legacy_role_scopes(role).scopes or frozenset()
+        build = await build_resource_tools(
+            bindings, workspace_id=role.workspace_id, scopes=scopes
+        )
+    except ResourceToolError as e:
+        raise_application_error_from_classification(
+            RuntimeErrorClassification.user(
+                kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+                message=str(e),
+                retry_disposition=RetryDisposition.NON_RETRYABLE,
+            ),
+            {"code": e.code},
+        )
+    async with PresetToolPolicyService.with_session(role=role) as policy:
+        approval_defaults = await policy.registry_approval_defaults(
+            granted_actions(build.grants)
+        )
+    return build, resource_tool_approvals(
+        build.grants, tool_approvals, approval_defaults
+    )
+
+
+async def _plugin_grant_or_empty(
+    role: Role, session_id: uuid.UUID | None
+) -> SessionPluginGrant:
+    if session_id is None:
+        return SessionPluginGrant()
+    return await session_plugin_grant(role, session_id)
+
+
 class AgentActivities:
     """Activities for agent execution."""
 
@@ -375,6 +474,8 @@ class AgentActivities:
         args: BuildAgentScopeToolDefsArgs,
         *,
         role: Role,
+        plugin_grant: SessionPluginGrant,
+        http_mcp_coordinator: HTTPMCPCompileCoordinator | None = None,
     ) -> BuildToolDefsResult:
         if any(is_http_mcp_server(server) for server in args.mcp_servers or ()):
             # Authored approval rules may still use an HTTP integration's old
@@ -424,12 +525,33 @@ class AgentActivities:
                 if action not in actions_to_build:
                     actions_to_build.append(action)
 
+        tool_tunnels = dict(args.tool_tunnels or {})
+        if superseded := plugin_grant.superseded_namespaces:
+            # A plugin connection replaces these; the preset keeps its selection.
+            actions_to_build = [
+                action
+                for action in actions_to_build
+                if not is_superseded(action, superseded)
+            ]
+            tool_tunnels = {
+                tool: tunnel
+                for tool, tunnel in tool_tunnels.items()
+                if not is_superseded(tool, superseded)
+            }
+
         try:
             result = await build_agent_tools(
                 namespaces=args.tool_filters.namespaces,
                 actions=actions_to_build if actions_to_build else None,
                 tool_approvals=args.tool_approvals,
             )
+            # Resource tools own this namespace; tokens refuse such actions.
+            if reserved := frozenset(
+                tool.name
+                for tool in result.tools
+                if reserved_tool_namespace(tool.name) is ReservedToolNamespace.RESOURCE
+            ):
+                raise AgentToolResolutionError(failed_custom_actions=reserved)
         except ValueError as e:
             raise_application_error_from_classification(agent_tool_build_failure(e))
         # Convert to dict[str, MCPToolDefinition] keyed by canonical action name
@@ -447,6 +569,17 @@ class AgentActivities:
             if tool.requires_approval:
                 effective_tool_approvals.setdefault(tool.name, True)
 
+        resource_grants: dict[str, ResourceToolGrant] = {}
+        if args.resource_bindings:
+            resource_build, resource_approvals = await _resource_tool_scope(
+                args.resource_bindings,
+                role=role,
+                tool_approvals=effective_tool_approvals,
+            )
+            defs.update(resource_build.definitions)
+            resource_grants = resource_build.grants
+            effective_tool_approvals.update(resource_approvals)
+
         # Add internal tools for builder assistant
         allowed_internal_tools: list[str] | None = None
         if is_builder:
@@ -459,6 +592,14 @@ class AgentActivities:
                 tool_count=len(internal_defs),
                 tools=list(internal_defs.keys()),
             )
+        for plugin_tool in plugin_grant.tools:
+            defs[plugin_tool.name] = plugin_tool.definition
+            allowed_internal_tools = [
+                *(allowed_internal_tools or []),
+                plugin_tool.name,
+            ]
+            if plugin_tool.requires_approval:
+                effective_tool_approvals.setdefault(plugin_tool.name, True)
 
         # Discover user MCP tools if configured
         user_mcp_claims: list[UserMCPServerClaim] | None = None
@@ -525,71 +666,99 @@ class AgentActivities:
                         continue
                     configs_with_integration_id.append((hydrated, integration_id))
                     integration_id_by_server_name[hydrated["name"]] = integration_id
+            integrations: dict[uuid.UUID, MCPIntegration] = {}
             tool_policies_by_integration_id: dict[
                 uuid.UUID, dict[str, MCPToolSummary]
             ] = {}
             if configs_with_integration_id:
-                async with AgentPresetService.with_session(role=role) as svc:
-                    # One workspace-scoped read serves policy, address and
-                    # credentials for every server in this compile.
-                    integrations = await svc.load_mcp_integrations(
-                        {i for _, i in configs_with_integration_id}
+                if http_mcp_coordinator is not None:
+                    loaded_meta = await http_mcp_coordinator.load_integrations()
+                    integrations = loaded_meta.integrations
+                    tool_policies_by_integration_id = (
+                        loaded_meta.tool_policies_by_integration_id
                     )
-                    tool_policies_by_integration_id = svc.mcp_tool_policies(
-                        integrations.values()
-                    )
-                    # Address, route and credentials all come from the
-                    # integration row, as they do at execution. A stale or
-                    # edited payload can't send fresh credentials to an old
-                    # URL, or go direct by dropping ``tunnel_id``.
-                    try:
-                        refs = svc.mcp_integration_refs(
-                            [str(i) for _, i in configs_with_integration_id],
-                            integrations,
+                    http_ref_by_integration_id = loaded_meta.http_ref_by_integration_id
+                    resolvable_ids = list(
+                        dict.fromkeys(
+                            integration_id
+                            for _, integration_id in configs_with_integration_id
+                            if str(integration_id) in http_ref_by_integration_id
                         )
-                    except TracecatValidationError:
-                        refs = None
-                    http_ref_by_integration_id = {
-                        ref_id: ref
-                        for ref in refs or []
-                        if is_http_mcp_server(ref) and (ref_id := ref.get("id"))
-                    }
-                    for hydrated, integration_id in configs_with_integration_id:
-                        ref = http_ref_by_integration_id.get(str(integration_id))
-                        if ref is None:
-                            unusable_servers[hydrated["name"]] = (
-                                f"MCP integration for server {hydrated['name']!r} "
-                                "was not found in this workspace"
+                    )
+                    # Resolve this scope's integrations sequentially so a single
+                    # scope holds at most one outer DB session at a time (leaving
+                    # pool headroom for nested OAuth token refreshes), while
+                    # independent scopes still resolve concurrently in parallel.
+                    secrets_by_integration_id = {}
+                    for integration_id in resolvable_ids:
+                        secrets_by_integration_id[
+                            integration_id
+                        ] = await http_mcp_coordinator.resolve_integration_secrets(
+                            integration_id
+                        )
+                else:
+                    async with AgentPresetService.with_session(role=role) as svc:
+                        integrations = await svc.load_mcp_integrations(
+                            {i for _, i in configs_with_integration_id}
+                        )
+                        tool_policies_by_integration_id = svc.mcp_tool_policies(
+                            integrations.values()
+                        )
+                        http_ref_by_integration_id = (
+                            resolve_http_refs_by_integration_id(
+                                svc,
+                                [i for _, i in configs_with_integration_id],
+                                integrations,
                             )
-                            continue
-                        hydrated["url"] = ref["url"]
-                        if (transport := ref.get("transport")) is not None:
-                            hydrated["transport"] = transport
-                        else:
-                            hydrated.pop("transport", None)
-                        if (timeout := ref.get("timeout")) is not None:
-                            hydrated["timeout"] = timeout
-                        else:
-                            hydrated.pop("timeout", None)
-                        if tunnel_id := ref.get("tunnel_id"):
-                            hydrated["tunnel_id"] = tunnel_id
-                        else:
-                            hydrated.pop("tunnel_id", None)
-                        # Only credentials resolved below may reach the URL.
-                        hydrated.pop("headers", None)
-                        try:
-                            secrets = await svc.resolve_loaded_mcp_integration_secrets(
-                                integrations[integration_id]
-                            )
-                        except (ValueError, MCPSecretResolutionError):
-                            secrets = None
-                        if secrets:
-                            hydrated["headers"] = secrets
+                        )
+                        secrets_by_integration_id = {}
+                        for _, integration_id in configs_with_integration_id:
+                            if (
+                                str(integration_id) not in http_ref_by_integration_id
+                                or integration_id in secrets_by_integration_id
+                            ):
+                                continue
+                            try:
+                                secrets = (
+                                    await svc.resolve_loaded_mcp_integration_secrets(
+                                        integrations[integration_id]
+                                    )
+                                )
+                            except (ValueError, MCPSecretResolutionError):
+                                secrets = None
+                            secrets_by_integration_id[integration_id] = secrets
+
+                for hydrated, integration_id in configs_with_integration_id:
+                    ref = http_ref_by_integration_id.get(str(integration_id))
+                    if ref is None:
+                        unusable_servers[hydrated["name"]] = (
+                            f"MCP integration for server {hydrated['name']!r} "
+                            "was not found in this workspace"
+                        )
+                        continue
+                    hydrated["url"] = ref["url"]
+                    if (transport := ref.get("transport")) is not None:
+                        hydrated["transport"] = transport
+                    else:
+                        hydrated.pop("transport", None)
+                    if (timeout := ref.get("timeout")) is not None:
+                        hydrated["timeout"] = timeout
+                    else:
+                        hydrated.pop("timeout", None)
+                    if tunnel_id := ref.get("tunnel_id"):
+                        hydrated["tunnel_id"] = tunnel_id
+                    else:
+                        hydrated.pop("tunnel_id", None)
+                    # Only credentials resolved below may reach the URL.
+                    hydrated.pop("headers", None)
+                    if secrets := secrets_by_integration_id.get(integration_id):
+                        hydrated["headers"] = dict(secrets)
 
             # Tunneled servers get a short-lived gateway proxy for discovery.
             # It is dropped with the hydrated configs and never crosses the
             # Temporal boundary. A tunnel that cannot be used fails closed.
             reachable_servers: list[MCPHttpServerConfig] = []
+            cache_keys: dict[str, UserMCPDiscoveryCacheKey] = {}
             for hydrated in hydrated_servers:
                 if reason := unusable_servers.get(hydrated["name"]):
                     if args.fail_on_mcp_discovery_error:
@@ -602,14 +771,25 @@ class AgentActivities:
                     continue
                 if tunnel_id_str := hydrated.get("tunnel_id"):
                     try:
-                        if role.workspace_id is None or role.organization_id is None:
-                            raise ValueError("MCP tunnels require a workspace role")
-                        hydrated["tunnel_proxy"] = await resolve_mcp_tunnel_proxy(
-                            workspace_id=role.workspace_id,
-                            organization_id=role.organization_id,
-                            tunnel_id=uuid.UUID(tunnel_id_str),
-                            subject=f"mcp_integration:{hydrated.get('id', '')}",
-                        )
+                        if http_mcp_coordinator is not None:
+                            hydrated[
+                                "tunnel_proxy"
+                            ] = await http_mcp_coordinator.resolve_tunnel_proxy(
+                                tunnel_id=uuid.UUID(tunnel_id_str),
+                                subject=f"mcp_integration:{hydrated.get('id', '')}",
+                            )
+                        else:
+                            if (
+                                role.workspace_id is None
+                                or role.organization_id is None
+                            ):
+                                raise ValueError("MCP tunnels require a workspace role")
+                            hydrated["tunnel_proxy"] = await resolve_mcp_tunnel_proxy(
+                                workspace_id=role.workspace_id,
+                                organization_id=role.organization_id,
+                                tunnel_id=uuid.UUID(tunnel_id_str),
+                                subject=f"mcp_integration:{hydrated.get('id', '')}",
+                            )
                     except (ValueError, MCPConfigurationError) as e:
                         if args.fail_on_mcp_discovery_error:
                             raise
@@ -619,12 +799,26 @@ class AgentActivities:
                             error=str(e),
                         )
                         continue
+                if (
+                    integration_id := integration_id_by_server_name.get(
+                        hydrated["name"]
+                    )
+                ) is not None and (
+                    integration := integrations.get(integration_id)
+                ) is not None:
+                    cache_keys[hydrated["name"]] = build_user_mcp_discovery_cache_key(
+                        workspace_id=role.workspace_id,
+                        integration_id=integration_id,
+                        updated_at=integration_updated_at(integration),
+                        config=hydrated,
+                    )
                 reachable_servers.append(hydrated)
 
             try:
                 user_mcp_tools = await discover_user_mcp_tools(
                     reachable_servers,
                     fail_on_error=args.fail_on_mcp_discovery_error,
+                    cache_keys=cache_keys or None,
                 )
                 # Add user MCP tools to definitions, honoring stored policy:
                 # disabled or missing tools are dropped, approval-gated tools
@@ -763,19 +957,20 @@ class AgentActivities:
         registry_action_names = {
             name
             for name in defs.keys()
-            if not name.startswith("mcp__") and not name.startswith("internal.")
-        }
+            if not name.startswith("mcp__") and reserved_tool_namespace(name) is None
+        } | granted_actions(resource_grants)
         try:
             async with RegistryLockService.with_session() as lock_service:
                 registry_lock = await lock_service.resolve_lock_with_bindings(
                     registry_action_names
                 )
         except BuiltinRegistryHasNoSelectionError as e:
-            raise ApplicationError(
-                str(e),
-                e.detail,
-                type=e.__class__.__name__,
-            ) from e
+            raise_wrapped_application_error(
+                e,
+                fallback_classification=agent_preparation_failed(e, retryable=True),
+                details=(e.detail,),
+                include_implicit_context=False,
+            )
         except EntitlementRequired as e:
             raise_application_error_from_classification(
                 tenant_entitlement_denied(e),
@@ -787,14 +982,14 @@ class AgentActivities:
                 e.detail,
             )
         except RegistryLockInvalidDataError as e:
-            raise_application_error_from_classification(
-                registry_lock_invalid_data(e),
-                e.detail,
+            raise_wrapped_application_error(
+                e,
+                fallback_classification=registry_lock_invalid_data(e),
+                details=(e.detail,),
+                include_implicit_context=False,
             )
 
-        if unknown_tunnel_tools := sorted(
-            set(args.tool_tunnels or {}) - registry_tool_names
-        ):
+        if unknown_tunnel_tools := sorted(set(tool_tunnels) - registry_tool_names):
             raise_application_error_from_classification(
                 RuntimeErrorClassification.user(
                     kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
@@ -813,7 +1008,8 @@ class AgentActivities:
             user_mcp_claims=user_mcp_claims,
             allowed_internal_tools=allowed_internal_tools,
             tool_approvals=effective_tool_approvals or None,
-            tool_tunnels=args.tool_tunnels or None,
+            tool_tunnels=tool_tunnels or None,
+            resource_grants=resource_grants or None,
         )
 
     @activity.defn
@@ -823,7 +1019,14 @@ class AgentActivities:
     ) -> BuildToolDefsResult:
         # Set role context for services that require organization context
         ctx_role.set(args.role)
+        return await self.build_tool_definitions_with_grant(
+            args, await _plugin_grant_or_empty(args.role, args.session_id)
+        )
 
+    async def build_tool_definitions_with_grant(
+        self, args: BuildToolDefsArgs, plugin_grant: SessionPluginGrant
+    ) -> BuildToolDefsResult:
+        """Build the root scope from a plugin grant the caller already resolved."""
         return await self._build_scope_tool_definitions(
             BuildAgentScopeToolDefsArgs(
                 scope="root",
@@ -832,10 +1035,12 @@ class AgentActivities:
                 tool_tunnels=args.tool_tunnels,
                 mcp_servers=args.mcp_servers,
                 internal_tool_context=args.internal_tool_context,
+                resource_bindings=args.resource_bindings,
                 fail_on_mcp_discovery_error=args.fail_on_mcp_discovery_error,
                 include_stdio_mcp_servers=args.include_stdio_mcp_servers,
             ),
             role=args.role,
+            plugin_grant=plugin_grant,
         )
 
     @activity.defn
@@ -846,17 +1051,43 @@ class AgentActivities:
         # Compile all agent scopes in one activity while preserving partitioned
         # outputs for MCP tokens, approvals, user MCP claims, and registry locks.
         ctx_role.set(args.role)
-        results: dict[str, BuildToolDefsResult] = {}
-        for scope in args.scopes:
-            if scope.scope in results:
-                raise_application_error_from_classification(
-                    agent_preparation_failed(retryable=False)
-                )
-            results[scope.scope] = await self._build_scope_tool_definitions(
-                scope,
-                role=args.role,
+        if len({scope.scope for scope in args.scopes}) != len(args.scopes):
+            raise_application_error_from_classification(
+                agent_preparation_failed(retryable=False)
             )
 
+        root_session_id = next(
+            (scope.session_id for scope in args.scopes if scope.session_id), None
+        )
+        root_grant = await _plugin_grant_or_empty(args.role, root_session_id)
+        # Subagents get no plugin tools, but drop what the root's connection supersedes.
+        subagent_grant = SessionPluginGrant(
+            superseded_namespaces=root_grant.superseded_namespaces
+        )
+
+        http_mcp_coordinator = build_http_mcp_compile_coordinator(
+            args.scopes,
+            role=args.role,
+        )
+        try:
+            compiled = await gather_or_cancel(
+                *(
+                    self._build_scope_tool_definitions(
+                        scope,
+                        role=args.role,
+                        plugin_grant=root_grant if scope.session_id else subagent_grant,
+                        http_mcp_coordinator=http_mcp_coordinator,
+                    )
+                    for scope in args.scopes
+                )
+            )
+        finally:
+            if http_mcp_coordinator is not None:
+                http_mcp_coordinator.clear_secrets()
+        results = {
+            scope.scope: scope_result
+            for scope, scope_result in zip(args.scopes, compiled, strict=True)
+        }
         return BuildAgentToolDefsResult(scopes=results)
 
     @activity.defn

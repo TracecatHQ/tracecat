@@ -49,7 +49,10 @@ import {
 } from "@/client"
 import { AgentApprovalsDialog } from "@/components/agents/agent-approvals-dialog"
 import { AgentDeleteDescription } from "@/components/agents/agent-preset-delete-dialog"
-import { AgentSlackBadges } from "@/components/agents/agent-slack-badges"
+import {
+  AgentSlackBadges,
+  type SlackPlacement,
+} from "@/components/agents/agent-slack-badges"
 import { AgentWorkflowBadges } from "@/components/agents/agent-workflow-badges"
 import { OverflowTooltipList } from "@/components/agents/overflow-tooltip-list"
 import {
@@ -82,6 +85,7 @@ import { JsonViewWithControls } from "@/components/json-viewer"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner, Spinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
+import { BuiltinReadinessBadge } from "@/components/onboarding/builtin-readiness-badge"
 import { RowTimestamps } from "@/components/timestamps"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -163,7 +167,6 @@ import {
   matchesAgentCatalogFilters,
 } from "@/lib/agent-catalog-filters"
 import { buildDuplicateAgentPresetPayload } from "@/lib/agent-presets"
-import type { SlackPlacement } from "@/lib/agent-slack-placements"
 import type { AgentSessionWithStatus, AgentStatusTone } from "@/lib/agents"
 import {
   compareAgentStatusPriority,
@@ -1803,7 +1806,7 @@ function AgentCatalogRow({
       <ContextMenuTrigger asChild>
         <div
           className={cn(
-            "group/item flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
+            "group/item group/row flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
             isContextMenuOpen && "bg-muted/70"
           )}
         >
@@ -1828,23 +1831,39 @@ function AgentCatalogRow({
                 <AgentSlackBadges placements={slackPlacements} />
                 <AgentWorkflowBadges workflows={workflows} />
                 <div className="flex shrink-0 items-center gap-1">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Badge
-                        variant="secondary"
-                        className="h-5 shrink-0 gap-1 px-2 text-[10px] font-normal"
-                      >
-                        <ProviderIcon
-                          providerId={getModelProviderIconId(
-                            item.model_provider
-                          )}
-                          className="size-3 rounded-none bg-transparent p-0 [&>svg]:size-full [&>svg]:rounded-none [&>svg]:bg-transparent"
-                        />
-                        {item.model_name}
-                      </Badge>
-                    </TooltipTrigger>
-                    <TooltipContent>{item.model_provider}</TooltipContent>
-                  </Tooltip>
+                  {item.inherit_default_model ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Badge
+                          variant="secondary"
+                          className="h-5 shrink-0 gap-1 px-2 text-[10px] font-normal"
+                        >
+                          Workspace default
+                        </Badge>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        Uses the workspace default model
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : item.model_name && item.model_provider ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Badge
+                          variant="secondary"
+                          className="h-5 shrink-0 gap-1 px-2 text-[10px] font-normal"
+                        >
+                          <ProviderIcon
+                            providerId={getModelProviderIconId(
+                              item.model_provider
+                            )}
+                            className="size-3 rounded-none bg-transparent p-0 [&>svg]:size-full [&>svg]:rounded-none [&>svg]:bg-transparent"
+                          />
+                          {item.model_name}
+                        </Badge>
+                      </TooltipTrigger>
+                      <TooltipContent>{item.model_provider}</TooltipContent>
+                    </Tooltip>
+                  ) : null}
                   {defaultAgentActions.presetId === item.id ? (
                     <Badge
                       variant="outline"
@@ -1865,6 +1884,7 @@ function AgentCatalogRow({
               </div>
             </div>
           </button>
+          <BuiltinReadinessBadge resourceType="agent_preset" id={item.id} />
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-52">
@@ -2355,6 +2375,7 @@ export function AgentsDashboard() {
         slug: preset.slug,
         description: preset.description,
         use_in_chat: preset.use_in_chat,
+        inherit_default_model: preset.inherit_default_model,
         model_provider: preset.model_provider,
         model_name: preset.model_name,
         tool_summary: preset.tool_summary,
