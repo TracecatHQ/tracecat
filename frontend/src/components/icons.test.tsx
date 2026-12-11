@@ -391,6 +391,18 @@ describe("Palo Alto Networks registry icon mappings", () => {
   )
 })
 
+describe("Atlassian Admin icon mappings", () => {
+  it("renders the Atlassian mark for its tool namespace", () => {
+    const Icon = UDFIcons["tools.atlassian_admin"]
+    expect(svgTitle(<Icon />)).toBe("Atlassian")
+  })
+
+  it("renders the Atlassian mark for the atlassian_admin secret", () => {
+    const Icon = secretIcons.atlassian_admin
+    expect(svgTitle(<Icon />)).toBe("Atlassian")
+  })
+})
+
 describe("OAuth provider and credential icons", () => {
   const providerCases: [providerId: string, title: string][] = [
     ["databricks", "Databricks"],

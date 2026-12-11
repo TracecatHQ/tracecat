@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Poll audit log events
+  description: "Returns a paginated list of audit logs events for an organization. Use this endpoint to retrieve events in a simple, paginated manner with time-based filtering; for more advanced filtering use `query_audit_log_events`."
+  display_group: Atlassian Admin
+  doc_url: https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/#api-v1-orgs-orgid-events-stream-get
+  namespace: tools.atlassian_admin
+  name: poll_audit_log_events
+  secrets:
+    - name: atlassian_admin
+      keys: ["ATLASSIAN_ADMIN_API_KEY"]
+  expects:
+    orgId:
+      type: str
+      description: "Your organization has a unique ID. Find this ID in your Atlassian Administration URL or when you create your API key."
+    cursor:
+      type: str | None
+      description: "Sets the starting point for the page of results to return. Can be used when last page is reached to poll for new events. The sort order is maintained in the cursor across requests."
+      default: null
+    from:
+      type: str | None
+      description: "The earliest date and time of the event represented as a UNIX epoch time in milliseconds."
+      default: null
+    to:
+      type: str | None
+      description: "The latest date and time of the event represented as a UNIX epoch time in milliseconds."
+      default: null
+    limit:
+      type: int | None
+      description: "The maximum number of events to return per page. Default 200."
+      default: null
+    sortOrder:
+      type: str | None
+      description: "The order used to sort events by processing time: `asc` or `desc`. Defaults to ascending."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.atlassian.com/admin/v1/orgs/${{ FN.url_encode(inputs.orgId) }}/events-stream
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.atlassian_admin.ATLASSIAN_ADMIN_API_KEY }}
+          Accept: application/json
+        params:
+          cursor: ${{ inputs.cursor }}
+          "from": ${{ inputs.from }}
+          "to": ${{ inputs.to }}
+          limit: ${{ inputs.limit }}
+          sortOrder: ${{ inputs.sortOrder }}
+  returns: ${{ steps.request.result }}

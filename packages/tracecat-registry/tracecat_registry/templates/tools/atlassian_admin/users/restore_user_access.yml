@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Restore user access
+  description: "Restore a user's access in a directory to let them access apps again. They regain their roles and group memberships from before their access was suspended."
+  display_group: Atlassian Admin
+  doc_url: https://developer.atlassian.com/cloud/admin/organization/rest/api-group-users/#api-v2-orgs-orgid-directories-directoryid-users-accountid-restore-post
+  namespace: tools.atlassian_admin
+  name: restore_user_access
+  secrets:
+    - name: atlassian_admin
+      keys: ["ATLASSIAN_ADMIN_API_KEY"]
+  expects:
+    orgId:
+      type: str
+      description: "Your organization has a unique ID. Find this ID in your Atlassian Administration URL or when you create your API key."
+    directoryId:
+      type: str
+      description: "A directory has a unique ID. Use the `get_directories` action to find the directory ID."
+    accountId:
+      type: str
+      description: "Every user has a unique ID. Use the `get_managed_accounts` action to find a user's account ID."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.atlassian.com/admin/v2/orgs/${{ FN.url_encode(inputs.orgId) }}/directories/${{ FN.url_encode(inputs.directoryId) }}/users/${{ FN.url_encode(inputs.accountId) }}/restore
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.atlassian_admin.ATLASSIAN_ADMIN_API_KEY }}
+          Accept: application/json
+  returns: ${{ steps.request.result }}

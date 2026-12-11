@@ -1,0 +1,76 @@
+type: action
+definition:
+  title: Query audit log events
+  description: "Returns a filtered list of audit log events for an organization. Use this endpoint for more granular and detailed querying. To paginate through all events, use `poll_audit_log_events`."
+  display_group: Atlassian Admin
+  doc_url: https://developer.atlassian.com/cloud/admin/organization/rest/api-group-events/#api-v1-orgs-orgid-events-get
+  namespace: tools.atlassian_admin
+  name: query_audit_log_events
+  secrets:
+    - name: atlassian_admin
+      keys: ["ATLASSIAN_ADMIN_API_KEY"]
+  expects:
+    orgId:
+      type: str
+      description: "Your organization has a unique ID. Find this ID in your Atlassian Administration URL or when you create your API key."
+    cursor:
+      type: str | None
+      description: "Sets the starting point for the page of results to return."
+      default: null
+    q:
+      type: str | None
+      description: "Single query term for searching events."
+      default: null
+    from:
+      type: str | None
+      description: "The earliest date and time of the event represented as a UNIX epoch time in milliseconds."
+      default: null
+    to:
+      type: str | None
+      description: "The latest date and time of the event represented as a UNIX epoch time in milliseconds."
+      default: null
+    action:
+      type: str | None
+      description: "A query filter that returns events of a specific action type. Use the event actions endpoint to list action types."
+      default: null
+    actor:
+      type: str | None
+      description: "A query filter that returns events by one or more specific actors. Comma-separate multiple account IDs."
+      default: null
+    ip:
+      type: str | None
+      description: "A query filter that returns events by one or more specific ip addresses. Comma-separate multiple addresses."
+      default: null
+    product:
+      type: str | None
+      description: "A query filter that returns events by one or more specific products. Comma-separate multiple values from `bitbucket`, `confluence`, `guard_detect`, `jira`, `loom`."
+      default: null
+    location:
+      type: str | None
+      description: "A query filter that returns events by one or more specific locations. Of format: [ { \"city\": \"<CityName>\", \"countryName\": \"<CountryName>\" }, ... ]"
+      default: null
+    limit:
+      type: int | None
+      description: "The maximum number of events to return per page. Default 30, maximum 500."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.atlassian.com/admin/v1/orgs/${{ FN.url_encode(inputs.orgId) }}/events
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.atlassian_admin.ATLASSIAN_ADMIN_API_KEY }}
+          Accept: application/json
+        params:
+          cursor: ${{ inputs.cursor }}
+          q: ${{ inputs.q }}
+          "from": ${{ inputs.from }}
+          "to": ${{ inputs.to }}
+          action: ${{ inputs.action }}
+          actor: ${{ inputs.actor }}
+          ip: ${{ inputs.ip }}
+          product: ${{ inputs.product }}
+          location: ${{ inputs.location }}
+          limit: ${{ inputs.limit }}
+  returns: ${{ steps.request.result }}

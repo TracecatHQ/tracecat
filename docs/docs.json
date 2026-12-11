@@ -246,6 +246,7 @@
               "tools/amazon_s3",
               "tools/ansible",
               "tools/anyrun",
+              "tools/atlassian_admin",
               "tools/aws_auto_scaling",
               "tools/aws_boto3",
               "tools/aws_cloudtrail",
