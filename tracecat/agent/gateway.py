@@ -850,7 +850,12 @@ class TracecatCallbackHandler(CustomLogger):
         )
         data.update(model_settings)
         if call_type == "anthropic_messages":
-            send_reasoning_level_as_provider_parameter(data, provider)
+            target_model = creds.get("AWS_FOUNDATION_MODEL_ID") or creds.get(
+                "AZURE_MODEL_ID"
+            )
+            send_reasoning_level_as_provider_parameter(
+                data, provider, target_model=target_model
+            )
 
         if provider == CUSTOM_MODEL_PROVIDER_SLUG:
             # Custom providers expose the OpenAI-compatible protocol. Make the
@@ -1208,6 +1213,8 @@ def _inject_provider_credentials(
             )
             if inference_profile_id := creds.get("AWS_INFERENCE_PROFILE_ID"):
                 data["model"] = f"{bedrock_prefix}/{inference_profile_id}"
+                if foundation_id := creds.get("AWS_FOUNDATION_MODEL_ID"):
+                    data["base_model"] = foundation_id
             elif model_id := creds.get("AWS_MODEL_ID"):
                 data["model"] = f"{bedrock_prefix}/{model_id}"
             else:
@@ -1251,6 +1258,10 @@ def _inject_provider_credentials(
             data["api_base"] = base
             data["api_version"] = version
             data["model"] = f"azure/{deployment}"
+            if (azure_model_id := creds.get("AZURE_MODEL_ID")) and (
+                azure_model_id != deployment
+            ):
+                data["base_model"] = f"azure/{azure_model_id}"
 
         case "azure_ai":
             base = creds.get("AZURE_API_BASE")

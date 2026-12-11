@@ -9,6 +9,7 @@ from tracecat.agent.access.schemas import (
     WorkspaceAgentModelAccessUpdate,
 )
 from tracecat.agent.access.service import AgentModelAccessService
+from tracecat.agent.catalog.cloud_resolution import resolve_cloud_customer_model_id
 from tracecat.agent.catalog.schemas import (
     AgentCatalogCreate,
     AgentCatalogListResponse,
@@ -112,7 +113,13 @@ async def create_catalog_entry(
     assert role.organization_id is not None  # OrgUserRole guarantees this
     catalog_service = AgentCatalogService(session=session)
     access_service = AgentModelAccessService(session=session, role=role)
-    metadata = params.model_dump(exclude={"model_provider", "model_name"})
+    metadata = await resolve_cloud_customer_model_id(
+        session,
+        role=role,
+        model_provider=params.model_provider,
+        metadata=params.model_dump(exclude={"model_provider", "model_name"}),
+        model_name=params.model_name,
+    )
     try:
         row = await catalog_service.create_catalog_entry(
             org_id=role.organization_id,
@@ -158,7 +165,14 @@ async def update_catalog_entry(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
-    metadata = params.model_dump(exclude={"model_provider"}, exclude_unset=True)
+    raw_metadata = params.model_dump(exclude={"model_provider"}, exclude_unset=True)
+    metadata = await resolve_cloud_customer_model_id(
+        session,
+        role=role,
+        model_provider=params.model_provider,
+        metadata=raw_metadata,
+        model_name=row.model_name,
+    )
     try:
         updated = await service.update_catalog_entry(
             row,

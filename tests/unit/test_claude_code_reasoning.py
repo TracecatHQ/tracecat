@@ -430,6 +430,35 @@ _MANAGED_CASES = [
         id="bedrock-deepseek-high",
     ),
     pytest.param(
+        "bedrock",
+        "prod-nova-profile",
+        {
+            "AWS_INFERENCE_PROFILE_ID": (
+                "arn:aws:bedrock:us-east-1:000000000000:"
+                "application-inference-profile/synthetic-nova"
+            ),
+            "AWS_FOUNDATION_MODEL_ID": "amazon.nova-2-lite-v1:0",
+        },
+        ReasoningLevel.LOW,
+        {
+            "additionalModelRequestFields": {
+                "reasoningConfig": {"type": "enabled", "maxReasoningEffort": "low"}
+            }
+        },
+        id="bedrock-app-profile-arn-nova-low",
+    ),
+    pytest.param(
+        "azure_openai",
+        "custom-prod-gpt54",
+        {
+            "AZURE_DEPLOYMENT_NAME": "my-custom-prod-deployment",
+            "AZURE_MODEL_ID": "gpt-5.4",
+        },
+        ReasoningLevel.OFF,
+        {"reasoning_effort": "none"},
+        id="azure-openai-resolved-custom-deployment-off",
+    ),
+    pytest.param(
         "openrouter", "google/gemini-2.5-pro", None, ReasoningLevel.LOW,
         {"reasoning": {"effort": "low"}},
         id="openrouter-low",
