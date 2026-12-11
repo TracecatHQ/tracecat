@@ -1,0 +1,10 @@
+{"provider": {"name":"Moark","api":"https://moark.com/v1","has_logo":true}, "models": [
+{"id":"DeepSeek-V4-Flash","base_model":"deepseek/deepseek-v4-flash","price":{"input_cost_per_token":5e-7,"output_cost_per_token":5e-7},"supports_structured_output":true},
+{"id":"DeepSeek-V4-Pro","base_model":"deepseek/deepseek-v4-pro","price":{"input_cost_per_token":1.8e-6,"output_cost_per_token":3.6e-6},"supports_structured_output":true},
+{"id":"GLM-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":1.2e-6,"output_cost_per_token":4.18e-6},"supports_structured_output":true},
+{"id":"Kimi-K2.6","base_model":"moonshotai/kimi-k2.6","price":{"input_cost_per_token":9.8e-7,"output_cost_per_token":4e-6},"supports_structured_output":true},
+{"id":"MiniMax-M2.7","base_model":"minimax/MiniMax-M2.7","price":{"input_cost_per_token":2.9e-7,"output_cost_per_token":1.2e-6}},
+{"id":"Qwen3.6-Flash","base_model":"alibaba/qwen3.6-flash","price":{"input_cost_per_token":1.8e-7,"output_cost_per_token":1.03e-6},"supports_structured_output":true},
+{"id":"deepseek-v4-flash-0731","base_model":"deepseek/deepseek-v4-flash-0731","price":{"input_cost_per_token":1.5e-7,"output_cost_per_token":3e-7},"supports_structured_output":true},
+{"id":"kimi-k3","base_model":"moonshotai/kimi-k3","price":{"input_cost_per_token":3e-6,"output_cost_per_token":0.000015},"supports_structured_output":true}
+]}

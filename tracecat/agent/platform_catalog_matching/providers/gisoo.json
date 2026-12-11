@@ -1,0 +1,18 @@
+{"provider": {"name":"Gisoo","api":"https://gisoo.pro/api/v1","has_logo":true}, "models": [
+{"id":"alibaba/glm-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":1.96e-6,"output_cost_per_token":6.16e-6},"reasoning_levels":["low","high"]},
+{"id":"claude-fable-5-1","base_model":"anthropic/claude-fable-5-1","price":{"input_cost_per_token":0.000014,"cache_read_input_token_cost":3.5e-7,"output_cost_per_token":0.00007},"reasoning_levels":["low","medium","high"]},
+{"id":"claude-haiku-5-5","base_model":"anthropic/claude-haiku-5-5","price":{"input_cost_per_token":1.4e-7,"cache_read_input_token_cost":1.4e-8,"output_cost_per_token":7e-7},"reasoning_levels":["low","medium","high"]},
+{"id":"claude-opus-5-5","base_model":"anthropic/claude-opus-5-5","price":{"input_cost_per_token":5.6e-6,"cache_read_input_token_cost":2.8e-7,"output_cost_per_token":0.000028},"reasoning_levels":["low","medium","high"]},
+{"id":"claude-sonnet-5-5","base_model":"anthropic/claude-sonnet-5-5","price":{"input_cost_per_token":2.8e-6,"cache_read_input_token_cost":2.8e-7,"output_cost_per_token":0.000014},"reasoning_levels":["low","medium","high"]},
+{"id":"deepseek-v4-pro","base_model":"deepseek/deepseek-v4-pro","price":{"input_cost_per_token":1.848e-6,"cache_read_input_token_cost":6.16e-8,"output_cost_per_token":5.544e-6},"reasoning_levels":["low","high"]},
+{"id":"gemini-3.1-pro-preview","base_model":"google/gemini-3.1-pro-preview","price":{"input_cost_per_token":2.8e-6,"cache_read_input_token_cost":2.8e-7,"output_cost_per_token":0.0000168},"reasoning_levels":["low","medium","high"]},
+{"id":"gemini-3.5-flash-lite","base_model":"google/gemini-3.5-flash-lite","price":{"input_cost_per_token":4.2e-7,"cache_read_input_token_cost":4.2e-8,"output_cost_per_token":3.5e-6},"reasoning_levels":["minimal","low","medium","high"]},
+{"id":"gemini-3.8-flash","base_model":"google/gemini-3.8-flash","price":{"input_cost_per_token":1.05e-6,"cache_read_input_token_cost":1.05e-7,"output_cost_per_token":5.25e-6},"reasoning_levels":["low","medium","high"]},
+{"id":"gemini-4-argon","base_model":"google/gemini-4-argon","price":{"input_cost_per_token":2.8e-6,"cache_read_input_token_cost":1.4e-7,"output_cost_per_token":0.000014},"reasoning_levels":["low","medium","high"]},
+{"id":"gpt-4.1","base_model":"openai/gpt-4.1","price":{"input_cost_per_token":2.8e-6,"cache_read_input_token_cost":7e-7,"output_cost_per_token":0.0000112}},
+{"id":"gpt-5-mini","base_model":"openai/gpt-5-mini","price":{"input_cost_per_token":3.5e-7,"cache_read_input_token_cost":3.5e-8,"output_cost_per_token":2.8e-6},"reasoning_levels":["minimal","low","medium","high"]},
+{"id":"gpt-5.6-luna","base_model":"openai/gpt-5.6-luna","price":{"input_cost_per_token":2.8e-7,"cache_read_input_token_cost":2.8e-8,"output_cost_per_token":1.68e-6},"reasoning_levels":["low","medium","high"]},
+{"id":"gpt-5.6-sol","base_model":"openai/gpt-5.6-sol","price":{"input_cost_per_token":5.6e-6,"cache_read_input_token_cost":5.6e-7,"output_cost_per_token":0.000028},"reasoning_levels":["low","medium","high"]},
+{"id":"gpt-5.6-terra","base_model":"openai/gpt-5.6-terra","price":{"input_cost_per_token":2.8e-6,"cache_read_input_token_cost":2.8e-7,"output_cost_per_token":0.0000168},"reasoning_levels":["low","medium","high"]},
+{"id":"gpt-6-astra","base_model":"openai/gpt-6-astra","price":{"input_cost_per_token":0.000014,"cache_read_input_token_cost":1.4e-6,"output_cost_per_token":0.00007},"reasoning_levels":["low","medium","high"]}
+]}

@@ -17,9 +17,9 @@ repos:
         exclude: ^deployments/helm/.*/templates/
       # Bundled provider logos are byte-for-byte copies of models.dev's.
       - id: end-of-file-fixer
-        exclude: ^tracecat/agent/platform_catalog_matching/
+        exclude: ^tracecat/agent/platform_catalog_matching/logos/
       - id: trailing-whitespace
-        exclude: (\.patch$|^tracecat/agent/platform_catalog_matching/)
+        exclude: (\.patch$|^tracecat/agent/platform_catalog_matching/logos/)
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.15.0
     hooks:

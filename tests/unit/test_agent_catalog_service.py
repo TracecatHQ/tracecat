@@ -954,7 +954,7 @@ async def test_resolve_model_replacement_leaves_non_retired_and_org_rows(
     deprecated = _catalog(
         None,
         "anthropic",
-        "claude-sonnet-4-5",
+        "claude-sonnet-4-6",
         metadata={
             "lifecycle": {
                 "retires_on": "2999-01-01",
@@ -976,7 +976,7 @@ async def test_resolve_model_replacement_leaves_non_retired_and_org_rows(
     service.logger = MagicMock()
     role = _user_role(svc_organization.id)
 
-    for model_name in ("claude-sonnet-4-5", "claude-sonnet-5-5", "not-in-catalog"):
+    for model_name in ("claude-sonnet-4-6", "claude-sonnet-5-5", "not-in-catalog"):
         assert (
             await service.resolve_model_replacement(
                 role=role,
@@ -987,7 +987,7 @@ async def test_resolve_model_replacement_leaves_non_retired_and_org_rows(
             is None
         )
     assert service.logger.warning.call_args.args[0] == (
-        "Model claude-sonnet-4-5 is deprecated and retires on 2999-01-01"
+        "Model claude-sonnet-4-6 is deprecated and retires on 2999-01-01"
     )
     for catalog_id in (org_row.id, None):
         assert (
@@ -1191,7 +1191,7 @@ async def test_resolve_model_replacement_reads_only_what_the_status_needs(
     reads_setting: bool,
     looks_up_replacement: bool,
 ) -> None:
-    row = _catalog(None, "openai", "gpt-5.1-codex-max", metadata=metadata)
+    row = _catalog(None, "openai", "gpt-5.4", metadata=metadata)
     session.add(row)
     await session.commit()
     service = AgentCatalogService(session=session)
@@ -1203,7 +1203,7 @@ async def test_resolve_model_replacement_reads_only_what_the_status_needs(
     await service.resolve_model_replacement(
         role=_user_role(svc_organization.id),
         model_provider="openai",
-        model_name="gpt-5.1-codex-max",
+        model_name="gpt-5.4",
         catalog_id=row.id,
     )
 

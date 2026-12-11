@@ -1,0 +1,4 @@
+{"provider": {"name":"Subconscious","api":"https://api.subconscious.dev/v1","has_logo":true}, "models": [
+{"id":"subconscious/deepseek-v4.1-flash-marathon","base_model":"deepseek/deepseek-v4.1-flash","price":{"input_cost_per_token":1.4e-7,"cache_read_input_token_cost":2.8e-9,"output_cost_per_token":2.8e-7},"name":"DeepSeek V4.1 Flash Marathon","context_window":5000000,"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
+{"id":"subconscious/glm-5.3-marathon","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":1.4e-6,"cache_read_input_token_cost":2.6e-7,"output_cost_per_token":4.4e-6},"name":"GLM-5.3 Marathon","context_window":5000000,"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]}
+]}

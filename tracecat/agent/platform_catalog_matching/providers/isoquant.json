@@ -1,0 +1,4 @@
+{"provider": {"name":"Isoquant","api":"https://api.isoquant.ai/v1","has_logo":true}, "models": [
+{"id":"deepseek-v4.1-flash-1017-fast","base_model":"deepseek/deepseek-v4.1-flash-1017","price":{"input_cost_per_token":3.5e-8,"cache_read_input_token_cost":5e-9,"output_cost_per_token":3.7e-7},"name":"DeepSeek V4.1 Flash 1017 Fast","context_window":1048576,"output_limit":943718,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["off","low","high"],"default_reasoning_level":"high"},
+{"id":"glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":7e-8,"cache_read_input_token_cost":2.5e-8,"output_cost_per_token":1.5e-7},"context_window":1048576,"input_modalities":["text","image/jpeg","image/png"],"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["low","high","max"],"default_reasoning_level":"max"}
+]}

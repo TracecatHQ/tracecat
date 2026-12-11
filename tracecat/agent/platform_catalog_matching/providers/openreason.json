@@ -1,0 +1,5 @@
+{"provider": {"name":"OpenReason","api":"https://api.openreason.app/v1","has_logo":true}, "models": [
+{"id":"deepseek-ai/deepseek-v4-flash-0731","base_model":"deepseek/deepseek-v4-flash-0731","price":{"input_cost_per_token":1.371e-7,"output_cost_per_token":2.743e-7},"supports_structured_output":true,"reasoning_levels":["off","minimal","low","medium","high","xhigh","max"]},
+{"id":"moonshotai/kimi-k2.7-code","base_model":"moonshotai/kimi-k2.7-code","price":{"input_cost_per_token":1.0022e-6,"output_cost_per_token":4.22e-6},"input_modalities":["text","image/jpeg","image/png","image/gif","image/webp","image/bmp","image/heic","image/heif"],"supports_structured_output":true,"reasoning_levels":["off","high"]},
+{"id":"openai/gpt-oss-120b","base_model":"openai/gpt-oss-120b","price":{"input_cost_per_token":1.055e-7,"output_cost_per_token":4.22e-7},"supports_structured_output":true,"reasoning_levels":["low","medium","high"]}
+]}

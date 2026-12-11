@@ -1,0 +1,5 @@
+{"provider": {"name":"JoinGonka","api":"https://gate.joingonka.ai/v1","has_logo":true}, "models": [
+{"id":"MiniMaxAI/MiniMax-M2.7","base_model":"minimax/MiniMax-M2.7","price":{"input_cost_per_token":6.171e-9,"output_cost_per_token":1.8513e-8},"context_window":180000,"output_limit":8192,"supports_structured_output":true},
+{"id":"deepseek-ai/DeepSeek-V4-Flash-0731","base_model":"deepseek/deepseek-v4-flash-0731","price":{"input_cost_per_token":6.171e-9,"output_cost_per_token":1.8513e-8},"context_window":380000,"output_limit":32768,"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
+{"id":"zai-org/GLM-5.3-Flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":6.171e-9,"output_cost_per_token":1.8513e-8},"context_window":390000,"output_limit":8192,"input_modalities":["text"],"supports_structured_output":true,"reasoning_levels":["off","max"],"default_reasoning_level":"max"}
+]}
