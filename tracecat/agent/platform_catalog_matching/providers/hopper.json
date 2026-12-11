@@ -1,0 +1,4 @@
+{"provider": {"name":"Hopper","api":"https://api.withhopper.com/v1","has_logo":true}, "models": [
+{"id":"deepseek-v4.1-flash-1017-abliterated","base_model":"deepseek/deepseek-v4.1-flash-1017","price":{"input_cost_per_token":3e-7,"cache_read_input_token_cost":3e-8,"output_cost_per_token":1.2e-6},"name":"DeepSeek V4.1 Flash 1017 Abliterated","context_window":1048576,"output_limit":1048576,"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
+{"id":"deepseek-v4.1-flash-1017","base_model":"deepseek/deepseek-v4.1-flash-1017","price":{"input_cost_per_token":9e-8,"cache_read_input_token_cost":7e-9,"output_cost_per_token":8.5e-7},"context_window":1048576,"output_limit":1048576,"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]}
+]}

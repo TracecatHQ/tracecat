@@ -1,0 +1,14 @@
+{"provider": {"name":"InferX","api":"https://model.inferx.net/endpoints/v1","has_logo":true}, "models": [
+{"id":"Agents-A1","base_model":null,"price":null,"name":"Agents-A1","type":"chat","context_window":262000,"input_limit":null,"output_limit":100000,"input_modalities":["text","image"],"output_modalities":["text"],"supports_tools":true,"supports_tool_choice":false,"supports_structured_output":false,"supports_reasoning":true,"reasoning_levels":null,"default_reasoning_level":null},
+{"id":"Devstral-2-123B-Instruct-2512-int4-AutoRound","base_model":"mistral/devstral-2512","price":null,"name":"Devstral-2-123B-Instruct-2512-int4-AutoRound","context_window":128000,"output_limit":128000},
+{"id":"Ornith-1.0-35B-FP8","base_model":"deepreinforce/ornith-1.0-35b","price":null,"name":"Ornith-1.0-35B-FP8","context_window":262000,"output_limit":100000},
+{"id":"Qwen3-Coder-Next-FP8-no-thinking","base_model":"alibaba/qwen3-coder-next","price":null,"name":"Qwen3-Coder-Next-FP8-no-thinking","context_window":260000,"supports_structured_output":true},
+{"id":"Qwen3-Coder-Next-FP8","base_model":"alibaba/qwen3-coder-next","price":null,"name":"Qwen3 Coder Next FP8","context_window":256144,"supports_structured_output":true},
+{"id":"Qwen3-Embedding-8B","base_model":"alibaba/qwen3-embedding-8b","price":null,"name":"Qwen3-Embedding-8B"},
+{"id":"Qwen3.6-27B-FP8","base_model":"alibaba/qwen3.6-27b","price":null,"name":"Qwen3.6 27B FP8","supports_structured_output":true,"reasoning_levels":["off","high"]},
+{"id":"Qwen3.6-35B-A3B-FP8","base_model":"alibaba/qwen3.6-35b-a3b","price":null,"name":"Qwen3.6 35B A3B FP8","context_window":262000,"supports_structured_output":true,"reasoning_levels":["off","high"]},
+{"id":"Qwen3.6-35B-A3B-fp8-no-thinking","base_model":"alibaba/qwen3.6-35b-a3b","price":null,"name":"Qwen3.6-35B-A3B-fp8-no-thinking","context_window":262000,"supports_structured_output":true,"supports_reasoning":false,"reasoning_levels":["off"]},
+{"id":"deepseek-v4-flash","base_model":"deepseek/deepseek-v4-flash","price":null,"name":"deepseek-v4-flash","output_limit":100000,"supports_structured_output":true,"reasoning_levels":["off","high"]},
+{"id":"gemma-4-31B-it-fp8","base_model":"google/gemma-4-31b-it","price":null,"name":"Gemma 4 31B IT FP8","supports_structured_output":true},
+{"id":"mimo-v25","base_model":"xiaomi/mimo-v2.5","price":null,"name":"mimo-v25","context_window":1000000,"output_limit":100000}
+]}

@@ -1,0 +1,5 @@
+{"provider": {"name":"Poolside","api":"https://inference.poolside.ai/v1","has_logo":true}, "models": [
+{"id":"poolside/laguna-m.1","base_model":"poolside/laguna-m.1","price":null,"reasoning_levels":["off","high"]},
+{"id":"poolside/laguna-s-2.1","base_model":"poolside/laguna-s-2.1","price":null,"reasoning_levels":["off","high"]},
+{"id":"poolside/laguna-xs-2.1","base_model":"poolside/laguna-xs-2.1","price":null,"reasoning_levels":["off","high"]}
+]}

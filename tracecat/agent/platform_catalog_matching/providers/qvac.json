@@ -1,0 +1,10 @@
+{"provider": {"name":"QVAC","api":null,"has_logo":true}, "models": [
+{"id":"gemma4-31b","base_model":"google/gemma-4-31b-it","price":null,"supports_structured_output":true},
+{"id":"gpt-oss-20b","base_model":"openai/gpt-oss-20b","price":null,"supports_structured_output":true},
+{"id":"qwen3.5-0.8b","base_model":"alibaba/qwen3.5-0.8b","price":null,"context_window":32768,"output_limit":8192,"input_modalities":["text"],"supports_reasoning":false,"reasoning_levels":["off"]},
+{"id":"qwen3.5-2b","base_model":"alibaba/qwen3.5-2b","price":null,"context_window":32768,"output_limit":8192,"input_modalities":["text"],"supports_reasoning":false,"reasoning_levels":["off"]},
+{"id":"qwen3.5-4b","base_model":"alibaba/qwen3.5-4b","price":null,"context_window":32768,"output_limit":8192,"input_modalities":["text"],"supports_reasoning":false,"reasoning_levels":["off"]},
+{"id":"qwen3.5-9b","base_model":"alibaba/qwen3.5-9b","price":null,"context_window":32768,"output_limit":8192,"supports_structured_output":true,"reasoning_levels":["off","max"]},
+{"id":"qwen3.6-27b","base_model":"alibaba/qwen3.6-27b","price":null,"supports_structured_output":true},
+{"id":"qwen3.6-35b-a3b","base_model":"alibaba/qwen3.6-35b-a3b","price":null,"supports_structured_output":true}
+]}

@@ -1,0 +1,10 @@
+{"provider": {"name":"Modular","api":"https://api.modular.com/v1","has_logo":true}, "models": [
+{"id":"MiniMaxAI/MiniMax-M3.1-Flash","base_model":"minimax/MiniMax-M3.1-Flash","price":{"input_cost_per_token":1.5e-7,"cache_read_input_token_cost":1.5e-8,"output_cost_per_token":6e-7},"context_window":1048553,"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"deepseek/deepseek-v4.1-flash-1017","base_model":"deepseek/deepseek-v4.1-flash-1017","price":{"input_cost_per_token":1.7e-7,"cache_read_input_token_cost":2e-8,"output_cost_per_token":1.2e-6},"context_window":1048576,"reasoning_levels":["off","low","high","max"]},
+{"id":"google/gemma-4-31b-it","base_model":"google/gemma-4-31b-it","price":{"input_cost_per_token":2.5e-7,"cache_read_input_token_cost":8e-8,"output_cost_per_token":6.5e-7},"reasoning_levels":["off","high"]},
+{"id":"meta-models/Muse-Glimmer-30B","base_model":"meta/muse-glimmer-30b","price":{"input_cost_per_token":3e-7,"cache_read_input_token_cost":4e-8,"output_cost_per_token":1.2e-6}},
+{"id":"minimax/minimax-m3","base_model":"minimax/MiniMax-M3","price":{"input_cost_per_token":3e-7,"cache_read_input_token_cost":6e-8,"output_cost_per_token":1.2e-6},"reasoning_levels":["off","high"]},
+{"id":"nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B","base_model":"nvidia/nemotron-3.5-lightning","price":{"input_cost_per_token":6e-8,"cache_read_input_token_cost":3e-8,"output_cost_per_token":1.6e-7},"context_window":1048552,"reasoning_levels":["off","high"]},
+{"id":"qwen/qwen3.8-27b","base_model":"alibaba/qwen3.8-27b","price":{"input_cost_per_token":4.5e-7,"cache_read_input_token_cost":5e-8,"output_cost_per_token":2.5e-6},"context_window":262134,"reasoning_levels":["off","high"]},
+{"id":"zai-org/glm-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":1.4e-6,"cache_read_input_token_cost":2.6e-7,"output_cost_per_token":4.4e-6},"context_window":1048560,"reasoning_levels":["low","high","max"]}
+]}

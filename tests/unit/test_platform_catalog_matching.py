@@ -17,6 +17,7 @@ from scripts.generate_platform_catalog import (
     UnsafeProviderLogoError,
     build_matching_data,
     load_models_dev,
+    load_overrides,
     render_matching_data,
     unsafe_svg_reason,
 )
@@ -352,6 +353,29 @@ def test_matching_override_problems_share_one_error(models_dev: Path) -> None:
 
     assert "Logo exclusions name safe logos" in str(error.value)
     assert "Unsupported prices name rows whose price now maps" in str(error.value)
+
+
+def test_committed_matching_rows_have_readable_prices() -> None:
+    provider_files = sorted(MATCHING_PROVIDERS_DIR.glob("*.json"))
+    assert provider_files, f"No matching data under {MATCHING_PROVIDERS_DIR}"
+    assert BASE_MODELS_PATH.exists()
+    unsupported = {
+        f"{path.stem}/{row['id']}": row["price_unsupported"]
+        for path in provider_files
+        for row in orjson.loads(path.read_bytes())["models"]
+        if "price_unsupported" in row
+    }
+    known = load_overrides().known_unsupported_prices
+
+    assert unsupported.keys() <= known, (
+        "The generator cannot read these models.dev prices; map the new price"
+        " shapes in scripts/generate_platform_catalog.py: "
+        f"{ {key: unsupported[key] for key in unsupported.keys() - known} }"
+    )
+    assert known <= unsupported.keys(), (
+        "These [[unsupported_price]] entries now map; remove them: "
+        f"{sorted(known - unsupported.keys())}"
+    )
 
 
 @pytest.mark.parametrize(

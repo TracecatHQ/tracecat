@@ -1,0 +1,10 @@
+{"provider": {"name":"Vancine","api":"https://vancine.com/v1","has_logo":true}, "models": [
+{"id":"MiniMax-M3","base_model":"minimax/MiniMax-M3","price":{"input_cost_per_token":2.4e-7,"cache_read_input_token_cost":4.8e-8,"output_cost_per_token":9.6e-7},"reasoning_levels":["off","high"]},
+{"id":"deepseek-v4.1-flash","base_model":"deepseek/deepseek-v4.1-flash","price":{"input_cost_per_token":2.4e-7,"cache_read_input_token_cost":4.8e-9,"output_cost_per_token":9.6e-7},"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
+{"id":"glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":{"input_cost_per_token":1.2e-7,"cache_read_input_token_cost":2.4e-8,"output_cost_per_token":4e-7},"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
+{"id":"glm-5.3","base_model":"zhipuai/glm-5.3","price":{"input_cost_per_token":1.12e-6,"cache_read_input_token_cost":2.08e-7,"output_cost_per_token":3.52e-6},"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
+{"id":"hy4-preview","base_model":"tencent/hy4-preview","price":{"input_cost_per_token":6.7e-7,"cache_read_input_token_cost":3.4e-8,"output_cost_per_token":2e-6},"reasoning_levels":["off","high"]},
+{"id":"kimi-k3","base_model":"moonshotai/kimi-k3","price":{"input_cost_per_token":2.4e-6,"cache_read_input_token_cost":2.4e-7,"output_cost_per_token":0.000012},"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
+{"id":"qwen3.8-flash","base_model":"alibaba/qwen3.8-flash","price":{"input_cost_per_token":1.2e-7,"cache_read_input_token_cost":1.3e-8,"output_cost_per_token":3.8e-7},"supports_structured_output":true,"reasoning_levels":["off","low","medium","high"]},
+{"id":"qwen3.8-max","base_model":"alibaba/qwen3.8-max","price":{"input_cost_per_token":1.6e-6,"cache_read_input_token_cost":2e-7,"output_cost_per_token":4.8e-6},"reasoning_levels":["off","low","medium","xhigh"]}
+]}

@@ -1,0 +1,6 @@
+{"provider": {"name":"EBCloud","api":"https://maas-api.ebcloud.com/v1","has_logo":true}, "models": [
+{"id":"DeepSeek-V4-Flash","base_model":"deepseek/deepseek-v4-flash","price":{"input_cost_per_token":1.43e-7,"output_cost_per_token":2.857e-7},"supports_structured_output":true},
+{"id":"DeepSeek-V4-Pro","base_model":"deepseek/deepseek-v4-pro","price":{"input_cost_per_token":4.286e-7,"output_cost_per_token":8.571e-7},"supports_structured_output":true},
+{"id":"GLM-5.1","base_model":"zhipuai/glm-5.1","price":{"input_cost_per_token":8.571e-7,"output_cost_per_token":3.4286e-6},"supports_structured_output":true},
+{"id":"Kimi-K2.6","base_model":"moonshotai/kimi-k2.6","price":{"input_cost_per_token":9.286e-7,"output_cost_per_token":3.8571e-6},"input_modalities":["text"],"supports_structured_output":true}
+]}

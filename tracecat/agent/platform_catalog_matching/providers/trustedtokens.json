@@ -1,0 +1,12 @@
+{"provider": {"name":"TrustedTokens","api":"https://api.trustedtokens.eu/v1","has_logo":true}, "models": [
+{"id":"Qwen/Qwen3.6-35B-A3B-FP8","base_model":"alibaba/qwen3.6-35b-a3b","price":null,"input_modalities":["text","image/bmp","image/jpeg","image/png","image/tiff","image/webp","image/heic"],"supports_structured_output":true,"reasoning_levels":["off","medium"]},
+{"id":"Qwen/Qwen3.8-27B","base_model":"alibaba/qwen3.8-27b","price":null,"input_modalities":["text","image/bmp","image/jpeg","image/png","image/tiff","image/webp","image/heic"],"supports_structured_output":true,"reasoning_levels":["off","low","medium","xhigh"]},
+{"id":"deepseek-ai/DeepSeek-V4.1-Flash-1017","base_model":"deepseek/deepseek-v4.1-flash-1017","price":null,"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
+{"id":"google/diffusiongemma-26B-A4B-it","base_model":"google/diffusiongemma-26b-a4b-it","price":null,"reasoning_levels":["off","medium"]},
+{"id":"google/gemma-4-26B-A4B-it","base_model":"google/gemma-4-26b-a4b-it","price":null,"supports_structured_output":true,"reasoning_levels":["off","medium"]},
+{"id":"nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B","base_model":"nvidia/nemotron-3.5-super-vl-120b-a12b","price":null,"context_window":262144,"input_modalities":["text","image/jpeg","image/png"],"supports_structured_output":true,"reasoning_levels":["off","medium"]},
+{"id":"openai/gpt-oss-120b","base_model":"openai/gpt-oss-120b","price":null,"supports_structured_output":true,"reasoning_levels":["low","medium","high"]},
+{"id":"zai-org/GLM-5.2","base_model":"zhipuai/glm-5.2","price":null,"supports_structured_output":true,"reasoning_levels":["off","high","max"]},
+{"id":"zai-org/GLM-5.3-Flash","base_model":"zhipuai/glm-5.3-flash","price":null,"input_modalities":["text","image/jpeg","image/png"],"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
+{"id":"zai-org/GLM-5.3","base_model":"zhipuai/glm-5.3","price":null,"context_window":230000,"supports_structured_output":true,"reasoning_levels":["low","high","max"]}
+]}

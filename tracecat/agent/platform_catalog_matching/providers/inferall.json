@@ -1,0 +1,5 @@
+{"provider": {"name":"InferAll","api":"https://api.inferall.ai/v1","has_logo":true}, "models": [
+{"id":"nvidia/nemotron-3-ultra-550b-a55b","base_model":"nvidia/nemotron-3-ultra-550b-a55b","price":null,"supports_structured_output":true,"reasoning_levels":["off","medium","high"]},
+{"id":"nvidia/nemotron-3.5-lightning-30b-a3b","base_model":"nvidia/nemotron-3.5-lightning","price":null,"supports_structured_output":true,"reasoning_levels":["off","high"]},
+{"id":"nvidia/nemotron-3.5-super-vl-120b-a12b","base_model":"nvidia/nemotron-3.5-super-vl-120b-a12b","price":null,"supports_structured_output":true,"reasoning_levels":["off","high"]}
+]}

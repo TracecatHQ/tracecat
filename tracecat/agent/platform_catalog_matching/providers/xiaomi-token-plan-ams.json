@@ -1,0 +1,9 @@
+{"provider": {"name":"Xiaomi Token Plan (Europe)","api":"https://token-plan-ams.xiaomimimo.com/v1","has_logo":true}, "models": [
+{"id":"mimo-v2.5-asr","base_model":"xiaomi/mimo-v2.5-asr","price":null},
+{"id":"mimo-v2.5-tts-voiceclone","base_model":"xiaomi/mimo-v2.5-tts-voiceclone","price":null},
+{"id":"mimo-v2.5-tts-voicedesign","base_model":"xiaomi/mimo-v2.5-tts-voicedesign","price":null},
+{"id":"mimo-v2.5-tts","base_model":"xiaomi/mimo-v2.5-tts","price":null},
+{"id":"mimo-v2.6-flash","base_model":"xiaomi/mimo-v2.6-flash","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["off","high"]},
+{"id":"mimo-v2.6-pro-ultraspeed","base_model":"xiaomi/mimo-v2.6-pro-ultraspeed","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["off","high"]},
+{"id":"mimo-v2.6-pro","base_model":"xiaomi/mimo-v2.6-pro","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["off","high"]}
+]}

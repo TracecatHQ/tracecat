@@ -1,0 +1,5 @@
+{"provider": {"name":"Zhipu AI Coding Plan","api":"https://open.bigmodel.cn/api/coding/paas/v4","has_logo":true}, "models": [
+{"id":"glm-5.3-flash","base_model":"zhipuai/glm-5.3-flash","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["low","high","max"],"default_reasoning_level":"max"},
+{"id":"glm-5.3","base_model":"zhipuai/glm-5.3","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["low","high","max"],"default_reasoning_level":"max"},
+{"id":"glm-5.4","base_model":"zhipuai/glm-5.4","price":null,"supports_tool_choice":true,"supports_structured_output":true,"reasoning_levels":["low","high","max"],"default_reasoning_level":"max"}
+]}

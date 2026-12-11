@@ -1,0 +1,3 @@
+{"provider": {"name":"Zeldoc","api":"https://api.zeldoc.ai/v1","has_logo":true}, "models": [
+{"id":"zdev","base_model":null,"price":null,"name":"ZDev","type":"chat","context_window":1000000,"input_limit":null,"output_limit":131072,"input_modalities":["text","image"],"output_modalities":["text"],"supports_tools":true,"supports_tool_choice":false,"supports_structured_output":true,"supports_reasoning":true,"reasoning_levels":["low","high","max"],"default_reasoning_level":null}
+]}

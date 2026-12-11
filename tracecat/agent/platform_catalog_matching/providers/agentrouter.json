@@ -1,0 +1,7 @@
+{"provider": {"name":"AgentRouter","api":"https://agentrouter.org/v1","has_logo":true}, "models": [
+{"id":"claude-opus-4-8","base_model":"anthropic/claude-opus-4-8","price":null,"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"claude-opus-5","base_model":"anthropic/claude-opus-5","price":null,"reasoning_levels":["low","medium","high","xhigh","max"]},
+{"id":"deepseek-v4-flash","base_model":"deepseek/deepseek-v4-flash","price":null,"supports_structured_output":true,"reasoning_levels":["off","low","high","max"]},
+{"id":"glm-5.3","base_model":"zhipuai/glm-5.3","price":null,"supports_structured_output":true,"reasoning_levels":["low","high","max"]},
+{"id":"gpt-5.6-sol","base_model":"openai/gpt-5.6-sol","price":null,"supports_structured_output":true,"reasoning_levels":["off","low","medium","high","xhigh","max"]}
+]}

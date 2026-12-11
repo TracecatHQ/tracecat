@@ -1,0 +1,3 @@
+{"provider": {"name":"ainetcafe","api":"https://microquickjs.com/v1","has_logo":true}, "models": [
+{"id":"Kimi-K3","base_model":"moonshotai/kimi-k3","price":{"input_cost_per_token":2.1e-6,"cache_read_input_token_cost":3e-7,"output_cost_per_token":0.0000105},"context_window":262144,"output_limit":32768,"input_modalities":["text","image/jpeg","image/png","image/gif","image/webp","image/bmp","image/heic","image/heif"],"supports_structured_output":true,"reasoning_levels":["low","high","max"]}
+]}

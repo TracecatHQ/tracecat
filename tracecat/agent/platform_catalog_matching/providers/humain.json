@@ -1,0 +1,4 @@
+{"provider": {"name":"HUMAIN","api":"https://api.node.humainaic.com/v1","has_logo":true}, "models": [
+{"id":"humain-m3-preview","base_model":"minimax/MiniMax-M3","price":{"input_cost_per_token":3e-7,"output_cost_per_token":1.2e-6},"name":"HUMAIN M3 Preview","context_window":204800,"output_limit":16384,"input_modalities":["text"],"supports_structured_output":true,"reasoning_levels":["off","high"]},
+{"id":"humain-m3-research-preview","base_model":"minimax/MiniMax-M3","price":{"input_cost_per_token":3e-7,"output_cost_per_token":1.2e-6},"name":"HUMAIN M3 Research Preview","output_limit":16384,"input_modalities":["text"],"supports_structured_output":true,"reasoning_levels":["off","high"]}
+]}

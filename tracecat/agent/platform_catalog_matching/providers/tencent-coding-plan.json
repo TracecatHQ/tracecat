@@ -1,0 +1,3 @@
+{"provider": {"name":"Tencent Coding Plan (China)","api":"https://api.lkeap.cloud.tencent.com/coding/v3","has_logo":true}, "models": [
+{"id":"tc-code-latest","base_model":null,"price":null,"name":"Auto","type":"chat","context_window":131072,"input_limit":null,"output_limit":16384,"input_modalities":["text"],"output_modalities":["text"],"supports_tools":true,"supports_tool_choice":false,"supports_structured_output":false,"supports_reasoning":false,"reasoning_levels":["off"],"default_reasoning_level":null}
+]}
