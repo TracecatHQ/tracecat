@@ -5,8 +5,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
-from tracecat.agent.catalog.lifecycle import read_model_lifecycle
-from tracecat.agent.catalog.types import ModelLifecycle, ModelLifecycleStatus
+from tracecat.agent.catalog.lifecycle import read_platform_model_lifecycle
+from tracecat.agent.catalog.types import (
+    ModelKey,
+    ModelLifecycle,
+    ModelLifecycleStatus,
+)
 
 
 class ModelLifecycleRead(ModelLifecycle):
@@ -33,7 +37,10 @@ class AgentCatalogRead(BaseModel):
         """Deprecation of a platform model; ``None`` while it is current."""
         if self.organization_id is not None:
             return None
-        if (lifecycle := read_model_lifecycle(self.model_metadata)) is None:
+        lifecycle = read_platform_model_lifecycle(
+            ModelKey(self.model_provider, self.model_name), self.model_metadata
+        )
+        if lifecycle is None:
             return None
         return ModelLifecycleRead(
             **lifecycle.model_dump(), status=lifecycle.status_on()

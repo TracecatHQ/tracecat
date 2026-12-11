@@ -1,0 +1,628 @@
+# Tracecat corrections applied on top of the pinned models.dev snapshot.
+# Regenerate platform_catalog.json with `just gen-platform-catalog` after editing.
+# Every entry states its reason in one line.
+
+[models_dev]
+commit = "19c7dd93b12bdaf974602186cb42d0ee0912dae6"
+# models.dev prices scheduled by date (`[[cost.multipliers]]`) apply from this day on.
+as_of = 2026-12-11
+
+# Families and models that pass the agent model rule but are not agent models.
+# The generator also never adds a model models.dev marks deprecated, unless it has a [[lifecycle]].
+[[exclude_family]]
+family = "gemini-robotics-er"
+reason = "Embodied-reasoning models for robot control, not general agent models"
+
+[[exclude]]
+model_provider = "openai"
+model_name = "chat-latest"
+reason = "ChatGPT Instant alias that accepts only medium effort; not an agent model"
+
+[[exclude]]
+model_provider = "mistral"
+model_name = "voxtral-small-2507"
+reason = "Speech-understanding model with a 32k context, below the agent context window"
+
+[[exclude]]
+model_provider = "mistral"
+model_name = "voxtral-small-latest"
+reason = "Speech-understanding model with a 32k context, below the agent context window"
+
+[[exclude]]
+model_provider = "openai"
+model_name = "gpt-6-astra-healthcare"
+reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
+
+[[exclude]]
+model_provider = "openai"
+model_name = "gpt-6.1-sol-healthcare"
+reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
+
+[[exclude]]
+model_provider = "openai"
+model_name = "gpt-6.2-astra-healthcare"
+reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
+
+[[exclude]]
+model_provider = "openai"
+model_name = "gpt-6.2-sol-healthcare"
+reason = "Healthcare configuration of a general model; Tracecat lists the general models only"
+
+# Provider logos that fail the generator's SVG checks; matching data shows these providers without one.
+[[exclude_logo]]
+provider = "amd-tokenlab"
+reason = "Embeds a raster image through <image href=\"data:...\">"
+
+[[exclude_logo]]
+provider = "atomic-chat"
+reason = "Embeds a raster image through <image href=\"data:...\">"
+
+[[exclude_logo]]
+provider = "hpc-ai"
+reason = "Declares a DTD and embeds a raster image through <image href=\"data:...\">"
+
+[[exclude_logo]]
+provider = "orcarouter"
+reason = "Embeds a raster image through <image href=\"data:...\">"
+
+[[exclude_logo]]
+provider = "regolo-ai"
+reason = "Keeps an Inkscape <sodipodi:namedview> element outside the SVG namespace"
+
+[[exclude_logo]]
+provider = "wafer.ai"
+reason = "Embeds a raster image through <image href=\"data:...\">"
+
+# Matching rows whose price the generator knowingly leaves unmapped; the generator warns on any other,
+# and a unit test on the committed matching data fails on it.
+[[unsupported_price]]
+provider = "google-vertex"
+model = "text-embedding-005"
+reason = "Deprecated embedding model priced per character"
+
+[[unsupported_price]]
+provider = "google-vertex"
+model = "text-multilingual-embedding-002"
+reason = "Deprecated embedding model priced per character"
+
+# A patch is a models.dev-shaped table merged into the provider model before mapping.
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-fable-5"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "high" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 runs high"
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-fable-5-1"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "high" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 runs high"
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-haiku-4-5"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "high" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 sends no effort for this model, so Tracecat picks high"
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-haiku-4-5-20251001"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "high" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 sends no effort for this model, so Tracecat picks high"
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-opus-4-5"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "high" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 runs high"
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-opus-4-5-20251101"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "high" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 runs high"
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-opus-4-6"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "high" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 runs high"
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-opus-4-7"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "xhigh" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 runs xhigh"
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-opus-4-8"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "high" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 runs high"
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-opus-5"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "high" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 runs high"
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-sonnet-4-6"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "high" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 runs high"
+
+[[patch]]
+model_provider = "anthropic"
+model_name = "claude-sonnet-5"
+patch = { capabilities = { reasoning = { default = { type = "effort", value = "high" } } } }
+reason = "models.dev has no default; Claude Code CLI 2.1.283 runs high"
+
+# An alias lists a second model ID with the facts of the models.dev row it names.
+[[alias]]
+model_provider = "mistral"
+model_name = "ministral-3-14b-2512"
+source = "ministral-14b-2512"
+reason = "Earlier catalog ID of Ministral 3 14B; models.dev lists only ministral-14b-2512"
+
+[[alias]]
+model_provider = "mistral"
+model_name = "ministral-3-3b-2512"
+source = "ministral-3b-2512"
+reason = "Earlier catalog ID of Ministral 3 3B; models.dev lists only ministral-3b-2512"
+
+[[alias]]
+model_provider = "mistral"
+model_name = "ministral-3-8b-2512"
+source = "ministral-8b-2512"
+reason = "Earlier catalog ID of Ministral 3 8B; models.dev lists only ministral-8b-2512"
+
+[[alias]]
+model_provider = "mistral"
+model_name = "mistral-large-4-0"
+source = "mistral-large-4"
+reason = "Earlier catalog ID of Mistral Large 4, from its docs page; models.dev and /v1/models list mistral-large-4"
+
+[[alias]]
+model_provider = "openai"
+model_name = "gpt-5-2025-08-07"
+source = "gpt-5"
+reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
+
+[[alias]]
+model_provider = "openai"
+model_name = "gpt-5-mini-2025-08-07"
+source = "gpt-5-mini"
+reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
+
+[[alias]]
+model_provider = "openai"
+model_name = "gpt-5-nano-2025-08-07"
+source = "gpt-5-nano"
+reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
+
+[[alias]]
+model_provider = "openai"
+model_name = "gpt-5-pro-2025-10-06"
+source = "gpt-5-pro"
+reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
+
+[[alias]]
+model_provider = "openai"
+model_name = "gpt-5.1-2025-11-13"
+source = "gpt-5.1"
+reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
+
+[[alias]]
+model_provider = "openai"
+model_name = "gpt-5.2-2025-12-11"
+source = "gpt-5.2"
+reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
+
+[[alias]]
+model_provider = "openai"
+model_name = "gpt-5.2-pro-2025-12-11"
+source = "gpt-5.2-pro"
+reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
+
+[[alias]]
+model_provider = "openai"
+model_name = "gpt-5.4-2026-03-05"
+source = "gpt-5.4"
+reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
+
+[[alias]]
+model_provider = "openai"
+model_name = "gpt-5.4-pro-2026-03-05"
+source = "gpt-5.4-pro"
+reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
+
+[[alias]]
+model_provider = "openai"
+model_name = "gpt-5.5-2026-04-23"
+source = "gpt-5.5"
+reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
+
+[[alias]]
+model_provider = "openai"
+model_name = "gpt-5.5-pro-2026-04-23"
+source = "gpt-5.5-pro"
+reason = "Dated OpenAI snapshot; models.dev lists only the undated ID"
+
+# Provider deprecations of models the catalog still lists. models.dev marks these
+# `status = "deprecated"` but gives dates only in file comments. Aliases inherit them.
+[[lifecycle]]
+model_provider = "anthropic"
+model_name = "claude-opus-4-5"
+deprecated_on = 2026-11-23
+retires_on = 2027-01-22
+replacement = "claude-opus-5-5"
+reason = "Anthropic deprecation of Claude Opus 4.5, which includes the undated ID"
+
+[[lifecycle]]
+model_provider = "anthropic"
+model_name = "claude-opus-4-5-20251101"
+deprecated_on = 2026-11-23
+retires_on = 2027-01-22
+replacement = "claude-opus-5-5"
+reason = "Anthropic deprecation of Claude Opus 4.5"
+
+[[lifecycle]]
+model_provider = "mistral"
+model_name = "codestral-2508"
+deprecated_on = 2026-11-30
+retires_on = 2026-12-31
+reason = "Mistral deprecation of Codestral 25.08; no replacement named"
+
+[[lifecycle]]
+model_provider = "mistral"
+model_name = "codestral-latest"
+deprecated_on = 2026-11-30
+retires_on = 2026-12-31
+reason = "Alias of Codestral 25.08; no replacement named"
+
+[[lifecycle]]
+model_provider = "mistral"
+model_name = "mistral-large-2512"
+deprecated_on = 2026-10-31
+retires_on = 2027-04-30
+replacement = "mistral-large-4-0"
+reason = "Mistral deprecation of Mistral Large 3"
+
+[[lifecycle]]
+model_provider = "mistral"
+model_name = "mistral-medium-latest"
+deprecated_on = 2026-10-31
+retires_on = 2027-04-30
+replacement = "mistral-large-4-0"
+reason = "Alias of Mistral Medium 3.5, which Mistral deprecated"
+
+[[lifecycle]]
+model_provider = "openai"
+model_name = "gpt-5"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-sol"
+reason = "OpenAI deprecation of GPT-5"
+
+[[lifecycle]]
+model_provider = "openai"
+model_name = "gpt-5-mini"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-terra"
+reason = "OpenAI deprecation of GPT-5 mini"
+
+[[lifecycle]]
+model_provider = "openai"
+model_name = "gpt-5-nano"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-luna"
+reason = "OpenAI deprecation of GPT-5 nano"
+
+[[lifecycle]]
+model_provider = "openai"
+model_name = "gpt-5-pro"
+deprecated_on = 2026-06-11
+retires_on = 2026-12-11
+replacement = "gpt-5.6-sol"
+reason = "OpenAI deprecation of GPT-5 pro"
+
+[[lifecycle]]
+model_provider = "openai"
+model_name = "gpt-5.1"
+deprecated_on = 2026-10-01
+retires_on = 2027-04-01
+replacement = "gpt-6-sol"
+reason = "OpenAI deprecation of GPT-5.1"
+
+[[lifecycle]]
+model_provider = "openai"
+model_name = "gpt-5.3-codex"
+deprecated_on = 2026-10-01
+retires_on = 2027-04-01
+replacement = "gpt-6-sol"
+reason = "OpenAI deprecation of GPT-5.3 Codex"
+
+[[lifecycle]]
+model_provider = "openai"
+model_name = "gpt-5.4-nano"
+deprecated_on = 2026-10-01
+retires_on = 2027-04-01
+replacement = "gpt-6-luna"
+reason = "OpenAI deprecation of GPT-5.4 nano"
+
+# Retired models: kept only for their lifecycle, never listed in models.
+[[retired]]
+model_provider = "anthropic"
+model_name = "claude-4-opus-20250514"
+deprecated_on = 2026-04-14
+retires_on = 2026-06-15
+replacement = "claude-opus-4-8"
+reason = "Anthropic retired Claude Opus 4"
+
+[[retired]]
+model_provider = "anthropic"
+model_name = "claude-4-sonnet-20250514"
+deprecated_on = 2026-04-14
+retires_on = 2026-06-15
+replacement = "claude-sonnet-5-5"
+reason = "Anthropic retired Claude Sonnet 4"
+
+[[retired]]
+model_provider = "anthropic"
+model_name = "claude-mythos-5"
+retires_on = 2026-12-09
+reason = "Gated research preview; models.dev lists no Anthropic API entry for allowlist-only models"
+
+[[retired]]
+model_provider = "anthropic"
+model_name = "claude-mythos-5-1"
+retires_on = 2026-12-09
+reason = "Gated research preview; models.dev lists no Anthropic API entry for allowlist-only models"
+
+[[retired]]
+model_provider = "anthropic"
+model_name = "claude-mythos-5-2"
+retires_on = 2026-12-09
+reason = "Gated research preview; models.dev lists no Anthropic API entry for allowlist-only models"
+
+[[retired]]
+model_provider = "anthropic"
+model_name = "claude-opus-4-1"
+deprecated_on = 2026-06-05
+retires_on = 2026-08-05
+replacement = "claude-opus-4-8"
+reason = "Anthropic retired Claude Opus 4.1"
+
+[[retired]]
+model_provider = "anthropic"
+model_name = "claude-opus-4-6-20260205"
+retires_on = 2026-12-09
+replacement = "claude-opus-4-6"
+reason = "Not an Anthropic model ID; Claude Opus 4.6 has no dated snapshot"
+
+[[retired]]
+model_provider = "anthropic"
+model_name = "claude-opus-4-7-20260416"
+retires_on = 2026-12-09
+replacement = "claude-opus-4-7"
+reason = "Not an Anthropic model ID; Claude Opus 4.7 has no dated snapshot"
+
+[[retired]]
+model_provider = "anthropic"
+model_name = "claude-sonnet-4-5"
+deprecated_on = 2026-09-30
+retires_on = 2026-11-30
+replacement = "claude-sonnet-5-5"
+reason = "Anthropic retired Claude Sonnet 4.5"
+
+[[retired]]
+model_provider = "anthropic"
+model_name = "claude-sonnet-4-5-20250929"
+deprecated_on = 2026-09-30
+retires_on = 2026-11-30
+replacement = "claude-sonnet-5-5"
+reason = "Anthropic retired Claude Sonnet 4.5"
+
+[[retired]]
+model_provider = "gemini"
+model_name = "gemini-2.5-computer-use-preview-10-2025"
+retires_on = 2026-07-28
+reason = "Google retired the Gemini 2.5 Computer Use preview"
+
+[[retired]]
+model_provider = "gemini"
+model_name = "gemini-2.5-flash"
+deprecated_on = 2025-06-17
+retires_on = 2026-12-01
+replacement = "gemini-3.5-flash-lite"
+reason = "Google shut down Gemini 2.5 Flash; requests route to Gemini 3.5 Flash-Lite"
+
+[[retired]]
+model_provider = "gemini"
+model_name = "gemini-2.5-flash-lite-preview-09-2025"
+retires_on = 2026-03-31
+reason = "Google retired the Gemini 2.5 Flash-Lite preview"
+
+[[retired]]
+model_provider = "gemini"
+model_name = "gemini-2.5-flash-preview-09-2025"
+retires_on = 2026-02-17
+reason = "Google retired the Gemini 2.5 Flash preview"
+
+[[retired]]
+model_provider = "gemini"
+model_name = "gemini-2.5-pro"
+deprecated_on = 2025-06-17
+retires_on = 2026-12-01
+replacement = "gemini-3.8-flash"
+reason = "Google shut down Gemini 2.5 Pro; requests route to Gemini 3.8 Flash"
+
+[[retired]]
+model_provider = "gemini"
+model_name = "gemini-3.1-flash-lite-preview"
+retires_on = 2026-05-25
+reason = "Google retired the Gemini 3.1 Flash-Lite preview"
+
+[[retired]]
+model_provider = "gemini"
+model_name = "gemini-3.1-flash-live-preview"
+retires_on = 2026-11-17
+reason = "Google retired the Gemini 3.1 Flash Live preview"
+
+[[retired]]
+model_provider = "gemini"
+model_name = "gemini-3.5-flash"
+retires_on = 2026-10-08
+replacement = "gemini-3.6-flash"
+reason = "Google deprecated Gemini 3.5 Flash; since 2026-10-08 requests route to Gemini 3.6 Flash"
+
+[[retired]]
+model_provider = "gemini"
+model_name = "gemini-exp-1206"
+retires_on = 2026-12-07
+replacement = "gemini-3.8-flash"
+reason = "Google retired the experimental Gemini 1206 model"
+
+[[retired]]
+model_provider = "mistral"
+model_name = "devstral-2512"
+deprecated_on = 2026-05-22
+retires_on = 2026-07-31
+reason = "Mistral retired Devstral 2"
+
+[[retired]]
+model_provider = "mistral"
+model_name = "devstral-latest"
+deprecated_on = 2026-05-22
+retires_on = 2026-07-31
+reason = "Alias of the retired Devstral 2; models.dev lists no Devstral on the Mistral API"
+
+[[retired]]
+model_provider = "mistral"
+model_name = "magistral-medium-1-2-2509"
+deprecated_on = 2026-05-22
+retires_on = 2026-07-31
+replacement = "mistral-large-4-0"
+reason = "Mistral retired Magistral Medium 1.2"
+
+[[retired]]
+model_provider = "mistral"
+model_name = "magistral-medium-latest"
+deprecated_on = 2026-05-22
+retires_on = 2026-07-31
+replacement = "mistral-large-4-0"
+reason = "Mistral retired Magistral Medium; models.dev still lists the alias"
+
+[[retired]]
+model_provider = "mistral"
+model_name = "magistral-small-1-2-2509"
+deprecated_on = 2026-04-30
+retires_on = 2026-07-31
+replacement = "mistral-small-latest"
+reason = "Mistral retired Magistral Small 1.2"
+
+[[retired]]
+model_provider = "mistral"
+model_name = "magistral-small-latest"
+deprecated_on = 2026-04-30
+retires_on = 2026-07-31
+replacement = "mistral-small-latest"
+reason = "Mistral retired Magistral Small"
+
+[[retired]]
+model_provider = "mistral"
+model_name = "mistral-medium-3-1-2508"
+deprecated_on = 2026-05-22
+retires_on = 2026-08-31
+reason = "Mistral retired Mistral Medium 3.1"
+
+[[retired]]
+model_provider = "mistral"
+model_name = "mistral-small-3-2-2506"
+deprecated_on = 2026-04-30
+retires_on = 2026-07-31
+reason = "Mistral retired Mistral Small 3.2"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5-chat"
+deprecated_on = 2026-04-22
+retires_on = 2026-07-23
+replacement = "gpt-5.6-sol"
+reason = "Not an OpenAI API ID; retired with gpt-5-chat-latest, which it named"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5-chat-latest"
+deprecated_on = 2026-04-22
+retires_on = 2026-07-23
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired the GPT-5 chat alias"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5-codex"
+deprecated_on = 2026-04-22
+retires_on = 2026-07-23
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired GPT-5 Codex"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5.1-chat-latest"
+deprecated_on = 2026-04-22
+retires_on = 2026-07-23
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired the GPT-5.1 chat alias"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5.1-codex"
+deprecated_on = 2026-04-22
+retires_on = 2026-07-23
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired GPT-5.1 Codex"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5.1-codex-max"
+deprecated_on = 2026-04-22
+retires_on = 2026-07-23
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired GPT-5.1 Codex Max"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5.1-codex-mini"
+deprecated_on = 2026-04-22
+retires_on = 2026-07-23
+replacement = "gpt-5.6-terra"
+reason = "OpenAI retired GPT-5.1 Codex mini"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5.2-chat-latest"
+deprecated_on = 2026-05-08
+retires_on = 2026-08-10
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired the GPT-5.2 chat alias"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5.2-codex"
+deprecated_on = 2026-04-22
+retires_on = 2026-07-23
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired GPT-5.2 Codex"
+
+[[retired]]
+model_provider = "openai"
+model_name = "gpt-5.3-chat-latest"
+deprecated_on = 2026-05-08
+retires_on = 2026-08-10
+replacement = "gpt-5.6-sol"
+reason = "OpenAI retired the GPT-5.3 chat alias"

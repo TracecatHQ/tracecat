@@ -1071,7 +1071,7 @@ async def test_resolve_model_replacement_uses_bundled_retired_list(
     """Bundled retirement map resolves stale/missing rows and overrides kept rows."""
     retired_key = ModelKey("openai", "gpt-5.1-codex-max")
     monkeypatch.setattr(
-        "tracecat.agent.catalog.service.get_retired_platform_models",
+        "tracecat.agent.catalog.lifecycle.get_retired_platform_models",
         lambda: {
             retired_key: ModelLifecycle(
                 retires_on=date(2000, 1, 1), replacement="gpt-6-sol"
@@ -1123,6 +1123,53 @@ async def test_resolve_model_replacement_uses_bundled_retired_list(
         )
         == expected
     )
+
+
+@pytest.mark.anyio
+async def test_catalog_reads_prefer_bundled_retired_lifecycle(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Catalog reads use the same bundled-first lifecycle as runs."""
+    monkeypatch.setattr(
+        "tracecat.agent.catalog.lifecycle.get_retired_platform_models",
+        lambda: {
+            ModelKey("openai", "gpt-5-chat"): ModelLifecycle(
+                retires_on=date(2000, 1, 1), replacement="gpt-6-sol"
+            )
+        },
+    )
+    session.add_all(
+        [
+            # Moved to the bundled retired list; stored metadata never updated.
+            _catalog(None, "openai", "gpt-5-chat"),
+            _catalog(None, "openai", "gpt-5.1-codex-max", metadata=_retired(None)),
+            _catalog(None, "openai", "gpt-6-sol"),
+            _catalog(svc_organization.id, "openai", "gpt-5-chat"),
+        ]
+    )
+    await session.commit()
+
+    items, _ = await AgentCatalogService(session=session).list_catalog(
+        org_id=svc_organization.id,
+        cursor_params=CursorPaginationParams(limit=10),
+    )
+    lifecycles = {
+        (item.organization_id is None, item.model_name): item.lifecycle
+        for item in items
+    }
+
+    moved = lifecycles[(True, "gpt-5-chat")]
+    assert moved is not None
+    assert moved.status == "retired"
+    assert moved.replacement == "gpt-6-sol"
+    stored = lifecycles[(True, "gpt-5.1-codex-max")]
+    assert stored is not None
+    assert stored.status == "retired"
+    assert stored.replacement is None
+    assert lifecycles[(True, "gpt-6-sol")] is None
+    assert lifecycles[(False, "gpt-5-chat")] is None
 
 
 @pytest.mark.anyio
