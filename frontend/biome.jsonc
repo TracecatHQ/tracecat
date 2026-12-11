@@ -167,10 +167,9 @@
       }
     },
     {
-      // typing-baseline: legacy non-null assertions (12 files, 17 violations).
+      // typing-baseline: legacy non-null assertions (11 files, 16 violations).
       // Remove entries as files are cleaned up.
       "includes": [
-        "src/app/auth/saml/acs/route.ts", // typing-baseline
         "src/components/builder/panel/trigger-panel.tsx", // typing-baseline
         "src/components/editor/codemirror/common.tsx", // typing-baseline
         "src/components/organization/org-agent-credentials-dialog.tsx", // typing-baseline
