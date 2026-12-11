@@ -247,6 +247,7 @@ def test_platform_catalog_mistral_latest_aliases_track_current_models() -> None:
     }
 
     # models.dev names the alias row itself; every other fact tracks the snapshot.
+    assert entries["mistral-small-latest"]["display_name"] == "Mistral Small (latest)"
     small = entries["mistral-small-latest"] | {"display_name": None}
     assert small == entries["mistral-small-2603"] | {"display_name": None}
     medium = entries["mistral-medium-latest"]

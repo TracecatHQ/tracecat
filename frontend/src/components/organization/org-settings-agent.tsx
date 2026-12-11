@@ -740,7 +740,7 @@ function getModelLabel(model: Pick<ModelCatalogEntry, "model_name">): string {
   return model.model_name
 }
 
-/** Row labels keyed by selection key: a display name shared by several rows stays on the shortest ID. */
+/** Row labels keyed by catalog ID: a display name shared by several rows stays on the shortest model ID. */
 function getModelRowLabels(
   models: readonly BuiltInCatalogEntry[]
 ): Map<string, string> {
@@ -764,7 +764,7 @@ function getModelRowLabels(
         name && ownerByName.get(name) === model.model_name
           ? name
           : model.model_name
-      return [getModelSelectionKey(toModelSelection(model)), label]
+      return [model.id, label]
     })
   )
 }
@@ -1788,11 +1788,7 @@ function ProviderConnectionItem({
                       canManageModels={canManageModels}
                       disabled={disabled}
                       key={getModelSelectionKey(toModelSelection(model))}
-                      label={
-                        rowLabels.get(
-                          getModelSelectionKey(toModelSelection(model))
-                        ) ?? model.model_name
-                      }
+                      label={rowLabels.get(model.id) ?? model.model_name}
                       model={model}
                       onDelete={onDeleteCatalogModel}
                       onEdit={onEditCatalogModel}
