@@ -273,7 +273,13 @@ resource "aws_iam_policy" "managed_sns_access" {
   }
 }
 
+moved {
+  from = aws_iam_policy.ui_secrets_access
+  to   = aws_iam_policy.ui_secrets_access[0]
+}
+
 resource "aws_iam_policy" "ui_secrets_access" {
+  count       = var.ui_legacy_service_key_enabled ? 1 : 0
   name        = "${var.iam_name_prefix}UISecretsAccessPolicy"
   description = "Policy for accessing Tracecat UI secrets"
 
@@ -541,9 +547,14 @@ resource "aws_iam_role_policy_attachment" "ui_execution_ecs_poll" {
   role       = aws_iam_role.ui_execution.name
 }
 
-# Add this new attachment for secrets access
+moved {
+  from = aws_iam_role_policy_attachment.ui_execution_secrets
+  to   = aws_iam_role_policy_attachment.ui_execution_secrets[0]
+}
+
 resource "aws_iam_role_policy_attachment" "ui_execution_secrets" {
-  policy_arn = aws_iam_policy.ui_secrets_access.arn
+  count      = var.ui_legacy_service_key_enabled ? 1 : 0
+  policy_arn = aws_iam_policy.ui_secrets_access[0].arn
   role       = aws_iam_role.ui_execution.name
 }
 

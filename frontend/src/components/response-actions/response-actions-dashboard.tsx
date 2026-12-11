@@ -19,6 +19,7 @@ import { useState } from "react"
 import type {
   ApiError,
   DefendTactic,
+  ResponseActionKind,
   ResponseActionRead,
   ResponseActionSortBy,
 } from "@/client"
@@ -67,9 +68,33 @@ import {
 } from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-type KindFilter = "all" | "workflow" | "action" | "agent"
+type KindFilter = "all" | ResponseActionKind
 type TacticFilter = "all" | DefendTactic
 type RevertibleFilter = "all" | "true" | "false"
+
+const KIND_FILTER_VALUES: readonly KindFilter[] = [
+  "all",
+  "workflow",
+  "action",
+  "agent",
+]
+const REVERTIBLE_FILTER_VALUES: readonly RevertibleFilter[] = [
+  "all",
+  "true",
+  "false",
+]
+
+function isKindFilter(value: string): value is KindFilter {
+  return KIND_FILTER_VALUES.some((kind) => kind === value)
+}
+
+function isTacticFilter(value: string): value is TacticFilter {
+  return value === "all" || DEFEND_TACTICS.some((tactic) => tactic === value)
+}
+
+function isRevertibleFilter(value: string): value is RevertibleFilter {
+  return REVERTIBLE_FILTER_VALUES.some((option) => option === value)
+}
 
 const RESPONSE_ACTION_SORT_OPTIONS: Array<
   ListSortFieldOption<ResponseActionSortBy>
@@ -140,7 +165,11 @@ export function ResponseActionsDashboard() {
     {
       key: "kind",
       value: kindFilter,
-      onValueChange: (value) => setKindFilter(value as KindFilter),
+      onValueChange: (value) => {
+        if (isKindFilter(value)) {
+          setKindFilter(value)
+        }
+      },
       placeholder: "Type",
       allValue: "all",
       options: [
@@ -154,7 +183,11 @@ export function ResponseActionsDashboard() {
     {
       key: "defend-tactic",
       value: tacticFilter,
-      onValueChange: (value) => setTacticFilter(value as TacticFilter),
+      onValueChange: (value) => {
+        if (isTacticFilter(value)) {
+          setTacticFilter(value)
+        }
+      },
       placeholder: "D3FEND tactic",
       allValue: "all",
       options: [
@@ -170,7 +203,11 @@ export function ResponseActionsDashboard() {
     {
       key: "revertible",
       value: revertibleFilter,
-      onValueChange: (value) => setRevertibleFilter(value as RevertibleFilter),
+      onValueChange: (value) => {
+        if (isRevertibleFilter(value)) {
+          setRevertibleFilter(value)
+        }
+      },
       placeholder: "Revertible",
       allValue: "all",
       options: [

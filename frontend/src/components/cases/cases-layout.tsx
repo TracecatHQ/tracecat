@@ -47,9 +47,13 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { useToast } from "@/components/ui/use-toast"
-import type { CaseDateFilterValue, UseCasesFilters } from "@/lib/case-query"
+import type {
+  CaseDateFilterValue,
+  CaseTimeOfDayFilter,
+  UseCasesFilters,
+} from "@/lib/case-query"
 import { runChunkedCaseBatch } from "@/lib/cases/batch"
-import { invalidateCaseHierarchy } from "@/lib/cases/invalidation"
+import { invalidateCaseListAndDetails } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { getApiErrorDetail, isQueryTimeoutError } from "@/lib/errors"
 import {
@@ -89,6 +93,7 @@ interface CasesLayoutProps {
   onTagSortDirectionChange: (direction: SortDirection) => void
   onUpdatedAfterChange: (value: CaseDateFilterValue) => void
   onCreatedAfterChange: (value: CaseDateFilterValue) => void
+  onCreatedTimeOfDayChange?: (value: CaseTimeOfDayFilter | null) => void
   onIncludeSubCasesChange?: (value: boolean) => void
   dropdownDefinitions?: CaseDropdownDefinitionRead[]
   fieldDefinitions?: CaseFieldReadMinimal[]
@@ -145,6 +150,7 @@ export function CasesLayout({
   onTagSortDirectionChange,
   onUpdatedAfterChange,
   onCreatedAfterChange,
+  onCreatedTimeOfDayChange,
   onIncludeSubCasesChange,
   dropdownDefinitions,
   fieldDefinitions,
@@ -324,10 +330,11 @@ export function CasesLayout({
           "The selected cases have been updated successfully.",
         clearOnSuccess: false,
         setBusy: setIsBulkUpdating,
-        invalidate: invalidateCases,
+        // Also refetch an open case: its fields and durations changed too.
+        invalidate: () => invalidateCaseListAndDetails(queryClient),
       })
     },
-    [batchUpdateCases, invalidateCases, runSelectionBatch, selectedCaseIds]
+    [batchUpdateCases, queryClient, runSelectionBatch, selectedCaseIds]
   )
 
   const handleSetParent = useCallback(
@@ -349,7 +356,7 @@ export function CasesLayout({
         successDescription: `Applied to ${count} case${count === 1 ? "" : "s"}.`,
         clearOnSuccess: true,
         setBusy: setIsChangingParent,
-        invalidate: () => invalidateCaseHierarchy(queryClient),
+        invalidate: () => invalidateCaseListAndDetails(queryClient),
       })
     },
     [batchChangeCaseParent, queryClient, runSelectionBatch, selectedCaseIds]
@@ -462,6 +469,8 @@ export function CasesLayout({
     onUpdatedAfterChange,
     createdAfter: filters.createdAfter,
     onCreatedAfterChange,
+    createdTimeOfDay: filters.createdTimeOfDay,
+    onCreatedTimeOfDayChange,
     includeSubCases: filters.includeSubCases,
     onIncludeSubCasesChange,
     members,

@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from logging.config import fileConfig
 
 import alembic_postgresql_enum
@@ -97,6 +98,9 @@ target_metadata = models.Base.metadata
 # ... etc.
 
 
+_AGENT_USAGE_EVENT_PARTITION = re.compile(r"agent_usage_event_(default|p\d{6})")
+
+
 def include_object(
     _object: object,
     name: str | None,
@@ -104,7 +108,7 @@ def include_object(
     reflected: bool,
     _compare_to: object,
 ) -> bool:
-    """Leave out the partitions of ``table_row_change`` from autogenerate.
+    """Leave out the partitions of ``table_row_change`` and ``agent_usage_event``.
 
     They are created and dropped at runtime, so no model describes them.
     """
@@ -112,7 +116,10 @@ def include_object(
         type_ == "table"
         and reflected
         and name is not None
-        and name.startswith("table_row_change_")
+        and (
+            name.startswith("table_row_change_")
+            or _AGENT_USAGE_EVENT_PARTITION.fullmatch(name) is not None
+        )
     )
 
 

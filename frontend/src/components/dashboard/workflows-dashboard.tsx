@@ -21,11 +21,13 @@ import {
 } from "react"
 import type {
   CaseEventType,
+  ContentPackRead,
   FolderDirectoryItem,
   TagRead,
   WorkflowDirectoryItem,
   WorkflowReadMinimal,
 } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { DeleteWorkflowAlertDialog } from "@/components/dashboard/delete-workflow-dialog"
 import { FolderDeleteAlertDialog } from "@/components/dashboard/folder-delete-dialog"
 import { FolderMoveDialog } from "@/components/dashboard/folder-move-dialog"
@@ -48,6 +50,7 @@ import {
 } from "@/components/dashboard/workflows-header"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
+import { BuiltinReadinessBadgeForPack } from "@/components/onboarding/builtin-readiness-badge"
 import { RowTimestamps } from "@/components/timestamps"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -69,6 +72,8 @@ import {
 } from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
 import { useWorkflowsPagination } from "@/hooks/pagination/use-workflows-pagination"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
+import { useContentPack } from "@/hooks/use-content-pack"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import {
   type DirectoryItem,
@@ -723,6 +728,7 @@ function WorkflowsListRow({
   setActiveDialog,
   availableTags,
   areTagsLoading = false,
+  contentPack,
   onWorkflowContextMenuOpen,
 }: {
   item: DirectoryItem
@@ -735,6 +741,7 @@ function WorkflowsListRow({
   setActiveDialog: (activeDialog: ActiveDialog | null) => void
   availableTags?: TagRead[]
   areTagsLoading?: boolean
+  contentPack: ContentPackRead | undefined
   onWorkflowContextMenuOpen?: () => void
 }) {
   const [isContextMenuOpen, setIsContextMenuOpen] = useState(false)
@@ -790,7 +797,7 @@ function WorkflowsListRow({
       <ContextMenuTrigger asChild>
         <div
           className={cn(
-            "group/item flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
+            "group/item group/row flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/50",
             isContextMenuOpen && "bg-muted/70"
           )}
         >
@@ -814,6 +821,11 @@ function WorkflowsListRow({
               />
             </div>
           </button>
+          <BuiltinReadinessBadgeForPack
+            resourceType="workflow"
+            id={item.id}
+            contentPack={contentPack}
+          />
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="w-52">
@@ -836,6 +848,13 @@ function WorkflowsListRow({
 export function WorkflowsDashboard() {
   const router = useRouter()
   const workspaceId = useWorkspaceId()
+  const builtinPackEnabled = useBuiltinContentPackEnabled()
+  const canReadAgents = useScopeCheck("agent:read") === true
+  const { contentPack } = useContentPack(workspaceId, {
+    enabled: builtinPackEnabled && canReadAgents,
+  })
+  const readinessContentPack =
+    builtinPackEnabled && canReadAgents ? contentPack : undefined
   const searchParams = useSearchParams()
   const { hasEntitlement } = useEntitlements()
   const caseAddonsEnabled = hasEntitlement("case_addons")
@@ -1318,6 +1337,7 @@ export function WorkflowsDashboard() {
                   <WorkflowsListRow
                     key={`${item.type}-${item.id}`}
                     item={item}
+                    contentPack={readinessContentPack}
                     availableTags={tags}
                     areTagsLoading={shouldLoadWorkflowTags && tagsIsLoading}
                     onWorkflowContextMenuOpen={() => {

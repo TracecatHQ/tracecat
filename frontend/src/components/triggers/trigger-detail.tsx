@@ -14,6 +14,12 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useState } from "react"
 import type { TriggerBindingRead, TriggerRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  ExtensionBannersSlot,
+  findExtensionTargetType,
+  findExtensionTriggerKind,
+  getTriggerDetailViews,
+} from "@/components/extensions/extension-slots"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AddTargetDialog } from "@/components/triggers/add-target-dialog"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
@@ -110,7 +116,13 @@ function TriggerDetailBody({
   // Events wait in the outbox for object storage and for webhooks (with wait
   // mode off; stopped ones stay listed after it is turned back on).
   const hasOutbox = isObjectStorage || trigger.kind === "webhook"
-  const tab = triggerTabFromParam(searchParams?.get("tab"), hasOutbox)
+  const extraViews = getTriggerDetailViews({ workspaceId, trigger })
+  const extraViewIds = new Set(extraViews.map((view) => view.id))
+  const tab = triggerTabFromParam(
+    searchParams?.get("tab"),
+    hasOutbox,
+    extraViewIds
+  )
   // A database read, done on load so the tab can show a count.
   const stoppedEvents = useTriggerStoppedEvents(workspaceId, trigger.id, {
     enabled: hasOutbox,
@@ -120,6 +132,9 @@ function TriggerDetailBody({
     stoppedCount = `${stoppedEvents.items.length}${stoppedEvents.hasNextPage ? "+" : ""}`
   }
   const definition = getTriggerKind(trigger)
+  const extensionKind = definition
+    ? undefined
+    : findExtensionTriggerKind(trigger.kind)
   const { hasEntitlement } = useEntitlements()
   const fixedTargets = fixedTargetsOf(definition, trigger, hasEntitlement)
   // A trigger's own workflow is always one of its targets.
@@ -129,29 +144,71 @@ function TriggerDetailBody({
       : null
   // The kind may need its own scopes too, such as schedule:update. A trigger
   // with no workflow of its own changes no workflow.
-  const kindScopes =
-    trigger.kind === "case_trigger" && ownWorkflowId === null
-      ? definition?.targetsScopes
-      : definition?.scopes
+  let kindUpdateScopes: readonly string[] = []
+  let kindDeleteScopes: readonly string[] = []
+  if (trigger.kind === "case_trigger" && ownWorkflowId === null) {
+    kindUpdateScopes = definition?.targetsScopes?.update ?? []
+    kindDeleteScopes = definition?.targetsScopes?.delete ?? []
+  } else if (definition) {
+    kindUpdateScopes = definition.scopes.update
+    kindDeleteScopes = definition.scopes.delete
+  } else if (extensionKind?.scopes) {
+    kindUpdateScopes = extensionKind.scopes.update ?? []
+    kindDeleteScopes = extensionKind.scopes.delete ?? []
+  }
   const canUpdate =
-    canUpdateTriggers === true && hasScopes(kindScopes?.update ?? []) === true
+    canUpdateTriggers === true && hasScopes(kindUpdateScopes) === true
   const canDelete =
-    canDeleteTriggers === true && hasScopes(kindScopes?.delete ?? []) === true
-  const Icon = definition?.icon ?? ZapIcon
+    canDeleteTriggers === true && hasScopes(kindDeleteScopes) === true
+  const Icon = definition?.icon ?? extensionKind?.icon ?? ZapIcon
+  let settingsContent: React.ReactNode
+  if (definition) {
+    settingsContent = (
+      <definition.Details workspaceId={workspaceId} trigger={trigger} />
+    )
+  } else if (extensionKind?.Details) {
+    const ExtensionDetails = extensionKind.Details
+    settingsContent = (
+      <ExtensionDetails workspaceId={workspaceId} trigger={trigger} />
+    )
+  } else {
+    settingsContent = (
+      <p className="text-xs text-muted-foreground">
+        This version of Tracecat can&apos;t show settings for {trigger.kind}{" "}
+        triggers.
+      </p>
+    )
+  }
   const canRunTarget = useCanRunTarget()
-  // Putting the trigger online makes every online target live, so the API
-  // checks the execute scope of each.
-  const blockedTarget =
-    trigger.status === "offline"
-      ? trigger.bindings.find(
-          (binding) =>
-            binding.status === "online" &&
-            canRunTarget(binding.target_type) !== true
-        )
-      : undefined
-  const onlineBlockedReason = blockedTarget
-    ? `You need permission to ${RUN_ACTION_BY_TARGET[blockedTarget.target_type]} to put this trigger online.`
-    : undefined
+  // Putting the trigger online makes every online target live. The built-in
+  // API enforces execute scopes for built-in targets; extension target
+  // `executeScope` checks here mirror the extension backend's authorization.
+  let onlineBlockedReason: string | undefined
+  if (trigger.status === "offline") {
+    for (const binding of trigger.bindings) {
+      if (binding.status !== "online") {
+        continue
+      }
+      if (
+        binding.target_type === "workflow" ||
+        binding.target_type === "agent"
+      ) {
+        if (canRunTarget(binding.target_type) !== true) {
+          onlineBlockedReason = `You need permission to ${RUN_ACTION_BY_TARGET[binding.target_type]} to put this trigger online.`
+          break
+        }
+      } else {
+        const extTarget = findExtensionTargetType(binding.target_type)
+        if (
+          extTarget?.executeScope &&
+          hasScopes([extTarget.executeScope]) !== true
+        ) {
+          onlineBlockedReason = `You need permission (${extTarget.executeScope}) to put this trigger online.`
+          break
+        }
+      }
+    }
+  }
 
   function selectTab(next: string) {
     const params = new URLSearchParams(searchParams?.toString())
@@ -201,6 +258,10 @@ function TriggerDetailBody({
 
   return (
     <div className="space-y-12">
+      <ExtensionBannersSlot
+        placement="trigger-detail"
+        context={{ workspaceId, trigger }}
+      />
       <div className="flex w-full items-start justify-between gap-4">
         <div className="items-start space-y-3 text-left">
           <h2 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
@@ -208,7 +269,7 @@ function TriggerDetailBody({
             {trigger.name}
           </h2>
           <p className="text-base text-muted-foreground">
-            {definition?.label ?? trigger.kind} trigger
+            {definition?.label ?? extensionKind?.label ?? trigger.kind} trigger
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -250,6 +311,9 @@ function TriggerDetailBody({
               count={stoppedCount}
             />
           ) : null}
+          {extraViews.map((view) => (
+            <TriggerTab key={view.id} value={view.id} label={view.label} />
+          ))}
         </TabsList>
         {/* Kept mounted while hidden, so an unsaved bucket pin and the
             setup steps' open state survive a visit to another tab. */}
@@ -311,14 +375,7 @@ function TriggerDetailBody({
 
           <section className="space-y-3">
             <h3 className="text-sm font-semibold">Settings</h3>
-            {definition ? (
-              <definition.Details workspaceId={workspaceId} trigger={trigger} />
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                This version of Tracecat can't show settings for {trigger.kind}{" "}
-                triggers.
-              </p>
-            )}
+            {settingsContent}
           </section>
         </TabsContent>
         {/* Mounted only while open, so its Temporal query waits for the tab. */}
@@ -333,6 +390,11 @@ function TriggerDetailBody({
             />
           </TabsContent>
         ) : null}
+        {extraViews.map((view) => (
+          <TabsContent key={view.id} value={view.id} className="mt-0">
+            <view.Component workspaceId={workspaceId} trigger={trigger} />
+          </TabsContent>
+        ))}
       </Tabs>
 
       {addTargetOpen ? (
@@ -349,7 +411,9 @@ function TriggerDetailBody({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {trigger.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              {definition?.deleteDescription ?? "Its targets are removed too."}
+              {definition?.deleteDescription ??
+                extensionKind?.deleteDescription ??
+                "Its targets are removed too."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -369,7 +433,7 @@ function TriggerDetailBody({
 }
 
 /** The trigger page's tabs, picked by its `tab` search param. */
-type TriggerTab = "overview" | "runs" | "stopped-events"
+type TriggerTab = "overview" | "runs" | "stopped-events" | (string & {})
 
 /** The tab a `tab` search param names; anything else opens Overview. */
 /**
@@ -399,13 +463,17 @@ function fixedTargetsOf(
 
 function triggerTabFromParam(
   tab: string | null | undefined,
-  hasOutbox: boolean
+  hasOutbox: boolean,
+  extraViewIds: ReadonlySet<string>
 ): TriggerTab {
   if (tab === "runs") {
     return "runs"
   }
   if (tab === "stopped-events" && hasOutbox) {
     return "stopped-events"
+  }
+  if (tab && extraViewIds.has(tab)) {
+    return tab
   }
   return "overview"
 }
@@ -435,11 +503,20 @@ function TriggerTab({
   )
 }
 
-function targetHref(workspaceId: string, binding: TriggerBindingRead): string {
+function targetHref(
+  workspaceId: string,
+  binding: TriggerBindingRead
+): string | undefined {
   if (binding.target_type === "agent") {
     return `/workspaces/${workspaceId}/agents/${binding.target_id}`
   }
-  return `/workspaces/${workspaceId}/workflows/${workflowUuidToShortId(binding.target_id)}`
+  if (binding.target_type === "workflow") {
+    return `/workspaces/${workspaceId}/workflows/${workflowUuidToShortId(binding.target_id)}`
+  }
+  return findExtensionTargetType(binding.target_type)?.getHref?.(
+    workspaceId,
+    binding
+  )
 }
 
 function TargetRow({
@@ -456,15 +533,37 @@ function TargetRow({
 }) {
   const canUpdate = useScopeCheck("trigger:update")
   const canDelete = useScopeCheck("trigger:delete")
+  const hasScopes = useHasScopes()
   const { updateBinding, deleteBinding } = useTriggerMutations(workspaceId)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const canRunTarget = useCanRunTarget()
   const isAgent = binding.target_type === "agent"
-  const onlineBlockedReason =
-    binding.status === "offline" && canRunTarget(binding.target_type) !== true
-      ? `You need permission to ${RUN_ACTION_BY_TARGET[binding.target_type]} to put this target online.`
-      : undefined
-  const Icon = isAgent ? MousePointerClickIcon : WorkflowIcon
+  const isWorkflow = binding.target_type === "workflow"
+  const isBuiltinTarget = isAgent || isWorkflow
+  const extensionTarget = isBuiltinTarget
+    ? undefined
+    : findExtensionTargetType(binding.target_type)
+  let onlineBlockedReason: string | undefined
+  if (binding.status === "offline") {
+    if (isBuiltinTarget && canRunTarget(binding.target_type) !== true) {
+      onlineBlockedReason = `You need permission to ${RUN_ACTION_BY_TARGET[binding.target_type]} to put this target online.`
+    } else if (
+      extensionTarget?.executeScope &&
+      hasScopes([extensionTarget.executeScope]) !== true
+    ) {
+      onlineBlockedReason = `You need permission (${extensionTarget.executeScope}) to put this target online.`
+    }
+  }
+  let Icon = WorkflowIcon
+  let targetLabel = "Workflow"
+  if (isAgent) {
+    Icon = MousePointerClickIcon
+    targetLabel = "Agent"
+  } else if (!isWorkflow) {
+    Icon = extensionTarget?.icon ?? WorkflowIcon
+    targetLabel = extensionTarget?.label ?? binding.target_type
+  }
+  const href = targetHref(workspaceId, binding)
   const cannotStart = binding.health === "cannot_start"
   const healthReason = binding.health_reason ?? "This target can't start."
 
@@ -514,12 +613,18 @@ function TargetRow({
     <div className="flex items-center gap-3 px-4 py-2.5">
       <Icon className="size-4 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
-        <Link
-          href={targetHref(workspaceId, binding)}
-          className="block truncate text-xs font-medium hover:underline"
-        >
-          {binding.target_name}
-        </Link>
+        {href ? (
+          <Link
+            href={href}
+            className="block truncate text-xs font-medium hover:underline"
+          >
+            {binding.target_name}
+          </Link>
+        ) : (
+          <span className="block truncate text-xs font-medium">
+            {binding.target_name}
+          </span>
+        )}
         {isAgent && binding.instruction ? (
           <p
             className="truncate text-xs text-muted-foreground"
@@ -543,7 +648,7 @@ function TargetRow({
       </div>
       {/* The icon says the same; narrow screens give the name the room. */}
       <span className="hidden w-14 shrink-0 text-xs text-muted-foreground sm:inline">
-        {isAgent ? "Agent" : "Workflow"}
+        {targetLabel}
       </span>
       <span className="w-16 shrink-0">
         <TriggerStatusLabel status={binding.status} />
@@ -564,8 +669,8 @@ function TargetRow({
           <AlertDialogHeader>
             <AlertDialogTitle>Remove {binding.target_name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              {trigger.name} stops starting this{" "}
-              {isAgent ? "agent" : "workflow"}. You can add it again later.
+              {trigger.name} stops starting this {targetLabel.toLowerCase()}.
+              You can add it again later.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

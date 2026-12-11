@@ -9,7 +9,10 @@ from temporalio.exceptions import ApplicationError
 
 from tracecat.agent.backends.registry import find_agent_backend
 from tracecat.agent.backends.turns import build_child_agent_turn
-from tracecat.agent.error_policy import agent_provider_credentials_missing
+from tracecat.agent.error_policy import (
+    agent_default_model_unavailable,
+    agent_provider_credentials_missing,
+)
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.cases.agent_invocations.completion import (
     CaseCommentAgentInvocationCompletionService,
@@ -33,6 +36,7 @@ from tracecat.contexts import ctx_role
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     TracecatConflictError,
     TracecatValidationError,
 )
@@ -88,6 +92,10 @@ async def prepare_comment_agent_invocation_activity(
             # The organization must add credentials; retrying cannot help.
             raise_application_error_from_classification(
                 agent_provider_credentials_missing(e)
+            )
+        except PresetDefaultModelUnavailableError as e:
+            raise_application_error_from_classification(
+                agent_default_model_unavailable(e)
             )
         config = replace(
             prepared_turn.config,

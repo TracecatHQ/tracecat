@@ -18,6 +18,7 @@ from tracecat.agent.common.exceptions import (
 from tracecat.agent.sandbox.config import AgentResourceLimits
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
+    PresetDefaultModelUnavailableError,
     RegistryLockAmbiguousActionError,
 )
 from tracecat.runtime.errors import (
@@ -75,6 +76,22 @@ def agent_provider_credentials_missing(
     """
     return RuntimeErrorClassification.user(
         kind=RuntimeErrorKind.AGENT_PROVIDER_CREDENTIALS_MISSING,
+        message=str(error),
+        retry_disposition=RetryDisposition.NON_RETRYABLE,
+        cause=error,
+    )
+
+
+def agent_default_model_unavailable(
+    error: PresetDefaultModelUnavailableError,
+) -> RuntimeErrorClassification:
+    """Classify a preset inheriting the default model when none is usable.
+
+    Preserves the specific message telling the caller which default model
+    setting to configure or enable.
+    """
+    return RuntimeErrorClassification.user(
+        kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
         message=str(error),
         retry_disposition=RetryDisposition.NON_RETRYABLE,
         cause=error,
@@ -283,6 +300,18 @@ def agent_session_initialization_failed(
         retry_disposition=(
             RetryDisposition.RETRYABLE if retryable else RetryDisposition.NON_RETRYABLE
         ),
+        cause=error,
+    )
+
+
+def agent_session_busy(
+    error: BaseException | None = None,
+) -> RuntimeErrorClassification:
+    """Classify a turn rejected because another active turn holds the session."""
+    return RuntimeErrorClassification.user(
+        kind=RuntimeErrorKind.AGENT_SESSION_BUSY,
+        message="Agent session already has an active turn",
+        retry_disposition=RetryDisposition.NON_RETRYABLE,
         cause=error,
     )
 

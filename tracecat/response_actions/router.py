@@ -7,10 +7,6 @@ from fastapi import APIRouter, HTTPException, Path, Query, status
 from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
-from tracecat.case_types.service import (
-    record_case_task_run,
-    render_case_task_run_text,
-)
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import (
     TracecatConflictError,
@@ -18,10 +14,10 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.pagination import Page, PageParams, PaginationError
-from tracecat.response_actions.case_events import prepare_case_response_run
 from tracecat.response_actions.check_runs import (
     build_run_inputs,
     start_check_run,
+    start_run,
 )
 from tracecat.response_actions.defend import list_defend_techniques
 from tracecat.response_actions.enums import (
@@ -43,9 +39,6 @@ from tracecat.response_actions.schemas import (
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
-from tracecat.workflow.executions.correlation import (
-    build_case_task_correlation_id,
-)
 from tracecat.workflow.executions.schemas import WorkflowExecutionCreateResponse
 from tracecat.workflow.executions.service import (
     WorkflowExecutionsService,
@@ -198,42 +191,8 @@ async def create_response_action_run(
     try:
         response_action = await service.get_response_action(response_action_id)
         payload, task = await build_run_inputs(service, response_action, params)
-        target = await service.build_run_target(
-            response_action, case_id=task.case_id if task is not None else None
-        )
-        async with service.starting(target):
-            run_text = (
-                await render_case_task_run_text(session, role, task)
-                if task is not None
-                else None
-            )
-            executions = await WorkflowExecutionsService.connect(role=role)
-            execution_id = (
-                await prepare_case_response_run(
-                    session, role, target.wf_id, task.case_id, response_action.id
-                )
-                if task is not None
-                else None
-            )
-            response = executions.create_workflow_execution_nowait(
-                dsl=target.dsl,
-                wf_id=target.wf_id,
-                wf_exec_id=execution_id,
-                payload=payload,
-                registry_lock=target.registry_lock,
-                correlation_id=(
-                    build_case_task_correlation_id(task.id)
-                    if task is not None
-                    else None
-                ),
-                on_start_failed=service.background_start_cleanup(target),
-            )
-        if task is not None:
-            await record_case_task_run(session, task, response["wf_exec_id"], run_text)
-        await service.record_agent_run(target, response["wf_exec_id"])
-        if target.agent_session_id is not None:
-            response["agent_session_id"] = target.agent_session_id
-        return response
+        executions = await WorkflowExecutionsService.connect(role=role)
+        return await start_run(service, executions, response_action, payload, task=task)
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except TracecatValidationError as e:

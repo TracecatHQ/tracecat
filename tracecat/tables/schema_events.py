@@ -10,6 +10,7 @@ row history (``table_row_change``) stay there until retention removes them.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 import sqlalchemy as sa
@@ -32,8 +33,8 @@ from tracecat.tables.schemas import (
 
 
 def changed(
-    old: dict[str, Any],
-    new: dict[str, Any],
+    old: Mapping[str, Any],
+    new: Mapping[str, Any],
     *,
     column: TableColumn | None = None,
 ) -> TableSchemaChange | None:

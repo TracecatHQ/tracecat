@@ -1,0 +1,30 @@
+type: action
+definition:
+  title: "Get stats for an email"
+  description: "Get aggregate exposure statistics for an email address. Requires the Exposure Metrics API entitlement."
+  display_group: SpyCloud (Exposure Metrics)
+  doc_url: https://docs.spycloud.com/public-sc/reference/prospecting-get-stats-for-an-email
+  namespace: tools.spycloud
+  name: get_stats_for_an_email
+  secrets:
+    - name: spycloud
+      keys: [SPYCLOUD_API_KEY]
+  expects:
+    email:
+      type: str
+      description: "Email address to search stats for."
+    skip_domain:
+      type: bool | None
+      description: "Skip domain stat results, returns email stats only. Use this to improve response time."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.spycloud.io/prospecting-v2/stats/emails/${{ FN.url_encode(inputs.email) }}
+        method: GET
+        headers:
+          x-api-key: ${{ SECRETS.spycloud.SPYCLOUD_API_KEY }}
+        params:
+          skip_domain: ${{ inputs.skip_domain }}
+  returns: ${{ steps.request.result }}

@@ -4,22 +4,13 @@ import { useCallback, useMemo } from "react"
 import type {
   CaseDurationDefinitionRead,
   CaseDurationDefinitionUpdate,
-  CaseDurationEventAnchor,
-  CaseDurationEventFilters,
 } from "@/client"
 import {
-  buildDurationFilters,
-  CaseDurationDialog,
+  anchorToFormValues,
   type CaseDurationFormValues,
-  createEmptyCaseDurationFormValues,
-  normalizeFilterValues,
-} from "@/components/cases/case-duration-dialog"
-import {
-  isCaseDropdownEventType,
-  isCaseEventFilterType,
-  isCaseFieldEventType,
-  isCaseTagEventType,
-} from "@/components/cases/case-duration-options"
+  formValuesToDefinition,
+} from "@/components/cases/case-duration-anchors"
+import { CaseDurationDialog } from "@/components/cases/case-duration-dialog"
 
 interface UpdateCaseDurationDialogProps {
   open: boolean
@@ -32,71 +23,17 @@ interface UpdateCaseDurationDialogProps {
   isUpdating?: boolean
 }
 
-function extractAnchorFormValues(
-  anchor: CaseDurationDefinitionRead["start_anchor"]
-): CaseDurationFormValues["start"] {
-  const eventType = anchor.event_type
-
-  if (isCaseDropdownEventType(eventType)) {
-    const defId = anchor.filters?.dropdown_definition_id
-    const optionIds = normalizeFilterValues(anchor.filters?.dropdown_option_ids)
-    return {
-      selection: anchor.selection ?? "first",
-      eventType,
-      filterValues: [],
-      dropdownDefinitionId: typeof defId === "string" ? defId : undefined,
-      dropdownOptionIds: optionIds,
-    }
-  }
-
-  const filterValues = normalizeFilterValues(getAnchorFilterValues(anchor))
-  return {
-    selection: anchor.selection ?? "first",
-    eventType,
-    filterValues,
-    dropdownDefinitionId: undefined,
-    dropdownOptionIds: [],
-  }
-}
-
-function getAnchorFilterValues(
-  anchor: CaseDurationDefinitionRead["start_anchor"]
-): unknown {
-  if (isCaseEventFilterType(anchor.event_type)) {
-    return anchor.filters?.new_values
-  }
-  if (isCaseTagEventType(anchor.event_type)) {
-    return anchor.filters?.tag_refs
-  }
-  if (isCaseFieldEventType(anchor.event_type)) {
-    return anchor.filters?.field_ids
-  }
-  return undefined
-}
-
 const getInitialValues = (
   duration: CaseDurationDefinitionRead | null
 ): CaseDurationFormValues | undefined => {
   if (!duration) {
     return undefined
   }
-
   return {
     name: duration.name,
     description: duration.description ?? "",
-    start: extractAnchorFormValues(duration.start_anchor),
-    end: extractAnchorFormValues(duration.end_anchor),
-  }
-}
-
-function buildAnchorPayload(
-  anchor: CaseDurationFormValues["start"],
-  filters?: CaseDurationEventFilters | null
-): CaseDurationEventAnchor {
-  return {
-    event_type: anchor.eventType,
-    selection: anchor.selection,
-    ...(filters ? { filters } : {}),
+    start: anchorToFormValues(duration.start_anchor),
+    end: anchorToFormValues(duration.end_anchor),
   }
 }
 
@@ -107,10 +44,7 @@ export function UpdateCaseDurationDialog({
   onUpdateDuration,
   isUpdating = false,
 }: UpdateCaseDurationDialogProps) {
-  const initialValues = useMemo(
-    () => getInitialValues(duration) ?? createEmptyCaseDurationFormValues(),
-    [duration]
-  )
+  const initialValues = useMemo(() => getInitialValues(duration), [duration])
 
   const handleSubmit = useCallback(
     async (values: CaseDurationFormValues) => {
@@ -118,26 +52,8 @@ export function UpdateCaseDurationDialog({
         return
       }
 
-      const startFilters = buildDurationFilters(
-        values.start.eventType,
-        values.start.filterValues,
-        values.start
-      )
-      const endFilters = buildDurationFilters(
-        values.end.eventType,
-        values.end.filterValues,
-        values.end
-      )
-
-      const payload: CaseDurationDefinitionUpdate = {
-        name: values.name.trim(),
-        description: values.description?.trim() || null,
-        start_anchor: buildAnchorPayload(values.start, startFilters),
-        end_anchor: buildAnchorPayload(values.end, endFilters),
-      }
-
       try {
-        await onUpdateDuration(duration.id, payload)
+        await onUpdateDuration(duration.id, formValuesToDefinition(values))
         onOpenChange(false)
       } catch (error) {
         console.error("Failed to update case duration definition", error)

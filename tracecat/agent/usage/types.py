@@ -1,0 +1,108 @@
+"""Domain types for LLM usage and cost accounting."""
+
+import uuid
+from dataclasses import dataclass
+from typing import Any, TypedDict
+
+from pydantic import BaseModel, ConfigDict
+
+from tracecat.agent.preset.types import AgentPresetVersionRef
+from tracecat.identifiers import OrganizationID, WorkspaceID
+
+
+@dataclass(frozen=True, slots=True)
+class LLMUsage:
+    """Tokens of one LLM call.
+
+    ``input_tokens`` excludes cache reads and writes, so the four counts are
+    disjoint and each is billed at its own rate.
+    """
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+
+    @property
+    def is_empty(self) -> bool:
+        """Whether the call reported no tokens."""
+        return self == LLMUsage()
+
+
+@dataclass(frozen=True, slots=True)
+class LLMUsageAttribution:
+    """Agent session, and its tenant, that LLM call usage is recorded against.
+
+    The optional fields say who and what made the call; each writer fills
+    them from its own context and leaves what it cannot know as None.
+    """
+
+    session_id: uuid.UUID
+    workspace_id: WorkspaceID
+    organization_id: OrganizationID
+    run_id: uuid.UUID | None = None
+    user_id: uuid.UUID | None = None
+    agent_preset_id: uuid.UUID | None = None
+    agent_preset_version_id: uuid.UUID | None = None
+    entity_type: str | None = None
+    entity_id: uuid.UUID | None = None
+
+
+class LLMUsageClaim(BaseModel):
+    """Who and what a token's LLM calls are recorded against in the usage ledger.
+
+    Every field is optional, so tokens minted by a previous release still verify.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    run_id: uuid.UUID | None = None
+    user_id: uuid.UUID | None = None
+    agent_preset_id: uuid.UUID | None = None
+    agent_preset_version_id: uuid.UUID | None = None
+    entity_type: str | None = None
+    entity_id: uuid.UUID | None = None
+
+    def attribution(
+        self,
+        *,
+        session_id: uuid.UUID,
+        workspace_id: WorkspaceID,
+        organization_id: OrganizationID,
+    ) -> LLMUsageAttribution:
+        """The ledger attribution of this token's calls in one session."""
+        return LLMUsageAttribution(
+            session_id=session_id,
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            run_id=self.run_id,
+            user_id=self.user_id,
+            agent_preset_id=self.agent_preset_id,
+            agent_preset_version_id=self.agent_preset_version_id,
+            entity_type=self.entity_type,
+            entity_id=self.entity_id,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class LLMCallTarget:
+    """The model one LLM call went to.
+
+    ``subagent_preset`` names a subagent's preset; the call is then recorded
+    against it instead of the attribution's preset.
+    """
+
+    model_provider: str
+    model_name: str
+    catalog_id: uuid.UUID | None = None
+    subagent_preset: AgentPresetVersionRef | None = None
+
+
+class LLMUsageRoute(TypedDict):
+    """Route-dependent fields of an LLM call's usage, stashed for its success log."""
+
+    provider: str
+    catalog_id: str | None
+    model_name: str
+    # A subagent route's AgentPresetVersionRef in JSON form.
+    agent_preset: dict[str, Any] | None

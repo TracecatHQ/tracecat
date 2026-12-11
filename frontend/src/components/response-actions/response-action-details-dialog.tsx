@@ -21,24 +21,13 @@ import {
   useDefendCatalog,
   useResponseActionMutations,
 } from "@/hooks/use-response-actions"
+import { getApiErrorDetail } from "@/lib/errors"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const FORM_ID = "response-action-details-form"
 const REF_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
 /** 32 hex digits read as a response action ID, so they cannot be a ref. */
 const UUID_LIKE_PATTERN = /^[0-9a-f]{32}$/
-
-function errorMessage(error: ApiError): string {
-  const body = error.body as { detail?: unknown } | undefined
-  const detail = body?.detail
-  if (typeof detail === "string") {
-    return detail
-  }
-  if (typeof detail === "object" && detail !== null && "message" in detail) {
-    return String(detail.message)
-  }
-  return error.message
-}
 
 /** Props for {@link ResponseActionDetailsDialog}. */
 export interface ResponseActionDetailsDialogProps {
@@ -95,13 +84,14 @@ export function ResponseActionDetailsDialog({
           onClose()
         },
         onError: (error: ApiError) => {
+          const message = getApiErrorDetail(error) ?? error.message
           if (error.status === 409) {
-            setRefError(errorMessage(error))
+            setRefError(message)
             return
           }
           toast({
             title: "Failed to save response action",
-            description: errorMessage(error),
+            description: message,
             variant: "destructive",
           })
         },

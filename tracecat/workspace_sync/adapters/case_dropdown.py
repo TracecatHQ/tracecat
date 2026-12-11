@@ -15,6 +15,8 @@ from tracecat.workspace_sync.adapters.base import (
     ProjectedResource,
     ResourceProjection,
     SyncMappingService,
+    SyncNames,
+    ref_order,
 )
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.schemas import (
@@ -40,24 +42,24 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         self, workspace_service: SyncMappingService
     ) -> ResourceProjection:
         """Project case dropdown definitions, with their options, into specs."""
-        # Eager-load options so each definition serializes in one pass; order by
-        # ref/id for stable output.
+        # Eager-load options so each definition serializes in one pass.
         stmt = (
             select(CaseDropdownDefinition)
             .where(
                 CaseDropdownDefinition.workspace_id == workspace_service.workspace_id
             )
             .options(selectinload(CaseDropdownDefinition.options))
-            .order_by(CaseDropdownDefinition.ref.asc(), CaseDropdownDefinition.id.asc())
+            .order_by(*ref_order(CaseDropdownDefinition))
         )
-        dropdowns = list(
-            (await workspace_service.session.execute(stmt)).scalars().all()
-        )
+        dropdowns = (await workspace_service.session.scalars(stmt)).all()
         assigner = await self.source_id_assigner(workspace_service)
+        source_ids = assigner.assign_all(
+            (dropdown.id, dropdown.ref) for dropdown in dropdowns
+        )
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
         for dropdown in dropdowns:
-            source_id = assigner.assign(dropdown.id, dropdown.ref)
+            source_id = source_ids[dropdown.id]
             specs[source_id] = CaseDropdownResourceSpec(
                 id=source_id,
                 name=dropdown.name,
@@ -88,6 +90,25 @@ class CaseDropdownAdapter(FlatManifestAdapter):
             resources.append(self.projected_resource(source_id, dropdown.id))
         return ResourceProjection(specs=specs, resources=resources)
 
+    async def sync_names(self, workspace_service: SyncMappingService) -> SyncNames:
+        """Name every dropdown both ways, as its own file and its import do.
+
+        ``source_ids`` is what ``project`` names each dropdown's spec, so
+        other adapters use it to name dropdowns in their own files.
+        ``local_ids`` resolves a dropdown's Git name back to the dropdown
+        (see ``SyncNames``).
+
+        Args:
+            workspace_service: Workspace-scoped sync service.
+
+        Returns:
+            Every dropdown in the workspace, named both ways.
+        """
+        return await self._sync_names(
+            workspace_service,
+            CaseDropdownDefinition,
+        )
+
     async def import_specs(
         self,
         workspace_service: SyncMappingService,
@@ -101,7 +122,7 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         swap = await self.plan_name_swap(
             workspace_service,
             targets={source_id: source_id for source_id in dropdowns},
-            model=CaseDropdownDefinition,  # ty: ignore[invalid-argument-type]
+            model=CaseDropdownDefinition,
             name_column=CaseDropdownDefinition.ref,
             noun="ref",
             kind_label="Case dropdown",
@@ -177,7 +198,7 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         workspace_service: SyncMappingService,
         *,
         source_id: str,
-        swap: NameSwapPlan[CaseDropdownDefinition],  # ty: ignore[invalid-type-arguments]
+        swap: NameSwapPlan[CaseDropdownDefinition],
     ) -> CaseDropdownDefinition | None:
         """Resolve the existing dropdown a spec maps to, by source id then ref.
 
@@ -240,6 +261,6 @@ class CaseDropdownAdapter(FlatManifestAdapter):
         return await self._row_by_source_id(
             workspace_service,
             source_id=source_id,
-            model=CaseDropdownDefinition,  # ty: ignore[invalid-argument-type]
+            model=CaseDropdownDefinition,
             options=(selectinload(CaseDropdownDefinition.options),),
         )

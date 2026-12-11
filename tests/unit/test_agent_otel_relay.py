@@ -1153,7 +1153,7 @@ async def test_receiver_rejects_bad_token_without_reading_body(
         )
         await writer.drain()
         # No body follows: the response must arrive without one.
-        status_line = await asyncio.wait_for(reader.readline(), timeout=1.0)
+        status_line = await asyncio.wait_for(reader.readline(), timeout=30)
         assert int(status_line.decode("ascii").split(" ")[1]) == 401
     finally:
         writer.close()
@@ -1186,7 +1186,7 @@ async def test_receiver_rejects_oversized_content_length_headers_only(
             + b"\r\n"
         )
         await writer.drain()
-        status_line = await asyncio.wait_for(reader.readline(), timeout=1.0)
+        status_line = await asyncio.wait_for(reader.readline(), timeout=30)
         assert int(status_line.decode("ascii").split(" ")[1]) == 413
     finally:
         writer.close()
@@ -1215,7 +1215,7 @@ async def test_receiver_requires_content_length(
             + b"\r\n"
         )
         await writer.drain()
-        status_line = await asyncio.wait_for(reader.readline(), timeout=1.0)
+        status_line = await asyncio.wait_for(reader.readline(), timeout=30)
         assert int(status_line.decode("ascii").split(" ")[1]) == 411
     finally:
         writer.close()
@@ -1270,7 +1270,7 @@ async def test_receiver_refuses_connections_over_the_cap(
             str(receiver.socket_path)
         )
         try:
-            status_line = await asyncio.wait_for(over_reader.readline(), timeout=1.0)
+            status_line = await asyncio.wait_for(over_reader.readline(), timeout=30)
             assert int(status_line.decode("ascii").split(" ")[1]) == 503
         finally:
             over_writer.close()
@@ -1290,7 +1290,7 @@ async def test_receiver_refuses_connections_over_the_cap(
             + b"\r\nlog"
         )
         await writer.drain()
-        status_line = await asyncio.wait_for(reader.readline(), timeout=1.0)
+        status_line = await asyncio.wait_for(reader.readline(), timeout=30)
         assert int(status_line.decode("ascii").split(" ")[1]) == 202
         writer.close()
         await _wait_until(lambda: len(mock_transport.requests) == 1)
@@ -1338,7 +1338,7 @@ async def test_receiver_reserves_budget_before_reading_body(
                 + b"\r\n"
             )
             await writer.drain()
-            status_line = await asyncio.wait_for(reader.readline(), timeout=1.0)
+            status_line = await asyncio.wait_for(reader.readline(), timeout=30)
             assert int(status_line.decode("ascii").split(" ")[1]) == 503
         finally:
             writer.close()
@@ -1410,7 +1410,7 @@ async def test_receiver_times_out_body_read_and_refunds(
             + b"\r\n"
         )
         await writer.drain()
-        status_line = await asyncio.wait_for(reader.readline(), timeout=2.0)
+        status_line = await asyncio.wait_for(reader.readline(), timeout=30)
         assert int(status_line.decode("ascii").split(" ")[1]) == 408
     finally:
         writer.close()

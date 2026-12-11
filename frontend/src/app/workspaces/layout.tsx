@@ -18,11 +18,13 @@ import { CommandPalette } from "@/components/command-palette/command-palette"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ControlsHeader } from "@/components/nav/controls-header"
 import { DynamicNavbar } from "@/components/nav/dynamic-nav"
+import { SetupTracecatDialog } from "@/components/onboarding/setup-tracecat-dialog"
 import { SettingsModal } from "@/components/settings/settings-modal"
 import { AppSidebar } from "@/components/sidebar/app-sidebar"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { useAuth, useAuthActions } from "@/hooks/use-auth"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormsAccess } from "@/hooks/use-forms-access"
 import { useLandingWorkspace } from "@/hooks/use-landing-workspace"
@@ -197,21 +199,29 @@ export default function WorkspaceLayout({
             workspaceId={selectedWorkspaceId}
             workflowId={workflowId}
           >
-            <WorkspaceChildren>{children}</WorkspaceChildren>
+            <WorkspaceChildren workspaceId={selectedWorkspaceId}>
+              {children}
+            </WorkspaceChildren>
           </WorkflowView>
         ) : skillId ? (
           <SkillsStudioProvider
             workspaceId={selectedWorkspaceId}
             skillId={skillId}
           >
-            <WorkspaceChildren>{children}</WorkspaceChildren>
+            <WorkspaceChildren workspaceId={selectedWorkspaceId}>
+              {children}
+            </WorkspaceChildren>
           </SkillsStudioProvider>
         ) : presetId ? (
           <AgentPresetDetailProvider>
-            <WorkspaceChildren>{children}</WorkspaceChildren>
+            <WorkspaceChildren workspaceId={selectedWorkspaceId}>
+              {children}
+            </WorkspaceChildren>
           </AgentPresetDetailProvider>
         ) : (
-          <WorkspaceChildren>{children}</WorkspaceChildren>
+          <WorkspaceChildren workspaceId={selectedWorkspaceId}>
+            {children}
+          </WorkspaceChildren>
         )}
         <SettingsModal />
         <CommandPalette />
@@ -242,18 +252,34 @@ function LastWorkspaceWriter({
   return null
 }
 
-function WorkspaceChildren({ children }: { children: React.ReactNode }) {
+function WorkspaceChildren({
+  workspaceId,
+  children,
+}: {
+  workspaceId: string
+  children: React.ReactNode
+}) {
   return (
     <CaseViewHeaderSlotProvider>
-      <WorkspaceChildrenContent>{children}</WorkspaceChildrenContent>
+      <WorkspaceChildrenContent workspaceId={workspaceId}>
+        {children}
+      </WorkspaceChildrenContent>
     </CaseViewHeaderSlotProvider>
   )
 }
 
-function WorkspaceChildrenContent({ children }: { children: React.ReactNode }) {
+function WorkspaceChildrenContent({
+  workspaceId,
+  children,
+}: {
+  workspaceId: string
+  children: React.ReactNode
+}) {
   const params = useParams<{ workflowId?: string }>()
   const router = useRouter()
   const canReadWorkspace = useScopeCheck("workspace:read")
+  const canViewAgents = useScopeCheck("agent:read")
+  const ossSetupEnabled = useBuiltinContentPackEnabled()
   const canReadForms = useScopeCheck("form:read")
   const formsAccess = useFormsAccess()
   const pathname = usePathname()
@@ -324,6 +350,9 @@ function WorkspaceChildrenContent({ children }: { children: React.ReactNode }) {
     <SidebarProvider>
       <OrganizationBrandingStyle />
       <AppSidebar />
+      {canViewAgents === true && ossSetupEnabled && (
+        <SetupTracecatDialog workspaceId={workspaceId} />
+      )}
       {routeOwnsInset ? (
         children
       ) : (

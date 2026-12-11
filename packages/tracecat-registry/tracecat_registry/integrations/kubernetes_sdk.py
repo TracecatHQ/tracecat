@@ -145,4 +145,4 @@ def call_api(
     api = _load_api_class(api_class)(api_client=api_client)
     result = getattr(api, method_name)(**params)
     sanitized = api_client.sanitize_for_serialization(result)
-    return cast(Any, to_jsonable_python(sanitized))
+    return to_jsonable_python(sanitized)

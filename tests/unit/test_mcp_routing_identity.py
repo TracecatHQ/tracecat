@@ -154,7 +154,7 @@ async def test_duplicate_display_names_keep_subsets_and_endpoints_separate(
             pass
 
         async def list_tools(self) -> list[Tool]:
-            return [Tool(name=name, inputSchema={}) for name in ("read", "write")]
+            return [Tool(name=name, input_schema={}) for name in ("read", "write")]
 
         async def call_tool(self, name: str, args: object) -> CallToolResult:
             calls.append((self.url, name))

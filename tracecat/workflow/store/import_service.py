@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from pydantic import ValidationError
 from sqlalchemy import select
 
+from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.db.locks import lock_trigger_config
 from tracecat.db.models import Workflow, WorkflowTag, WorkflowTagLink
 from tracecat.dsl.common import DSLInput
@@ -43,7 +44,11 @@ from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.schemas import WorkflowPublishedEvent
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 from tracecat.workflow.management.folders.service import WorkflowFolderService
-from tracecat.workflow.management.management import WorkflowsManagementService
+from tracecat.workflow.management.management import (
+    WorkflowsManagementService,
+    assert_workflow_alias_allowed,
+    is_reserved_workflow_alias,
+)
 from tracecat.workflow.schedules.schemas import ScheduleCreate
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workflow.store.schemas import (
@@ -201,6 +206,18 @@ class WorkflowImportService(BaseWorkspaceService):
         sync_schedules: bool,
     ) -> None:
         """Import workflows without committing the active transaction."""
+        for remote_workflow in remote_workflows:
+            if not is_reserved_workflow_alias(remote_workflow.alias):
+                continue
+            existing_alias = await self.session.scalar(
+                select(Workflow.alias).where(
+                    Workflow.workspace_id == self.workspace_id,
+                    Workflow.id == WorkflowUUID.new(remote_workflow.id),
+                )
+            )
+            assert_workflow_alias_allowed(
+                remote_workflow.alias, current_alias=existing_alias
+            )
         if sync_schedules:
             # Before any workflow row lock. Replacing schedules locks their
             # trigger rows across several workflows in file order; binding
@@ -251,7 +268,29 @@ class WorkflowImportService(BaseWorkspaceService):
 
             # Check for conflicts
             wf_id = WorkflowUUID.new(remote_workflow.id)
-            await self.wf_mgmt.get_workflow(wf_id, normalize=normalize_existing)
+            existing = await self.wf_mgmt.get_workflow(
+                wf_id, normalize=normalize_existing
+            )
+            if is_reserved_workflow_alias(
+                remote_workflow.alias,
+                current_alias=existing.alias if existing is not None else None,
+            ):
+                diagnostics.append(
+                    PullDiagnostic(
+                        workflow_path=workflow_path,
+                        workflow_title=remote_workflow.definition.title,
+                        error_type="validation",
+                        message=(
+                            f"Workflow alias '{remote_workflow.alias}' uses the "
+                            f"reserved '{BUILTIN_NAME_PREFIX}' prefix for "
+                            "built-in resources"
+                        ),
+                        details={
+                            "code": "reserved_builtin_prefix",
+                            "prefix": BUILTIN_NAME_PREFIX,
+                        },
+                    )
+                )
 
         except (ValidationError, TracecatValidationError) as e:
             validation_errors = (

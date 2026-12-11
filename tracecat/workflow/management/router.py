@@ -435,6 +435,11 @@ async def update_workflow(
     service = WorkflowsManagementService(session, role=role)
     try:
         await service.update_workflow(workflow_id, params=params)
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
     except NoResultFound as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found"

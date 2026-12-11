@@ -1,9 +1,9 @@
-"""Byte-capped httpx transport for user MCP HTTP/SSE clients.
+"""Byte-capped httpx2 transport for user MCP HTTP/SSE clients.
 
 A malicious user MCP server can OOM the in-process trusted server: the mcp SDK
-calls ``response.aread()`` with no size limit and httpx auto-decompresses gzip.
+calls ``response.aread()`` with no size limit and httpx2 auto-decompresses gzip.
 This module forces identity encoding and enforces a hard per-response byte cap
-at the transport layer, below httpx's decode step.
+at the transport layer, below httpx2's decode step.
 
 The cap is per-response and is only safe because ``UserMCPClient`` opens a fresh
 client per tool call (short-lived sessions). A long-lived client with a
@@ -16,9 +16,9 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
-import httpx
+import httpx2
 
-from tracecat.outbound import create_outbound_http_client
+from tracecat.outbound import create_outbound_httpx2_client
 
 MCP_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
@@ -35,10 +35,10 @@ class MCPResponseTooLargeError(Exception):
         super().__init__(f"MCP server response exceeded {limit} byte limit{detail}")
 
 
-class _CountingByteStream(httpx.AsyncByteStream):
+class _CountingByteStream(httpx2.AsyncByteStream):
     """Wrap a byte stream and abort once cumulative bytes exceed the cap."""
 
-    def __init__(self, stream: httpx.AsyncByteStream, limit: int) -> None:
+    def __init__(self, stream: httpx2.AsyncByteStream, limit: int) -> None:
         self._stream = stream
         self._limit = limit
         self._seen = 0
@@ -54,20 +54,20 @@ class _CountingByteStream(httpx.AsyncByteStream):
         await self._stream.aclose()
 
 
-class BoundedResponseTransport(httpx.AsyncBaseTransport):
+class BoundedResponseTransport(httpx2.AsyncBaseTransport):
     """Force identity encoding and cap response bytes on the wrapped transport."""
 
     def __init__(
         self,
-        transport: httpx.AsyncBaseTransport,
+        transport: httpx2.AsyncBaseTransport,
         limit: int = MCP_MAX_RESPONSE_BYTES,
     ) -> None:
         self._transport = transport
         self._limit = limit
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         # Identity encoding makes wire bytes == decoded bytes; a transport-level
-        # cap cannot bound decoded size while httpx decodes above us.
+        # cap cannot bound decoded size while httpx2 decodes above us.
         request.headers["accept-encoding"] = "identity"
 
         response = await self._transport.handle_async_request(request)
@@ -89,7 +89,7 @@ class BoundedResponseTransport(httpx.AsyncBaseTransport):
             raise MCPResponseTooLargeError(self._limit)
 
         # Async transport always yields an async stream; guard narrows the type.
-        if isinstance(response.stream, httpx.AsyncByteStream):
+        if isinstance(response.stream, httpx2.AsyncByteStream):
             response.stream = _CountingByteStream(response.stream, self._limit)
         return response
 
@@ -99,27 +99,27 @@ class BoundedResponseTransport(httpx.AsyncBaseTransport):
 
 def create_bounded_mcp_http_client(
     headers: dict[str, str] | None = None,
-    timeout: httpx.Timeout | None = None,
-    auth: httpx.Auth | None = None,
+    timeout: httpx2.Timeout | None = None,
+    auth: httpx2.Auth | None = None,
     follow_redirects: bool = True,
     **kwargs: Any,
-) -> httpx.AsyncClient:
-    """Create an httpx client mirroring MCP defaults with a bounded transport.
+) -> httpx2.AsyncClient:
+    """Create an httpx2 client mirroring MCP defaults with a bounded transport.
 
     Matches ``mcp.shared._httpx_utils.McpHttpClientFactory`` so fastmcp
     transports can install it via ``httpx_client_factory``. The extra
     ``follow_redirects`` keyword is accepted because fastmcp's HTTP transport
     passes it positionally-by-name to the factory. Additional keyword arguments
-    are forwarded to ``httpx.AsyncClient``.
+    are forwarded to ``httpx2.AsyncClient``.
 
-    ``httpx`` does not expose a public ``TypedDict`` for these constructor
+    ``httpx2`` does not expose a public ``TypedDict`` for these constructor
     options. Keeping this passthrough typed as ``Any`` avoids coupling to
     private aliases while ``AsyncClient`` still validates the arguments.
     """
     if timeout is None:
-        timeout = httpx.Timeout(30.0, read=300.0)
+        timeout = httpx2.Timeout(30.0, read=300.0)
 
-    client = create_outbound_http_client(
+    client = create_outbound_httpx2_client(
         follow_redirects=follow_redirects,
         timeout=timeout,
         headers=headers,

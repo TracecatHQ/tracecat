@@ -588,6 +588,22 @@ def test_smtp_password_preserves_whitespace(
         importlib.reload(tracecat_config)
 
 
+def test_content_pack_dir_defaults_to_the_source_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__CONTENT_PACK_DIR", "")
+
+            reloaded_config = importlib.reload(tracecat_config)
+
+            content_pack_dir = Path(reloaded_config.TRACECAT__CONTENT_PACK_DIR)
+            assert content_pack_dir.resolve() == repo_root / "content" / "builtin"
+    finally:
+        importlib.reload(tracecat_config)
+
+
 def test_copilot_skills_dir_uses_default_for_empty_string(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -908,3 +924,29 @@ def test_managed_sns_max_sources_rejects_invalid_values(
                 importlib.reload(tracecat_config)
     finally:
         importlib.reload(tracecat_config)
+
+
+def test_ui_does_not_receive_service_key_in_deployments() -> None:
+    """The UI must not receive TRACECAT__SERVICE_KEY in Compose, and Fargate forwards the legacy flag."""
+    for path in SANDBOX_POLICY_COMPOSE_ENV_FILES:
+        match = re.search(
+            r"(?ms)^  ui:\n(?P<body>.*?)(?=^  [a-z][a-z0-9_-]*:\n|\Z)",
+            path.read_text(),
+        )
+        assert match is not None, f"{path.name}: no ui service block"
+        assert "TRACECAT__SERVICE_KEY" not in match.group("body"), (
+            f"{path.name}: ui must not receive TRACECAT__SERVICE_KEY"
+        )
+
+    # Rendered Fargate ECS task definitions and IAM grants are tested in
+    # deployments/fargate/modules/ecs/tests/ui_service_key.tftest.hcl.
+    # Here we verify the root module forwards the toggle to the ecs submodule.
+    fargate = REPO_ROOT / "deployments/fargate"
+    assert re.search(
+        r"ui_legacy_service_key_enabled\s*=\s*var\.ui_legacy_service_key_enabled",
+        (fargate / "main.tf").read_text(),
+    )
+    assert re.search(
+        r'variable "ui_legacy_service_key_enabled" \{[^}]*default\s*=\s*true',
+        (fargate / "variables.tf").read_text(),
+    )

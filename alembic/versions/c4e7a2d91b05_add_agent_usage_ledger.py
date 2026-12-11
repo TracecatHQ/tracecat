@@ -1,0 +1,277 @@
+"""Add the agent usage ledger and session usage totals.
+
+Expand-only: ``agent_usage_event`` and ``agent_session_usage`` are new tables,
+so the previous app version keeps reading and writing existing tables unchanged.
+
+``agent_usage_event`` holds one row per completed LLM call. It is partitioned
+by month on ``created_at``, like ``table_row_change``: this revision creates a
+DEFAULT partition and the partitions for the current month and the next three,
+and the background worker calls ``maintain_agent_usage_event_partitions`` once
+a day to stay ahead and to drop months past retention. Each partition gets the
+parent's org-with-optional-workspace policy, so a query naming a partition
+directly cannot read around it. The only foreign key is to ``organization``
+with ON DELETE CASCADE; session, user and preset identifiers are copied without
+one so usage outlives their deletes.
+
+``agent_session_usage`` holds one row of running totals per session. The
+statement that inserts a ledger row also adds it to these totals, so they need
+no background job and survive retention. It is deleted with its session, and
+its fillfactor leaves room for the per-call updates to stay HOT.
+
+The maintenance function is SECURITY DEFINER because creating or dropping a
+partition needs to own the parent. Only the owner keyring and the app role
+(granted by ``tracecat db roles``) may execute it, since it drops usage.
+
+Revision ID: c4e7a2d91b05
+Revises: fcd8a5922bee
+Create Date: 2026-12-03 12:00:00.000000
+"""
+
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+
+from alembic import op
+from tracecat.db.tenant_rls import (
+    disable_org_optional_workspace_table_rls,
+    disable_workspace_table_rls,
+    enable_org_optional_workspace_table_rls,
+    enable_workspace_table_rls,
+)
+
+revision: str = "c4e7a2d91b05"
+down_revision: str | None = "fcd8a5922bee"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+# tests/conftest.py installs the SQL below on the test schema, so keep it
+# standalone. The policy matches tenant_rls.enable_org_optional_workspace_table_rls.
+_POLICY_CHECK = (
+    "current_setting('app.rls_bypass', true) = 'on' OR ("
+    "organization_id = NULLIF(current_setting('app.current_org_id', true), '')::uuid "
+    "AND (workspace_id IS NULL "
+    "OR workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')::uuid "
+    "OR NULLIF(current_setting('app.current_workspace_id', true), '')::uuid IS NULL))"
+)
+
+PARTITION_FUNCTION_SQL = f"""
+    CREATE OR REPLACE FUNCTION public.maintain_agent_usage_event_partitions(
+        months_ahead integer,
+        retention_days integer
+    )
+    RETURNS void
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    SET lock_timeout = '5s'
+    AS $$
+    DECLARE
+        policy_check constant text := $check${_POLICY_CHECK}$check$;
+        this_month constant date := date_trunc('month', now() AT TIME ZONE 'UTC')::date;
+        month_start date;
+        lower_bound timestamptz;
+        upper_bound timestamptz;
+        partition_name text;
+        cutoff timestamptz;
+        stale text;
+    BEGIN
+        -- Guard the arguments: a bad retention would drop recent usage.
+        IF months_ahead IS NULL OR months_ahead < 0 OR months_ahead > 24 THEN
+            RAISE EXCEPTION 'months_ahead must be between 0 and 24, got %', months_ahead;
+        END IF;
+        IF retention_days < 1 THEN
+            RAISE EXCEPTION 'retention_days must be at least 1, got %', retention_days;
+        END IF;
+
+        -- One maintainer at a time; the next finds the work done.
+        PERFORM pg_advisory_xact_lock(
+            hashtextextended('tracecat.agent_usage_event_partitions', 0)
+        );
+
+        FOR i IN 0..months_ahead LOOP
+            month_start := (this_month + make_interval(months => i))::date;
+            partition_name := 'agent_usage_event_p' || to_char(month_start, 'YYYYMM');
+            CONTINUE WHEN to_regclass('public.' || partition_name) IS NOT NULL;
+            lower_bound := month_start::timestamp AT TIME ZONE 'UTC';
+            upper_bound := (month_start + interval '1 month') AT TIME ZONE 'UTC';
+
+            -- Rows the default partition caught for this month move into the
+            -- new one, which is attached once the default holds none of them.
+            -- The lock keeps new rows out of the default meanwhile.
+            LOCK TABLE public.agent_usage_event_default IN ACCESS EXCLUSIVE MODE;
+            EXECUTE format(
+                'CREATE TABLE public.%I (LIKE public.agent_usage_event '
+                'INCLUDING DEFAULTS INCLUDING CONSTRAINTS)',
+                partition_name
+            );
+            EXECUTE format(
+                'WITH moved AS (DELETE FROM public.agent_usage_event_default '
+                'WHERE created_at >= $1 AND created_at < $2 RETURNING *) '
+                'INSERT INTO public.%I SELECT * FROM moved',
+                partition_name
+            ) USING lower_bound, upper_bound;
+            EXECUTE format(
+                'ALTER TABLE public.agent_usage_event ATTACH PARTITION public.%I '
+                'FOR VALUES FROM (%L) TO (%L)',
+                partition_name, lower_bound, upper_bound
+            );
+            EXECUTE format(
+                'ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', partition_name
+            );
+            EXECUTE format(
+                'CREATE POLICY rls_policy_agent_usage_event ON public.%I '
+                'FOR ALL USING (%s) WITH CHECK (%s)',
+                partition_name, policy_check, policy_check
+            );
+        END LOOP;
+
+        IF retention_days IS NULL THEN
+            RETURN;
+        END IF;
+        cutoff := now() - make_interval(days => retention_days);
+        -- Drop each month that ended before the cutoff. A busy partition is
+        -- skipped quickly and dropped on a later run.
+        PERFORM set_config('lock_timeout', '1s', true);
+        FOR stale IN
+            SELECT child.relname
+            FROM pg_catalog.pg_inherits AS link
+            JOIN pg_catalog.pg_class AS child ON child.oid = link.inhrelid
+            WHERE link.inhparent = 'public.agent_usage_event'::regclass
+              AND child.relname ~ '^agent_usage_event_p[0-9]{{6}}$'
+              AND (to_date(right(child.relname, 6), 'YYYYMM') + interval '1 month')
+                  AT TIME ZONE 'UTC' <= cutoff
+        LOOP
+            BEGIN
+                EXECUTE format('DROP TABLE public.%I', stale);
+            EXCEPTION WHEN lock_not_available THEN
+                RAISE WARNING 'agent_usage_event: % is busy, dropping it next time',
+                    stale;
+            END;
+        END LOOP;
+        DELETE FROM public.agent_usage_event_default WHERE created_at < cutoff;
+    END;
+    $$;
+"""
+
+PARTITION_FUNCTION_PRIVILEGES_SQL = """
+    REVOKE ALL ON FUNCTION
+        public.maintain_agent_usage_event_partitions(integer, integer) FROM PUBLIC;
+    COMMENT ON FUNCTION
+        public.maintain_agent_usage_event_partitions(integer, integer) IS
+        'Runs as its owner to add and drop agent_usage_event partitions. Keep the '
+        'body limited to that.';
+"""
+
+DEFAULT_PARTITION_SQL = f"""
+    CREATE TABLE IF NOT EXISTS public.agent_usage_event_default
+        PARTITION OF public.agent_usage_event DEFAULT;
+    ALTER TABLE public.agent_usage_event_default ENABLE ROW LEVEL SECURITY;
+    DROP POLICY IF EXISTS rls_policy_agent_usage_event
+        ON public.agent_usage_event_default;
+    CREATE POLICY rls_policy_agent_usage_event ON public.agent_usage_event_default
+        FOR ALL USING ({_POLICY_CHECK}) WITH CHECK ({_POLICY_CHECK});
+"""
+
+CREATE_PARTITIONS_SQL = "SELECT public.maintain_agent_usage_event_partitions(3, NULL)"
+
+
+def _create_agent_usage_event() -> None:
+    op.create_table(
+        "agent_usage_event",
+        sa.Column(
+            "seq",
+            sa.BigInteger(),
+            sa.Identity(always=True),
+            nullable=False,
+        ),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column("organization_id", sa.UUID(), nullable=False),
+        sa.Column("workspace_id", sa.UUID(), nullable=False),
+        sa.Column("session_id", sa.UUID(), nullable=False),
+        sa.Column("run_id", sa.UUID(), nullable=True),
+        sa.Column("user_id", sa.UUID(), nullable=True),
+        sa.Column("agent_preset_id", sa.UUID(), nullable=True),
+        sa.Column("agent_preset_version_id", sa.UUID(), nullable=True),
+        sa.Column("entity_type", sa.String(), nullable=True),
+        sa.Column("entity_id", sa.UUID(), nullable=True),
+        sa.Column("model_provider", sa.String(), nullable=False),
+        sa.Column("model_name", sa.String(), nullable=False),
+        sa.Column("catalog_id", sa.UUID(), nullable=True),
+        sa.Column("service_id", sa.String(length=64), nullable=False),
+        sa.Column("input_tokens", sa.BigInteger(), nullable=False),
+        sa.Column("output_tokens", sa.BigInteger(), nullable=False),
+        sa.Column("cache_read_tokens", sa.BigInteger(), nullable=False),
+        sa.Column("cache_write_tokens", sa.BigInteger(), nullable=False),
+        sa.Column("cost_usd", sa.Numeric(precision=20, scale=10), nullable=True),
+        sa.ForeignKeyConstraint(
+            ["organization_id"],
+            ["organization.id"],
+            name=op.f("fk_agent_usage_event_organization_id_organization"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("seq", "created_at", name=op.f("pk_agent_usage_event")),
+        postgresql_partition_by="RANGE (created_at)",
+    )
+    op.create_index(
+        "ix_agent_usage_event_organization_id_created_at",
+        "agent_usage_event",
+        ["organization_id", "created_at"],
+    )
+    op.execute(enable_org_optional_workspace_table_rls("agent_usage_event"))
+    op.execute(DEFAULT_PARTITION_SQL)
+    op.execute(PARTITION_FUNCTION_SQL)
+    op.execute(PARTITION_FUNCTION_PRIVILEGES_SQL)
+    op.execute(CREATE_PARTITIONS_SQL)
+
+
+def _create_agent_session_usage() -> None:
+    op.create_table(
+        "agent_session_usage",
+        sa.Column("session_id", sa.UUID(), nullable=False),
+        sa.Column("workspace_id", sa.UUID(), nullable=False),
+        sa.Column("input_tokens", sa.BigInteger(), server_default="0", nullable=False),
+        sa.Column("output_tokens", sa.BigInteger(), server_default="0", nullable=False),
+        sa.Column(
+            "cache_read_tokens", sa.BigInteger(), server_default="0", nullable=False
+        ),
+        sa.Column(
+            "cache_write_tokens", sa.BigInteger(), server_default="0", nullable=False
+        ),
+        sa.Column("cost_usd", sa.Numeric(precision=20, scale=10), nullable=True),
+        sa.ForeignKeyConstraint(
+            ["session_id", "workspace_id"],
+            ["agent_session.id", "agent_session.workspace_id"],
+            name=op.f("fk_agent_session_usage_session_id_workspace_id_agent_session"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("session_id", name=op.f("pk_agent_session_usage")),
+    )
+    # Every ledger write updates its session's row in place.
+    op.execute("ALTER TABLE agent_session_usage SET (fillfactor = 80)")
+    op.execute(enable_workspace_table_rls("agent_session_usage"))
+
+
+def upgrade() -> None:
+    # The foreign keys lock organization and agent_session; fail fast rather
+    # than queue behind a long transaction.
+    op.execute("SET LOCAL lock_timeout = '10s'")
+    _create_agent_usage_event()
+    _create_agent_session_usage()
+
+
+def downgrade() -> None:
+    # Destructive: deletes all recorded usage. Restore a backup to recover it.
+    op.execute(disable_workspace_table_rls("agent_session_usage"))
+    op.drop_table("agent_session_usage")
+    op.execute(
+        "DROP FUNCTION IF EXISTS "
+        "public.maintain_agent_usage_event_partitions(integer, integer)"
+    )
+    op.execute(disable_org_optional_workspace_table_rls("agent_usage_event"))
+    # Drops every partition with it.
+    op.drop_table("agent_usage_event")

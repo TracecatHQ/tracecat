@@ -175,6 +175,8 @@ class SessionWorkflowContext:
     # led to it; None for a person's prompt.
     from_session_id: UUID | None = None
     hop_count: int | None = None
+    # Triggers that led to this turn when started by a trigger; empty for chat.
+    trigger_chain: tuple[UUID, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +200,8 @@ class SessionTurnContext:
     hop_count: int | None = None
     # The trigger that sent the prompt, set on the turn as TracecatTriggerId.
     trigger_id: UUID | None = None
+    # Triggers that led to this turn when started by a trigger; empty for chat.
+    trigger_chain: tuple[UUID, ...] = ()
     # Client steer ID when starting a fallback turn; checked under the session
     # lock against AgentSessionCommand so a concurrent steer delivery never
     # executes a second time as a new turn.

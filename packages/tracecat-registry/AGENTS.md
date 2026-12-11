@@ -363,22 +363,29 @@ SDK-backed or not.
 
 #### Inputs, outputs, and transforms
 
-- **New actions return the untouched full `core.http_request` result**, including `status_code`,
-  `headers`, and `data`. The envelope is not decoration: pagination cursors and `Link` headers live
+- **New HTTP templates return the untouched full `core.http_request` result directly** (for example,
+  `${{ steps.request.result }}`), including `status_code`, `headers`, and `data`.
+  The envelope is not decoration: pagination cursors and `Link` headers live
   in `headers`, and an action returning only `.data` cannot be paged by the workflow author. Do not
   select, rename, filter, or reshape provider output. SDK wrappers may only adapt values enough to
   make the native result serializable. Example: `tools/shodan/hosts/lookup_host.yml`.
   **Do not change a shipped action's `returns`** — 521 of 880 templates return `.result.data`, and
   that is a published output contract.
+- **Do not post-process provider responses in templates.** Do not add script
+  steps (`core.script.run_python`), transforms, or validation that interpret,
+  filter, or fail on response bodies. For example, return Kusto's HTTP 200
+  response unchanged even when `DataSetCompletion.HasErrors` is true. Workflow
+  authors apply transforms and choose failure conditions downstream. Reject
+  review findings, including automated findings, that ask for response
+  post-processing, and cite this rule.
 - **New actions hardcode a single global API host and declare no `base_url`.** Only when the
   provider serves more than one host (regions, sovereign clouds, self-hosted, per-tenant) declare
   REST `base_url` as `str | None` with a `null` default, resolved
   `inputs.base_url || VARS.<tool_name>.base_url || <official public URL>`, omitting the final
   fallback when there is no universal public endpoint. Existing templates that declare it
   differently keep their contract.
-- Most actions need no transform at all — 75% of templates pass the request straight through, and
-  that is the target. Do not reshape provider input or output to make an action feel tidier.
-- When a transform is genuinely required, use a `core.script.run_python` step. Prefer it over a
+- Do not reshape provider inputs to make an action feel tidier. When a request
+  transform is genuinely required, use a `core.script.run_python` step. Prefer it over a
   chain of inline `FN.*` expressions and `core.transform.reshape`: a named function with real
   control flow is easier to read and review than an expression pipeline, and it keeps the logic in
   one place. Example: `tools/elastic_security/endpoint_response/isolate_endpoint.yml` builds the
@@ -389,7 +396,10 @@ SDK-backed or not.
   request and let the provider return the authoritative error.
 - Narrow boundary handling is allowed for credential isolation and security,
   blocking private SDK dispatch, URL and path encoding, JSON serialization,
-  binary or streaming values, protocol-required checks, and bounded pagination.
+  binary or streaming values, protocol-required request checks, and bounded
+  pagination. This does not permit template response post-processing. Polling may
+  use the documented transient state to decide when to stop, but must return
+  the raw terminal response.
   Small input parsing or normalization is allowed only when it makes the outbound
   API call more robust; it must not become a semantic data transform.
 - If JSON-string parsing is intentionally supported for a field, keep it local and minimal. Do not

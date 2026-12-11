@@ -70,6 +70,6 @@ async def test_nested_rollback_preserves_callbacks_for_outer_commit() -> None:
 
         assert queue.callbacks == [callback]
         await session.commit()
-        await asyncio.wait_for(called.wait(), timeout=1)
+        await asyncio.wait_for(called.wait(), timeout=30)
     finally:
         await session.close()

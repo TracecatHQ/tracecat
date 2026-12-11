@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -105,12 +106,13 @@ async def generate_session_title_with_target(
     user_prompt: str,
     target: ResolvedCompletionTarget,
     role: Role,
+    agent_session_id: uuid.UUID,
     timeout_seconds: float = TITLE_GEN_TIMEOUT_SECONDS,
 ) -> str | None:
     """Generate a sanitized session title using a pre-resolved LLM target.
 
-    Does not touch the database; callers should release any DB session before
-    awaiting this call.
+    Holds no database session during the provider call; callers should release
+    theirs first. Passthrough usage is then recorded in a short session of its own.
     """
     prompt = user_prompt.strip()
     if not prompt:
@@ -120,6 +122,7 @@ async def generate_session_title_with_target(
         prompt=f"User message:\n{prompt[:TITLE_PROMPT_MAX_CHARS]}",
         system_prompt=_SYSTEM_PROMPT,
         role=role,
+        agent_session_id=agent_session_id,
         max_tokens=TITLE_GEN_MAX_TOKENS,
         timeout_seconds=timeout_seconds,
     )
@@ -131,6 +134,7 @@ async def generate_session_title(
     user_prompt: str,
     session: AsyncSession,
     role: Role,
+    agent_session_id: uuid.UUID,
     timeout_seconds: float = TITLE_GEN_TIMEOUT_SECONDS,
 ) -> str | None:
     prompt = user_prompt.strip()
@@ -141,6 +145,7 @@ async def generate_session_title(
         system_prompt=_SYSTEM_PROMPT,
         session=session,
         role=role,
+        agent_session_id=agent_session_id,
         max_tokens=TITLE_GEN_MAX_TOKENS,
         timeout_seconds=timeout_seconds,
     )

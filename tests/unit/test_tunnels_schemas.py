@@ -114,6 +114,14 @@ def test_update_allows_clearing_description() -> None:
         "0.0.0.0",
         "localhost",
         "api.localhost",
+        # Numeric IPv4 forms that ``ipaddress`` reads as hostnames.
+        "127.1",
+        "2130706433",
+        "0x7f000001",
+        "0x7f.1",
+        "0177.0.0.1",
+        "0",
+        "169.16689662",
     ],
 )
 def test_create_rejects_loopback_and_metadata_targets(host: str) -> None:
@@ -128,3 +136,11 @@ def test_create_allows_private_targets() -> None:
         name="onprem", allowed_targets=[TunnelTarget(host="10.20.0.15", ports=[8089])]
     )
     assert created.allowed_targets[0].host == "10.20.0.15"
+
+
+@pytest.mark.parametrize("host", ["10.1", "167772161", "splunk.internal", "db1.corp"])
+def test_create_allows_numeric_private_and_named_targets(host: str) -> None:
+    created = ManagedTunnelCreate(
+        name="onprem", allowed_targets=[TunnelTarget(host=host, ports=[443])]
+    )
+    assert created.allowed_targets[0].host == host

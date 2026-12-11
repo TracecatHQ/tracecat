@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any, NotRequired, TypedDict
 
@@ -94,9 +94,12 @@ def store_webhook_event(event: WebhookEvent) -> dict[str, Any]:
     return {"event": orjson.dumps(event).decode()}
 
 
-def load_webhook_event(payload: dict[str, Any]) -> dict[str, Any]:
+def load_webhook_event(payload: Mapping[str, object]) -> dict[str, Any]:
     """The event ``store_webhook_event`` stored."""
-    return orjson.loads(payload["event"])
+    raw = payload["event"]
+    if not isinstance(raw, str | bytes | bytearray):
+        raise TypeError("Stored webhook event must be a JSON string or bytes")
+    return orjson.loads(raw)
 
 
 def include_raw_body(input_schema: dict[str, Any] | None) -> bool:
@@ -454,14 +457,14 @@ class WebhookTriggerHandler(BaseTriggerHandler):
         return build_outbox_targets(await _entitled_rows(session, rows)).get(0, [])
 
     def workflow_payload(
-        self, payload: dict[str, Any], published: PublishedWorkflow
+        self, payload: Mapping[str, object], published: PublishedWorkflow
     ) -> TriggerInputs | None:
         """Today's webhook run input for the event (``webhook_workflow_payload``)."""
         return webhook_workflow_payload(
             load_webhook_event(payload), published.dsl.entrypoint.expects
         )
 
-    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def agent_event(self, payload: Mapping[str, object]) -> Mapping[str, object]:
         """The request body only (``webhook_agent_event``)."""
         return webhook_agent_event(load_webhook_event(payload))
 

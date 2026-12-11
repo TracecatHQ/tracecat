@@ -551,7 +551,7 @@ export function WebhookControls({
           name="status"
           render={({ field }) => (
             <FormItem>
-              <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+              <div className="flex items-center justify-between gap-4">
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold">
                     Enable webhook
@@ -566,7 +566,6 @@ export function WebhookControls({
                   <Switch
                     checked={field.value === "online"}
                     onCheckedChange={handleStatusChange}
-                    className="data-[state=checked]:bg-emerald-500"
                     disabled={isUpdatingWebhook}
                   />
                 </FormControl>
@@ -641,10 +640,10 @@ export function WebhookControls({
           <span>API key</span>
         </Label>
         {hasActiveApiKey ? (
-          <div className="rounded-lg border bg-muted/40 p-4 text-xs shadow-sm">
+          <div className="text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-3">
-                <span className="text-xs uppercase tracking-wide text-muted-foreground">
+                <span className="text-xs font-medium text-muted-foreground">
                   Active key
                 </span>
                 <span className="font-mono text-xs tracking-wide">
@@ -728,7 +727,7 @@ export function WebhookControls({
             <Separator className="my-3" />
             <dl className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <dt className="text-xs uppercase tracking-wide text-muted-foreground">
+                <dt className="text-xs font-medium text-muted-foreground">
                   Created
                 </dt>
                 <dd className="font-medium text-accent-foreground">
@@ -736,7 +735,7 @@ export function WebhookControls({
                 </dd>
               </div>
               <div className="space-y-1">
-                <dt className="text-xs uppercase tracking-wide text-muted-foreground">
+                <dt className="text-xs font-medium text-muted-foreground">
                   Last used
                 </dt>
                 <dd className="font-medium text-accent-foreground">
@@ -746,21 +745,21 @@ export function WebhookControls({
             </dl>
           </div>
         ) : hasRevokedApiKey ? (
-          <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-4 text-xs shadow-sm">
+          <div className="text-xs">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div className="space-y-2">
                 <div className="flex items-center gap-3">
-                  <span className="text-xs uppercase tracking-wide text-amber-700">
+                  <span className="text-xs font-medium text-muted-foreground">
                     API key revoked
                   </span>
-                  <span className="font-mono text-xs tracking-wide text-amber-900">
+                  <span className="font-mono text-xs tracking-wide text-foreground">
                     {apiKeyPreview ?? "—"}
                   </span>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
                   Revoked {formatTimestamp(apiKeyRevokedAt)}
                 </p>
-                <p className="text-[11px] text-amber-800">
+                <p className="text-[11px] text-muted-foreground">
                   Webhook requests are blocked until a new API key is generated.
                   Regenerate to restore access or delete to remove protection.
                 </p>
@@ -790,7 +789,7 @@ export function WebhookControls({
             </div>
           </div>
         ) : (
-          <div className="rounded-lg border border-dashed bg-muted/20 p-4 text-xs shadow-sm">
+          <div className="text-xs">
             <div className="space-y-2">
               <p className="text-xs font-medium text-muted-foreground">
                 Webhook is not protected
@@ -964,15 +963,13 @@ export function WebhookControls({
             toastMessage="Copied URL to clipboard"
           />
         </Label>
-        <div className="rounded-md border shadow-sm">
-          <Input
-            name="url"
-            defaultValue={webhook.url}
-            className="text-xs rounded-md border-none shadow-none"
-            readOnly
-            disabled
-          />
-        </div>
+        <Input
+          name="url"
+          defaultValue={webhook.url}
+          className="text-xs"
+          readOnly
+          disabled
+        />
         {webhook.awaitable === false ? (
           <p className="text-xs text-muted-foreground">
             Wait mode is off: each request also starts this webhook&apos;s other

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from enum import StrEnum
 from typing import Any
 
@@ -17,6 +17,11 @@ from tracecat.expressions.eval import eval_templated_object
 from tracecat.expressions.parser.core import parser
 from tracecat.parse import traverse_expressions
 from tracecat.response_actions.enums import ResponseActionCallKind
+from tracecat.response_actions.types import (
+    AgentCallArgs,
+    BuiltCallPayload,
+    ResponseActionTarget,
+)
 
 RUN_INPUTS_KEY = "inputs"
 RUN_RESULT_KEY = "result"
@@ -175,7 +180,7 @@ AGENT_PROMPT_ARG = "user_prompt"
 
 def agent_call_args(
     *, agent: str, prompt: str | None, session_id: uuid.UUID
-) -> dict[str, Any]:
+) -> AgentCallArgs:
     """Arguments of the ``ai.preset_agent`` step that runs an agent target.
 
     Raises:
@@ -183,7 +188,63 @@ def agent_call_args(
     """
     if prompt is None:
         raise TracecatValidationError("The agent has no prompt")
-    return {"preset": agent, AGENT_PROMPT_ARG: prompt, "session_id": str(session_id)}
+    return {"preset": agent, "user_prompt": prompt, "session_id": str(session_id)}
+
+
+def call_args_of(
+    target: ResponseActionTarget, call: ResponseActionCallKind
+) -> dict[str, Any] | None:
+    """The args of a revert or check; an agent's prompt is evaluated the way an
+    action's arguments are.
+
+    Raises:
+        TracecatValidationError: If there is no such call, or its agent has no prompt.
+    """
+    if not target.is_set:
+        raise TracecatValidationError(f"The response action has no {call.value}")
+    if target.agent_preset_id is None:
+        return target.args
+    if target.prompt is None:
+        raise TracecatValidationError(f"The {call.value} agent has no prompt")
+    return {AGENT_PROMPT_ARG: target.prompt}
+
+
+def build_call_payload(
+    target: ResponseActionTarget,
+    call_args: Mapping[str, Any] | None,
+    *,
+    call: ResponseActionCallKind,
+    inputs: Any,
+    result: Any,
+    keep_case_task: bool,
+) -> BuiltCallPayload:
+    """Action args (``None`` for a workflow or agent) and trigger payload of a
+    revert or check. With ``keep_case_task``, a workflow's payload keeps the
+    ``case_id`` and ``task_id`` of the run's inputs; each caller decides when
+    that applies.
+    """
+    if target.agent_preset_id is not None:
+        rewritten_args, run_payload = build_action_call(
+            call_args, call=call, inputs=inputs, result=result
+        )
+        raw_prompt = rewritten_args.get(AGENT_PROMPT_ARG)
+        agent_prompt = raw_prompt if isinstance(raw_prompt, str) else None
+        return BuiltCallPayload(
+            action_args=None, payload=run_payload, agent_prompt=agent_prompt
+        )
+    if target.runs_as_action:
+        action_args, run_payload = build_action_call(
+            call_args, call=call, inputs=inputs, result=result
+        )
+        return BuiltCallPayload(action_args=action_args, payload=run_payload)
+    payload = build_call_inputs(call_args, call=call, inputs=inputs, result=result)
+    if keep_case_task and isinstance(inputs, dict) and isinstance(payload, dict):
+        # The call runs on the same case task as the run it calls on
+        payload = {
+            **payload,
+            **{key: inputs[key] for key in ("case_id", "task_id") if key in inputs},
+        }
+    return BuiltCallPayload(action_args=None, payload=payload)
 
 
 def reads_run_result(call_args: Mapping[str, Any] | None) -> bool:
@@ -301,7 +362,7 @@ def build_action_call(
     return args, run
 
 
-def _map_expressions(value: Any, rewrite: Any) -> Any:
+def _map_expressions(value: Any, rewrite: Callable[[str], str]) -> Any:
     match value:
         case str():
             return patterns.TEMPLATE_STRING.sub(

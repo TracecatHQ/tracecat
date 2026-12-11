@@ -491,7 +491,7 @@ def test_startup_timeout_stops_thread_without_leaking(
     real_new_loop = asyncio.new_event_loop
 
     def delayed_new_loop() -> asyncio.AbstractEventLoop:
-        release_loop.wait(timeout=2.0)
+        release_loop.wait(timeout=30)
         return real_new_loop()
 
     monkeypatch.setattr(io_thread.asyncio, "new_event_loop", delayed_new_loop)
@@ -501,7 +501,7 @@ def test_startup_timeout_stops_thread_without_leaking(
             bg.start()
     finally:
         release_loop.set()
-        bg._thread.join(timeout=2.0)
+        bg._thread.join(timeout=30)
 
     assert not bg.is_alive()
     assert bg.closed

@@ -36,6 +36,8 @@ async def record_user_unassigned(
             changes. None credits Tracecat.
     """
     # Locking the user blocks new assignments to them until the delete.
+    # User.id is inherited from fastapi-users' SQLAlchemyBaseUserTableUUID
+    # without a Mapped[] annotation, so the type checker needs an ignore here.
     await session.execute(
         select(User)
         .where(User.id == user_id)  # ty: ignore[invalid-argument-type]

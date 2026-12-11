@@ -30,6 +30,12 @@ openssl rand -hex 32
 openssl rand 32 | base64 | tr -d '\n' | tr '+/' '-_'
 ```
 
+### Key rotation
+
+| Variable | Default | Description |
+| :------- | :------ | :---------- |
+| `TRACECAT__SERVICE_PREVIOUS_KEYS` | Empty | Comma-separated list of up to 5 previous or staged service keys (each generated like `TRACECAT__SERVICE_KEY` with `openssl rand -hex 32`) accepted for verification during rotation. Services sign with `TRACECAT__SERVICE_KEY` only and verify incoming headers and JWTs against `TRACECAT__SERVICE_KEY` first, then each entry here. Blank entries and duplicates are ignored. See [Rotate the service key](/self-hosting/security#rotate-the-service-key). |
+
 ## Example `.env`
 
 ```bash

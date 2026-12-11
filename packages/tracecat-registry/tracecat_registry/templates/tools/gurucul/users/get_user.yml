@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: "Get user and risk score"
+  description: "Retrieve a Gurucul user by employee ID, including the user's risk score."
+  display_group: Gurucul (Risk Analytics)
+  doc_url: https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-fetch-users-details
+  namespace: tools.gurucul
+  name: get_user
+  secrets:
+    - name: gurucul
+      keys: [GURUCUL_API_KEY]
+  expects:
+    base_url:
+      type: str | None
+      description: "Gurucul Risk Analytics server URL, without /api."
+      default: null
+    employee_id:
+      type: str
+      description: "Employee ID."
+    page:
+      type: int | None
+      description: "Page number."
+      default: null
+    max:
+      type: int | None
+      description: "Maximum number of records to return."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.gurucul.base_url }}/api/users/${{ FN.url_encode(inputs.employee_id) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.gurucul.GURUCUL_API_KEY }}
+        params:
+          page: ${{ inputs.page }}
+          max: ${{ inputs.max }}
+  returns: ${{ steps.request.result }}
