@@ -668,15 +668,20 @@ class RedisClient:
 
     async def close(self) -> None:
         """Close the Redis connection."""
-        closed = False
-        if RedisClient._client:
-            await close_redis_client(RedisClient._client)
-            closed = True
+        client = RedisClient._client
+        loop = RedisClient._loop
         RedisClient._client = None
         RedisClient._pool = None
         RedisClient._loop = None
-        if closed:
-            logger.info("Redis connection closed")
+        if client is None:
+            return
+        if loop is not None and loop.is_closed():
+            # A closed loop already tore down its transports, and closing them
+            # again raises. Drop the client instead.
+            logger.info("Dropped Redis connection owned by a closed event loop")
+            return
+        await close_redis_client(client)
+        logger.info("Redis connection closed")
 
     async def _reset_connection(self) -> None:
         """Reset the Redis client and pool so the next attempt reinitializes them."""

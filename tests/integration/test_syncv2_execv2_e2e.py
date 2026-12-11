@@ -58,6 +58,7 @@ from tracecat.dsl.worker import new_sandbox_runner
 from tracecat.executor.action_runner import ActionRunner
 from tracecat.executor.backends.ephemeral import EphemeralBackend
 from tracecat.executor.enums import ExecutorBackendType
+from tracecat.executor.platform_errors import RegistryArtifactLoadError
 from tracecat.executor.schemas import (
     ActionImplementation,
     ExecutorResultSuccess,
@@ -195,6 +196,11 @@ def _run_sync_artifact_sandbox_smoke_in_docker_or_skip(
                 "  executor:",
                 "    build:",
                 "      target: test",
+                # Same shape as docker-compose.sandbox.yml: the bootstrap
+                # delegates the container's cgroup, then drops to apiuser.
+                '    user: "0:0"',
+                "    cgroup: private",
+                '    entrypoint: ["python", "-m", "tracecat.sandbox.bootstrap"]',
                 "    privileged: true",
                 "    security_opt:",
                 "      - seccomp:unconfined",
@@ -238,9 +244,8 @@ def _run_sync_artifact_sandbox_smoke_in_docker_or_skip(
                 "--no-deps",
                 "--build",
                 "-T",
-                "--entrypoint",
-                "sh",
                 "executor",
+                "sh",
                 "-lc",
                 "uv run python -m tests.integration.test_syncv2_execv2_e2e "
                 "--run-sync-artifact-sandbox-smoke",
@@ -1067,14 +1072,7 @@ class TestFailureScenarios:
         run_action_input_factory,
         temp_cache_dir: Path,
     ):
-        """Verify execution raises an error when tarball is missing from MinIO.
-
-        Note: Currently the executor raises HTTPStatusError when the tarball
-        download fails. A future improvement could convert this to a graceful
-        ExecutorResultFailure.
-        """
-        import httpx
-
+        """A missing artifact fails as a non-retryable platform error."""
         # Sync registry to org-scoped tables
         async with RegistrySyncService.with_session(
             session=committing_session, role=test_role
@@ -1158,9 +1156,7 @@ class TestFailureScenarios:
                 side_effect=execute_without_nsjail,
             ),
         ):
-            # Currently raises HTTPStatusError for missing tarball
-            # A future improvement could convert this to ExecutorResultFailure
-            with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            with pytest.raises(RegistryArtifactLoadError) as exc_info:
                 await backend.execute(
                     input_data,
                     test_role,
@@ -1168,7 +1164,8 @@ class TestFailureScenarios:
                     timeout=30.0,
                 )
 
-            assert exc_info.value.response.status_code == 404
+            # A missing artifact will not appear on retry.
+            assert exc_info.value.retryable is False
 
     @pytest.mark.anyio
     async def test_registry_lock_fails_on_nonexistent_version(
