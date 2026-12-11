@@ -8,8 +8,10 @@ import { z } from "zod"
 import {
   agentCreateProviderCredentials,
   agentUpdateProviderCredentials,
+  type ProviderAuthMethod,
   type ProviderCredentialField,
 } from "@/client"
+import { CopyButton } from "@/components/copy-button"
 import { Spinner } from "@/components/loading/spinner"
 import { ServiceAccountJsonUploader } from "@/components/service-account-json-uploader"
 import { Button } from "@/components/ui/button"
@@ -33,13 +35,18 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   getApiErrorCode,
   getApiErrorDetail,
-  type TracecatApiError,
+  getApiErrorField,
 } from "@/lib/errors"
-import { useProviderCredentialConfig } from "@/lib/hooks"
-import { cn } from "@/lib/utils"
+import {
+  useProviderCredentialConfig,
+  useProviderWorkloadIdentitySetup,
+} from "@/lib/hooks"
+import { useQueryClient } from "@/lib/query"
+import { cn, copyToClipboard } from "@/lib/utils"
 
 /** Props for the provider credentials form. */
 export interface AgentCredentialsFormProps {
@@ -71,6 +78,111 @@ interface CredentialLayoutSection {
 
 function isJsonCredentialField(fieldKey: string): boolean {
   return fieldKey === "GOOGLE_API_CREDENTIALS"
+}
+
+function isFieldInAuthMethod(
+  field: ProviderCredentialField,
+  authMethod: ProviderAuthMethod
+): boolean {
+  return field.auth_method == null || field.auth_method === authMethod
+}
+
+function isProviderAuthMethod(value: string): value is ProviderAuthMethod {
+  return value === "api_key" || value === "workload_identity"
+}
+
+function WorkloadIdentityTrustPanel({
+  provider,
+  providerLabel,
+}: {
+  provider: string
+  providerLabel: string
+}) {
+  const {
+    workloadIdentitySetup,
+    workloadIdentitySetupLoading,
+    workloadIdentitySetupError,
+  } = useProviderWorkloadIdentitySetup(provider)
+
+  if (workloadIdentitySetupLoading) {
+    return (
+      <div className="flex items-center justify-center py-4">
+        <Spinner className="size-4" />
+      </div>
+    )
+  }
+  if (workloadIdentitySetupError || !workloadIdentitySetup) {
+    return (
+      <p className="text-sm text-destructive">
+        Couldn&apos;t load workload identity settings. Please refresh and try
+        again.
+      </p>
+    )
+  }
+
+  const rows = [
+    { label: "Issuer URL", value: workloadIdentitySetup.issuer_url },
+    { label: "Subject", value: workloadIdentitySetup.subject },
+    { label: "Audience", value: workloadIdentitySetup.audience },
+  ]
+  const hint = workloadIdentitySetup.registration_hint
+
+  return (
+    <div className="space-y-3 rounded-md border p-3">
+      <div className="space-y-1">
+        <p className="text-sm font-medium">Trust Tracecat in {providerLabel}</p>
+        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+        <p className="text-xs text-muted-foreground">
+          Saving removes any stored API key or client secret.
+        </p>
+      </div>
+      <dl className="space-y-2">
+        {rows.map((row) => (
+          <div
+            key={row.label}
+            className="grid grid-cols-[6rem_minmax(0,1fr)_auto] items-center gap-2"
+          >
+            <dt className="text-xs text-muted-foreground">{row.label}</dt>
+            <dd className="truncate font-mono text-xs" title={row.value}>
+              {row.value}
+            </dd>
+            <CopyButton
+              value={row.value}
+              toastMessage={`Copied ${row.label.toLowerCase()}`}
+              tooltipMessage={`Copy ${row.label.toLowerCase()}`}
+              className="size-6"
+            />
+          </div>
+        ))}
+      </dl>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">
+          Can&apos;t reach this deployment from the internet? Paste the public
+          keys into the issuer instead.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="shrink-0"
+          onClick={() =>
+            copyToClipboard({
+              value: JSON.stringify(
+                workloadIdentitySetup.jwks_paste_format === "keys_array"
+                  ? workloadIdentitySetup.jwks_keys
+                  : { keys: workloadIdentitySetup.jwks_keys },
+                null,
+                2
+              ),
+              message: "Copied JWKS",
+            })
+          }
+        >
+          Copy JWKS
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 function getCredentialLayoutSections(
@@ -144,9 +256,17 @@ export function AgentCredentialsForm({
   onReadyChange,
 }: AgentCredentialsFormProps) {
   const [loading, setLoading] = useState(false)
+  const [authMethod, setAuthMethod] = useState<ProviderAuthMethod>("api_key")
+  const queryClient = useQueryClient()
 
   const { providerConfig, providerConfigLoading, providerConfigError } =
     useProviderCredentialConfig(provider)
+  const supportsWorkloadIdentity =
+    providerConfig?.supports_workload_identity ?? false
+  // Providers without workload identity have no tagged fields, so all show.
+  const activeFields = (providerConfig?.fields ?? []).filter((field) =>
+    isFieldInAuthMethod(field, authMethod)
+  )
 
   const getCredentialsSchema = () => {
     if (!providerConfig?.fields) {
@@ -157,7 +277,7 @@ export function AgentCredentialsForm({
       string,
       z.ZodString | z.ZodOptional<z.ZodString>
     > = {}
-    for (const field of providerConfig.fields) {
+    for (const field of activeFields) {
       if (field.required === false) {
         schemaFields[field.key] = z.string().optional()
       } else {
@@ -182,6 +302,7 @@ export function AgentCredentialsForm({
         providerConfig.fields.map((field) => [field.key, field.default ?? ""])
       )
       form.reset(defaults)
+      setAuthMethod(providerConfig.auth_method ?? "api_key")
     }
   }, [provider, providerConfig, form])
 
@@ -207,7 +328,7 @@ export function AgentCredentialsForm({
       setLoading(true)
       form.clearErrors("root")
       const normalizedCredentials = Object.fromEntries(
-        providerConfig.fields.map((field) => {
+        activeFields.map((field) => {
           const rawValue = data[field.key]
           return [field.key, rawValue?.trim() || ""]
         })
@@ -218,6 +339,7 @@ export function AgentCredentialsForm({
           provider,
           requestBody: {
             credentials: normalizedCredentials,
+            auth_method: authMethod,
           },
         })
       } else {
@@ -225,24 +347,36 @@ export function AgentCredentialsForm({
           requestBody: {
             provider,
             credentials: normalizedCredentials,
+            auth_method: authMethod,
           },
         })
       }
 
+      await queryClient.invalidateQueries({
+        queryKey: ["agent-provider-credential-config", provider],
+      })
       await onSuccess()
     } catch (err) {
       const message =
         getApiErrorDetail(err) ?? "Couldn't save credentials. Please try again."
       switch (getApiErrorCode(err)) {
         case "provider_key_invalid":
-        case "provider_key_access_denied": {
-          const { field } = (err as TracecatApiError<{ field: string }>).body
-            .detail!
-          form.setError(
-            field,
-            { type: "server", message },
-            { shouldFocus: true }
-          )
+        case "provider_key_access_denied":
+        case "provider_federation_invalid": {
+          const field = getApiErrorField(err)
+          // Errors on fields this mode hides fall back to the form message.
+          if (
+            field &&
+            activeFields.some((activeField) => activeField.key === field)
+          ) {
+            form.setError(
+              field,
+              { type: "server", message },
+              { shouldFocus: true }
+            )
+          } else {
+            form.setError("root", { type: "server", message })
+          }
           break
         }
         default:
@@ -321,13 +455,40 @@ export function AgentCredentialsForm({
     providerConfig.fields.map((field) => [field.key, field])
   )
   const layoutSections = getCredentialLayoutSections(provider)
-  const fieldRows = getCredentialFieldRows(
-    providerConfig.fields,
-    layoutSections
-  )
+  const fieldRows = getCredentialFieldRows(activeFields, layoutSections)
+  const providerLabel = providerConfig.label ?? provider
 
   const fieldsContent = (
     <>
+      {supportsWorkloadIdentity ? (
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Authentication</p>
+          <Tabs
+            value={authMethod}
+            onValueChange={(value) => {
+              if (isProviderAuthMethod(value)) {
+                setAuthMethod(value)
+                form.clearErrors()
+              }
+            }}
+          >
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="api_key" disableUnderline>
+                API key
+              </TabsTrigger>
+              <TabsTrigger value="workload_identity" disableUnderline>
+                Workload identity
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
+      ) : null}
+      {supportsWorkloadIdentity && authMethod === "workload_identity" ? (
+        <WorkloadIdentityTrustPanel
+          provider={provider}
+          providerLabel={providerLabel}
+        />
+      ) : null}
       {fieldRows.map((section, sectionIndex) => (
         <div
           className="space-y-4"

@@ -9839,6 +9839,8 @@ export type JsonPatchValue =
 
 export type JsonValue = unknown
 
+export type JwksPasteFormat = "document" | "keys_array"
+
 export type LayoutActionPosition = {
   ref: string
   x?: number | null
@@ -10936,6 +10938,10 @@ export type ModelCredentialCreate = {
   credentials: {
     [key: string]: string
   }
+  /**
+   * Authentication method to save; defaults to the stored method, or api_key when none is stored
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -10948,6 +10954,10 @@ export type ModelCredentialUpdate = {
   credentials: {
     [key: string]: string
   }
+  /**
+   * Authentication method to save; defaults to the stored method
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -12038,6 +12048,8 @@ export type PriorityChangedEventRead = {
   is_override?: boolean
 }
 
+export type ProviderAuthMethod = "api_key" | "workload_identity"
+
 /**
  * Model for provider credential configuration.
  */
@@ -12054,6 +12066,32 @@ export type ProviderCredentialConfig = {
    * Required credential fields
    */
   fields: Array<ProviderCredentialField>
+}
+
+/**
+ * Provider credential configuration with the organization's stored method.
+ */
+export type ProviderCredentialConfigRead = {
+  /**
+   * The provider name
+   */
+  provider: string
+  /**
+   * Human-readable label for the provider
+   */
+  label: string
+  /**
+   * Required credential fields
+   */
+  fields: Array<ProviderCredentialField>
+  /**
+   * Whether the provider accepts workload identity federation
+   */
+  supports_workload_identity?: boolean
+  /**
+   * Stored authentication method; None when not configured
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -12084,6 +12122,10 @@ export type ProviderCredentialField = {
    * Default value pre-filled when no credential is stored yet
    */
   default?: string | null
+  /**
+   * Authentication method this field belongs to; None for both
+   */
+  auth_method?: ProviderAuthMethod | null
 }
 
 /**
@@ -19613,6 +19655,29 @@ export type WorkflowUpdatedActivity = {
 }
 
 /**
+ * Values a provider needs to trust Tracecat-issued assertions.
+ */
+export type WorkloadIdentitySetupRead = {
+  issuer_url: string
+  subject: string
+  audience: string
+  /**
+   * Public signing keys, without the JWKS wrapper
+   */
+  jwks_keys: Array<{
+    [key: string]: string
+  }>
+  /**
+   * Whether inline JWKS paste expects a JWKS document or bare keys array
+   */
+  jwks_paste_format: JwksPasteFormat
+  /**
+   * Provider-specific console instructions for registering this issuer
+   */
+  registration_hint: string
+}
+
+/**
  * A workspace's model subset and the organization models it can pick from.
  */
 export type WorkspaceAgentModelAccessRead = {
@@ -20745,7 +20810,15 @@ export type AgentGetProviderCredentialConfigData = {
   provider: string
 }
 
-export type AgentGetProviderCredentialConfigResponse = ProviderCredentialConfig
+export type AgentGetProviderCredentialConfigResponse =
+  ProviderCredentialConfigRead
+
+export type AgentGetProviderWorkloadIdentitySetupData = {
+  provider: string
+}
+
+export type AgentGetProviderWorkloadIdentitySetupResponse =
+  WorkloadIdentitySetupRead
 
 export type AgentCreateProviderCredentialsData = {
   requestBody: ModelCredentialCreate
@@ -27644,7 +27717,22 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        200: ProviderCredentialConfig
+        200: ProviderCredentialConfigRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/agent/providers/{provider}/workload-identity": {
+    get: {
+      req: AgentGetProviderWorkloadIdentitySetupData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkloadIdentitySetupRead
         /**
          * Validation Error
          */

@@ -6,46 +6,22 @@ JWTVerifier which does not support EdDSA.
 
 from __future__ import annotations
 
-import base64
-import hashlib
-from functools import lru_cache
 from typing import Any
 
 import jwt
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric.ec import (
-    SECP256R1,
-    EllipticCurvePrivateKey,
-    EllipticCurvePublicKey,
-    derive_private_key,
-)
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 
-from tracecat.auth.secrets import get_user_auth_secret
+from tracecat.auth.signing_keys import SigningKey, load_signing_key
 
 _HKDF_SALT = b"tracecat-mcp-oidc-issuer-v1"
 _HKDF_INFO = b"ec-p256-signing-key"
 _ALGORITHM = "ES256"
 
 
-def _derive_seed(secret: str) -> int:
-    """Derive a P-256 private scalar from the given secret via HKDF-SHA256.
-
-    Returns an integer in [1, n-1] where n is the P-256 curve order.
-    """
-    # P-256 curve order
-    n = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
-    raw = HKDF(
-        algorithm=hashes.SHA256(),
-        length=32,
-        salt=_HKDF_SALT,
-        info=_HKDF_INFO,
-    ).derive(secret.encode("utf-8"))
-    # Reduce to [1, n-1]
-    return (int.from_bytes(raw, "big") % (n - 1)) + 1
+def _signing_key() -> SigningKey:
+    return load_signing_key(salt=_HKDF_SALT, info=_HKDF_INFO)
 
 
-@lru_cache(maxsize=1)
 def get_signing_key() -> EllipticCurvePrivateKey:
     """Return the ECDSA P-256 private key derived from ``USER_AUTH_SECRET``.
 
@@ -53,56 +29,15 @@ def get_signing_key() -> EllipticCurvePrivateKey:
     keypair, so all replicas share one signing identity without key
     distribution.
     """
-    private_value = _derive_seed(get_user_auth_secret())
-    return derive_private_key(private_value, SECP256R1())
+    return _signing_key().private_key
 
 
-def _get_public_key() -> EllipticCurvePublicKey:
-    """Return the ECDSA P-256 public key corresponding to the signing key."""
-    return get_signing_key().public_key()
-
-
-def _base64url_encode(data: bytes) -> str:
-    """Base64url-encode without padding (RFC 7515 / RFC 7517)."""
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
-
-
-def _compute_kid(public_key: EllipticCurvePublicKey) -> str:
-    """Compute a JWK thumbprint (RFC 7638) as the key ID.
-
-    For EC/P-256, the thumbprint is SHA-256 of the canonical JSON
-    ``{"crv":"P-256","kty":"EC","x":"<base64url>","y":"<base64url>"}``
-    (members sorted alphabetically).
-    """
-    numbers = public_key.public_numbers()
-    x_bytes = numbers.x.to_bytes(32, "big")
-    y_bytes = numbers.y.to_bytes(32, "big")
-    x_value = _base64url_encode(x_bytes)
-    y_value = _base64url_encode(y_bytes)
-    canonical = f'{{"crv":"P-256","kty":"EC","x":"{x_value}","y":"{y_value}"}}'
-    digest = hashlib.sha256(canonical.encode("ascii")).digest()
-    return _base64url_encode(digest)
-
-
-@lru_cache(maxsize=1)
 def get_public_jwk() -> dict[str, str]:
     """Return the ECDSA P-256 public key as a JWK dict.
 
     Suitable for inclusion in a JWKS ``keys`` array.
     """
-    public_key = _get_public_key()
-    numbers = public_key.public_numbers()
-    x_bytes = numbers.x.to_bytes(32, "big")
-    y_bytes = numbers.y.to_bytes(32, "big")
-    return {
-        "kty": "EC",
-        "crv": "P-256",
-        "use": "sig",
-        "alg": _ALGORITHM,
-        "kid": _compute_kid(public_key),
-        "x": _base64url_encode(x_bytes),
-        "y": _base64url_encode(y_bytes),
-    }
+    return _signing_key().public_jwk
 
 
 def mint_jwt(claims: dict[str, Any]) -> str:
@@ -114,14 +49,7 @@ def mint_jwt(claims: dict[str, Any]) -> str:
     Returns:
         The compact JWS string.
     """
-    private_key = get_signing_key()
-    kid = get_public_jwk()["kid"]
-    return jwt.encode(
-        payload=claims,
-        key=private_key,
-        algorithm=_ALGORITHM,
-        headers={"kid": kid},
-    )
+    return _signing_key().sign(claims)
 
 
 def verify_jwt(
@@ -143,7 +71,7 @@ def verify_jwt(
     Raises:
         jwt.InvalidTokenError: On any verification failure.
     """
-    public_key = _get_public_key()
+    public_key = get_signing_key().public_key()
     options: dict[str, bool] = {}
     kwargs: dict[str, Any] = {
         "algorithms": [_ALGORITHM],

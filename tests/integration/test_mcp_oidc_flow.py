@@ -26,6 +26,7 @@ import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
+from tracecat.auth.signing_keys import clear_signing_key_caches
 from tracecat.auth.users import optional_current_active_user
 from tracecat.db.engine import get_async_session_bypass_rls
 from tracecat.db.models import User
@@ -222,7 +223,7 @@ def _pkce_pair() -> tuple[str, str]:
 def _setup_config(monkeypatch: pytest.MonkeyPatch):
     """Set config values and clear signing caches."""
     monkeypatch.setattr(
-        "tracecat.mcp.oidc.signing.get_user_auth_secret",
+        "tracecat.auth.signing_keys.get_user_auth_secret",
         lambda: _TEST_SECRET,
     )
     monkeypatch.setattr(oidc_config, "TRACECAT__PUBLIC_API_URL", _TEST_API_URL)
@@ -234,11 +235,9 @@ def _setup_config(monkeypatch: pytest.MonkeyPatch):
         "tracecat.mcp.oidc.endpoints.TRACECAT__PUBLIC_APP_URL", _TEST_APP_URL
     )
     monkeypatch.setattr("tracecat.config.TRACECAT__DB_ENCRYPTION_KEY", "enabled")
-    signing.get_signing_key.cache_clear()
-    signing.get_public_jwk.cache_clear()
+    clear_signing_key_caches()
     yield
-    signing.get_signing_key.cache_clear()
-    signing.get_public_jwk.cache_clear()
+    clear_signing_key_caches()
 
 
 @pytest.fixture()

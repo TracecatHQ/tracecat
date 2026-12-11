@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config as tracecat_config
 from tracecat.agent import gateway, gateway_credentials
+from tracecat.agent.exceptions import ProviderFederationSettingsError
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.contexts import ctx_role
@@ -476,3 +477,95 @@ async def test_gateway_get_provider_credentials_binds_ctx_role_and_dispatches_le
     assert role.service_id == "tracecat-llm-gateway"
     assert role.workspace_id == ws_id
     assert role.organization_id == org_id
+
+
+@pytest.mark.anyio
+async def test_workspace_credentials_reject_federation_in_gateway_credentials() -> None:
+    """Workspace-scoped provider secrets cannot opt into workload identity."""
+    role = Role(
+        type="service",
+        user_id=None,
+        service_id="tracecat-llm-gateway",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
+    )
+    fake_secret = MagicMock(
+        encrypted_keys="encrypted",
+        store_id=None,
+        external_reference=None,
+    )
+    fake_secrets_service = MagicMock()
+    fake_secrets_service.search_secrets = AsyncMock(return_value=[fake_secret])
+    fake_secrets_service.decrypt_keys.return_value = [
+        SecretKeyValue(key="OPENAI_IDENTITY_PROVIDER_ID", value=SecretStr("idp_1")),
+        SecretKeyValue(key="OPENAI_SERVICE_ACCOUNT_ID", value=SecretStr("sa_1")),
+    ]
+
+    with pytest.raises(ProviderFederationSettingsError):
+        await gateway_credentials.get_workspace_provider_credentials(
+            MagicMock(),
+            role=role,
+            provider="openai",
+            secrets_service=fake_secrets_service,
+        )
+
+
+@pytest.mark.anyio
+async def test_augment_runtime_credentials_skips_azure_client_secret_when_federated() -> (
+    None
+):
+    """Federated Azure credentials skip ClientSecretCredential augmentation."""
+    called = False
+
+    async def _should_not_run(creds: dict[str, str]) -> dict[str, str]:
+        nonlocal called
+        called = True
+        return creds
+
+    federated = {
+        "AZURE_USE_WORKLOAD_IDENTITY": "true",
+        "AZURE_TENANT_ID": "tenant-1",
+        "AZURE_CLIENT_ID": "client-1",
+    }
+
+    result = await gateway_credentials.augment_runtime_provider_credentials(
+        "azure_openai",
+        federated,
+        workspace_id=uuid.uuid4(),
+        resolve_azure_ad_token_fn=_should_not_run,
+    )
+
+    assert result == federated
+    assert not called
+
+
+@pytest.mark.anyio
+async def test_get_catalog_credentials_rejects_mismatched_expected_provider() -> None:
+    """Passing expected_provider rejects a catalog row belonging to another provider."""
+    role = Role(
+        type="service",
+        user_id=None,
+        service_id="tracecat-llm-gateway",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
+    )
+    catalog_row = MagicMock(
+        id=uuid.uuid4(),
+        model_provider="azure_openai",
+        custom_provider_id=None,
+        encrypted_config=None,
+    )
+    execute_result = MagicMock()
+    execute_result.scalar_one_or_none.return_value = catalog_row
+    fake_session = MagicMock()
+    fake_session.execute = AsyncMock(return_value=execute_result)
+
+    with pytest.raises(TracecatValidationError, match="azure_openai"):
+        await gateway_credentials.get_catalog_credentials(
+            fake_session,
+            role=role,
+            catalog_id=catalog_row.id,
+            expected_provider="azure_ai",
+        )

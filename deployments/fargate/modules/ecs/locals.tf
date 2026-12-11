@@ -297,6 +297,7 @@ locals {
       {
         TRACECAT__DB_ENDPOINT         = local.core_db_hostname
         TRACECAT__SERVICE_NAME        = "litellm"
+        TRACECAT__API_URL             = local.internal_api_url
         TRACECAT__LITELLM_PORT        = "4000"
         TRACECAT__LITELLM_NUM_WORKERS = var.litellm_num_workers
         # Drain budget D: gateway drain logs flag requests still open after it.

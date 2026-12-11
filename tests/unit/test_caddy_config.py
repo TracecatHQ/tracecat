@@ -66,3 +66,21 @@ def test_fargate_alb_traffic_bypasses_service_connect_proxy() -> None:
     )
     assert "trusted_proxies_strict" in caddy_config
     assert "127.0.0.1/32" not in caddy_config
+
+
+def test_api_internal_routes_are_not_exposed_through_caddy() -> None:
+    """Service-key routes such as LLM federation must stay off the public edge."""
+    block = "@internal path /internal /internal/*\n"
+    for path, upstream in (
+        ("Caddyfile", "reverse_proxy http://api:8000"),
+        (
+            "deployments/fargate/modules/ecs/ecs-caddy.tf",
+            "reverse_proxy http://api-service:8000",
+        ),
+    ):
+        config = (REPO_ROOT / path).read_text()
+        api_block = config.split("handle_path /api* {", maxsplit=1)[1].split(
+            upstream, maxsplit=1
+        )[0]
+        assert block in api_block, path
+        assert "respond @internal 404" in api_block, path

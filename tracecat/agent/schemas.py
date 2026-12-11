@@ -137,6 +137,9 @@ class ModelSecretConfig(TypedDict):
     optional: NotRequired[list[str]]
 
 
+type ProviderAuthMethod = Literal["api_key", "workload_identity"]
+
+
 class ProviderCredentialField(BaseModel):
     """Model for defining credential fields required by a provider."""
 
@@ -167,6 +170,10 @@ class ProviderCredentialField(BaseModel):
         description="Default value pre-filled when no credential is stored yet",
         max_length=500,
     )
+    auth_method: ProviderAuthMethod | None = Field(
+        default=None,
+        description="Authentication method this field belongs to; None for both",
+    )
 
 
 class ProviderCredentialConfig(BaseModel):
@@ -186,12 +193,54 @@ class ProviderCredentialConfig(BaseModel):
     )
 
 
+class ProviderCredentialConfigRead(ProviderCredentialConfig):
+    """Provider credential configuration with the organization's stored method."""
+
+    supports_workload_identity: bool = Field(
+        default=False,
+        description="Whether the provider accepts workload identity federation",
+    )
+    auth_method: ProviderAuthMethod | None = Field(
+        default=None,
+        description="Stored authentication method; None when not configured",
+    )
+
+
+type JwksPasteFormat = Literal["document", "keys_array"]
+
+
+class WorkloadIdentitySetupRead(BaseModel):
+    """Values a provider needs to trust Tracecat-issued assertions."""
+
+    issuer_url: str
+    subject: str
+    audience: str
+    jwks_keys: list[dict[str, str]] = Field(
+        ..., description="Public signing keys, without the JWKS wrapper"
+    )
+    jwks_paste_format: JwksPasteFormat = Field(
+        ...,
+        description="Whether inline JWKS paste expects a JWKS document or bare keys array",
+    )
+    registration_hint: str = Field(
+        ...,
+        description="Provider-specific console instructions for registering this issuer",
+    )
+
+
 class ModelCredentialCreate(BaseModel):
     """Model for creating model credentials."""
 
     provider: str = Field(..., min_length=1, max_length=100)
     credentials: dict[str, str] = Field(
         ..., description="Provider-specific credentials (e.g., api_key)"
+    )
+    auth_method: ProviderAuthMethod | None = Field(
+        default=None,
+        description=(
+            "Authentication method to save; defaults to the stored method, "
+            "or api_key when none is stored"
+        ),
     )
 
 
@@ -200,6 +249,10 @@ class ModelCredentialUpdate(BaseModel):
 
     credentials: dict[str, str] = Field(
         ..., description="Provider-specific credentials to update"
+    )
+    auth_method: ProviderAuthMethod | None = Field(
+        default=None,
+        description="Authentication method to save; defaults to the stored method",
     )
 
 

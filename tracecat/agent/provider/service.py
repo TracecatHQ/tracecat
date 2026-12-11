@@ -25,6 +25,10 @@ from tracecat.agent.provider.types import (
     ProviderKeyCheck,
     ResolvedCustomProviderCredentials,
 )
+from tracecat.agent.provider.urls import (
+    is_official_provider_base_url as is_official_provider_base_url,
+)
+from tracecat.agent.provider.urls import key_check_base_url as _key_check_base_url
 from tracecat.audit.logger import audit_log
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.authz.controls import require_scope
@@ -595,26 +599,6 @@ async def check_provider_key(provider: str, credentials: Mapping[str, str]) -> N
     )
 
 
-def _key_check_base_url(check: ProviderKeyCheck, base_url: str | None) -> str | None:
-    """Return the ``/models`` base URL to check, or None for a non-provider host."""
-    if not base_url:
-        return check.models_base_url
-    try:
-        url = httpx.URL(base_url.strip())
-    except httpx.InvalidURL:
-        return None
-    host = url.host.lower()
-    if url.scheme != "https" or url.port is not None or not host:
-        return None
-    if not any(
-        host == allowed or (allowed.startswith("*.") and host.endswith(allowed[1:]))
-        for allowed in check.official_hosts
-    ):
-        return None
-    # Keep the provider's path so a user-entered path can't redirect the check.
-    return str(httpx.URL(check.models_base_url).copy_with(host=host))
-
-
 def _rejection_code(
     check: ProviderKeyCheck, status_code: int, error_code: str | None
 ) -> ProviderKeyCheckErrorCode | None:
@@ -652,6 +636,8 @@ def _key_check_message(code: ProviderKeyCheckErrorCode, label: str) -> str:
                 f"Couldn't reach {label} to check this API key. Please check your "
                 "network settings and try again."
             )
+        case ProviderKeyCheckErrorCode.FEDERATION_INVALID:
+            return f"{label} workload identity settings are incomplete or conflicting."
 
 
 def _provider_error_code(response: httpx.Response) -> str | None:
