@@ -163,6 +163,8 @@ POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
     "agent_model_access",
     "workspace_secret_store_authorization",
     "agent_usage_event",
+    "agent_budget",
+    "agent_usage_counter",
 )
 
 SPECIAL_TENANT_POLICY_TABLES = frozenset(

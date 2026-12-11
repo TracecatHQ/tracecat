@@ -931,13 +931,19 @@ SAFE_CREDENTIAL_NAMED_COLUMNS = {
     ("agent_channel_bot", "token_refresh_due_at"),  # a timestamp
     ("agent_custom_provider", "api_key_header"),  # a header name
     ("agent_custom_provider", "last_refreshed_at"),
-    # LLM token counts.
+    # LLM token counts and non-secret identifiers on usage and budget tables.
+    ("agent_budget", "cap_tokens"),
     ("agent_session_usage", "cache_read_tokens"),
     ("agent_session_usage", "cache_write_tokens"),
     ("agent_session_usage", "input_tokens"),
     ("agent_session_usage", "output_tokens"),
+    ("agent_usage_counter", "cache_read_tokens"),
+    ("agent_usage_counter", "cache_write_tokens"),
+    ("agent_usage_counter", "input_tokens"),
+    ("agent_usage_counter", "output_tokens"),
     ("agent_usage_event", "cache_read_tokens"),
     ("agent_usage_event", "cache_write_tokens"),
+    ("agent_usage_event", "credential_id"),
     ("agent_usage_event", "input_tokens"),
     ("agent_usage_event", "output_tokens"),
     ("agent_session_command", "payload_hash"),

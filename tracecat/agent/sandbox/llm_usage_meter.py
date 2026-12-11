@@ -42,6 +42,11 @@ _METERED_FRAME = re.compile(rb'"usage"\s*:\s*\{|"message_stop"')
 _USAGE_RECORD_DRAIN_SECONDS = 5.0
 
 
+def is_metered_route_path(route_path: str) -> bool:
+    """Whether ``route_path`` is an inference endpoint subject to metering and budgets."""
+    return route_path in _USAGE_PARSERS
+
+
 def prepare_metered_request(route_path: str, data: dict[str, Any]) -> dict[str, Any]:
     """Return ``data`` with a streaming completion asked to report usage.
 
@@ -173,6 +178,38 @@ class LLMUsageMeter:
                 pass
 
 
+def metered_body(
+    chunks: AsyncIterable[bytes],
+    response: httpx.Response,
+    *,
+    method: str,
+    route_path: str,
+    on_usage: Callable[[LLMUsage], None],
+) -> AsyncIterable[bytes]:
+    """Relay a response body, passing its usage to ``on_usage`` when it is inference."""
+    meter = LLMUsageMeter.for_response(
+        method=method,
+        route_path=route_path,
+        status_code=response.status_code,
+        content_type=response.headers.get("content-type", ""),
+    )
+    if meter is None:
+        return chunks
+    return _relay_metered(chunks, meter, on_usage)
+
+
+async def _relay_metered(
+    chunks: AsyncIterable[bytes],
+    meter: LLMUsageMeter,
+    on_usage: Callable[[LLMUsage], None],
+) -> AsyncIterator[bytes]:
+    async for chunk in chunks:
+        meter.observe(chunk)
+        yield chunk
+    if (usage := meter.finish()) is not None:
+        on_usage(usage)
+
+
 class LLMUsageRecorder:
     """Record direct calls' usage against one agent session, off the response path.
 
@@ -194,38 +231,8 @@ class LLMUsageRecorder:
     def attribution(self) -> LLMUsageAttribution:
         return self._attribution
 
-    def metered(
-        self,
-        chunks: AsyncIterable[bytes],
-        response: httpx.Response,
-        *,
-        method: str,
-        route_path: str,
-        target: LLMCallTarget,
-    ) -> AsyncIterable[bytes]:
-        """Relay a direct response's body, metering it when it is inference."""
-        meter = LLMUsageMeter.for_response(
-            method=method,
-            route_path=route_path,
-            status_code=response.status_code,
-            content_type=response.headers.get("content-type", ""),
-        )
-        if meter is None:
-            return chunks
-        return self._relay(chunks, meter, target=target)
-
-    async def _relay(
-        self,
-        chunks: AsyncIterable[bytes],
-        meter: LLMUsageMeter,
-        *,
-        target: LLMCallTarget,
-    ) -> AsyncIterator[bytes]:
-        async for chunk in chunks:
-            meter.observe(chunk)
-            yield chunk
-        if (usage := meter.finish()) is None:
-            return
+    def record(self, usage: LLMUsage, *, target: LLMCallTarget) -> None:
+        """Write one direct call's usage in the background."""
         task = asyncio.create_task(
             record_llm_usage(
                 self._attribution,
@@ -236,6 +243,24 @@ class LLMUsageRecorder:
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    def metered(
+        self,
+        chunks: AsyncIterable[bytes],
+        response: httpx.Response,
+        *,
+        method: str,
+        route_path: str,
+        target: LLMCallTarget,
+    ) -> AsyncIterable[bytes]:
+        """Relay a direct response's body, metering it when it is inference."""
+        return metered_body(
+            chunks,
+            response,
+            method=method,
+            route_path=route_path,
+            on_usage=lambda usage: self.record(usage, target=target),
+        )
 
     async def drain(self) -> None:
         """Wait, bounded, for in-flight usage writes."""

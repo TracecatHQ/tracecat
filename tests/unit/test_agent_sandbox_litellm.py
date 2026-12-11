@@ -701,8 +701,9 @@ class _FakeLLMSocketProxy:
         on_error: Callable[[llm_proxy_module.LLMProxyError], None] | None = None,
         backend: str | None = None,
         usage_recorder: LLMUsageRecorder | None = None,
+        run_budget: object = None,
     ) -> None:
-        del on_error, backend, usage_recorder
+        del on_error, backend, usage_recorder, run_budget
         self.socket_path = socket_path
         self.routing_plan = routing_plan
         self.direct_routes = routing_plan.direct_routes

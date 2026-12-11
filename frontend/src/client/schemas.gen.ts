@@ -1416,6 +1416,267 @@ export const $AgentBindingTarget = {
   description: "Start a new session of the agent preset's current version.",
 } as const
 
+export const $AgentBudgetListResponse = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentBudgetRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "AgentBudgetListResponse",
+  description: "Cursor-paginated list of budgets.",
+} as const
+
+export const $AgentBudgetMutationResponse = {
+  properties: {
+    budget: {
+      $ref: "#/components/schemas/AgentBudgetRead",
+    },
+    unpriced_models: {
+      items: {
+        $ref: "#/components/schemas/UnpricedModelWarning",
+      },
+      type: "array",
+      title: "Unpriced Models",
+    },
+  },
+  type: "object",
+  required: ["budget"],
+  title: "AgentBudgetMutationResponse",
+  description:
+    "Result of creating or updating a budget, including unpriced-model warnings.",
+} as const
+
+export const $AgentBudgetPeriod = {
+  type: "string",
+  enum: ["monthly", "cumulative"],
+  title: "AgentBudgetPeriod",
+  description: "Window over which a budget cap resets or accumulates.",
+} as const
+
+export const $AgentBudgetRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    organization_id: {
+      type: "string",
+      format: "uuid",
+      title: "Organization Id",
+    },
+    workspace_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workspace Id",
+    },
+    scope_type: {
+      $ref: "#/components/schemas/AgentBudgetScope",
+    },
+    scope_id: {
+      type: "string",
+      format: "uuid",
+      title: "Scope Id",
+    },
+    period: {
+      $ref: "#/components/schemas/AgentBudgetPeriod",
+    },
+    cap_usd: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cap Usd",
+    },
+    cap_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cap Tokens",
+    },
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+    },
+    spent_usd: {
+      type: "string",
+      pattern: "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+      title: "Spent Usd",
+      default: "0",
+    },
+    spent_tokens: {
+      type: "integer",
+      title: "Spent Tokens",
+      default: 0,
+    },
+    remaining_usd: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Remaining Usd",
+    },
+    remaining_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Remaining Tokens",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "organization_id",
+    "scope_type",
+    "scope_id",
+    "period",
+    "enabled",
+    "created_at",
+    "updated_at",
+  ],
+  title: "AgentBudgetRead",
+  description:
+    "Budget configuration together with current-period spend and headroom.",
+} as const
+
+export const $AgentBudgetScope = {
+  type: "string",
+  enum: ["organization", "credential", "workspace", "agent_preset", "session"],
+  title: "AgentBudgetScope",
+  description: "Resource scope a budget caps or a usage counter aggregates.",
+} as const
+
+export const $AgentBudgetUpsert = {
+  properties: {
+    scope_type: {
+      $ref: "#/components/schemas/AgentBudgetScope",
+    },
+    scope_id: {
+      type: "string",
+      format: "uuid",
+      title: "Scope Id",
+    },
+    period: {
+      $ref: "#/components/schemas/AgentBudgetPeriod",
+      default: "monthly",
+    },
+    cap_usd: {
+      anyOf: [
+        {
+          type: "number",
+          exclusiveMinimum: 0,
+        },
+        {
+          type: "string",
+          pattern:
+            "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,21}0*$)\\d{0,10}\\.\\d{0,10}0*$)",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cap Usd",
+    },
+    cap_tokens: {
+      anyOf: [
+        {
+          type: "integer",
+          maximum: 9223372036854776000,
+          exclusiveMinimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cap Tokens",
+    },
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+      default: true,
+    },
+  },
+  type: "object",
+  required: ["scope_type", "scope_id"],
+  title: "AgentBudgetUpsert",
+  description: "Create or update a budget cap for one scope and period.",
+} as const
+
 export const $AgentCancelControl = {
   properties: {
     type: {
@@ -2686,6 +2947,15 @@ export const $AgentModelAccessRead = {
       type: "string",
       format: "uuid",
       title: "Catalog Id",
+    },
+    unpriced_models: {
+      items: {
+        $ref: "#/components/schemas/UnpricedModelWarning",
+      },
+      type: "array",
+      title: "Unpriced Models",
+      description:
+        "Populated on enable mutations when an active USD budget covers unpriced models; empty on list responses.",
     },
   },
   type: "object",
@@ -7425,6 +7695,123 @@ export const $AgentTagRead = {
   required: ["id", "name", "ref", "color"],
   title: "AgentTagRead",
   description: "Tag data.",
+} as const
+
+export const $AgentUsageModelBreakdown = {
+  properties: {
+    model_provider: {
+      type: "string",
+      title: "Model Provider",
+    },
+    model_name: {
+      type: "string",
+      title: "Model Name",
+    },
+    catalog_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Catalog Id",
+    },
+    totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+  },
+  type: "object",
+  required: ["model_provider", "model_name", "totals"],
+  title: "AgentUsageModelBreakdown",
+  description: "Usage totals attributed to one model.",
+} as const
+
+export const $AgentUsageScopeBreakdown = {
+  properties: {
+    scope_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Scope Id",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+  },
+  type: "object",
+  required: ["totals"],
+  title: "AgentUsageScopeBreakdown",
+  description:
+    "Usage totals attributed to one workspace, provider key, or preset.",
+} as const
+
+export const $AgentUsageTotals = {
+  properties: {
+    input_tokens: {
+      type: "integer",
+      title: "Input Tokens",
+      default: 0,
+    },
+    output_tokens: {
+      type: "integer",
+      title: "Output Tokens",
+      default: 0,
+    },
+    cache_read_tokens: {
+      type: "integer",
+      title: "Cache Read Tokens",
+      default: 0,
+    },
+    cache_write_tokens: {
+      type: "integer",
+      title: "Cache Write Tokens",
+      default: 0,
+    },
+    total_tokens: {
+      type: "integer",
+      title: "Total Tokens",
+      default: 0,
+    },
+    cost_usd: {
+      type: "string",
+      pattern: "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+      title: "Cost Usd",
+      default: "0",
+    },
+    call_count: {
+      type: "integer",
+      title: "Call Count",
+      default: 0,
+    },
+    unpriced_call_count: {
+      type: "integer",
+      title: "Unpriced Call Count",
+      default: 0,
+    },
+  },
+  type: "object",
+  title: "AgentUsageTotals",
+  description: "Aggregated token counts, priced spend, and call counts.",
 } as const
 
 export const $AgentWithdrawControl = {
@@ -35714,6 +36101,78 @@ export const $OrgUpdate = {
   description: "Update organization request.",
 } as const
 
+export const $OrganizationAgentUsageRead = {
+  properties: {
+    organization_id: {
+      type: "string",
+      format: "uuid",
+      title: "Organization Id",
+    },
+    period: {
+      $ref: "#/components/schemas/AgentBudgetPeriod",
+    },
+    period_start: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Period Start",
+    },
+    observed_at: {
+      type: "string",
+      format: "date-time",
+      title: "Observed At",
+    },
+    totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+    budgets: {
+      items: {
+        $ref: "#/components/schemas/AgentBudgetRead",
+      },
+      type: "array",
+      title: "Budgets",
+    },
+    by_workspace: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageScopeBreakdown",
+      },
+      type: "array",
+      title: "By Workspace",
+    },
+    by_credential: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageScopeBreakdown",
+      },
+      type: "array",
+      title: "By Credential",
+    },
+    by_preset: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageScopeBreakdown",
+      },
+      type: "array",
+      title: "By Preset",
+    },
+    by_model: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageModelBreakdown",
+      },
+      type: "array",
+      title: "By Model",
+    },
+  },
+  type: "object",
+  required: ["organization_id", "period", "observed_at", "totals"],
+  title: "OrganizationAgentUsageRead",
+  description: "Organization LLM usage summary and breakdowns.",
+} as const
+
 export const $OrganizationLimitsRead = {
   properties: {
     concurrency: {
@@ -46917,6 +47376,60 @@ export const $ServiceAccountUpdate = {
   title: "ServiceAccountUpdate",
 } as const
 
+export const $SessionAgentUsageRead = {
+  properties: {
+    session_id: {
+      type: "string",
+      format: "uuid",
+      title: "Session Id",
+    },
+    workspace_id: {
+      type: "string",
+      format: "uuid",
+      title: "Workspace Id",
+    },
+    observed_at: {
+      type: "string",
+      format: "date-time",
+      title: "Observed At",
+    },
+    totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+    own_totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+    subagent_totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+    budgets: {
+      items: {
+        $ref: "#/components/schemas/AgentBudgetRead",
+      },
+      type: "array",
+      title: "Budgets",
+    },
+    by_model: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageModelBreakdown",
+      },
+      type: "array",
+      title: "By Model",
+    },
+  },
+  type: "object",
+  required: [
+    "session_id",
+    "workspace_id",
+    "observed_at",
+    "totals",
+    "own_totals",
+    "subagent_totals",
+  ],
+  title: "SessionAgentUsageRead",
+  description: "Session LLM usage totals including spawned subagents.",
+} as const
+
 export const $SessionChannelThread = {
   properties: {
     bot_id: {
@@ -55460,6 +55973,29 @@ export const $UIMessage = {
 frontend and backend.`,
 } as const
 
+export const $UnpricedModelWarning = {
+  properties: {
+    catalog_id: {
+      type: "string",
+      format: "uuid",
+      title: "Catalog Id",
+    },
+    model_provider: {
+      type: "string",
+      title: "Model Provider",
+    },
+    model_name: {
+      type: "string",
+      title: "Model Name",
+    },
+  },
+  type: "object",
+  required: ["catalog_id", "model_provider", "model_name"],
+  title: "UnpricedModelWarning",
+  description:
+    "A catalog model that lacks pricing rates and will fail closed under USD caps.",
+} as const
+
 export const $UnreadableTemporalPayload = {
   properties: {
     error: {
@@ -62352,6 +62888,15 @@ export const $WorkspaceAgentModelAccessRead = {
       description:
         "Models enabled for the organization. Provider URLs are left out: they can carry credentials, and a candidate may sit outside the workspace's subset.",
     },
+    unpriced_models: {
+      items: {
+        $ref: "#/components/schemas/UnpricedModelWarning",
+      },
+      type: "array",
+      title: "Unpriced Models",
+      description:
+        "Populated on workspace access update mutations when an active USD budget covers unpriced models; empty on read responses.",
+    },
   },
   type: "object",
   required: ["inherit_all", "catalog_ids", "candidates"],
@@ -62617,6 +63162,82 @@ export const $WorkspaceAgentModelRead = {
   title: "WorkspaceAgentModelRead",
   description:
     "Catalog entry a workspace can use, with its provider's runtime URL.",
+} as const
+
+export const $WorkspaceAgentUsageRead = {
+  properties: {
+    organization_id: {
+      type: "string",
+      format: "uuid",
+      title: "Organization Id",
+    },
+    workspace_id: {
+      type: "string",
+      format: "uuid",
+      title: "Workspace Id",
+    },
+    period: {
+      $ref: "#/components/schemas/AgentBudgetPeriod",
+    },
+    period_start: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Period Start",
+    },
+    observed_at: {
+      type: "string",
+      format: "date-time",
+      title: "Observed At",
+    },
+    totals: {
+      $ref: "#/components/schemas/AgentUsageTotals",
+    },
+    budgets: {
+      items: {
+        $ref: "#/components/schemas/AgentBudgetRead",
+      },
+      type: "array",
+      title: "Budgets",
+    },
+    by_credential: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageScopeBreakdown",
+      },
+      type: "array",
+      title: "By Credential",
+    },
+    by_preset: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageScopeBreakdown",
+      },
+      type: "array",
+      title: "By Preset",
+    },
+    by_model: {
+      items: {
+        $ref: "#/components/schemas/AgentUsageModelBreakdown",
+      },
+      type: "array",
+      title: "By Model",
+    },
+  },
+  type: "object",
+  required: [
+    "organization_id",
+    "workspace_id",
+    "period",
+    "observed_at",
+    "totals",
+  ],
+  title: "WorkspaceAgentUsageRead",
+  description: "Workspace LLM usage summary and breakdowns.",
 } as const
 
 export const $WorkspaceCreate = {

@@ -2,11 +2,14 @@
 
 import uuid
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from datetime import date
+from decimal import Decimal
+from typing import Any, NotRequired, TypedDict
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.agent.preset.types import AgentPresetVersionRef
+from tracecat.agent.usage.enums import AgentBudgetPeriod, AgentBudgetScope
 from tracecat.identifiers import OrganizationID, WorkspaceID
 
 
@@ -24,9 +27,71 @@ class LLMUsage:
     cache_write_tokens: int = 0
 
     @property
+    def total_tokens(self) -> int:
+        """Total tokens across all four disjoint categories."""
+        return (
+            self.input_tokens
+            + self.output_tokens
+            + self.cache_read_tokens
+            + self.cache_write_tokens
+        )
+
+    @property
     def is_empty(self) -> bool:
         """Whether the call reported no tokens."""
         return self == LLMUsage()
+
+
+class TokenRates(BaseModel):
+    """USD per token for each usage kind, cache fallbacks already applied."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input_cost_per_token: float = Field(ge=0)
+    output_cost_per_token: float = Field(ge=0)
+    cache_read_input_token_cost: float = Field(ge=0)
+    cache_creation_input_token_cost: float = Field(ge=0)
+
+    def cost_of(self, usage: LLMUsage) -> Decimal:
+        """Price one call's tokens."""
+        return (
+            usage.input_tokens * Decimal(str(self.input_cost_per_token))
+            + usage.output_tokens * Decimal(str(self.output_cost_per_token))
+            + usage.cache_read_tokens * Decimal(str(self.cache_read_input_token_cost))
+            + usage.cache_write_tokens
+            * Decimal(str(self.cache_creation_input_token_cost))
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ModelPrice:
+    """How one model's calls are priced."""
+
+    model_provider: str
+    rates: TokenRates | None
+
+    @property
+    def is_priced(self) -> bool:
+        """Whether calls can be priced at all."""
+        return self.rates is not None
+
+    def cost_of(self, usage: LLMUsage) -> Decimal | None:
+        """Price one call's tokens at its rates, or None when unpriced."""
+        return self.rates.cost_of(usage) if self.rates is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedScopeBudget:
+    """An active budget scope with its durable spend read from Postgres."""
+
+    scope_type: AgentBudgetScope
+    scope_id: uuid.UUID
+    period: AgentBudgetPeriod
+    cap_usd: Decimal | None
+    cap_tokens: int | None
+    spent_usd: Decimal = Decimal(0)
+    spent_tokens: int = 0
+    period_start: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +111,9 @@ class LLMUsageAttribution:
     agent_preset_version_id: uuid.UUID | None = None
     entity_type: str | None = None
     entity_id: uuid.UUID | None = None
+    root_session_id: uuid.UUID | None = None
+    root_preset_id: uuid.UUID | None = None
+    credential_id: uuid.UUID | None = None
 
 
 class LLMUsageClaim(BaseModel):
@@ -56,12 +124,15 @@ class LLMUsageClaim(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    run_id: uuid.UUID | None = None
-    user_id: uuid.UUID | None = None
-    agent_preset_id: uuid.UUID | None = None
-    agent_preset_version_id: uuid.UUID | None = None
-    entity_type: str | None = None
-    entity_id: uuid.UUID | None = None
+    run_id: uuid.UUID | None = Field(default=None)
+    user_id: uuid.UUID | None = Field(default=None)
+    agent_preset_id: uuid.UUID | None = Field(default=None)
+    agent_preset_version_id: uuid.UUID | None = Field(default=None)
+    entity_type: str | None = Field(default=None)
+    entity_id: uuid.UUID | None = Field(default=None)
+    root_session_id: uuid.UUID | None = Field(default=None)
+    root_preset_id: uuid.UUID | None = Field(default=None)
+    credential_id: uuid.UUID | None = Field(default=None)
 
     def attribution(
         self,
@@ -81,6 +152,9 @@ class LLMUsageClaim(BaseModel):
             agent_preset_version_id=self.agent_preset_version_id,
             entity_type=self.entity_type,
             entity_id=self.entity_id,
+            root_session_id=self.root_session_id,
+            root_preset_id=self.root_preset_id,
+            credential_id=self.credential_id,
         )
 
 
@@ -96,6 +170,7 @@ class LLMCallTarget:
     model_name: str
     catalog_id: uuid.UUID | None = None
     subagent_preset: AgentPresetVersionRef | None = None
+    credential_id: uuid.UUID | None = None
 
 
 class LLMUsageRoute(TypedDict):
@@ -106,3 +181,4 @@ class LLMUsageRoute(TypedDict):
     model_name: str
     # A subagent route's AgentPresetVersionRef in JSON form.
     agent_preset: dict[str, Any] | None
+    credential_id: NotRequired[str | None]

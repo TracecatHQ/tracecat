@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
@@ -25,6 +25,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Date,
     Enum,
     FetchedValue,
     Float,
@@ -5790,6 +5791,17 @@ class AgentUsageEvent(Base):
             "organization_id",
             "created_at",
         ),
+        Index(
+            "ix_agent_usage_event_org_workspace_created_at",
+            "organization_id",
+            "workspace_id",
+            "created_at",
+        ),
+        Index(
+            "ix_agent_usage_event_org_root_session",
+            "organization_id",
+            "root_session_id",
+        ),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
@@ -5807,6 +5819,16 @@ class AgentUsageEvent(Base):
     )
     workspace_id: Mapped[WorkspaceID] = mapped_column(UUID, nullable=False)
     session_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    root_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Root session for subagent rollups; matches session_id for root calls.",
+    )
+    credential_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Named provider key backing the call when resolved from a provider key.",
+    )
     run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID, nullable=True, doc="The agent run (turn) that made the call."
     )
@@ -5886,6 +5908,133 @@ class AgentSessionUsage(Base):
         Numeric(20, 10),
         nullable=True,
         doc="Sum of the session's priced calls; null until a call is priced.",
+    )
+
+
+class AgentBudget(Base):
+    """LLM spend or token cap on an org, credential, workspace, preset, or session."""
+
+    __tablename__ = "agent_budget"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "scope_type",
+            "scope_id",
+            "period",
+            name="uq_agent_budget_org_scope_period",
+        ),
+        CheckConstraint(
+            "cap_usd IS NOT NULL OR cap_tokens IS NOT NULL",
+            name="has_cap",
+        ),
+        CheckConstraint(
+            "cap_usd IS NULL OR cap_usd > 0",
+            name="cap_usd_positive",
+        ),
+        CheckConstraint(
+            "cap_tokens IS NULL OR cap_tokens > 0",
+            name="cap_tokens_positive",
+        ),
+        CheckConstraint(
+            "scope_type != 'session' OR period = 'cumulative'",
+            name="session_cumulative",
+        ),
+        CheckConstraint(
+            "(scope_type != 'organization' OR workspace_id IS NULL) "
+            "AND (scope_type != 'credential' OR workspace_id IS NULL) "
+            "AND (scope_type != 'workspace' OR (workspace_id IS NOT NULL AND workspace_id = scope_id))",
+            name="workspace_alignment",
+        ),
+        Index(
+            "ix_agent_budget_org_workspace",
+            "organization_id",
+            "workspace_id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, primary_key=True, default=uuid.uuid4, nullable=False
+    )
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[WorkspaceID | None] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=True
+    )
+    scope_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    scope_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    period: Mapped[str] = mapped_column(String(32), nullable=False)
+    cap_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 10), nullable=True)
+    cap_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class AgentUsageCounter(Base):
+    """Per-scope monthly spend and token counter updated atomically with the ledger.
+
+    Monthly caps read the current UTC month's row; cumulative caps sum all
+    months for the scope.
+    """
+
+    __tablename__ = "agent_usage_counter"
+    __table_args__ = (
+        Index(
+            "ix_agent_usage_counter_org_period_scope",
+            "organization_id",
+            "period_start",
+            "scope_type",
+        ),
+        Index(
+            "ix_agent_usage_counter_org_workspace_period",
+            "organization_id",
+            "workspace_id",
+            "period_start",
+        ),
+    )
+
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID,
+        ForeignKey("organization.id", ondelete="CASCADE"),
+        primary_key=True,
+        nullable=False,
+    )
+    scope_type: Mapped[str] = mapped_column(
+        String(32), primary_key=True, nullable=False
+    )
+    scope_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, nullable=False)
+    period_start: Mapped[date] = mapped_column(Date, primary_key=True, nullable=False)
+    workspace_id: Mapped[WorkspaceID | None] = mapped_column(UUID, nullable=True)
+    input_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    output_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cache_read_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cache_write_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(20, 10), nullable=False, server_default="0"
+    )
+    call_count: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
+    )
+    unpriced_call_count: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="0"
     )
 
 

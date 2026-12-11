@@ -23,7 +23,8 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import PurePosixPath
 from typing import (
     Annotated,
@@ -156,6 +157,17 @@ from tracecat.agent.stream.events import StreamDelta, StreamEnd, StreamError
 from tracecat.agent.subagents import AgentSubagentsConfig, AttachedSubagentRef
 from tracecat.agent.tools import create_tool_from_registry
 from tracecat.agent.types import OutputType
+from tracecat.agent.usage.budget_service import AgentBudgetService
+from tracecat.agent.usage.enums import AgentBudgetPeriod, AgentBudgetScope
+from tracecat.agent.usage.reporting import AgentUsageReportingService
+from tracecat.agent.usage.schemas import (
+    AgentBudgetListResponse,
+    AgentBudgetMutationResponse,
+    AgentBudgetUpsert,
+    OrganizationAgentUsageRead,
+    SessionAgentUsageRead,
+    WorkspaceAgentUsageRead,
+)
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
@@ -16204,6 +16216,229 @@ async def issue_tunnel_enroll_code(
             return await svc.issue_enroll_code(tunnel)
     except Exception as e:
         raise _tunnel_tool_error(e, "issue tunnel enrollment code") from e
+
+
+@mcp.tool()
+async def get_organization_agent_usage(
+    period: AgentBudgetPeriod = AgentBudgetPeriod.MONTHLY,
+    month: date | None = None,
+    org_id: uuid.UUID | None = None,
+) -> OrganizationAgentUsageRead:
+    """Read organization LLM usage totals and breakdowns by workspace, key, preset, and model.
+
+    Read-only. Requires the ``org:read`` scope.
+
+    Args:
+        period: ``monthly`` (UTC month) or ``cumulative`` (all time).
+        month: Optional UTC month (any date within the month) when ``period`` is ``monthly``.
+        org_id: Organization ID when the connection covers more than one organization.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        _role_organization_id(role)
+        async with get_async_session_context_manager() as session:
+            return await AgentUsageReportingService(
+                session=session, role=role
+            ).get_organization_usage(period=period, month=month)
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except Exception as e:
+        logger.error("Failed to get organization agent usage", error=str(e))
+        raise ToolError(f"Failed to get organization agent usage: {e}") from None
+
+
+@mcp.tool()
+async def get_workspace_agent_usage(
+    workspace_id: uuid.UUID,
+    period: AgentBudgetPeriod = AgentBudgetPeriod.MONTHLY,
+    month: date | None = None,
+) -> WorkspaceAgentUsageRead:
+    """Read workspace LLM usage totals and breakdowns by key, preset, and model.
+
+    Read-only. Requires ``agent:read`` (or ``org:read``).
+
+    Args:
+        workspace_id: Workspace UUID.
+        period: ``monthly`` (UTC month) or ``cumulative`` (all time).
+        month: Optional UTC month (any date within the month) when ``period`` is ``monthly``.
+    """
+    try:
+        ws_id, role = await _resolve_workspace_role(workspace_id)
+        async with get_async_session_context_manager() as session:
+            return await AgentUsageReportingService(
+                session=session, role=role
+            ).get_workspace_usage(ws_id, period=period, month=month)
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except TracecatNotFoundError as e:
+        raise ToolError(str(e)) from None
+    except Exception as e:
+        logger.error("Failed to get workspace agent usage", error=str(e))
+        raise ToolError(f"Failed to get workspace agent usage: {e}") from None
+
+
+@mcp.tool()
+async def get_agent_session_usage(
+    workspace_id: uuid.UUID,
+    session_id: uuid.UUID,
+) -> SessionAgentUsageRead:
+    """Read an agent session's cumulative LLM usage including all spawned subagents.
+
+    Read-only. Requires ``agent:read``.
+
+    Args:
+        workspace_id: Workspace UUID owning the session.
+        session_id: Agent session UUID.
+    """
+    try:
+        ws_id, role = await _resolve_workspace_role(workspace_id)
+        async with get_async_session_context_manager() as session:
+            return await AgentUsageReportingService(
+                session=session, role=role
+            ).get_session_usage(ws_id, _coerce_uuid_arg(session_id, "session_id"))
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except TracecatNotFoundError as e:
+        raise ToolError(str(e)) from None
+    except Exception as e:
+        logger.error("Failed to get agent session usage", error=str(e))
+        raise ToolError(f"Failed to get agent session usage: {e}") from None
+
+
+@mcp.tool()
+async def list_agent_budgets(
+    workspace_id: uuid.UUID | None = None,
+    scope_type: AgentBudgetScope | None = None,
+    scope_id: uuid.UUID | None = None,
+    period: AgentBudgetPeriod | None = None,
+    include_disabled: bool = False,
+    limit: int = 50,
+    cursor: str | None = None,
+    org_id: uuid.UUID | None = None,
+) -> AgentBudgetListResponse:
+    """List configured agent LLM budgets with their current-period spend and remaining headroom.
+
+    Pass ``workspace_id`` to list workspace, preset, and session budgets (requires
+    ``agent:read``, except ``scope_type="organization"`` or ``"credential"`` which
+    always require ``org:settings:read``); omit ``workspace_id`` to list across
+    the organization (requires ``org:settings:read``).
+
+    Args:
+        workspace_id: Optional workspace UUID to scope the listing.
+        scope_type: Optional scope filter (``organization``, ``credential``, ``workspace``, ``agent_preset``, ``session``).
+        scope_id: Optional target resource UUID filter.
+        period: Optional period filter (``monthly`` or ``cumulative``).
+        include_disabled: Include disabled budgets when true.
+        limit: Page size (1-100).
+        cursor: Pagination cursor from a prior response.
+        org_id: Organization ID when omitting ``workspace_id`` on multi-org connections.
+    """
+    try:
+        resolved_ws: uuid.UUID | None = None
+        if workspace_id is not None:
+            resolved_ws, role = await _resolve_workspace_role(workspace_id)
+        else:
+            role = await _resolve_org_role(org_id)
+            _role_organization_id(role)
+        page_params = PageParams(cursor=cursor, limit=max(1, min(limit, 100)))
+        async with get_async_session_context_manager() as session:
+            return await AgentBudgetService(session=session, role=role).list_budgets(
+                workspace_id=resolved_ws,
+                scope_type=scope_type,
+                scope_id=_coerce_uuid_arg(scope_id, "scope_id")
+                if scope_id is not None
+                else None,
+                period=period,
+                include_disabled=include_disabled,
+                page=page_params,
+            )
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (ValueError, TracecatValidationError) as e:
+        raise ToolError(str(e)) from None
+    except Exception as e:
+        logger.error("Failed to list agent budgets", error=str(e))
+        raise ToolError(f"Failed to list agent budgets: {e}") from None
+
+
+@mcp.tool()
+async def set_agent_budget(
+    scope_type: AgentBudgetScope,
+    scope_id: uuid.UUID,
+    period: AgentBudgetPeriod = AgentBudgetPeriod.MONTHLY,
+    cap_usd: Decimal | None = None,
+    cap_tokens: int | None = None,
+    enabled: bool = True,
+    workspace_id: uuid.UUID | None = None,
+    org_id: uuid.UUID | None = None,
+) -> AgentBudgetMutationResponse:
+    """Create or update an agent LLM spend or token budget.
+
+    Set ``cap_usd``, ``cap_tokens``, or both (whichever hits first applies).
+    Session budgets must use ``period="cumulative"``. Returns the saved budget
+    along with ``unpriced_models`` warnings for enabled models lacking pricing
+    under a USD cap. Organization, credential, and workspace budgets require
+    ``org:settings:update``; preset and session budgets accept
+    ``agent:update`` (when ``workspace_id`` is provided) or ``org:settings:update``.
+
+    Args:
+        scope_type: ``organization``, ``credential``, ``workspace``, ``agent_preset``, or ``session``.
+        scope_id: Target resource UUID (org ID, credential ID, workspace ID, preset ID, or session ID).
+        period: ``monthly`` (resets 00:00 UTC on the 1st) or ``cumulative``.
+        cap_usd: Optional positive USD cap.
+        cap_tokens: Optional positive token cap.
+        enabled: Whether the budget is enforced.
+        workspace_id: Workspace UUID when managing workspace/preset/session budgets with workspace scopes.
+        org_id: Organization ID when omitting ``workspace_id`` on multi-org connections.
+    """
+    try:
+        resolved_ws: uuid.UUID | None = None
+        if workspace_id is not None:
+            resolved_ws, role = await _resolve_workspace_role(workspace_id)
+        else:
+            role = await _resolve_org_role(org_id)
+            _role_organization_id(role)
+        params = AgentBudgetUpsert(
+            scope_type=scope_type,
+            scope_id=_coerce_uuid_arg(scope_id, "scope_id"),
+            period=period,
+            cap_usd=cap_usd,
+            cap_tokens=cap_tokens,
+            enabled=enabled,
+        )
+        async with get_async_session_context_manager() as session:
+            result = await AgentBudgetService(session=session, role=role).upsert_budget(
+                params, workspace_id=resolved_ws
+            )
+            await session.commit()
+            return result
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except (
+        ValidationError,
+        TracecatValidationError,
+        TracecatAuthorizationError,
+        TracecatNotFoundError,
+    ) as e:
+        raise ToolError(str(e)) from None
+    except Exception as e:
+        logger.error("Failed to set agent budget", error=str(e))
+        raise ToolError(f"Failed to set agent budget: {e}") from None
 
 
 # Load optional installed MCP extensions after all built-in tools are registered

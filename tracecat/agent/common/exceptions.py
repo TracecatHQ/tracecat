@@ -11,6 +11,14 @@ class AgentSandboxValidationError(AgentSandboxError):
     """Raised when sandbox input validation fails."""
 
 
+class AgentModelUnpricedError(AgentSandboxValidationError):
+    """Raised when a run under a USD budget uses a model whose cost is unknown."""
+
+
+class AgentBudgetExceededError(AgentSandboxError):
+    """Raised when an LLM call would exceed the hard budget cap plus grace."""
+
+
 class AgentSandboxTimeoutError(AgentSandboxError):
     """Raised when agent execution times out."""
 

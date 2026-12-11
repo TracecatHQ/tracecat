@@ -18,10 +18,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.common.config import TRACECAT__LITELLM_BASE_URL
+from tracecat.agent.common.exceptions import (
+    AgentBudgetExceededError,
+    AgentModelUnpricedError,
+)
 from tracecat.agent.gateway_providers import resolve_gateway_provider_config
 from tracecat.agent.llm_routing import get_litellm_route_model
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.tokens import mint_llm_token
+from tracecat.agent.usage.budget_service import (
+    AgentBudgetService,
+    check_hard_budget_before_call,
+)
 from tracecat.agent.usage.parsers import usage_from_chat_completions
 from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import LLMCallTarget, LLMUsage, LLMUsageClaim
@@ -138,10 +146,18 @@ async def complete_with_target(
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": prompt},
     ]
-    usage_claim = LLMUsageClaim(user_id=role.user_id)
+    usage_claim = LLMUsageClaim(
+        user_id=role.user_id,
+        root_session_id=agent_session_id,
+    )
     try:
         async with asyncio.timeout(timeout_seconds):
             if target.passthrough:
+                await _enforce_direct_completion_budget(
+                    role=role,
+                    agent_session_id=agent_session_id,
+                    catalog_id=target.catalog_id,
+                )
                 resp, usage = await _call_passthrough(
                     messages=messages,
                     model_name=target.model_name,
@@ -182,9 +198,14 @@ async def complete_with_target(
         raise LLMCompletionError(message) from e
     except httpx.RequestError as e:
         raise LLMCompletionError(f"LLM request failed: {e}") from e
-    except (TracecatValidationError, DisallowedUrlError) as e:
+    except (
+        TracecatValidationError,
+        DisallowedUrlError,
+    ) as e:
         detail = str(e) or "model configuration failed validation"
         raise LLMCompletionError(f"LLM model configuration is invalid: {detail}") from e
+    except (AgentBudgetExceededError, AgentModelUnpricedError) as e:
+        raise LLMCompletionError(str(e)) from e
 
     if usage is not None:
         # Managed calls are recorded by the gateway from the minted token.
@@ -237,6 +258,25 @@ async def complete(
         max_tokens=max_tokens,
         timeout_seconds=timeout_seconds,
     )
+
+
+async def _enforce_direct_completion_budget(
+    *,
+    role: Role,
+    agent_session_id: uuid.UUID,
+    catalog_id: uuid.UUID | None,
+) -> None:
+    """Check covering hard budgets before a direct passthrough lightweight completion."""
+    if role.organization_id is None or role.workspace_id is None:
+        return
+    async with AgentBudgetService.with_session(role=role) as service:
+        await check_hard_budget_before_call(
+            service.session,
+            organization_id=role.organization_id,
+            workspace_id=role.workspace_id,
+            root_session_id=agent_session_id,
+            catalog_id=catalog_id,
+        )
 
 
 async def _call_litellm(
