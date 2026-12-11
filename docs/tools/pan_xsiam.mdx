@@ -562,6 +562,38 @@ Default: `null`.
 
 </ParamField>
 
+## Get assessment profile results
+
+Action ID: `tools.pan_xsiam.get_assessment_profile_results`
+
+Retrieve assessment profile results with optional filtering based on the last successful evaluation. Calls POST /public_api/v1/compliance/get_assessment_results.
+
+Reference: [https://cortex-docs.paloaltonetworks.com/xsiam-api/compliance-controls/assessment-results#post-public_api-v1-compliance-get_assessment_results](https://cortex-docs.paloaltonetworks.com/xsiam-api/compliance-controls/assessment-results#post-public_api-v1-compliance-get_assessment_results)
+
+### Secrets
+
+Required secrets:
+
+- `pan_xsiam`: required values `PAN_XSIAM_API_KEY`, `PAN_XSIAM_API_KEY_ID`.
+
+### Input fields
+
+<ParamField path="base_url" type="string | null">
+
+Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="request_data" type="object">
+
+API-native request_data object for POST /public_api/v1/compliance/get_assessment_results. Documented fields: filters (array of filter objects; supports labels with contains/not_contains).
+
+Default: `{}`.
+
+</ParamField>
+
 ## Get asset
 
 Action ID: `tools.pan_xsiam.get_asset`
@@ -643,6 +675,38 @@ Required secrets:
 Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url.
 
 Default: `null`.
+
+</ParamField>
+
+## Get audit management log
+
+Action ID: `tools.pan_xsiam.get_audit_management_log`
+
+Get audit management logs (maximum result set size is 100). Calls POST /public_api/v1/audits/management_logs.
+
+Reference: [https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/audit-log#post-public_api-v1-audits-management_logs](https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/audit-log#post-public_api-v1-audits-management_logs)
+
+### Secrets
+
+Required secrets:
+
+- `pan_xsiam`: required values `PAN_XSIAM_API_KEY`, `PAN_XSIAM_API_KEY_ID`.
+
+### Input fields
+
+<ParamField path="base_url" type="string | null">
+
+Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="request_data" type="object">
+
+API-native request_data object for POST /public_api/v1/audits/management_logs. Documented fields: filters (array), search_from (integer), search_to (integer), sort (object).
+
+Default: `{}`.
 
 </ParamField>
 
@@ -1012,6 +1076,38 @@ Default: `null`.
 
 </ParamField>
 
+## Get playbook
+
+Action ID: `tools.pan_xsiam.get_playbook`
+
+Get a playbook by filtering based on its name or ID (returns playbook YAML in a ZIP file). Calls POST /public_api/v1/playbooks/get.
+
+Reference: [https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/playbooks#post-public_api-v1-playbooks-get](https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/playbooks#post-public_api-v1-playbooks-get)
+
+### Secrets
+
+Required secrets:
+
+- `pan_xsiam`: required values `PAN_XSIAM_API_KEY`, `PAN_XSIAM_API_KEY_ID`.
+
+### Input fields
+
+<ParamField path="base_url" type="string | null">
+
+Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="request_data" type="object">
+
+API-native request_data object for POST /public_api/v1/playbooks/get. Documented fields: filter (object).
+
+Default: `{}`.
+
+</ParamField>
+
 ## Get quarantine status
 
 Action ID: `tools.pan_xsiam.get_quarantine_status`
@@ -1039,6 +1135,38 @@ Array of endpoint IDs, filepaths, and file hash.
 Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url.
 
 Default: `null`.
+
+</ParamField>
+
+## Get script
+
+Action ID: `tools.pan_xsiam.get_script`
+
+Get a script by filtering based on its name or ID (returns script YAML in a ZIP file). Calls POST /public_api/v1/scripts/get.
+
+Reference: [https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/scripts#post-public_api-v1-scripts-get](https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/scripts#post-public_api-v1-scripts-get)
+
+### Secrets
+
+Required secrets:
+
+- `pan_xsiam`: required values `PAN_XSIAM_API_KEY`, `PAN_XSIAM_API_KEY_ID`.
+
+### Input fields
+
+<ParamField path="base_url" type="string | null">
+
+Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="request_data" type="object">
+
+API-native request_data object for POST /public_api/v1/scripts/get. Documented fields: filter (object).
+
+Default: `{}`.
 
 </ParamField>
 
@@ -1162,6 +1290,30 @@ Default: `null`.
 
 </ParamField>
 
+## Get tenant info
+
+Action ID: `tools.pan_xsiam.get_tenant_info`
+
+Get your tenant license information. Calls POST /public_api/v1/system/get_tenant_info.
+
+Reference: [https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/system-management#post-public_api-v1-system-get_tenant_info](https://cortex-docs.paloaltonetworks.com/xsiam-api/cortex-platform/system-management#post-public_api-v1-system-get_tenant_info)
+
+### Secrets
+
+Required secrets:
+
+- `pan_xsiam`: required values `PAN_XSIAM_API_KEY`, `PAN_XSIAM_API_KEY_ID`.
+
+### Input fields
+
+<ParamField path="base_url" type="string | null">
+
+Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url.
+
+Default: `null`.
+
+</ParamField>
+
 ## Get triage presets
 
 Action ID: `tools.pan_xsiam.get_triage_presets`
@@ -1177,6 +1329,68 @@ Required secrets:
 - `pan_xsiam`: required values `PAN_XSIAM_API_KEY`, `PAN_XSIAM_API_KEY_ID`.
 
 ### Input fields
+
+<ParamField path="base_url" type="string | null">
+
+Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url.
+
+Default: `null`.
+
+</ParamField>
+
+## Get vulnerabilities
+
+Action ID: `tools.pan_xsiam.get_vulnerabilities`
+
+Get a list of vulnerabilities that match the filter fields. Calls POST /public_api/uvem/v1/get_vulnerabilities.
+
+Reference: [https://cortex-docs.paloaltonetworks.com/xsiam-api/vulnerability-intelligence/vulnerabilities#post-public_api-uvem-v1-get_vulnerabilities](https://cortex-docs.paloaltonetworks.com/xsiam-api/vulnerability-intelligence/vulnerabilities#post-public_api-uvem-v1-get_vulnerabilities)
+
+### Secrets
+
+Required secrets:
+
+- `pan_xsiam`: required values `PAN_XSIAM_API_KEY`, `PAN_XSIAM_API_KEY_ID`.
+
+### Input fields
+
+<ParamField path="base_url" type="string | null">
+
+Cortex XSIAM API base URL (FQDN) for your tenant, e.g. https://api-yourtenant.xdr.us.paloaltonetworks.com. Falls back to the workspace variable pan_xsiam.base_url.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="request_data" type="object">
+
+API-native request_data object for POST /public_api/uvem/v1/get_vulnerabilities. Documented fields: filters (array), sort (object), search_from (integer), search_to (integer), use_page_token (boolean), next_page_token (string).
+
+Default: `{}`.
+
+</ParamField>
+
+## Get vulnerability details
+
+Action ID: `tools.pan_xsiam.get_vulnerability_details`
+
+Get detailed information about a specific vulnerability by CVE or vulnerability ID. Calls GET /public_api/uvem/v1/vulnerabilities.
+
+Reference: [https://cortex-docs.paloaltonetworks.com/xsiam-api/vulnerability-intelligence/vulnerabilities#get-public_api-uvem-v1-vulnerabilities](https://cortex-docs.paloaltonetworks.com/xsiam-api/vulnerability-intelligence/vulnerabilities#get-public_api-uvem-v1-vulnerabilities)
+
+### Secrets
+
+Required secrets:
+
+- `pan_xsiam`: required values `PAN_XSIAM_API_KEY`, `PAN_XSIAM_API_KEY_ID`.
+
+### Input fields
+
+<ParamField path="vulnerabilityId" type="string" required>
+
+Vulnerability ID (for example, CVE-2021-28799).
+
+</ParamField>
 
 <ParamField path="base_url" type="string | null">
 
