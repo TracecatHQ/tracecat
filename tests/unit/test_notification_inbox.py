@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tests._forms_utils import create_org_user
 from tests._notification_utils import INTAKE_SCOPES, create_workspace_member
 from tracecat.auth.types import Role
+from tracecat.authz.scopes import ADMIN_SCOPES, ORG_ADMIN_SCOPES, ORG_OWNER_SCOPES
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.contexts import ExecutorProvenance, ctx_executor_provenance
 from tracecat.db.models import Notification, NotificationOutbox, User, Workspace
@@ -556,3 +557,13 @@ async def test_runs_that_act_as_nobody_are_rate_limited_per_workflow(
 )
 def test_app_page_links_are_allowed(link: str) -> None:
     assert MessagePayload(title="Hi", link=link, to_workspace=True).link == link
+
+
+def test_org_admins_hold_every_workspace_admin_scope() -> None:
+    """Org admins can grant the workspace-admin role, so they hold its scopes.
+
+    Granting a role needs every scope in it, and ``notification:broadcast`` is
+    a workspace-admin scope: leaving it out of the org sets would stop org
+    admins from inviting or assigning workspace admins.
+    """
+    assert ADMIN_SCOPES <= ORG_ADMIN_SCOPES <= ORG_OWNER_SCOPES
