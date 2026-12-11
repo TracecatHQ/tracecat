@@ -3,7 +3,7 @@
 import asyncio
 import os
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -12,31 +12,42 @@ import orjson
 import pytest
 import sqlalchemy as sa
 from dotenv import dotenv_values
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from tests.database import TEST_DB_CONFIG
+from tests.support.managed_resources import mark_managed
 from tracecat import config
-from tracecat.agent.channels.schemas import (
+from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenCreate,
     ChannelType,
     SlackChannelTokenConfig,
 )
-from tracecat.agent.channels.service import PENDING_SLACK_BOT_TOKEN, AgentChannelService
+from tracecat.agent.channels.legacy.service import (
+    PENDING_SLACK_BOT_TOKEN,
+    AgentChannelService,
+)
 from tracecat.agent.preset.resolver import resolve_agents_config
+from tracecat.agent.preset.resources import BEDROCK_MAX_RESOURCE_BINDINGS
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetCreate,
     AgentPresetSkillBindingBase,
     AgentPresetSkillBindingRead,
     AgentPresetToolPolicyPreview,
     AgentPresetUpdate,
+    is_inherited_model,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.preset.tool_policy import PresetToolPolicyService
 from tracecat.agent.preset.types import SkillBindingSpec
+from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.schemas import (
     SkillCreate,
     SkillDraftPatch,
     SkillDraftUpsertTextFileOp,
+    SkillRead,
 )
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.subagents import (
@@ -50,6 +61,10 @@ from tracecat.agent.types import AgentConfig
 from tracecat.audit.enums import AuditEventStatus
 from tracecat.audit.service import AuditService
 from tracecat.auth.types import Role
+from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
+from tracecat.cases.schemas import CaseCreate
+from tracecat.cases.service import CasesService
+from tracecat.content_pack.manifest import load_manifest
 from tracecat.db.models import (
     AgentCatalog,
     AgentChannelBot,
@@ -72,13 +87,16 @@ from tracecat.db.models import (
     Skill,
     SkillVersion,
     SkillVersionTool,
+    Table,
     Workspace,
 )
 from tracecat.exceptions import (
+    PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.feature_flags import FeatureFlag
 from tracecat.integrations.enums import MCPAuthType
 from tracecat.integrations.service import IntegrationService
 from tracecat.pagination import BaseCursorPaginator, CursorPaginationParams
@@ -88,6 +106,13 @@ from tracecat.registry.versions.schemas import (
     RegistryVersionManifestAction,
 )
 from tracecat.storage.blob import ensure_bucket_exists
+from tracecat.tables.enums import SqlType
+from tracecat.tables.schemas import TableColumnCreate, TableCreate
+from tracecat.tables.service import TablesService
+from tracecat.workspace_sync.adapters.agent_preset import AgentPresetAdapter
+from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
+from tracecat.workspace_sync.schemas import AgentPresetResourceSpec, WorkspaceSpec
+from tracecat.workspace_sync.service import WorkspaceSyncService
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -409,10 +434,6 @@ class TestAgentPresetService:
         await session.refresh(preset)
         assert preset.use_in_chat is False
 
-    def test_chat_visibility_rejects_null(self) -> None:
-        with pytest.raises(ValueError, match="use_in_chat cannot be null"):
-            AgentPresetUpdate(use_in_chat=None)
-
     async def test_create_and_get_preset(
         self,
         agent_preset_service: AgentPresetService,
@@ -476,115 +497,104 @@ class TestAgentPresetService:
         )
         assert created_preset.actions == agent_preset_create_params.actions
 
-    async def test_create_preset_with_invalid_actions(
+    async def test_create_and_update_preset_reject_invalid_actions(
         self,
         agent_preset_service: AgentPresetService,
         agent_preset_create_params: AgentPresetCreate,
         registry_actions: list[RegistryAction],
     ) -> None:
-        """Test that creating a preset with invalid actions raises an error."""
-        # Use actions that don't exist in registry
-        agent_preset_create_params.actions = [
-            "tools.test.test_action",
-            "tools.nonexistent.action",
-            "another.invalid.action",
-        ]
-
+        """Creating or updating a preset with unknown actions raises a validation error."""
+        bad_params = agent_preset_create_params.model_copy(
+            update={
+                "actions": [
+                    "tools.test.test_action",
+                    "tools.nonexistent.action",
+                    "another.invalid.action",
+                ]
+            }
+        )
         with pytest.raises(
             TracecatValidationError, match="2 actions were not found in the registry"
         ):
-            await agent_preset_service.create_preset(agent_preset_create_params)
+            await agent_preset_service.create_preset(bad_params)
 
-    async def test_create_preset_with_stdio_mcp_forces_internet_access(
-        self,
-        session: AsyncSession,
-        agent_preset_service: AgentPresetService,
-        agent_preset_create_params: AgentPresetCreate,
-    ) -> None:
-        stdio_mcp = await _create_stdio_mcp_integration(
-            session,
-            agent_preset_service.workspace_id,
-        )
-        stdio_mcp_id = str(stdio_mcp.id)
-        params = agent_preset_create_params.model_copy(
-            update={
-                "mcp_integrations": [stdio_mcp_id],
-                "enable_internet_access": False,
-            }
-        )
-
-        created_preset = await agent_preset_service.create_preset(params)
-        current_version = await agent_preset_service.get_current_version_for_preset(
-            created_preset
-        )
-
-        assert created_preset.mcp_integrations == [stdio_mcp_id]
-        assert created_preset.enable_internet_access is True
-        assert current_version.enable_internet_access is True
-
-        # An existing stdio MCP keeps internet access on without a new version.
-        updated_preset = await agent_preset_service.update_preset(
-            created_preset,
-            AgentPresetUpdate(enable_internet_access=False),
-        )
-        versions = await agent_preset_service.list_versions(
-            created_preset.id,
-            CursorPaginationParams(limit=10),
-        )
-
-        assert updated_preset.enable_internet_access is True
-        assert [version.version for version in versions.items] == [1]
-
-    async def test_update_preset_attaching_stdio_mcp_forces_internet_access(
-        self,
-        session: AsyncSession,
-        agent_preset_service: AgentPresetService,
-        agent_preset_create_params: AgentPresetCreate,
-    ) -> None:
         created_preset = await agent_preset_service.create_preset(
             agent_preset_create_params
         )
+        with pytest.raises(
+            TracecatValidationError, match="2 actions were not found in the registry"
+        ):
+            await agent_preset_service.update_preset(
+                created_preset,
+                AgentPresetUpdate(
+                    actions=["tools.invalid.action", "another.bad.action"]
+                ),
+            )
+
+    async def test_stdio_mcp_forces_and_repairs_internet_access(
+        self,
+        session: AsyncSession,
+        agent_preset_service: AgentPresetService,
+        agent_preset_create_params: AgentPresetCreate,
+    ) -> None:
         stdio_mcp = await _create_stdio_mcp_integration(
-            session,
-            agent_preset_service.workspace_id,
+            session, agent_preset_service.workspace_id
         )
         stdio_mcp_id = str(stdio_mcp.id)
 
-        updated_preset = await agent_preset_service.update_preset(
-            created_preset,
+        # Creating with stdio MCP forces internet access on.
+        created = await agent_preset_service.create_preset(
+            agent_preset_create_params.model_copy(
+                update={
+                    "slug": "stdio-create",
+                    "mcp_integrations": [stdio_mcp_id],
+                    "enable_internet_access": False,
+                }
+            )
+        )
+        assert created.mcp_integrations == [stdio_mcp_id]
+        assert created.enable_internet_access is True
+        assert (
+            await agent_preset_service.get_current_version_for_preset(created)
+        ).enable_internet_access is True
+
+        # Trying to turn internet access off keeps it on without publishing a new version.
+        updated = await agent_preset_service.update_preset(
+            created, AgentPresetUpdate(enable_internet_access=False)
+        )
+        versions = await agent_preset_service.list_versions(
+            created.id, CursorPaginationParams(limit=10)
+        )
+        assert updated.enable_internet_access is True
+        assert [v.version for v in versions.items] == [1]
+
+        # Attaching stdio MCP on update forces internet access on, and later edits repair drift.
+        other = await agent_preset_service.create_preset(
+            agent_preset_create_params.model_copy(update={"slug": "stdio-update"})
+        )
+        attached = await agent_preset_service.update_preset(
+            other,
             AgentPresetUpdate(
-                mcp_integrations=[stdio_mcp_id],
-                enable_internet_access=False,
+                mcp_integrations=[stdio_mcp_id], enable_internet_access=False
             ),
         )
-        current_version = await agent_preset_service.get_current_version_for_preset(
-            updated_preset
-        )
+        v2 = await agent_preset_service.get_current_version_for_preset(attached)
+        assert attached.enable_internet_access is True
+        assert v2.enable_internet_access is True and v2.version == 2
 
-        assert updated_preset.mcp_integrations == [stdio_mcp_id]
-        assert updated_preset.enable_internet_access is True
-        assert current_version.enable_internet_access is True
-        assert current_version.version == 2
-
-        # An unrelated change repairs persisted drift in the stdio invariant.
-        updated_preset.enable_internet_access = False
-        current_version.enable_internet_access = False
-        session.add_all([updated_preset, current_version])
+        attached.enable_internet_access = False
+        v2.enable_internet_access = False
+        session.add_all([attached, v2])
         await session.commit()
-        await session.refresh(updated_preset)
+        await session.refresh(attached)
 
-        renamed_preset = await agent_preset_service.update_preset(
-            updated_preset,
-            AgentPresetUpdate(name="Renamed preset"),
+        renamed = await agent_preset_service.update_preset(
+            attached, AgentPresetUpdate(name="Renamed preset")
         )
-        new_current_version = await agent_preset_service.get_current_version_for_preset(
-            renamed_preset
-        )
-
-        assert renamed_preset.name == "Renamed preset"
-        assert renamed_preset.enable_internet_access is True
-        assert new_current_version.enable_internet_access is True
-        assert new_current_version.version == 3
+        v3 = await agent_preset_service.get_current_version_for_preset(renamed)
+        assert renamed.name == "Renamed preset"
+        assert renamed.enable_internet_access is True
+        assert v3.enable_internet_access is True and v3.version == 3
 
     async def test_update_preset_unrelated_change_tolerates_dangling_mcp_integration(
         self,
@@ -1987,6 +1997,46 @@ class TestAgentPresetService:
         assert resolved_skill.skill_version_id == skill_version_two.id
         assert resolved_skill.skill_name == "latest-skill-v2"
 
+    async def test_resolve_config_with_skills_never_reads_pack_when_flag_off(
+        self,
+        configure_minio_for_skills,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+        session: AsyncSession,
+        svc_role: Role,
+        agent_preset_service: AgentPresetService,
+    ) -> None:
+        """Package installs may not ship the pack; flag-off runs must not need it."""
+        monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+        monkeypatch.setattr(
+            config, "TRACECAT__CONTENT_PACK_DIR", str(tmp_path / "missing")
+        )
+        load_manifest.cache_clear()
+        skill_service = SkillService(session=session, role=svc_role)
+        created_skill = await skill_service.create_skill(
+            SkillCreate(name="flag-off-skill")
+        )
+        await skill_service.publish_skill(created_skill.id)
+        created_preset = await agent_preset_service.create_preset(
+            AgentPresetCreate(
+                name="Flag off preset",
+                instructions="Use the selected skill",
+                model_name="gpt-4o-mini",
+                model_provider="openai",
+                skills=[AgentPresetSkillBindingBase(skill_id=created_skill.id)],
+            )
+        )
+
+        try:
+            resolved = await agent_preset_service.resolve_agent_preset_config(
+                preset_id=created_preset.id
+            )
+        finally:
+            load_manifest.cache_clear()
+
+        assert resolved.resolved_skills is not None
+        assert [ref.skill_id for ref in resolved.resolved_skills] == [created_skill.id]
+
     @pytest.mark.parametrize("resolve_dependencies_from_heads", [True, False])
     async def test_resolve_config_omits_deleted_skill(
         self,
@@ -2648,7 +2698,7 @@ class TestAgentPresetService:
             (binding.skill_id, binding.skill_version_id) for binding in version_bindings
         ] == [(skill.id, skill_version.id)]
 
-    async def test_create_preset_locks_skill_bindings_during_validation(
+    async def test_create_update_and_restore_lock_skill_bindings_during_validation(
         self,
         configure_minio_for_skills,
         session: AsyncSession,
@@ -2656,55 +2706,57 @@ class TestAgentPresetService:
         agent_preset_service: AgentPresetService,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Preset creation validates bound skills under row locks."""
-
+        """Create, update, and restore all validate bound skills under row locks."""
         skill_service = SkillService(session=session, role=svc_role)
         created_skill = await skill_service.create_skill(
-            SkillCreate(name="create-lock-skill")
+            SkillCreate(name="lock-validation-skill")
         )
         await skill_service.publish_skill(created_skill.id)
+        binding = [AgentPresetSkillBindingBase(skill_id=created_skill.id)]
 
         captured_for_update: list[bool] = []
-        original_current_skill_binding_specs = (
-            agent_preset_service._current_skill_binding_specs
-        )
+        original = agent_preset_service._current_skill_binding_specs
 
-        async def instrumented_current_skill_binding_specs(
+        async def instrumented(
             skill_ids: Sequence[uuid.UUID],
             *,
             for_update: bool = False,
             **kwargs: Any,
         ) -> list[SkillBindingSpec]:
             captured_for_update.append(for_update)
-            return await original_current_skill_binding_specs(
-                skill_ids,
-                for_update=for_update,
-                **kwargs,
-            )
+            return await original(skill_ids, for_update=for_update, **kwargs)
 
         monkeypatch.setattr(
-            agent_preset_service,
-            "_current_skill_binding_specs",
-            instrumented_current_skill_binding_specs,
+            agent_preset_service, "_current_skill_binding_specs", instrumented
         )
 
-        await agent_preset_service.create_preset(
+        # Create
+        preset = await agent_preset_service.create_preset(
             AgentPresetCreate(
-                name="Create lock preset",
-                description="Preset that validates skills under lock",
-                instructions="Use the selected skill version",
+                name="Lock preset",
+                description="Validates skills under lock",
+                instructions="Use skill",
                 model_name="gpt-4o-mini",
                 model_provider="openai",
-                skills=[
-                    AgentPresetSkillBindingBase(
-                        skill_id=created_skill.id,
-                    )
-                ],
+                skills=binding,
             )
         )
+        assert captured_for_update and all(captured_for_update)
+        version_1 = await agent_preset_service.get_current_version_for_preset(preset)
 
-        assert captured_for_update
-        assert all(captured_for_update)
+        # Clear then update with skill binding
+        await agent_preset_service.update_preset(preset, AgentPresetUpdate(skills=None))
+        captured_for_update.clear()
+        await agent_preset_service.update_preset(
+            preset, AgentPresetUpdate(skills=binding)
+        )
+        assert captured_for_update and all(captured_for_update)
+
+        # Clear then restore version_1
+        await agent_preset_service.update_preset(preset, AgentPresetUpdate(skills=None))
+        captured_for_update.clear()
+        await agent_preset_service.restore_version(preset, version_1)
+        assert captured_for_update and all(captured_for_update)
 
     async def test_update_preset_clears_all_skill_bindings_when_skills_is_null(
         self,
@@ -2750,70 +2802,6 @@ class TestAgentPresetService:
 
         assert current_bindings == []
         assert version_read.skills == []
-
-    async def test_update_preset_locks_skill_bindings_during_validation(
-        self,
-        configure_minio_for_skills,
-        session: AsyncSession,
-        svc_role: Role,
-        agent_preset_service: AgentPresetService,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Preset updates validate requested skill bindings under row locks."""
-
-        skill_service = SkillService(session=session, role=svc_role)
-        created_skill = await skill_service.create_skill(
-            SkillCreate(name="update-lock-skill")
-        )
-        await skill_service.publish_skill(created_skill.id)
-
-        created_preset = await agent_preset_service.create_preset(
-            AgentPresetCreate(
-                name="Update lock preset",
-                description="Preset used to verify locking on update",
-                instructions="Use the selected skill version",
-                model_name="gpt-4o-mini",
-                model_provider="openai",
-            )
-        )
-
-        captured_for_update: list[bool] = []
-        original_current_skill_binding_specs = (
-            agent_preset_service._current_skill_binding_specs
-        )
-
-        async def instrumented_current_skill_binding_specs(
-            skill_ids: Sequence[uuid.UUID],
-            *,
-            for_update: bool = False,
-            **kwargs: Any,
-        ) -> list[SkillBindingSpec]:
-            captured_for_update.append(for_update)
-            return await original_current_skill_binding_specs(
-                skill_ids,
-                for_update=for_update,
-                **kwargs,
-            )
-
-        monkeypatch.setattr(
-            agent_preset_service,
-            "_current_skill_binding_specs",
-            instrumented_current_skill_binding_specs,
-        )
-
-        await agent_preset_service.update_preset(
-            created_preset,
-            AgentPresetUpdate(
-                skills=[
-                    AgentPresetSkillBindingBase(
-                        skill_id=created_skill.id,
-                    )
-                ]
-            ),
-        )
-
-        assert captured_for_update
-        assert all(captured_for_update)
 
     async def test_update_preset_locks_skills_before_preset_and_bindings(
         self,
@@ -3136,95 +3124,6 @@ class TestAgentPresetService:
         assert parent.current_version_id != version_without_child.id
         assert parent.agents == {"enabled": True, "subagents": []}
 
-    async def test_restore_version_locks_skill_bindings_during_validation(
-        self,
-        configure_minio_for_skills,
-        session: AsyncSession,
-        svc_role: Role,
-        agent_preset_service: AgentPresetService,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Preset restore validates rebound skill bindings under row locks."""
-
-        skill_service = SkillService(session=session, role=svc_role)
-        created_skill = await skill_service.create_skill(
-            SkillCreate(name="restore-lock-skill")
-        )
-        await skill_service.publish_skill(created_skill.id)
-
-        created_preset = await agent_preset_service.create_preset(
-            AgentPresetCreate(
-                name="Restore lock preset",
-                description="Preset used to verify locking on restore",
-                instructions="Use the selected skill version",
-                model_name="gpt-4o-mini",
-                model_provider="openai",
-                skills=[
-                    AgentPresetSkillBindingBase(
-                        skill_id=created_skill.id,
-                    )
-                ],
-            )
-        )
-        version_1 = await agent_preset_service.get_current_version_for_preset(
-            created_preset
-        )
-
-        await agent_preset_service.update_preset(
-            created_preset,
-            AgentPresetUpdate(skills=None),
-        )
-
-        captured_for_update: list[bool] = []
-        original_current_skill_binding_specs = (
-            agent_preset_service._current_skill_binding_specs
-        )
-
-        async def instrumented_current_skill_binding_specs(
-            skill_ids: Sequence[uuid.UUID],
-            *,
-            for_update: bool = False,
-            **kwargs: Any,
-        ) -> list[SkillBindingSpec]:
-            captured_for_update.append(for_update)
-            return await original_current_skill_binding_specs(
-                skill_ids,
-                for_update=for_update,
-                **kwargs,
-            )
-
-        monkeypatch.setattr(
-            agent_preset_service,
-            "_current_skill_binding_specs",
-            instrumented_current_skill_binding_specs,
-        )
-
-        await agent_preset_service.restore_version(created_preset, version_1)
-
-        assert captured_for_update
-        assert all(captured_for_update)
-
-    async def test_update_preset_actions_invalid(
-        self,
-        agent_preset_service: AgentPresetService,
-        agent_preset_create_params: AgentPresetCreate,
-    ) -> None:
-        """Test that updating with invalid actions raises an error."""
-        # Create preset
-        created_preset = await agent_preset_service.create_preset(
-            agent_preset_create_params
-        )
-
-        # Try to update with invalid actions
-        update_params = AgentPresetUpdate(
-            actions=["tools.invalid.action", "another.bad.action"]
-        )
-
-        with pytest.raises(
-            TracecatValidationError, match="2 actions were not found in the registry"
-        ):
-            await agent_preset_service.update_preset(created_preset, update_params)
-
     async def test_delete_preset(
         self,
         agent_preset_service: AgentPresetService,
@@ -3290,29 +3189,70 @@ class TestAgentPresetService:
                 preset_version_id=version_id,
             )
 
-    async def test_delete_preset_deactivates_channel_tokens(
+    async def test_delete_preset_deactivates_and_cleans_up_channel_tokens(
         self,
         agent_preset_service: AgentPresetService,
         agent_preset_create_params: AgentPresetCreate,
+        svc_role: Role,
     ) -> None:
-        """Soft-deleting a preset should disable external channel ingress."""
+        """Soft-deleting a preset deactivates active tokens and removes pending Slack installs."""
         created_preset = await agent_preset_service.create_preset(
             agent_preset_create_params
         )
-        token = AgentChannelToken(
+        active_token = AgentChannelToken(
             workspace_id=agent_preset_service.workspace_id,
             agent_preset_id=created_preset.id,
             channel_type="slack",
             config={},
             is_active=True,
         )
-        agent_preset_service.session.add(token)
+        agent_preset_service.session.add(active_token)
         await agent_preset_service.session.commit()
+
+        channel_service = AgentChannelService(
+            agent_preset_service.session, role=svc_role
+        )
+        pending_token = await channel_service.create_token(
+            AgentChannelTokenCreate(
+                agent_preset_id=created_preset.id,
+                channel_type=ChannelType.SLACK,
+                config=SlackChannelTokenConfig(
+                    slack_bot_token=PENDING_SLACK_BOT_TOKEN,
+                    slack_client_id="client-id",
+                    slack_client_secret="client-secret",
+                    slack_signing_secret="signing-secret",
+                ),
+                is_active=False,
+            )
+        )
+        inactive_token = await channel_service.create_token(
+            AgentChannelTokenCreate(
+                agent_preset_id=created_preset.id,
+                channel_type=ChannelType.SLACK,
+                config=SlackChannelTokenConfig(
+                    slack_bot_token="xoxb-existing-token",
+                    slack_client_id="client-id",
+                    slack_client_secret="client-secret",
+                    slack_signing_secret="signing-secret",
+                ),
+                is_active=False,
+            )
+        )
+        assert pending_token.config["slack_bot_token"] != PENDING_SLACK_BOT_TOKEN
 
         await agent_preset_service.delete_preset(created_preset)
 
-        await agent_preset_service.session.refresh(token)
-        assert token.is_active is False
+        await agent_preset_service.session.refresh(active_token)
+        assert active_token.is_active is False
+        deleted_pending = await agent_preset_service.session.scalar(
+            select(AgentChannelToken).where(AgentChannelToken.id == pending_token.id)
+        )
+        remaining_inactive = await agent_preset_service.session.scalar(
+            select(AgentChannelToken).where(AgentChannelToken.id == inactive_token.id)
+        )
+        assert deleted_pending is None
+        assert remaining_inactive is not None
+        assert remaining_inactive.is_active is False
 
     @pytest.mark.parametrize(
         ("app_owner", "status", "tenant", "refused"),
@@ -3383,82 +3323,12 @@ class TestAgentPresetService:
             (preset.id, AuditEventStatus.SUCCESS),
         ]
 
-    async def test_delete_preset_removes_pending_slack_channel_tokens(
-        self,
-        agent_preset_service: AgentPresetService,
-        agent_preset_create_params: AgentPresetCreate,
-        svc_role: Role,
-    ) -> None:
-        """Soft-deleting a preset should cancel unfinished Slack OAuth installs."""
-        created_preset = await agent_preset_service.create_preset(
-            agent_preset_create_params
-        )
-        channel_service = AgentChannelService(
-            agent_preset_service.session, role=svc_role
-        )
-        pending_token = await channel_service.create_token(
-            AgentChannelTokenCreate(
-                agent_preset_id=created_preset.id,
-                channel_type=ChannelType.SLACK,
-                config=SlackChannelTokenConfig(
-                    slack_bot_token=PENDING_SLACK_BOT_TOKEN,
-                    slack_client_id="client-id",
-                    slack_client_secret="client-secret",
-                    slack_signing_secret="signing-secret",
-                ),
-                is_active=False,
-            )
-        )
-        inactive_token = await channel_service.create_token(
-            AgentChannelTokenCreate(
-                agent_preset_id=created_preset.id,
-                channel_type=ChannelType.SLACK,
-                config=SlackChannelTokenConfig(
-                    slack_bot_token="xoxb-existing-token",
-                    slack_client_id="client-id",
-                    slack_client_secret="client-secret",
-                    slack_signing_secret="signing-secret",
-                ),
-                is_active=False,
-            )
-        )
-        assert pending_token.config["slack_bot_token"] != PENDING_SLACK_BOT_TOKEN
-
-        await agent_preset_service.delete_preset(created_preset)
-
-        deleted_pending = await agent_preset_service.session.scalar(
-            select(AgentChannelToken).where(AgentChannelToken.id == pending_token.id)
-        )
-        remaining_inactive = await agent_preset_service.session.scalar(
-            select(AgentChannelToken).where(AgentChannelToken.id == inactive_token.id)
-        )
-        assert deleted_pending is None
-        assert remaining_inactive is not None
-        assert remaining_inactive.is_active is False
-
-    async def test_update_preset_rejects_soft_deleted_preset(
+    async def test_mutations_reject_soft_deleted_preset(
         self,
         agent_preset_service: AgentPresetService,
         agent_preset_create_params: AgentPresetCreate,
     ) -> None:
-        """Soft-deleted presets cannot be mutated through a stale model instance."""
-        created_preset = await agent_preset_service.create_preset(
-            agent_preset_create_params
-        )
-        await agent_preset_service.delete_preset(created_preset)
-
-        with pytest.raises(TracecatNotFoundError, match="not found"):
-            await agent_preset_service.update_preset(
-                created_preset,
-                AgentPresetUpdate(name="Soft-deleted update"),
-            )
-
-    async def test_restore_version_rejects_soft_deleted_preset(
-        self,
-        agent_preset_service: AgentPresetService,
-        agent_preset_create_params: AgentPresetCreate,
-    ) -> None:
-        """Soft-deleted presets cannot be restored through a stale model instance."""
+        """Update, restore, and version creation all refuse soft-deleted presets."""
         created_preset = await agent_preset_service.create_preset(
             agent_preset_create_params
         )
@@ -3468,19 +3338,11 @@ class TestAgentPresetService:
         await agent_preset_service.delete_preset(created_preset)
 
         with pytest.raises(TracecatNotFoundError, match="not found"):
+            await agent_preset_service.update_preset(
+                created_preset, AgentPresetUpdate(name="Soft-deleted update")
+            )
+        with pytest.raises(TracecatNotFoundError, match="not found"):
             await agent_preset_service.restore_version(created_preset, current_version)
-
-    async def test_create_version_rejects_soft_deleted_preset(
-        self,
-        agent_preset_service: AgentPresetService,
-        agent_preset_create_params: AgentPresetCreate,
-    ) -> None:
-        """Version creation refuses soft-deleted preset heads."""
-        created_preset = await agent_preset_service.create_preset(
-            agent_preset_create_params
-        )
-        await agent_preset_service.delete_preset(created_preset)
-
         with pytest.raises(TracecatNotFoundError, match="not found"):
             await agent_preset_service._create_version_from_preset(created_preset)
 
@@ -3700,21 +3562,37 @@ class TestAgentPresetService:
         await agent_preset_service.delete_preset(original_child)
         assert await agent_preset_service.get_preset(original_child.id) is None
 
-    async def test_unique_slug_per_workspace(
+    async def test_slug_uniqueness_and_validation(
         self,
         agent_preset_service: AgentPresetService,
         agent_preset_create_params: AgentPresetCreate,
     ) -> None:
-        """Test that slugs must be unique within a workspace."""
-        # Create first preset
-        await agent_preset_service.create_preset(agent_preset_create_params)
+        """Slugs must be non-empty and unique across create and update."""
+        empty_params = agent_preset_create_params.model_copy(
+            update={"name": "", "slug": None}
+        )
+        with pytest.raises(
+            TracecatValidationError, match="Agent preset slug cannot be empty"
+        ):
+            await agent_preset_service.create_preset(empty_params)
 
-        # Try to create another with the same name (which generates same slug)
+        preset1 = await agent_preset_service.create_preset(agent_preset_create_params)
         with pytest.raises(
             TracecatValidationError,
             match="Agent preset slug 'test-agent-preset' is already in use",
         ):
             await agent_preset_service.create_preset(agent_preset_create_params)
+
+        preset2 = await agent_preset_service.create_preset(
+            agent_preset_create_params.model_copy(update={"name": "Second Preset"})
+        )
+        with pytest.raises(
+            TracecatValidationError,
+            match=f"Agent preset slug '{preset1.slug}' is already in use",
+        ):
+            await agent_preset_service.update_preset(
+                preset2, AgentPresetUpdate(slug=preset1.slug)
+            )
 
     async def test_soft_deleted_preset_releases_slug(
         self,
@@ -3730,20 +3608,6 @@ class TestAgentPresetService:
         assert recreated.id != deleted.id
         assert recreated.slug == deleted.slug
         assert await agent_preset_service.get_preset(deleted.id) is None
-
-    async def test_empty_slug_raises_error(
-        self,
-        agent_preset_service: AgentPresetService,
-        agent_preset_create_params: AgentPresetCreate,
-    ) -> None:
-        """Test that an empty slug raises a validation error."""
-        agent_preset_create_params.name = ""
-        agent_preset_create_params.slug = None
-
-        with pytest.raises(
-            TracecatValidationError, match="Agent preset slug cannot be empty"
-        ):
-            await agent_preset_service.create_preset(agent_preset_create_params)
 
     async def test_resolve_agent_preset_config_by_id_or_slug(
         self,
@@ -3779,29 +3643,6 @@ class TestAgentPresetService:
             match="Either preset_id, slug, or preset_version_id must be provided",
         ):
             await agent_preset_service.resolve_agent_preset_config()
-
-    async def test_update_slug_duplicate_raises_error(
-        self,
-        agent_preset_service: AgentPresetService,
-        agent_preset_create_params: AgentPresetCreate,
-    ) -> None:
-        """Test that updating to a duplicate slug raises an error."""
-        # Create first preset
-        preset1 = await agent_preset_service.create_preset(agent_preset_create_params)
-
-        # Create second preset
-        params2 = agent_preset_create_params.model_copy(deep=True)
-        params2.name = "Second Preset"
-        preset2 = await agent_preset_service.create_preset(params2)
-
-        # Try to update preset2's slug to match preset1
-        update_params = AgentPresetUpdate(slug=preset1.slug)
-
-        with pytest.raises(
-            TracecatValidationError,
-            match=f"Agent preset slug '{preset1.slug}' is already in use",
-        ):
-            await agent_preset_service.update_preset(preset2, update_params)
 
     async def test_preset_to_agent_config_conversion(
         self,
@@ -4373,7 +4214,7 @@ async def test_preset_list_reads_include_head_skill_ids(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("operation", ["create", "preview", "runtime", "update"])
+@pytest.mark.parametrize("operation", ["create", "runtime", "update"])
 async def test_effective_skill_tool_limit_is_checked_before_execution(
     operation: str,
     configure_minio_for_skills: None,
@@ -4410,12 +4251,6 @@ async def test_effective_skill_tool_limit_is_checked_before_execution(
             case "create":
                 agent_preset_create_params.name = "Over limit"
                 await agent_preset_service.create_preset(agent_preset_create_params)
-            case "preview":
-                await agent_preset_service.preview_tool_policy(
-                    AgentPresetToolPolicyPreview(
-                        actions=["core.http_request"], skill_ids=[skill.id]
-                    )
-                )
             case "runtime":
                 await agent_preset_service._version_to_agent_config(version)
             case "update":
@@ -4817,3 +4652,1392 @@ async def test_compare_versions_reports_tool_tunnel_changes(
     assert [
         (c.tool, c.old_value, c.new_value) for c in removed.tool_tunnel_changes
     ] == [("tools.test.test_action", "dmz", None)]
+
+
+async def _resource_table(session: AsyncSession, role: Role, name: str) -> Table:
+    return await TablesService(session=session, role=role).create_table(
+        TableCreate(
+            name=name, columns=[TableColumnCreate(name="title", type=SqlType.TEXT)]
+        )
+    )
+
+
+async def _resource_skill(
+    session: AsyncSession, role: Role, name: str, tables: list[str]
+) -> SkillRead:
+    skills = SkillService(session, role=role)
+    skill = await skills.create_skill(SkillCreate(name=name))
+    await _publish_skill_tables(skills, skill.id, name, tables)
+    return skill
+
+
+async def _publish_skill_tables(
+    skills: SkillService, skill_id: uuid.UUID, name: str, tables: list[str]
+) -> None:
+    draft = await skills.get_draft(skill_id)
+    assert draft is not None
+    table_lines = "".join(f"      - name: {table}\n" for table in tables)
+    await skills.patch_draft(
+        skill_id=skill_id,
+        params=SkillDraftPatch(
+            base_revision=draft.draft_revision,
+            operations=[
+                SkillDraftUpsertTextFileOp(
+                    path="SKILL.md",
+                    content=(
+                        f"---\nname: {name}\nmetadata:\n  resources:\n"
+                        f"    tables:\n{table_lines}---\nUse the tables.\n"
+                    ),
+                )
+            ],
+        ),
+    )
+    await skills.publish_skill(skill_id)
+
+
+@pytest.mark.anyio
+async def test_preset_resource_bindings_version_and_merge_with_skills(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    assets = await _resource_table(session, svc_admin_role, "assets")
+    skill = await _resource_skill(
+        session, svc_admin_role, "asset-skill", ["assets", "alerts"]
+    )
+    write_alerts = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.WRITE
+    )
+
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [write_alerts],
+                "skills": [AgentPresetSkillBindingBase(skill_id=skill.id)],
+            }
+        )
+    )
+    first_version_id = preset.current_version_id
+    read = await service.build_preset_read(preset)
+    assert [(b.name, b.access) for b in read.resource_bindings] == [
+        ("alerts", ResourceAccess.WRITE)
+    ]
+
+    agent_config = await service._version_to_agent_config(
+        await service.get_current_version_for_preset(preset)
+    )
+    # Preset write wins over the skill's read on the same table.
+    assert agent_config.resource_bindings == [
+        write_alerts,
+        ResourceBinding(
+            kind=ResourceKind.TABLE, resource_id=assets.id, access=ResourceAccess.READ
+        ),
+    ]
+
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(resource_bindings=[])
+    )
+    assert preset.current_version_id != first_version_id
+    assert (await service.build_preset_read(preset)).resource_bindings == []
+    first = await service.resources.for_version(first_version_id)
+    assert first == [write_alerts]
+
+
+@pytest.mark.anyio
+async def test_unbinding_a_resource_prunes_its_approval_rules(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    skill = await _resource_skill(session, svc_admin_role, "asset-skill", ["assets"])
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [
+                    ResourceBinding(
+                        kind=ResourceKind.TABLE,
+                        resource_id=alerts.id,
+                        access=ResourceAccess.READ,
+                    )
+                ],
+                "skills": [AgentPresetSkillBindingBase(skill_id=skill.id)],
+            }
+        )
+    )
+    read = await service.build_preset_read(preset)
+    [alerts_tool, *_] = read.resource_bindings[0].tools
+    [assets_tool, *_] = read.skill_resource_bindings[0].tools
+    old_alerts_name = alerts_tool.name.replace("alerts_", "old_alerts_")
+    rules = {
+        alerts_tool.name: True,
+        old_alerts_name: True,
+        assets_tool.name: True,
+        "core.http_request": True,
+    }
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(tool_approvals=rules)
+    )
+    read = await service.build_preset_read(preset)
+    assert read.resource_bindings[0].tools[0].rule_names == [
+        alerts_tool.name,
+        old_alerts_name,
+    ]
+
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(resource_bindings=[])
+    )
+
+    # Rules for the unbound table, under any name, are gone; skill ones stay.
+    assert preset.tool_approvals == {
+        assets_tool.name: True,
+        "core.http_request": True,
+    }
+
+
+@pytest.mark.anyio
+async def test_downgrading_a_binding_prunes_its_write_tool_rules(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    write = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.WRITE
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(update={"resource_bindings": [write]})
+    )
+    [binding] = (await service.build_preset_read(preset)).resource_bindings
+    tools = {tool.operation: tool.name for tool in binding.tools}
+    rules = {tools["search_rows"]: True, tools["insert_row"]: True}
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(tool_approvals=rules)
+    )
+
+    # The builder resends every rule with the downgrade.
+    preset = await service.update_preset(
+        preset,
+        AgentPresetUpdate(
+            resource_bindings=[
+                write.model_copy(update={"access": ResourceAccess.READ})
+            ],
+            tool_approvals=rules,
+        ),
+    )
+    assert preset.tool_approvals == {tools["search_rows"]: True}
+
+    # A write tool rule still stored is hidden on read.
+    preset.tool_approvals = rules
+    await session.flush()
+    await session.refresh(preset)
+    read = await service.build_preset_read(preset)
+    assert read.tool_approvals == {tools["search_rows"]: True}
+
+
+@pytest.mark.anyio
+async def test_detaching_a_skill_keeps_rules_for_resources_bound_directly(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    skill = await _resource_skill(
+        session, svc_admin_role, "asset-skill", ["alerts", "assets"]
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [
+                    ResourceBinding(
+                        kind=ResourceKind.TABLE,
+                        resource_id=alerts.id,
+                        access=ResourceAccess.READ,
+                    )
+                ],
+                "skills": [AgentPresetSkillBindingBase(skill_id=skill.id)],
+            }
+        )
+    )
+    read = await service.build_preset_read(preset)
+    [alerts_tool, *_] = read.resource_bindings[0].tools
+    [assets_tool, *_] = next(
+        b.tools for b in read.skill_resource_bindings if b.name == "assets"
+    )
+    rules = {alerts_tool.name: True, assets_tool.name: True}
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(tool_approvals=rules)
+    )
+
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(skills=[], tool_approvals=rules)
+    )
+
+    # Only the skill's own table loses its rules.
+    assert preset.tool_approvals == {alerts_tool.name: True}
+    read = await service.build_preset_read(preset)
+    assert read.tool_approvals == {alerts_tool.name: True}
+
+
+async def _skill_tool_names(
+    service: AgentPresetService, preset: AgentPreset
+) -> dict[tuple[str | None, str], str]:
+    read = await service.build_preset_read(preset)
+    return {
+        (binding.name, tool.operation): tool.name
+        for binding in read.skill_resource_bindings
+        for tool in binding.tools
+    }
+
+
+@pytest.mark.anyio
+async def test_skill_dropping_a_resource_wipes_its_rules_on_following_presets(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    skills = SkillService(session, role=svc_admin_role)
+    await _resource_table(session, svc_admin_role, "alerts")
+    assets = await _resource_table(session, svc_admin_role, "assets")
+    skill = await skills.create_skill(SkillCreate(name="alert-skill"))
+    await _publish_skill_markdown(
+        skills,
+        skill.id,
+        "---\nname: alert-skill\nmetadata:\n  resources:\n    tables:\n"
+        "      - name: alerts\n        access: write\n"
+        "      - name: assets\n        access: write\n---\nUse the tables.\n",
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [
+                    ResourceBinding(
+                        kind=ResourceKind.TABLE,
+                        resource_id=assets.id,
+                        access=ResourceAccess.READ,
+                    )
+                ],
+                "skills": [AgentPresetSkillBindingBase(skill_id=skill.id)],
+            }
+        )
+    )
+    tools = await _skill_tool_names(service, preset)
+    rules = {
+        tools["alerts", "insert_row"]: True,
+        tools["assets", "search_rows"]: True,
+        tools["assets", "insert_row"]: True,
+        "core.http_request": True,
+    }
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(tool_approvals=rules)
+    )
+    assert preset.tool_approvals == rules
+    kept = {tools["assets", "search_rows"]: True, "core.http_request": True}
+
+    await _publish_skill_markdown(
+        skills, skill.id, "---\nname: alert-skill\n---\nNo tables.\n"
+    )
+    await session.refresh(preset)
+    # The direct read binding keeps its rule; the skill's write rules go.
+    assert preset.tool_approvals == kept
+
+    await _publish_skill_markdown(
+        skills, skill.id, _table_skill_markdown("alert-skill", "alerts", "write")
+    )
+    await session.refresh(preset)
+    assert preset.tool_approvals == kept
+
+
+@pytest.mark.anyio
+async def test_skill_downgrading_a_resource_wipes_write_rules_on_managed_presets(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    skills = SkillService(session, role=svc_admin_role)
+    await _resource_table(session, svc_admin_role, "alerts")
+    skill = await skills.create_skill(SkillCreate(name="alert-skill"))
+    await _publish_skill_markdown(
+        skills, skill.id, _table_skill_markdown("alert-skill", "alerts", "write")
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"skills": [AgentPresetSkillBindingBase(skill_id=skill.id)]}
+        )
+    )
+    tools = await _skill_tool_names(service, preset)
+    rules = {
+        tools["alerts", "search_rows"]: True,
+        tools["alerts", "insert_row"]: True,
+    }
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(tool_approvals=rules)
+    )
+    version_id = preset.current_version_id
+    await mark_managed(
+        session, svc_admin_role, SyncResourceType.AGENT_PRESET, preset.id
+    )
+
+    await _publish_skill_markdown(
+        skills, skill.id, _table_skill_markdown("alert-skill", "alerts", "read")
+    )
+    await session.refresh(preset)
+    assert preset.tool_approvals == {tools["alerts", "search_rows"]: True}
+    # Versions are immutable snapshots.
+    assert preset.current_version_id == version_id
+    version = await service.get_current_version_for_preset(preset)
+    assert version.tool_approvals == rules
+
+
+@pytest.mark.anyio
+async def test_skill_resource_queries_do_not_grow_with_skill_count(
+    session: AsyncSession, svc_admin_role: Role
+) -> None:
+    await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    skills = [
+        await _resource_skill(session, svc_admin_role, f"skill-{i}", [table])
+        for i, table in enumerate(["alerts", "assets", "alerts"])
+    ]
+    version_ids = [
+        version_id
+        for version_id in await session.scalars(
+            select(Skill.current_version_id).where(
+                Skill.id.in_([skill.id for skill in skills])
+            )
+        )
+        if version_id is not None
+    ]
+    resources = AgentPresetService(session=session, role=svc_admin_role).resources
+
+    async def count_queries(skill_version_ids: list[uuid.UUID]) -> int:
+        queries: list[str] = []
+
+        def capture(
+            conn: object,
+            cursor: object,
+            statement: str,
+            parameters: object,
+            context: object,
+            executemany: bool,
+        ) -> None:
+            queries.append(statement)
+
+        bind = session.get_bind()
+        event.listen(bind, "before_cursor_execute", capture)
+        try:
+            await resources.skill_bindings(skill_version_ids)
+        finally:
+            event.remove(bind, "before_cursor_execute", capture)
+        return len(queries)
+
+    assert await count_queries(version_ids[:1]) == await count_queries(version_ids)
+    assert len(await resources.skill_bindings(version_ids)) == 2
+
+
+@pytest.mark.anyio
+async def test_preset_resource_bindings_reject_unknown_and_duplicate(
+    agent_preset_service: AgentPresetService,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    unknown = ResourceBinding(
+        kind=ResourceKind.CASE, resource_id=uuid.uuid4(), access=ResourceAccess.READ
+    )
+    with pytest.raises(TracecatValidationError) as exc:
+        await agent_preset_service.create_preset(
+            agent_preset_create_params.model_copy(
+                update={"resource_bindings": [unknown]}
+            )
+        )
+    assert (exc.value.detail or {}).get("code") == "resource_bindings_not_found"
+
+    with pytest.raises(TracecatValidationError) as exc:
+        await agent_preset_service.resources.validate([unknown, unknown])
+    assert (exc.value.detail or {}).get("code") == "duplicate_resource_bindings"
+
+
+@pytest.mark.anyio
+async def test_bedrock_preset_resource_binding_cap(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    bindings = [
+        ResourceBinding(
+            kind=ResourceKind.TABLE,
+            resource_id=(await _resource_table(session, svc_admin_role, f"t{i}")).id,
+            access=ResourceAccess.READ,
+        )
+        for i in range(BEDROCK_MAX_RESOURCE_BINDINGS + 1)
+    ]
+    params = agent_preset_create_params.model_copy(
+        update={"model_provider": "bedrock", "resource_bindings": bindings}
+    )
+
+    with pytest.raises(TracecatValidationError) as exc:
+        await service.create_preset(params)
+    assert (exc.value.detail or {}).get(
+        "code"
+    ) == "bedrock_resource_binding_limit_exceeded"
+
+    preset = await service.create_preset(
+        params.model_copy(
+            update={
+                "slug": "bedrock-capped",
+                "resource_bindings": bindings[:BEDROCK_MAX_RESOURCE_BINDINGS],
+            }
+        )
+    )
+    assert len((await service.build_preset_read(preset)).resource_bindings) == (
+        BEDROCK_MAX_RESOURCE_BINDINGS
+    )
+
+
+@pytest.mark.anyio
+async def test_missing_skill_table_drops_at_run_and_fails_only_when_skills_change(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    tables = TablesService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    assets = await _resource_table(session, svc_admin_role, "assets")
+    skill = await _resource_skill(
+        session, svc_admin_role, "asset-skill", ["alerts", "assets"]
+    )
+    skill_binding = AgentPresetSkillBindingBase(skill_id=skill.id)
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(update={"skills": [skill_binding]})
+    )
+    await tables.delete_table(assets)
+
+    agent_config = await service._version_to_agent_config(
+        await service.get_current_version_for_preset(preset)
+    )
+    assert agent_config.resource_bindings == [
+        ResourceBinding(
+            kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.READ
+        )
+    ]
+
+    # An edit unrelated to skills carries the skill forward.
+    previous_version_id = preset.current_version_id
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(instructions="Changed instructions.")
+    )
+    assert preset.current_version_id != previous_version_id
+
+    # Adding the skill to another preset fails at save.
+    other = await service.create_preset(
+        agent_preset_create_params.model_copy(update={"slug": "no-skills"})
+    )
+    with pytest.raises(TracecatValidationError) as exc:
+        await service.update_preset(other, AgentPresetUpdate(skills=[skill_binding]))
+    assert (exc.value.detail or {}).get("code") == "skill_resources_unavailable"
+    assert (exc.value.detail or {}).get("missing") == {"table": ["assets"]}
+
+
+@pytest.mark.anyio
+async def test_republished_skill_with_missing_table_keeps_skill_set_saves(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    skill = await _resource_skill(session, svc_admin_role, "asset-skill", ["alerts"])
+    skill_binding = AgentPresetSkillBindingBase(skill_id=skill.id)
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(update={"skills": [skill_binding]})
+    )
+    await _publish_skill_tables(
+        SkillService(session, role=svc_admin_role),
+        skill.id,
+        "asset-skill",
+        ["alerts", "missing"],
+    )
+
+    # The UI always sends skills; the same set at a new version still saves.
+    previous_version_id = preset.current_version_id
+    preset = await service.update_preset(
+        preset,
+        AgentPresetUpdate(instructions="Changed instructions.", skills=[skill_binding]),
+    )
+    assert preset.current_version_id != previous_version_id
+
+    agent_config = await service._version_to_agent_config(
+        await service.get_current_version_for_preset(preset)
+    )
+    assert agent_config.resource_bindings == [
+        ResourceBinding(
+            kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.READ
+        )
+    ]
+
+
+@pytest.mark.anyio
+async def test_preset_read_lists_resource_tools_with_registry_approval_defaults(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _defaults(_self: object, actions: Iterable[str]) -> set[str]:
+        return {"core.table.insert_row"} & set(actions)
+
+    monkeypatch.setattr(
+        PresetToolPolicyService, "registry_approval_defaults", _defaults
+    )
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    skill = await _resource_skill(session, svc_admin_role, "asset-skill", ["assets"])
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [
+                    ResourceBinding(
+                        kind=ResourceKind.TABLE,
+                        resource_id=alerts.id,
+                        access=ResourceAccess.WRITE,
+                    )
+                ],
+                "skills": [AgentPresetSkillBindingBase(skill_id=skill.id)],
+            }
+        )
+    )
+
+    read = await service.build_preset_read(preset)
+    [bound] = read.resource_bindings
+    assert [
+        (tool.operation, tool.access, tool.requires_approval) for tool in bound.tools
+    ] == [
+        ("search_rows", ResourceAccess.READ, False),
+        ("lookup_rows", ResourceAccess.READ, False),
+        ("insert_row", ResourceAccess.WRITE, True),
+        ("update_row", ResourceAccess.WRITE, False),
+    ]
+
+    # Skill-declared resources are listed per skill, with their own tools.
+    [from_skill] = read.skill_resource_bindings
+    assert (from_skill.skill_id, from_skill.skill_name) == (skill.id, "asset-skill")
+    assert (from_skill.name, from_skill.access) == ("assets", ResourceAccess.READ)
+    assert [tool.operation for tool in from_skill.tools] == [
+        "search_rows",
+        "lookup_rows",
+    ]
+    assert all(
+        tool.name.startswith("resource.table.assets_") for tool in from_skill.tools
+    )
+
+    version = await service.build_version_read(
+        await service.get_current_version_for_preset(preset)
+    )
+    assert version.skill_resource_bindings == read.skill_resource_bindings
+
+
+def _without_scopes(role: Role, *prefixes: str) -> Role:
+    assert role.scopes is not None
+    return role.model_copy(
+        update={
+            "scopes": frozenset(
+                scope for scope in role.scopes if not scope.startswith(prefixes)
+            )
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_binding_a_resource_needs_its_read_and_update_scopes(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    read_alerts = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.READ
+    )
+    write_alerts = read_alerts.model_copy(update={"access": ResourceAccess.WRITE})
+    no_tables = AgentPresetService(
+        session=session, role=_without_scopes(svc_admin_role, "table:")
+    )
+    with pytest.raises(ScopeDeniedError) as denied:
+        await no_tables.create_preset(
+            agent_preset_create_params.model_copy(
+                update={"resource_bindings": [read_alerts]}
+            )
+        )
+    assert denied.value.missing_scopes == ["table:read"]
+
+    read_only = _without_scopes(svc_admin_role, "table:")
+    assert read_only.scopes is not None
+    read_only = read_only.model_copy(
+        update={"scopes": read_only.scopes | {"table:read"}}
+    )
+    reader = AgentPresetService(session=session, role=read_only)
+    with pytest.raises(ScopeDeniedError) as denied:
+        await reader.create_preset(
+            agent_preset_create_params.model_copy(
+                update={"resource_bindings": [write_alerts]}
+            )
+        )
+    assert denied.value.missing_scopes == ["table:update"]
+    preset = await reader.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"resource_bindings": [read_alerts]}
+        )
+    )
+    with pytest.raises(ScopeDeniedError):
+        await reader.update_preset(
+            preset, AgentPresetUpdate(resource_bindings=[write_alerts])
+        )
+
+    # Editors without table scopes can still save the unchanged list.
+    preset = await no_tables.update_preset(
+        preset,
+        AgentPresetUpdate(instructions="Changed.", resource_bindings=[read_alerts]),
+    )
+    assert await no_tables.resources.for_version(preset.current_version_id) == [
+        read_alerts
+    ]
+
+
+@pytest.mark.anyio
+async def test_attaching_a_skill_needs_scopes_for_its_resources(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    await _resource_table(session, svc_admin_role, "alerts")
+    skill = await _resource_skill(session, svc_admin_role, "alert-skill", ["alerts"])
+    no_tables = AgentPresetService(
+        session=session, role=_without_scopes(svc_admin_role, "table:")
+    )
+    preset = await no_tables.create_preset(agent_preset_create_params)
+
+    with pytest.raises(ScopeDeniedError) as denied:
+        await no_tables.update_preset(
+            preset,
+            AgentPresetUpdate(skills=[AgentPresetSkillBindingBase(skill_id=skill.id)]),
+        )
+    assert denied.value.missing_scopes == ["table:read"]
+
+
+@pytest.mark.anyio
+async def test_carried_over_skill_with_missing_table_does_not_block_attach(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    old = await _resource_skill(session, svc_admin_role, "alert-skill", ["alerts"])
+    new = await _resource_skill(session, svc_admin_role, "asset-skill", ["assets"])
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"skills": [AgentPresetSkillBindingBase(skill_id=old.id)]}
+        )
+    )
+    await TablesService(session=session, role=svc_admin_role).delete_table(alerts)
+
+    preset = await service.update_preset(
+        preset,
+        AgentPresetUpdate(
+            skills=[
+                AgentPresetSkillBindingBase(skill_id=old.id),
+                AgentPresetSkillBindingBase(skill_id=new.id),
+            ]
+        ),
+    )
+    read = await service.build_preset_read(preset)
+    assert [b.name for b in read.skill_resource_bindings] == ["assets"]
+
+
+@pytest.mark.anyio
+async def test_skill_table_reference_matches_stored_lowercase_name(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    customers = await _resource_table(session, svc_admin_role, "Customers")
+    assert customers.name == "customers"
+    skill = await _resource_skill(
+        session, svc_admin_role, "customer-skill", ["Customers"]
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"skills": [AgentPresetSkillBindingBase(skill_id=skill.id)]}
+        )
+    )
+    agent_config = await service._version_to_agent_config(
+        await service.get_current_version_for_preset(preset)
+    )
+    assert agent_config.resource_bindings == [
+        ResourceBinding(
+            kind=ResourceKind.TABLE,
+            resource_id=customers.id,
+            access=ResourceAccess.READ,
+        )
+    ]
+
+
+@pytest.mark.anyio
+async def test_preset_read_hides_resource_names_from_non_readers(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    binding = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.READ
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(update={"resource_bindings": [binding]})
+    )
+
+    no_tables = AgentPresetService(
+        session=session, role=_without_scopes(svc_admin_role, "table:")
+    )
+    [hidden] = (await no_tables.build_preset_read(preset)).resource_bindings
+    assert (hidden.resource_id, hidden.name, hidden.tools) == (alerts.id, None, [])
+
+
+@pytest.mark.anyio
+async def test_create_preset_drops_rules_for_unbound_resources(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    bound = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.READ
+    )
+    probe = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"slug": "probe", "resource_bindings": [bound]}
+        )
+    )
+    [tool, *_] = (await service.build_preset_read(probe)).resource_bindings[0].tools
+
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"tool_approvals": {tool.name: True, "core.http_request": True}}
+        )
+    )
+    assert preset.tool_approvals == {"core.http_request": True}
+
+
+async def _publish_skill_markdown(
+    skills: SkillService, skill_id: uuid.UUID, content: str
+) -> None:
+    draft = await skills.get_draft(skill_id)
+    assert draft is not None
+    await skills.patch_draft(
+        skill_id=skill_id,
+        params=SkillDraftPatch(
+            base_revision=draft.draft_revision,
+            operations=[SkillDraftUpsertTextFileOp(path="SKILL.md", content=content)],
+        ),
+    )
+    await skills.publish_skill(skill_id)
+
+
+def _table_skill_markdown(name: str, table: str, access: str) -> str:
+    return (
+        f"---\nname: {name}\nmetadata:\n  resources:\n    tables:\n"
+        f"      - name: {table}\n        access: {access}\n---\nUse the table.\n"
+    )
+
+
+@pytest.mark.anyio
+async def test_publishing_a_skill_needs_scopes_for_new_declarations(
+    session: AsyncSession, svc_admin_role: Role
+) -> None:
+    await _resource_table(session, svc_admin_role, "alerts")
+    admin = SkillService(session, role=svc_admin_role)
+    skill = await admin.create_skill(SkillCreate(name="alert-skill"))
+    await _publish_skill_markdown(
+        admin, skill.id, _table_skill_markdown("alert-skill", "Alerts", "read")
+    )
+    read_only = _without_scopes(svc_admin_role, "table:")
+    assert read_only.scopes is not None
+    reader = SkillService(
+        session,
+        role=read_only.model_copy(update={"scopes": read_only.scopes | {"table:read"}}),
+    )
+
+    # Unchanged declarations republish for any editor.
+    await _publish_skill_markdown(
+        reader, skill.id, _table_skill_markdown("alert-skill", "Alerts", "read")
+    )
+    # Upgrading to write, under any spelling of the name, needs table:update.
+    with pytest.raises(ScopeDeniedError) as denied:
+        await _publish_skill_markdown(
+            reader, skill.id, _table_skill_markdown("alert-skill", "alerts", "write")
+        )
+    assert denied.value.missing_scopes == ["table:update"]
+
+    # Tables that do not exist bind nothing, so they are not checked.
+    await _publish_skill_markdown(
+        reader, skill.id, _table_skill_markdown("alert-skill", "missing", "write")
+    )
+
+
+@pytest.mark.anyio
+async def test_restoring_a_skill_version_keeps_and_checks_its_resources(
+    session: AsyncSession, svc_admin_role: Role
+) -> None:
+    await _resource_table(session, svc_admin_role, "alerts")
+    admin = SkillService(session, role=svc_admin_role)
+    skill = await admin.create_skill(SkillCreate(name="alert-skill"))
+    await _publish_skill_markdown(
+        admin, skill.id, _table_skill_markdown("alert-skill", "alerts", "write")
+    )
+    written = await admin.get_skill(skill.id)
+    assert written is not None and written.current_version_id is not None
+    write_version_id = written.current_version_id
+    await _publish_skill_markdown(
+        admin, skill.id, _table_skill_markdown("alert-skill", "alerts", "read")
+    )
+
+    no_tables = SkillService(session, role=_without_scopes(svc_admin_role, "table:"))
+    with pytest.raises(ScopeDeniedError):
+        await no_tables.restore_version(skill_id=skill.id, version_id=write_version_id)
+
+    await admin.restore_version(skill_id=skill.id, version_id=write_version_id)
+    restored = await admin.get_skill(skill.id)
+    assert restored is not None
+    resources = await session.scalar(
+        select(SkillVersion.resources).where(
+            SkillVersion.id == restored.current_version_id
+        )
+    )
+    assert resources == {
+        "tables": [{"name": "alerts", "access": "write"}],
+        "cases": [],
+    }
+
+
+@pytest.mark.anyio
+async def test_restoring_a_preset_version_needs_scopes_for_its_bindings(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    case = await CasesService(session=session, role=svc_admin_role).create_case(
+        CaseCreate(
+            summary="Phishing report",
+            description="Reported by a user",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    write_case = ResourceBinding(
+        kind=ResourceKind.CASE, resource_id=case.id, access=ResourceAccess.WRITE
+    )
+    admin = AgentPresetService(session=session, role=svc_admin_role)
+    preset = await admin.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"resource_bindings": [write_case]}
+        )
+    )
+    with_binding = await admin.get_current_version_for_preset(preset)
+    preset = await admin.update_preset(preset, AgentPresetUpdate(resource_bindings=[]))
+
+    case_reader = _without_scopes(svc_admin_role, "case:update")
+    with pytest.raises(ScopeDeniedError) as denied:
+        await AgentPresetService(session=session, role=case_reader).restore_version(
+            preset, with_binding
+        )
+    assert denied.value.missing_scopes == ["case:update"]
+
+    preset = await admin.restore_version(preset, with_binding)
+    assert await admin.resources.for_version(preset.current_version_id) == [write_case]
+
+
+@pytest.mark.anyio
+async def test_reads_drop_approval_rules_of_deleted_resources(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    cases = CasesService(session=session, role=svc_admin_role)
+    case = await cases.create_case(
+        CaseCreate(
+            summary="Phishing report",
+            description="Reported by a user",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [
+                    ResourceBinding(
+                        kind=ResourceKind.CASE,
+                        resource_id=case.id,
+                        access=ResourceAccess.READ,
+                    )
+                ]
+            }
+        )
+    )
+    [binding] = (await service.build_preset_read(preset)).resource_bindings
+    rule = binding.tools[0].name
+    preset = await service.update_preset(
+        preset,
+        AgentPresetUpdate(tool_approvals={rule: True, "core.http_request": True}),
+    )
+
+    await cases.delete_case(case)
+    await session.refresh(preset)
+
+    # Stored until the next save; reads must not show it.
+    assert preset.tool_approvals is not None and rule in preset.tool_approvals
+    preset_read = await service.build_preset_read(preset)
+    assert preset_read.resource_bindings == []
+    assert preset_read.tool_approvals == {"core.http_request": True}
+    version = await service.get_current_version_for_preset(preset)
+    assert version is not None
+    version_read = await service.build_version_read(version)
+    assert version_read.tool_approvals == {"core.http_request": True}
+
+
+@pytest.mark.anyio
+async def test_tool_policy_preview_counts_and_reports_over_limit(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    asset_skill = await _resource_skill(
+        session, svc_admin_role, "asset-skill", ["assets"]
+    )
+    alert_skill = await _resource_skill(
+        session, svc_admin_role, "alert-skill", ["alerts"]
+    )
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts_binding = [
+        ResourceBinding(
+            kind=ResourceKind.TABLE,
+            resource_id=alerts.id,
+            access=ResourceAccess.WRITE,
+        )
+    ]
+
+    # Four tools for write on alerts, two for the skill's read on assets.
+    preview = await service.preview_tool_policy(
+        AgentPresetToolPolicyPreview(
+            skill_ids=[asset_skill.id], resource_bindings=alerts_binding
+        )
+    )
+    assert preview.resource_tool_count == 6
+
+    # Overlapping table deduplicates to 4 tools and reports counts over the limit.
+    monkeypatch.setattr(config, "TRACECAT__AGENT_MAX_TOOLS", 1)
+    over_limit = await service.preview_tool_policy(
+        AgentPresetToolPolicyPreview(
+            skill_ids=[alert_skill.id], resource_bindings=alerts_binding
+        )
+    )
+    assert over_limit.max_tools == 1
+    assert over_limit.resource_tool_count == 4
+
+
+@pytest.fixture
+def builtin_content_pack_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn on the flag that default-model inheritance ships behind."""
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(
+        config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+    )
+
+
+@pytest.mark.anyio
+async def test_preset_model_inheritance_refused_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without builtin-content-pack, nothing starts inheriting the default model."""
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    service = AgentPresetService(session=session, role=svc_admin_role)
+
+    with pytest.raises(TracecatValidationError) as create_exc:
+        await service.create_preset(
+            AgentPresetCreate(
+                name="Inherited triage",
+                slug="inherited-triage",
+                inherit_default_model=True,
+            )
+        )
+    assert create_exc.value.detail == {"code": "inherit_default_model_disabled"}
+
+    pinned = await service.create_preset(
+        AgentPresetCreate(
+            name="Pinned triage",
+            slug="pinned-triage",
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+        )
+    )
+    with pytest.raises(TracecatValidationError) as update_exc:
+        await service.update_preset(
+            pinned, AgentPresetUpdate(inherit_default_model=True)
+        )
+    assert update_exc.value.detail == {"code": "inherit_default_model_disabled"}
+    assert pinned.model_name == "gpt-4o-mini"
+
+
+@pytest.mark.anyio
+async def test_sync_import_refuses_inheriting_presets_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sync import of inherit_default_model: true is gated like the API."""
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+    workspace_service = WorkspaceSyncService(
+        session,
+        role=svc_admin_role,
+        provider=VcsProvider.GITHUB,
+    )
+    spec = WorkspaceSpec(
+        agent_presets={
+            "p1": AgentPresetResourceSpec(
+                id="p1",
+                slug="inheriting",
+                name="Inheriting",
+                inherit_default_model=True,
+            )
+        }
+    )
+
+    with pytest.raises(TracecatValidationError) as exc:
+        await AgentPresetAdapter().import_specs(workspace_service, spec)
+    assert exc.value.detail == {"code": "inherit_default_model_disabled"}
+    assert (
+        await session.scalar(
+            select(AgentPreset).where(
+                AgentPreset.workspace_id == svc_workspace.id,
+                AgentPreset.slug == "inheriting",
+            )
+        )
+        is None
+    )
+
+
+@pytest.mark.anyio
+async def test_sync_import_accepts_existing_inheriting_preset_export_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    builtin_content_pack_on: None,
+) -> None:
+    preset_service = AgentPresetService(session=session, role=svc_admin_role)
+    await preset_service.create_preset(
+        AgentPresetCreate(
+            name="Inherited triage",
+            slug="inherited-triage",
+            inherit_default_model=True,
+        )
+    )
+    workspace_service = WorkspaceSyncService(
+        session,
+        role=svc_admin_role,
+        provider=VcsProvider.GITHUB,
+    )
+    adapter = AgentPresetAdapter()
+    projection = await adapter.project(workspace_service)
+    spec = WorkspaceSpec(
+        agent_presets=cast(dict[str, AgentPresetResourceSpec], projection.specs)
+    )
+
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+
+    imported = await adapter.import_specs(workspace_service, spec)
+
+    assert len(imported) == 1
+    preset = await session.scalar(
+        select(AgentPreset).where(
+            AgentPreset.workspace_id == svc_workspace.id,
+            AgentPreset.slug == "inherited-triage",
+        )
+    )
+    assert preset is not None
+    assert is_inherited_model(preset.model_name, preset.model_provider)
+
+
+@pytest.mark.anyio
+async def test_sync_import_cannot_change_pinned_preset_to_inheriting_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    builtin_content_pack_on: None,
+) -> None:
+    preset_service = AgentPresetService(session=session, role=svc_admin_role)
+    await preset_service.create_preset(
+        AgentPresetCreate(
+            name="Pinned triage",
+            slug="pinned-triage",
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+        )
+    )
+    workspace_service = WorkspaceSyncService(
+        session,
+        role=svc_admin_role,
+        provider=VcsProvider.GITHUB,
+    )
+    adapter = AgentPresetAdapter()
+    projection = await adapter.project(workspace_service)
+    source_id, exported_spec = next(
+        (source_id, cast(AgentPresetResourceSpec, spec))
+        for source_id, spec in projection.specs.items()
+        if cast(AgentPresetResourceSpec, spec).slug == "pinned-triage"
+    )
+    inheriting_spec = exported_spec.model_copy(
+        update={
+            "inherit_default_model": True,
+            "catalog_id": None,
+            "model_name": None,
+            "model_provider": None,
+            "base_url": None,
+        }
+    )
+    incoming = WorkspaceSpec(agent_presets={source_id: inheriting_spec})
+
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+
+    with pytest.raises(TracecatValidationError) as exc:
+        await adapter.import_specs(workspace_service, incoming)
+    assert exc.value.detail == {"code": "inherit_default_model_disabled"}
+    preset = await session.scalar(
+        select(AgentPreset).where(
+            AgentPreset.workspace_id == svc_workspace.id,
+            AgentPreset.slug == "pinned-triage",
+        )
+    )
+    assert preset is not None
+    assert not is_inherited_model(preset.model_name, preset.model_provider)
+
+
+@pytest.mark.anyio
+async def test_inheriting_preset_stays_editable_when_flag_off(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    builtin_content_pack_on: None,
+) -> None:
+    """A preset that already inherits can still be saved after the flag is off."""
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    preset = await service.create_preset(
+        AgentPresetCreate(
+            name="Inherited triage",
+            slug="inherited-triage",
+            inherit_default_model=True,
+        )
+    )
+    monkeypatch.setattr(config, "TRACECAT__FEATURE_FLAGS", set())
+
+    updated = await service.update_preset(
+        preset,
+        AgentPresetUpdate(inherit_default_model=True, instructions="Be brief."),
+    )
+
+    assert is_inherited_model(updated.model_name, updated.model_provider)
+    assert updated.instructions == "Be brief."
+
+
+@pytest.mark.anyio
+async def test_preset_inherit_default_model_lifecycle_and_runtime_resolution(
+    session: AsyncSession,
+    svc_organization: Organization,
+    svc_workspace: Workspace,
+    svc_admin_role: Role,
+    builtin_content_pack_on: None,
+) -> None:
+    """Inheriting presets store no model, track org default changes, and fail cleanly when unset or disabled."""
+    service = AgentPresetService(session=session, role=svc_admin_role)
+
+    # Create with inherit_default_model=True when no org default exists at all.
+    preset = await service.create_preset(
+        AgentPresetCreate(
+            name="Inherited triage",
+            slug="inherited-triage",
+            inherit_default_model=True,
+        )
+    )
+    assert is_inherited_model(preset.model_name, preset.model_provider) is True
+    assert preset.model_name == INHERITED_MODEL_SENTINEL
+    assert preset.model_provider == INHERITED_MODEL_SENTINEL
+    assert preset.catalog_id is None
+
+    read = await service.build_preset_read(preset)
+    assert read.inherit_default_model is True
+    assert read.model_name is None
+    assert read.model_provider is None
+
+    # Running with no org default raises a coded error naming what to set.
+    with pytest.raises(PresetDefaultModelUnavailableError) as no_default_exc:
+        await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert no_default_exc.value.detail == {"code": "default_model_not_set"}
+    assert "organization agent settings" in str(no_default_exc.value)
+
+    # Seed two org-enabled models, set model_a as org default.
+    model_a = AgentCatalog(
+        organization_id=None,
+        custom_provider_id=None,
+        model_provider="openai",
+        model_name="gpt-5-mini",
+        model_metadata={},
+    )
+    model_b = AgentCatalog(
+        organization_id=None,
+        custom_provider_id=None,
+        model_provider="anthropic",
+        model_name="claude-sonnet-4-6",
+        model_metadata={},
+    )
+    session.add_all([model_a, model_b])
+    await session.flush()
+    session.add_all(
+        [
+            AgentModelAccess(
+                organization_id=svc_organization.id,
+                workspace_id=None,
+                catalog_id=model_a.id,
+            ),
+            AgentModelAccess(
+                organization_id=svc_organization.id,
+                workspace_id=None,
+                catalog_id=model_b.id,
+            ),
+        ]
+    )
+    default_setting = OrganizationSetting(
+        organization_id=svc_organization.id,
+        key="agent_default_model_catalog_id",
+        value=f'"{model_a.id}"'.encode(),
+        value_type="json",
+        is_encrypted=False,
+    )
+    session.add(default_setting)
+    await session.commit()
+
+    # Runtime resolves model_a.
+    resolved_a = await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert resolved_a.model_name == "gpt-5-mini"
+    assert resolved_a.model_provider == "openai"
+    assert resolved_a.catalog_id == model_a.id
+
+    # Restrict workspace access to only model_b -> default model_a is not enabled here.
+    session.add(
+        AgentModelAccess(
+            organization_id=svc_organization.id,
+            workspace_id=svc_workspace.id,
+            catalog_id=model_b.id,
+        )
+    )
+    await session.commit()
+
+    with pytest.raises(PresetDefaultModelUnavailableError) as not_enabled_exc:
+        await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert not_enabled_exc.value.detail is not None
+    assert not_enabled_exc.value.detail["code"] == "default_model_not_enabled"
+    assert "workspace agent model settings" in str(not_enabled_exc.value)
+
+    # Change org default to model_b -> next run picks up model_b automatically.
+    default_setting.value = f'"{model_b.id}"'.encode()
+    await session.commit()
+
+    resolved_b = await service.resolve_agent_preset_config(preset_id=preset.id)
+    assert resolved_b.model_name == "claude-sonnet-4-6"
+    assert resolved_b.model_provider == "anthropic"
+    assert resolved_b.catalog_id == model_b.id
+
+    # Updating explicit model fields without turning inherit off fails.
+    with pytest.raises(TracecatValidationError) as conflict_exc:
+        await service.update_preset(
+            preset,
+            AgentPresetUpdate(
+                model_name="claude-sonnet-4-6", model_provider="anthropic"
+            ),
+        )
+    assert conflict_exc.value.detail == {"code": "inherit_default_model_conflict"}
+
+    # Turning inherit off without supplying a model fails.
+    with pytest.raises(TracecatValidationError) as required_exc:
+        await service.update_preset(
+            preset, AgentPresetUpdate(inherit_default_model=False)
+        )
+    assert required_exc.value.detail == {"code": "preset_model_required"}
+
+    # Switching inherit off with an enabled catalog model cuts version 2.
+    pinned = await service.update_preset(
+        preset,
+        AgentPresetUpdate(
+            inherit_default_model=False,
+            catalog_id=model_b.id,
+            model_name=model_b.model_name,
+            model_provider=model_b.model_provider,
+        ),
+    )
+    assert is_inherited_model(pinned.model_name, pinned.model_provider) is False
+    assert pinned.model_name == "claude-sonnet-4-6"
+    assert pinned.catalog_id == model_b.id
+
+    # Switching back to inherit clears model fields and cuts version 3.
+    reinherited = await service.update_preset(
+        pinned, AgentPresetUpdate(inherit_default_model=True)
+    )
+    assert (
+        is_inherited_model(reinherited.model_name, reinherited.model_provider) is True
+    )
+    assert reinherited.model_name == INHERITED_MODEL_SENTINEL
+    assert reinherited.model_provider == INHERITED_MODEL_SENTINEL
+    assert reinherited.catalog_id is None
+
+    reinherited_read = await service.build_preset_read(reinherited)
+    assert reinherited_read.inherit_default_model is True
+    assert reinherited_read.model_name is None
+    assert reinherited_read.model_provider is None
+
+    versions = (
+        await service.list_versions(preset.id, CursorPaginationParams(limit=10))
+    ).items
+    assert len(versions) == 3
+    v2 = await service.get_version(versions[1].id)
+    v3 = await service.get_version(versions[0].id)
+    assert v2 is not None and v3 is not None
+    diff = await service.compare_versions(v2, v3)
+    assert any(c.field == "inherit_default_model" for c in diff.scalar_changes)

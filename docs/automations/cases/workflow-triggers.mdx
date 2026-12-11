@@ -42,13 +42,13 @@ See [Case triggers](/automations/triggers/case-triggers) for the trigger payload
 
 ## Run workflows from tasks
 
-Set a workflow on a case task, then select the workflow button on the task row.
+Set a [Response Action](/response-actions/create-response-action) on a case task, then select its button on the task row.
 If the workflow has an Input schema, fill in `Configure workflow inputs` and select `Trigger`.
 Otherwise, Tracecat passes generated case inputs.
 
 ![Task trigger](/img/triggers/task-trigger.png)
 
-To review past runs, right-click the task and select `View workflow runs`.
+To review past runs, select the task's title to open its details.
 
 See [Case tasks](/automations/cases/tasks) to set up tasks and review task runs, and [Task triggers](/automations/triggers/task-triggers) for the trigger payload.
 
@@ -57,7 +57,7 @@ See [Case tasks](/automations/cases/tasks) to set up tasks and review task runs,
 Type `/` in a case comment or reply, select a published workflow, and submit the comment.
 Tracecat removes the `/` command from the saved comment and runs the workflow with the case and comment context.
 
-![Comment trigger](/img/triggers/comment-triggers.png)
+![Response Actions in the comment / menu](/img/triggers/comment-response-actions.png)
 
 See [Comment triggers](/automations/triggers/comment-triggers) for required roles and the trigger payload.
 

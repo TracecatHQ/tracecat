@@ -118,7 +118,7 @@ async def publish_workflow(
 
 
 @router.get("/sync/repositories", response_model=list[GitHubAppRepository])
-@require_scope("workspace:update")
+@require_scope("workspace_sync:read", "workspace_sync:update", require_all=False)
 async def list_workflow_repositories(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,

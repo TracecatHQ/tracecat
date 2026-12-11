@@ -71,7 +71,14 @@ class SentryTag(StrEnum):
     CAPTURE_BOUNDARY = "tracecat.capture.boundary"
     ACTIVITY_TYPE = "temporal.activity.type"
     ACTIVITY_ATTEMPT = "temporal.activity.attempt"
+    RETRY_SUSTAINED = "tracecat.retry.sustained"
     ROOT_CAUSE_TYPE = "tracecat.error.root_cause_type"
+
+
+# Capture retrying activity failures only at milestone attempts so uncapped
+# platform retries cannot flood Sentry while sustained retries remain visible.
+_ACTIVITY_CAPTURE_MILESTONE_ATTEMPTS = frozenset({1, 5, 20})
+_RETRY_SUSTAINED_ATTEMPT_THRESHOLD = 5
 
 
 # Marks explicit handled-API captures so the executor gateway keeps them; it is
@@ -86,6 +93,7 @@ _WORKER_ALLOWED_TAGS = frozenset(
         SentryTag.CAPTURE_BOUNDARY.value,
         SentryTag.ACTIVITY_TYPE.value,
         SentryTag.ACTIVITY_ATTEMPT.value,
+        SentryTag.RETRY_SUSTAINED.value,
         SentryTag.ROOT_CAUSE_TYPE.value,
         SentryTag.SERVICE_NAME.value,
         SentryTag.ERROR_OWNER.value,
@@ -203,10 +211,13 @@ def capture_activity_failure(
     """Capture a platform failure before its activity stack is serialized.
 
     Activity-attempt events are diagnostic, including attempts that recover.
-    Alert rules must exclude ``tracecat.capture.boundary=activity``. A receipt
-    is returned only when the SDK accepts the event, so disabled/dropped
-    captures never affect terminal workflow reporting. Terminal events remain
-    separate so their paging signal does not depend on attempt diagnostics.
+    Only milestone attempts (1, 5, 20) are captured so unbounded platform
+    retries do not flood Sentry; attempts at or above 5 are tagged with
+    ``tracecat.retry.sustained=true``. Alert rules must exclude
+    ``tracecat.capture.boundary=activity``. A receipt is returned only when
+    the SDK accepts the event, so disabled/dropped/non-milestone captures
+    never affect terminal workflow reporting. Terminal events remain separate
+    so their paging signal does not depend on attempt diagnostics.
     """
     try:
         if classification.owner is not RuntimeErrorOwner.PLATFORM:
@@ -222,6 +233,8 @@ def capture_activity_failure(
         if not client.is_active() or client.options.get("dsn") is None:
             return None
         info = activity.info()
+        if info.attempt not in _ACTIVITY_CAPTURE_MILESTONE_ATTEMPTS:
+            return None
         root = error
         for cause in iter_error_chain(error, include_implicit_context=False):
             root = cause
@@ -237,6 +250,12 @@ def capture_activity_failure(
             scope.set_tag(SentryTag.CAPTURE_BOUNDARY.value, "activity")
             scope.set_tag(SentryTag.ACTIVITY_TYPE.value, info.activity_type)
             scope.set_tag(SentryTag.ACTIVITY_ATTEMPT.value, str(info.attempt))
+            scope.set_tag(
+                SentryTag.RETRY_SUSTAINED.value,
+                "true"
+                if info.attempt >= _RETRY_SUSTAINED_ATTEMPT_THRESHOLD
+                else "false",
+            )
             _set_diagnostic_tags(scope, diagnostics)
             scope.set_tag(SentryTag.ERROR_OWNER.value, classification.owner.value)
             scope.set_tag(SentryTag.ERROR_KIND.value, classification.kind.value)
@@ -547,7 +566,7 @@ def _sanitize_event(
     """Reduce a Sentry event to the shared privacy-reviewed schema."""
     sanitized_event = cast(
         Event,
-        {key: event[key] for key in allowed_event_fields if key in event},
+        {key: event[key] for key in allowed_event_fields if key in event},  # ty: ignore[non-literal-typed-dict-key]
     )
 
     tags = event.get("tags")

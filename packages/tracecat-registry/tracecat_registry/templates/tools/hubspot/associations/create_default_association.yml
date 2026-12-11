@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: Create default association
+  description: Create the default (most generic) association type between two object types
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/associations/associate-records/update-association
+  namespace: tools.hubspot
+  name: create_default_association
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    fromObjectId:
+      type: str
+      description: The unique identifier of the source object for the association.
+    fromObjectType:
+      type: str
+      description: The type of the source object for the association.
+    toObjectId:
+      type: str
+      description: The unique identifier of the target object for the association.
+    toObjectType:
+      type: str
+      description: The type of the target object for the association.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/${{ FN.url_encode(inputs.fromObjectType) }}/${{ FN.url_encode(inputs.fromObjectId) }}/associations/default/${{ FN.url_encode(inputs.toObjectType) }}/${{ FN.url_encode(inputs.toObjectId) }}
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+  returns: ${{ steps.request.result }}

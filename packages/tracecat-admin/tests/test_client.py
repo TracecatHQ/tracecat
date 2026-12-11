@@ -13,7 +13,7 @@ from httpx import Response
 from tracecat_admin import client as client_module
 from tracecat_admin.client import AdminClient
 
-from .conftest import API_URL
+from .conftest import API_URL  # ty: ignore[missing-module-member]
 
 _LIMIT_OVERRIDES = (
     "max_concurrent_workflows",

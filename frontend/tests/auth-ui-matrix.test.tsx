@@ -103,6 +103,14 @@ jest.mock("@/components/auth/scope-guard", () => ({
   useScopeCheck: () => true,
 }))
 
+jest.mock("@/hooks/use-branding", () => ({
+  usePublicBranding: () => ({ branding: null, brandingIsLoading: false }),
+}))
+
+jest.mock("@/components/branding/branding-style", () => ({
+  OrganizationBrandingStyle: () => null,
+}))
+
 jest.mock("@/hooks/use-pending-org-invitations", () => ({
   usePendingOrgInvitations: () => ({
     pendingInvitations: [],
@@ -129,6 +137,10 @@ jest.mock("@/components/nav/dynamic-nav", () => ({
 
 jest.mock("@/components/settings/settings-modal", () => ({
   SettingsModal: () => null,
+}))
+
+jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
+  SetupTracecatDialog: () => null,
 }))
 
 jest.mock("@/components/sidebar/app-sidebar", () => ({
@@ -363,6 +375,17 @@ describe("Auth UI matrix", () => {
       expect(mockRouterReplace).toHaveBeenCalledWith("/workspaces")
     })
     expect(mockRouterReplace).not.toHaveBeenCalledWith("/admin")
+  })
+
+  it("redirects logged-out visitors on home straight to sign-in", async () => {
+    mockUser = null
+
+    render(<HomePage />)
+
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith("/sign-in")
+    })
+    expect(mockRouterPush).not.toHaveBeenCalled()
   })
 
   it("defaults unknown tenancy to workspaces for authenticated superusers on home", async () => {

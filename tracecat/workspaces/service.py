@@ -9,7 +9,7 @@ from sqlalchemy.orm import load_only, noload
 
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
-from tracecat.authz.controls import has_scope, require_scope
+from tracecat.authz.controls import check_scopes, has_scope, require_scope
 from tracecat.authz.enums import OwnerType
 from tracecat.authz.membership import lock_role_changes
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -28,14 +28,73 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.identifiers import UserID, WorkspaceID
+from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.service import BaseOrgService
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
+from tracecat.workspaces.delete_hooks import run_workspace_delete_hooks
 from tracecat.workspaces.schemas import (
     WorkspaceSearch,
     WorkspaceUpdate,
 )
+
+_GIT_SYNC_SETTINGS_KEYS: frozenset[str] = frozenset({"git_provider", "git_repo_url"})
+
+
+def _required_workspace_update_scopes(
+    workspace: Workspace, params: WorkspaceUpdate
+) -> tuple[str, ...]:
+    """Return the scopes required to apply ``params`` to ``workspace``."""
+    set_fields = params.model_dump(exclude_unset=True, mode="json")
+    has_settings = "settings" in set_fields
+    settings_patch = set_fields.pop("settings", None)
+    existing_settings = workspace.settings or {}
+    had_git_connection = bool(
+        existing_settings.get("git_repo_url") or existing_settings.get("git_provider")
+    )
+
+    required: list[str] = []
+    if set_fields:
+        required.append("workspace:update")
+
+    if has_settings:
+        if settings_patch is None:
+            required.append("workspace:update")
+            if had_git_connection:
+                required.append("workspace_sync:delete")
+        else:
+            non_git_keys = set(settings_patch) - _GIT_SYNC_SETTINGS_KEYS
+            git_keys = set(settings_patch) & _GIT_SYNC_SETTINGS_KEYS
+            if non_git_keys:
+                required.append("workspace:update")
+            if git_keys:
+                clearing_repo = (
+                    "git_repo_url" in git_keys
+                    and settings_patch["git_repo_url"] is None
+                )
+                setting_provider = (
+                    "git_provider" in git_keys
+                    and settings_patch["git_provider"] is not None
+                )
+                clearing_orphan_provider = (
+                    git_keys == {"git_provider"}
+                    and settings_patch["git_provider"] is None
+                    and not existing_settings.get("git_repo_url")
+                )
+                if clearing_repo:
+                    required.append("workspace_sync:delete")
+                    if setting_provider:
+                        required.append("workspace_sync:update")
+                elif clearing_orphan_provider:
+                    required.append("workspace_sync:delete")
+                else:
+                    required.append("workspace_sync:update")
+
+    if not required:
+        required.append("workspace:update")
+    return tuple(dict.fromkeys(required))
 
 
 class WorkspaceService(BaseOrgService):
@@ -158,7 +217,10 @@ class WorkspaceService(BaseOrgService):
         await self._lock_workspace_creation()
         if await self._has_workspaces():
             await check_entitlement(
-                self.session, self.role, Entitlement.MULTI_WORKSPACE
+                self.session,
+                self.role,
+                Entitlement.MULTI_WORKSPACE,
+                use_cache=False,
             )
 
         workspace = Workspace(name=name, organization_id=self.organization_id)
@@ -203,12 +265,24 @@ class WorkspaceService(BaseOrgService):
         result = await self.session.execute(statement)
         return result.scalar_one_or_none()
 
-    @require_scope("workspace:update")
     @audit_log(resource_type="workspace", action="update")
     async def update_workspace(
         self, workspace: Workspace, params: WorkspaceUpdate
     ) -> Workspace:
         """Update a workspace."""
+        set_fields = params.model_dump(exclude_unset=True, mode="json")
+        if "settings" in set_fields and set_fields["settings"] is None:
+            locked = await self.session.scalar(
+                select(Workspace)
+                .where(
+                    Workspace.organization_id == self.organization_id,
+                    Workspace.id == workspace.id,
+                )
+                .with_for_update()
+            )
+            if locked is not None:
+                workspace = locked
+        check_scopes(self.role, *_required_workspace_update_scopes(workspace, params))
         if params.default_agent_preset_id is not None:
             preset_id = await self.session.scalar(
                 select(AgentPreset.id)
@@ -223,7 +297,6 @@ class WorkspaceService(BaseOrgService):
                 raise TracecatValidationError(
                     "Default agent must be an active preset in this workspace"
                 )
-        set_fields = params.model_dump(exclude_unset=True, mode="json")
         if "default_agent_preset_id" in set_fields:
             set_fields["default_agent_preset_id"] = params.default_agent_preset_id
         self.logger.info("Updating workspace", set_fields=set_fields)
@@ -276,6 +349,13 @@ class WorkspaceService(BaseOrgService):
         )
         result = await self.session.execute(statement)
         workspace = result.scalar_one()
+
+        if await has_managed_sns_sources(self.session, [workspace.id]):
+            raise TracecatManagementError(
+                "Cannot delete this workspace while managed SNS event sources"
+                " still exist or are tearing down. Delete them and wait for"
+                " teardown to finish first."
+            )
         bootstrap_role = Role(
             type="service",
             service_id="tracecat-service",
@@ -284,19 +364,31 @@ class WorkspaceService(BaseOrgService):
             scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-service"],
         )
 
-        # Delete Temporal schedules before workspace deletion
-        schedule_service = WorkflowSchedulesService(
-            session=self.session, role=bootstrap_role
-        )
-        for schedule in await schedule_service.list_schedules():
-            await schedule_service.delete_schedule(schedule.id, commit=False)
+        try:
+            # Run extension delete hooks inside the workspace-deletion transaction
+            # before irreversible external cleanup (Temporal schedules) or row deletion.
+            await run_workspace_delete_hooks(self.session, workspace.id)
 
-        case_fields_service = CaseFieldsService(
-            session=self.session, role=bootstrap_role
-        )
-        await case_fields_service.drop_workspace_schema()
-        await self.session.delete(workspace)
-        await self.session.commit()
+            # Delete Temporal schedules before workspace deletion
+            schedule_service = WorkflowSchedulesService(
+                session=self.session, role=bootstrap_role
+            )
+            for schedule in await schedule_service.list_schedules():
+                # The workspace's workflow history goes with it, so record nothing.
+                async with schedule_service.events.recording_update(
+                    WorkflowUUID.new(schedule.workflow_id), frozenset()
+                ):
+                    await schedule_service.delete_schedule(schedule.id, commit=False)
+
+            case_fields_service = CaseFieldsService(
+                session=self.session, role=bootstrap_role
+            )
+            await case_fields_service.drop_workspace_schema()
+            await self.session.delete(workspace)
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            raise
 
     async def search_workspaces(self, params: WorkspaceSearch) -> Sequence[Workspace]:
         """Search workspaces visible to the current actor."""

@@ -1,13 +1,14 @@
 "use client"
 
 import type { GridApi } from "ag-grid-community"
-import { CopyIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { CopyIcon, HistoryIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { useParams } from "next/navigation"
 import type React from "react"
 import { useCallback, useState } from "react"
 import type { TableColumnRead, TableRowRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { TableInsertRowDialog } from "@/components/tables/table-insert-row-dialog"
+import { TableRowHistorySheet } from "@/components/tables/table-row-history-sheet"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -48,6 +49,7 @@ export function AgGridContextMenu({
     null
   )
   const [insertDialogOpen, setInsertDialogOpen] = useState(false)
+  const [historyRowId, setHistoryRowId] = useState<string | null>(null)
 
   const getFocusedRowData = useCallback((): TableRowRead | null => {
     if (!gridApi) return null
@@ -124,6 +126,18 @@ export function AgGridContextMenu({
             <CopyIcon className="mr-2 size-3" />
             Copy row ID
           </ContextMenuItem>
+          {tableId && (
+            <ContextMenuItem
+              className="text-xs"
+              onClick={() => {
+                const row = getFocusedRowData()
+                if (row) setHistoryRowId(row.id)
+              }}
+            >
+              <HistoryIcon className="mr-2 size-3" />
+              View history
+            </ContextMenuItem>
+          )}
           {canModifyTable && (
             <>
               <ContextMenuSeparator />
@@ -179,6 +193,18 @@ export function AgGridContextMenu({
         <TableInsertRowDialog
           open={insertDialogOpen}
           onOpenChange={setInsertDialogOpen}
+        />
+      )}
+
+      {tableId && workspaceId && historyRowId && (
+        <TableRowHistorySheet
+          workspaceId={workspaceId}
+          tableId={tableId}
+          rowId={historyRowId}
+          open
+          onOpenChange={(open) => {
+            if (!open) setHistoryRowId(null)
+          }}
         />
       )}
     </>

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from ipaddress import ip_address, ip_network
-from typing import Any, Literal, Self
+from ipaddress import ip_network
+from typing import Any, Literal, NotRequired, Self, TypedDict
 
 from pydantic import BaseModel, Field, JsonValue, field_validator, model_validator
 
@@ -21,6 +21,35 @@ NDJSON_CONTENT_TYPES = (
     "application/jsonlines",
     "application/jsonl",
 )
+
+
+type WebhookTargetRunStatus = Literal["started", "queued", "dropped"]
+
+
+class WebhookTargetRun(TypedDict):
+    """One target a request to a webhook with wait mode off started.
+
+    ``status``: ``started`` (Temporal or the agent took it), ``queued`` (the
+    start failed or ran out of time; the dispatcher retries it with the same
+    run ID) or ``dropped`` (it can never start, such as an unpublished
+    workflow or a deleted agent preset).
+    """
+
+    target_type: Literal["workflow", "agent"]
+    status: WebhookTargetRunStatus
+    wf_id: NotRequired[str]
+    wf_exec_id: NotRequired[str]
+    session_id: NotRequired[str]
+
+
+class WebhookTargetsResponse(TypedDict):
+    """The answer to a request to a webhook with wait mode off: one entry per
+    started target, for each event (one per batch of 8 NDJSON lines)."""
+
+    message: str
+    runs: list[WebhookTargetRun]
+    payload: NotRequired[Any]
+    trace_id: NotRequired[str]
 
 
 class WebhookWaitFailureDetail(BaseModel):
@@ -61,6 +90,11 @@ class WebhookRead(Schema):
         default_factory=list, description="Methods to allow"
     )
     include_headers: bool = False
+    awaitable: bool = Field(
+        default=True,
+        description="Wait mode. Off: the webhook starts every target of its"
+        " trigger, and /wait and /draft answer 409.",
+    )
     workflow_id: WorkflowID
     url: str
     api_key: WebhookApiKeyRead | None = None
@@ -89,11 +123,23 @@ class WebhookRead(Schema):
             return False
         return v
 
+    @field_validator("awaitable", mode="before")
+    @classmethod
+    def _coerce_none_to_true(cls, v: Any) -> Any:
+        """ORM attribute may be NULL before flush; the column defaults to on."""
+        if v is None:
+            return True
+        return v
+
+
+def _default_webhook_methods() -> list[WebhookMethod]:
+    return ["POST"]
+
 
 class WebhookCreate(BaseModel):
     status: WebhookStatus = "offline"
     methods: list[WebhookMethod] = Field(
-        default_factory=lambda: ["POST"], description="Methods to allow"
+        default_factory=_default_webhook_methods, description="Methods to allow"
     )
     entrypoint_ref: str | None = None
     allowlisted_cidrs: list[str] = Field(default_factory=list)
@@ -102,7 +148,7 @@ class WebhookCreate(BaseModel):
     @field_validator("allowlisted_cidrs")
     @classmethod
     def validate_allowlisted_cidrs(cls, value: list[str]) -> list[str]:
-        return _normalize_cidrs(value)
+        return normalize_cidrs(value)
 
 
 class WebhookUpdate(BaseModel):
@@ -125,7 +171,25 @@ class WebhookUpdate(BaseModel):
     def validate_cidrs(cls, value: list[str] | None) -> list[str] | None:
         if value is None:
             return None
-        return _normalize_cidrs(value)
+        return normalize_cidrs(value)
+
+
+class WebhookTriggerUpdate(WebhookUpdate):
+    """A webhook update from the Triggers tab, which can also set wait mode.
+
+    Wait mode is set only there, next to the targets it governs; the
+    workflow page's webhook panel and the workflow actions cannot set it.
+    """
+
+    awaitable: bool | None = None
+
+    @field_validator("awaitable")
+    @classmethod
+    def reject_null_awaitable(cls, value: bool | None) -> bool:
+        # Omit the field to leave it unchanged; the column is NOT NULL.
+        if value is None:
+            raise ValueError("must not be null")
+        return value
 
 
 class WebhookApiKeyRead(BaseModel):
@@ -147,26 +211,18 @@ class WebhookApiKeyGenerateResponse(BaseModel):
     created_at: datetime
 
 
-def _normalize_cidrs(cidrs: list[str]) -> list[str]:
+def normalize_cidrs(cidrs: list[str]) -> list[str]:
     normalized: list[str] = []
     seen: set[str] = set()
     for cidr in cidrs:
-        network = None
+        stripped = cidr.strip()
+        if not stripped:
+            raise ValueError(f"Invalid IP allowlist entry: {cidr}")
         try:
-            network = ip_network(cidr, strict=False)
-        except ValueError:
-            try:
-                address = ip_address(cidr)
-                if address.version != 4:
-                    raise ValueError(f"Only IPv4 addresses are supported: {cidr}")
-            except ValueError as second_error:
-                raise ValueError(
-                    f"Invalid IP allowlist entry: {cidr}"
-                ) from second_error
-            network = ip_network(f"{address}/{address.max_prefixlen}", strict=False)
-        if network.version != 4:
-            raise ValueError(f"Only IPv4 CIDR ranges are supported: {cidr}")
-        stringified = str(network)
+            network = ip_network(stripped, strict=False)
+        except ValueError as exc:
+            raise ValueError(f"Invalid IP allowlist entry: {cidr}") from exc
+        stringified = network.with_prefixlen
         if stringified not in seen:
             seen.add(stringified)
             normalized.append(stringified)

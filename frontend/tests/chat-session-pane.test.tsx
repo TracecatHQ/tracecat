@@ -77,6 +77,53 @@ jest.mock("@/hooks/use-chat", () => ({
     ],
   }),
 }))
+jest.mock("@/components/tools/tool-picker-dialog", () => ({
+  // Toggling an entry stands in for picking it and pressing Done.
+  ToolPickerDialog: ({
+    index,
+    open,
+    value,
+    onChange,
+    onOpenChange,
+  }: {
+    index: {
+      entries: {
+        id: string
+        key: string
+        title: string
+        target: "actions" | "mcpIntegrations"
+      }[]
+    }
+    open: boolean
+    value: { actions: string[]; mcpIntegrations: string[] }
+    onChange: (next: { actions: string[]; mcpIntegrations: string[] }) => void
+    onOpenChange: (open: boolean) => void
+  }) =>
+    open ? (
+      <div data-testid="tool-picker">
+        {index.entries.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            role="option"
+            aria-selected={value[entry.target].includes(entry.key)}
+            onClick={() => {
+              const current = value[entry.target]
+              onChange({
+                ...value,
+                [entry.target]: current.includes(entry.key)
+                  ? current.filter((key) => key !== entry.key)
+                  : [...current, entry.key],
+              })
+              onOpenChange(false)
+            }}
+          >
+            {entry.title}
+          </button>
+        ))}
+      </div>
+    ) : null,
+}))
 jest.mock("@/lib/hooks", () => ({
   useBuilderRegistryActions: jest.fn(() => ({
     registryActions: [],
@@ -86,6 +133,11 @@ jest.mock("@/lib/hooks", () => ({
     mcpIntegrations: [],
     mcpIntegrationsIsLoading: false,
     mcpIntegrationsError: null,
+  })),
+  useUnconfiguredRegistryActions: jest.fn(() => ({
+    unconfiguredActions: undefined,
+    unconfiguredActionsIsLoading: false,
+    unconfiguredActionsError: null,
   })),
 }))
 jest.mock("@/components/ai-elements/code-block", () => ({
@@ -143,6 +195,7 @@ jest.mock("@/hooks/use-entitlements", () => ({
 jest.mock("@/hooks/use-agent-presets", () => ({
   useAgentPresets: jest.fn(),
   useAgentPreset: jest.fn(() => ({ preset: undefined })),
+  useAgentPresetVersion: jest.fn(() => ({ presetVersion: undefined })),
 }))
 
 const mockUseVercelChat = useVercelChat as jest.MockedFunction<
@@ -229,23 +282,12 @@ function mockPresetsError() {
   } as any)
 }
 
-/** Add a registry tool through the Tools picker, then close the popover. */
+/** Add a registry tool through the Tools picker and confirm it. */
 async function addToolFromPicker(label: string) {
   fireEvent.click(screen.getByRole("button", { name: /^Tools/ }))
-  const search = await screen.findByPlaceholderText(
-    "Search capabilities & tools..."
-  )
-  fireEvent.change(search, { target: { value: label } })
-  const row = (await screen.findByText(label)).closest("label")
-  if (!row) {
-    throw new Error(`Tool row for "${label}" should exist`)
-  }
-  fireEvent.click(within(row).getByRole("switch"))
-  fireEvent.keyDown(search, { key: "Escape" })
+  fireEvent.click(await screen.findByRole("option", { name: label }))
   await waitFor(() =>
-    expect(
-      screen.queryByPlaceholderText("Search capabilities & tools...")
-    ).not.toBeInTheDocument()
+    expect(screen.queryByTestId("tool-picker")).not.toBeInTheDocument()
   )
 }
 
@@ -1965,7 +2007,7 @@ describe("ChatSessionPane", () => {
     )
 
     fireEvent.click(screen.getByRole("button", { name: "Tools" }))
-    fireEvent.click(await screen.findByText("RunReveal"))
+    fireEvent.click(await screen.findByRole("option", { name: "RunReveal" }))
 
     await waitFor(() => {
       expect(updateChat).toHaveBeenCalledTimes(1)
@@ -2048,13 +2090,13 @@ describe("ChatSessionPane", () => {
     )
 
     fireEvent.click(screen.getByRole("button", { name: "Tools" }))
-    fireEvent.click(await screen.findByText("RunReveal"))
+    fireEvent.click(await screen.findByRole("option", { name: "RunReveal" }))
     await waitFor(() => {
       expect(updateChat).toHaveBeenCalledTimes(1)
     })
 
     fireEvent.click(screen.getByRole("button", { name: "Tools (1)" }))
-    fireEvent.click(await screen.findByText("Okta"))
+    fireEvent.click(await screen.findByRole("option", { name: "Okta" }))
     expect(
       screen.getByRole("button", { name: "Tools (2)" })
     ).toBeInTheDocument()
@@ -3581,7 +3623,9 @@ describe("ChatSessionPane", () => {
 
       renderSubject()
 
-      expect(screen.getAllByText(TOOL_LABEL)).toHaveLength(2)
+      // Both calls render, folded under one run header.
+      expect(screen.getByText("×2")).toBeInTheDocument()
+      expect(screen.getAllByText(TOOL_LABEL)).toHaveLength(3)
     })
   })
 })

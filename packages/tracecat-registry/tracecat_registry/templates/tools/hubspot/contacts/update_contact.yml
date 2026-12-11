@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Update contact
+  description: Update an existing contact, identified by ID or email/unique property value. To identify a contact by ID, include the ID in the request URL path. To identify a contact by their email or other unique property, include the email/property value in the request URL path, and add the `idProperty` query parameter (`/crm/v3/objects/contacts/jon@website.com?idProperty=email`). Provided property values will be overwritten. Read-only and non-existent properties will result in an error. Properties values can be cleared by passing an empty string. Requires the crm.objects.contacts.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/contacts/update-contact
+  namespace: tools.hubspot
+  name: update_contact
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    contactId:
+      type: str
+      description: ''
+    idProperty:
+      type: str | None
+      description: The name of a property whose values are unique for this object type
+      default: null
+    properties:
+      type: dict[str, Any]
+      description: An object containing key-value pairs representing the properties of the CRM object to be updated. Each key is a property name, and each value is the property's new value, both as strings. Map of HubSpot property internal names to values.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/contacts/${{ FN.url_encode(inputs.contactId) }}
+      method: PATCH
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        idProperty: ${{ inputs.idProperty }}
+      payload:
+        properties: ${{ inputs.properties }}
+  returns: ${{ steps.request.result }}

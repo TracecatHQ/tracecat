@@ -1,0 +1,81 @@
+type: action
+definition:
+  title: Create IP set
+  description: >-
+    Creates an IPSet, which you use to identify web requests that originate from specific IP
+    addresses or ranges of IP addresses. For example, if you're receiving a lot of requests
+    from a ranges of IP addresses, you can configure WAF to block them using an IPSet that
+    lists those IP addresses.
+  display_group: AWS WAF
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/wafv2/client/create_ip_set.html
+  namespace: tools.aws_waf
+  name: create_ip_set
+  expects:
+    Name:
+      type: str
+      description: >-
+        The name of the IP set. You cannot change the name of an IPSet after you create
+        it.
+    Scope:
+      type: str
+      description: >-
+        Specifies whether this is for a global resource type, such as a Amazon
+        CloudFront distribution. For an Amplify application, use `CLOUDFRONT`. To work
+        with CloudFront, you must also specify the Region US East (N. Virginia) with
+        region_name `us-east-1`. Valid values: `CLOUDFRONT`, `REGIONAL`.
+    Description:
+      type: str | None
+      description: >-
+        A description of the IP set that helps with identification.
+      default: null
+    IPAddressVersion:
+      type: str
+      description: >-
+        The version of the IP addresses, either `IPV4` or `IPV6`.
+    Addresses:
+      type: list[str]
+      description: >-
+        Contains an array of strings that specifies zero or more IP addresses or blocks
+        of IP addresses that you want WAF to inspect for in incoming requests. All
+        addresses must be specified using Classless Inter-Domain Routing (CIDR)
+        notation, e.g. `192.0.2.44/32`. WAF supports all IPv4 and IPv6 CIDR ranges
+        except for `/0`.
+    Tags:
+      type: list[dict[str, Any]] | None
+      description: >-
+        An array of key:value pairs to associate with the resource. Fields: `Key`,
+        `Value`.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: create_ip_set
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: wafv2
+        method_name: create_ip_set
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          Name: ${{ inputs.Name }}
+          Scope: ${{ inputs.Scope }}
+          Description: ${{ inputs.Description }}
+          IPAddressVersion: ${{ inputs.IPAddressVersion }}
+          Addresses: ${{ inputs.Addresses }}
+          Tags: ${{ inputs.Tags }}
+  returns: ${{ steps.create_ip_set.result }}

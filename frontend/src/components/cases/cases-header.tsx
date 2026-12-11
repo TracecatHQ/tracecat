@@ -22,6 +22,7 @@ import type {
   CaseDropdownDefinitionRead,
   CaseDurationDefinitionRead,
   CaseFieldReadMinimal,
+  CaseListLayout,
   CasePriority,
   CaseSeverity,
   CaseStatus,
@@ -31,6 +32,7 @@ import type {
 } from "@/client"
 
 import {
+  getCategoryTextClass,
   PRIORITIES,
   SEVERITIES,
   STATUSES,
@@ -41,7 +43,9 @@ import {
   CaseDateFilterChip,
   type CaseFilterProperty,
   CaseMultiFilterChip,
+  CaseTimeOfDayFilterChip,
   isDateFilterActive,
+  TimeOfDayFilterOptions,
 } from "@/components/cases/case-filter-chips"
 import {
   DropdownDefinitionIcon,
@@ -54,6 +58,7 @@ import {
   type CaseSortValue,
   DEFAULT_CASE_SORT,
 } from "@/components/cases/case-sort"
+import { CaseClearFiltersButton } from "@/components/cases/case-view-switcher"
 import type {
   FilterMode,
   FilterOption,
@@ -76,6 +81,7 @@ import {
 } from "@/components/ui/tooltip"
 import {
   type CaseDateFilterValue,
+  type CaseTimeOfDayFilter,
   CURRENT_USER,
   DEFAULT_CREATED_PRESET,
   type DropdownFilterState,
@@ -83,15 +89,10 @@ import {
 import { formatCaseCount } from "@/lib/cases/case-count"
 import { cn } from "@/lib/utils"
 
-const getIconTextClass = (color?: string) =>
-  color?.split(" ").find((token) => token.startsWith("text-")) ||
-  "text-muted-foreground"
-
 const CASE_SORT_OPTIONS: Array<{
   value: CaseSortField
   label: string
   icon: ComponentType<{ className?: string }>
-  description?: string
 }> = [
   { value: "updated_at", label: "Updated", icon: ClockIcon },
   { value: "created_at", label: "Created", icon: CalendarIcon },
@@ -99,18 +100,8 @@ const CASE_SORT_OPTIONS: Array<{
   { value: "severity", label: "Severity", icon: ShieldAlertIcon },
   { value: "status", label: "Status", icon: SignalIcon },
   { value: "tasks", label: "Tasks", icon: ListIcon },
-  {
-    value: "assignee",
-    label: "Assignee",
-    icon: UserIcon,
-    description: "By email; unassigned cases last.",
-  },
-  {
-    value: "tags",
-    label: "Tags",
-    icon: TagIcon,
-    description: "First alphabetical tag; untagged cases last.",
-  },
+  { value: "assignee", label: "Assignee", icon: UserIcon },
+  { value: "tags", label: "Tags", icon: TagIcon },
 ]
 
 function isDefaultCaseSort(value: CaseSortValue): boolean {
@@ -200,16 +191,9 @@ function CaseSortSelect({
                 value={option.value}
                 textValue={option.label}
               >
-                <span className="flex flex-col gap-1">
-                  <span className="flex items-center gap-2">
-                    <Icon className="size-3.5 text-muted-foreground" />
-                    <span>{option.label}</span>
-                  </span>
-                  {option.description && (
-                    <span className="max-w-[220px] text-[11px] text-muted-foreground">
-                      {option.description}
-                    </span>
-                  )}
+                <span className="flex items-center gap-2">
+                  <Icon className="size-3.5 text-muted-foreground" />
+                  <span>{option.label}</span>
                 </span>
               </SelectItem>
             )
@@ -282,6 +266,8 @@ interface CasesHeaderProps {
   onUpdatedAfterChange: (value: CaseDateFilterValue) => void
   createdAfter: CaseDateFilterValue
   onCreatedAfterChange: (value: CaseDateFilterValue) => void
+  createdTimeOfDay?: CaseTimeOfDayFilter | null
+  onCreatedTimeOfDayChange?: (value: CaseTimeOfDayFilter | null) => void
   includeSubCases?: boolean
   onIncludeSubCasesChange?: (value: boolean) => void
   members?: WorkspaceMember[]
@@ -291,6 +277,8 @@ interface CasesHeaderProps {
   durationDefinitions?: CaseDurationDefinitionRead[]
   visibleColumnIds?: string[]
   onToggleColumn?: (columnId: string) => void
+  layout?: CaseListLayout
+  onLayoutChange?: (layout: CaseListLayout) => void
   dropdownFilters: Record<string, DropdownFilterState>
   onDropdownFilterChange: (ref: string, values: string[]) => void
   onDropdownModeChange: (ref: string, mode: FilterMode) => void
@@ -364,6 +352,8 @@ export function CasesHeader({
   onUpdatedAfterChange,
   createdAfter,
   onCreatedAfterChange,
+  createdTimeOfDay = null,
+  onCreatedTimeOfDayChange,
   includeSubCases = false,
   onIncludeSubCasesChange,
   members,
@@ -373,6 +363,8 @@ export function CasesHeader({
   durationDefinitions,
   visibleColumnIds,
   onToggleColumn,
+  layout,
+  onLayoutChange,
   dropdownFilters,
   onDropdownFilterChange,
   onDropdownModeChange,
@@ -391,7 +383,7 @@ export function CasesHeader({
       value: status.value,
       label: status.label,
       icon: status.icon,
-      iconClassName: getIconTextClass(status.color),
+      iconClassName: getCategoryTextClass(status.color),
     }))
   }, [])
 
@@ -400,7 +392,7 @@ export function CasesHeader({
       value: priority.value,
       label: priority.label,
       icon: priority.icon,
-      iconClassName: getIconTextClass(priority.color),
+      iconClassName: getCategoryTextClass(priority.color),
     }))
   }, [])
 
@@ -409,7 +401,7 @@ export function CasesHeader({
       value: severity.value,
       label: severity.label,
       icon: severity.icon,
-      iconClassName: getIconTextClass(severity.color),
+      iconClassName: getCategoryTextClass(severity.color),
     }))
   }, [])
 
@@ -493,6 +485,7 @@ export function CasesHeader({
     hasDropdownFilters ||
     isDateFilterActive(updatedAfter) ||
     (isDateFilterActive(createdAfter) && !hasDefaultCreatedAfter) ||
+    createdTimeOfDay !== null ||
     (includeSubCases && onIncludeSubCasesChange !== undefined)
 
   const handleReset = () => {
@@ -527,6 +520,7 @@ export function CasesHeader({
       type: "preset",
       value: DEFAULT_CREATED_PRESET,
     })
+    onCreatedTimeOfDayChange?.(null)
     onIncludeSubCasesChange?.(false)
     onSortByChange(
       onSearchModeChange
@@ -608,6 +602,23 @@ export function CasesHeader({
       value: createdAfter,
       onChange: onCreatedAfterChange,
     },
+    ...(onCreatedTimeOfDayChange
+      ? [
+          {
+            kind: "custom" as const,
+            key: "created_time_of_day",
+            label: "Time of day",
+            icon: <ClockIcon className="size-3.5 text-muted-foreground" />,
+            render: (onDone: () => void) => (
+              <TimeOfDayFilterOptions
+                value={createdTimeOfDay}
+                onChange={onCreatedTimeOfDayChange}
+                onDone={onDone}
+              />
+            ),
+          },
+        ]
+      : []),
   ]
 
   const hasFilterChips =
@@ -618,7 +629,8 @@ export function CasesHeader({
     tagFilter.length > 0 ||
     hasDropdownFilters ||
     isDateFilterActive(updatedAfter) ||
-    isDateFilterActive(createdAfter)
+    isDateFilterActive(createdAfter) ||
+    createdTimeOfDay !== null
 
   return (
     <div className="shrink-0 border-b">
@@ -651,7 +663,8 @@ export function CasesHeader({
             />
           )}
           {((onToggleColumn && visibleColumnIds) ||
-            onIncludeSubCasesChange) && (
+            onIncludeSubCasesChange ||
+            onLayoutChange) && (
             <CaseColumnPicker
               dropdownDefinitions={dropdownDefinitions}
               fieldDefinitions={fieldDefinitions}
@@ -661,6 +674,8 @@ export function CasesHeader({
               includesSubCases={includesSubCases}
               hierarchyDisabled={Boolean(appliedSearchQuery)}
               onIncludeSubCasesChange={onIncludeSubCasesChange}
+              layout={layout}
+              onLayoutChange={onLayoutChange}
             />
           )}
         </div>
@@ -768,7 +783,6 @@ export function CasesHeader({
               onChange={onAssigneeChange}
               mode={assigneeMode}
               onModeChange={onAssigneeModeChange}
-              allowExclude={false}
               emptyMessage="No matching assignees."
             />
           )}
@@ -783,7 +797,6 @@ export function CasesHeader({
               onChange={onTagChange}
               mode={tagMode}
               onModeChange={onTagModeChange}
-              allowExclude={false}
               emptyMessage="No matching tags."
             />
           )}
@@ -803,7 +816,6 @@ export function CasesHeader({
                   onChange={(values) => onDropdownFilterChange(def.ref, values)}
                   mode={state.mode}
                   onModeChange={(mode) => onDropdownModeChange(def.ref, mode)}
-                  allowExclude={false}
                 />
               )
             })}
@@ -853,6 +865,16 @@ export function CasesHeader({
               }
             />
           )}
+          {createdTimeOfDay && onCreatedTimeOfDayChange && (
+            <CaseTimeOfDayFilterChip
+              key="created_time_of_day"
+              label="Time of day"
+              icon={<ClockIcon className="size-3.5 text-muted-foreground" />}
+              value={createdTimeOfDay}
+              onChange={onCreatedTimeOfDayChange}
+              onRemove={() => onCreatedTimeOfDayChange(null)}
+            />
+          )}
 
           {viewBar?.chips}
 
@@ -872,16 +894,7 @@ export function CasesHeader({
           />
           {viewBar
             ? viewBar.renderActions({ hasFilters, clearFilters: handleReset })
-            : hasFilters && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-xs"
-                  onClick={handleReset}
-                >
-                  Clear
-                </Button>
-              )}
+            : hasFilters && <CaseClearFiltersButton onClick={handleReset} />}
         </div>
       </div>
     </div>

@@ -1,0 +1,64 @@
+type: action
+definition:
+  title: Describe target groups
+  description: >-
+    Describe the specified target groups or all of your target groups.
+  display_group: Elastic Load Balancing
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/elbv2/client/describe_target_groups.html
+  namespace: tools.aws_elastic_load_balancing
+  name: describe_target_groups
+  expects:
+    LoadBalancerArn:
+      type: str | None
+      description: The Amazon Resource Name (ARN) of the load balancer.
+      default: null
+    TargetGroupArns:
+      type: list[str] | None
+      description: The Amazon Resource Names (ARN) of the target groups.
+      default: null
+    Names:
+      type: list[str] | None
+      description: The names of the target groups.
+      default: null
+    Marker:
+      type: str | None
+      description: >-
+        The marker for the next set of results. (You received this marker from a previous
+        call.)
+      default: null
+    PageSize:
+      type: int | None
+      description: The maximum number of results to return with this call.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: describe_target_groups
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: elbv2
+        method_name: describe_target_groups
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          LoadBalancerArn: ${{ inputs.LoadBalancerArn }}
+          TargetGroupArns: ${{ inputs.TargetGroupArns }}
+          Names: ${{ inputs.Names }}
+          Marker: ${{ inputs.Marker }}
+          PageSize: ${{ inputs.PageSize }}
+  returns: ${{ steps.describe_target_groups.result }}

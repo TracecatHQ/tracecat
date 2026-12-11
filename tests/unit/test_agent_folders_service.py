@@ -16,7 +16,10 @@ from tracecat.agent.folders.service import (
     AgentFolderErrorCode,
     AgentFolderService,
 )
-from tracecat.agent.preset.schemas import AgentPresetToolSummary
+from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
+    AgentPresetToolSummary,
+)
 from tracecat.auth.types import Role
 from tracecat.db.models import AgentFolder, AgentPreset, MCPIntegration
 from tracecat.exceptions import (
@@ -39,6 +42,15 @@ async def folder_service(
 ) -> AsyncGenerator[AgentFolderService, None]:
     """Create an agent folder service instance for testing."""
     yield AgentFolderService(session=session, role=svc_role)
+
+
+@pytest.fixture
+def entitled_folder_service(
+    folder_service: AgentFolderService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> AgentFolderService:
+    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
+    return folder_service
 
 
 @pytest.mark.anyio
@@ -107,54 +119,51 @@ async def test_delete_folder_allows_delete_scope_without_read(
 
 
 @pytest.mark.anyio
-async def test_list_folders_escapes_like_wildcards(
-    folder_service: AgentFolderService,
-    monkeypatch: pytest.MonkeyPatch,
+async def test_folder_listings_escape_like_wildcards(
+    entitled_folder_service: AgentFolderService,
 ) -> None:
-    """Listing a subtree should treat percent signs in folder names literally."""
-    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
-    await folder_service.create_folder(name="foo%", parent_path="/")
-    await folder_service.create_folder(name="child", parent_path="/foo%/")
-    await folder_service.create_folder(name="fooz", parent_path="/")
+    """Subtree, paginated, and directory queries treat '%' in names literally."""
+    await entitled_folder_service.create_folder(name="foo%", parent_path="/")
+    await entitled_folder_service.create_folder(name="child", parent_path="/foo%/")
+    await entitled_folder_service.create_folder(name="fooz", parent_path="/")
+    await entitled_folder_service.create_folder(name="intruder", parent_path="/fooz/")
 
-    folders = await folder_service.list_folders("/foo%")
-
+    folders = await entitled_folder_service.list_folders("/foo%")
     assert {folder.path for folder in folders} == {"/foo%/", "/foo%/child/"}
 
-
-@pytest.mark.anyio
-async def test_list_folders_paginated_excludes_parent_and_escapes_like_wildcards(
-    folder_service: AgentFolderService,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Paginated subtree listing should exclude the parent and escape LIKE wildcards."""
-    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
-    await folder_service.create_folder(name="foo%", parent_path="/")
-    await folder_service.create_folder(name="child", parent_path="/foo%/")
-    await folder_service.create_folder(name="fooz", parent_path="/")
-
-    page = await folder_service.list_folders_paginated(
+    page = await entitled_folder_service.list_folders_paginated(
         "/foo%", CursorPaginationParams(limit=10)
     )
-
     assert [folder.path for folder in page.items] == ["/foo%/child/"]
     assert page.has_more is False
+
+    directory_items = await entitled_folder_service.get_directory_items("/foo%")
+    folder_paths = {
+        item.path
+        for item in directory_items
+        if isinstance(item, AgentFolderDirectoryItem)
+    }
+    assert folder_paths == {"/foo%/child/"}
 
 
 @pytest.mark.anyio
 async def test_list_folders_paginated_uses_cursor_pages(
-    folder_service: AgentFolderService,
-    monkeypatch: pytest.MonkeyPatch,
+    entitled_folder_service: AgentFolderService,
 ) -> None:
     """Paginated folder listing should return stable cursor pages."""
-    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
     created_paths = {
-        (await folder_service.create_folder(name="alpha", parent_path="/")).path,
-        (await folder_service.create_folder(name="beta", parent_path="/")).path,
-        (await folder_service.create_folder(name="gamma", parent_path="/")).path,
+        (
+            await entitled_folder_service.create_folder(name="alpha", parent_path="/")
+        ).path,
+        (
+            await entitled_folder_service.create_folder(name="beta", parent_path="/")
+        ).path,
+        (
+            await entitled_folder_service.create_folder(name="gamma", parent_path="/")
+        ).path,
     }
 
-    first_page = await folder_service.list_folders_paginated(
+    first_page = await entitled_folder_service.list_folders_paginated(
         "/", CursorPaginationParams(limit=2)
     )
 
@@ -163,7 +172,7 @@ async def test_list_folders_paginated_uses_cursor_pages(
     assert first_page.has_previous is False
     assert first_page.next_cursor is not None
 
-    second_page = await folder_service.list_folders_paginated(
+    second_page = await entitled_folder_service.list_folders_paginated(
         "/", CursorPaginationParams(limit=2, cursor=first_page.next_cursor)
     )
 
@@ -174,59 +183,25 @@ async def test_list_folders_paginated_uses_cursor_pages(
         created_paths
     )
 
-
-@pytest.mark.anyio
-async def test_list_folders_paginated_invalid_cursor_raises_tracecat_validation(
-    folder_service: AgentFolderService,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Invalid folder cursors should surface app-level validation errors."""
-    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
-
     with pytest.raises(
         TracecatValidationError, match="Invalid cursor for agent folders"
     ):
-        await folder_service.list_folders_paginated(
+        await entitled_folder_service.list_folders_paginated(
             "/", CursorPaginationParams(cursor="invalid")
         )
 
 
 @pytest.mark.anyio
 async def test_list_folders_rejects_missing_parent_path(
-    folder_service: AgentFolderService,
-    monkeypatch: pytest.MonkeyPatch,
+    entitled_folder_service: AgentFolderService,
 ) -> None:
     """Missing parent paths should not look like empty folders."""
-    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
-
     with pytest.raises(TracecatValidationError) as exc_info:
-        await folder_service.list_folders("/missing/")
+        await entitled_folder_service.list_folders("/missing/")
 
     assert exc_info.value.detail == {
         "code": AgentFolderErrorCode.PARENT_NOT_FOUND.value
     }
-
-
-@pytest.mark.anyio
-async def test_get_directory_items_escapes_like_wildcards(
-    folder_service: AgentFolderService,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Directory queries should not leak sibling folders via LIKE wildcards."""
-    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
-    await folder_service.create_folder(name="foo%", parent_path="/")
-    await folder_service.create_folder(name="child", parent_path="/foo%/")
-    await folder_service.create_folder(name="fooz", parent_path="/")
-    await folder_service.create_folder(name="intruder", parent_path="/fooz/")
-
-    directory_items = await folder_service.get_directory_items("/foo%")
-    folder_paths = {
-        item.path
-        for item in directory_items
-        if isinstance(item, AgentFolderDirectoryItem)
-    }
-
-    assert folder_paths == {"/foo%/child/"}
 
 
 @pytest.mark.anyio
@@ -378,24 +353,26 @@ async def test_get_directory_items_returns_real_direct_item_counts(
 
 
 @pytest.mark.anyio
-async def test_rename_folder_updates_descendant_paths(
-    folder_service: AgentFolderService,
-    monkeypatch: pytest.MonkeyPatch,
+async def test_rename_and_move_folder_update_descendant_paths(
+    entitled_folder_service: AgentFolderService,
 ) -> None:
-    """Folder renames should rewrite descendant materialized paths."""
-    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
-    parent = await folder_service.create_folder(name="parent", parent_path="/")
-    await folder_service.create_folder(name="child", parent_path="/parent/")
-    await folder_service.create_folder(name="grandchild", parent_path="/parent/child/")
+    """Folder renames and moves should rewrite descendant materialized paths."""
+    parent = await entitled_folder_service.create_folder(name="parent", parent_path="/")
+    target = await entitled_folder_service.create_folder(name="target", parent_path="/")
+    child = await entitled_folder_service.create_folder(
+        name="child", parent_path="/parent/"
+    )
+    await entitled_folder_service.create_folder(
+        name="grandchild", parent_path="/parent/child/"
+    )
 
-    renamed = await folder_service.rename_folder(parent.id, "renamed")
-    result = await folder_service.session.execute(
+    renamed = await entitled_folder_service.rename_folder(parent.id, "renamed")
+    result = await entitled_folder_service.session.execute(
         select(AgentFolder.path).where(
-            AgentFolder.workspace_id == folder_service.workspace_id,
+            AgentFolder.workspace_id == entitled_folder_service.workspace_id,
             AgentFolder.path.startswith("/renamed/", autoescape=True),
         )
     )
-
     assert renamed.path == "/renamed/"
     assert set(result.scalars().all()) == {
         "/renamed/",
@@ -403,33 +380,21 @@ async def test_rename_folder_updates_descendant_paths(
         "/renamed/child/grandchild/",
     }
 
-
-@pytest.mark.anyio
-async def test_move_folder_updates_descendant_paths(
-    folder_service: AgentFolderService,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Folder moves should rewrite descendant materialized paths."""
-    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
-    source = await folder_service.create_folder(name="source", parent_path="/")
-    target = await folder_service.create_folder(name="target", parent_path="/")
-    child = await folder_service.create_folder(name="child", parent_path="/source/")
-    await folder_service.create_folder(name="grandchild", parent_path="/source/child/")
-
-    moved = await folder_service.move_folder(child.id, target.id)
-    result = await folder_service.session.execute(
+    # Bulk SQL path rewrite in rename_folder does not refresh cached ORM paths.
+    await entitled_folder_service.session.refresh(child)
+    moved = await entitled_folder_service.move_folder(child.id, target.id)
+    moved_result = await entitled_folder_service.session.execute(
         select(AgentFolder.path).where(
-            AgentFolder.workspace_id == folder_service.workspace_id,
+            AgentFolder.workspace_id == entitled_folder_service.workspace_id,
             AgentFolder.path.startswith("/target/child/", autoescape=True),
         )
     )
-
     assert moved.path == "/target/child/"
-    assert set(result.scalars().all()) == {
+    assert set(moved_result.scalars().all()) == {
         "/target/child/",
         "/target/child/grandchild/",
     }
-    assert await folder_service.get_folder_by_path(source.path) is not None
+    assert await entitled_folder_service.get_folder_by_path(renamed.path) is not None
 
 
 @pytest.mark.anyio
@@ -490,40 +455,21 @@ async def test_delete_folder_recursive_clears_presets_and_deletes_descendants(
 
 
 @pytest.mark.anyio
-async def test_create_folder_rejects_blank_name(
-    folder_service: AgentFolderService,
-    monkeypatch: pytest.MonkeyPatch,
+async def test_folder_name_trimming_and_blank_rejection(
+    entitled_folder_service: AgentFolderService,
 ) -> None:
-    """Folder creation should reject empty or whitespace-only names."""
-    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
+    """Folder creation trims names and create/rename reject blank names."""
     with pytest.raises(TracecatValidationError, match="Folder name cannot be empty"):
-        await folder_service.create_folder(name="   ", parent_path="/")
+        await entitled_folder_service.create_folder(name="   ", parent_path="/")
 
-
-@pytest.mark.anyio
-async def test_create_folder_trims_name_before_persisting(
-    folder_service: AgentFolderService,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Folder creation should store trimmed names and normalized paths."""
-    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
-    folder = await folder_service.create_folder(name="  parent  ", parent_path="/")
-
+    folder = await entitled_folder_service.create_folder(
+        name="  parent  ", parent_path="/"
+    )
     assert folder.name == "parent"
     assert folder.path == "/parent/"
 
-
-@pytest.mark.anyio
-async def test_rename_folder_rejects_blank_name(
-    folder_service: AgentFolderService,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Folder renames should reject empty or whitespace-only names."""
-    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
-    folder = await folder_service.create_folder(name="parent", parent_path="/")
-
     with pytest.raises(TracecatValidationError, match="Folder name cannot be empty"):
-        await folder_service.rename_folder(folder.id, "  ")
+        await entitled_folder_service.rename_folder(folder.id, "  ")
 
 
 @pytest.mark.anyio
@@ -577,3 +523,48 @@ async def test_directory_presets_include_tool_summaries_in_one_batch(
             tool_count=1, namespaces=["tools.synthetic"], mcp_slugs=["synthetic"]
         )
     assert integration_loads == 1
+
+
+@pytest.mark.anyio
+async def test_directory_items_normalize_inherited_and_pinned_models(
+    folder_service: AgentFolderService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(folder_service, "has_entitlement", AsyncMock(return_value=True))
+    folder_service.session.add_all(
+        [
+            AgentPreset(
+                workspace_id=folder_service.workspace_id,
+                name="Inherited preset",
+                slug="inherited-preset",
+                model_name=INHERITED_MODEL_SENTINEL,
+                model_provider=INHERITED_MODEL_SENTINEL,
+                actions=[],
+                namespaces=[],
+            ),
+            AgentPreset(
+                workspace_id=folder_service.workspace_id,
+                name="Pinned preset",
+                slug="pinned-preset",
+                model_name="gpt-4o-mini",
+                model_provider="openai",
+                actions=[],
+                namespaces=[],
+            ),
+        ]
+    )
+    await folder_service.session.commit()
+
+    items = await folder_service.get_directory_items("/")
+    presets = {
+        item.slug: item for item in items if isinstance(item, AgentPresetDirectoryItem)
+    }
+
+    inherited = presets["inherited-preset"]
+    assert inherited.inherit_default_model is True
+    assert inherited.model_name is None
+    assert inherited.model_provider is None
+    pinned = presets["pinned-preset"]
+    assert pinned.inherit_default_model is False
+    assert pinned.model_name == "gpt-4o-mini"
+    assert pinned.model_provider == "openai"

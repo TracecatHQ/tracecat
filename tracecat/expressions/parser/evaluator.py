@@ -219,6 +219,12 @@ class ExprEvaluator(Transformer[Token, Any]):
         return self._eval_jsonpath(expr)
 
     @v_args(inline=True)
+    def run(self, jsonpath: str):
+        logger.trace("Visiting run:", length=len(jsonpath))
+        expr = ExprContext.RUN + jsonpath
+        return self._eval_jsonpath(expr)
+
+    @v_args(inline=True)
     def template_action_inputs(self, jsonpath: str):
         logger.trace("Visiting template_action_inputs:", length=len(jsonpath))
         expr = ExprContext.TEMPLATE_ACTION_INPUTS + jsonpath
@@ -246,7 +252,7 @@ class ExprEvaluator(Transformer[Token, Any]):
         fn = functions.FUNCTION_MAPPING.get(fn_name)
         if fn is None:
             raise TracecatExpressionError(f"Unknown function {fn_name!r}")
-        final_fn = fn.map if is_mapped else fn  # pyright: ignore[reportFunctionMemberAccess] # type: ignore[possibly-missing-attribute]
+        final_fn = fn.map if is_mapped else fn  # type: ignore[possibly-missing-attribute]  # ty: ignore[missing-attribute]
         result = final_fn(*fn_args)
         self.logger.trace(
             "Function returned",

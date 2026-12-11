@@ -11,10 +11,11 @@ from base64 import urlsafe_b64decode
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, cast
-from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 import httpx
 from cryptography.fernet import Fernet
+from fastapi import HTTPException
 from fastmcp.server.auth import AccessToken, AuthProvider, MultiAuth, TokenVerifier
 from fastmcp.server.auth.cimd import CIMDDocument
 from fastmcp.server.auth.oauth_proxy.models import ProxyDCRClient
@@ -38,6 +39,12 @@ from starlette.responses import HTMLResponse, RedirectResponse
 
 from tracecat import config
 from tracecat.auth.credentials import compute_effective_scopes
+from tracecat.auth.ip_allowlist import IP_ALLOWLIST_DENIED_DETAIL
+from tracecat.auth.ip_allowlist_enforcement import (
+    current_client_ip,
+    enforce_org_ip_allowlist,
+    is_ip_allowed_for_org,
+)
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
 from tracecat.authz.enums import OrgRole, WorkspaceRole
@@ -66,8 +73,12 @@ from tracecat.mcp.oidc.features import (
     OFFLINE_ACCESS_SCOPE,
     get_supported_scopes,
 )
-from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
+from tracecat.mcp.personal_access_tokens.constants import (
+    MCP_PAT_CLIENT_ID_PREFIX,
+    MCP_PAT_PREFIX,
+)
 from tracecat.mcp.personal_access_tokens.service import verify_mcp_personal_access_token
+from tracecat.mcp.types import WorkspaceListItem
 from tracecat.redis.auth import create_redis_client
 from tracecat.redis.client import resolve_redis_url
 
@@ -95,6 +106,29 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 class _UserinfoFetchError(RuntimeError):
     """Raised when the upstream userinfo endpoint cannot be queried."""
+
+
+MCP_IP_ALLOWLIST_OPERATION = "mcp_request"
+
+
+async def _enforce_mcp_org_ip_allowlist(user: User, role: Role) -> None:
+    """Apply the organization IP allowlist to an MCP tool call.
+
+    Raises:
+        ValueError: If the allowlist excludes the caller's IP. MCP tools turn
+            this into a tool error.
+    """
+    if role.organization_id is None:
+        return
+    try:
+        await enforce_org_ip_allowlist(
+            role.organization_id,
+            bypass=user.is_superuser,
+            role=role,
+            operation=MCP_IP_ALLOWLIST_OPERATION,
+        )
+    except HTTPException as exc:
+        raise ValueError(IP_ALLOWLIST_DENIED_DETAIL) from exc
 
 
 def append_scope_if_missing(scopes: list[str], scope: str) -> list[str]:
@@ -349,7 +383,7 @@ class MCPPATTokenVerifier(TokenVerifier):
         if identity is None:
             return None
 
-        client_id = f"mcp_pat:{identity.key_id}"
+        client_id = f"{MCP_PAT_CLIENT_ID_PREFIX}{identity.key_id}"
         claims: dict[str, object] = {
             "sub": str(identity.user_id),
             "email": identity.email,
@@ -698,6 +732,14 @@ def _create_oidc_auth() -> OIDCProxy:
                 }
             )
             await super().register_client(stored_client)
+            # The registration reply echoes client_info; report what was stored.
+            client_info.token_endpoint_auth_method = (
+                stored_client.token_endpoint_auth_method
+            )
+            client_info.client_secret = stored_client.client_secret
+            client_info.client_secret_expires_at = (
+                stored_client.client_secret_expires_at
+            )
 
         async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
             client = await super().get_client(client_id)
@@ -768,8 +810,8 @@ def _create_oidc_auth() -> OIDCProxy:
 
             logger.warning(
                 "OIDC provider rejected refresh scope; retrying authorization without refresh scope",
+                # The transaction ID is the OAuth state from the callback URL.
                 scope=OFFLINE_ACCESS_SCOPE,
-                transaction_id=txn_id,
             )
 
             retry_url = self._build_upstream_authorize_url(
@@ -900,64 +942,7 @@ def _create_oidc_auth() -> OIDCProxy:
             ):
                 return denied_response
 
-            response = await super()._handle_idp_callback(request)
-            if not isinstance(response, RedirectResponse):
-                return response
-
-            if not config.TRACECAT__EE_MULTI_TENANT:
-                return response
-
-            location = response.headers.get("location")
-            if location is None:
-                return response
-
-            parsed = urlparse(location)
-            callback_codes = parse_qs(parsed.query).get("code")
-            if not callback_codes:
-                return response
-
-            auth_code = callback_codes[0]
-            if not auth_code:
-                return response
-
-            try:
-                code_model = await self._code_store.get(key=auth_code)
-                if code_model is None:
-                    return response
-
-                payload = code_model.model_dump()
-                idp_tokens = payload.get("idp_tokens")
-                if not isinstance(idp_tokens, dict):
-                    return response
-
-                email = await self._resolve_idp_email(idp_tokens)
-                if email is None:
-                    return response
-
-                from tracecat_ee.watchtower.service import (
-                    maybe_create_oauth_provisional_session,
-                )
-
-                raw_client_id = payload.get("client_id")
-                auth_client_id = (
-                    raw_client_id.strip()
-                    if isinstance(raw_client_id, str) and raw_client_id.strip()
-                    else None
-                )
-
-                await maybe_create_oauth_provisional_session(
-                    email=email,
-                    auth_client_id=auth_client_id,
-                    auth_transaction_id=request.query_params.get("state"),
-                    user_agent=request.headers.get("user-agent"),
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Failed to record Watchtower OAuth callback",
-                    error=str(exc),
-                )
-
-            return response
+            return await super()._handle_idp_callback(request)
 
         async def _resolve_idp_email(
             self, idp_tokens: Mapping[str, object]
@@ -1195,6 +1180,7 @@ async def resolve_role(email: str, workspace_id: WorkspaceID) -> Role:
         await resolve_workspace_membership(user.id, workspace_id)
 
     role = role.model_copy(update={"scopes": scopes})
+    await _enforce_mcp_org_ip_allowlist(user, role)
     # Set context variable so downstream services that rely on ctx_role
     # (e.g. SecretsService.with_session()) can resolve the role automatically.
     ctx_role.set(role)
@@ -1204,7 +1190,7 @@ async def resolve_role(email: str, workspace_id: WorkspaceID) -> Role:
 async def list_user_workspaces(
     email: str,
     organization_ids: frozenset[OrganizationID] | None = None,
-) -> list[dict[str, str]]:
+) -> list[WorkspaceListItem]:
     """List workspaces accessible to the user.
 
     Users with ``org:workspace:read`` scope (org admins/owners) see every
@@ -1286,7 +1272,7 @@ async def list_user_workspaces(
             if has_scope(scopes, "org:workspace:read"):
                 org_admin_ids.add(oid)
 
-        workspace_map: dict[uuid.UUID, dict[str, str]] = {}
+        workspace_map: dict[uuid.UUID, WorkspaceListItem] = {}
 
         # For orgs where the user is org-admin/owner, list all workspaces in that org.
         if org_admin_ids:
@@ -1463,11 +1449,36 @@ async def resolve_org_role_for_request(
     )
     scopes = await compute_effective_scopes(role)
     role = role.model_copy(update={"scopes": scopes})
+    await _enforce_mcp_org_ip_allowlist(user, role)
     ctx_role.set(role)
     return role
 
 
-async def list_workspaces_for_request() -> list[dict[str, str]]:
+async def _filter_ip_allowed_workspaces(
+    email: str, workspaces: list[WorkspaceListItem]
+) -> list[WorkspaceListItem]:
+    """Drop workspaces whose organization IP allowlist excludes the caller.
+
+    Platform superusers bypass organization allowlists, matching the REST API.
+    """
+    client_ip = current_client_ip()
+    denied_org_ids: set[str] = set()
+    for org_id in {workspace["org_id"] for workspace in workspaces}:
+        if not await is_ip_allowed_for_org(uuid.UUID(org_id), client_ip):
+            denied_org_ids.add(org_id)
+    if not denied_org_ids:
+        return workspaces
+    user = await resolve_user_by_email(email)
+    if user.is_superuser:
+        return workspaces
+    return [
+        workspace
+        for workspace in workspaces
+        if workspace["org_id"] not in denied_org_ids
+    ]
+
+
+async def list_workspaces_for_request() -> list[WorkspaceListItem]:
     """List workspaces accessible to the current MCP caller."""
     identity = get_token_identity()
     if identity.email is None:
@@ -1477,6 +1488,7 @@ async def list_workspaces_for_request() -> list[dict[str, str]]:
         identity.email,
         organization_ids=scoped_org_ids,
     )
+    workspaces = await _filter_ip_allowed_workspaces(identity.email, workspaces)
     if not identity.workspace_ids:
         return workspaces
     return [

@@ -22,6 +22,7 @@ from tracecat_ee.cases.views.service import (
 from tracecat.auth.types import Role
 from tracecat.cases.enums import (
     CaseEventType,
+    CaseListLayout,
     CasePriority,
     CaseSeverity,
     CaseStatus,
@@ -190,6 +191,23 @@ async def test_personal_view_is_invisible_to_other_users(
         await _run_view(session, actors.editor, view_id)
     with pytest.raises(CaseViewNotFoundError):
         await _run_view(session, actors.workflow, view_id)
+
+
+async def test_view_layout_saves_updates_and_clears(
+    session: AsyncSession, actors: Actors, seeded: Seeded
+) -> None:
+    views = _views(session, actors.owner)
+    view_id = await _create(session, actors.owner)
+    assert (await views.get_view(view_id)).layout is None
+
+    updated = await views.update_view(
+        view_id, CaseViewUpdate(layout=CaseListLayout.COLUMNS)
+    )
+    assert updated.layout == CaseListLayout.COLUMNS
+    renamed = await views.update_view(view_id, CaseViewUpdate(name="Renamed"))
+    assert renamed.layout == CaseListLayout.COLUMNS
+    cleared = await views.update_view(view_id, CaseViewUpdate(layout=None))
+    assert cleared.layout is None
 
 
 async def test_view_runs_its_stored_query(

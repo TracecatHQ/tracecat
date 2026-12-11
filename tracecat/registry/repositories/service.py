@@ -153,7 +153,10 @@ class RegistryReposService(BaseOrgService):
 
         if repository.origin != DEFAULT_REGISTRY_ORIGIN:
             await check_entitlement(
-                self.session, self.role, Entitlement.CUSTOM_REGISTRY
+                self.session,
+                self.role,
+                Entitlement.CUSTOM_REGISTRY,
+                use_cache=False,
             )
 
         actions_service = RegistryActionsService(self.session, self.role)

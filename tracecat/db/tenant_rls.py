@@ -80,6 +80,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "agent_channel_bot",
     "agent_channel_route",
     "agent_session_thread",
+    "agent_session_usage",
     "agent_preset_version",
     "agent_folder",
     "agent_tag",
@@ -93,9 +94,10 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "skill_version_file",
     "skill_version_tool",
     "skill_version_mcp_tool",
-    "skill_library_install",
     "agent_preset_skill",
     "agent_preset_version_skill",
+    "agent_preset_version_resource",
+    "workflow_event",
     "workspace_sync_resource_mapping",
     "form",
     "form_submission",
@@ -110,11 +112,37 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "case_trigger_outbox",
     "case_view",
     "case_view_pin",
+    "agent_session_view",
+    "agent_session_view_pin",
+    "workflow_run_view",
+    "workflow_run_view_pin",
     "agent_preset_approver",
+    "event_source",
+    "trigger",
+    "object_storage_trigger",
+    "trigger_binding",
+    "event_outbox",
+    "table_trigger",
+    "response_action",
+    "case_type",
+    "case_type_version",
+    "case_task_run",
+    "agent_peer_group",
+    "agent_peer_group_member",
+    "agent_peer_message",
+    "change_set",
+    "table_schema_event",
+    "case_event_change",
+    "table_row_change",
+    "response_action_check",
+    "case_response_execution",
+    "response_action_revert",
+    "trigger_extension_config",
+    "trigger_emission_receipt",
+    "trigger_dispatch_outcome",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (
-    "watchtower_agent",
     "mcp_refresh_token",
     "agent_custom_provider",
     "organization_secret_store",
@@ -129,12 +157,12 @@ POST_RLS_ORG_SCOPED_TABLES = (
 
 POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
     "invitation_grant",
-    "watchtower_agent_session",
-    "watchtower_agent_tool_call",
     "service_account",
     "mcp_personal_access_token",
+    "mcp_client_connection",
     "agent_model_access",
     "workspace_secret_store_authorization",
+    "agent_usage_event",
 )
 
 SPECIAL_TENANT_POLICY_TABLES = frozenset(
@@ -258,6 +286,8 @@ GLOBAL_TABLES: dict[str, str] = {
     "platform_registry_index": "Platform registry shared by every organization.",
     "platform_secret": "Platform-owned secrets, read only by platform code.",
     "platform_settings": "Platform-wide settings shared by every organization.",
+    "tunnel_ca": "One tunnel CA per installation; signs every organization's agents.",
+    "tunnel_server_status": "One tunnel server per installation reports every agent.",
 }
 
 CURRENT_WORKSPACE_SCOPED_TABLES = (

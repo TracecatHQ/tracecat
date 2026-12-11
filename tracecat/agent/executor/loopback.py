@@ -26,11 +26,6 @@ from typing import Any, Literal, NotRequired, TypedDict, cast
 import orjson
 from sqlalchemy import select
 
-from tracecat.agent.channels.sinks.session import (
-    FanoutStreamSink,
-    SessionEventSink,
-    open_session_event_sink,
-)
 from tracecat.agent.common.protocol import RuntimeEventEnvelope
 from tracecat.agent.common.socket_io import MessageType, read_message
 from tracecat.agent.common.stream_types import (
@@ -38,15 +33,18 @@ from tracecat.agent.common.stream_types import (
     ToolCallContent,
     UnifiedStreamEvent,
 )
+from tracecat.agent.common.types import SessionLine
 from tracecat.agent.error_policy import (
     agent_executor_protocol_failed,
     agent_executor_unclassified,
 )
+from tracecat.agent.executor.sinks import open_session_event_sink
 from tracecat.agent.metrics import FIRST_TOKEN_EVENT_TYPES
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.history import prepare_session_history
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.stream.artifacts import artifact_stream_event
+from tracecat.agent.stream.sinks import FanoutStreamSink, SessionEventSink
 from tracecat.artifacts.bindings import (
     ArtifactSideEffect,
     artifact_side_effects_for_tool_result,
@@ -582,10 +580,14 @@ class LoopbackHandler:
                     envelope.session_line is not None
                     and envelope.sdk_session_id is not None
                 ):
-                    await self.send_session_line(
+                    await self.send_session_lines(
                         envelope.sdk_session_id,
-                        envelope.session_line,
-                        internal=envelope.internal,
+                        [
+                            SessionLine(
+                                line=envelope.session_line,
+                                internal=envelope.internal,
+                            )
+                        ],
                     )
 
             case "result":
@@ -828,15 +830,11 @@ class LoopbackHandler:
         """Handle a stream event emitted by the runtime."""
         await self._handle_stream_event(event)
 
-    async def send_session_line(
-        self, sdk_session_id: str, line: str, *, internal: bool = False
+    async def send_session_lines(
+        self, sdk_session_id: str, lines: Sequence[SessionLine]
     ) -> None:
-        """Persist a Claude session line."""
-        await self._persist_session_line(
-            sdk_session_id,
-            line,
-            internal=internal,
-        )
+        """Persist Claude session lines in one transaction."""
+        await self._persist_session_lines(sdk_session_id, lines)
 
     async def send_result(
         self,
@@ -957,10 +955,10 @@ class LoopbackHandler:
             stream_id=self.input.active_stream_id,
         )
 
-    async def _persist_session_line(
-        self, sdk_session_id: str, session_line: str, *, internal: bool = False
+    async def _persist_session_lines(
+        self, sdk_session_id: str, lines: Sequence[SessionLine]
     ) -> None:
-        """Persist an SDK JSONL line with a JSONB-safe projection.
+        """Persist SDK JSONL lines with JSONB-safe projections in one transaction.
 
         Writes to AgentSessionHistory only. The session_id in self.input
         is the AgentSession.id for new chats, so all writes go to the
@@ -972,34 +970,29 @@ class LoopbackHandler:
 
         Args:
             sdk_session_id: The SDK's internal session ID (for JSONL reconstruction).
-            session_line: Raw JSONL line from the SDK session file.
-            internal: If True, this is internal state not shown in UI timeline.
+            lines: Raw JSONL lines from the SDK session file, in file order.
+                ``internal`` marks state not shown in the UI timeline.
         """
-        # Parse once, preserving exact resume bytes if JSONB needs a safe projection.
-        line_data = _session_line_from_json(session_line)
-        history_payload = prepare_session_history(
-            cast(dict[str, Any], line_data),
-            raw_session_line=session_line,
-        )
-        if not internal and line_data.get("type") == "assistant":
-            self._received_assistant_content = True
-
-        # Deduplicate by UUID - each JSONL line has a unique uuid field
-        line_uuid = line_data.get("uuid")
-        if isinstance(line_uuid, str) and line_uuid in self._persisted_line_uuids:
-            logger.debug(
-                "Skipping duplicate session line",
-                uuid=line_uuid,
-                session_id=self.input.session_id,
-            )
+        entries: list[AgentSessionHistory] = []
+        batch_uuids: set[str] = set()
+        for session_line in lines:
+            entry = self._session_history_entry(session_line)
+            if entry is None:
+                continue
+            history_entry, line_uuid = entry
+            if line_uuid is not None:
+                if line_uuid in batch_uuids:
+                    continue
+                batch_uuids.add(line_uuid)
+            entries.append(history_entry)
+        if not entries:
             return
 
         logger.debug(
-            "Persisting session line",
+            "Persisting session lines",
             session_id=self.input.session_id,
             sdk_session_id=sdk_session_id,
-            internal=internal,
-            uuid=line_uuid,
+            count=len(entries),
         )
 
         async with get_async_session_tenant_context_manager(
@@ -1007,7 +1000,6 @@ class LoopbackHandler:
         ) as session:
             # On first session line, update AgentSession with sdk_session_id
             if self._sdk_session_id is None:
-                self._sdk_session_id = sdk_session_id
                 stmt = select(AgentSession).where(
                     AgentSession.id == self.input.session_id,
                     AgentSession.workspace_id == self.input.workspace_id,
@@ -1021,35 +1013,61 @@ class LoopbackHandler:
                         session_id=self.input.session_id,
                         sdk_session_id=sdk_session_id,
                     )
-
-            # Use explicit internal flag from runtime, not content-based heuristics
-            kind: SessionLineKind = "internal" if internal else "chat-message"
-
-            # Compaction system message (compact_boundary) marked with its own kind for badge rendering
-            # The system compact_boundary message carries the metadata (pre_tokens, trigger)
-            if (
-                line_data.get("type") == "system"
-                and line_data.get("subtype") == "compact_boundary"
-            ):
-                kind = "compaction"
-
-            user_prompt = kind == "chat-message" and _is_user_prompt_line(line_data)
-            history_entry = AgentSessionHistory(
-                session_id=self.input.session_id,
-                workspace_id=self.input.workspace_id,
-                content=history_payload.content,
-                raw_session_line=history_payload.raw_session_line,
-                kind=kind,
-                curr_run_id=self.input.curr_run_id,
-                author_id=self.input.author_id if user_prompt else None,
-                origin=self.input.origin if user_prompt else None,
-            )
-            session.add(history_entry)
+            session.add_all(entries)
             await session.commit()
 
         # Track as persisted after successful commit
-        if isinstance(line_uuid, str):
-            self._persisted_line_uuids.add(line_uuid)
+        self._sdk_session_id = sdk_session_id
+        self._persisted_line_uuids.update(batch_uuids)
+
+    def _session_history_entry(
+        self, session_line: SessionLine
+    ) -> tuple[AgentSessionHistory, str | None] | None:
+        """Build the history row for one line, or None if it was already persisted."""
+        # Parse once, preserving exact resume bytes if JSONB needs a safe projection.
+        line_data = _session_line_from_json(session_line.line)
+        history_payload = prepare_session_history(
+            cast(dict[str, Any], line_data),
+            raw_session_line=session_line.line,
+        )
+        if not session_line.internal and line_data.get("type") == "assistant":
+            self._received_assistant_content = True
+
+        # Deduplicate by UUID - each JSONL line has a unique uuid field
+        line_uuid = line_data.get("uuid")
+        if not isinstance(line_uuid, str):
+            line_uuid = None
+        elif line_uuid in self._persisted_line_uuids:
+            logger.debug(
+                "Skipping duplicate session line",
+                uuid=line_uuid,
+                session_id=self.input.session_id,
+            )
+            return None
+
+        # Use explicit internal flag from runtime, not content-based heuristics
+        kind: SessionLineKind = "internal" if session_line.internal else "chat-message"
+
+        # Compaction system message (compact_boundary) marked with its own kind for badge rendering
+        # The system compact_boundary message carries the metadata (pre_tokens, trigger)
+        if (
+            line_data.get("type") == "system"
+            and line_data.get("subtype") == "compact_boundary"
+        ):
+            kind = "compaction"
+
+        user_prompt = kind == "chat-message" and _is_user_prompt_line(line_data)
+        history_entry = AgentSessionHistory(
+            session_id=self.input.session_id,
+            workspace_id=self.input.workspace_id,
+            content=history_payload.content,
+            raw_session_line=history_payload.raw_session_line,
+            kind=kind,
+            curr_run_id=self.input.curr_run_id,
+            author_id=self.input.author_id if user_prompt else None,
+            origin=self.input.origin if user_prompt else None,
+        )
+        return history_entry, line_uuid
 
     def _validate_runtime_completion(self) -> None:
         """Reject runtime completion without a usable result."""

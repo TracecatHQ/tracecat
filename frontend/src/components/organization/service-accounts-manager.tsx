@@ -13,7 +13,13 @@ import {
   ShieldIcon,
   SquarePenIcon,
 } from "lucide-react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import {
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react"
 import type {
   ScopeRead,
   ServiceAccountApiKeyCreate,
@@ -27,10 +33,7 @@ import type {
 import { CopyButton } from "@/components/copy-button"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { AlertNotification } from "@/components/notifications"
-import {
-  getScopesForLevel,
-  ScopeCategoryRow,
-} from "@/components/rbac/scope-category-row"
+import { PermissionsEditor } from "@/components/rbac/permissions-editor"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -75,15 +78,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
-import { getDisplayName } from "@/lib/auth"
 import type { TracecatApiError } from "@/lib/errors"
 import { useQuery } from "@/lib/query"
-import {
-  getCategoryScopes,
-  type PermissionLevel,
-  RESOURCE_CATEGORIES,
-  withoutDeprecatedScopes,
-} from "@/lib/rbac"
 import { cn } from "@/lib/utils"
 
 interface ServiceAccountApiKeysPage {
@@ -203,19 +199,24 @@ const SERVICE_ACCOUNT_STATUS_FILTERS: Array<{
   value: ServiceAccountStatusFilter
   label: string
 }> = [
-  { value: "all", label: "All" },
   { value: "active", label: "Active" },
   { value: "disabled", label: "Disabled" },
   { value: "no-active-key", label: "No active key" },
+  { value: "all", label: "All" },
 ]
 
+const DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER: ServiceAccountStatusFilter =
+  "active"
+
 const SERVICE_ACCOUNT_NAME_COLUMN_CLASS =
-  "min-w-0 w-[280px] shrink-0 truncate text-xs font-medium"
+  "min-w-0 w-[220px] shrink-0 truncate text-xs font-medium"
 const SERVICE_ACCOUNT_STATUS_COLUMN_CLASS = "w-[120px] shrink-0"
 const SERVICE_ACCOUNT_DESCRIPTION_COLUMN_CLASS =
   "min-w-0 flex-1 truncate text-xs text-muted-foreground"
 const SERVICE_ACCOUNT_CREATOR_COLUMN_CLASS =
-  "w-[180px] shrink-0 truncate text-xs text-muted-foreground"
+  "w-[260px] shrink-0 truncate text-left text-xs text-muted-foreground"
+const SERVICE_ACCOUNT_SUMMARY_COLUMN_CLASS =
+  "flex w-[130px] shrink-0 items-center gap-2"
 const INLINE_NAME_HIGHLIGHT_CLASS =
   "mx-1 inline-flex rounded bg-secondary px-1.5 py-0.5 align-middle font-mono text-xs font-normal text-foreground"
 
@@ -238,7 +239,7 @@ function getUserDisplayName(
   userId: string | null | undefined
 ): string | null {
   if (user) {
-    return getDisplayName(user)
+    return user.email
   }
   if (!userId) {
     return null
@@ -641,8 +642,9 @@ export function ServiceAccountsManager({
   const [issuedCredential, setIssuedCredential] =
     useState<ServiceAccountApiKeyIssueResponse | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
-  const [statusFilter, setStatusFilter] =
-    useState<ServiceAccountStatusFilter>("all")
+  const [statusFilter, setStatusFilter] = useState<ServiceAccountStatusFilter>(
+    DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER
+  )
   const [expandedServiceAccountId, setExpandedServiceAccountId] = useState<
     string | null
   >(null)
@@ -680,19 +682,18 @@ export function ServiceAccountsManager({
     [draft.scopeIds]
   )
 
-  const scopeCounts = useMemo(() => {
-    let total = 0
-    for (const category of Object.values(RESOURCE_CATEGORIES)) {
-      const categoryScopes = getCategoryScopes(
-        category.resources,
-        permissionScopes
-      )
-      total += categoryScopes.filter((scope) =>
-        selectedScopeIds.has(scope.id)
-      ).length
-    }
-    return total
-  }, [permissionScopes, selectedScopeIds])
+  const setSelectedScopeIds = useCallback(
+    (update: SetStateAction<Set<string>>) => {
+      setDraft((current) => {
+        const next =
+          typeof update === "function"
+            ? update(new Set(current.scopeIds))
+            : update
+        return { ...current, scopeIds: Array.from(next) }
+      })
+    },
+    []
+  )
 
   const isSaving = createPending || updatePending
   const isActionPending =
@@ -708,7 +709,8 @@ export function ServiceAccountsManager({
   )
 
   const hasActiveFilters =
-    searchQuery.trim().length > 0 || statusFilter !== "all"
+    searchQuery.trim().length > 0 ||
+    statusFilter !== DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER
 
   const openCreateDialog = () => {
     setEditingServiceAccount(null)
@@ -727,64 +729,13 @@ export function ServiceAccountsManager({
     setDialogOpen(true)
   }
 
-  const toggleScope = useCallback(
-    (scopeId: string, checked: boolean) => {
-      setDraft((current) => {
-        const next = withoutDeprecatedScopes(current.scopeIds, permissionScopes)
-        if (checked) {
-          next.add(scopeId)
-        } else {
-          next.delete(scopeId)
-        }
-        return { ...current, scopeIds: Array.from(next) }
-      })
-    },
-    [permissionScopes]
-  )
-
-  const handleLevelChange = useCallback(
-    (categoryResources: string[], level: PermissionLevel) => {
-      setDraft((current) => {
-        const nextScopeIds = withoutDeprecatedScopes(
-          current.scopeIds,
-          permissionScopes
-        )
-        const categoryScopes = getCategoryScopes(
-          categoryResources,
-          permissionScopes
-        )
-
-        for (const scope of categoryScopes) {
-          nextScopeIds.delete(scope.id)
-        }
-
-        if (level !== "none" && level !== "mixed") {
-          const scopesToAdd = getScopesForLevel(
-            categoryResources,
-            permissionScopes,
-            level
-          )
-          for (const scopeId of scopesToAdd) {
-            nextScopeIds.add(scopeId)
-          }
-        }
-
-        return {
-          ...current,
-          scopeIds: Array.from(nextScopeIds),
-        }
-      })
-    },
-    [permissionScopes]
-  )
-
   async function handleSave() {
     const trimmedName = draft.name.trim()
     if (!trimmedName) {
       toast({
         title: "Name required",
         description: "Service accounts must have a name.",
-        variant: "destructive",
+        variant: "warning",
       })
       return
     }
@@ -943,7 +894,7 @@ export function ServiceAccountsManager({
               type="button"
               onClick={() => {
                 setSearchQuery("")
-                setStatusFilter("all")
+                setStatusFilter(DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER)
               }}
               className="flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
@@ -959,7 +910,7 @@ export function ServiceAccountsManager({
             Loading service accounts...
           </div>
         ) : serviceAccounts.length === 0 ? (
-          <Empty className="rounded-none border-0">
+          <Empty className="h-full rounded-none border-0">
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <KeyRoundIcon />
@@ -972,7 +923,7 @@ export function ServiceAccountsManager({
             </EmptyHeader>
           </Empty>
         ) : filteredServiceAccounts.length === 0 ? (
-          <Empty className="rounded-none border-0">
+          <Empty className="h-full rounded-none border-0">
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <SearchIcon />
@@ -1060,11 +1011,14 @@ export function ServiceAccountsManager({
                         {serviceAccount.description ?? ""}
                       </span>
 
-                      <span className={SERVICE_ACCOUNT_CREATOR_COLUMN_CLASS}>
+                      <span
+                        className={SERVICE_ACCOUNT_CREATOR_COLUMN_CLASS}
+                        title={ownerLabel ?? undefined}
+                      >
                         {ownerLabel ? `Created by ${ownerLabel}` : ""}
                       </span>
 
-                      <div className="flex min-w-0 items-center gap-2">
+                      <div className={SERVICE_ACCOUNT_SUMMARY_COLUMN_CLASS}>
                         <Badge
                           variant="secondary"
                           className="h-5 shrink-0 gap-1 px-1.5 py-0 text-[10px] font-normal"
@@ -1166,7 +1120,7 @@ export function ServiceAccountsManager({
       </div>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent size="lg" className="max-w-3xl">
+        <DialogContent size="xl" className="max-w-4xl">
           <form
             onSubmit={async (event) => {
               event.preventDefault()
@@ -1186,10 +1140,15 @@ export function ServiceAccountsManager({
                   : `Create a ${kindLabel.toLowerCase()} service account with specific permissions.`}
               </DialogDescription>
             </DialogHeader>
-            <DialogBody>
-              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
+            <DialogBody className="gap-5">
+              <div className="flex flex-col gap-5">
+                <div
+                  className={cn(
+                    "grid gap-3",
+                    editingServiceAccount ? "sm:grid-cols-2" : "sm:grid-cols-3"
+                  )}
+                >
+                  <div className="space-y-1.5">
                     <Label htmlFor="service-account-name">
                       Service account name
                     </Label>
@@ -1207,7 +1166,7 @@ export function ServiceAccountsManager({
                       required
                     />
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     <Label htmlFor="service-account-description">
                       Description
                     </Label>
@@ -1224,54 +1183,32 @@ export function ServiceAccountsManager({
                       placeholder="Optional description"
                     />
                   </div>
-                </div>
-
-                {!editingServiceAccount ? (
-                  <div className="space-y-2">
-                    <Label htmlFor="service-account-initial-key-name">
-                      Initial key label
-                    </Label>
-                    <Input
-                      id="service-account-initial-key-name"
-                      name="service-account-initial-key-name"
-                      value={draft.initialKeyName}
-                      onChange={(event) =>
-                        setDraft((current) => ({
-                          ...current,
-                          initialKeyName: event.target.value,
-                        }))
-                      }
-                      placeholder="Primary"
-                    />
-                  </div>
-                ) : null}
-
-                <div className="flex min-h-0 flex-1 flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <Label>Permissions ({scopeCounts} scopes selected)</Label>
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    Set permission levels by category, or expand to select
-                    individual scopes.
-                  </div>
-                  <div className="h-[400px] overflow-y-auto rounded-md border">
-                    <div className="divide-y divide-border/50">
-                      {Object.entries(RESOURCE_CATEGORIES).map(
-                        ([key, category]) => (
-                          <ScopeCategoryRow
-                            key={key}
-                            categoryKey={key}
-                            category={category}
-                            scopes={permissionScopes}
-                            selectedScopeIds={selectedScopeIds}
-                            onScopeToggle={toggleScope}
-                            onLevelChange={handleLevelChange}
-                          />
-                        )
-                      )}
+                  {!editingServiceAccount ? (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="service-account-initial-key-name">
+                        First API key label
+                      </Label>
+                      <Input
+                        id="service-account-initial-key-name"
+                        name="service-account-initial-key-name"
+                        value={draft.initialKeyName}
+                        onChange={(event) =>
+                          setDraft((current) => ({
+                            ...current,
+                            initialKeyName: event.target.value,
+                          }))
+                        }
+                        placeholder="Primary"
+                      />
                     </div>
-                  </div>
+                  ) : null}
                 </div>
+
+                <PermissionsEditor
+                  scopes={permissionScopes}
+                  selectedScopeIds={selectedScopeIds}
+                  onSelectedScopeIdsChange={setSelectedScopeIds}
+                />
               </div>
             </DialogBody>
             <DialogFooter>

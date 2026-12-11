@@ -15,6 +15,7 @@
  */
 import type { LucideIcon } from "lucide-react"
 import {
+  Biohazard,
   Blend,
   BlocksIcon,
   Boxes,
@@ -554,6 +555,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.urlscan": createIconRenderer(UrlscanIcon),
     "tools.virustotal": createIconRenderer(VirusTotalIcon),
     "tools.wiz": createIconRenderer(WizIcon),
+    "tools.opensearch": createIconRenderer(OpenSearchIcon),
     "tools.pagerduty": createIconRenderer(PagerDutyToolIcon, {
       wrapperClassName: "rounded-xl",
     }),
@@ -563,8 +565,11 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
       iconClassName: "h-full w-auto",
     }),
     "tools.servicenow": createIconRenderer(ServiceNowIcon),
+    "tools.workday": createIconRenderer(WorkdayIcon),
+    "tools.deel": createIconRenderer(DeelIcon),
     "tools.slack": createIconRenderer(SlackIcon),
     "tools.slack_blocks": createIconRenderer(SlackIcon),
+    "tools.hubspot": createIconRenderer(HubSpotIcon),
     "tools.jira": createIconRenderer(JiraIcon),
     "tools.jira_service_management": createIconRenderer(AtlassianIcon),
     "tools.github": createIconRenderer(GitHubIcon),
@@ -580,23 +585,68 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.microsoft_sentinel": createIconRenderer(MicrosoftSentinelIcon),
     "tools.azure_log_analytics": createIconRenderer(AzureLogAnalyticsIcon),
     "tools.azure_devops": createIconRenderer(AzureDevOpsIcon),
+    "tools.azure_app_service": createIconRenderer(AzureManagementIcon),
+    "tools.azure_authorization": createIconRenderer(AzureManagementIcon),
+    "tools.azure_monitor": createIconRenderer(AzureManagementIcon),
+    "tools.azure_compute": createIconRenderer(AzureManagementIcon),
+    "tools.azure_container_registry": createIconRenderer(AzureManagementIcon),
+    "tools.azure_cosmos_db": createIconRenderer(AzureManagementIcon),
+    "tools.azure_data_explorer": createIconRenderer(AzureManagementIcon),
+    "tools.azure_key_vault": createIconRenderer(AzureManagementIcon),
+    "tools.azure_kubernetes_service": createIconRenderer(AzureManagementIcon),
+    "tools.azure_network": createIconRenderer(AzureManagementIcon),
+    "tools.azure_resources": createIconRenderer(AzureManagementIcon),
+    "tools.azure_storage": createIconRenderer(AzureManagementIcon),
+    "tools.azure_waf": createIconRenderer(AzureManagementIcon),
     "tools.google_sheets": createIconRenderer(GoogleSheetsIcon),
     "tools.google_docs": createIconRenderer(GoogleDocsIcon),
     "tools.google_drive": createIconRenderer(GoogleDriveIcon),
     "tools.google_api": createIconRenderer(GoogleIcon),
     "tools.google_cloud_logging": createIconRenderer(GoogleCloudLoggingIcon),
     "tools.google_scc": createIconRenderer(GoogleIcon),
+    "tools.google_cloud_iam": createIconRenderer(GoogleIcon),
+    "tools.google_cloud_resource_manager": createIconRenderer(GoogleIcon),
+    "tools.google_cloud_asset": createIconRenderer(GoogleIcon),
+    "tools.google_cloud_api_keys": createIconRenderer(GoogleIcon),
+    "tools.google_cloud_functions": createIconRenderer(GoogleIcon),
+    "tools.google_cloud_run": createIconRenderer(GoogleIcon),
+    "tools.google_kubernetes_engine": createIconRenderer(GoogleIcon),
+    "tools.google_cloud_sql": createIconRenderer(GoogleIcon),
+    "tools.google_cloud_armor": createIconRenderer(GoogleIcon),
+    "tools.google_cloud_storage": createIconRenderer(GoogleIcon),
+    "tools.google_compute_engine": createIconRenderer(GoogleIcon),
     "tools.gmail": createIconRenderer(GmailIcon),
     "tools.google_slides": createIconRenderer(GoogleSlidesIcon),
     "tools.google_forms": createIconRenderer(GoogleFormsIcon),
     "tools.google_directory": createIconRenderer(GoogleIcon),
     "tools.google_reports": createIconRenderer(GoogleIcon),
     "tools.google_alert_center": createIconRenderer(GoogleIcon),
+    "tools.google_chrome_management": createIconRenderer(GoogleIcon),
+    "tools.google_chrome_policy": createIconRenderer(GoogleIcon),
     // Existing vendor marks reused across additional namespaces
     "tools.alertmedia": createIconRenderer(AlertMediaIcon),
     "tools.amazon_s3": createIconRenderer(AwsIcon),
     "tools.ansible": createIconRenderer(AnsibleIcon),
     "tools.aws_boto3": createIconRenderer(AwsIcon),
+    "tools.amazon_ec2": createIconRenderer(AwsIcon),
+    "tools.amazon_ecs": createIconRenderer(AwsIcon),
+    "tools.amazon_eks": createIconRenderer(AwsIcon),
+    "tools.amazon_bedrock": createIconRenderer(AwsIcon),
+    "tools.amazon_guardduty": createIconRenderer(AwsIcon),
+    "tools.amazon_rds": createIconRenderer(AwsIcon),
+    "tools.amazon_redshift": createIconRenderer(AwsIcon),
+    "tools.aws_auto_scaling": createIconRenderer(AwsIcon),
+    "tools.aws_cloudtrail": createIconRenderer(AwsIcon),
+    "tools.aws_config": createIconRenderer(AwsIcon),
+    "tools.aws_identity_center": createIconRenderer(AwsIcon),
+    "tools.aws_organizations": createIconRenderer(AwsIcon),
+    "tools.aws_secrets_manager": createIconRenderer(AwsIcon),
+    "tools.aws_elastic_load_balancing": createIconRenderer(AwsIcon),
+    "tools.aws_iam": createIconRenderer(AwsIcon),
+    "tools.aws_kms": createIconRenderer(AwsIcon),
+    "tools.aws_lambda": createIconRenderer(AwsIcon),
+    "tools.aws_resource_groups_tagging": createIconRenderer(AwsIcon),
+    "tools.aws_waf": createIconRenderer(AwsIcon),
     "tools.exa": createIconRenderer(ExaIcon),
     "tools.linear": createIconRenderer(LinearIcon),
     "tools.notion": createIconRenderer(NotionIcon),
@@ -628,6 +678,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     // New brand marks
     "tools.confluence": createIconRenderer(ConfluenceIcon),
     "tools.cribl": createIconRenderer(CriblIcon),
+    "tools.sysdig": createIconRenderer(SysdigIcon),
     "tools.databricks": createIconRenderer(DatabricksIcon),
     "tools.databricks_sdk": createIconRenderer(DatabricksIcon),
     "tools.google_maps": createIconRenderer(GoogleMapsIcon),
@@ -639,8 +690,19 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.recorded_future": createIconRenderer(RecordedFutureIcon),
     "tools.snowflake": createIconRenderer(SnowflakeIcon),
     "tools.zendesk": createIconRenderer(ZendeskIcon),
+    "tools.flashpoint": createCatalogIconRenderer("flashpoint_mcp"),
+    "tools.gurucul": createCatalogIconRenderer("gurucul", {
+      wrapperClassName: "dark:bg-white",
+    }),
+    "tools.salesforce": createCatalogIconRenderer("salesforce_mcp"),
+    "tools.spycloud": createCatalogIconRenderer("spycloud_mcp"),
     // MCP catalog raster brand marks reused for tool namespaces
     "tools.cloudflare_sdk": createCatalogIconRenderer("cloudflare_mcp"),
+    "tools.cloudflare_waf": createCatalogIconRenderer("cloudflare_mcp"),
+    "tools.cloudflare_accounts": createCatalogIconRenderer("cloudflare_mcp"),
+    "tools.cloudflare_zones": createCatalogIconRenderer("cloudflare_mcp"),
+    "tools.cloudflare_zero_trust": createCatalogIconRenderer("cloudflare_mcp"),
+    "tools.coralogix": createCatalogIconRenderer("coralogix_mcp"),
     "tools.crowdstrike": createCatalogIconRenderer("crowdstrike_falcon_mcp"),
     "tools.falconpy": createCatalogIconRenderer("crowdstrike_falcon_mcp"),
     "tools.elastic_security": createCatalogIconRenderer("elastic_mcp"),
@@ -649,6 +711,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.incident_io": createCatalogIconRenderer("incident_io_mcp"),
     "tools.iru": createCatalogIconRenderer("iru_mcp"),
     "tools.jamf": createCatalogIconRenderer("jamf_mcp"),
+    "tools.opencti": createCatalogIconRenderer("opencti_mcp"),
     "tools.panther": createCatalogIconRenderer("panther_mcp"),
     "tools.rootly": createCatalogIconRenderer("rootly_mcp"),
     "tools.sentinel_one": createCatalogIconRenderer("sentinelone_mcp"),
@@ -657,6 +720,9 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
       "google_cloud_secops_mcp"
     ),
     "tools.rapid7": createCatalogIconRenderer("rapid7_mcp"),
+    "tools.gitlab": createCatalogIconRenderer("gitlab_mcp"),
+    "tools.misp": createCatalogIconRenderer("misp_mcp"),
+    "tools.scanner": createCatalogIconRenderer("scanner_mcp"),
     // Semantic lucide fallbacks (no clean brand mark available)
     "tools.abuseipdb": createColoredLucideRenderer(
       ShieldBan,
@@ -733,6 +799,10 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.leakcheck": createColoredLucideRenderer(
       KeyRound,
       "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+    ),
+    "tools.malwarebazaar": createColoredLucideRenderer(
+      Biohazard,
+      "bg-red-500/10 text-red-600 dark:text-red-400"
     ),
     "tools.openphish": createColoredLucideRenderer(
       FishSymbol,
@@ -988,9 +1058,24 @@ export const providerIcons: Record<
       <ServiceNowIcon {...rest} />
     </div>
   ),
+  workday: ({ className, ...rest }) => (
+    <div className={className}>
+      <WorkdayIcon {...rest} />
+    </div>
+  ),
+  deel: ({ className, ...rest }) => (
+    <div className={className}>
+      <DeelIcon {...rest} />
+    </div>
+  ),
   databricks: ({ className, ...rest }) => (
     <div className={className}>
       <DatabricksIcon {...rest} />
+    </div>
+  ),
+  hubspot: ({ className, ...rest }) => (
+    <div className={className}>
+      <HubSpotIcon {...rest} />
     </div>
   ),
   typesafe: ({ className, iconClassName, ...rest }) => (
@@ -1016,12 +1101,18 @@ export const providerIcons: Record<
       <CriblIcon {...rest} />
     </div>
   ),
+  sysdig: ({ className, ...rest }) => (
+    <div className={className}>
+      <SysdigIcon {...rest} />
+    </div>
+  ),
   proofpoint_threat_protection: ({ className, ...rest }) => (
     <div className={className}>
       <ProofpointIcon {...rest} />
     </div>
   ),
   jamf: createCatalogIconRenderer("jamf_mcp"),
+  coralogix: createCatalogIconRenderer("coralogix_mcp"),
   google_chronicle: createCatalogIconRenderer("google_cloud_secops_mcp"),
   rapid7: createCatalogIconRenderer("rapid7_mcp"),
   zendesk: ({ className, ...rest }) => (
@@ -1156,9 +1247,24 @@ export const secretIcons: Record<
       <ServiceNowIcon {...rest} />
     </div>
   ),
+  workday: ({ className, ...rest }) => (
+    <div className={className}>
+      <WorkdayIcon {...rest} />
+    </div>
+  ),
+  deel: ({ className, ...rest }) => (
+    <div className={className}>
+      <DeelIcon {...rest} />
+    </div>
+  ),
   github: ({ className, ...rest }) => (
     <div className={className}>
       <GitHubIcon {...rest} />
+    </div>
+  ),
+  hubspot: ({ className, ...rest }) => (
+    <div className={className}>
+      <HubSpotIcon {...rest} />
     </div>
   ),
   openai: ({ className, ...rest }) => (
@@ -1214,6 +1320,8 @@ export const secretIcons: Record<
   incident_io: createCatalogIconRenderer("incident_io_mcp"),
   incident_io_alert_source: createCatalogIconRenderer("incident_io_mcp"),
   jamf: createCatalogIconRenderer("jamf_mcp"),
+  coralogix: createCatalogIconRenderer("coralogix_mcp"),
+  opencti: createCatalogIconRenderer("opencti_mcp"),
   iru: createCatalogIconRenderer("iru_mcp"),
   datadog: ({ className, ...rest }) => (
     <div className={className}>
@@ -1341,17 +1449,54 @@ export const secretIcons: Record<
   ),
 }
 
+/**
+ * Find the integration icon for a credential without a dedicated badge.
+ *
+ * Tries the `tools.<secretName>` namespace, then the actions that use the
+ * secret. Generic namespace icons (such as `tools`) are ignored.
+ */
+function resolveSecretActionIconKey(
+  secretName: string,
+  actions: readonly string[]
+): string | undefined {
+  for (const key of [`tools.${secretName}`, ...actions]) {
+    const resolvedKey = resolveIconKey(key)
+    if (resolvedKey?.startsWith("tools.")) {
+      return resolvedKey
+    }
+  }
+  return undefined
+}
+
+/**
+ * Render a credential badge.
+ *
+ * Falls back to the icon of the integration that uses the secret, then to a
+ * generic key icon.
+ */
 export function SecretIcon({
   secretName,
+  actions = [],
   className,
   ...rest
 }: {
   secretName: string
+  actions?: readonly string[]
   className?: string
 }) {
-  const Icon = secretIcons[secretName] ?? secretIcons["default"]
+  const Icon = secretIcons[secretName]
+  if (!Icon) {
+    const actionIconKey = resolveSecretActionIconKey(secretName, actions)
+    if (actionIconKey) {
+      return UDFIcons[actionIconKey]({
+        className: cn("overflow-hidden rounded-sm", className),
+        ...rest,
+      })
+    }
+  }
+  const FallbackIcon = Icon ?? secretIcons["default"]
   return (
-    <Icon
+    <FallbackIcon
       className={cn(
         "flex shrink-0 items-center justify-center overflow-hidden rounded-sm bg-muted p-1",
         className
@@ -2724,6 +2869,25 @@ export function WizIcon({ className, ...rest }: IconProps) {
   )
 }
 
+/** OpenSearch brand mark, from Simple Icons (CC0). */
+export function OpenSearchIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      role="img"
+      viewBox="0 0 24 24"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      {...rest}
+    >
+      <title>OpenSearch</title>
+      <path
+        fill="#005EB8"
+        d="M23.1515 8.8125a.8484.8484 0 0 0-.8484.8485c0 6.982-5.6601 12.6421-12.6421 12.6421a.8485.8485 0 0 0 0 1.6969C17.5802 24 24 17.5802 24 9.661a.8485.8485 0 0 0-.8485-.8485Zm-5.121 5.4375c.816-1.3311 1.6051-3.1058 1.4498-5.5905-.3216-5.1468-4.9832-9.0512-9.3851-8.6281C8.372.1971 6.6025 1.6017 6.7598 4.1177c.0683 1.0934.6034 1.7386 1.473 2.2348.8279.4722 1.8914.7713 3.097 1.1104 1.4563.4096 3.1455.8697 4.4438 1.8265 1.5561 1.1467 2.6198 2.4759 2.2569 4.9606Zm-16.561-9C.6535 6.581-.1355 8.3558.0197 10.8405c.3216 5.1468 4.9832 9.0512 9.385 8.6281 1.7233-.1657 3.4927-1.5703 3.3355-4.0863-.0683-1.0934-.6034-1.7386-1.4731-2.2348-.8278-.4722-1.8913-.7713-3.0969-1.1104-1.4563-.4096-3.1455-.8697-4.4438-1.8265-1.5561-1.1467-2.6198-2.476-2.257-4.9606Z"
+      />
+    </svg>
+  )
+}
+
 export function NotionIcon({ className, ...rest }: IconProps) {
   return (
     <svg
@@ -3075,6 +3239,25 @@ export function CriblIcon({ className, ...rest }: IconProps) {
   )
 }
 
+export function SysdigIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      role="img"
+      viewBox="0 0 64 64"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      {...rest}
+    >
+      <title>Sysdig</title>
+      <image
+        width="64"
+        height="64"
+        href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAABYlBMVEW994u89oq++Iy++Yyj1Xi17YW++Iu48Yej1XeLtWYfKRdZdEG374a69IlpiU0dJhWAqF6LtmYaIhMAAAAFBgNadkJqi04JDAcTGQ6BqF+KtGVpik29+Iuw5oEyQSS/+YyTwWwSFw2HsGMYHxFdekQGBwSIsmS48Idee0W27oW79Im/+oyDrGFzllS89YrA+o13m1cNEQpxlFN3nFgMEAlylVMBAQAFBwSDq2ANEgpVbz4AAQC79YpKYDa27oam2noLDwh1mVbA+40EBQNffEU/Ui4SGA2HsWNwklIJCwZrjE+684k9TywZIRKOumgPFAt0mFW58ohCVzGk1ngbIxN5n1l1mla064RMZDgQFQx6n1lSazwDBAIRFwx9o1x2m1d+pV279Yl4nViy6INSajyw54I0RCaQvGqXxW8lMBttj1ELDgi99ouYxm9ukFGXxm8tOyFtjlCKtWat4n+o3Hz////msphxAAAAAWJLR0R1qGqY+wAAAAlwSFlzAAALEwAACxMBAJqcGAAAAAd0SU1FB+oMAxMoGhIRmlIAAAGkSURBVFjD7ZbnU8IwGIffgICrIESpA60TJ6LiFrfiFlFRceNGcPv/nyktmH6wNOZO/ND32g+/XJ4nTS6XBsAss/5hIbCQl85WTS7MQ4nNjqjsKEUMBjJeWXlFZd6AQHC6quyGDYR3e3B1Tc5AeK+Ia+uMG6DegzFlcDSIJBs3+BqbMKYMUnNLNhs3oNY2jcHW3sFkIGvgpw3I19llGv7agNTn94buHj5Db1+gn8sQHBgcQjyGYAgPj/AYgqFRPcNYQYMsoAzjE1rD5FQhQ1ZADGHFEJ7GqmGGJGSddWHVoDcFUnPzyq5YCCgAXlwS5AZhWc2RFasxwaoKrK2H5YaNTTVvbVv0BNEddQqxXaW/6BXkKUh7+0r2uH/4AEUQjef29IFI8/bDo29eZxETxzk+HtXyJ6eFeHkjnZ1z8BC8iHDxIPkvuXjyI0F8POIcP28x+SLyAMkrmge4vmHjfbd3Gl66TzDxxPCQoniA2GOaic+A9JSieATJ5zQDnzW8vDqFfH9ieEu9s1w1M+D7iFH9ybn2CUxX1QxoD30EDJdEs8wqYn0B9kR0moJsKkIAAAAldEVYdGRhdGU6Y3JlYXRlADIwMjYtMTItMDNUMTk6MzY6MDArMDA6MDDIEEjvAAAAJXRFWHRkYXRlOm1vZGlmeQAyMDI2LTEyLTAzVDE5OjM2OjAwKzAwOjAwuU3wUwAAAABJRU5ErkJggg=="
+      />
+    </svg>
+  )
+}
+
 export function ProofpointIcon({ className, ...rest }: IconProps) {
   return (
     <svg
@@ -3374,6 +3557,91 @@ export function DatabricksIcon({ className, ...rest }: IconProps) {
   )
 }
 
+/** Deel wordmark; the official mark is monochrome with a white variant for dark mode. */
+export function DeelIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 78 27"
+      fill="none"
+      className={className}
+      {...rest}
+    >
+      <path
+        d="M32.9309 26.3952C30.9274 26.3952 29.1412 26.009 27.5722 25.2366C26.0032 24.4642 24.7601 23.3417 23.8428 21.8693C22.9497 20.3727 22.5031 18.5986 22.5031 16.5468C22.5031 14.3985 22.9376 12.5036 23.8066 10.8622C24.6756 9.22083 25.8825 7.95357 27.4274 7.06045C28.9963 6.1432 30.7946 5.68457 32.8223 5.68457C34.9223 5.68457 36.6844 6.1432 38.1086 7.06045C39.5327 7.95357 40.5948 9.24497 41.2948 10.9347C42.019 12.6243 42.369 14.6278 42.3448 16.9451H24.4945V13.5778H39.5568L37.4206 15.1709C37.4206 13.9881 37.2516 12.9502 36.9137 12.0571C36.5999 11.164 36.093 10.4519 35.393 9.92084C34.7171 9.3898 33.8602 9.12428 32.8223 9.12428C31.7602 9.12428 30.8308 9.41394 30.0343 9.99326C29.2377 10.5726 28.6222 11.4174 28.1877 12.5278C27.7532 13.6381 27.536 14.9416 27.536 16.4382C27.536 17.7658 27.7653 18.9124 28.2239 19.8779C28.7067 20.8434 29.3584 21.5796 30.1791 22.0865C31.024 22.5693 31.9533 22.8107 32.9671 22.8107C34.3671 22.8107 35.5258 22.4366 36.443 21.6883C37.3844 20.9158 38.0723 19.9503 38.5068 18.7917L42.5983 21.2538C41.4396 22.9917 40.0275 24.2831 38.362 25.128C36.7206 25.9728 34.9102 26.3952 32.9309 26.3952Z"
+        className="fill-[#1B1B1B] dark:fill-white"
+      />
+      <path
+        d="M54.2042 26.3952C52.2007 26.3952 50.4145 26.009 48.8455 25.2366C47.2765 24.4642 46.0334 23.3417 45.1161 21.8693C44.223 20.3727 43.7764 18.5986 43.7764 16.5468C43.7764 14.3985 44.2109 12.5036 45.0799 10.8622C45.9489 9.22083 47.1558 7.95357 48.7006 7.06045C50.2696 6.1432 52.0679 5.68457 54.0956 5.68457C56.1956 5.68457 57.9577 6.1432 59.3818 7.06045C60.806 7.95357 61.8681 9.24497 62.5681 10.9347C63.2922 12.6243 63.6423 14.6278 63.6181 16.9451H45.7678V13.5778H60.8301L58.6939 15.1709C58.6939 13.9881 58.5249 12.9502 58.187 12.0571C57.8732 11.164 57.3663 10.4519 56.6663 9.92084C55.9904 9.3898 55.1335 9.12428 54.0956 9.12428C53.0335 9.12428 52.1041 9.41394 51.3076 9.99326C50.511 10.5726 49.8955 11.4174 49.461 12.5278C49.0265 13.6381 48.8093 14.9416 48.8093 16.4382C48.8093 17.7658 49.0386 18.9124 49.4972 19.8779C49.98 20.8434 50.6317 21.5796 51.4524 22.0865C52.2972 22.5693 53.2266 22.8107 54.2404 22.8107C55.6404 22.8107 56.799 22.4366 57.7163 21.6883C58.6577 20.9158 59.3456 19.9503 59.7801 18.7917L63.8716 21.2538C62.7129 22.9917 61.3008 24.2831 59.6353 25.128C57.9939 25.9728 56.1835 26.3952 54.2042 26.3952Z"
+        className="fill-[#1B1B1B] dark:fill-white"
+      />
+      <path
+        d="M65.2308 0H70.0826V21.1814C70.0826 22.8952 70.167 24.4642 70.336 25.8883H65.2308V0Z"
+        className="fill-[#1B1B1B] dark:fill-white"
+      />
+      <path
+        d="M0 16.0536C0 8.88282 4.57742 5.69628 9.59667 5.69628C14.1776 5.69628 16.1093 8.60687 16.1093 8.60687V0.00960845H21.0708V21.1967C21.0708 22.9359 21.1306 24.5052 21.252 25.9046H16.1109V23.5265C16.1109 23.5265 14.1423 26.411 9.59829 26.411C4.75405 26.411 0 23.6312 0 16.0536ZM10.8639 22.604C14.3778 22.604 16.6497 19.9295 16.6497 16.0536C16.6497 12.0422 14.3762 9.5032 10.8639 9.5032C7.35158 9.5032 5.16209 11.9168 5.16209 16.0536C5.16209 20.1904 7.4438 22.604 10.8639 22.604Z"
+        className="fill-[#1B1B1B] dark:fill-white"
+      />
+      <path
+        d="M73.2188 21.2539H77.9981V25.8885H73.2188V21.2539Z"
+        className="fill-[#1B1B1B] dark:fill-white"
+      />
+    </svg>
+  )
+}
+
+export function WorkdayIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 4230 2000"
+      fill="none"
+      className={className}
+      {...rest}
+    >
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M2964.3 984.7H2882.5C2866 984.7 2857 993.8 2857 1010.5V1295.8C2825.2 1249.4 2774.1 1223.7 2711.4 1223.7C2567 1223.7 2480.9 1327.9 2480.9 1507.9C2480.9 1687.8 2566.5 1791.9 2710.9 1791.9C2774.9 1791.9 2827.2 1764.9 2859.2 1718.7L2868.2 1759.7C2870.9 1775.1 2881 1782.8 2896.4 1782.8H2964.2C2980.7 1782.8 2989.7 1773.9 2989.7 1757.2V1010.5C2989.8 993.7 2981 984.7 2964.3 984.7ZM2737.9 1692.7C2666.5 1692.7 2619.1 1632.4 2619.1 1523.2V1492.4C2619.1 1383.4 2666.2 1322.9 2737.9 1322.9C2818.3 1322.9 2859.3 1380.7 2859.3 1508C2859.3 1635.3 2818.4 1692.7 2737.9 1692.7Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M3127.7 1377.9C3148.2 1282.9 3235 1223.8 3348.8 1223.8C3494.5 1223.8 3567.3 1299.7 3567.4 1431.9V1757.1C3567.4 1773.6 3558.6 1782.7 3541.9 1782.7H3474.1C3458.7 1782.7 3448.4 1775 3445.9 1759.6L3438.2 1718.6C3406.4 1764.8 3353.9 1791.8 3288.8 1791.8C3180.2 1791.8 3108.8 1727.3 3108.8 1627.1C3108.8 1510.2 3190.6 1449.9 3363.2 1449.9H3434.6V1429.3C3434.6 1358.6 3405.1 1322.6 3349 1322.6C3304.2 1322.6 3278.7 1341.9 3265.9 1383.1C3260.7 1399.9 3251.7 1406.2 3237.7 1406.2H3150.7C3132.9 1406.2 3123.9 1394.7 3127.7 1377.9ZM3326 1692.8C3391.1 1692.8 3434.6 1653.2 3434.6 1558V1540H3368.1C3287.5 1540 3246.8 1567 3246.7 1622.2C3246.8 1665.9 3278.7 1692.8 3326 1692.8Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        d="M164.7 1782.9C149.4 1782.9 140.4 1776.5 135.4 1761.1C75.1999 1594.1 34.3999 1428.2 -7.31945e-05 1261.2C-3.90007 1244.5 3.79993 1232.9 21.5999 1232.9H104.7C120.1 1232.9 130.2 1240.6 132.9 1254.7C154.5 1373 180.2 1495 214.7 1614.6L314.3 1254.7C318.1 1240.6 328.3 1232.9 343.6 1232.9H456.1C471.4 1232.9 481.6 1240.6 485.4 1254.7L585 1614.6C619.5 1495.1 645.2 1373 666.8 1254.7C669.3 1240.6 679.7 1232.9 695 1232.9H778.1C795.9 1232.9 803.5 1244.4 799.7 1261.2C765.3 1428.2 724.5 1594.1 664.3 1761.1C659.1 1776.5 650.3 1782.9 635 1782.9H541.4C527.4 1782.9 515.9 1776.5 512.1 1761.1L399.7 1365.2L287.3 1761.1C283.5 1776.5 272 1782.9 258 1782.9H164.7Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M1131.8 1224C975.9 1224 867.3 1337.1 867.3 1508C867.3 1678.9 975.9 1792 1131.8 1792C1287.7 1792 1396.3 1677.6 1396.3 1508C1396.3 1338.4 1287.7 1224 1131.8 1224ZM1258.2 1523.3C1258.2 1636.4 1208.4 1700.7 1131.8 1700.7C1055.2 1700.7 1005.4 1636.4 1005.4 1523.3V1492.5C1005.4 1379.4 1055.2 1315.1 1131.8 1315.1C1208.4 1315.1 1258.2 1379.4 1258.2 1492.5V1523.3Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        d="M3854.1 1771.1C3772.3 1631.1 3701.6 1451.3 3657 1261.2C3653.2 1243.1 3662.2 1232.9 3680.1 1233H3763.2C3778.5 1233 3788.8 1240.7 3791.3 1256.1C3818.1 1389.8 3860.3 1519.6 3913.9 1627.5C3961.2 1509.2 4004.7 1385.9 4027.7 1256.1C4030.3 1240.7 4040.5 1233 4055.8 1233H4141.4C4159.2 1233 4168.2 1244.6 4163 1262.5C4104.2 1497.7 4019.9 1701.9 3947.1 1858.7C3899.8 1960.2 3844.8 2000.1 3745.2 2000.1C3726.1 2000.1 3705.8 1996.2 3689.1 1992.4C3673.8 1988.6 3667.5 1978.2 3667.5 1964.1V1902.4C3667.5 1884.4 3677.9 1877.9 3695.7 1883.1C3711 1886.9 3726.3 1889.4 3740.3 1889.4C3799.1 1889.4 3819.6 1850.9 3854.1 1771.1Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        d="M1641.8 1302.3C1669.9 1257.2 1719.7 1226.4 1777.2 1226.4C1798.9 1226.4 1818 1231.6 1833.4 1243.2C1838.6 1247.1 1842.4 1252.3 1842.4 1260V1335.9C1842.4 1353.8 1834.8 1359 1815.6 1351.3C1800 1344.7 1784.7 1342.2 1766.9 1342.2C1689.1 1342.2 1644.3 1397.5 1644.3 1477.3L1644.4 1757.5C1644.4 1774 1635.6 1782.9 1618.9 1782.9H1536.9C1520.4 1782.9 1511.4 1774.1 1511.4 1757.3L1511.3 1258.6C1511.3 1242.1 1520.1 1233 1536.8 1233H1604.6C1621.3 1233 1630.3 1242 1632.8 1256.1L1641.8 1302.3Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        d="M2408.5 1752.2C2352.4 1636.6 2298.7 1556.9 2223.3 1483.6L2399.7 1265.1C2412.5 1247 2406.2 1232.9 2385.7 1232.9H2293.8C2281 1232.9 2269.5 1237.9 2261.8 1247L2082.9 1475.7V1010.6C2082.9 993.8 2073.9 984.8 2057.2 984.8H1975.4C1958.9 984.8 1949.9 993.9 1949.9 1010.6V1757.3C1949.9 1773.9 1958.7 1782.9 1975.4 1782.9H2057.2C2073.7 1782.9 2082.7 1774 2082.7 1757.3L2082.9 1505.5C2162.1 1582.5 2217 1664.7 2262.9 1767.5C2268.1 1776.6 2280.7 1782.9 2293.5 1782.9H2394.4C2414.8 1783 2418.7 1772.8 2408.5 1752.2Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        d="M1172.8 522C1423.4 271 1756.8 132.8 2111.6 132.8C2465.7 132.8 2798.7 270.7 3049.1 521.1C3192.3 664.3 3298.6 834.4 3363.5 1020.1C3366.3 1028.1 3373.7 1033.4 3382.2 1033.4H3480.6C3494 1033.4 3503.7 1020.4 3499.5 1007.6C3429.4 791.1 3308.5 592.8 3143 427.2C2867.6 151.7 2501.3 0 2111.8 0C1721.6 0 1354.6 152 1078.9 428.1C913.7 593.5 793.2 791.5 723.3 1007.5C719.2 1020.3 728.8 1033.3 742.3 1033.3H840.7C849.2 1033.3 856.6 1027.9 859.4 1020C924 834.9 1030 665 1172.8 522Z"
+        fill="#FC5B05"
+      />
+    </svg>
+  )
+}
+
 export function SnowflakeIcon({ className, ...rest }: IconProps) {
   return (
     <svg role="img" viewBox="0 0 54.26 51.02" className={className} {...rest}>
@@ -3387,6 +3655,42 @@ export function SnowflakeIcon({ className, ...rest }: IconProps) {
         fill="#29B5E8"
         fillRule="evenodd"
         d="M54.259,3.197 C54.259,4.94 53.082,6.394 51.116,6.394 C49.163,6.394 48,4.926 48,3.197 C48,1.455 49.163,0 51.116,0 C53.082,0 54.259,1.455 54.259,3.197 L54.259,3.197 Z M53.635,3.197 C53.635,1.716 52.639,0.59 51.116,0.59 C49.62,0.59 48.623,1.66 48.623,3.197 C48.623,4.665 49.62,5.804 51.116,5.804 C52.639,5.804 53.635,4.679 53.635,3.197 L53.635,3.197 Z M49.883,1.756 L51.226,1.756 C51.96,1.756 52.444,2.154 52.444,2.772 C52.444,3.156 52.251,3.444 51.96,3.622 L52.486,4.377 L52.486,4.528 L51.725,4.528 L51.212,3.801 L50.617,3.801 L50.617,4.528 L49.883,4.528 L49.883,1.756 Z M51.212,2.429 L50.617,2.429 L50.617,3.156 L51.212,3.156 C51.489,3.156 51.669,3.032 51.669,2.799 C51.669,2.552 51.503,2.429 51.212,2.429 L51.212,2.429 Z"
+      />
+    </svg>
+  )
+}
+
+/**
+ * Icon keys of the integration logos, such as `tools.slack`, sorted by name.
+ * Integrations that share a logo are listed once, under the first key.
+ */
+export function getLogoIconKeys(): string[] {
+  const seen = new Set<unknown>()
+  return Object.keys(UDFIcons)
+    .filter((key) => key.startsWith("tools.") && key.split(".").length === 2)
+    .sort()
+    .filter((key) => {
+      const renderer: IconRenderer = UDFIcons[key]
+      const source = renderer.source ?? renderer
+      if (seen.has(source)) {
+        return false
+      }
+      seen.add(source)
+      return true
+    })
+}
+
+export function HubSpotIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      className={className}
+      {...rest}
+    >
+      <path
+        fill="#FF7A59"
+        d="M18.164 7.93V5.084a2.198 2.198 0 001.267-1.978v-.067A2.2 2.2 0 0017.238.845h-.067a2.2 2.2 0 00-2.193 2.193v.067a2.196 2.196 0 001.252 1.973l.013.006v2.852a6.22 6.22 0 00-2.969 1.31l.012-.01-7.828-6.095A2.497 2.497 0 104.3 4.656l-.012.006 7.697 5.991a6.176 6.176 0 00-1.038 3.446c0 1.343.425 2.588 1.147 3.607l-.013-.02-2.342 2.343a1.968 1.968 0 00-.58-.095h-.002a2.033 2.033 0 102.033 2.033 1.978 1.978 0 00-.1-.595l.005.014 2.317-2.317a6.247 6.247 0 104.782-11.134l-.036-.005zm-.964 9.378a3.206 3.206 0 113.215-3.207v.002a3.206 3.206 0 01-3.207 3.207z"
       />
     </svg>
   )

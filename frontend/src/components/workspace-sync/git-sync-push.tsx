@@ -27,8 +27,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
-import { ToastAction } from "@/components/ui/toast"
+import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/use-toast"
 import {
   useWorkspaceSyncBranchTarget,
@@ -44,6 +43,7 @@ import {
   GitSyncPreviewButton,
   GitSyncPreviewEmpty,
 } from "@/components/workspace-sync/git-sync-change-list"
+import { GitSyncSchedulesToggle } from "@/components/workspace-sync/git-sync-schedules-toggle"
 import {
   PackageSummary,
   usePackageSelection,
@@ -55,11 +55,11 @@ import {
   getWorkspaceSyncPushOutcome,
   type WorkspaceSyncPushMode,
 } from "@/components/workspace-sync/push-target-policy"
+import { SyncOperationIndicator } from "@/components/workspace-sync/sync-operation-status"
 import {
   useWorkspacePackage,
   WORKSPACE_SYNC_PACKAGE_QUERY_KEY,
 } from "@/components/workspace-sync/use-workspace-package"
-import { WorkspacePushExplanation } from "@/components/workspace-sync/workspace-push-explanation"
 import { SyncOperationWaitCancelled } from "@/hooks/use-sync-operation"
 import {
   useWorkspaceSyncExport,
@@ -99,6 +99,7 @@ export function GitSyncPushTab({
 
   const [message, setMessage] = useState("Export workspace config")
   const [mode, setMode] = useState<WorkspaceSyncPushMode>("pull-request")
+  const [includeSchedules, setIncludeSchedules] = useState(false)
   const [previewRequested, setPreviewRequested] = useState(false)
 
   // Scoped to the repository so a reconnect never restores another repo's branch.
@@ -113,6 +114,10 @@ export function GitSyncPushTab({
   const targetBranch = branch.trim()
   // A new branch does not exist yet, so compare against the base branch.
   const compareRef = isCreatingBranch ? baseBranch : targetBranch || undefined
+  // An empty repository has no branch to compare against, even when the
+  // connection pins one, so preview stays off.
+  const repoIsEmpty =
+    !branchesIsLoading && !branchesError && repoBranches?.length === 0
   // The managed resources source pushes its package. Its include file is read
   // from the same ref the push compares against.
   const {
@@ -122,7 +127,7 @@ export function GitSyncPushTab({
     workspacePackageError,
   } = useWorkspacePackage(workspaceId, {
     ref: compareRef,
-    enabled: Boolean(compareRef),
+    enabled: Boolean(compareRef) && !repoIsEmpty,
   })
   const sourcePackage = isSource ? workspacePackage : undefined
   const {
@@ -151,7 +156,8 @@ export function GitSyncPushTab({
       branch: targetBranch,
       create_pr: outcome.createPr,
       pr_base_branch: baseBranch,
-      include_schedules: false,
+      // Package projections never carry schedules.
+      include_schedules: !isSource && includeSchedules,
       // `null` keeps the include file already on the branch.
       ...(isSource ? { package_include: packageInclude } : {}),
     },
@@ -200,17 +206,20 @@ export function GitSyncPushTab({
     mode,
     message,
     packageIncludeKey,
+    includeSchedules,
   ])
+  const previewDisabled =
+    !compareRef || repoIsEmpty || workspacePackageIsFetching
   function handlePreview() {
-    if (
-      !compareRef ||
-      workspacePackageIsFetching ||
-      targetBranch === "" ||
-      message.trim() === ""
-    )
-      return
+    if (previewDisabled || targetBranch === "" || message.trim() === "") return
     setPreviewRequested(true)
     refetchPreview()
+  }
+
+  function openPushConfirmation() {
+    if (!pushDisabled) {
+      setConfirmOpen(true)
+    }
   }
 
   async function handlePush() {
@@ -244,18 +253,19 @@ export function GitSyncPushTab({
         description: sourcePackage
           ? "No customer workspace changed. Merge it, then cut a release and deploy it from Admin, Managed Workspaces."
           : (result.commit.message ?? result.commit.sha ?? undefined),
-        action: prUrl ? (
-          <ToastAction
-            asChild
-            altText={`Open ${reviewRequest}`}
-            className="gap-1.5"
-          >
-            <a href={prUrl} target="_blank" rel="noopener noreferrer">
-              View {reviewRequestShort}
-              <ExternalLinkIcon className="size-3.5" />
-            </a>
-          </ToastAction>
-        ) : undefined,
+        action: prUrl
+          ? {
+              "aria-label": `Open ${reviewRequest}`,
+              className: "gap-1.5",
+              children: (
+                <>
+                  View {reviewRequestShort}
+                  <ExternalLinkIcon className="size-3.5" />
+                </>
+              ),
+              href: prUrl,
+            }
+          : undefined,
       })
     } catch (error) {
       if (error instanceof SyncOperationWaitCancelled) return
@@ -272,8 +282,8 @@ export function GitSyncPushTab({
   return (
     <>
       <div className="flex flex-1 flex-col">
-        <div className="px-4 py-3">
-          {sourcePackage ? (
+        {sourcePackage && (
+          <div className="px-4 py-3">
             <PackageSummary
               workspacePackage={sourcePackage}
               selected={packageSelection}
@@ -281,10 +291,8 @@ export function GitSyncPushTab({
               disabled={exportWorkspaceIsPending}
               onApply={setPackageSelection}
             />
-          ) : (
-            <WorkspacePushExplanation />
-          )}
-        </div>
+          </div>
+        )}
         {workspacePackageError && (
           <GitSyncNotice tone="error">
             Could not read the managed resources package:{" "}
@@ -304,6 +312,12 @@ export function GitSyncPushTab({
           <GitSyncNotice tone="warning">
             Pushing to {blockedBranch} directly is off. Pick or create another
             branch.
+          </GitSyncNotice>
+        )}
+        {repoIsEmpty && (
+          <GitSyncNotice tone="warning">
+            This repository has no commits yet. Add a first commit to it, such
+            as a README, then preview the push.
           </GitSyncNotice>
         )}
         {previewError && (
@@ -348,59 +362,88 @@ export function GitSyncPushTab({
                 : `Preview to skim what this push includes, compared with ${compareRef ?? "the branch"}.`
             }
             isLoading={previewIsLoading}
-            disabled={!compareRef || workspacePackageIsFetching}
+            disabled={previewDisabled}
             onPreview={() => void handlePreview()}
           />
         )}
       </div>
 
-      <GitSyncActionBar label="Push actions">
-        <span className="text-xs text-muted-foreground">Into</span>
-        <GitSyncBranchPicker
-          branches={repoBranches}
-          branch={targetBranch}
-          isCreatingBranch={isCreatingBranch}
-          baseBranch={baseBranch}
-          isLoading={branchesIsLoading}
-          hasError={Boolean(branchesError)}
-          disabled={exportWorkspaceIsPending}
-          placement="footer"
-          className="w-80 shrink-0"
-          onCreateBranch={createBranch}
-          onSelectBranch={selectBranch}
-        />
-        <Input
+      <GitSyncActionBar
+        label="Push actions"
+        toolbar={
+          <>
+            <GitSyncBranchPicker
+              branches={repoBranches}
+              branch={targetBranch}
+              isCreatingBranch={isCreatingBranch}
+              baseBranch={baseBranch}
+              isLoading={branchesIsLoading}
+              hasError={Boolean(branchesError)}
+              disabled={exportWorkspaceIsPending}
+              placement="footer"
+              className="w-auto max-w-72 shrink-0"
+              onCreateBranch={createBranch}
+              onSelectBranch={selectBranch}
+            />
+            {!sourcePackage && (
+              <GitSyncSchedulesToggle
+                direction="push"
+                include={includeSchedules}
+                disabled={exportWorkspaceIsPending}
+                onIncludeChange={setIncludeSchedules}
+              />
+            )}
+          </>
+        }
+        actions={
+          <>
+            <SyncOperationIndicator workspaceId={workspaceId} />
+            {visiblePreview && (
+              <GitSyncPreviewButton
+                hasPreview
+                isLoading={previewIsLoading}
+                disabled={previewDisabled}
+                onPreview={() => void handlePreview()}
+              />
+            )}
+            <PushSplitButton
+              label={getPushButtonLabel({
+                isPackage: Boolean(sourcePackage),
+                isBlocked,
+                isPending: exportWorkspaceIsPending,
+                createPr: outcome.createPr,
+                targetBranch,
+                reviewRequestShort,
+              })}
+              mode={mode}
+              onModeChange={setMode}
+              isPending={exportWorkspaceIsPending}
+              disabled={pushDisabled}
+              menuDisabled={isBlocked || exportWorkspaceIsPending}
+              reviewRequest={reviewRequest}
+              reviewRequestShort={reviewRequestShort}
+              onPush={openPushConfirmation}
+            />
+          </>
+        }
+      >
+        <Textarea
           aria-label="Commit message"
           placeholder="Commit message"
           value={message}
           onChange={(event) => setMessage(event.target.value)}
-          className="h-8 min-w-48 flex-1"
-        />
-        {visiblePreview && (
-          <GitSyncPreviewButton
-            hasPreview
-            isLoading={previewIsLoading}
-            disabled={!compareRef || workspacePackageIsFetching}
-            onPreview={() => void handlePreview()}
-          />
-        )}
-        <PushSplitButton
-          label={getPushButtonLabel({
-            isPackage: Boolean(sourcePackage),
-            isBlocked,
-            isPending: exportWorkspaceIsPending,
-            createPr: outcome.createPr,
-            targetBranch,
-            reviewRequestShort,
-          })}
-          mode={mode}
-          onModeChange={setMode}
-          isPending={exportWorkspaceIsPending}
-          disabled={pushDisabled}
-          menuDisabled={isBlocked || exportWorkspaceIsPending}
-          reviewRequest={reviewRequest}
-          reviewRequestShort={reviewRequestShort}
-          onPush={() => setConfirmOpen(true)}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              (event.metaKey || event.ctrlKey) &&
+              !pushDisabled
+            ) {
+              event.preventDefault()
+              openPushConfirmation()
+            }
+          }}
+          className="min-h-[52px] max-h-40 resize-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none focus-visible:ring-0 [field-sizing:content]"
+          rows={2}
         />
       </GitSyncActionBar>
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
@@ -415,6 +458,7 @@ export function GitSyncPushTab({
                 targetBranch,
                 baseBranch,
                 reviewRequest,
+                includeSchedules,
               })}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -492,7 +536,11 @@ function PushSplitButton({
             <ChevronDownIcon className="size-3.5" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" side="top" className="w-72">
+        <DropdownMenuContent
+          align="end"
+          side="top"
+          className="w-72 max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
+        >
           <DropdownMenuRadioGroup
             value={mode}
             onValueChange={(value) =>
@@ -597,6 +645,7 @@ function getPushConfirmation({
   targetBranch,
   baseBranch,
   reviewRequest,
+  includeSchedules,
 }: {
   isPackage: boolean
   createPr: boolean
@@ -604,14 +653,22 @@ function getPushConfirmation({
   targetBranch: string
   baseBranch: string | undefined
   reviewRequest: string
+  includeSchedules: boolean
 }): string {
   const files = `${fileCount} changed ${fileCount === 1 ? "file" : "files"}`
   const subject = isPackage ? `the package (${files})` : files
   const commit = `This commits ${subject} to ${targetBranch}`
-  if (createPr) {
-    return `${commit} and opens a ${reviewRequest} into ${baseBranch ?? "the base branch"}.`
+  const target = createPr
+    ? `${commit} and opens a ${reviewRequest} into ${baseBranch ?? "the base branch"}.`
+    : `${commit} without a ${reviewRequest}.`
+  // Packages never carry schedules, so there is no choice to restate.
+  if (isPackage) {
+    return target
   }
-  return `${commit} without a ${reviewRequest}.`
+  const schedules = includeSchedules
+    ? "Workflow schedules are included."
+    : "Workflow schedules are excluded."
+  return `${target} ${schedules}`
 }
 
 function getPushToastTitle({

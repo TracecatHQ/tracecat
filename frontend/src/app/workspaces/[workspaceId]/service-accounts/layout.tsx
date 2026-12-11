@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Service accounts | Workspace",
+  title: "Workspace › Service accounts",
 }
 
 export default function WorkspaceServiceAccountsLayout({

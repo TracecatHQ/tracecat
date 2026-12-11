@@ -36,7 +36,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogBody,
@@ -46,12 +45,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
 import { GitSyncActionBar } from "@/components/workspace-sync/git-sync-action-bar"
 import {
@@ -63,6 +56,7 @@ import {
   GitSyncPreviewEmpty,
 } from "@/components/workspace-sync/git-sync-change-list"
 import { GitSyncCommitPicker } from "@/components/workspace-sync/git-sync-commit-picker"
+import { GitSyncSchedulesToggle } from "@/components/workspace-sync/git-sync-schedules-toggle"
 import {
   CatalogMappingRequirements,
   catalogMappingSelections,
@@ -77,6 +71,7 @@ import {
   getWorkspaceSyncResourceAbbr,
   getWorkspaceSyncResourceLabel,
 } from "@/components/workspace-sync/resource-metadata"
+import { SyncOperationIndicator } from "@/components/workspace-sync/sync-operation-status"
 import { SyncOperationWaitCancelled } from "@/hooks/use-sync-operation"
 import { useWorkflowSync } from "@/hooks/use-workspace-sync"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -442,48 +437,62 @@ export function GitSyncPullTab({
         )}
       </div>
 
-      <GitSyncActionBar label="Pull actions">
-        <span className="text-xs text-muted-foreground">From</span>
-        <GitSyncCommitPicker
-          commits={commits}
-          commitSha={effectivePullSha}
-          isLoading={commitsIsLoading}
-          hasError={Boolean(commitsError)}
-          disabled={pullWorkflowsIsPending}
-          side="top"
-          className="w-[26rem] max-w-full"
-          onSelectCommit={setSelectedCommitSha}
-        />
-        <OverwriteSchedules
-          checked={syncSchedules}
-          disabled={pullWorkflowsIsPending}
-          onCheckedChange={setSyncSchedules}
-        />
-        <span className="flex-1" />
-        {(showPreview || pullResult) && (
-          <GitSyncPreviewButton
-            hasPreview
-            isLoading={isPreviewing}
-            disabled={
-              pullWorkflowsIsPending || commitsIsLoading || !effectivePullSha
-            }
-            onPreview={() => void handlePreviewPull()}
+      <GitSyncActionBar
+        label="Pull actions"
+        toolbar={
+          <GitSyncSchedulesToggle
+            direction="pull"
+            include={syncSchedules}
+            disabled={pullWorkflowsIsPending}
+            onIncludeChange={setSyncSchedules}
           />
-        )}
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => setConfirmOpen(true)}
-          disabled={pullWorkflowsIsPending || !canApplyPull}
-          className="shrink-0 gap-1.5"
-        >
-          {isApplying ? (
-            <Loader2Icon className="size-4 animate-spin" />
-          ) : (
-            <ArrowDownIcon className="size-4" />
-          )}
-          {getPullButtonLabel({ isApplying, workspaceName })}
-        </Button>
+        }
+        actions={
+          <>
+            <SyncOperationIndicator workspaceId={workspaceId} />
+            {(showPreview || pullResult) && (
+              <GitSyncPreviewButton
+                hasPreview
+                isLoading={isPreviewing}
+                disabled={
+                  pullWorkflowsIsPending ||
+                  commitsIsLoading ||
+                  !effectivePullSha
+                }
+                onPreview={() => void handlePreviewPull()}
+              />
+            )}
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setConfirmOpen(true)}
+              disabled={pullWorkflowsIsPending || !canApplyPull}
+              className="shrink-0 gap-1.5"
+            >
+              {isApplying ? (
+                <Loader2Icon className="size-4 animate-spin" />
+              ) : (
+                <ArrowDownIcon className="size-4" />
+              )}
+              {getPullButtonLabel({ isApplying, workspaceName })}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex min-w-0 items-center">
+          <span className="shrink-0 px-3 text-xs text-muted-foreground">
+            From
+          </span>
+          <GitSyncCommitPicker
+            commits={commits}
+            commitSha={effectivePullSha}
+            isLoading={commitsIsLoading}
+            hasError={Boolean(commitsError)}
+            disabled={pullWorkflowsIsPending}
+            className="min-w-0 flex-1 border-0 bg-transparent"
+            onSelectCommit={setSelectedCommitSha}
+          />
+        </div>
       </GitSyncActionBar>
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
@@ -511,48 +520,6 @@ export function GitSyncPullTab({
         </AlertDialogContent>
       </AlertDialog>
     </>
-  )
-}
-
-/** Overwrite schedules checkbox; what it overwrites is in the tooltip. */
-function OverwriteSchedules({
-  checked,
-  disabled,
-  onCheckedChange,
-}: {
-  checked: boolean
-  disabled: boolean
-  onCheckedChange: (checked: boolean) => void
-}) {
-  return (
-    <span className="flex shrink-0 items-center gap-1.5">
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox
-          checked={checked}
-          onCheckedChange={(value) => onCheckedChange(value === true)}
-          disabled={disabled}
-        />
-        Overwrite schedules
-      </label>
-      <TooltipProvider delayDuration={150}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label="About overwriting schedules"
-              className="flex text-muted-foreground hover:text-foreground"
-            >
-              <InfoIcon className="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-64">
-            {checked
-              ? "Existing resources with matching IDs are overwritten, including their schedules."
-              : "Existing resources with matching IDs are overwritten. Schedules are preserved."}
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    </span>
   )
 }
 
@@ -668,7 +635,6 @@ function PullPreview({
         candidate.store_id === storeMappings[requirement.source_store]
     )
   ).length
-  const librarySkillInstalls = result.library_skill_installs ?? []
   const resourceDiffs = result.resource_diffs ?? []
   const resources = getPreviewResources(result)
   const matchedNames = [
@@ -759,19 +725,6 @@ function PullPreview({
           </button>
         </div>
       )}
-      {librarySkillInstalls.length > 0 && (
-        <div
-          role="status"
-          className="flex items-center gap-2 border-b px-5 py-2.5 text-xs text-muted-foreground"
-        >
-          <InfoIcon className="size-3.5 shrink-0" />
-          <span>
-            Pulling installs {librarySkillInstalls.length}{" "}
-            {librarySkillInstalls.length === 1 ? "skill" : "skills"} from the
-            skills library: {librarySkillInstalls.join(", ")}.
-          </span>
-        </div>
-      )}
       {/* Validation may fail after comparison; keep computed changes visible. */}
       {(result.success || resourceDiffs.length > 0 || (diffCount ?? 0) > 0) && (
         <GitSyncChangeList
@@ -791,6 +744,12 @@ function PullPreview({
       )}
       {result.diagnostics.length > 0 && (
         <PullDiagnostics diagnostics={result.diagnostics} />
+      )}
+      {(result.warnings ?? []).length > 0 && (
+        <PullDiagnostics
+          diagnostics={result.warnings ?? []}
+          heading="To fix after pulling"
+        />
       )}
       {matchCount + storeMappingRequirements.length > 0 && (
         <MatchesDialog
@@ -959,13 +918,15 @@ function MatchesDialog({
  */
 function PullDiagnostics({
   diagnostics,
+  heading = "Needs attention",
 }: {
   diagnostics: PullResult["diagnostics"]
+  heading?: string
 }) {
   return (
     <div className="flex flex-col">
       <div className="flex h-9 items-center gap-1.5 border-b bg-muted/40 px-5 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">Needs attention</span>
+        <span className="font-medium text-foreground">{heading}</span>
         <span aria-hidden>·</span>
         <span>
           {diagnostics.length} {diagnostics.length === 1 ? "issue" : "issues"}
@@ -981,13 +942,26 @@ function PullDiagnostics({
               diagnostic.message,
               index,
             ].join(":")}
-            className="flex min-h-11 items-center gap-2.5 border-b px-5 py-2 text-sm"
+            className="flex min-h-9 items-center gap-2.5 border-b px-5 py-1.5 text-xs"
           >
             <AlertTriangleIcon className="size-3.5 shrink-0 text-amber-600" />
-            <span className="w-56 shrink-0 truncate font-medium">
-              {diagnostic.workflow_title || diagnostic.workflow_path}
+            <span className="flex w-56 shrink-0 flex-col">
+              <span className="truncate font-medium">
+                {diagnostic.workflow_title || diagnostic.workflow_path}
+              </span>
+              {diagnostic.workflow_title && diagnostic.workflow_path ? (
+                <span
+                  className="truncate text-[11px] text-muted-foreground"
+                  title={diagnostic.workflow_path}
+                >
+                  {diagnostic.workflow_path}
+                </span>
+              ) : null}
             </span>
-            <span className="min-w-0 flex-1 text-muted-foreground">
+            <span
+              className="line-clamp-2 min-w-0 flex-1 text-muted-foreground"
+              title={diagnostic.message}
+            >
               {diagnostic.message}
             </span>
             <Badge
@@ -1046,17 +1020,14 @@ function PullResultSummary({
             ` · ${pulledAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}
         </span>
       </div>
-      {(result.library_skill_installs ?? []).length > 0 && (
-        <div className="flex items-center gap-2 border-b px-5 py-2.5 text-xs text-muted-foreground">
-          <InfoIcon className="size-3.5 shrink-0" />
-          <span>
-            Installed from the skills library:{" "}
-            {(result.library_skill_installs ?? []).join(", ")}.
-          </span>
-        </div>
-      )}
       {result.diagnostics.length > 0 && (
         <PullDiagnostics diagnostics={result.diagnostics} />
+      )}
+      {(result.warnings ?? []).length > 0 && (
+        <PullDiagnostics
+          diagnostics={result.warnings ?? []}
+          heading="To fix after pulling"
+        />
       )}
       {resourceCounts.length > 0 && (
         <>

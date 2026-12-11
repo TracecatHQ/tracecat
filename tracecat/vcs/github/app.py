@@ -51,7 +51,7 @@ class GitHubAppService(BaseOrgService):
     # ============================================================================
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:update")
+    @require_scope("org:vcs:update")
     async def register_app(
         self,
         app_id: str,
@@ -104,7 +104,7 @@ class GitHubAppService(BaseOrgService):
             tags={"purpose": "github-app", "provider": "github"},
         )
 
-        await secrets_service.create_org_secret(secret_create)
+        await secrets_service._create_org_secret(secret_create)
 
         # Create config with basic info (no installation_id yet)
         config = GitHubAppConfig(
@@ -123,7 +123,7 @@ class GitHubAppService(BaseOrgService):
         return config
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:update")
+    @require_scope("org:vcs:update")
     async def register_existing_app(
         self,
         app_id: str,
@@ -199,6 +199,11 @@ class GitHubAppService(BaseOrgService):
         except TracecatNotFoundError:
             return GitHubAppSecretState.MISSING, None, None
 
+        if secret.type != SecretType.GITHUB_APP:
+            raise GitHubAppError(
+                "Stored secret 'github-app-credentials' is not a GitHub App secret."
+            )
+
         try:
             decrypted_keys = secrets_service.decrypt_keys(secret.encrypted_keys)
             key_dict = {kv.key: kv.value.get_secret_value() for kv in decrypted_keys}
@@ -214,7 +219,7 @@ class GitHubAppService(BaseOrgService):
         return GitHubAppSecretState.VALID, secret, credentials
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:update")
+    @require_scope("org:vcs:update")
     async def update_github_app_credentials(
         self,
         app_id: str | None = None,
@@ -272,7 +277,7 @@ class GitHubAppService(BaseOrgService):
             webhook_secret=updated_credentials.webhook_secret,
             client_id=updated_credentials.client_id,
         )
-        await secrets_service.update_org_secret(secret, secret_update)
+        await secrets_service._update_org_secret(secret=secret, params=secret_update)
 
         # Create config with basic info
         config = GitHubAppConfig(
@@ -291,7 +296,7 @@ class GitHubAppService(BaseOrgService):
         return config
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:update")
+    @require_scope("org:vcs:update")
     async def save_github_app_credentials(
         self,
         app_id: str,
@@ -346,7 +351,9 @@ class GitHubAppService(BaseOrgService):
                     webhook_secret=webhook_secret,
                     client_id=client_id,
                 )
-                await secrets_service.update_org_secret(secret, secret_update)
+                await secrets_service._update_org_secret(
+                    secret=secret, params=secret_update
+                )
                 config = GitHubAppConfig(
                     installation_id=0,
                     app_id=app_id,
@@ -379,7 +386,7 @@ class GitHubAppService(BaseOrgService):
         raise GitHubAppError("Failed to save GitHub App credentials")
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:delete")
+    @require_scope("org:vcs:delete")
     async def delete_github_app_credentials(self) -> None:
         """Delete GitHub App credentials for the organization.
 
@@ -388,10 +395,12 @@ class GitHubAppService(BaseOrgService):
         """
         try:
             secrets_service = SecretsService(session=self.session, role=self.role)
-            secret = await secrets_service.get_org_secret_by_name(
-                "github-app-credentials"
-            )
-            await secrets_service.delete_org_secret(secret)
+            secret = await secrets_service._get_github_app_org_secret()
+            if secret.type != SecretType.GITHUB_APP:
+                raise GitHubAppError(
+                    "Stored secret 'github-app-credentials' is not a GitHub App secret."
+                )
+            await secrets_service._delete_org_secret(secret)
             self.logger.info("Deleted GitHub App credentials")
         except TracecatNotFoundError as e:
             self.logger.error("Failed to delete GitHub App credentials", error=str(e))
@@ -403,6 +412,7 @@ class GitHubAppService(BaseOrgService):
             raise GitHubAppError("Failed to delete GitHub App credentials") from e
 
     @requires_entitlement(Entitlement.GIT_SYNC)
+    @require_scope("org:vcs:read")
     async def get_github_app_credentials_status(self) -> dict[str, Any]:
         """Get the status of GitHub App credentials.
 
@@ -455,7 +465,7 @@ class GitHubAppService(BaseOrgService):
                 }
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:read")
+    @require_scope("org:vcs:read")
     async def get_github_app_credentials(self) -> GitHubAppCredentials:
         """Retrieve GitHub App credentials from organization secret.
 
@@ -565,7 +575,7 @@ class GitHubAppService(BaseOrgService):
             gh_integration.close()
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("workspace:update")
+    @require_scope("workspace_sync:read", "workspace_sync:update", require_all=False)
     async def list_accessible_repositories(self) -> list[GitHubAppRepository]:
         """List repositories granted to the configured GitHub App installation.
 

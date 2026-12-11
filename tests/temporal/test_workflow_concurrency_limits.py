@@ -15,24 +15,32 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pydantic import BaseModel
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from temporalio import activity
 from temporalio.api.enums.v1 import EventType, IndexedValueType
 from temporalio.api.history.v1 import HistoryEvent
 from temporalio.api.operatorservice.v1 import AddSearchAttributesRequest
 from temporalio.client import WorkflowFailureError, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
+from temporalio.worker._workflow import _WorkflowWorker
 
-from tests.shared import TEST_WF_ID, generate_test_exec_id
+from tests.shared import TEST_WF_ID, generate_test_exec_id, recorded_patch_ids
 from tracecat import config
-from tracecat.admission import gate
-from tracecat.admission.leases import LeaseStore
+from tracecat.admission import gate, leases, waiting
+from tracecat.admission.leases import (
+    LeaseStore,
+    get_lease_store_runtime,
+    shutdown_lease_store,
+)
 from tracecat.admission.limits import clear_limits_cache
 from tracecat.admission.types import (
     ADMISSION_ACK_SIGNAL,
+    ADMISSION_WAKE_SIGNAL,
     ConcurrencyResource,
     NotAdmittedReason,
     parse_not_admitted,
@@ -41,17 +49,29 @@ from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import Organization, OrganizationTier, Tier
+from tracecat.dsl import workflow as workflow_module
 from tracecat.dsl._converter import get_data_converter
 from tracecat.dsl.common import DSLEntrypoint, DSLInput, DSLRunArgs
-from tracecat.dsl.schemas import ActionRetryPolicy, ActionStatement, RunActionInput
+from tracecat.dsl.init_activities import resolve_run_limits_activity
+from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
+from tracecat.dsl.schemas import (
+    ActionRetryPolicy,
+    ActionStatement,
+    GatherArgs,
+    RunActionInput,
+    ScatterArgs,
+)
+from tracecat.dsl.worker import get_activities, new_sandbox_runner
+from tracecat.dsl.workflow import DSLWorkflow
 from tracecat.executor import activities as executor_activities
 from tracecat.executor.activities import ExecutorActivities
 from tracecat.feature_flags.enums import FeatureFlag
+from tracecat.identifiers import OrganizationID
 from tracecat.redis import client as redis_client_module
 from tracecat.redis.client import get_redis_client
 from tracecat.runtime.errors import RuntimeErrorKind, RuntimeErrorOwner
 from tracecat.temporal.errors import extract_error_classification
-from tracecat.tiers.limits_cache import invalidate_effective_limits_cache
+from tracecat.temporal.patches import WorkflowPatch
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
@@ -61,6 +81,8 @@ pytestmark = [
 ]
 
 EXECUTE_ACTION = ExecutorActivities.execute_action_activity.__name__
+_DEFAULT_OVERLOAD_LOOP_LAG = config.TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS
+_REPLAY_DEADLOCK_TIMEOUT_SECONDS = 30
 
 
 @pytest.fixture
@@ -92,11 +114,29 @@ async def limits_enabled(
     monkeypatch.setattr(redis_client_module, "REDIS_URL", os.environ["REDIS_URL"])
     # The time-skipping server advances its clock past real-time heartbeats.
     monkeypatch.setattr(config, "TRACECAT__ACTIVITY_HEARTBEAT_TIMEOUT", 0)
+    # Parallel xdist workers on shared CI runners can stall the lease I/O
+    # thread or event loop for >1-2 s, which trips the 1-2 s gate/lease/signal
+    # timeouts + 0.25 s overload lag threshold and turns normal admission into
+    # EXECUTOR_OVERLOADED or drops a release/wake onto the 48-60 s fallback
+    # timer. Tests that exercise overload deferral restore the default lag
+    # threshold explicitly.
+    monkeypatch.setattr(gate, "ATTEMPT_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(gate, "RELEASE_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(gate, "RENEW_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(leases, "LEASE_STORE_SOCKET_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(leases, "LEASE_STORE_SOCKET_CONNECT_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(executor_activities, "ADMISSION_WAKE_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(executor_activities, "ADMISSION_ACK_TIMEOUT_SECONDS", 10.0)
+    monkeypatch.setattr(
+        config, "TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS", float("inf")
+    )
     clear_limits_cache()
     gate.reset_breaker()
+    await shutdown_lease_store()
     redis_wrapper = await get_redis_client()
     await redis_wrapper.close()
     yield
+    await shutdown_lease_store()
     await redis_wrapper.close()
     clear_limits_cache()
     gate.reset_breaker()
@@ -223,7 +263,6 @@ async def _configure_org_limits(
             )
         )
         await session.commit()
-    await invalidate_effective_limits_cache(org_id)
 
 
 def _role_for_org(base_role: Role, org_id: uuid.UUID) -> Role:
@@ -408,6 +447,12 @@ async def test_capped_org_waits_while_other_org_starts_at_once(
             await _wait_until(other_started, timeout=10)
             assert "capped_2" not in fake_actions.started
 
+            async def second_bounced() -> bool:
+                return await _busy_count(second) >= 1
+
+            await _wait_until(second_bounced)
+            assert "capped_2" not in fake_actions.started
+
             fake_actions.holds["capped_1"].set()
             fake_actions.holds["other_1"].set()
             await asyncio.gather(first.result(), second.result(), other.result())
@@ -460,10 +505,10 @@ async def test_long_wait_keeps_waiting_with_bounded_history(
         async with dsl_worker, executor_worker:
             handle = await _start(env, test_role, _dsl("long", refs), "long")
 
-            async def all_bounced() -> bool:
-                return await _busy_count(handle) >= len(refs)
+            async def blocked() -> bool:
+                return await _busy_count(handle) >= 1
 
-            await _wait_until(all_bounced)
+            await _wait_until(blocked)
             await env.sleep(timedelta(minutes=20))
             assert fake_actions.started == []
 
@@ -484,10 +529,11 @@ async def test_long_wait_keeps_waiting_with_bounded_history(
     waited = history[-1].event_time.ToDatetime() - history[0].event_time.ToDatetime()
     print(f"long wait: waited={waited} bounces={bounces} fired_timers={fired}")
     assert waited >= timedelta(minutes=15)
+    assert min(_timers(history)) >= timedelta(seconds=48)
     assert max(_timers(history)) <= timedelta(seconds=60)
-    # One shared timer: about 20 min / 60 s periods plus the ramp-up, not one
-    # timer per waiting action.
-    assert fired <= 45
+    # One shared ~48-60 s fallback timer (no 2-32 s ramp): at most 25 periods in
+    # 20 min plus the final timer firing after release.
+    assert fired <= 26
     # Each fired timer allows one probe; on top, the first wave (one per action)
     # and at most one hand-off probe per action once capacity frees.
     assert bounces <= fired + 2 * len(refs)
@@ -551,7 +597,27 @@ async def test_uncontended_run_records_no_extra_activities(
     assert "get_tier_limits_activity" not in limited_types
     assert _timers(limited_history) == []
     assert _admission_signals(limited_history) == 0
-    assert len(limited_history) == len(baseline_history)
+    # The only extra events are the wake's patch marker and the SDK's version
+    # search attribute, both in the first workflow task beside the run-limits
+    # markers: no extra billed action (one per task for markers; the version
+    # attribute is exempt).
+    extra = Counter(e.event_type for e in limited_history)
+    extra.subtract(Counter(e.event_type for e in baseline_history))
+    assert +extra == Counter(
+        {
+            EventType.EVENT_TYPE_MARKER_RECORDED: 1,
+            EventType.EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES: 1,
+        }
+    )
+    assert WorkflowPatch.ADMISSION_WAKE_ON_RELEASE in await recorded_patch_ids(
+        env.client, await limited.fetch_history()
+    )
+    # Queued fallback patch is evaluated lazily on the first queued refusal, so
+    # under-limit runs record zero extra markers.
+    assert WorkflowPatch.ADMISSION_QUEUED_FALLBACK not in await recorded_patch_ids(
+        env.client, await limited.fetch_history()
+    )
+    await _replay(env, limited)
 
 
 @pytest.mark.anyio
@@ -810,9 +876,15 @@ async def test_overloaded_executor_defers_without_using_a_retry(
     assert org_id is not None
     await _configure_org_limits(org_id, max_concurrent_actions=1)
 
-    lagging = MagicMock()
-    lagging.max_lag_seconds = MagicMock(return_value=1.0)
-    monkeypatch.setattr(gate, "loop_lag", lagging)
+    runtime = get_lease_store_runtime()
+    monkeypatch.setattr(
+        config,
+        "TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS",
+        _DEFAULT_OVERLOAD_LOOP_LAG,
+    )
+    monkeypatch.setattr(
+        runtime.loop_lag, "max_lag_seconds", MagicMock(return_value=1.0)
+    )
     real_try_acquire = LeaseStore.try_acquire
     timeouts_left = 2
 
@@ -866,3 +938,535 @@ async def test_overloaded_executor_defers_without_using_a_retry(
     assert gate._breaker_open_until == 0.0
     store = await LeaseStore.create()
     assert await store.in_use(org_id, ConcurrencyResource.ACTIONS) == 0
+
+
+class _PreThrottleRunLimitsSnapshot(BaseModel):
+    """The run-limits snapshot as recorded before ``max_concurrent_actions``."""
+
+    max_action_executions_per_workflow: int | None = None
+
+
+@activity.defn(name="resolve_run_limits_activity")
+async def _pre_throttle_run_limits(
+    _org_id: OrganizationID,
+) -> _PreThrottleRunLimitsSnapshot:
+    """Record the old snapshot shape, as a run started before the run throttle."""
+    return _PreThrottleRunLimitsSnapshot()
+
+
+def _pre_throttle_dsl_activities() -> list[Callable[..., Any]]:
+    return [
+        *(a for a in get_activities() if a is not resolve_run_limits_activity),
+        _pre_throttle_run_limits,
+    ]
+
+
+def _fan_out_dsl(items: int) -> DSLInput:
+    return DSLInput(
+        title="fanout",
+        description="fanout",
+        entrypoint=DSLEntrypoint(ref="scatter"),
+        actions=[
+            ActionStatement(
+                ref="scatter",
+                action="core.transform.scatter",
+                args=ScatterArgs(collection=list(range(items))).model_dump(),
+            ),
+            ActionStatement(
+                ref="item",
+                action="core.transform.reshape",
+                depends_on=["scatter"],
+                args={"value": "${{ ACTIONS.scatter.result }}"},
+            ),
+            ActionStatement(
+                ref="gather",
+                action="core.transform.gather",
+                depends_on=["item"],
+                args=GatherArgs(items="${{ ACTIONS.item.result }}").model_dump(),
+            ),
+        ],
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ActionCounts:
+    """Temporal actions a run spent on its executor dispatches."""
+
+    attempts: int
+    busy: int
+    timers_started: int
+    signals: Counter[str]
+    max_outstanding: int
+
+
+async def _action_counts(handle: WorkflowHandle[Any, Any]) -> _ActionCounts:
+    history = await _history(handle)
+    executor_activities_by_id: set[int] = set()
+    outstanding = 0
+    max_outstanding = 0
+    signals: Counter[str] = Counter()
+    for event in history:
+        match event.event_type:
+            case EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED:
+                attrs = event.activity_task_scheduled_event_attributes
+                if attrs.activity_type.name == EXECUTE_ACTION:
+                    executor_activities_by_id.add(event.event_id)
+                    outstanding += 1
+                    max_outstanding = max(max_outstanding, outstanding)
+            case EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED:
+                scheduled = (
+                    event.activity_task_completed_event_attributes.scheduled_event_id
+                )
+                if scheduled in executor_activities_by_id:
+                    outstanding -= 1
+            case EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED:
+                scheduled = (
+                    event.activity_task_failed_event_attributes.scheduled_event_id
+                )
+                if scheduled in executor_activities_by_id:
+                    outstanding -= 1
+            case EventType.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED:
+                attrs = event.workflow_execution_signaled_event_attributes
+                signals[attrs.signal_name] += 1
+            case _:
+                pass
+    return _ActionCounts(
+        attempts=len(executor_activities_by_id),
+        busy=await _busy_count(handle),
+        timers_started=len(_timers(history)),
+        signals=signals,
+        max_outstanding=max_outstanding,
+    )
+
+
+async def _replay(env: WorkflowEnvironment, handle: WorkflowHandle[Any, Any]) -> None:
+    # Keep threaded sandboxed replay (debug_mode=False) so real deadlocks are
+    # still detected and interrupted, while raising the 2 s wall-clock detector
+    # so 200-item fan-out replays do not trip TMPRL1101 on CPU-contended CI
+    # runners.
+    orig_init = _WorkflowWorker.__init__
+
+    def _init_with_replay_deadlock_timeout(
+        self: _WorkflowWorker, *args: Any, **kwargs: Any
+    ) -> None:
+        orig_init(self, *args, **kwargs)
+        self._deadlock_timeout_seconds = _REPLAY_DEADLOCK_TIMEOUT_SECONDS
+
+    with patch.object(_WorkflowWorker, "__init__", _init_with_replay_deadlock_timeout):
+        result = await Replayer(
+            workflows=[DSLWorkflow],
+            workflow_runner=new_sandbox_runner(),
+            data_converter=env.client.data_converter,
+            interceptors=[RuntimeErrorAttributionInterceptor()],
+        ).replay_workflow(await handle.fetch_history(), raise_on_replay_failure=False)
+    assert result.replay_failure is None
+
+
+FAN_OUT_ITEMS = 200
+FAN_OUT_LIMIT = 5
+FAN_OUT_ITEM_SECONDS = 0.01
+
+
+async def _run_fan_out(
+    env: WorkflowEnvironment,
+    role: Role,
+    dsl_worker: Worker,
+    executor_worker: Worker,
+    fake_actions: FakeActions,
+    name: str,
+) -> WorkflowHandle[Any, Any]:
+    async def run_briefly(_ref: str) -> None:
+        await asyncio.sleep(FAN_OUT_ITEM_SECONDS)
+
+    fake_actions.on_start = run_briefly
+    # Real time: activities sleep and upload to S3, so the test server must not
+    # skip ahead past activity/workflow timeouts while activities are in flight.
+    with env.auto_time_skipping_disabled():
+        async with dsl_worker, executor_worker:
+            handle = await _start(env, role, _fan_out_dsl(FAN_OUT_ITEMS), name)
+            await handle.result()
+    assert len(fake_actions.started) == FAN_OUT_ITEMS
+    return handle
+
+
+@pytest.mark.anyio
+async def test_run_throttle_keeps_a_fan_out_at_the_org_limit_without_bounces(
+    env: WorkflowEnvironment,
+    test_role: Role,
+    test_worker_factory: Callable[..., Worker],
+    limits_enabled: None,
+    fake_actions: FakeActions,
+) -> None:
+    """200 items at limit 5: one attempt per item, no bounce, timer or signal."""
+    org_id = test_role.organization_id
+    assert org_id is not None
+    await _configure_org_limits(org_id, max_concurrent_actions=FAN_OUT_LIMIT)
+    dsl_worker, executor_worker = _workers(env, test_worker_factory)
+
+    handle = await _run_fan_out(
+        env, test_role, dsl_worker, executor_worker, fake_actions, "throttled"
+    )
+
+    counts = await _action_counts(handle)
+    print(f"fan-out with the run throttle: {counts}")
+    assert counts.max_outstanding == FAN_OUT_LIMIT
+    assert fake_actions.max_running[str(org_id)] <= FAN_OUT_LIMIT
+    assert counts.attempts == FAN_OUT_ITEMS
+    assert counts.busy == 0
+    assert counts.timers_started == 0
+    assert counts.signals == Counter()
+    # A new history with the run throttle replays.
+    await _replay(env, handle)
+
+
+@pytest.mark.anyio
+async def test_fan_out_recorded_before_the_run_throttle_replays_unchanged(
+    env: WorkflowEnvironment,
+    test_role: Role,
+    test_worker_factory: Callable[..., Worker],
+    limits_enabled: None,
+    fake_actions: FakeActions,
+) -> None:
+    """A run whose snapshot predates the field has no throttle, and its history replays.
+
+    This is also the baseline for the throttled fan-out: the gate bounces the
+    run's own dispatches, each costing an attempt, and probes add timers and
+    admission signals.
+    """
+    org_id = test_role.organization_id
+    assert org_id is not None
+    await _configure_org_limits(org_id, max_concurrent_actions=FAN_OUT_LIMIT)
+    dsl_worker = test_worker_factory(
+        env.client, activities=_pre_throttle_dsl_activities()
+    )
+    executor_worker = test_worker_factory(
+        env.client,
+        activities=[ExecutorActivities.execute_action_activity],
+        task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+    )
+
+    handle = await _run_fan_out(
+        env, test_role, dsl_worker, executor_worker, fake_actions, "unthrottled"
+    )
+
+    counts = await _action_counts(handle)
+    print(f"fan-out without the run throttle: {counts}")
+    assert fake_actions.max_running[str(org_id)] <= FAN_OUT_LIMIT
+    assert counts.max_outstanding > FAN_OUT_LIMIT
+    assert counts.busy > 0
+    assert counts.attempts == FAN_OUT_ITEMS + counts.busy
+    await _replay(env, handle)
+
+
+def _timer_outcomes(history: list[HistoryEvent]) -> Counter[str]:
+    """How each started timer ended: fired, or cut short by a wake."""
+    outcomes: Counter[str] = Counter()
+    for event in history:
+        match event.event_type:
+            case EventType.EVENT_TYPE_TIMER_FIRED:
+                outcomes["fired"] += 1
+            case EventType.EVENT_TYPE_TIMER_CANCELED:
+                outcomes["canceled"] += 1
+            case _:
+                pass
+    return outcomes
+
+
+def _without_the_wake(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Record histories as a worker from before the wake did."""
+    current_patched = workflow_module.workflow.patched
+
+    def patched(patch_id: str) -> bool:
+        if patch_id == WorkflowPatch.ADMISSION_WAKE_ON_RELEASE:
+            return False
+        return current_patched(patch_id)
+
+    monkeypatch.setattr(workflow_module.workflow, "patched", patched)
+
+
+@dataclass(frozen=True, slots=True)
+class _BlockedRun:
+    holder: WorkflowHandle[Any, Any]
+    blocked: WorkflowHandle[Any, Any]
+    seconds_to_slot: float
+    """Real time from the holder's release to the blocked run's action starting."""
+
+
+async def _run_blocked_by_another_run(
+    env: WorkflowEnvironment,
+    role: Role,
+    test_worker_factory: Callable[..., Worker],
+    fake_actions: FakeActions,
+) -> _BlockedRun:
+    """Run A holds both slots; run B bounces; then one of A's actions finishes."""
+    org_id = role.organization_id
+    assert org_id is not None
+    await _configure_org_limits(org_id, max_concurrent_actions=2)
+    for ref in ("a1", "a2"):
+        fake_actions.holds[ref] = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    started_at: dict[str, float] = {}
+
+    async def stamp(ref: str) -> None:
+        started_at[ref] = loop.time()
+
+    fake_actions.on_start = stamp
+    released_at: float | None = None
+    real_release = gate.Lease.release
+
+    async def timed_release(
+        self: gate.Lease, *, pop_waiters: bool = False
+    ) -> list[Any]:
+        nonlocal released_at
+        if released_at is None:
+            released_at = loop.time()
+        return await real_release(self, pop_waiters=pop_waiters)
+
+    dsl_worker, executor_worker = _workers(env, test_worker_factory)
+    # Real time, so the run's backoff timer can't fire before the wake.
+    with (
+        patch.object(gate.Lease, "release", timed_release),
+        env.auto_time_skipping_disabled(),
+    ):
+        async with dsl_worker, executor_worker:
+            holder = await _start(env, role, _dsl("holder", ["a1", "a2"]), "holder")
+
+            async def holder_running() -> bool:
+                return {"a1", "a2"} <= set(fake_actions.started)
+
+            await _wait_until(holder_running)
+            blocked = await _start(env, role, _dsl("blocked", ["b1"]), "blocked")
+
+            async def blocked_bounced() -> bool:
+                return await _busy_count(blocked) >= 1
+
+            await _wait_until(blocked_bounced)
+            fake_actions.holds["a1"].set()
+
+            async def blocked_admitted() -> bool:
+                return "b1" in started_at
+
+            await _wait_until(blocked_admitted)
+            fake_actions.holds["a2"].set()
+            await asyncio.gather(holder.result(), blocked.result())
+    assert released_at is not None
+    return _BlockedRun(
+        holder=holder,
+        blocked=blocked,
+        seconds_to_slot=started_at["b1"] - released_at,
+    )
+
+
+@pytest.mark.anyio
+async def test_release_wakes_a_run_blocked_by_another_run(
+    env: WorkflowEnvironment,
+    test_role: Role,
+    test_worker_factory: Callable[..., Worker],
+    limits_enabled: None,
+    fake_actions: FakeActions,
+) -> None:
+    """The second run takes the freed slot at once, not on its backoff timer."""
+    run = await _run_blocked_by_another_run(
+        env, test_role, test_worker_factory, fake_actions
+    )
+
+    history = await _history(run.blocked)
+    counts = await _action_counts(run.blocked)
+    print(f"blocked run with the wake: {counts}, {run.seconds_to_slot:.3f} s")
+    # Measured from a1's lease release (excluding S3 result upload), the wake
+    # still lands well before the 48-60 s queued fallback timer asserted below.
+    assert run.seconds_to_slot < 5.0
+    assert counts.signals[ADMISSION_WAKE_SIGNAL] == 1
+    assert counts.attempts == 2  # the bounce, then the woken probe
+    assert _timer_outcomes(history) == Counter(canceled=1)
+    assert WorkflowPatch.ADMISSION_WAKE_ON_RELEASE in await recorded_patch_ids(
+        env.client, await run.blocked.fetch_history()
+    )
+    assert WorkflowPatch.ADMISSION_QUEUED_FALLBACK in await recorded_patch_ids(
+        env.client, await run.blocked.fetch_history()
+    )
+    assert WorkflowPatch.ADMISSION_QUEUED_FALLBACK not in await recorded_patch_ids(
+        env.client, await run.holder.fetch_history()
+    )
+    assert min(_timers(history)) >= timedelta(seconds=48)
+    # Nobody is left queued, and both histories replay on a fresh worker.
+    org_id = test_role.organization_id
+    assert org_id is not None
+    store = await LeaseStore.create()
+    assert await store.pop_waiter(org_id, ConcurrencyResource.ACTIONS) is None
+    await _replay(env, run.blocked)
+    await _replay(env, run.holder)
+
+
+@pytest.mark.anyio
+async def test_history_recorded_before_the_wake_keeps_its_timer_and_replays(
+    env: WorkflowEnvironment,
+    test_role: Role,
+    test_worker_factory: Callable[..., Worker],
+    limits_enabled: None,
+    fake_actions: FakeActions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run without the marker is never queued or woken, and replays unchanged."""
+    with monkeypatch.context() as old_worker:
+        _without_the_wake(old_worker)
+        run = await _run_blocked_by_another_run(
+            env, test_role, test_worker_factory, fake_actions
+        )
+
+    history = await _history(run.blocked)
+    counts = await _action_counts(run.blocked)
+    print(f"blocked run without the wake: {counts}, {run.seconds_to_slot:.3f} s")
+    assert ADMISSION_WAKE_SIGNAL not in counts.signals
+    assert _timer_outcomes(history)["canceled"] == 0
+    assert _timer_outcomes(history)["fired"] >= 1
+    assert WorkflowPatch.ADMISSION_WAKE_ON_RELEASE not in await recorded_patch_ids(
+        env.client, await run.blocked.fetch_history()
+    )
+    await _replay(env, run.blocked)
+    await _replay(env, run.holder)
+
+
+TWO_RUN_ITEMS = 100
+
+
+async def _run_two_fan_outs(
+    env: WorkflowEnvironment,
+    role: Role,
+    test_worker_factory: Callable[..., Worker],
+    fake_actions: FakeActions,
+) -> tuple[WorkflowHandle[Any, Any], WorkflowHandle[Any, Any]]:
+    org_id = role.organization_id
+    assert org_id is not None
+    await _configure_org_limits(org_id, max_concurrent_actions=FAN_OUT_LIMIT)
+
+    async def run_briefly(_ref: str) -> None:
+        await asyncio.sleep(FAN_OUT_ITEM_SECONDS)
+
+    fake_actions.on_start = run_briefly
+    dsl_worker, executor_worker = _workers(env, test_worker_factory)
+    # Real time: both runs execute real-time activities and release wakes, so
+    # auto time-skipping must not advance past timeouts or backoff timers.
+    with env.auto_time_skipping_disabled():
+        async with dsl_worker, executor_worker:
+            first = await _start(env, role, _fan_out_dsl(TWO_RUN_ITEMS), "first")
+            second = await _start(env, role, _fan_out_dsl(TWO_RUN_ITEMS), "second")
+            await asyncio.gather(first.result(), second.result())
+    assert len(fake_actions.started) == 2 * TWO_RUN_ITEMS
+    assert fake_actions.max_running[str(org_id)] <= FAN_OUT_LIMIT
+    return first, second
+
+
+@pytest.mark.anyio
+async def test_two_fan_outs_share_the_limit_with_the_wake(
+    env: WorkflowEnvironment,
+    test_role: Role,
+    test_worker_factory: Callable[..., Worker],
+    limits_enabled: None,
+    fake_actions: FakeActions,
+) -> None:
+    """Two runs of 100 at limit 5: the limit holds, wakes flow, histories replay."""
+    first, second = await _run_two_fan_outs(
+        env, test_role, test_worker_factory, fake_actions
+    )
+
+    for name, handle in (("first", first), ("second", second)):
+        counts = await _action_counts(handle)
+        print(f"{name} run of two, with the wake: {counts}")
+        assert counts.max_outstanding <= FAN_OUT_LIMIT
+        assert counts.attempts == TWO_RUN_ITEMS + counts.busy
+        await _replay(env, handle)
+    woken = 0
+    for handle in (first, second):
+        woken += (await _action_counts(handle)).signals[ADMISSION_WAKE_SIGNAL]
+    assert woken > 0
+
+
+def _without_queued_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Record histories as a workflow worker from before ADMISSION_QUEUED_FALLBACK."""
+    current_patched = waiting.workflow.patched
+
+    def patched(patch_id: str) -> bool:
+        if patch_id == WorkflowPatch.ADMISSION_QUEUED_FALLBACK:
+            return False
+        return current_patched(patch_id)
+
+    monkeypatch.setattr(waiting.workflow, "patched", patched)
+
+
+@pytest.mark.anyio
+async def test_queued_fallback_replays_pre_patch_blocked_run_and_uses_slow_timers(
+    env: WorkflowEnvironment,
+    test_role: Role,
+    test_worker_factory: Callable[..., Worker],
+    limits_enabled: None,
+    fake_actions: FakeActions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pre-patch blocked run (even with queued=True) keeps 2 s ramp and replays;
+    a new blocked run records ADMISSION_QUEUED_FALLBACK and uses ~60 s flat timers."""
+    org_id = test_role.organization_id
+    assert org_id is not None
+    await _configure_org_limits(org_id, max_concurrent_actions=1)
+    store = await LeaseStore.create()
+
+    async def run_blocked_without_wake(name: str) -> WorkflowHandle[Any, Any]:
+        await store.try_acquire(
+            org_id,
+            ConcurrencyResource.ACTIONS,
+            f"external-{name}",
+            units=1,
+            limit=1,
+            ttl_seconds=90,
+        )
+        dsl_worker, executor_worker = _workers(env, test_worker_factory)
+        try:
+            async with dsl_worker, executor_worker:
+                handle = await _start(env, test_role, _dsl(name, ["act"]), name)
+
+                async def bounced_once() -> bool:
+                    return await _busy_count(handle) >= 1
+
+                await _wait_until(bounced_once)
+                await env.sleep(timedelta(minutes=2))
+
+                async def bounced_twice() -> bool:
+                    return await _busy_count(handle) >= 2
+
+                await _wait_until(bounced_twice)
+                await store.release(
+                    org_id, ConcurrencyResource.ACTIONS, f"external-{name}", units=1
+                )
+                await handle.result()
+                return handle
+        finally:
+            await store.release(
+                org_id, ConcurrencyResource.ACTIONS, f"external-{name}", units=1
+            )
+
+    # 1. Pre-patch workflow worker + new executor (returns queued=True):
+    #    must keep the 2 s ramp, record no new patch, and replay on the new worker.
+    with monkeypatch.context() as old_worker:
+        _without_queued_fallback(old_worker)
+        pre_patch = await run_blocked_without_wake("pre_patch")
+
+    pre_timers = _timers(await _history(pre_patch))
+    assert len(pre_timers) >= 2
+    assert pre_timers[0] <= timedelta(seconds=2)
+    assert WorkflowPatch.ADMISSION_QUEUED_FALLBACK not in await recorded_patch_ids(
+        env.client, await pre_patch.fetch_history()
+    )
+    await _replay(env, pre_patch)
+
+    # 2. New workflow worker: records ADMISSION_QUEUED_FALLBACK lazily and uses
+    #    jittered ~60 s fallback timers from the very first refusal.
+    post_patch = await run_blocked_without_wake("post_patch")
+    post_timers = _timers(await _history(post_patch))
+    assert len(post_timers) >= 2
+    assert len(post_timers) < len(pre_timers)
+    for timer in post_timers:
+        assert timedelta(seconds=48) <= timer <= timedelta(seconds=60)
+    assert WorkflowPatch.ADMISSION_QUEUED_FALLBACK in await recorded_patch_ids(
+        env.client, await post_patch.fetch_history()
+    )
+    await _replay(env, post_patch)

@@ -8,6 +8,9 @@ class WorkflowPatch(StrEnum):
     """Patch IDs recorded in Temporal workflow histories."""
 
     ACTION_HEARTBEAT_TIMEOUT_RETRY = "dsl-action-heartbeat-timeout-retry-v1"
+    ACTION_HEARTBEAT_TIMEOUT_CLASSIFICATION = (
+        "dsl-action-heartbeat-timeout-classification-v1"
+    )
     ACTION_WORKER_SHUTDOWN_RETRY = "dsl-action-worker-shutdown-retry-v1"
     COMPILE_DSL_DEPENDENCIES = "dsl-compile-dependencies-v1"
     ERROR_OWNER_SEARCH_ATTRIBUTE = "dsl-error-owner-search-attribute-v1"
@@ -22,7 +25,10 @@ class WorkflowPatch(StrEnum):
     RUNTIME_ERROR_ATTRIBUTION_INTERCEPTOR = "runtime-error-attribution-interceptor-v1"
     AGENT_ACTIONS_ON_SESSION_BACKEND = "dsl-agent-actions-on-session-backend-v1"
     ADMISSION_RUN_LIMITS = "dsl-admission-run-limits-v1"
+    ADMISSION_WAKE_ON_RELEASE = "dsl-admission-wake-on-release-v1"
+    ADMISSION_QUEUED_FALLBACK = "dsl-admission-queued-fallback-v1"
     PRESET_AGENT_CHANNEL_REPLY = "dsl-preset-agent-channel-reply-v1"
+    RUN_LIMITS_REGULAR_ACTIVITY = "dsl-run-limits-regular-activity-v1"
 
 
 @unique
@@ -31,6 +37,13 @@ class ExecuteRegistryToolWorkflowPatch(StrEnum):
 
     ACTIVITY_TIMEOUT = "registry-tool-activity-timeout-v1"
     PRESERVE_TEMPORAL_CANCELLATION = "registry-tool-preserve-temporal-cancellation-v1"
+
+
+@unique
+class WorkspaceSyncLifecycleWorkflowPatch(StrEnum):
+    """Stable patch IDs recorded in WorkspaceSyncLifecycleWorkflow histories."""
+
+    WAIT_FOR_ACTIVATION_TRANSITION = "workspace-sync-wait-for-activation-transition-v1"
 
 
 @unique
@@ -61,3 +74,10 @@ class DurableAgentWorkflowPatch(StrEnum):
     APPROVAL_STREAM_V2 = "durable-agent-approval-stream-v2"
     RESOLVE_AGENT_CONFIG = "durable-agent-resolve-agent-config-v1"
     APPROVED_INTERNAL_TOOLS_VIA_MCP = "durable-agent-approved-internal-tools-via-mcp-v1"
+    DENY_APPROVED_ACTIONS_OUTSIDE_POLICY = (
+        "durable-agent-deny-unlisted-approved-actions-v1"
+    )
+    # Reused once; safe only because no environment ever ran #4507 (2be33abcf).
+    # The mist pin must move past this PR before any mist release or staging deploy.
+    BATCH_PREP_ACTIVITIES = "durable-agent-batch-prep-activities-v1"
+    PREP_PLATFORM_RETRY_CANCEL = "durable-agent-prep-platform-retry-cancel-v1"

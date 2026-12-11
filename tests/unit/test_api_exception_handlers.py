@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import uuid
 from unittest.mock import Mock
 
 import orjson
 import pytest
-from asyncpg import CharacterNotInRepertoireError
+from asyncpg import (
+    CharacterNotInRepertoireError,
+    ConnectionDoesNotExistError,
+    UndefinedColumnError,
+)
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
@@ -37,6 +42,8 @@ from tracecat.api.common import (
     temporal_rpc_exception_handler,
     tracecat_exception_handler,
 )
+from tracecat.contexts import ctx_request_user_id
+from tracecat.db.errors import CONNECTION_LOST_ERRORS
 from tracecat.exceptions import (
     ScopeDeniedError,
     TracecatAuthorizationError,
@@ -62,7 +69,8 @@ def _build_app(exc: Exception, path: str = "/boom") -> FastAPI:
     own handler must win over the generic authorization handler.
     """
     app = FastAPI()
-    app.add_exception_handler(DBAPIError, database_exception_handler)
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, database_exception_handler)
     app.add_exception_handler(TracecatException, tracecat_exception_handler)
     app.add_exception_handler(
         TracecatQueryTimeoutError,
@@ -273,8 +281,10 @@ def test_refused_approver_gets_the_reason_in_a_403() -> None:
         app.exception_handlers[ApproverNotAllowedError]
         is approver_not_allowed_exception_handler
     )
+    request = Mock()
+    request.url.path = "/approvals/decision"
     response = approver_not_allowed_exception_handler(
-        Mock(), ApproverNotAllowedError(UNLINKED_APPROVER_MESSAGE)
+        request, ApproverNotAllowedError(UNLINKED_APPROVER_MESSAGE)
     )
 
     assert response.status_code == 403
@@ -282,6 +292,16 @@ def test_refused_approver_gets_the_reason_in_a_403() -> None:
         "detail": UNLINKED_APPROVER_MESSAGE,
         "error": {"code": "approver_not_allowed", "message": UNLINKED_APPROVER_MESSAGE},
     }
+
+
+def test_raw_connection_lost_errors_are_handled_in_both_api_apps() -> None:
+    for app in (create_api_app(), create_action_gateway_app()):
+        for exc_type in CONNECTION_LOST_ERRORS:
+            # The API wraps the database handler for SCIM; the raw types must
+            # reach the same handler as DBAPIError.
+            assert (
+                app.exception_handlers[exc_type] is app.exception_handlers[DBAPIError]
+            )
 
 
 def test_temporal_rpc_handler_is_registered_in_both_api_apps() -> None:
@@ -359,6 +379,119 @@ def test_unexpected_scim_errors_are_sanitized(exc: Exception, scim: bool) -> Non
         }
     else:
         assert response.json() == {"message": detail}
+
+
+class _TranslatedInterfaceError(Exception):
+    """Stands in for SQLAlchemy's translated asyncpg error, whose cause is the driver's."""
+
+
+def _translated(orig: Exception) -> Exception:
+    try:
+        raise _TranslatedInterfaceError("translated") from orig
+    except _TranslatedInterfaceError as exc:
+        return exc
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(
+            DBAPIError(
+                "SELECT private",
+                {},
+                ConnectionDoesNotExistError(
+                    "connection was closed in the middle of operation"
+                ),
+            ),
+            id="driver-error-as-orig",
+        ),
+        pytest.param(
+            DBAPIError(
+                "SELECT private",
+                {},
+                _translated(
+                    ConnectionDoesNotExistError(
+                        "connection was closed in the middle of operation"
+                    )
+                ),
+            ),
+            id="driver-error-as-cause",
+        ),
+        pytest.param(
+            DBAPIError(
+                "SELECT private",
+                {},
+                _TranslatedInterfaceError("connection is closed"),
+                connection_invalidated=True,
+            ),
+            id="connection-invalidated",
+        ),
+        pytest.param(
+            ConnectionDoesNotExistError(
+                "connection was closed in the middle of operation"
+            ),
+            id="unwrapped-while-connecting",
+        ),
+    ],
+)
+def test_lost_database_connection_returns_coded_503(exc: Exception) -> None:
+    response = _get(exc)
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "1"
+    assert response.json()["detail"]["code"] == "db_connection_lost"
+    assert "private" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("orig", "expected_status"),
+    [
+        pytest.param(CharacterNotInRepertoireError("nul"), 422, id="data-error"),
+        pytest.param(UndefinedColumnError("server bug"), 500, id="other-db-error"),
+    ],
+)
+def test_other_database_errors_are_unchanged(
+    orig: Exception, expected_status: int
+) -> None:
+    app = _build_app(DBAPIError("SELECT private", {}, orig))
+    app.add_exception_handler(Exception, generic_exception_handler)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/boom")
+
+    assert response.status_code == expected_status
+    assert "db_connection_lost" not in response.text
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(
+            DBAPIError(
+                "SELECT private",
+                {},
+                ConnectionDoesNotExistError("connection was closed"),
+            ),
+            id="wrapped",
+        ),
+        pytest.param(
+            ConnectionDoesNotExistError("connection was closed"),
+            id="unwrapped-while-connecting",
+        ),
+    ],
+)
+def test_scim_lost_database_connection_uses_scim_envelope(exc: Exception) -> None:
+    app = _build_app(exc, "/scim/v2/Users")
+    _install_scim_exception_handlers(app)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/scim/v2/Users")
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "1"
+    assert response.headers["content-type"] == "application/scim+json"
+    assert response.json() == {
+        "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+        "status": "503",
+        "detail": "The database connection was lost. Please retry.",
+    }
 
 
 def test_scim_unstorable_input_uses_scim_envelope() -> None:
@@ -452,8 +585,11 @@ def test_validation_errors_leave_the_rejected_input_out_of_logs(
     [error] = response.json()["detail"]
     assert error["msg"] == "Value error, Image content is not a valid png file"
     assert error["loc"][-1] == "image"
-    logged.error.assert_called_once()
-    assert "A" * 100 not in str(logged.error.call_args)
+    # A client's bad request is a WARNING on the API. A gateway 422 is from
+    # the executor, so it is our own bug and stays an ERROR.
+    log_call = logged.error if gateway else logged.warning
+    log_call.assert_called_once()
+    assert "A" * 100 not in str(log_call.call_args)
     # The executor keeps a gateway error with the run, so it is left out there too.
     assert ("input" in error) is not gateway
 
@@ -510,3 +646,39 @@ def test_deeply_nested_rejected_input_returns_422(depth: int) -> None:
     [error] = response.json()["detail"]
     assert error["type"] == "missing"
     assert "input" not in error
+
+
+def test_http_error_log_attributes_the_caller(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A denied request is logged with who sent it and from where, so a probe
+    # can be traced back to its source.
+    logged = Mock()
+    monkeypatch.setattr(api_common, "logger", logged)
+    user_id = uuid.uuid4()
+    app = FastAPI()
+    app.add_exception_handler(HTTPException, api_common.http_exception_handler)
+
+    async def denied() -> None:
+        ctx_request_user_id.set(user_id)
+        raise HTTPException(403, "Forbidden")
+
+    app.add_api_route("/denied", denied, methods=["GET"])
+    with TestClient(app, client=("10.0.0.5", 50000)) as client:
+        response = client.get(
+            "/denied",
+            headers={
+                "X-Forwarded-For": "203.0.113.7",
+                "User-Agent": "Mozilla/5.0 (synthetic-recon)",
+                "Cookie": "session=synthetic-cookie",
+            },
+        )
+
+    assert response.status_code == 403
+    logged.warning.assert_called_once()
+    kwargs = logged.warning.call_args.kwargs
+    assert kwargs["client_ip"] == "203.0.113.7"
+    assert kwargs["user_agent_raw"] == "Mozilla/5.0 (synthetic-recon)"
+    assert kwargs["user_id"] == str(user_id)
+    assert kwargs["credentials"] == ["cookie"]
+    assert "synthetic-cookie" not in repr(logged.warning.call_args)

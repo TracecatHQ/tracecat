@@ -89,3 +89,20 @@ class TracecatConflictError(TracecatAPIError):
             status_code=409,
             detail=detail,
         )
+
+
+class TracecatGatewayUnavailableError(TracecatAPIError):
+    """Exception raised when the Action Gateway is unreachable or returns a platform 5xx."""
+
+    def __init__(
+        self,
+        message: str = "Action Gateway is temporarily unavailable",
+        *,
+        status_code: int = 503,
+        detail: Any | None = None,
+    ) -> None:
+        super().__init__(
+            message=message,
+            status_code=status_code,
+            detail=detail,
+        )

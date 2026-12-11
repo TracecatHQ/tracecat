@@ -188,7 +188,7 @@ def create_mock_child_workflow_initiated_event(
     if workflow_id is None:
         wf_id = WorkflowUUID.new_uuid4()
         exec_id = ExecutionUUID.new_uuid4()
-        workflow_id = cast(WorkflowExecutionID, f"{wf_id.short()}/{exec_id.short()}")
+        workflow_id = f"{wf_id.short()}/{exec_id.short()}"
 
     event = Mock()
     event.event_id = event_id
@@ -1229,7 +1229,7 @@ class TestWorkflowExecutionEvents:
         """Compact events restore redaction metadata from memo and fail closed
         (masked) when the memo cannot be parsed."""
         workflow_id = (
-            cast(WorkflowExecutionID, f"agent/{uuid.uuid4()}")
+            f"agent/{uuid.uuid4()}"
             if workflow_type_name == "DurableAgentWorkflow"
             and isinstance(memo, Exception)
             else None
@@ -1279,7 +1279,7 @@ class TestWorkflowExecutionEvents:
         initiated = create_mock_child_workflow_initiated_event(
             event_id=1,
             workflow_type_name="WorkflowAgentTurnWorkflow",
-            workflow_id=cast(WorkflowExecutionID, f"workflow-agent-turn/{run_id}"),
+            workflow_id=f"workflow-agent-turn/{run_id}",
         )
         memo = AgentActionMemo(action_ref="triage", mask_output=True)
         action_args = AgentWorkflowArgs(
@@ -1631,7 +1631,7 @@ class TestWorkflowExecutionEvents:
         initiated = create_mock_child_workflow_initiated_event(
             event_id=1,
             workflow_type_name=workflow_type_name,
-            workflow_id=cast(WorkflowExecutionID | None, workflow_id),
+            workflow_id=workflow_id,
         )
         completed = create_mock_child_workflow_completed_event(
             event_id=2,
@@ -2183,8 +2183,8 @@ class TestTimeoutResolution:
         finally:
             event.remove(Engine, "before_cursor_execute", record)
 
-        # RLS set_config twice, then the workspace SELECT; later calls reuse it.
-        assert first == 3
+        # RLS set_config once, then the workspace SELECT; later calls reuse it.
+        assert first == 2
         assert len(statements) == first
 
 
@@ -2369,7 +2369,7 @@ class TestWorkflowStartAcknowledgement:
         assert response["wf_exec_id"].startswith(f"{wf_id.short()}/exec_")
         mock_client.start_workflow.assert_awaited_once()
         assert (
-            mock_client.start_workflow.await_args.kwargs["id"] == response["wf_exec_id"]
+            mock_client.start_workflow.await_args.kwargs["id"] == response["wf_exec_id"]  # ty: ignore[missing-union-attribute]
         )
 
 

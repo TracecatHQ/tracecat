@@ -3,6 +3,7 @@ import type {
   AgentPresetRead,
   AgentPresetUpdate,
 } from "@/client"
+import type { EnabledModelOption } from "@/components/agents/agent-model-combobox"
 import { getApiErrorDetail } from "@/lib/errors"
 import { slugify } from "@/lib/utils"
 
@@ -45,6 +46,7 @@ export function getAgentPresetErrorMessage(
  */
 export const AGENT_PRESET_PUBLISHING_FIELDS: ReadonlySet<string> = new Set([
   "instructions",
+  "inherit_default_model",
   "model_name",
   "model_provider",
   "catalog_id",
@@ -55,12 +57,45 @@ export const AGENT_PRESET_PUBLISHING_FIELDS: ReadonlySet<string> = new Set([
   "tool_approvals",
   "tool_tunnels",
   "mcp_integrations",
-  "library_skills",
   "agents",
   "retries",
   "enable_thinking",
   "enable_internet_access",
 ])
+
+/**
+ * Whether the agent builder offers "Workspace default" as a model choice.
+ *
+ * Default-model inheritance ships with the builtin-content-pack flag. With the
+ * flag off, the option stays only for a preset that already inherits, so it
+ * can still be shown and saved as it is.
+ */
+export function canOfferWorkspaceDefaultModel({
+  builtinContentPackEnabled,
+  savedInheritsDefaultModel,
+}: {
+  builtinContentPackEnabled: boolean
+  savedInheritsDefaultModel: boolean
+}): boolean {
+  return builtinContentPackEnabled || savedInheritsDefaultModel
+}
+
+/**
+ * Whether an inherited workspace default is ready for preset chat creation.
+ */
+export function isInheritedDefaultModelReady({
+  enabledModelsLoaded,
+  enabledModelsError,
+  defaultModelOption,
+}: {
+  enabledModelsLoaded: boolean
+  enabledModelsError?: unknown
+  defaultModelOption: EnabledModelOption | null
+}): boolean {
+  return (
+    enabledModelsLoaded && !enabledModelsError && defaultModelOption !== null
+  )
+}
 
 export function buildSkillCommandItemValue({
   id,
@@ -114,21 +149,25 @@ export function buildDuplicateAgentPresetPayload(
   preset: AgentPresetRead,
   existingSlugs: Iterable<string>
 ): AgentPresetCreate {
+  const inheritDefaultModel = Boolean(preset.inherit_default_model)
   return {
     name: getDuplicateItemName(preset.name, "agent"),
     slug: buildDuplicateAgentSlug(preset.slug || preset.name, existingSlugs),
     description: preset.description ?? null,
     instructions: preset.instructions ?? null,
-    model_name: preset.model_name,
-    model_provider: preset.model_provider,
-    base_url: preset.base_url ?? null,
+    inherit_default_model: inheritDefaultModel,
+    model_name: inheritDefaultModel ? null : (preset.model_name ?? null),
+    model_provider: inheritDefaultModel
+      ? null
+      : (preset.model_provider ?? null),
+    catalog_id: inheritDefaultModel ? null : (preset.catalog_id ?? null),
+    base_url: inheritDefaultModel ? null : (preset.base_url ?? null),
     output_type: preset.output_type ?? null,
     actions: preset.actions ?? null,
     namespaces: preset.namespaces ?? null,
     tool_approvals: preset.tool_approvals ?? null,
     tool_tunnels: preset.tool_tunnels ?? null,
     mcp_integrations: preset.mcp_integrations ?? null,
-    library_skills: preset.library_skills ?? null,
     agents: preset.agents,
     retries: preset.retries,
     enable_thinking: preset.enable_thinking,
@@ -153,17 +192,19 @@ export function canSubmitAgentPresetForm({
   name,
   modelProvider,
   modelName,
+  inheritDefaultModel = false,
 }: {
   mode: AgentPresetFormMode
   isDirty: boolean
   name: string
   modelProvider: string
   modelName: string
+  inheritDefaultModel?: boolean
 }) {
   const hasRequiredFields =
     name.trim().length > 0 &&
-    modelProvider.trim().length > 0 &&
-    modelName.trim().length > 0
+    (inheritDefaultModel ||
+      (modelProvider.trim().length > 0 && modelName.trim().length > 0))
 
   if (mode === "edit") {
     return isDirty && hasRequiredFields

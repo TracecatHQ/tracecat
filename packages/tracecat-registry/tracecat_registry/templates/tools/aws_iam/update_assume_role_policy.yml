@@ -1,0 +1,52 @@
+type: action
+definition:
+  title: Update assume role policy
+  description: >-
+    Updates the policy that grants an IAM entity permission to assume a role. This is typically
+    referred to as the "role trust policy".
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/update_assume_role_policy.html
+  namespace: tools.aws_iam
+  name: update_assume_role_policy
+  expects:
+    RoleName:
+      type: str
+      description: >-
+        The name of the role to update with the new policy. You can also include any of the
+        following characters: _+=,.@-.
+    PolicyDocument:
+      type: str
+      description: >-
+        The policy that grants an entity permission to assume the role. You must provide
+        policies in JSON format in IAM. However, for CloudFormation templates formatted in YAML,
+        you can provide the policy in JSON or YAML format.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: update_assume_role_policy
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: update_assume_role_policy
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          RoleName: ${{ inputs.RoleName }}
+          PolicyDocument: ${{ inputs.PolicyDocument }}
+  returns: ${{ steps.update_assume_role_policy.result }}

@@ -1,0 +1,48 @@
+type: action
+definition:
+  title: List owners
+  description: Retrieve a paginated list of owners from your HubSpot account. This endpoint allows filtering by email and supports pagination through the 'after' parameter. You can also specify the maximum number of results per page and choose to include archived owners in the response. Requires the crm.objects.owners.read scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/owners/get-owners
+  namespace: tools.hubspot
+  name: list_owners
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    after:
+      type: str | None
+      description: The paging cursor token of the last successfully read resource will be returned as the `paging.next.after` JSON property of a paged response containing more results.
+      default: null
+    archived:
+      type: bool | None
+      description: Whether to return only results that have been archived.
+      default: null
+    email:
+      type: str | None
+      description: Filter by email address (optional)
+      default: null
+    limit:
+      type: int | None
+      description: The maximum number of results to display per page.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/owners/2026-09
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        after: ${{ inputs.after }}
+        archived: ${{ inputs.archived }}
+        email: ${{ inputs.email }}
+        limit: ${{ inputs.limit }}
+  returns: ${{ steps.request.result }}

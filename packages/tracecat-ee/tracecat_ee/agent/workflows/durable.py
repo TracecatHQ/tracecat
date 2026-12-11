@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import functools
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 from temporalio import workflow
-from temporalio.common import TypedSearchAttributes
+from temporalio.common import RetryPolicy, TypedSearchAttributes
 from temporalio.exceptions import (
     ActivityError,
     ApplicationError,
@@ -58,6 +60,7 @@ with workflow.unsafe.imports_passed_through():
         AgentExecutorResult,
         ApprovedToolCall,
         DeniedToolCall,
+        resolve_prompt_author_id,
         run_agent_activity,
     )
     from tracecat.agent.executor.schemas import ToolExecutionResult
@@ -78,9 +81,12 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.agent.parsers import resolve_agent_output
     from tracecat.agent.preset.activities import (
         AgentPresetRef,
+        PrepareAgentRunActivityInput,
+        PrepareAgentRunResult,
         ResolveAgentConfigActivityInput,
         ResolveAgentPresetConfigActivityInput,
         ResolveAgentsConfigActivityInput,
+        prepare_agent_run_activity,
         resolve_agent_config_activity,
         resolve_agent_preset_config_activity,
         resolve_agents_config_activity,
@@ -90,6 +96,7 @@ with workflow.unsafe.imports_passed_through():
         ResolvedAgentsRuntimeConfig,
         ResolvedSubagentConfig,
     )
+    from tracecat.agent.preset.types import AgentPresetVersionRef
     from tracecat.agent.schemas import AgentOutput, RunUsage, ToolFilters
     from tracecat.agent.session.activities import (
         CreateSessionInput,
@@ -119,6 +126,10 @@ with workflow.unsafe.imports_passed_through():
         mint_llm_token,
         mint_mcp_token,
     )
+    from tracecat.agent.tool_search import (
+        count_stdio_mcp_tools,
+        select_always_load_actions,
+    )
     from tracecat.agent.types import (
         AgentConfig,
         ToolApproved,
@@ -126,6 +137,7 @@ with workflow.unsafe.imports_passed_through():
         apply_preset_overrides,
         clamp_agent_timeout_seconds,
     )
+    from tracecat.agent.usage.types import LLMUsageClaim
     from tracecat.agent.workflow_config import (
         agent_config_from_payload,
         agent_config_to_payload,
@@ -138,6 +150,7 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.dsl.workflow_logging import WorkflowRuntimeLogger
     from tracecat.executor.activities import ExecutorActivities
     from tracecat.logger import logger
+    from tracecat.registry.constants import reserved_tool_namespace
     from tracecat.registry.lock.types import RegistryLock
     from tracecat.runtime.errors import RuntimeErrorClassification
     from tracecat.temporal.error_chain import iter_error_chain
@@ -250,6 +263,7 @@ def _build_approved_tool_run_input(
     execution_id: uuid.UUID,
     logical_time: datetime,
     agent_session_id: uuid.UUID,
+    environment: str,
     tool_tunnels: dict[str, str] | None = None,
 ):
     action_name = normalize_mcp_tool_name(tool_call.tool_name)
@@ -261,7 +275,9 @@ def _build_approved_tool_run_input(
         run_id=run_id,
         execution_id=execution_id,
         logical_time=logical_time,
+        environment=environment,
         agent_session_id=agent_session_id,
+        tool_call_id=tool_call.tool_call_id,
         tunnel=(tool_tunnels or {}).get(action_name),
     )
 
@@ -293,12 +309,13 @@ def _approved_user_mcp_tool_name(tool_name: str) -> str | None:
 
 
 def _approved_internal_tool_name(tool_name: str) -> str | None:
-    """Resolve an approved internal tool call to its trusted MCP router name.
+    """Resolve an approved internal or resource tool call to its router name.
 
-    Internal tools run in the trusted MCP server, not the registry executor.
+    Both run in the trusted MCP server, not the registry executor; resource
+    tools read their resource from the token's signed grant.
     """
     action_name = normalize_mcp_tool_name(tool_name)
-    if not action_name.startswith("internal."):
+    if reserved_tool_namespace(action_name) is None:
         return None
     return action_name_to_mcp_tool_name(action_name)
 
@@ -340,6 +357,7 @@ def _start_registry_tool_call(
     service_role: Role,
     logical_time: datetime,
     agent_session_id: uuid.UUID,
+    environment: str,
     tool_tunnels: dict[str, str] | None = None,
 ) -> workflow.ActivityHandle[Any]:
     """Execute an approved registry action on the executor task queue."""
@@ -354,6 +372,7 @@ def _start_registry_tool_call(
                 execution_id=workflow.uuid4(),
                 logical_time=logical_time,
                 agent_session_id=agent_session_id,
+                environment=environment,
                 tool_tunnels=tool_tunnels,
             ),
             service_role,
@@ -372,6 +391,20 @@ def _start_registry_tool_call(
 
 
 _DEFAULT_DENIAL_REASON = "Tool denied by user"
+
+
+def _outside_tool_policy_result(tool_call: ApprovedToolCall) -> PendingToolResult:
+    """Refuse an approved call to a tool this agent was never given."""
+    return PendingToolResult(
+        tool_call_id=tool_call.tool_call_id,
+        tool_name=tool_call.tool_name,
+        tool_input=tool_call.args,
+        raw_result=(
+            f"Tool '{tool_call.tool_name}' is not available to this agent. "
+            "It was not executed."
+        ),
+        is_error=True,
+    )
 
 
 def _denied_tool_result_text(denied_tool: DeniedToolCall) -> str:
@@ -454,6 +487,7 @@ class AgentScopeSpec(BaseModel):
             tool_tunnels=self.config.tool_tunnels,
             mcp_servers=self.config.mcp_servers,
             internal_tool_context=self.internal_tool_context,
+            resource_bindings=self.config.resource_bindings,
             session_id=self.session_id,
             fail_on_mcp_discovery_error=self.fail_on_mcp_discovery_error,
         )
@@ -552,14 +586,24 @@ def _preserved_agents_binding(
     return None
 
 
+_DIRECT_CHAT_PREP_DEADLINE = timedelta(minutes=2)
+
+
+class _PrepRetryMode(StrEnum):
+    """Prep retry mode selected once at the start of DurableAgentWorkflow.run()."""
+
+    UNCAPPED = "uncapped"
+    DIRECT_CHAT = "direct_chat"
+    BOUNDED = "bounded"
+
+
 @dataclass(frozen=True, slots=True)
 class _TurnCancelledInFlight:
     """A user cancel stopped the turn activity before it returned a result."""
 
 
-@dataclass(frozen=True, slots=True)
-class _CancelledBeforeDispatch:
-    """A user cancel arrived during a capacity wait; nothing was started."""
+class _CancelledBeforeDispatch(Exception):
+    """A user cancel arrived before dispatch (during prep or a capacity wait)."""
 
 
 @dataclass(slots=True)
@@ -574,9 +618,11 @@ class _PendingTurn:
 @workflow.defn
 class DurableAgentWorkflow:
     # Instance variables initialized in run() before _run_with_agent_executor()
-    # pyright: ignore[reportUninitializedInstanceVariable]
     workspace_id: uuid.UUID
     organization_id: uuid.UUID
+    # Set once at the start of _run_with_agent_executor(); every LLM gateway
+    # token the run mints carries it.
+    _llm_usage_claim: LLMUsageClaim
 
     @workflow.init
     def __init__(self, args: AgentWorkflowArgs):
@@ -587,6 +633,7 @@ class DurableAgentWorkflow:
         self._status: Literal["running", "waiting_for_results", "done"] = "running"
         self._turn: int = 0
         self.session_id = args.agent_args.session_id
+        self.environment = args.environment
         self.active_stream_id = args.agent_args.active_stream_id
         self.harness_type = args.harness_type or "claude_code"
         self.agent_preset_id = args.agent_preset_id
@@ -598,6 +645,8 @@ class DurableAgentWorkflow:
         self._cancel_requested: bool = False
         self._cancel_reason: str | None = None
         self._executor_terminal_stream_error_emitted: bool | None = None
+        self._prep_mode: _PrepRetryMode = _PrepRetryMode.BOUNDED
+        self._prep_deadline: datetime | None = None
         # Turns and approved tool calls run one at a time, so no admission
         # signals are needed: nothing else in the run waits behind a probe.
         admission_logger = WorkflowRuntimeLogger().bind(
@@ -619,6 +668,97 @@ class DurableAgentWorkflow:
             raise_application_error_from_classification(agent_workflow_internal_error())
         self.workspace_id = workspace_id
         self.organization_id = organization_id
+
+    def _initialize_prep_mode(self, args: AgentWorkflowArgs) -> None:
+        """Choose prep retry mode once at the start of run().
+
+        - DSL children (`source_wf_exec_id is not None`) and trigger-started
+          runs (`bool(args.trigger_chain)`): uncapped platform retries so
+          transient DB/registry faults never fail automated runs.
+        - Direct interactive chat (`parent is None` and no trigger): 2-minute
+          shared prep deadline with immediate `request_cancel` interruption.
+        - Case-comment children (all other child runs): preserve bounded retry
+          policies so parent failure handling runs on exhausted retries.
+        """
+        if args.source_wf_exec_id is not None or args.trigger_chain:
+            self._prep_mode = _PrepRetryMode.UNCAPPED
+        elif workflow.info().parent is None:
+            self._prep_mode = _PrepRetryMode.DIRECT_CHAT
+            self._prep_deadline = workflow.now() + _DIRECT_CHAT_PREP_DEADLINE
+        else:
+            self._prep_mode = _PrepRetryMode.BOUNDED
+
+    async def _execute_prep[ArgT, ResultT](
+        self,
+        activity_fn: Callable[[ArgT], Awaitable[ResultT]],
+        arg: ArgT,
+        *,
+        start_to_close_timeout: timedelta,
+        bounded_retry_policy: RetryPolicy,
+        fresh_timeout: timedelta | None = None,
+    ) -> ResultT:
+        """Execute a prep read activity under the run's prep retry mode."""
+        if self._prep_mode is _PrepRetryMode.BOUNDED:
+            return await workflow.execute_activity(
+                activity_fn,
+                arg,
+                start_to_close_timeout=start_to_close_timeout,
+                retry_policy=bounded_retry_policy,
+            )
+
+        if not workflow.patched(DurableAgentWorkflowPatch.PREP_PLATFORM_RETRY_CANCEL):
+            retry_policy = (
+                RETRY_POLICIES["activity:platform_retry"]
+                if self._prep_mode is _PrepRetryMode.UNCAPPED
+                else bounded_retry_policy
+            )
+            return await workflow.execute_activity(
+                activity_fn,
+                arg,
+                start_to_close_timeout=start_to_close_timeout,
+                retry_policy=retry_policy,
+            )
+
+        if self._cancel_requested:
+            raise _CancelledBeforeDispatch()
+
+        schedule_to_close_timeout: timedelta | None = None
+        if self._prep_mode is _PrepRetryMode.DIRECT_CHAT:
+            if fresh_timeout is not None:
+                schedule_to_close_timeout = fresh_timeout
+            else:
+                deadline = self._prep_deadline
+                assert deadline is not None
+                remaining = deadline - workflow.now()
+                if remaining <= timedelta(0):
+                    raise_application_error_from_classification(
+                        agent_preparation_failed(retryable=True)
+                    )
+                schedule_to_close_timeout = remaining
+
+        handle = workflow.start_activity(
+            activity_fn,
+            arg,
+            start_to_close_timeout=start_to_close_timeout,
+            schedule_to_close_timeout=schedule_to_close_timeout,
+            retry_policy=RETRY_POLICIES["activity:platform_retry"],
+            cancellation_type=workflow.ActivityCancellationType.TRY_CANCEL,
+        )
+        # ActivityHandle is an asyncio.Task subclass, so .done() is valid.
+        # Neither wait_condition nor .done() emits history commands; only
+        # handle.cancel() emits RequestCancelActivityTask (patch-gated above).
+        await workflow.wait_condition(lambda: handle.done() or self._cancel_requested)
+        if not handle.done():
+            handle.cancel()
+        try:
+            result = await handle
+        except ActivityError as e:
+            if self._cancel_requested and isinstance(e.cause, TemporalCancelledError):
+                raise _CancelledBeforeDispatch() from None
+            raise
+        if self._cancel_requested:
+            raise _CancelledBeforeDispatch()
+        return result
 
     def _upsert_tracecat_search_attributes(self) -> None:
         """Ensure direct agent runs have core Tracecat search attributes.
@@ -680,7 +820,7 @@ class DurableAgentWorkflow:
             resolve_custom_model_provider_config_activity,
             args=(self.role, cfg.catalog_id, False, cfg.model_provider),
             start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
         cfg.base_url = result.base_url
         cfg.passthrough = result.passthrough
@@ -715,7 +855,11 @@ class DurableAgentWorkflow:
             # Local: runs on this worker, so a rolling deploy never misses it.
             payload = await workflow.execute_local_activity(
                 resolve_agent_config_activity,
-                ResolveAgentConfigActivityInput(role=self.role, source=source),
+                ResolveAgentConfigActivityInput(
+                    role=self.role,
+                    source=source,
+                    environment=self.environment,
+                ),
                 start_to_close_timeout=timedelta(seconds=30),
                 retry_policy=RETRY_POLICIES["activity:fail_slow"],
             )
@@ -726,7 +870,7 @@ class DurableAgentWorkflow:
                     role=self.role, **source.model_dump()
                 ),
                 start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
         else:
             # Pre-patch histories ran inline configs as given.
@@ -743,6 +887,34 @@ class DurableAgentWorkflow:
         await self._apply_custom_model_provider_config(cfg)
         return cfg
 
+    async def _prepare_agent_run(
+        self,
+        args: AgentWorkflowArgs,
+    ) -> tuple[AgentConfig, PrepareAgentRunResult]:
+        source = self._config_source(args)
+        # Runs on the workflow's default task queue (same as load_session_activity
+        # and resolve_agents_config_activity). Platform failures retry uncapped
+        # for DSL children, up to the 2m shared deadline (with cancel race) for
+        # direct chat, and under activity:retry_rollout for case-comment children.
+        prep_result = await self._execute_prep(
+            prepare_agent_run_activity,
+            PrepareAgentRunActivityInput(
+                role=self.role,
+                source=source,
+                session_id=self.session_id,
+                parent_preset_id=args.agent_preset_id,
+                parent_slug=args.agent_args.preset_slug,
+                environment=self.environment,
+            ),
+            start_to_close_timeout=timedelta(seconds=30),
+            bounded_retry_policy=RETRY_POLICIES["activity:retry_rollout"],
+        )
+        cfg = agent_config_from_payload(prep_result.config)
+        if isinstance(source, AgentPresetRef):
+            # When using a preset, the 'config' in args acts as an override layer
+            cfg = apply_preset_overrides(cfg, args.agent_args.config)
+        return cfg, prep_result
+
     async def _resolve_agents_config(
         self,
         args: AgentWorkflowArgs,
@@ -754,7 +926,7 @@ class DurableAgentWorkflow:
         agents_config = agents if agents is not None else cfg.agents
         if not agents_config.subagents:
             return ResolvedAgentsRuntimeConfig()
-        return await workflow.execute_activity(
+        return await self._execute_prep(
             resolve_agents_config_activity,
             ResolveAgentsConfigActivityInput(
                 role=self.role,
@@ -762,25 +934,43 @@ class DurableAgentWorkflow:
                 parent_preset_id=args.agent_preset_id,
                 parent_slug=args.agent_args.preset_slug,
                 follow_latest_versions=follow_latest_versions,
+                environment=self.environment,
             ),
             start_to_close_timeout=timedelta(seconds=30),
-            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            bounded_retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
 
     def _mint_scope_mcp_token(
         self,
         *,
         build_result: BuildToolDefsResult,
+        scope_config: AgentConfig | None = None,
         internal_tool_context: InternalToolContext | None = None,
         ttl_seconds: int | None = None,
     ) -> str:
         info = workflow.info()
+        always_load_actions: list[str] = []
+        if scope_config is not None:
+            stdio_count = count_stdio_mcp_tools(scope_config.mcp_servers)
+            mcp_tool_count = (
+                None
+                if stdio_count is None
+                else len(build_result.tool_definitions) + stdio_count
+            )
+            always_load_actions = select_always_load_actions(
+                model_provider=scope_config.model_provider,
+                model_name=scope_config.model_name,
+                mcp_tool_count=mcp_tool_count,
+                explicit_actions=scope_config.actions,
+                available_tools=build_result.tool_definitions.keys(),
+            )
         return mint_mcp_token(
             workspace_id=self.workspace_id,
             organization_id=self.organization_id,
             user_id=self.role.user_id,
-            allowed_actions=list(build_result.tool_definitions.keys()),
+            allowed_actions=build_result.allowed_actions(),
             session_id=self.session_id,
+            environment=self.environment,
             parent_agent_workflow_id=info.workflow_id,
             parent_agent_run_id=info.run_id,
             user_mcp_servers=build_result.user_mcp_claims,
@@ -788,6 +978,8 @@ class DurableAgentWorkflow:
             internal_tool_context=internal_tool_context,
             registry_lock=build_result.registry_lock,
             tool_tunnels=build_result.tool_tunnels,
+            resource_grants=build_result.resource_grants,
+            always_load_actions=always_load_actions,
             ttl_seconds=ttl_seconds,
         )
 
@@ -801,6 +993,7 @@ class DurableAgentWorkflow:
         root = compiled_run.root.model_copy(
             update={
                 "mcp_auth_token": self._mint_scope_mcp_token(
+                    scope_config=compiled_run.root.spec.config,
                     build_result=compiled_run.root.build_result,
                     internal_tool_context=internal_tool_context,
                     ttl_seconds=ttl_seconds,
@@ -813,6 +1006,7 @@ class DurableAgentWorkflow:
                     "scope": subagent.scope.model_copy(
                         update={
                             "mcp_auth_token": self._mint_scope_mcp_token(
+                                scope_config=subagent.scope.spec.config,
                                 build_result=subagent.scope.build_result,
                                 ttl_seconds=ttl_seconds,
                             )
@@ -831,6 +1025,7 @@ class DurableAgentWorkflow:
         subagents: list[ResolvedSubagentConfig],
         internal_tool_context: InternalToolContext | None,
         token_ttl_seconds: int | None,
+        skip_gateway_provider_activity: bool = False,
     ) -> CompiledAgentRun:
         root_spec = AgentScopeSpec(
             name=ROOT_AGENT_SCOPE,
@@ -867,6 +1062,7 @@ class DurableAgentWorkflow:
                 spec=root_spec,
                 build_result=legacy_build_result,
                 mcp_auth_token=self._mint_scope_mcp_token(
+                    scope_config=root_spec.config,
                     build_result=legacy_build_result,
                     internal_tool_context=internal_tool_context,
                     ttl_seconds=token_ttl_seconds,
@@ -887,7 +1083,8 @@ class DurableAgentWorkflow:
                 raise_application_error_from_classification(
                     invalid_agent_configuration()
                 )
-            await self._apply_custom_model_provider_config(child_cfg)
+            if not skip_gateway_provider_activity:
+                await self._apply_custom_model_provider_config(child_cfg)
             scope_spec = AgentScopeSpec(
                 name=resolved_subagent.alias,
                 config=child_cfg,
@@ -929,6 +1126,7 @@ class DurableAgentWorkflow:
             spec=root_spec,
             build_result=root_build_result,
             mcp_auth_token=self._mint_scope_mcp_token(
+                scope_config=root_spec.config,
                 build_result=root_build_result,
                 internal_tool_context=internal_tool_context,
                 ttl_seconds=token_ttl_seconds,
@@ -956,7 +1154,15 @@ class DurableAgentWorkflow:
                 scope_spec.name,
                 route_resolution.route_model,
             )
-            llm_routes[scoped_route_model] = route_resolution.claim
+            binding = subagent_spec.resolved.binding
+            llm_routes[scoped_route_model] = route_resolution.claim.model_copy(
+                update={
+                    "agent_preset": AgentPresetVersionRef(
+                        preset_id=binding.preset_id,
+                        preset_version_id=binding.preset_version_id,
+                    )
+                }
+            )
 
             compiled_subagents.append(
                 CompiledSubagentScope(
@@ -964,6 +1170,7 @@ class DurableAgentWorkflow:
                         spec=scope_spec,
                         build_result=child_build_result,
                         mcp_auth_token=self._mint_scope_mcp_token(
+                            scope_config=scope_spec.config,
                             build_result=child_build_result,
                             ttl_seconds=token_ttl_seconds,
                         ),
@@ -984,6 +1191,7 @@ class DurableAgentWorkflow:
     async def run(self, args: AgentWorkflowArgs) -> AgentOutput:
         """Run the agent until completion. The agent will call tools until it needs human approval."""
         self._initialize_run()
+        self._initialize_prep_mode(args)
 
         try:
             if workflow.patched(
@@ -1000,10 +1208,40 @@ class DurableAgentWorkflow:
                     prompt_length=len(args.agent_args.user_prompt),
                 )
 
+            if workflow.patched(DurableAgentWorkflowPatch.BATCH_PREP_ACTIVITIES):
+                # Record the binding-preservation patch alongside batched prep so
+                # histories carry the active binding contract while skipping the
+                # separate legacy prep activities. Keep _use_per_turn_agent_bindings()
+                # inside _run_with_agent_executor() (after _build_config) so replays
+                # of activated RESOLVE_AGENTS_PER_TURN histories with a remote
+                # root/gateway config activity still encounter that patch in its
+                # original workflow task.
+                workflow.patched(
+                    DurableAgentWorkflowPatch.PRESERVE_RESUMED_AGENT_BINDINGS
+                )
+                cfg, prep_result = await self._prepare_agent_run(args)
+                # Success needs no write: last_error was already cleared at turn
+                # start, and last_error is the only persisted run-outcome signal.
+                return await self._run_with_agent_executor(
+                    args,
+                    cfg,
+                    prep_result=prep_result,
+                )
+
             cfg = await self._build_config(args)
             # Success needs no write: last_error was already cleared at turn
             # start, and last_error is the only persisted run-outcome signal.
             return await self._run_with_agent_executor(args, cfg)
+        except _CancelledBeforeDispatch:
+            return await self._cancelled_turn_output(
+                AgentExecutorResult(
+                    success=True,
+                    cancelled=True,
+                    cancelled_reason=self._cancel_reason or "user_cancel",
+                ),
+                workflow.info(),
+                emit_cancelled=True,
+            )
         except ActivityError as e:
             if is_cancelled_exception(e):
                 raise
@@ -1377,7 +1615,11 @@ class DurableAgentWorkflow:
         WorkflowCancelRequest.model_validate(request)
 
     async def _run_with_agent_executor(
-        self, args: AgentWorkflowArgs, cfg: AgentConfig
+        self,
+        args: AgentWorkflowArgs,
+        cfg: AgentConfig,
+        *,
+        prep_result: PrepareAgentRunResult | None = None,
     ) -> AgentOutput:
         """Run the agent through the executor activity.
 
@@ -1402,36 +1644,54 @@ class DurableAgentWorkflow:
         curr_run_id = AgentWorkflowID.from_workflow_id(
             workflow.info().workflow_id
         ).session_id
+        self._llm_usage_claim = LLMUsageClaim(
+            run_id=curr_run_id,
+            user_id=resolve_prompt_author_id(
+                author_id=args.agent_args.author_id,
+                origin=args.agent_args.origin,
+                from_session_id=args.agent_args.from_session_id,
+                role=self.role,
+            ),
+            agent_preset_id=args.agent_preset_id,
+            agent_preset_version_id=args.agent_preset_version_id,
+            entity_type=args.entity_type,
+            entity_id=args.entity_id,
+        )
         load_result: LoadSessionResult | None = None
-        resolve_agents_per_turn = _use_per_turn_agent_bindings()
-        if resolve_agents_per_turn:
-            # Each workflow is a new turn. The resolution activity result in
-            # this workflow's history freezes its configuration, including
-            # approval continuation; session history does not pin dependencies.
-            agents_result = await self._resolve_agents_config(args, cfg)
-        elif workflow.patched(
-            DurableAgentWorkflowPatch.PRESERVE_RESUMED_AGENT_BINDINGS
-        ):
-            # Load session topology before resolving agents. A resumed session's
-            # stored binding is the stable runtime contract, even if the preset
-            # now follows a newer child version.
-            load_result = await workflow.execute_activity(
-                load_session_activity,
-                LoadSessionInput(role=self.role, session_id=self.session_id),
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
-            )
-            if preserved_binding := _preserved_agents_binding(load_result):
-                agents_result = await self._resolve_agents_config(
-                    args,
-                    cfg,
-                    agents=_agents_config_from_binding(preserved_binding),
-                    follow_latest_versions=False,
+        if prep_result is not None:
+            resolve_agents_per_turn = False
+            load_result = prep_result.session
+            agents_result = prep_result.agents
+        else:
+            resolve_agents_per_turn = _use_per_turn_agent_bindings()
+            if resolve_agents_per_turn:
+                # Each workflow is a new turn. The resolution activity result in
+                # this workflow's history freezes its configuration, including
+                # approval continuation; session history does not pin dependencies.
+                agents_result = await self._resolve_agents_config(args, cfg)
+            elif workflow.patched(
+                DurableAgentWorkflowPatch.PRESERVE_RESUMED_AGENT_BINDINGS
+            ):
+                # Load session topology before resolving agents. A resumed session's
+                # stored binding is the stable runtime contract, even if the preset
+                # now follows a newer child version.
+                load_result = await self._execute_prep(
+                    load_session_activity,
+                    LoadSessionInput(role=self.role, session_id=self.session_id),
+                    start_to_close_timeout=timedelta(seconds=30),
+                    bounded_retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                 )
+                if preserved_binding := _preserved_agents_binding(load_result):
+                    agents_result = await self._resolve_agents_config(
+                        args,
+                        cfg,
+                        agents=_agents_config_from_binding(preserved_binding),
+                        follow_latest_versions=False,
+                    )
+                else:
+                    agents_result = await self._resolve_agents_config(args, cfg)
             else:
                 agents_result = await self._resolve_agents_config(args, cfg)
-        else:
-            agents_result = await self._resolve_agents_config(args, cfg)
 
         # Create or get the AgentSession - idempotent, safe to call on resume
         # Persist the active workflow token as curr_run_id for approval lookups.
@@ -1453,6 +1713,8 @@ class DurableAgentWorkflow:
                 harness_type=HarnessType(self.harness_type),
                 curr_run_id=curr_run_id,
                 prompt_run_id=args.prompt_run_id,
+                trigger_chain=args.trigger_chain,
+                source_wf_exec_id=args.source_wf_exec_id,
                 initial_user_prompt=(
                     args.agent_args.user_prompt
                     if isinstance(args.agent_args.user_prompt, str)
@@ -1484,6 +1746,7 @@ class DurableAgentWorkflow:
             subagents=agents_result.subagents,
             internal_tool_context=internal_tool_context,
             token_ttl_seconds=token_ttl_seconds,
+            skip_gateway_provider_activity=prep_result is not None,
         )
         root_registry_lock = compiled_run.registry_lock
         allowed_actions = compiled_run.root.tool_definitions
@@ -1499,11 +1762,11 @@ class DurableAgentWorkflow:
             # New turns load conversation history independently of dependency
             # resolution. This also preserves the original command order before
             # session binding preservation was introduced.
-            load_result = await workflow.execute_activity(
+            load_result = await self._execute_prep(
                 load_session_activity,
                 LoadSessionInput(role=self.role, session_id=self.session_id),
                 start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                bounded_retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
 
         if load_result.found and load_result.sdk_session_id:
@@ -1516,17 +1779,8 @@ class DurableAgentWorkflow:
         info = workflow.info()
         # Mint the LLM gateway token after compiling subagent routes. MCP tokens
         # are scoped and minted as part of the compiled agent run.
-        llm_gateway_auth_token = mint_llm_token(
-            workspace_id=self.workspace_id,
-            organization_id=self.organization_id,
-            session_id=self.session_id,
-            model=cfg.model_name,
-            provider=cfg.model_provider,
-            catalog_id=cfg.catalog_id,
-            base_url=cfg.base_url,
-            model_settings=cfg.model_settings,
-            routes=compiled_run.llm_routes,
-            ttl_seconds=token_ttl_seconds,
+        llm_gateway_auth_token = self._mint_llm_gateway_token(
+            cfg, compiled_run.llm_routes, ttl_seconds=token_ttl_seconds
         )
         # Replay bridge for histories that recorded the v2 marker. Keep this
         # until those histories have drained. This does not make pre-v2
@@ -1548,6 +1802,7 @@ class DurableAgentWorkflow:
             user_prompt=args.agent_args.user_prompt,
             origin=args.agent_args.origin,
             author_id=args.agent_args.author_id,
+            from_session_id=args.agent_args.from_session_id,
             config=cfg,
             role=self.role,
             mcp_auth_token=compiled_run.root.mcp_auth_token,
@@ -1667,17 +1922,8 @@ class DurableAgentWorkflow:
                         internal_tool_context=internal_tool_context,
                         ttl_seconds=token_ttl_seconds,
                     )
-                    llm_gateway_auth_token = mint_llm_token(
-                        workspace_id=self.workspace_id,
-                        organization_id=self.organization_id,
-                        session_id=self.session_id,
-                        model=cfg.model_name,
-                        provider=cfg.model_provider,
-                        catalog_id=cfg.catalog_id,
-                        base_url=cfg.base_url,
-                        model_settings=cfg.model_settings,
-                        routes=compiled_run.llm_routes,
-                        ttl_seconds=token_ttl_seconds,
+                    llm_gateway_auth_token = self._mint_llm_gateway_token(
+                        cfg, compiled_run.llm_routes, ttl_seconds=token_ttl_seconds
                     )
                     agent_otel_auth_token = mint_agent_otel_token(
                         workspace_id=self.workspace_id,
@@ -1744,12 +1990,15 @@ class DurableAgentWorkflow:
                     )
 
                 # Reload session metadata after reconciliation. Full SDK history
-                # is loaded inside run_agent_activity.
-                reload_result = await workflow.execute_activity(
+                # is loaded inside run_agent_activity. Approval waits are
+                # unbounded and outlive _prep_deadline, so direct chat gets a
+                # fresh 2-minute deadline and cancel race here.
+                reload_result = await self._execute_prep(
                     load_session_activity,
                     LoadSessionInput(role=self.role, session_id=self.session_id),
                     start_to_close_timeout=timedelta(seconds=30),
-                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                    bounded_retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
+                    fresh_timeout=_DIRECT_CHAT_PREP_DEADLINE,
                 )
 
                 # Refresh after reconciliation so the next turn
@@ -1759,17 +2008,8 @@ class DurableAgentWorkflow:
                     internal_tool_context=internal_tool_context,
                     ttl_seconds=token_ttl_seconds,
                 )
-                llm_gateway_auth_token = mint_llm_token(
-                    workspace_id=self.workspace_id,
-                    organization_id=self.organization_id,
-                    session_id=self.session_id,
-                    model=cfg.model_name,
-                    provider=cfg.model_provider,
-                    catalog_id=cfg.catalog_id,
-                    base_url=cfg.base_url,
-                    model_settings=cfg.model_settings,
-                    routes=compiled_run.llm_routes,
-                    ttl_seconds=token_ttl_seconds,
+                llm_gateway_auth_token = self._mint_llm_gateway_token(
+                    cfg, compiled_run.llm_routes, ttl_seconds=token_ttl_seconds
                 )
 
                 # Update executor input for resume. Reconcile has replaced the
@@ -1784,6 +2024,7 @@ class DurableAgentWorkflow:
                     user_prompt=args.agent_args.user_prompt,
                     origin=args.agent_args.origin,
                     author_id=args.agent_args.author_id,
+                    from_session_id=args.agent_args.from_session_id,
                     config=cfg,
                     role=self.role,
                     mcp_auth_token=compiled_run.root.mcp_auth_token,
@@ -2045,6 +2286,28 @@ class DurableAgentWorkflow:
                 return _TurnCancelledInFlight()
             raise
 
+    def _mint_llm_gateway_token(
+        self,
+        cfg: AgentConfig,
+        routes: dict[str, LLMRouteClaim],
+        *,
+        ttl_seconds: int | None,
+    ) -> str:
+        """Mint the turn's LLM gateway token, with its usage attribution."""
+        return mint_llm_token(
+            workspace_id=self.workspace_id,
+            organization_id=self.organization_id,
+            session_id=self.session_id,
+            model=cfg.model_name,
+            provider=cfg.model_provider,
+            catalog_id=cfg.catalog_id,
+            base_url=cfg.base_url,
+            model_settings=cfg.model_settings,
+            routes=routes,
+            usage=self._llm_usage_claim,
+            ttl_seconds=ttl_seconds,
+        )
+
     def _refresh_turn_tokens(
         self,
         turn: _PendingTurn,
@@ -2059,17 +2322,8 @@ class DurableAgentWorkflow:
             internal_tool_context=internal_tool_context,
             ttl_seconds=token_ttl_seconds,
         )
-        llm_gateway_auth_token = mint_llm_token(
-            workspace_id=self.workspace_id,
-            organization_id=self.organization_id,
-            session_id=self.session_id,
-            model=cfg.model_name,
-            provider=cfg.model_provider,
-            catalog_id=cfg.catalog_id,
-            base_url=cfg.base_url,
-            model_settings=cfg.model_settings,
-            routes=compiled_run.llm_routes,
-            ttl_seconds=token_ttl_seconds,
+        llm_gateway_auth_token = self._mint_llm_gateway_token(
+            cfg, compiled_run.llm_routes, ttl_seconds=token_ttl_seconds
         )
         agent_otel_auth_token = mint_agent_otel_token(
             workspace_id=self.workspace_id,
@@ -2128,6 +2382,7 @@ class DurableAgentWorkflow:
                 service_role=service_role,
                 logical_time=logical_time,
                 agent_session_id=self.session_id,
+                environment=self.environment,
                 tool_tunnels=tool_tunnels,
             )
         )
@@ -2175,6 +2430,18 @@ class DurableAgentWorkflow:
                     DurableAgentWorkflowPatch.APPROVED_INTERNAL_TOOLS_VIA_MCP
                 ):
                     remote_mcp_tool_name = internal_tool_name
+            # Approved registry calls skip the trusted server, and the lock also
+            # pins template steps and resource grants' actions; authorize here.
+            if (
+                remote_mcp_tool_name is None
+                and normalize_mcp_tool_name(tool_call.tool_name)
+                not in mcp_build_result.allowed_actions()
+                and workflow.patched(
+                    DurableAgentWorkflowPatch.DENY_APPROVED_ACTIONS_OUTSIDE_POLICY
+                )
+            ):
+                pending_results.append(_outside_tool_policy_result(tool_call))
+                continue
             try:
                 if remote_mcp_tool_name is not None:
                     # Approved tools run sequentially and can each consume the

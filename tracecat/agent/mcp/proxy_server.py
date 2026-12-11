@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-import httpx
+import httpx2
 from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool, create_sdk_mcp_server, tool
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
@@ -42,7 +42,7 @@ __all__ = [
 
 
 class _UDSClientFactory:
-    """Factory for creating httpx AsyncClient with Unix Domain Socket transport.
+    """Factory for creating httpx2 AsyncClient with Unix Domain Socket transport.
 
     Implements the McpHttpClientFactory protocol expected by StreamableHttpTransport.
 
@@ -56,13 +56,13 @@ class _UDSClientFactory:
     def __call__(
         self,
         headers: dict[str, str] | None = None,
-        timeout: httpx.Timeout | None = None,
-        auth: httpx.Auth | None = None,
+        timeout: httpx2.Timeout | None = None,
+        auth: httpx2.Auth | None = None,
         **kwargs: Any,
-    ) -> httpx.AsyncClient:
+    ) -> httpx2.AsyncClient:
         """Create an AsyncClient configured for UDS transport."""
-        return httpx.AsyncClient(
-            transport=httpx.AsyncHTTPTransport(uds=self._socket_path),
+        return httpx2.AsyncClient(
+            transport=httpx2.AsyncHTTPTransport(uds=self._socket_path),
             headers=headers,
             timeout=timeout,
             auth=auth,

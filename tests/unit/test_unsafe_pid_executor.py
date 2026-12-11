@@ -16,6 +16,16 @@ from tracecat.sandbox.exceptions import SandboxTimeoutError
 from tracecat.sandbox.unsafe_pid_executor import UnsafePidExecutor
 
 
+@pytest.fixture(autouse=True)
+def module_logger_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep caplog working after a test that ran logging ``fileConfig``.
+
+    An in-process alembic run (``alembic/env.py``) disables existing loggers,
+    which hides this module's warnings from ``caplog`` on the same worker.
+    """
+    monkeypatch.setattr(unsafe_pid_executor.module_logger, "disabled", False)
+
+
 def _process_is_running(pid: int) -> bool:
     """Return whether a process is alive, treating zombies as terminated."""
     try:
@@ -54,6 +64,7 @@ async def _wait_for_process_exit(pid: int) -> None:
 
 def _background_process_script() -> str:
     return """
+import os
 import subprocess
 import sys
 import time
@@ -64,7 +75,11 @@ def main(pid_file, wait):
         [sys.executable, "-c", "import time; time.sleep(30)"],
         stdin=subprocess.DEVNULL,
     )
-    Path(pid_file).write_text(str(child.pid))
+    # A test can read the PID file while this runs. Write it under another
+    # name and rename it, so it never exists empty or half written.
+    tmp_file = pid_file + ".tmp"
+    Path(tmp_file).write_text(str(child.pid))
+    os.replace(tmp_file, pid_file)
     if wait:
         time.sleep(30)
     return child.pid

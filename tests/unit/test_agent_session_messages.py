@@ -9,12 +9,11 @@ import orjson
 import pytest
 from claude_agent_sdk.types import AssistantMessage, ThinkingBlock, UserMessage
 
-from tracecat.agent.channel_bots.messages import ChannelMessage, ChannelMessageSender
-from tracecat.agent.channel_bots.schemas import ChannelBotProvider
+from tracecat.agent.channels.enums import ChannelBotProvider
+from tracecat.agent.channels.messages import ChannelMessage, ChannelMessageSender
 from tracecat.agent.runtime.claude_code.session_lines import (
     APPROVAL_CONTINUATION_PROMPT,
     MODEL_CONTEXT_PROMPT_PREFIX,
-    mark_hidden_continuation,
 )
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.history import prepare_session_history
@@ -593,90 +592,6 @@ async def test_load_session_history_hides_continuation_under_unanswered_meta() -
 
 
 @pytest.mark.anyio
-async def test_list_messages_skips_misclassified_continuation_artifacts() -> None:
-    service, agent_session = _build_service()
-    session_id = agent_session.id
-    prompt_uuid = "prompt-uuid"
-    thinking_uuid = "thinking-uuid"
-    entries = [
-        SimpleNamespace(
-            id=uuid.uuid4(),
-            kind=MessageKind.INTERNAL.value,
-            author_id=None,
-            origin=None,
-            content={
-                "type": "assistant",
-                "uuid": "synthetic-uuid",
-                "message": {"model": "<synthetic>", "content": []},
-            },
-        ),
-        SimpleNamespace(
-            id=uuid.uuid4(),
-            kind=MessageKind.CHAT_MESSAGE.value,
-            author_id=None,
-            origin=None,
-            content={
-                "type": "user",
-                "uuid": prompt_uuid,
-                "parentUuid": "synthetic-uuid",
-                "message": {
-                    "role": "user",
-                    "content": APPROVAL_CONTINUATION_PROMPT,
-                },
-            },
-        ),
-        SimpleNamespace(
-            id=uuid.uuid4(),
-            kind=MessageKind.CHAT_MESSAGE.value,
-            author_id=None,
-            origin=None,
-            content={
-                "type": "assistant",
-                "uuid": thinking_uuid,
-                "parentUuid": prompt_uuid,
-                "message": {
-                    "role": "assistant",
-                    "content": [
-                        {
-                            "type": "thinking",
-                            "thinking": "Saw hidden continuation prompts.",
-                        }
-                    ],
-                },
-            },
-        ),
-        SimpleNamespace(
-            id=uuid.uuid4(),
-            kind=MessageKind.CHAT_MESSAGE.value,
-            author_id=None,
-            origin=None,
-            content={
-                "type": "assistant",
-                "uuid": "answer-uuid",
-                "parentUuid": thinking_uuid,
-                "message": {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": "There are no cases."}],
-                },
-            },
-        ),
-    ]
-
-    service.get_session = AsyncMock(return_value=agent_session)
-    service.session.execute = AsyncMock(
-        side_effect=[
-            _mock_scalar_result([]),
-            _mock_scalar_result(entries),
-        ]
-    )
-
-    messages = await service.list_messages(session_id)
-
-    assert len(messages) == 1
-    assert messages[0].message is not None
-
-
-@pytest.mark.anyio
 async def test_list_messages_keeps_thinking_after_internal_context_rows() -> None:
     # Claude Code parents each step to internal attachment and skill-load rows;
     # the reasoning that follows them is part of the turn, not a continuation.
@@ -738,17 +653,6 @@ async def test_list_messages_keeps_thinking_after_internal_context_rows() -> Non
     assert len(messages) == 1
     assert isinstance(messages[0].message, AssistantMessage)
     assert isinstance(messages[0].message.content[0], ThinkingBlock)
-
-
-@pytest.mark.parametrize("parent_uuid", [["parent"], {"id": "parent"}, None])
-def test_mark_hidden_continuation_ignores_malformed_parent(
-    parent_uuid: object,
-) -> None:
-    hidden = {"parent"}
-    line = {"uuid": "child", "parentUuid": parent_uuid}
-
-    assert not mark_hidden_continuation(line, hidden, internal_row=True)
-    assert hidden == {"parent"}
 
 
 CHANNEL_MESSAGE = ChannelMessage(

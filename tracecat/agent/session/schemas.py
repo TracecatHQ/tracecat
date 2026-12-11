@@ -10,8 +10,8 @@ from pydantic import BaseModel, Field
 
 from tracecat.agent.adapter.vercel import UIMessage
 from tracecat.agent.backends.types import PendingMessageType
-from tracecat.agent.channel_bots.schemas import InboxChannelThread
 from tracecat.agent.channel_notifier import ChannelDestination, ChannelDestinationRef
+from tracecat.agent.channels.schemas import SessionChannelThread
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.subagents import ResolvedAgentsConfig
 from tracecat.artifacts.schemas import Artifact
@@ -264,7 +264,7 @@ class AgentSessionChannelSyncRead(BaseModel):
     linked: bool = Field(
         default=False, description="The session has a channel thread already"
     )
-    thread: InboxChannelThread | None = Field(
+    thread: SessionChannelThread | None = Field(
         default=None,
         description="The linked thread's channel; None without a thread or channel bot reads",
     )
@@ -318,3 +318,36 @@ class AgentBackendRead(BaseModel):
 
     id: str
     name: str
+
+
+class RetitleJobRead(BaseModel):
+    """Resource representation of a workspace chat retitle background job."""
+
+    id: str | None = Field(
+        default=None,
+        description="Run identifier for the background retitle job, or null when idle",
+    )
+    status: Literal["idle", "running", "completed", "failed"] = Field(
+        default="idle",
+        description="Current lifecycle state of the background retitle job",
+    )
+    total: int = Field(
+        default=0,
+        description="Total broken-title sessions discovered for this run",
+    )
+    processed: int = Field(
+        default=0,
+        description="Number of sessions processed so far",
+    )
+    renamed: int = Field(
+        default=0,
+        description="Number of sessions renamed so far",
+    )
+    skipped: int = Field(
+        default=0,
+        description="Number of sessions skipped (no prompt, changed concurrently, or model returned no valid title)",
+    )
+    failed: int = Field(
+        default=0,
+        description="Number of sessions that failed to regenerate",
+    )

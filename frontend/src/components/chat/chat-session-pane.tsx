@@ -71,7 +71,16 @@ import {
   MessageParts,
   RunningLine,
 } from "@/components/chat/message-part"
+import {
+  getResourceToolNames,
+  ResourceToolNamesContext,
+} from "@/components/chat/resource-tool-display"
 import { SlackSyncButton } from "@/components/chat/slack-sync-button"
+import {
+  buildTranscriptOutline,
+  getOutlineId,
+  TranscriptOutlineContext,
+} from "@/components/chat/transcript-outline"
 import { SessionChannelThreadContext } from "@/components/chat/user-bubble"
 import { getIcon, ProviderIcon } from "@/components/icons"
 import { MentionHint } from "@/components/mentions/mention-hint"
@@ -80,7 +89,10 @@ import { Badge } from "@/components/ui/badge"
 import { Trace } from "@/components/ui/trace"
 import { toast } from "@/components/ui/use-toast"
 import { extensions } from "@/extensions"
-import { useAgentPreset } from "@/hooks/use-agent-presets"
+import {
+  useAgentPreset,
+  useAgentPresetVersion,
+} from "@/hooks/use-agent-presets"
 import { useAuth } from "@/hooks/use-auth"
 import {
   makeContinueMessage,
@@ -120,7 +132,11 @@ import {
   withoutStreamedError,
 } from "@/lib/chat"
 import type { RunningComposer } from "@/lib/extensions"
-import { useBuilderRegistryActions, useListMcpIntegrations } from "@/lib/hooks"
+import {
+  useBuilderRegistryActions,
+  useListMcpIntegrations,
+  useUnconfiguredRegistryActions,
+} from "@/lib/hooks"
 import { findAgentMention, type MentionRange } from "@/lib/mentions"
 import { useQueryClient } from "@/lib/query"
 import { cn } from "@/lib/utils"
@@ -251,7 +267,7 @@ export interface ChatSessionPaneProps {
    * Called before sending a message. If provided, receives the message text
    * and should handle sending it (e.g., to a forked session). Returns the
    * new session ID to switch to, or null to cancel.
-   * Used for inbox fork-on-send behavior.
+   * Used for approval fork-on-send behavior.
    */
   onBeforeSend?: (
     messageText: string,
@@ -268,6 +284,10 @@ export interface ChatSessionPaneProps {
    * to send the user's message to the newly forked session.
    */
   pendingMessage?: string
+  /**
+   * Initial text pre-filled in the composer (not auto-sent).
+   */
+  initialInput?: string
   /**
    * Callback when the pending message has been sent.
    * Used to clear the pending message state in the parent.
@@ -324,6 +344,7 @@ export function ChatSessionPane({
   onBeforeSend,
   optimisticBeforeSend = false,
   pendingMessage,
+  initialInput,
   onPendingMessageSent,
   inputDisabled = false,
   inputDisabledPlaceholder,
@@ -349,7 +370,18 @@ export function ChatSessionPane({
     | undefined
   >(undefined)
 
-  const [input, setInput] = useState<string>("")
+  const [input, setInput] = useState<string>(() => initialInput ?? "")
+  const lastAppliedInitialInputRef = useRef<string | undefined>(initialInput)
+  useEffect(() => {
+    if (initialInput === undefined) {
+      lastAppliedInitialInputRef.current = undefined
+      return
+    }
+    if (initialInput !== lastAppliedInitialInputRef.current) {
+      lastAppliedInitialInputRef.current = initialInput
+      setInput(initialInput)
+    }
+  }, [initialInput])
   const [isInputFocused, setIsInputFocused] = useState(false)
   const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const getInputText = useCallback(() => input, [input])
@@ -385,6 +417,9 @@ export function ChatSessionPane({
   const sessionMcpEnabled = mcpEnabled && entityType === "copilot"
   const { mcpIntegrations } = useListMcpIntegrations(workspaceId, undefined, {
     enabled: toolsEnabled && sessionMcpEnabled,
+  })
+  const { unconfiguredActions } = useUnconfiguredRegistryActions(workspaceId, {
+    enabled: toolsEnabled,
   })
 
   // Read-only state includes ownership, backend availability, and entitlements.
@@ -484,12 +519,27 @@ export function ChatSessionPane({
   )
   const showMessageAuthors =
     sharedByType || teammateSent || Boolean(channelSync?.enabled)
-  const { preset: agentPreset } = useAgentPreset(
+  // Execute-only members can open the chat without reading the preset.
+  const canReadAgents = useScopeCheck("agent:read") === true
+  const agentPresetId =
+    chat && "agent_preset_id" in chat ? chat.agent_preset_id : null
+  const { preset: agentPreset } = useAgentPreset(workspaceId, agentPresetId, {
+    enabled: canReadAgents,
+  })
+  // Tool names come from the version the session runs, not the current one.
+  const { presetVersion: agentPresetVersion } = useAgentPresetVersion(
     workspaceId,
-    chat && "agent_preset_id" in chat ? chat.agent_preset_id : null,
-    { enabled: showMessageAuthors }
+    agentPresetId,
+    chat && "agent_preset_version_id" in chat
+      ? chat.agent_preset_version_id
+      : null,
+    { enabled: canReadAgents }
   )
   const agentName = agentPreset?.name ?? "Agent"
+  const resourceToolNames = useMemo(
+    () => getResourceToolNames(agentPresetVersion ?? agentPreset),
+    [agentPresetVersion, agentPreset]
+  )
   // Name the missing scope only where it is why a shared session is read-only.
   let readonlyDescription =
     cannotExecuteAgents && showMessageAuthors
@@ -534,7 +584,7 @@ export function ChatSessionPane({
     setMessages,
   })
 
-  // Another tab or the Inbox can decide an approval this pane shows as
+  // Another tab or the Sessions page can decide an approval this pane shows as
   // waiting. Poll the session while one waits and the pane is idle, so the
   // decision replaces the stale card through the adoption above.
   const awaitingApproval = useMemo(
@@ -601,6 +651,19 @@ export function ChatSessionPane({
   // Allow input when ready OR in error state (so user can retry after transient failures)
   const canSubmit = status === "ready" || status === "error"
   const isGeneratingTurn = status === "submitted" || status === "streaming"
+  // A transcript that is only being opened should appear already scrolled to
+  // its end: animate height changes only once a turn has run in this chat, so
+  // late layout (markdown, code blocks) cannot replay a scroll on every open.
+  const [turnStarted, setTurnStarted] = useState({
+    chatId: chat?.id,
+    value: isGeneratingTurn,
+  })
+  if (turnStarted.chatId !== chat?.id) {
+    setTurnStarted({ chatId: chat?.id, value: isGeneratingTurn })
+  } else if (isGeneratingTurn && !turnStarted.value) {
+    setTurnStarted({ chatId: chat?.id, value: true })
+  }
+  const animateResize = turnStarted.value && status !== "streaming"
   const capabilities =
     chat && "capabilities" in chat ? (chat.capabilities ?? {}) : {}
   const { pending, refreshPending, withdraw } = usePendingMessages({
@@ -797,7 +860,7 @@ export function ChatSessionPane({
   const handleSubmitApprovals = useCallback(
     async (decisionPayload: ApprovalDecision[]): Promise<string[]> => {
       if (cannotDecideApprovals || !decisionPayload.length) return []
-      // Another tab or the Inbox may have decided these since this pane last
+      // Another tab or the Sessions page may have decided these since this pane last
       // refreshed, so submit only the decisions the session still waits on.
       const pendingIds = await fetchPendingApprovalIds()
       const decisions = pendingIds
@@ -1159,6 +1222,18 @@ export function ChatSessionPane({
     () => groupThread(transformedMessages),
     [transformedMessages]
   )
+  const reportOutline = useContext(TranscriptOutlineContext)
+  useEffect(() => {
+    // Prompts with nothing visible are not rendered, so they have no target.
+    reportOutline?.(
+      buildTranscriptOutline(
+        threadBlocks.filter(
+          (block) =>
+            block.kind !== "prompt" || messageHasVisibleParts(block.message)
+        )
+      )
+    )
+  }, [reportOutline, threadBlocks])
   // The latest turn's undecided calls, answered from the prompt box.
   const composerApprovals = useMemo(() => {
     const lastBlock = threadBlocks.at(-1)
@@ -1574,7 +1649,9 @@ export function ChatSessionPane({
                   }
                   surface={surface}
                   formsEnabled={formsAccess === "enabled"}
+                  unconfiguredActions={unconfiguredActions}
                   mcpIntegrationsHref={`/workspaces/${workspaceId}/mcp-servers`}
+                  credentialsHref={`/workspaces/${workspaceId}/credentials`}
                 />
               )}
               {isWorkspaceChat && chat && !isReadonly ? (
@@ -1667,7 +1744,10 @@ export function ChatSessionPane({
         <div className="flex min-h-0 flex-1 flex-col">
           <Conversation
             className="flex-1"
-            resize={status === "streaming" ? "instant" : "smooth"}
+            resize={animateResize ? "smooth" : "instant"}
+            // Re-pin when the transcript first fills in, so messages that
+            // load after mount also paint at the end.
+            scrollKey={`${chat?.id}:${messages.length > 0}`}
           >
             <ConversationContent className={chatContentCenterClass}>
               <SessionChannelThreadContext.Provider
@@ -1688,7 +1768,11 @@ export function ChatSessionPane({
                       return null
                     }
                     return (
-                      <div key={message.id} className="group relative">
+                      <div
+                        key={message.id}
+                        data-outline-id={getOutlineId(block)}
+                        className="group relative"
+                      >
                         <MessageParts
                           message={message}
                           status={status}
@@ -1713,6 +1797,7 @@ export function ChatSessionPane({
                   return (
                     <div
                       key={`turn-${block.startIndex}`}
+                      data-outline-id={getOutlineId(block)}
                       className="group relative"
                     >
                       {verbosityPolicy.showSources &&
@@ -1793,7 +1878,9 @@ export function ChatSessionPane({
     <ChatVerbosityContext.Provider value={verbosity}>
       <SubagentStreamContext.Provider value={subagentStreamContext}>
         <ApprovalComposerContext.Provider value={approvalComposerContext}>
-          {conversationView}
+          <ResourceToolNamesContext.Provider value={resourceToolNames}>
+            {conversationView}
+          </ResourceToolNamesContext.Provider>
         </ApprovalComposerContext.Provider>
       </SubagentStreamContext.Provider>
     </ChatVerbosityContext.Provider>
@@ -2062,10 +2149,10 @@ function AgentTurnFrame({
       <MessageAvatar
         name={agentName}
         aria-label={agentName}
-        icon={<MousePointerClickIcon className="size-4" />}
+        icon={<MousePointerClickIcon className="size-3.5" />}
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="pt-1.5 text-xs font-medium">{agentName}</span>
+        <span className="text-sm font-medium leading-6">{agentName}</span>
         {children}
       </div>
     </div>

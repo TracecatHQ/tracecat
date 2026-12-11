@@ -268,5 +268,5 @@ def test_cut_release_returns_the_new_tag(
 
     assert response.status_code == status.HTTP_201_CREATED
     assert GitTagInfo.model_validate(response.json()) == tag
-    [params] = service.cut_release.await_args.args
+    [params] = service.cut_release.await_args.args  # ty: ignore[missing-union-attribute]
     assert params.commit_sha == "c" * 40

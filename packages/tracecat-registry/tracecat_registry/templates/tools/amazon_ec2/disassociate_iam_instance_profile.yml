@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Disassociate IAM instance profile
+  description: >-
+    Disassociate an IAM instance profile from a running or stopped EC2 instance.
+  display_group: Amazon EC2
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/disassociate_iam_instance_profile.html
+  namespace: tools.amazon_ec2
+  name: disassociate_iam_instance_profile
+  expects:
+    AssociationId:
+      type: str
+      description: The ID of the IAM instance profile association.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: disassociate_iam_instance_profile
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: ec2
+        method_name: disassociate_iam_instance_profile
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          AssociationId: ${{ inputs.AssociationId }}
+  returns: ${{ steps.disassociate_iam_instance_profile.result }}

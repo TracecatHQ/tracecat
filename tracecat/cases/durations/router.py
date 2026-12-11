@@ -9,12 +9,11 @@ from fastapi import APIRouter, HTTPException, status
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.cases.durations.schemas import (
-    CaseDurationCreate,
+    CaseDurationCapabilities,
     CaseDurationDefinitionCreate,
     CaseDurationDefinitionRead,
     CaseDurationDefinitionUpdate,
     CaseDurationRead,
-    CaseDurationUpdate,
 )
 from tracecat.cases.durations.service import (
     CaseDurationDefinitionService,
@@ -44,6 +43,23 @@ async def list_case_duration_definitions(
     """List all case duration definitions for the active workspace."""
     service = CaseDurationDefinitionService(session=session, role=role)
     return await service.list_definitions()
+
+
+# Before "/{duration_id}", which would otherwise match it.
+@definitions_router.get("/capabilities", response_model=CaseDurationCapabilities)
+@require_scope("case:read")
+async def get_case_duration_capabilities(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+) -> CaseDurationCapabilities:
+    """What duration definitions this deployment can store.
+
+    ``change_anchors`` is false until the upgrade finishes moving existing
+    durations, about a day after upgrading.
+    """
+    service = CaseDurationDefinitionService(session=session, role=role)
+    return await service.get_capabilities()
 
 
 @definitions_router.get("/{duration_id}", response_model=CaseDurationDefinitionRead)
@@ -191,7 +207,11 @@ async def list_case_durations(
     session: AsyncDBSession,
     case_id: uuid.UUID,
 ) -> list[CaseDurationRead]:
-    """List materialized case durations for the provided case."""
+    """List a case's durations, computed from its events.
+
+    One duration per definition, in definition order (oldest first). A
+    duration's ``id`` is its definition's ID.
+    """
     service = CaseDurationService(session=session, role=role)
     try:
         return await service.list_durations(case_id)
@@ -211,119 +231,16 @@ async def get_case_duration(
     case_id: uuid.UUID,
     duration_id: uuid.UUID,
 ) -> CaseDurationRead:
-    """Retrieve a persisted case duration."""
+    """Get one of a case's durations, computed from its events.
+
+    ``duration_id`` is a duration definition's ID, as list returns it.
+    """
     service = CaseDurationService(session=session, role=role)
     try:
         return await service.get_duration(case_id, duration_id)
     except TracecatNotFoundError as err:
         logger.warning(
             "Case duration not found",
-            case_id=str(case_id),
-            duration_id=str(duration_id),
-            workspace_id=str(role.workspace_id),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(err),
-        ) from err
-
-
-@durations_router.post(
-    "", response_model=CaseDurationRead, status_code=status.HTTP_201_CREATED
-)
-@require_scope("case:create")
-async def create_case_duration(
-    *,
-    role: WorkspaceActorRouteRole,
-    session: AsyncDBSession,
-    case_id: uuid.UUID,
-    params: CaseDurationCreate,
-) -> CaseDurationRead:
-    """Create a persisted case duration."""
-    service = CaseDurationService(session=session, role=role)
-    try:
-        return await service.create_duration(case_id, params)
-    except TracecatValidationError as err:
-        logger.warning(
-            "Validation error creating case duration",
-            case_id=str(case_id),
-            error=str(err),
-            workspace_id=str(role.workspace_id),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(err),
-        ) from err
-    except TracecatNotFoundError as err:
-        logger.warning(
-            "Case or definition not found during duration creation",
-            case_id=str(case_id),
-            error=str(err),
-            workspace_id=str(role.workspace_id),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(err),
-        ) from err
-
-
-@durations_router.patch("/{duration_id}", response_model=CaseDurationRead)
-@require_scope("case:update")
-async def update_case_duration(
-    *,
-    role: WorkspaceActorRouteRole,
-    session: AsyncDBSession,
-    case_id: uuid.UUID,
-    duration_id: uuid.UUID,
-    params: CaseDurationUpdate,
-) -> CaseDurationRead:
-    """Update a persisted case duration."""
-    service = CaseDurationService(session=session, role=role)
-    try:
-        return await service.update_duration(case_id, duration_id, params)
-    except TracecatNotFoundError as err:
-        logger.warning(
-            "Case duration not found for update",
-            case_id=str(case_id),
-            duration_id=str(duration_id),
-            workspace_id=str(role.workspace_id),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(err),
-        ) from err
-    except TracecatValidationError as err:
-        logger.warning(
-            "Validation error updating case duration",
-            case_id=str(case_id),
-            duration_id=str(duration_id),
-            error=str(err),
-            workspace_id=str(role.workspace_id),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(err),
-        ) from err
-
-
-@durations_router.delete(
-    "/{duration_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None
-)
-@require_scope("case:delete")
-async def delete_case_duration(
-    *,
-    role: WorkspaceActorRouteRole,
-    session: AsyncDBSession,
-    case_id: uuid.UUID,
-    duration_id: uuid.UUID,
-) -> None:
-    """Delete a persisted case duration."""
-    service = CaseDurationService(session=session, role=role)
-    try:
-        await service.delete_duration(case_id, duration_id)
-    except TracecatNotFoundError as err:
-        logger.warning(
-            "Case duration not found for deletion",
             case_id=str(case_id),
             duration_id=str(duration_id),
             workspace_id=str(role.workspace_id),

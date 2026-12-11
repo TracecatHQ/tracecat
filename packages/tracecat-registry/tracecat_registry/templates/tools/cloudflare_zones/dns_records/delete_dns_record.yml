@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Delete DNS record
+  description: >-
+    Permanently removes a DNS record from the zone.
+  display_group: Cloudflare Zones
+  doc_url: https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/delete/
+  namespace: tools.cloudflare_zones
+  name: delete_dns_record
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    zone_id:
+      type: str
+      description: >-
+        Identifier.
+    dns_record_id:
+      type: str
+      description: >-
+        Identifier.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/zones/${{ FN.url_encode(inputs.zone_id) }}/dns_records/${{ FN.url_encode(inputs.dns_record_id) }}
+        method: DELETE
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+  returns: ${{ steps.request.result }}

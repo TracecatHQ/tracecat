@@ -30,7 +30,10 @@ import {
   ChatSessionPane,
 } from "@/components/chat/chat-session-pane"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { useAgentPreset } from "@/hooks/use-agent-presets"
+import {
+  useAgentPreset,
+  useAgentPresetVersion,
+} from "@/hooks/use-agent-presets"
 import { useGetChatVercel } from "@/hooks/use-chat"
 import { useSessionChannelSync } from "@/hooks/use-session-channel-sync"
 import type { RunningComposer, RunningComposerContext } from "@/lib/extensions"
@@ -86,9 +89,13 @@ jest.mock("@/components/icons", () => ({
 }))
 
 jest.mock("@/components/ai-elements/tool", () => ({
-  Tool: ({ children }: { children?: ReactNode }) => (
-    <div data-testid="tool">{children}</div>
-  ),
+  Tool: ({
+    children,
+    "data-testid": testId = "tool",
+  }: {
+    children?: ReactNode
+    "data-testid"?: string
+  }) => <div data-testid={testId}>{children}</div>,
   ToolContent: ({ children }: { children?: ReactNode }) => (
     <div>{children}</div>
   ),
@@ -168,6 +175,11 @@ jest.mock("@/lib/hooks", () => ({
     mcpIntegrationsIsLoading: false,
     mcpIntegrationsError: null,
   }),
+  useUnconfiguredRegistryActions: () => ({
+    unconfiguredActions: undefined,
+    unconfiguredActionsIsLoading: false,
+    unconfiguredActionsError: null,
+  }),
 }))
 jest.mock("@/components/auth/scope-guard", () => ({
   useScopeCheck: jest.fn(() => true),
@@ -197,6 +209,7 @@ jest.mock("@/hooks/use-session-channel-sync", () => ({
 }))
 jest.mock("@/hooks/use-agent-presets", () => ({
   useAgentPreset: jest.fn(() => ({ preset: undefined })),
+  useAgentPresetVersion: jest.fn(() => ({ presetVersion: undefined })),
   useAgentPresets: jest.fn(() => ({
     presets: [],
     presetsIsLoading: false,
@@ -1181,7 +1194,7 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     renderServerBackedPane()
     const first = within(await screen.findByTestId("approval-card-first"))
 
-    // The Inbox decided the batch before this tab refreshed.
+    // The Sessions page decided the batch before this tab refreshed.
     fetchSession.mockResolvedValue(serverChat(RESOLVED))
     fireEvent.click(first.getByRole("button", { name: "Approve" }))
     fireEvent.click(approvalSubmit())
@@ -1227,7 +1240,7 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     renderServerBackedPane()
     await waitFor(() => expect(approveButton("first")).toBeEnabled())
 
-    // The Inbox approves only the first call; the others still wait. Only the
+    // The Sessions page approves only the first call; the others still wait. Only the
     // approval payload changes, so the transcript's shape is the same.
     fetchSession.mockResolvedValue(
       serverChat(pausedWith((id) => (id === "first" ? "approved" : "pending")))
@@ -1283,7 +1296,7 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
       expect(card("first").getByRole("button", { name: "Deny" })).toBeEnabled()
     )
 
-    // This tab denies the first call and approves the second, but the Inbox
+    // This tab denies the first call and approves the second, but the Sessions page
     // already approved the first.
     fireEvent.click(card("first").getByRole("button", { name: "Deny" }))
     fireEvent.click(card("second").getByRole("button", { name: "Approve" }))
@@ -1407,6 +1420,41 @@ describe("ChatSessionPane author labels", () => {
       preset.mockReturnValue({ preset: undefined } as ReturnType<
         typeof useAgentPreset
       >)
+    }
+  })
+
+  it("reads the session's pinned preset version only with agent:read", async () => {
+    const pinned = {
+      ...webChat,
+      agent_preset_version_id: "version-1",
+    } as Parameters<typeof ChatSessionPane>[0]["chat"]
+    renderChatSessionPane({ chat: pinned })
+    await screen.findByText("triage this")
+    expect(useAgentPresetVersion).toHaveBeenLastCalledWith(
+      "workspace-1",
+      "preset-1",
+      "version-1",
+      { enabled: true }
+    )
+
+    jest.mocked(useScopeCheck).mockReturnValue(false)
+    try {
+      renderChatSessionPane({ chat: pinned })
+      await waitFor(() =>
+        expect(useAgentPreset).toHaveBeenLastCalledWith(
+          "workspace-1",
+          "preset-1",
+          { enabled: false }
+        )
+      )
+      expect(useAgentPresetVersion).toHaveBeenLastCalledWith(
+        "workspace-1",
+        "preset-1",
+        "version-1",
+        { enabled: false }
+      )
+    } finally {
+      jest.mocked(useScopeCheck).mockReturnValue(true)
     }
   })
 

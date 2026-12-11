@@ -31,7 +31,7 @@ from tracecat.dsl.common import RETRY_POLICIES
 class DefaultBackend(AgentBackend[AgentWorkflowArgs, AgentOutput]):
     """Dispatch and control the existing Claude durable workflow."""
 
-    workflow = DurableAgentWorkflow
+    workflow = DurableAgentWorkflow  # ty: ignore[invalid-assignment]
     task_queue = config.TRACECAT__AGENT_QUEUE
     priority: ClassVar[Priority] = Priority(priority_key=1)
     retry_policy = RETRY_POLICIES["workflow:fail_fast"]
@@ -82,12 +82,14 @@ class DefaultBackend(AgentBackend[AgentWorkflowArgs, AgentOutput]):
             curr_run_id=context.run_id,
             origin=context.origin,
             author_id=context.author_id,
+            from_session_id=context.from_session_id,
             config=context.config,
             # Chat turns always get the agent default, never the ceiling.
             timeout_seconds=clamp_agent_timeout_seconds(None),
         )
         return AgentWorkflowArgs(
             role=context.role,
+            environment=context.environment,
             harness_type=HarnessType(context.harness_type or self.default_harness),
             agent_args=args,
             title=context.title,
@@ -97,4 +99,5 @@ class DefaultBackend(AgentBackend[AgentWorkflowArgs, AgentOutput]):
             agent_preset_id=context.agent_preset_id,
             agent_preset_version_id=context.agent_preset_version_id,
             prompt_run_id=context.prompt_run_id,
+            trigger_chain=list(context.trigger_chain),
         )

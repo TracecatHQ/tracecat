@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -43,7 +43,7 @@ from tracecat.agent.parsers import resolve_agent_output
 from tracecat.agent.preset.activities import CustomModelProviderConfigResult
 from tracecat.agent.schemas import RunAgentArgs
 from tracecat.agent.session.schemas import AgentSessionCreate
-from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.session.types import AgentSessionEntity, PreparedAgentTurn
 from tracecat.agent.types import (
     AgentConfig,
     apply_preset_overrides,
@@ -82,7 +82,7 @@ class InstalledTurnWorkflow:
 
 
 class InstalledBackend(AgentBackend[dict[str, Any], dict[str, Any]]):
-    workflow = InstalledTurnWorkflow
+    workflow = InstalledTurnWorkflow  # ty: ignore[invalid-assignment]
     name = "Installed"
     default_harness = "installed"
     supported_harnesses = frozenset({"installed"})
@@ -112,6 +112,7 @@ class InstalledBackend(AgentBackend[dict[str, Any], dict[str, Any]]):
                 context.max_requests,
                 context.max_tool_calls,
             ],
+            "environment": context.environment,
         }
 
     def parse_turn_result(self, result: object) -> TurnResult:
@@ -143,9 +144,12 @@ def _args(
     continue_existing_session: bool = False,
     config: AgentConfig | None = None,
     preset_slug: str | None = None,
+    trigger_chain: list[uuid.UUID] | None = None,
+    source_wf_exec_id: str | None = None,
 ) -> AgentWorkflowArgs:
     return AgentWorkflowArgs(
         role=_role(),
+        environment="environment_a",
         agent_args=RunAgentArgs(
             user_prompt="Triage this alert",
             session_id=session_id or uuid.uuid4(),
@@ -166,6 +170,8 @@ def _args(
         entity_type=AgentSessionEntity.WORKFLOW,
         entity_id=entity_id,
         continue_existing_session=continue_existing_session,
+        trigger_chain=trigger_chain or [],
+        source_wf_exec_id=source_wf_exec_id,
     )
 
 
@@ -175,7 +181,13 @@ def _service(
     role = _role()
     created = SimpleNamespace(id=None, title="Alert triage", backend_id=backend_id)
 
-    async def get_or_create_session(args: AgentSessionCreate):
+    async def get_or_create_session(
+        args: AgentSessionCreate,
+        *,
+        trigger_chain: Sequence[uuid.UUID] = (),
+        source_wf_exec_id: str | None = None,
+    ):
+        del trigger_chain, source_wf_exec_id
         if existing is not None:
             return existing, False
         created.id = args.id
@@ -213,8 +225,10 @@ def _service(
         execution_role=role,
         get_session=AsyncMock(return_value=existing),
         get_or_create_session=AsyncMock(side_effect=get_or_create_session),
-        auto_title_session_on_first_prompt=AsyncMock(),
+        prepare_auto_title=AsyncMock(return_value=None),
         prepare_new_turn=AsyncMock(side_effect=prepare_new_turn),
+        adopt_trigger_chain=AsyncMock(),
+        stage_source_run=Mock(return_value=False),
     )
 
 
@@ -252,8 +266,17 @@ def _existing(**overrides: Any) -> SimpleNamespace:
     return SimpleNamespace(**(fields | overrides))
 
 
-def _continuing(existing: SimpleNamespace) -> AgentWorkflowArgs:
-    return _args(session_id=existing.id, continue_existing_session=True)
+def _continuing(
+    existing: SimpleNamespace,
+    trigger_chain: list[uuid.UUID] | None = None,
+    source_wf_exec_id: str | None = None,
+) -> AgentWorkflowArgs:
+    return _args(
+        session_id=existing.id,
+        continue_existing_session=True,
+        trigger_chain=trigger_chain,
+        source_wf_exec_id=source_wf_exec_id,
+    )
 
 
 async def _select(args: AgentWorkflowArgs) -> str | None:
@@ -284,7 +307,8 @@ async def test_builtin_backend_keeps_the_durable_workflow_path() -> None:
 @pytest.mark.anyio
 async def test_selected_backend_runs_the_action_with_its_own_config() -> None:
     service = _service()
-    args = _args()
+    chain = [uuid.uuid4()]
+    args = _args(trigger_chain=chain)
     with _activity_env(service, selected="external"):
         assert await _select(args) == "external"
         # Selection writes nothing; the turn's parent prepares it.
@@ -292,11 +316,13 @@ async def test_selected_backend_runs_the_action_with_its_own_config() -> None:
         turn = await _prepare(args)
 
     created = service.get_or_create_session.await_args.args[0]
+    # The session keeps the calling run's trigger chain for its tool calls.
+    assert service.get_or_create_session.await_args.kwargs["trigger_chain"] == chain
     assert created.id == args.agent_args.session_id
     assert created.backend_id == "external"
     assert created.entity_type is AgentSessionEntity.WORKFLOW
     assert created.entity_id == args.entity_id
-    service.auto_title_session_on_first_prompt.assert_awaited_once()
+    service.prepare_auto_title.assert_not_awaited()
     # The turn runs on the action's configuration, not the session's.
     assert service.prepare_new_turn.await_args.kwargs["config"] is (
         args.agent_args.config
@@ -318,6 +344,8 @@ async def test_selected_backend_runs_the_action_with_its_own_config() -> None:
         "output_type": {"type": "object"},
         # Deployment bounds apply, as for the built-in workflow.
         "limits": [clamp_agent_timeout_seconds(600), 7, 3],
+        # Tools resolve secrets from the action's environment.
+        "environment": "environment_a",
     }
 
 
@@ -331,8 +359,181 @@ async def test_existing_session_keeps_its_own_backend() -> None:
     select.assert_not_awaited()
     # The session the backend choice loaded is the one the turn runs in.
     service.get_or_create_session.assert_not_awaited()
-    service.auto_title_session_on_first_prompt.assert_not_awaited()
+    service.prepare_auto_title.assert_not_awaited()
     assert turn.session_id == existing.id
+
+
+@pytest.mark.anyio
+async def test_channel_action_auto_titles_after_releasing_db_session() -> None:
+    """Non-workflow turns release their DB session before running the auto-title LLM call."""
+    role = _role()
+    session_id = uuid.uuid4()
+    events: list[str] = []
+    plan = SimpleNamespace(session_id=session_id)
+
+    created = SimpleNamespace(
+        id=session_id,
+        title="Slack thread",
+        backend_id="external",
+        entity_type=AgentSessionEntity.EXTERNAL_CHANNEL.value,
+    )
+
+    async def get_or_create_session(
+        *args: object, **kwargs: object
+    ) -> tuple[object, bool]:
+        del args, kwargs
+        return created, True
+
+    async def prepare_new_turn(
+        session_id: uuid.UUID,
+        prompt: str,
+        *,
+        config: AgentConfig,
+        caller_run_id: uuid.UUID,
+        holder_ended: object,
+    ) -> PreparedAgentTurn:
+        del holder_ended
+        return PreparedAgentTurn(
+            prompt=prompt,
+            session_id=session_id,
+            run_id=caller_run_id,
+            active_stream_id=uuid.uuid4(),
+            config=config,
+            title="Slack thread",
+            entity_type=AgentSessionEntity.EXTERNAL_CHANNEL,
+            entity_id=_WORKFLOW_ID,
+            tools=None,
+            agent_preset_id=None,
+            agent_preset_version_id=None,
+            backend_id="external",
+            harness_type="installed",
+        )
+
+    async def fake_prepare_auto_title(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        events.append("prepare_auto_title")
+        return plan
+
+    service = SimpleNamespace(
+        session=AsyncMock(),
+        role=role,
+        organization_id=role.organization_id,
+        execution_role=role,
+        get_session=AsyncMock(return_value=None),
+        get_or_create_session=AsyncMock(side_effect=get_or_create_session),
+        prepare_auto_title=AsyncMock(side_effect=fake_prepare_auto_title),
+        prepare_new_turn=AsyncMock(side_effect=prepare_new_turn),
+        adopt_trigger_chain=AsyncMock(),
+        stage_source_run=Mock(return_value=False),
+    )
+
+    @contextlib.asynccontextmanager
+    async def tracked_with_session(*, role: Role) -> AsyncIterator[SimpleNamespace]:
+        del role
+        events.append("db_open")
+        try:
+            yield service
+        finally:
+            events.append("db_close")
+
+    captured_titles: list[str] = []
+
+    class _CapturingBackend(InstalledBackend):
+        async def build_workflow_args(
+            self, context: SessionWorkflowContext
+        ) -> dict[str, Any]:
+            captured_titles.append(context.title)
+            return await super().build_workflow_args(context)
+
+    async def fake_complete(received_plan: object) -> str:
+        assert received_plan is plan
+        events.append("complete_auto_title")
+        return "Triage Slack alert"
+
+    args = _args(session_id=session_id).model_copy(
+        update={
+            "title": "Slack thread",
+            "entity_type": AgentSessionEntity.EXTERNAL_CHANNEL,
+        }
+    )
+
+    with (
+        patch(f"{ACTIVITIES}.AgentSessionService.with_session", tracked_with_session),
+        patch(f"{ACTIVITIES}.select_backend_id", AsyncMock(return_value="external")),
+        patch(
+            f"{ACTIVITIES}.complete_auto_title",
+            AsyncMock(side_effect=fake_complete),
+        ) as complete_mock,
+        patch(
+            "tracecat.agent.backends.turns.get_agent_backend",
+            return_value=_CapturingBackend(),
+        ),
+        patch(f"{ACTIVITIES}.require_session_backend_entitlement", AsyncMock()),
+    ):
+        await _prepare(args)
+
+    complete_mock.assert_awaited_once_with(plan)
+    assert events == [
+        "db_open",
+        "prepare_auto_title",
+        "db_close",
+        "complete_auto_title",
+    ]
+    assert captured_titles == ["Triage Slack alert"]
+
+
+@pytest.mark.anyio
+async def test_a_triggered_run_continuing_a_session_hands_it_its_chain() -> None:
+    """The turn's tool calls read the chain from the session row."""
+    existing = _existing()
+    service = _service(existing=existing)
+    chain = [uuid.uuid4(), uuid.uuid4()]
+    with _activity_env(service, selected="oss"):
+        await _prepare(_continuing(existing, trigger_chain=chain))
+    service.adopt_trigger_chain.assert_awaited_once_with(existing, chain)
+
+
+@pytest.mark.anyio
+async def test_a_new_session_records_the_run_that_started_it() -> None:
+    service = _service()
+    with _activity_env(service, selected="external"):
+        await _prepare(_args(source_wf_exec_id="wf_1/exec_1"))
+    kwargs = service.get_or_create_session.await_args.kwargs
+    assert kwargs["source_wf_exec_id"] == "wf_1/exec_1"
+
+
+@pytest.mark.anyio
+async def test_a_run_continuing_a_session_becomes_its_recorded_run() -> None:
+    existing = _existing()
+    service = _service(existing=existing)
+    service.stage_source_run.return_value = True
+    with _activity_env(service, selected="oss"):
+        await _prepare(_continuing(existing, source_wf_exec_id="wf_1/exec_2"))
+    service.stage_source_run.assert_called_once_with(existing, "wf_1/exec_2")
+    service.session.commit.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_a_refused_continuation_keeps_the_recorded_run() -> None:
+    existing = _existing()
+    service = _service(existing=existing)
+    service.prepare_new_turn.side_effect = TracecatConflictError("session busy")
+    with _activity_env(service, selected="oss"):
+        with pytest.raises(ApplicationError):
+            await _prepare(_continuing(existing, source_wf_exec_id="wf_1/exec_2"))
+    service.stage_source_run.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_a_refused_continuation_leaves_the_running_turn_chain() -> None:
+    """Another run holds the session: its turn keeps its own chain."""
+    existing = _existing()
+    service = _service(existing=existing)
+    service.prepare_new_turn.side_effect = TracecatConflictError("session busy")
+    with _activity_env(service, selected="oss"):
+        with pytest.raises(ApplicationError):
+            await _prepare(_continuing(existing, trigger_chain=[uuid.uuid4()]))
+    service.adopt_trigger_chain.assert_not_awaited()
 
 
 @pytest.mark.anyio

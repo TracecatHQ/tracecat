@@ -9,10 +9,11 @@ from sqlalchemy import select
 
 from tracecat.auth.types import Role
 from tracecat.cases.enums import CaseEventType
-from tracecat.db.models import CaseTag, CaseTrigger, WorkflowDefinition
+from tracecat.db.models import CaseTag, CaseTrigger, WorkflowDefinition, WorkflowEvent
 from tracecat.dsl.common import DSLInput
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig
+from tracecat.workflow.events.enums import WorkflowEventType
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.management.schemas import (
     ExternalWorkflowDefinition,
@@ -126,6 +127,16 @@ async def test_workflow_import_case_trigger_creates_tags(test_role: Role):
         )
         tag_result = await service.session.execute(tag_stmt)
         assert tag_result.scalar_one().ref == "phishing"
+
+        # One commit: the import is a single created event with one change set.
+        events = await service.session.execute(
+            select(WorkflowEvent.type, WorkflowEvent.change_set_id).where(
+                WorkflowEvent.workflow_id == workflow.id
+            )
+        )
+        [(event_type, change_set_id)] = events.tuples().all()
+        assert event_type == WorkflowEventType.WORKFLOW_CREATED
+        assert change_set_id is not None
 
 
 @pytest.mark.anyio

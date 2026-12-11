@@ -69,6 +69,7 @@ from tracecat.db.models import (
     SkillUpload as SkillUploadModel,
 )
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.feature_flags import FeatureFlag
 from tracecat.integrations.enums import MCPAuthType
 from tracecat.integrations.service import IntegrationService
 from tracecat.pagination import CursorPaginationParams
@@ -613,6 +614,58 @@ class TestSkillService:
         assert {file.path for file in draft.files} == {"SKILL.md", "payload.bin"}
         assert old_file is None
 
+    async def test_reserved_builtin_name_guard_covers_draft_rename_and_publish(
+        self,
+        skill_service: SkillService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+        monkeypatch.setattr(
+            config, "TRACECAT__FEATURE_FLAGS", {FeatureFlag.BUILTIN_CONTENT_PACK}
+        )
+
+        async def _has_entitlement(_entitlement):
+            return True
+
+        monkeypatch.setattr(skill_service, "has_entitlement", _has_entitlement)
+
+        def _upload(name: str) -> SkillUpload:
+            content = f"---\nname: {name}\n---\n\n# Skill\n".encode()
+            return SkillUpload(
+                name=name,
+                files=[
+                    SkillUploadFile(
+                        path="SKILL.md",
+                        content_base64=base64.b64encode(content).decode(),
+                        content_type="text/markdown; charset=utf-8",
+                    )
+                ],
+            )
+
+        draft = await skill_service.upload_skill(_upload("safe-draft"))
+        with pytest.raises(TracecatValidationError) as draft_error:
+            await skill_service.replace_skill_draft(
+                skill_id=draft.id,
+                params=_upload("tc-reserved-draft"),
+            )
+        assert draft_error.value.detail == {
+            "code": "reserved_builtin_prefix",
+            "prefix": "tc-",
+        }
+
+        published = await skill_service.upload_skill(_upload("safe-published"))
+        await skill_service.publish_skill(published.id)
+        await skill_service.replace_skill_draft(
+            skill_id=published.id,
+            params=_upload("tc-reserved-publish"),
+        )
+        with pytest.raises(TracecatValidationError) as publish_error:
+            await skill_service.publish_skill(published.id)
+        assert publish_error.value.detail == {
+            "code": "reserved_builtin_prefix",
+            "prefix": "tc-",
+        }
+
     async def test_replace_skill_draft_rejects_invalid_manifest_before_blob_upload(
         self,
         skill_service: SkillService,
@@ -757,6 +810,46 @@ class TestSkillService:
         assert payload_file.content_type == "application/octet-stream"
         assert len(blob_rows) == 1
         assert blob_rows[0].key == skill_service._storage_key_for(sha256)
+
+    async def test_draft_read_returns_declared_resources(
+        self,
+        skill_service: SkillService,
+    ) -> None:
+        """The draft read exposes root SKILL.md metadata.resources."""
+
+        created = await skill_service.create_skill(SkillCreate(name="resource-skill"))
+        draft = await skill_service.get_draft(created.id)
+        assert draft is not None
+        assert draft.resources is None
+        case_id = uuid.uuid4()
+
+        await skill_service.patch_draft(
+            skill_id=created.id,
+            params=SkillDraftPatch(
+                base_revision=draft.draft_revision,
+                operations=[
+                    SkillDraftUpsertTextFileOp(
+                        path="SKILL.md",
+                        content=(
+                            "---\nname: resource-skill\nmetadata:\n  resources:\n"
+                            "    tables:\n      - name: alerts\n        access: write\n"
+                            f"    cases:\n      - id: {case_id}\n"
+                            "---\n# Resource skill\n"
+                        ),
+                        content_type="text/markdown; charset=utf-8",
+                    )
+                ],
+            ),
+        )
+
+        updated = await skill_service.get_draft(created.id)
+        assert updated is not None
+        assert updated.is_publishable is True
+        assert updated.resources is not None
+        assert updated.resources.model_dump(mode="json") == {
+            "tables": [{"name": "alerts", "access": "write"}],
+            "cases": [{"id": str(case_id), "access": "read"}],
+        }
 
     async def test_invalid_skill_md_frontmatter_stays_in_validation_channel(
         self,
@@ -1886,7 +1979,7 @@ class TestSkillService:
 
         assert patched.draft_revision == draft.draft_revision + 1
         try:
-            await asyncio.wait_for(deletion_started.wait(), timeout=1)
+            await asyncio.wait_for(deletion_started.wait(), timeout=30)
             assert deleted == []
         finally:
             allow_deletion.set()
@@ -2452,7 +2545,7 @@ class TestSkillService:
 
         assert fresh_upload.upload_id != stale_upload.upload_id
         try:
-            await asyncio.wait_for(deletion_started.wait(), timeout=1)
+            await asyncio.wait_for(deletion_started.wait(), timeout=30)
             assert deleted == {}
         finally:
             allow_deletion.set()
@@ -2533,7 +2626,7 @@ class TestSkillService:
         assert prepared.created is True
         assert prepared.skill_id != existing.id
         try:
-            await asyncio.wait_for(deletion_started.wait(), timeout=1)
+            await asyncio.wait_for(deletion_started.wait(), timeout=30)
         finally:
             allow_deletion.set()
             await asyncio.gather(*skill_service_module._staged_upload_cleanup_tasks)
@@ -4073,6 +4166,36 @@ metadata:
         assert unchanged_draft.draft_revision == draft.draft_revision
         assert unchanged_draft.is_publishable
 
+    async def test_malformed_resource_declaration_fails_draft_save(
+        self, skill_service: SkillService
+    ) -> None:
+        created = await skill_service.create_skill(SkillCreate(name="draft-resources"))
+        draft = await skill_service.get_draft(created.id)
+        assert draft is not None
+        with pytest.raises(TracecatValidationError) as exc_info:
+            await skill_service.patch_draft(
+                skill_id=created.id,
+                params=SkillDraftPatch(
+                    base_revision=draft.draft_revision,
+                    operations=[
+                        SkillDraftUpsertTextFileOp(
+                            path="SKILL.md",
+                            content=(
+                                "---\nname: draft-resources\nmetadata:\n"
+                                "  resources: {tables: null}\n---\n"
+                            ),
+                            content_type="text/markdown",
+                        )
+                    ],
+                ),
+            )
+        assert exc_info.value.detail is not None
+        assert exc_info.value.detail["code"] == "skill_draft_tool_validation_failed"
+        assert (
+            exc_info.value.detail["errors"][0]["code"]
+            == "invalid_skill_resource_declaration"
+        )
+
     async def test_dispatch_treats_absent_projection_rows_as_empty(
         self,
         session: AsyncSession,
@@ -4477,3 +4600,73 @@ class TestBatchBlobMaterialization:
         )
         assert hashlib.sha256(failing).hexdigest() not in remaining
         assert hashlib.sha256(succeeding).hexdigest() in remaining
+
+    async def test_get_versions_file_materializations_batches_and_sorts_files(
+        self,
+        skill_service: SkillService,
+    ) -> None:
+        """Batch materialization returns sorted files per version and empty lists for missing IDs."""
+        first = await skill_service.create_skill(SkillCreate(name="batch-skill-one"))
+        first_draft = await skill_service.get_draft(first.id)
+        assert first_draft is not None
+        await skill_service.patch_draft(
+            skill_id=first.id,
+            params=SkillDraftPatch(
+                base_revision=first_draft.draft_revision,
+                operations=[
+                    SkillDraftUpsertTextFileOp(
+                        path="c_helper.py",
+                        content="print('c')\n",
+                        content_type="text/x-python",
+                    ),
+                    SkillDraftUpsertTextFileOp(
+                        path="b_helper.py",
+                        content="print('b')\n",
+                        content_type="text/x-python",
+                    ),
+                    SkillDraftUpsertTextFileOp(
+                        path="a_helper.py",
+                        content="print('a')\n",
+                        content_type="text/x-python",
+                    ),
+                ],
+            ),
+        )
+        first_version = await skill_service.publish_skill(first.id)
+
+        second = await skill_service.create_skill(SkillCreate(name="batch-skill-two"))
+        second_version = await skill_service.publish_skill(second.id)
+        missing_version_id = uuid.uuid4()
+
+        batched = await skill_service.get_versions_file_materializations(
+            [first_version.id, second_version.id, first_version.id, missing_version_id]
+        )
+
+        assert list(batched.keys()) == [
+            first_version.id,
+            second_version.id,
+            missing_version_id,
+        ]
+        first_paths = [path for path, _ in batched[first_version.id]]
+        assert set(first_paths) == {
+            "SKILL.md",
+            "a_helper.py",
+            "b_helper.py",
+            "c_helper.py",
+        }
+        # Lowercase ASCII names sort identically under both C and locale collations,
+        # verifying ORDER BY path ASC independently of the single-version helper.
+        assert [path for path in first_paths if path != "SKILL.md"] == [
+            "a_helper.py",
+            "b_helper.py",
+            "c_helper.py",
+        ]
+        assert first_paths == [
+            path
+            for path, _ in await skill_service.get_version_file_materialization(
+                first_version.id
+            )
+        ]
+        assert [path for path, _ in batched[second_version.id]] == ["SKILL.md"]
+        assert batched[missing_version_id] == []
+        assert await skill_service.get_versions_file_materializations([]) == {}

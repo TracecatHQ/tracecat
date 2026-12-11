@@ -21,6 +21,7 @@ from tracecat.agent.skill.builtin import PLATFORM_SKILLS
 from tracecat.agent.skill.frontmatter import parse_skill_markdown
 from tracecat.agent.skill.schemas import SkillCreate
 from tracecat.agent.skill.types import SkillOrigin
+from tracecat.executor.enums import ExecutorBackendType
 
 VENDORED_SKILLS_ROOT = Path(config.TRACECAT__COPILOT_SKILLS_DIR)
 VENDORED_SKILLS_SKIP_REASON = (
@@ -158,7 +159,7 @@ def _executor_with_builtin_skills(names: list[str] | None) -> Any:
     """Build a minimal stand-in exposing only what _stage_builtin_skills needs."""
     fake = SimpleNamespace(
         input=SimpleNamespace(
-            config=SimpleNamespace(builtin_skills=names, library_skills=None),
+            config=SimpleNamespace(builtin_skills=names),
             subagents=[],
         )
     )
@@ -187,7 +188,7 @@ class TestResolveBuiltinWorkspaceChatSkills:
         resolve = AgentSessionService._resolve_builtin_workspace_chat_skills.__get__(
             svc
         )
-        result = await resolve()
+        result = await resolve()  # ty: ignore[invalid-argument-type]
         assert result == list(BUILTIN_WORKSPACE_CHAT_SKILLS)
         assert result[0] == "tracecat-workspace-chat"
         assert "tracecat-automation-best-practices" in result
@@ -208,22 +209,39 @@ class TestResolveBuiltinWorkspaceChatSkills:
         resolve = AgentSessionService._resolve_builtin_workspace_chat_skills.__get__(
             svc
         )
-        assert await resolve() is None
+        assert await resolve() is None  # ty: ignore[invalid-argument-type]
 
 
 class TestStageBuiltinSkills:
-    """The executor copies vendored built-in skills into the run skills dir."""
+    """The executor resolves the worker's shared, read-only platform plugin."""
+
+    @pytest.fixture(autouse=True)
+    def isolated_plugin_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> Path:
+        from tracecat.agent.executor import activity as activity_mod
+        from tracecat.agent.skill.builtin import staging
+
+        cache_root = tmp_path / "skill-cache"
+        monkeypatch.setattr(
+            activity_mod, "TRACECAT__AGENT_SKILL_CACHE_DIR", str(cache_root)
+        )
+        monkeypatch.setattr(staging, "_staged_plugins", {})
+        monkeypatch.setattr(
+            activity_mod, "TRACECAT__EXECUTOR_BACKEND", ExecutorBackendType.NSJAIL
+        )
+        return cache_root
 
     @pytest.mark.anyio
     async def test_noop_when_no_builtin_skills(self, tmp_path: Path):
-        skills_dir = tmp_path / "skills"
-        skills_dir.mkdir()
-        await _executor_with_builtin_skills(None).stage(skills_dir)
-        assert list(skills_dir.iterdir()) == []
+        assert await _executor_with_builtin_skills(None).stage(tmp_path) is None
 
     @pytest.mark.anyio
     async def test_stages_from_vendored_directory(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        isolated_plugin_cache: Path,
     ):
         """The vendored directory is the source of truth when it exists."""
         from tracecat.agent.executor import activity as activity_mod
@@ -240,18 +258,56 @@ class TestStageBuiltinSkills:
             str(vendored_root),
         )
 
-        skills_dir = tmp_path / "skills"
-        skills_dir.mkdir()
-        await _executor_with_builtin_skills(
+        plugin = await _executor_with_builtin_skills(
             ["tracecat-automation-best-practices"]
-        ).stage(skills_dir)
+        ).stage(tmp_path / "job")
+
+        assert plugin is not None
+        assert plugin.parent == isolated_plugin_cache
         staged_markdown = (
-            skills_dir / "skills" / "automation-best-practices" / "SKILL.md"
+            plugin / "skills" / "automation-best-practices" / "SKILL.md"
         ).read_text()
         assert staged_markdown.endswith("vendored content")
         frontmatter = parse_skill_markdown(staged_markdown)
         assert frontmatter is not None
         assert frontmatter.name == "automation-best-practices"
+
+    @pytest.mark.anyio
+    async def test_direct_backend_stages_a_per_run_copy(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        isolated_plugin_cache: Path,
+    ):
+        """Without a jail, a run never gets the worker's shared copy."""
+        from tracecat.agent.executor import activity as activity_mod
+
+        vendored_skill = tmp_path / "vendored" / "tracecat-automation-best-practices"
+        vendored_skill.mkdir(parents=True)
+        (vendored_skill / "SKILL.md").write_text(
+            "---\nname: tracecat-automation-best-practices\n---\nvendored content"
+        )
+        monkeypatch.setattr(
+            activity_mod.app_config,
+            "TRACECAT__COPILOT_SKILLS_DIR",
+            str(tmp_path / "vendored"),
+        )
+        monkeypatch.setattr(
+            activity_mod, "TRACECAT__EXECUTOR_BACKEND", ExecutorBackendType.DIRECT
+        )
+        executor = _executor_with_builtin_skills(["tracecat-automation-best-practices"])
+
+        first = await executor.stage(tmp_path / "job-1")
+        second = await executor.stage(tmp_path / "job-2")
+
+        assert first == tmp_path / "job-1" / "platform-skills"
+        assert second == tmp_path / "job-2" / "platform-skills"
+        assert (
+            (first / "skills" / "automation-best-practices" / "SKILL.md")
+            .read_text()
+            .endswith("vendored content")
+        )
+        assert not isolated_plugin_cache.exists()
 
     @pytest.mark.anyio
     async def test_errors_when_vendored_dir_absent(
@@ -266,21 +322,19 @@ class TestStageBuiltinSkills:
             str(tmp_path / "does-not-exist"),
         )
 
-        skills_dir = tmp_path / "skills"
-        skills_dir.mkdir()
         with pytest.raises(FileNotFoundError, match="Vendored copilot skills"):
             await _executor_with_builtin_skills(
                 ["tracecat-automation-best-practices"]
-            ).stage(skills_dir)
+            ).stage(tmp_path / "job")
 
     @pytest.mark.anyio
     async def test_skips_unknown_or_unprefixed_names(self, tmp_path: Path):
-        skills_dir = tmp_path / "skills"
-        skills_dir.mkdir()
-        await _executor_with_builtin_skills(
-            ["not-prefixed", "tracecat-does-not-exist"]
-        ).stage(skills_dir)
-        assert list(skills_dir.iterdir()) == []
+        assert (
+            await _executor_with_builtin_skills(
+                ["not-prefixed", "tracecat-does-not-exist"]
+            ).stage(tmp_path / "job")
+            is None
+        )
 
 
 class TestWorkspaceChatPrompt:

@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: Replace alert definition
+  description: Replace an existing Coralogix alert definition by ID. Calls PUT /mgmt/openapi/5/alerts/alerts/v3.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/alert-definitions-service/replace-an-alert-definition/
+  namespace: tools.coralogix
+  name: replace_alert_definition
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    id:
+      type: str
+      description: Alert definition ID (UUID) to replace.
+    alertDefProperties:
+      # Discriminated union across 13 Coralogix alert types (logs, metrics, tracing, flow, SLO).
+      type: dict[str, Any]
+      description: Full replacement alert definition properties object.
+    accessPolicy:
+      # Discriminated union (`upsert` or `delete`) documented as `AccessPolicyAction`.
+      type: dict[str, Any] | None
+      description: Optional `AccessPolicyAction` object to upsert or delete the alert's access policy.
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/alerts/alerts/v3
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      payload:
+        id: ${{ inputs.id }}
+        alertDefProperties: ${{ inputs.alertDefProperties }}
+        accessPolicy: ${{ inputs.accessPolicy }}
+  returns: ${{ steps.request.result }}

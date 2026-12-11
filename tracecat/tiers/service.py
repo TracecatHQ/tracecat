@@ -13,7 +13,10 @@ from tracecat.authz.controls import require_scope
 from tracecat.db.models import Organization, OrganizationTier, Tier
 from tracecat.service import BaseOrgService, BaseService
 from tracecat.tiers import defaults as tier_defaults
-from tracecat.tiers.access import get_org_tier_and_resolved_tier
+from tracecat.tiers.access import (
+    get_org_tier_and_resolved_tier,
+    invalidate_org_entitlement_cache,
+)
 from tracecat.tiers.enums import ConcurrencyLimitName
 from tracecat.tiers.exceptions import (
     DefaultTierNotConfiguredError,
@@ -85,6 +88,7 @@ class TierService(BaseService):
         org_tier = OrganizationTier(organization_id=org_id, tier_id=default_tier.id)
         self.session.add(org_tier)
         await self.session.commit()
+        invalidate_org_entitlement_cache(org_id)
         await self.session.refresh(org_tier)
 
         # Load the tier relationship
@@ -186,7 +190,7 @@ class TierService(BaseService):
         def resolve_entitlement(key: str, default: bool = False) -> bool:
             """Resolve entitlement: org override takes precedence, then tier default."""
             if key in overrides:
-                return overrides[key]
+                return overrides[key]  # ty: ignore[non-literal-typed-dict-key]
             return tier_entitlements.get(key, default)
 
         return EffectiveEntitlements(
@@ -198,7 +202,6 @@ class TierService(BaseService):
             service_accounts=resolve_entitlement("service_accounts"),
             workspace_chat=resolve_entitlement("workspace_chat"),
             multi_workspace=resolve_entitlement("multi_workspace"),
-            watchtower=resolve_entitlement("watchtower"),
             external_secret_stores=resolve_entitlement("external_secret_stores"),
             agent_channels=resolve_entitlement("agent_channels"),
             semantic_search=resolve_entitlement("semantic_search"),
@@ -207,6 +210,11 @@ class TierService(BaseService):
             agent_runtime_preview=resolve_entitlement("agent_runtime_preview"),
             agent_runtime_workflows=resolve_entitlement("agent_runtime_workflows"),
             agent_channels_preview=resolve_entitlement("agent_channels_preview"),
+            object_triggers=resolve_entitlement("object_triggers"),
+            trigger_targets=resolve_entitlement("trigger_targets"),
+            table_triggers=resolve_entitlement("table_triggers"),
+            custom_branding=resolve_entitlement("custom_branding"),
+            custom_views=resolve_entitlement("custom_views"),
         )
 
 

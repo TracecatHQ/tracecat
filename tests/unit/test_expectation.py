@@ -5,7 +5,12 @@ import lark
 import pytest
 from pydantic import ValidationError
 
-from tracecat.expressions.expectations import ExpectedField, create_expectation_model
+from tracecat.expressions.expectations import (
+    ExpectedField,
+    create_expectation_model,
+    parse_type,
+    type_parser,
+)
 from tracecat.workflow.management.utils import build_trigger_inputs_schema
 
 _SCHEMA: dict[str, dict[str, Any]] = {
@@ -52,7 +57,7 @@ def test_validate_schema():
         list_of_strings=["a", "b", "c"],
         dict_of_int_to_float={1: 1.0, 2: 2.0},
         union_type="test",
-    )
+    )  # ty: ignore[pydantic-discarded-extra-argument]
 
     assert isinstance(model_instance.start_time, datetime)
     assert isinstance(model_instance.end_time, datetime)
@@ -73,7 +78,7 @@ def test_dynamic_model_with_optional_field_omitted():
         dict_of_int_to_float={},
         nullable=None,
         union_type=123,
-    )
+    )  # ty: ignore[pydantic-discarded-extra-argument]
     assert model_instance_no_optional.nullable is None
     assert model_instance_no_optional.optional_with_default == 1
 
@@ -88,7 +93,7 @@ def test_dynamic_model_with_invalid_data():
             list_of_strings=[1, 2, 3],  # Should be strings
             dict_of_int_to_float={"a": "b"},  # Invalid types
             union_type={},  # Neither int nor str
-        )
+        )  # ty: ignore[pydantic-discarded-extra-argument]
 
 
 def test_dynamic_model_with_bare_dict_type():
@@ -101,13 +106,13 @@ def test_dynamic_model_with_bare_dict_type():
 
     DynamicModel = create_expectation_model(schema)
 
-    inst_ok: Any = DynamicModel(payload={"foo": "bar"})
+    inst_ok: Any = DynamicModel(payload={"foo": "bar"})  # ty: ignore[pydantic-discarded-extra-argument]
     assert inst_ok.payload == {"foo": "bar"}
-    inst_none: Any = DynamicModel(payload=None)
+    inst_none: Any = DynamicModel(payload=None)  # ty: ignore[pydantic-discarded-extra-argument]
     assert inst_none.payload is None
 
     with pytest.raises(ValidationError):
-        DynamicModel(payload="not-a-dict")
+        DynamicModel(payload="not-a-dict")  # ty: ignore[pydantic-discarded-extra-argument]
 
 
 def test_validate_schema_success():
@@ -219,13 +224,13 @@ def test_validate_schema_with_enum(status, priority):
     model = create_expectation_model(mapped)
 
     # Test with provided priority
-    model_instance: Any = model(status=status, priority=priority)
+    model_instance: Any = model(status=status, priority=priority)  # ty: ignore[pydantic-discarded-extra-argument]
     assert isinstance(model_instance.status, str)
     assert model_instance.status == status
     assert model_instance.priority == priority
 
     # Test default priority
-    model_instance_default: Any = model(status=status)
+    model_instance_default: Any = model(status=status)  # ty: ignore[pydantic-discarded-extra-argument]
     assert model_instance_default.priority == "low"
 
 
@@ -278,7 +283,7 @@ def test_validate_schema_with_invalid_enum_values(invalid_value):
     DynamicModel = create_expectation_model(mapped)
 
     with pytest.raises(ValidationError):
-        DynamicModel(status=invalid_value)
+        DynamicModel(status=invalid_value)  # ty: ignore[pydantic-discarded-extra-argument]
 
 
 def test_bare_list_type_definition_has_actionable_error():
@@ -425,3 +430,14 @@ def test_trigger_input_schema_default_values_are_applied():
     assert validated_instance_complete.message == "Custom message"
     assert validated_instance_complete.threshold == 0.75
     assert validated_instance_complete.tags == ["custom", "tags"]
+
+
+def test_type_parser_uses_lalr_and_handles_nested_unions_and_references():
+    """type_parser runs with LALR and parses multi-way/nested unions cleanly."""
+    assert type_parser.options.parser == "lalr"
+    assert parse_type("int | str | None", "f") == int | str | None
+    assert parse_type("list[int | str]", "f") == list[int | str]
+    assert parse_type("dict[str, list[int | None]]", "f") == dict[str, list[int | None]]
+    assert parse_type("dict | None", "f") == dict[str, Any] | None
+    assert parse_type("$MyRef", "f") == "$MyRef"
+    assert parse_type("$int", "f") == "$int"

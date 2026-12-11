@@ -112,28 +112,40 @@ class BaseExprValidator[ResultT](Visitor[Token]):
         else:
             self.add(status="success", type=ExprType.TYPECAST)
 
-    def actions(self, _node: Tree[Token]):
+    def actions(self, node: Tree[Token]):
+        del node
         self.add(
             status="error",
             type=ExprType.ACTION,
             msg=f"ACTIONS expressions are not supported in {self._expr_kind}",
         )
 
-    def trigger(self, _node: Tree[Token]):
+    def trigger(self, node: Tree[Token]):
+        del node
         self.add(
             status="error",
             type=ExprType.TRIGGER,
             msg=f"TRIGGER expressions are not supported in {self._expr_kind}",
         )
 
-    def env(self, _node: Tree[Token]):
+    def run(self, node: Tree[Token]):
+        del node
+        self.add(
+            status="error",
+            type=ExprType.RUN,
+            msg=f"RUN expressions are not supported in {self._expr_kind}",
+        )
+
+    def env(self, node: Tree[Token]):
+        del node
         self.add(
             status="error",
             type=ExprType.ENV,
             msg=f"ENV expressions are not supported in {self._expr_kind}",
         )
 
-    def local_vars(self, _node: Tree[Token]):
+    def local_vars(self, node: Tree[Token]):
+        del node
         self.add(
             status="error",
             type=ExprType.LOCAL_VARS,

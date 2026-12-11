@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Untag resources
+  description: Remove the specified tags from the specified resources.
+  display_group: AWS Resource Groups Tagging API
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/resourcegroupstaggingapi/client/untag_resources.html
+  namespace: tools.aws_resource_groups_tagging
+  name: untag_resources
+  expects:
+    ResourceARNList:
+      type: list[str]
+      description: >-
+        Specifies a list of ARNs of the resources that you want to remove tags from.
+    TagKeys:
+      type: list[str]
+      description: >-
+        Specifies a list of tag keys that you want to remove from the specified resources.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: untag_resources
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: resourcegroupstaggingapi
+        method_name: untag_resources
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          ResourceARNList: ${{ inputs.ResourceARNList }}
+          TagKeys: ${{ inputs.TagKeys }}
+  returns: ${{ steps.untag_resources.result }}

@@ -4,6 +4,10 @@ Only provider modules know provider-specific configuration fields. Core
 (:mod:`tracecat_ee.secrets.resolver`) owns deduplication, key mapping,
 sanitized errors and clearing fetched values; a provider only describes its
 settings, validates references, and fetches a batch of remote values.
+
+The Azure Key Vault provider module is imported lazily in :func:`get_backend`
+(an exception to the backend import rule), so pods that never use Azure do
+not load ``azure.identity.aio`` at import time.
 """
 
 from __future__ import annotations
@@ -17,7 +21,6 @@ from tracecat.secrets.enums import SecretStoreProvider
 from tracecat.secrets.schemas import SecretStoreConfig, parse_secret_store_config
 from tracecat.secrets.types import FetchOutcome, StoreContext
 from tracecat_ee.secrets.providers.aws_secrets_manager import AwsSecretsManagerBackend
-from tracecat_ee.secrets.providers.azure_key_vault import AzureKeyVaultBackend
 from tracecat_ee.secrets.providers.bitwarden_secrets_manager import (
     BitwardenSecretsManagerBackend,
 )
@@ -105,18 +108,29 @@ type AnyBackend = SecretStoreBackend[Any, Any, Any]
 BACKENDS: dict[SecretStoreProvider, AnyBackend] = {
     SecretStoreProvider.AWS_SECRETS_MANAGER: AwsSecretsManagerBackend(),
     SecretStoreProvider.BITWARDEN_SECRETS_MANAGER: BitwardenSecretsManagerBackend(),
-    SecretStoreProvider.AZURE_KEY_VAULT: AzureKeyVaultBackend(),
 }
 
 
 def get_backend(provider: SecretStoreProvider | str) -> AnyBackend:
     """Look up a backend, rejecting unknown providers with a typed error."""
     try:
-        return BACKENDS[SecretStoreProvider(provider)]
-    except (KeyError, ValueError) as e:
+        resolved = SecretStoreProvider(provider)
+    except ValueError as e:
         raise TracecatValidationError(
             f"Unsupported secret store provider {provider!r}"
         ) from e
+
+    if backend := BACKENDS.get(resolved):
+        return backend
+
+    if resolved is SecretStoreProvider.AZURE_KEY_VAULT:
+        # Imported lazily on first Azure lookup (exception to the backend import
+        # rule) and cached in BACKENDS so non-Azure pods skip azure.identity.aio.
+        from tracecat_ee.secrets.providers.azure_key_vault import AzureKeyVaultBackend
+
+        return BACKENDS.setdefault(resolved, AzureKeyVaultBackend())
+
+    raise TracecatValidationError(f"Unsupported secret store provider {provider!r}")
 
 
 def parse_store_config(store: OrganizationSecretStore) -> SecretStoreConfig:

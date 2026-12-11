@@ -48,7 +48,7 @@ class PushNameConflictError(TracecatValidationError):
 
 
 class PushPathConflictError(TracecatValidationError):
-    """A partial push would write over a different resource on its branch."""
+    """A push would write over a different resource on its branch."""
 
     def __init__(self, locations: list[str]) -> None:
         self.locations = locations

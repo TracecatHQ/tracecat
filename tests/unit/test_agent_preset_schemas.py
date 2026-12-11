@@ -18,6 +18,7 @@ from tracecat.agent.preset.resolver import (
     ResolvedSubagentConfig,
 )
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetCreate,
     AgentPresetRead,
     AgentPresetToolSummary,
@@ -25,6 +26,7 @@ from tracecat.agent.preset.schemas import (
     build_agent_preset_read_minimal,
     build_agent_preset_tool_summary,
     build_subagent_eligibility,
+    is_inherited_model,
 )
 from tracecat.agent.preset.types import EffectivePresetTools
 from tracecat.agent.subagents import (
@@ -35,6 +37,8 @@ from tracecat.agent.subagents import (
 )
 from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.db.models import AgentPreset, AgentPresetVersion
+from tracecat.workspace_sync.schemas import AgentPresetResourceSpec
+from tracecat.workspace_sync.serialization import serialize_yaml_model
 
 
 def make_agent_preset(
@@ -45,6 +49,7 @@ def make_agent_preset(
     agents: dict[str, object] | None = None,
     enable_internet_access: bool = False,
     use_in_chat: bool = False,
+    inherit_default_model: bool = False,
 ) -> AgentPreset:
     timestamp = datetime(2026, 3, 9, tzinfo=UTC)
     return AgentPreset(
@@ -54,8 +59,12 @@ def make_agent_preset(
         slug=slug,
         description=None,
         use_in_chat=use_in_chat,
-        model_provider="openai",
-        model_name="gpt-4o-mini",
+        model_provider=(
+            INHERITED_MODEL_SENTINEL if inherit_default_model else "openai"
+        ),
+        model_name=(
+            INHERITED_MODEL_SENTINEL if inherit_default_model else "gpt-4o-mini"
+        ),
         current_version_id=None,
         tool_approvals=tool_approvals,
         agents=agents or {},
@@ -90,56 +99,36 @@ def test_agent_preset_create_trims_required_fields() -> None:
     assert payload.use_in_chat is False
 
 
-def test_agent_preset_create_rejects_catalog_without_legacy_model_fields() -> None:
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"name": "Catalog preset", "catalog_id": str(uuid.uuid4())},
+        {"name": "Legacy preset"},
+    ],
+)
+def test_agent_preset_create_requires_model_fields(payload: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
-        AgentPresetCreate.model_validate(
-            {
-                "name": "Catalog preset",
-                "catalog_id": str(uuid.uuid4()),
-            }
-        )
+        AgentPresetCreate.model_validate(payload)
 
 
-def test_agent_preset_create_requires_model_fields_without_catalog_id() -> None:
-    with pytest.raises(ValidationError):
-        AgentPresetCreate.model_validate({"name": "Legacy preset"})
-
-
-def test_agent_preset_create_accepts_skill_binding_without_version() -> None:
+@pytest.mark.parametrize(
+    "extra_skill_fields", [{}, {"skill_version_id": str(uuid.uuid4())}]
+)
+def test_agent_preset_create_skill_binding_ignores_legacy_version_id(
+    extra_skill_fields: dict[str, str],
+) -> None:
     skill_id = uuid.uuid4()
-
     payload = AgentPresetCreate.model_validate(
         {
-            "name": "Skill-only preset",
+            "name": "Skill preset",
             "model_name": "gpt-4o-mini",
             "model_provider": "openai",
-            "skills": [{"skill_id": str(skill_id)}],
+            "skills": [{"skill_id": str(skill_id), **extra_skill_fields}],
         }
     )
 
     assert payload.skills is not None
     assert payload.skills[0].skill_id == skill_id
-    assert payload.skills[0].model_dump(mode="json") == {"skill_id": str(skill_id)}
-
-
-def test_agent_preset_create_ignores_legacy_skill_version_id() -> None:
-    skill_id = uuid.uuid4()
-
-    payload = AgentPresetCreate.model_validate(
-        {
-            "name": "Legacy skill binding",
-            "model_name": "gpt-4o-mini",
-            "model_provider": "openai",
-            "skills": [
-                {
-                    "skill_id": str(skill_id),
-                    "skill_version_id": str(uuid.uuid4()),
-                }
-            ],
-        }
-    )
-
-    assert payload.skills is not None
     assert payload.skills[0].model_dump(mode="json") == {"skill_id": str(skill_id)}
 
 
@@ -223,7 +212,7 @@ def test_agent_preset_read_schema_accepts_legacy_whitespace_model_fields() -> No
     assert payload.enable_thinking is True
 
 
-def test_agent_preset_read_minimal_exposes_capabilities() -> None:
+def test_agent_preset_read_minimal_exposes_capabilities_and_eligibility() -> None:
     payload = build_agent_preset_read_minimal(
         make_agent_preset(
             name="Approval preset",
@@ -232,6 +221,7 @@ def test_agent_preset_read_minimal_exposes_capabilities() -> None:
                 "core.http_request": False,
                 "core.cases.create_case": True,
             },
+            agents={"subagents": []},
             enable_internet_access=True,
         ),
         supports_subagent_approvals=False,
@@ -249,56 +239,49 @@ def test_agent_preset_read_minimal_exposes_capabilities() -> None:
         ),
     }
     assert "tool_approvals" not in dumped
-
-
-def test_agent_preset_read_minimal_exposes_current_version_subagent_eligibility() -> (
-    None
-):
-    payload = build_agent_preset_read_minimal(
-        make_agent_preset(
-            name="Parent preset",
-            slug="parent-preset",
-            tool_approvals={"core.http_request": True},
-            agents={"subagents": []},
-        ),
-        supports_subagent_approvals=False,
-    )
-
-    dumped = payload.model_dump(mode="json")
-    assert dumped["current_version_subagent_eligibility"] == {
-        "eligible": False,
-        "reasons": ["tool_approvals"],
-        "message": (
-            "This version requires manual approvals, which are not supported for "
-            "preset subagents yet."
-        ),
-    }
-    assert dumped["capabilities"] == ["approvals"]
     assert "agents" not in dumped
 
 
-def test_build_subagent_eligibility_allows_no_attached_children() -> None:
+@pytest.mark.parametrize(
+    (
+        "agents_config",
+        "tool_approvals",
+        "supports_approvals",
+        "eligible",
+        "reasons",
+        "message",
+    ),
+    [
+        ({"subagents": []}, {"core.http_request": False}, False, True, [], None),
+        ({"subagents": []}, {"core.http_request": True}, True, True, [], None),
+        (
+            {"subagents": [{"preset": "nested-child"}]},
+            {"core.http_request": True},
+            True,
+            False,
+            ["subagents_attached"],
+            "This version defines its own subagents. Remove those subagents before "
+            "attaching this version as a subagent.",
+        ),
+    ],
+)
+def test_build_subagent_eligibility(
+    agents_config: dict[str, object],
+    tool_approvals: dict[str, bool],
+    supports_approvals: bool,
+    eligible: bool,
+    reasons: list[str],
+    message: str | None,
+) -> None:
     eligibility = build_subagent_eligibility(
-        agents_config={"subagents": []},
-        tool_approvals={"core.http_request": False},
-        supports_subagent_approvals=False,
+        agents_config=agents_config,
+        tool_approvals=tool_approvals,
+        supports_subagent_approvals=supports_approvals,
     )
 
-    assert eligibility.eligible is True
-    assert eligibility.reasons == []
-
-
-def test_build_subagent_eligibility_allows_approvals_when_a_backend_runs_them() -> None:
-    eligibility = build_subagent_eligibility(
-        agents_config={"subagents": []},
-        tool_approvals={"core.http_request": True},
-        supports_subagent_approvals=True,
-    )
-
-    assert eligibility.eligible is True
-    assert eligibility.reasons == []
-    assert eligibility.message is None
-    assert eligibility.message is None
+    assert eligibility.eligible is eligible
+    assert eligibility.reasons == reasons
+    assert eligibility.message == message
 
 
 class LegacyAgentsConfig(BaseModel):
@@ -402,36 +385,158 @@ def test_orm_agents_default_validates_against_schema(
     )
 
 
-def test_agents_config_rejects_misspelled_subagents_field() -> None:
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"subagent": [{"preset": "analyst"}]},
+        {"subagents": [{"preset": "analyst", "max_turn": 3}]},
+    ],
+)
+def test_agents_config_rejects_misspelled_subagents_field(
+    payload: dict[str, Any],
+) -> None:
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        AgentSubagentsConfig.model_validate({"subagent": [{"preset": "analyst"}]})
-
-
-def test_build_subagent_eligibility_rejects_nested_subagents() -> None:
-    eligibility = build_subagent_eligibility(
-        agents_config={
-            "subagents": [{"preset": "nested-child"}],
-        },
-        tool_approvals={"core.http_request": True},
-        supports_subagent_approvals=True,
-    )
-
-    assert eligibility.eligible is False
-    assert eligibility.reasons == ["subagents_attached"]
-    assert eligibility.message == (
-        "This version defines its own subagents. Remove those subagents before "
-        "attaching this version as a subagent."
-    )
+        AgentSubagentsConfig.model_validate(payload)
 
 
 @pytest.mark.parametrize(
-    "field_name", ["retries", "enable_thinking", "enable_internet_access"]
+    "field_name",
+    [
+        "inherit_default_model",
+        "retries",
+        "enable_thinking",
+        "enable_internet_access",
+        "use_in_chat",
+    ],
 )
 def test_agent_preset_update_rejects_null_for_non_nullable_fields(
     field_name: str,
 ) -> None:
     with pytest.raises(ValidationError, match="cannot be null"):
         AgentPresetUpdate.model_validate({field_name: None})
+
+
+def test_agent_preset_create_accepts_inherit_default_model_without_model() -> None:
+    payload = AgentPresetCreate.model_validate(
+        {"name": "Builtin triage", "inherit_default_model": True}
+    )
+
+    assert payload.inherit_default_model is True
+    assert payload.model_name is None
+    assert payload.model_provider is None
+    assert payload.catalog_id is None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"model_name": "gpt-4o-mini"},
+        {"model_provider": "openai"},
+        {"catalog_id": str(uuid.uuid4())},
+        {"base_url": "https://example.com/v1"},
+    ],
+)
+def test_agent_preset_create_and_update_reject_inherit_with_explicit_model(
+    extra: dict[str, Any],
+) -> None:
+    with pytest.raises(ValidationError, match="inherit_default_model"):
+        AgentPresetCreate.model_validate(
+            {"name": "Conflict preset", "inherit_default_model": True, **extra}
+        )
+    with pytest.raises(ValidationError, match="inherit_default_model"):
+        AgentPresetUpdate.model_validate({"inherit_default_model": True, **extra})
+
+
+def test_agent_preset_read_minimal_accepts_inherited_model() -> None:
+    payload = build_agent_preset_read_minimal(
+        make_agent_preset(
+            name="Inherited preset",
+            slug="inherited-preset",
+            inherit_default_model=True,
+        ),
+        supports_subagent_approvals=False,
+    )
+
+    assert payload.inherit_default_model is True
+    assert payload.model_name is None
+    assert payload.model_provider is None
+
+
+def test_agent_preset_read_minimal_does_not_raise_on_half_sentinel_rows() -> None:
+    # An old pod can write the sentinel into one field only. Reads hide the
+    # internal value but leave the row non-inheriting; run resolution rejects it.
+    preset = make_agent_preset(name="Half sentinel", slug="half-sentinel")
+    preset.model_name = INHERITED_MODEL_SENTINEL
+
+    payload = build_agent_preset_read_minimal(preset, supports_subagent_approvals=False)
+
+    assert payload.inherit_default_model is False
+    assert payload.model_name is None
+    assert payload.model_provider is None
+
+
+def test_is_inherited_model_needs_both_sentinels() -> None:
+    assert is_inherited_model(INHERITED_MODEL_SENTINEL, INHERITED_MODEL_SENTINEL)
+    assert not is_inherited_model(INHERITED_MODEL_SENTINEL, "openai")
+    assert not is_inherited_model("gpt-4o-mini", INHERITED_MODEL_SENTINEL)
+    assert not is_inherited_model(None, None)
+
+
+def test_sync_spec_omits_inherit_default_model_for_pinned_presets() -> None:
+    pinned = AgentPresetResourceSpec(
+        id="p1",
+        slug="pinned",
+        name="Pinned",
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+    )
+    inheriting = AgentPresetResourceSpec(
+        id="p2",
+        slug="inheriting",
+        name="Inheriting",
+        inherit_default_model=True,
+    )
+
+    assert "inherit_default_model" not in serialize_yaml_model(pinned)
+    assert "inherit_default_model: true" in serialize_yaml_model(inheriting)
+
+
+def test_agent_preset_write_schemas_reject_inherited_model_sentinel() -> None:
+    from tracecat.agent.preset.service import _preset_values
+    from tracecat.workspace_sync.schemas import AgentPresetResourceSpec
+
+    with pytest.raises(ValidationError, match="reserved"):
+        AgentPresetCreate.model_validate(
+            {
+                "name": "Bad sentinel",
+                "model_name": INHERITED_MODEL_SENTINEL,
+                "model_provider": "openai",
+            }
+        )
+    with pytest.raises(ValidationError, match="reserved"):
+        AgentPresetUpdate.model_validate({"model_provider": INHERITED_MODEL_SENTINEL})
+    with pytest.raises(ValidationError, match="reserved"):
+        AgentPresetResourceSpec(
+            id="p1",
+            slug="bad-sync-preset",
+            name="Bad sync preset",
+            inherit_default_model=False,
+            model_name=INHERITED_MODEL_SENTINEL,
+            model_provider="openai",
+        )
+
+    inheriting = make_agent_preset(
+        name="Managed inheriting",
+        slug="managed-inheriting",
+        inherit_default_model=True,
+    )
+    assert _preset_values(
+        inheriting, ("inherit_default_model", "model_name", "model_provider")
+    ) == {
+        "inherit_default_model": True,
+        "model_name": None,
+        "model_provider": None,
+    }
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,64 @@
+type: action
+definition:
+  title: Describe query
+  description: >-
+    Returns metadata about a query, including query run time in milliseconds, number of events
+    scanned and matched, and query status. If the query results were delivered to an S3 bucket,
+    the response also provides the S3 URI and the delivery status.
+  display_group: AWS CloudTrail
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/cloudtrail/client/describe_query.html
+  namespace: tools.aws_cloudtrail
+  name: describe_query
+  expects:
+    QueryId:
+      type: str | None
+      description: >-
+        The query ID.
+      default: null
+    QueryAlias:
+      type: str | None
+      description: >-
+        The alias that identifies a query template.
+      default: null
+    RefreshId:
+      type: str | None
+      description: >-
+        The ID of the dashboard refresh.
+      default: null
+    EventDataStoreOwnerAccountId:
+      type: str | None
+      description: >-
+        The account ID of the event data store owner.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: describe_query
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: cloudtrail
+        method_name: describe_query
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          QueryId: ${{ inputs.QueryId }}
+          QueryAlias: ${{ inputs.QueryAlias }}
+          RefreshId: ${{ inputs.RefreshId }}
+          EventDataStoreOwnerAccountId: ${{ inputs.EventDataStoreOwnerAccountId }}
+  returns: ${{ steps.describe_query.result }}

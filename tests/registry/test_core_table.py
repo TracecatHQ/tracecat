@@ -131,7 +131,17 @@ class TestCoreLookupMany:
     async def test_lookup_many_limit_validation(
         self, mock_tables_client: AsyncMock
     ) -> None:
-        """lookup_many should reject limits above table row cap."""
+        """lookup_many should reject limits outside table row bounds."""
+        with pytest.raises(
+            ValueError,
+            match=f"Limit must be at least {config.TRACECAT__LIMIT_MIN}",
+        ):
+            await lookup_many(
+                table="test_table",
+                column="name",
+                value="John Doe",
+                limit=0,
+            )
         with pytest.raises(
             ValueError,
             match=f"Limit cannot be greater than {config.TRACECAT__LIMIT_CURSOR_MAX}",
@@ -163,6 +173,38 @@ class TestCoreLookupMany:
             limit=50,
         )
         assert result == mock_rows
+
+    async def test_lookup_many_with_paginate_true(
+        self, mock_tables_client: AsyncMock, mock_row
+    ) -> None:
+        """lookup_many should return cursor pagination metadata when requested."""
+        mock_page = {
+            "items": [mock_row],
+            "next_cursor": "cursor-2",
+            "prev_cursor": None,
+            "has_more": True,
+            "has_previous": False,
+        }
+        mock_tables_client.lookup_many.return_value = mock_page
+
+        result = await lookup_many(
+            table="test_table",
+            column="name",
+            value="John Doe",
+            limit=50,
+            cursor="cursor-1",
+            paginate=True,
+        )
+
+        mock_tables_client.lookup_many.assert_called_once_with(
+            table="test_table",
+            column="name",
+            value="John Doe",
+            limit=50,
+            cursor="cursor-1",
+            paginate=True,
+        )
+        assert result == mock_page
 
 
 @pytest.mark.anyio
@@ -345,7 +387,15 @@ class TestCoreSearchRecords:
     async def test_search_rows_limit_validation(
         self, mock_tables_client: AsyncMock
     ) -> None:
-        """search_rows should reject limits above cursor pagination cap."""
+        """search_rows should reject limits outside cursor pagination bounds."""
+        with pytest.raises(
+            ValueError,
+            match=f"Limit must be at least {config.TRACECAT__LIMIT_MIN}",
+        ):
+            await search_rows(
+                table="test_table",
+                limit=0,
+            )
         with pytest.raises(
             ValueError,
             match=f"Limit cannot be greater than {config.TRACECAT__LIMIT_CURSOR_MAX}",

@@ -1,0 +1,45 @@
+type: action
+definition:
+  title: "List alerts"
+  description: "Retrieve GRA alerts for a status and date range."
+  display_group: Gurucul (Risk Analytics)
+  doc_url: https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-alerts
+  namespace: tools.gurucul
+  name: list_alerts
+  secrets:
+    - name: gurucul
+      keys: [GURUCUL_API_KEY]
+  expects:
+    base_url:
+      type: str | None
+      description: "Gurucul Risk Analytics server URL, without /api."
+      default: null
+    status:
+      type: str
+      description: "The status. Use OPEN, CLOSED, IN PROGRESS or ALL."
+    startDate:
+      type: str
+      description: "The start date (yyyy-MM-dd HH:mm:ss)."
+    endDate:
+      type: str
+      description: "The end date (yyyy-MM-dd HH:mm:ss)."
+    page:
+      type: int
+      description: "The page number."
+    max:
+      type: int
+      description: "The per page record count."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.gurucul.base_url }}/api/alerts/v1/${{ FN.url_encode(inputs.status) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.gurucul.GURUCUL_API_KEY }}
+        params:
+          page: ${{ inputs.page }}
+          max: ${{ inputs.max }}
+          startDate: ${{ inputs.startDate }}
+          endDate: ${{ inputs.endDate }}
+  returns: ${{ steps.request.result }}

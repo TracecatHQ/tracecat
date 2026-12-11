@@ -6,6 +6,11 @@ const mockSave = jest.fn()
 const mockDelete = jest.fn()
 const mockRefetch = jest.fn()
 const mockStatus = jest.fn()
+const mockUseScopeCheck = jest.fn()
+
+jest.mock("@/components/auth/scope-guard", () => ({
+  useScopeCheck: (scope?: string) => mockUseScopeCheck(scope),
+}))
 
 jest.mock("@/hooks/use-bitbucket-data-center-credentials", () => ({
   useBitbucketDataCenterTokenCredentialsStatus: () => mockStatus(),
@@ -23,6 +28,7 @@ jest.mock("@/components/ui/use-toast", () => ({
 describe("Bitbucket Data Center credentials", () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockUseScopeCheck.mockReturnValue(true)
     mockSave.mockResolvedValue(undefined)
     mockStatus.mockReturnValue({
       credentialsStatus: { exists: false },

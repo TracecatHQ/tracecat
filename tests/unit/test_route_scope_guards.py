@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from tracecat.agent.catalog import router as agent_catalog_router
 from tracecat.agent.folders import router as agent_folder_router
 from tracecat.agent.preset import router as agent_preset_router
+from tracecat.agent.session import router as agent_session_router
 from tracecat.agent.skill import router as skill_router
 from tracecat.agent.skill.folders import router as skill_folder_router
 from tracecat.agent.skill.tags import definitions_router as skill_tag_definitions_router
@@ -27,7 +28,6 @@ from tracecat.contexts import ctx_role
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.forms import internal_router as internal_forms_router
 from tracecat.forms import router as forms_router
-from tracecat.inbox import router as inbox_router
 from tracecat.integrations import router as integrations_router
 from tracecat.invitations import router as invitations_router
 from tracecat.organization import router as organization_router
@@ -35,6 +35,7 @@ from tracecat.registry.actions import router as registry_actions_router
 from tracecat.registry.repositories import router as registry_repos_router
 from tracecat.tables import router as tables_router
 from tracecat.tables.folders import router as table_folder_router
+from tracecat.triggers import router as triggers_router
 from tracecat.vcs import router as vcs_router
 from tracecat.workflow.executions import router as workflow_executions_router
 from tracecat.workflow.store import router as workflow_store_router
@@ -479,6 +480,10 @@ async def test_workspace_collection_scope_guards(endpoint: AsyncEndpoint) -> Non
             "case:read",
         ),
         (
+            case_durations_router.get_case_duration_capabilities,
+            "case:read",
+        ),
+        (
             case_durations_router.create_case_duration_definition,
             "case:create",
         ),
@@ -492,9 +497,6 @@ async def test_workspace_collection_scope_guards(endpoint: AsyncEndpoint) -> Non
         ),
         (case_durations_router.list_case_durations, "case:read"),
         (case_durations_router.get_case_duration, "case:read"),
-        (case_durations_router.create_case_duration, "case:create"),
-        (case_durations_router.update_case_duration, "case:update"),
-        (case_durations_router.delete_case_duration, "case:delete"),
     ],
 )
 async def test_case_duration_scope_guards(
@@ -557,11 +559,13 @@ async def test_case_tag_assignment_scope_guards(
 @pytest.mark.parametrize(
     ("endpoint", "required_scope"),
     [
-        (inbox_router.get_pending_count, "inbox:read"),
-        (inbox_router.list_items, "inbox:read"),
+        (agent_session_router.get_pending_session_count, "agent:read"),
+        (agent_session_router.search_sessions, "agent:read"),
     ],
 )
-async def test_inbox_scope_guards(endpoint: AsyncEndpoint, required_scope: str) -> None:
+async def test_agent_session_search_scope_guards(
+    endpoint: AsyncEndpoint, required_scope: str
+) -> None:
     await _assert_endpoint_requires_scope(endpoint, required_scope)
 
 
@@ -600,13 +604,22 @@ async def test_invitations_scope_guards(
             workflow_store_router.publish_workflow,
             ("workflow:update", "workspace_sync:push"),
         ),
-        (workflow_store_router.list_workflow_repositories, "workspace:update"),
     ],
 )
 async def test_workflow_store_scope_guards(
     endpoint: AsyncEndpoint, required_scopes: str | Sequence[str]
 ) -> None:
     await _assert_endpoint_requires_scope(endpoint, required_scopes)
+
+
+@pytest.mark.anyio
+async def test_list_workflow_repositories_requires_workspace_sync_read_or_update() -> (
+    None
+):
+    await _assert_endpoint_requires_any_scope(
+        workflow_store_router.list_workflow_repositories,
+        allowed_scopes=("workspace_sync:read", "workspace_sync:update"),
+    )
 
 
 @pytest.mark.anyio
@@ -783,6 +796,30 @@ async def test_mcp_create_scope_guards(endpoint: AsyncEndpoint) -> None:
 @pytest.mark.parametrize(
     ("endpoint", "required_scopes"),
     [
+        (triggers_router.list_event_sources, ("trigger:read",)),
+        (triggers_router.create_event_source, ("trigger:create",)),
+        (triggers_router.get_event_source, ("trigger:read",)),
+        (triggers_router.update_event_source, ("trigger:update",)),
+        (triggers_router.list_triggers, ("trigger:read",)),
+        (triggers_router.create_trigger, ("trigger:create",)),
+        (triggers_router.get_trigger, ("trigger:read",)),
+        (triggers_router.update_trigger, ("trigger:update",)),
+        (triggers_router.delete_trigger, ("trigger:delete",)),
+        (triggers_router.create_trigger_binding, ("trigger:update",)),
+        (triggers_router.update_trigger_binding, ("trigger:update",)),
+        (triggers_router.delete_trigger_binding, ("trigger:delete",)),
+    ],
+)
+async def test_trigger_scope_guards(
+    endpoint: AsyncEndpoint, required_scopes: tuple[str, ...]
+) -> None:
+    await _assert_endpoint_requires_all_scopes(endpoint, required_scopes)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("endpoint", "required_scopes"),
+    [
         (forms_router.list_forms, ("form:read",)),
         (forms_router.create_form, ("form:create",)),
         (forms_router.get_form, ("form:read",)),
@@ -816,14 +853,34 @@ async def test_form_scope_guards(
 @pytest.mark.parametrize(
     ("endpoint", "required_scope"),
     [
-        (vcs_router.github_app_install_callback, "org:settings:update"),
-        (vcs_router.save_github_app_credentials, "org:settings:update"),
-        (vcs_router.delete_github_app_credentials, "org:settings:delete"),
-        (vcs_router.get_github_app_credentials_status, "org:settings:read"),
-        (vcs_router.save_gitlab_token_credentials, "org:settings:update"),
-        (vcs_router.delete_gitlab_token_credentials, "org:settings:delete"),
-        (vcs_router.get_gitlab_token_credentials_status, "org:settings:read"),
+        (vcs_router.github_app_install_callback, "org:vcs:update"),
+        (vcs_router.save_github_app_credentials, "org:vcs:update"),
+        (vcs_router.delete_github_app_credentials, "org:vcs:delete"),
+        (vcs_router.get_github_app_credentials_status, "org:vcs:read"),
+        (vcs_router.save_gitlab_token_credentials, "org:vcs:update"),
+        (vcs_router.delete_gitlab_token_credentials, "org:vcs:delete"),
+        (vcs_router.get_gitlab_token_credentials_status, "org:vcs:read"),
+        (vcs_router.save_bitbucket_token_credentials, "org:vcs:update"),
+        (vcs_router.delete_bitbucket_token_credentials, "org:vcs:delete"),
+        (vcs_router.get_bitbucket_token_credentials_status, "org:vcs:read"),
+        (vcs_router.save_bitbucket_data_center_token_credentials, "org:vcs:update"),
+        (vcs_router.delete_bitbucket_data_center_token_credentials, "org:vcs:delete"),
+        (vcs_router.get_bitbucket_data_center_token_credentials_status, "org:vcs:read"),
     ],
 )
 async def test_vcs_scope_guards(endpoint: AsyncEndpoint, required_scope: str) -> None:
     await _assert_endpoint_requires_scope(endpoint, required_scope)
+
+
+@pytest.mark.anyio
+async def test_update_workspace_accepts_workspace_or_git_sync_crud_scopes() -> None:
+    from tracecat.workspaces import router as workspaces_router
+
+    await _assert_endpoint_requires_any_scope(
+        workspaces_router.update_workspace,
+        allowed_scopes=(
+            "workspace:update",
+            "workspace_sync:update",
+            "workspace_sync:delete",
+        ),
+    )

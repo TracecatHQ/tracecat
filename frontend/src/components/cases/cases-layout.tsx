@@ -8,6 +8,7 @@ import type {
   CaseDropdownDefinitionRead,
   CaseDurationDefinitionRead,
   CaseFieldReadMinimal,
+  CaseListLayout,
   CasePriority,
   CaseReadMinimal,
   CaseSearchAggregateRead,
@@ -30,6 +31,7 @@ import {
   orderCasesForDisplay,
 } from "@/components/cases/cases-accordion"
 import { CasesHeader, type CasesViewBar } from "@/components/cases/cases-header"
+import { CasesTable } from "@/components/cases/cases-table"
 import { DeleteCaseAlertDialog } from "@/components/cases/delete-case-dialog"
 import type {
   FilterMode,
@@ -45,10 +47,13 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { useToast } from "@/components/ui/use-toast"
-import { useEntitlements } from "@/hooks/use-entitlements"
-import type { CaseDateFilterValue, UseCasesFilters } from "@/lib/case-query"
+import type {
+  CaseDateFilterValue,
+  CaseTimeOfDayFilter,
+  UseCasesFilters,
+} from "@/lib/case-query"
 import { runChunkedCaseBatch } from "@/lib/cases/batch"
-import { invalidateCaseHierarchy } from "@/lib/cases/invalidation"
+import { invalidateCaseListAndDetails } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { getApiErrorDetail, isQueryTimeoutError } from "@/lib/errors"
 import {
@@ -88,12 +93,16 @@ interface CasesLayoutProps {
   onTagSortDirectionChange: (direction: SortDirection) => void
   onUpdatedAfterChange: (value: CaseDateFilterValue) => void
   onCreatedAfterChange: (value: CaseDateFilterValue) => void
+  onCreatedTimeOfDayChange?: (value: CaseTimeOfDayFilter | null) => void
   onIncludeSubCasesChange?: (value: boolean) => void
   dropdownDefinitions?: CaseDropdownDefinitionRead[]
   fieldDefinitions?: CaseFieldReadMinimal[]
   durationDefinitions?: CaseDurationDefinitionRead[]
   visibleColumnIds?: string[]
   onToggleColumn?: (columnId: string) => void
+  /** "columns" shows one flat table with headers instead of status groups. */
+  layout?: CaseListLayout
+  onLayoutChange?: (layout: CaseListLayout) => void
   onDropdownFilterChange: (ref: string, values: string[]) => void
   onDropdownModeChange: (ref: string, mode: FilterMode) => void
   onDropdownSortDirectionChange: (ref: string, direction: SortDirection) => void
@@ -141,12 +150,15 @@ export function CasesLayout({
   onTagSortDirectionChange,
   onUpdatedAfterChange,
   onCreatedAfterChange,
+  onCreatedTimeOfDayChange,
   onIncludeSubCasesChange,
   dropdownDefinitions,
   fieldDefinitions,
   durationDefinitions,
   visibleColumnIds,
   onToggleColumn,
+  layout = "minimal",
+  onLayoutChange,
   onDropdownFilterChange,
   onDropdownModeChange,
   onDropdownSortDirectionChange,
@@ -176,8 +188,6 @@ export function CasesLayout({
   const { batchDeleteCases } = useBatchDeleteCases({ workspaceId })
   const { batchUpdateCases } = useBatchUpdateCases({ workspaceId })
   const { batchChangeCaseParent } = useBatchChangeCaseParent({ workspaceId })
-  const { hasEntitlement } = useEntitlements()
-  const caseAddonsEnabled = hasEntitlement("case_addons")
   const { toast } = useToast()
 
   const handleSelectCase = useCallback(
@@ -250,7 +260,7 @@ export function CasesLayout({
             console.error(`Failed batch case action (${verb}):`, result.error)
           }
           toast({
-            variant: "destructive",
+            variant: result.error ? "destructive" : "warning",
             title: result.error
               ? succeededIds.size > 0
                 ? `${succeededIds.size} ${verb} before a request failed`
@@ -320,10 +330,11 @@ export function CasesLayout({
           "The selected cases have been updated successfully.",
         clearOnSuccess: false,
         setBusy: setIsBulkUpdating,
-        invalidate: invalidateCases,
+        // Also refetch an open case: its fields and durations changed too.
+        invalidate: () => invalidateCaseListAndDetails(queryClient),
       })
     },
-    [batchUpdateCases, invalidateCases, runSelectionBatch, selectedCaseIds]
+    [batchUpdateCases, queryClient, runSelectionBatch, selectedCaseIds]
   )
 
   const handleSetParent = useCallback(
@@ -345,7 +356,7 @@ export function CasesLayout({
         successDescription: `Applied to ${count} case${count === 1 ? "" : "s"}.`,
         clearOnSuccess: true,
         setBusy: setIsChangingParent,
-        invalidate: () => invalidateCaseHierarchy(queryClient),
+        invalidate: () => invalidateCaseListAndDetails(queryClient),
       })
     },
     [batchChangeCaseParent, queryClient, runSelectionBatch, selectedCaseIds]
@@ -360,9 +371,7 @@ export function CasesLayout({
         clearSelection: handleClearSelection,
         deleteSelected: handleBulkDelete,
         bulkUpdateSelectedCases: handleBulkUpdate,
-        setParentForSelectedCases: caseAddonsEnabled
-          ? handleSetParent
-          : undefined,
+        setParentForSelectedCases: handleSetParent,
         isDeleting,
         isUpdating: isBulkUpdating,
         isChangingParent,
@@ -376,7 +385,6 @@ export function CasesLayout({
     handleBulkDelete,
     handleBulkUpdate,
     handleSetParent,
-    caseAddonsEnabled,
     isDeleting,
     isBulkUpdating,
     isChangingParent,
@@ -461,6 +469,8 @@ export function CasesLayout({
     onUpdatedAfterChange,
     createdAfter: filters.createdAfter,
     onCreatedAfterChange,
+    createdTimeOfDay: filters.createdTimeOfDay,
+    onCreatedTimeOfDayChange,
     includeSubCases: filters.includeSubCases,
     onIncludeSubCasesChange,
     members,
@@ -470,6 +480,8 @@ export function CasesLayout({
     durationDefinitions,
     visibleColumnIds,
     onToggleColumn,
+    layout,
+    onLayoutChange,
     dropdownFilters: filters.dropdownFilters,
     onDropdownFilterChange,
     onDropdownModeChange,
@@ -513,8 +525,17 @@ export function CasesLayout({
       : Math.max(0, totalFilteredCaseEstimate - (exactMatchInFilters ? 1 : 0))
   const displayOrderedCases = [
     ...(exactMatch ? [exactMatch] : []),
-    ...orderCasesForDisplay(filteredCases, hasExplicitSort),
+    ...(layout === "columns"
+      ? filteredCases
+      : orderCasesForDisplay(filteredCases, hasExplicitSort)),
   ]
+
+  const exactMatchLabel = exactMatch ? (
+    <p className="px-4 py-2 text-xs text-muted-foreground">
+      Exact match
+      {exactMatch.is_outside_filters && " · Outside current filters"}
+    </p>
+  ) : null
 
   const handleOpenInSidePanel = useCallback((caseData: CaseReadMinimal) => {
     setSidePanelCaseId(caseData.id)
@@ -574,15 +595,36 @@ export function CasesLayout({
               </Button>
             )}
           </div>
+        ) : layout === "columns" ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <CasesTable
+              cases={filteredCases}
+              exactMatch={exactMatch}
+              exactMatchLabel={exactMatchLabel}
+              selectedId={sidePanelCaseId ?? selectedId}
+              selectedCaseIds={selectedCaseIdsSet}
+              onSelect={handleSelectCase}
+              onCheckChange={handleCheckChange}
+              onDeleteRequest={handleDeleteRequest}
+              onOpenInSidePanel={handleOpenInSidePanel}
+              tags={tags}
+              members={members}
+              dropdownDefinitions={dropdownDefinitions}
+              fieldMetadataById={fieldMetadataById}
+              durationNamesById={durationNamesById}
+              visibleColumnIds={visibleColumnIds}
+              sortBy={filters.sortBy}
+              onSortByChange={onSortByChange}
+              hasNextPage={hasNextPage}
+              isFetchingNextPage={isFetchingNextPage}
+              onLoadMore={onLoadMore}
+            />
+          </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
             {exactMatch && (
               <section aria-label="Exact match" className="shrink-0 border-b">
-                <p className="px-4 py-2 text-xs text-muted-foreground">
-                  Exact match
-                  {exactMatch.is_outside_filters &&
-                    " · Outside current filters"}
-                </p>
+                {exactMatchLabel}
                 <div className="ml-[18px]">
                   <CaseItem
                     caseData={exactMatch}

@@ -16,7 +16,7 @@ resource "aws_ecs_task_definition" "agent_worker_task_definition" {
   container_definitions = jsonencode([
     {
       name    = "TracecatAgentWorkerContainer"
-      image   = "${var.tracecat_image}:${local.tracecat_image_tag}"
+      image   = "${local.tracecat_image}:${local.tracecat_image_tag}"
       command = ["python", "-m", "tracecat.agent.worker"]
       logConfiguration = {
         logDriver = "awslogs"
@@ -76,6 +76,7 @@ resource "aws_ecs_service" "tracecat_agent_worker" {
 
   depends_on = [
     aws_ecs_service.temporal_service,
-    aws_ecs_service.tracecat_api
+    aws_ecs_service.tracecat_api,
+    aws_ecs_service.tracecat_litellm
   ]
 }

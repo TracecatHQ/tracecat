@@ -325,7 +325,7 @@ async def test_http_request_rejects_raw_content_with_other_body_modes(
             url="https://api.example.com",
             method="POST",
             content="raw body",
-            **conflicting_body,  # type: ignore[arg-type]
+            **conflicting_body,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
         )
 
 
@@ -766,7 +766,7 @@ async def test_http_request_files_missing_content_base64_in_dict() -> None:
             url="https://api.example.com",
             method="POST",
             files={
-                "data_file": {"filename": "test.txt"}
+                "data_file": {"filename": "test.txt"}  # ty: ignore[missing-typed-dict-key]
             },  # Missing required field  # type: ignore
         )
 
@@ -1788,13 +1788,13 @@ def test_http_request_rejects_non_string_header() -> None:
             url="https://api.example.com",
             method="GET",
             headers={"X-Privacy-Mode": True},
-        )
+        )  # ty: ignore[pydantic-discarded-extra-argument]
 
     validated = args_model(
         url="https://api.example.com",
         method="GET",
         headers={"X-Privacy-Mode": None},
-    )
+    )  # ty: ignore[pydantic-discarded-extra-argument]
     assert validated.model_dump()["headers"] == {"X-Privacy-Mode": None}
 
 

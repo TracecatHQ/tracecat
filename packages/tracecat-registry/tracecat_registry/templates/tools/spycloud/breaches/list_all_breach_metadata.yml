@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: "List all breach metadata"
+  description: "Search the SpyCloud Breach Catalog for breach metadata. Requires the Session Identity Protection API entitlement."
+  display_group: SpyCloud (Session Identity Protection)
+  doc_url: https://docs.spycloud.com/public-sc/reference/sip-list-all-breach-metadata
+  namespace: tools.spycloud
+  name: list_all_breach_metadata
+  secrets:
+    - name: spycloud
+      keys: [SPYCLOUD_API_KEY]
+  expects:
+    query:
+      type: str | None
+      description: "Query value to search the breach catalog for."
+      default: null
+    cursor:
+      type: str | None
+      description: "Cursor for the next page of results."
+      default: null
+    since:
+      type: str | None
+      description: "Lower bound of the requested time range."
+      default: null
+    until:
+      type: str | None
+      description: "Upper bound of the requested time range."
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.spycloud.io/sip-v1/breach/catalog
+        method: GET
+        headers:
+          x-api-key: ${{ SECRETS.spycloud.SPYCLOUD_API_KEY }}
+        params:
+          query: ${{ inputs.query }}
+          cursor: ${{ inputs.cursor }}
+          since: ${{ inputs.since }}
+          until: ${{ inputs.until }}
+  returns: ${{ steps.request.result }}

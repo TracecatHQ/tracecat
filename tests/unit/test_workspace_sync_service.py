@@ -1271,6 +1271,7 @@ async def test_full_export_skips_unentitled_resource_types() -> None:
 
     assert SyncResourceType.CASE_DROPDOWN not in resource_types
     assert SyncResourceType.CASE_DURATION not in resource_types
+    assert SyncResourceType.CASE_TYPE in resource_types
     assert SyncResourceType.CASE_FIELD in resource_types
 
 
@@ -1753,7 +1754,7 @@ async def test_github_branch_lookup_preserves_api_failures(
         session=workspace_sync_service.session, role=workspace_sync_service.role
     )
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService.get_github_client_for_repo",
+        "tracecat.vcs.github.app.GitHubAppService.get_github_client_for_repo",
         AsyncMock(return_value=client),
     ):
         if status in (403, 500):
@@ -1879,9 +1880,10 @@ async def test_github_write_files_uses_tree_sha_for_stale_path_scan(
     assert result.status is PushStatus.COMMITTED
     assert repo.get_git_tree_calls == [f"tree-{'a' * 40}"]
     assert len(repo.trees) == 1
-    assert [
-        cast(Any, element)._identity["path"] for element in repo.trees[0].elements
-    ] == [MANIFEST_FILENAME, "workflows/stale/definition.yml"]
+    assert [element._identity["path"] for element in repo.trees[0].elements] == [
+        MANIFEST_FILENAME,
+        "workflows/stale/definition.yml",
+    ]
     assert repo.final_files == files
 
 
@@ -1956,7 +1958,7 @@ async def test_github_write_files_builds_complete_tree_delta_for_large_projectio
     assert repo.call_counts["ref.edit"] == 1
     assert len(repo.trees) == ceil(expected_tree_entry_count / _GITHUB_TREE_CHUNK_SIZE)
     inline_entries = [
-        cast(Any, element)._identity for tree in repo.trees for element in tree.elements
+        element._identity for tree in repo.trees for element in tree.elements
     ]
     assert {entry["path"] for entry in inline_entries} == expected_changed_paths
     assert [entry["path"] for entry in inline_entries] == sorted(expected_changed_paths)
@@ -1994,7 +1996,7 @@ async def test_github_write_files_truncated_tree_rewrites_all_and_skips_deletion
     assert result.status is PushStatus.COMMITTED
     assert repo.call_counts["get_git_tree"] == 1
     assert repo.call_counts["create_git_tree"] == 1
-    identities = [cast(Any, element)._identity for element in repo.trees[0].elements]
+    identities = [element._identity for element in repo.trees[0].elements]
     assert {identity["path"] for identity in identities} == set(files)
     assert all(
         "content" in identity and "sha" not in identity for identity in identities
@@ -2097,16 +2099,16 @@ async def test_github_write_files_splits_tree_chunks_by_payload_size(
 ) -> None:
     files = {
         MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
-        "workflows/a/definition.yml": "a" * 300,
-        "workflows/b/definition.yml": "b" * 300,
-        "workflows/c/definition.yml": "c" * 300,
+        "workflows/a/definition.yml": "a" * 500,
+        "workflows/b/definition.yml": "b" * 500,
+        "workflows/c/definition.yml": "c" * 500,
     }
     repo = _FakeGitHubRepo(files={}, branch_exists=True, ahead_by=0)
 
-    # Every element stays under the 700-byte cap individually (manifest ~525,
-    # workflow entries ~387 serialized), but no two fit a chunk together, so
+    # Every element stays under the 1000-byte cap individually (manifest ~750,
+    # workflow entries ~587 serialized), but no two fit a chunk together, so
     # the packer must emit one chunk per element despite the 128-entry limit.
-    with patch("tracecat.workspace_sync.transport._GITHUB_TREE_CHUNK_MAX_BYTES", 700):
+    with patch("tracecat.workspace_sync.transport._GITHUB_TREE_CHUNK_MAX_BYTES", 1000):
         result = await _write_files_with_fake_repo(
             repo,
             service=workspace_sync_service,
@@ -2146,9 +2148,7 @@ async def test_github_write_files_uploads_oversized_entries_as_blobs(
     assert result.status is PushStatus.COMMITTED
     assert repo.call_counts["create_git_blob"] == 1
     assert repo.blobs == [("x" * 2000, "utf-8")]
-    identities = [
-        cast(Any, element)._identity for tree in repo.trees for element in tree.elements
-    ]
+    identities = [element._identity for tree in repo.trees for element in tree.elements]
     big_identity = next(
         identity
         for identity in identities
@@ -2193,7 +2193,7 @@ async def test_github_write_files_logs_pygithub_payload_size_per_chunk(
             json.dumps(
                 {
                     "base_tree": f"tree-{'a' * 40}",
-                    "tree": [cast(Any, element)._identity for element in tree.elements],
+                    "tree": [element._identity for element in tree.elements],
                 }
             ).encode("utf-8")
         )
@@ -2312,7 +2312,7 @@ async def test_github_read_files_uses_commit_tree_sha(
         role=workspace_sync_service.role,
     )
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=gh_service,
     ):
         snapshot = await transport.read_files(
@@ -2357,7 +2357,7 @@ async def test_github_list_branches_includes_default_beyond_limit(
         role=workspace_sync_service.role,
     )
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=gh_service,
     ):
         branches = await transport.list_branches(
@@ -2448,7 +2448,7 @@ async def test_github_list_tags_pages_one_graphql_query_per_page(
     )
 
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=_github_graphql_service(gh),
     ):
         first, cursor = await transport.list_tags(url=_TAG_URL, limit=2)
@@ -2494,7 +2494,7 @@ async def test_github_list_tags_follows_a_two_level_tag_chain(
     )
 
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=_github_graphql_service(gh),
     ):
         tags, _cursor = await transport.list_tags(url=_TAG_URL)
@@ -2536,7 +2536,7 @@ async def test_github_list_tags_reports_upstream_status(
     )
     with (
         patch(
-            "tracecat.workspace_sync.transport.GitHubAppService",
+            "tracecat.vcs.github.app.GitHubAppService",
             return_value=_github_graphql_service(gh),
         ),
         pytest.raises(GitHubAppError) as exc,
@@ -2629,7 +2629,7 @@ async def _read_with_archive_repo(
     gh_service.get_github_client_for_repo.return_value = gh
     transport = GitHubWorkspaceSyncTransport(session=service.session, role=service.role)
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=gh_service,
     ):
         return await transport.read_files(url=_ARCHIVE_GIT_URL, ref="main")
@@ -2883,7 +2883,7 @@ async def _write_files_with_fake_repo(
     if logger is not None:
         transport.logger = logger
     with patch(
-        "tracecat.workspace_sync.transport.GitHubAppService",
+        "tracecat.vcs.github.app.GitHubAppService",
         return_value=gh_service,
     ):
         return await transport.write_files(
@@ -3088,7 +3088,7 @@ class _FakeGitRef:
         self.edits.append(sha)
         self._repo._head_sha = sha
         commit = self._repo._commits_by_sha[sha]
-        self._repo._files = dict(self._repo._tree_files[cast(Any, commit.tree).sha])
+        self._repo._files = dict(self._repo._tree_files[commit.tree.sha])
 
 
 class _FakeGitHubReadRepo:

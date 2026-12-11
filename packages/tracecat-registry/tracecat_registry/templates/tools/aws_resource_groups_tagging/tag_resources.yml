@@ -1,0 +1,47 @@
+type: action
+definition:
+  title: Tag resources
+  description: Apply one or more tags to the specified resources.
+  display_group: AWS Resource Groups Tagging API
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/resourcegroupstaggingapi/client/tag_resources.html
+  namespace: tools.aws_resource_groups_tagging
+  name: tag_resources
+  expects:
+    ResourceARNList:
+      type: list[str]
+      description: >-
+        Specifies the list of ARNs of the resources that you want to apply tags to.
+    Tags:
+      type: dict[str, Any]
+      description: >-
+        Specifies a list of tags that you want to add to the specified resources. A tag consists
+        of a key and a value that you define.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: tag_resources
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: resourcegroupstaggingapi
+        method_name: tag_resources
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          ResourceARNList: ${{ inputs.ResourceARNList }}
+          Tags: ${{ inputs.Tags }}
+  returns: ${{ steps.tag_resources.result }}

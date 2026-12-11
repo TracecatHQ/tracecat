@@ -360,7 +360,7 @@ async def test_managed_create_returns_site_credentials_once(
 async def test_managed_create_pangolin_failure_is_502(
     client: httpx.AsyncClient, fake_pangolin: type
 ) -> None:
-    fake_pangolin.fail = True  # pyright: ignore[reportAttributeAccessIssue]
+    fake_pangolin.fail = True  # ty: ignore[missing-attribute]
 
     response = await client.post("/tunnels/managed", json=MANAGED_BODY)
 
@@ -386,11 +386,18 @@ async def test_managed_status_cross_workspace_is_404(
 async def test_tunnels_without_gateway_backend_are_unavailable(
     client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert (await client.get("/tunnels/availability")).json() == {"available": True}
+    assert (await client.get("/tunnels/availability")).json() == {
+        "available": True,
+        "provider": "pangolin",
+        "reason": None,
+    }
     tunnel_id = (await client.post("/tunnels", json=CREATE_BODY)).json()["id"]
     monkeypatch.setattr(config, "TRACECAT__TUNNEL_GATEWAY_BACKEND", "none")
 
-    assert (await client.get("/tunnels/availability")).json() == {"available": False}
+    unavailable = (await client.get("/tunnels/availability")).json()
+    assert unavailable["available"] is False
+    assert unavailable["provider"] is None
+    assert "TRACECAT__TUNNEL_GATEWAY_BACKEND" in unavailable["reason"]
     created = await client.post("/tunnels", json={**CREATE_BODY, "name": "another"})
     assert created.status_code == 422
     assert "Kubernetes" in created.json()["detail"]

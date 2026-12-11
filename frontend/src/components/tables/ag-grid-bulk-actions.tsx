@@ -1,6 +1,5 @@
 "use client"
 
-import { PencilIcon, Trash2 } from "lucide-react"
 import { useCallback, useState } from "react"
 import { useForm } from "react-hook-form"
 import type { TableColumnRead } from "@/client"
@@ -49,15 +48,47 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 
 const SYSTEM_COLUMNS = new Set(["id", "created_at", "updated_at"])
 
-export function TableSelectionActionsBar() {
+/** Number of selected rows, shown in the table controls header. */
+export function TableSelectionCount() {
+  const { selectedCount } = useTableSelection()
+  if (!selectedCount) {
+    return null
+  }
+  return (
+    <span className="text-xs text-muted-foreground tabular-nums">
+      {selectedCount} selected
+    </span>
+  )
+}
+
+/** Which bulk row actions are available for the current selection. */
+export function useSelectedRowActions() {
+  const { selectedCount, columns } = useTableSelection()
+  const canDeleteRows = useScopeCheck("table:delete")
+  const hasSelection = selectedCount > 0
+  return {
+    selectedCount,
+    canEdit: hasSelection && columns.some((c) => !SYSTEM_COLUMNS.has(c.name)),
+    canDelete: hasSelection && canDeleteRows === true,
+  }
+}
+
+/** Which bulk row dialog is open. */
+export type BulkRowDialog = "edit" | "delete" | null
+
+/** Edit and delete dialogs for the selected table rows. */
+export function TableBulkRowDialogs({
+  dialog,
+  onDialogChange,
+}: {
+  dialog: BulkRowDialog
+  onDialogChange: (dialog: BulkRowDialog) => void
+}) {
   const workspaceId = useWorkspaceId()
   const { selectedCount, selectedRowIds, gridApi, tableId, columns } =
     useTableSelection()
   const { batchDeleteRows, batchDeleteRowsIsPending } = useBatchDeleteRows()
   const { batchUpdateRows, batchUpdateRowsIsPending } = useBatchUpdateRows()
-  const canDeleteRows = useScopeCheck("table:delete")
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
-  const [editOpen, setEditOpen] = useState(false)
 
   const clearSelection = useCallback(() => {
     gridApi?.deselectAll()
@@ -72,49 +103,31 @@ export function TableSelectionActionsBar() {
         requestBody: { row_ids: selectedRowIds },
       })
       clearSelection()
-      setConfirmDeleteOpen(false)
+      onDialogChange(null)
     } catch {
       // Failure is surfaced by the mutation's onError toast; keep the
       // dialog open so the selection is preserved.
     }
-  }, [selectedRowIds, batchDeleteRows, tableId, workspaceId, clearSelection])
+  }, [
+    selectedRowIds,
+    batchDeleteRows,
+    tableId,
+    workspaceId,
+    clearSelection,
+    onDialogChange,
+  ])
 
-  if (!selectedCount || selectedCount === 0) {
-    return null
-  }
-
-  const isBusy = batchDeleteRowsIsPending || batchUpdateRowsIsPending
   const userColumns = columns.filter((c) => !SYSTEM_COLUMNS.has(c.name))
+
+  function handleOpenChange(open: boolean) {
+    if (!open) {
+      onDialogChange(null)
+    }
+  }
 
   return (
     <>
-      <span className="text-xs text-muted-foreground tabular-nums">
-        {selectedCount} selected
-      </span>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 px-2 text-xs text-muted-foreground"
-        disabled={isBusy || userColumns.length === 0}
-        onClick={() => setEditOpen(true)}
-      >
-        <PencilIcon className="mr-1 size-3" />
-        Edit
-      </Button>
-      {canDeleteRows && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs text-destructive hover:text-destructive"
-          disabled={isBusy}
-          onClick={() => setConfirmDeleteOpen(true)}
-        >
-          <Trash2 className="mr-1 size-3" />
-          Delete
-        </Button>
-      )}
-
-      <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+      <AlertDialog open={dialog === "delete"} onOpenChange={handleOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Confirm deletion</AlertDialogTitle>
@@ -145,8 +158,8 @@ export function TableSelectionActionsBar() {
       </AlertDialog>
 
       <BulkEditDialog
-        open={editOpen}
-        onOpenChange={setEditOpen}
+        open={dialog === "edit"}
+        onOpenChange={handleOpenChange}
         columns={userColumns}
         selectedCount={selectedCount}
         selectedRowIds={selectedRowIds}

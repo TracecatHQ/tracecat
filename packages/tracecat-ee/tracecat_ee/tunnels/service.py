@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import sqlalchemy as sa
 import yaml
@@ -11,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.audit.logger import audit_log
+from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.authz.controls import has_scope, require_scope
 from tracecat.db.models import (
@@ -29,10 +30,11 @@ from tracecat.secrets.encryption import decrypt_value, encrypt_value
 from tracecat.service import BaseWorkspaceService
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
+from tracecat_ee.tunnels import native
 from tracecat_ee.tunnels.gateways import (
     delete_gateway,
     gateway_ready,
-    require_kubernetes_gateways,
+    require_provider,
     sync_gateway,
 )
 from tracecat_ee.tunnels.pangolin import (
@@ -45,8 +47,12 @@ from tracecat_ee.tunnels.pangolin import (
 from tracecat_ee.tunnels.schemas import (
     ManagedTunnelCreate,
     ManagedTunnelCreated,
+    NativeTunnelCreate,
+    NativeTunnelCreated,
+    NativeTunnelEnrollment,
     TunnelCreate,
     TunnelGatewayPolicyRead,
+    TunnelProvider,
     TunnelRead,
     TunnelReference,
     TunnelReferenceKind,
@@ -54,6 +60,7 @@ from tracecat_ee.tunnels.schemas import (
     TunnelUpdate,
     serialize_endpoint,
     serialize_targets,
+    tunnel_provider,
 )
 from tracecat_ee.tunnels.tokens import (
     TunnelTokenError,
@@ -61,6 +68,13 @@ from tracecat_ee.tunnels.tokens import (
     unverified_policy_token_tunnel_id,
     verify_gateway_policy_token,
 )
+
+
+def _created_tunnel_audit[R: (ManagedTunnelCreated, NativeTunnelCreated)](
+    result: R, *args: Any, **kwargs: Any
+) -> AuditEventDetails:
+    """Create results wrap the tunnel, so name its ID for the audit event."""
+    return AuditEventDetails(resource_id=result.tunnel.id)
 
 
 class TunnelDisabledError(Exception):
@@ -167,7 +181,7 @@ class TunnelsService(BaseWorkspaceService):
     @audit_log(resource_type="workspace_tunnel", action="create")
     async def create_tunnel(self, params: TunnelCreate) -> WorkspaceTunnel:
         await self.require_entitlement(Entitlement.TUNNELS)
-        require_kubernetes_gateways()
+        require_provider(TunnelProvider.PANGOLIN)
         tunnel = WorkspaceTunnel(
             workspace_id=self.workspace_id,
             name=params.name,
@@ -197,7 +211,15 @@ class TunnelsService(BaseWorkspaceService):
         await self.require_entitlement(Entitlement.TUNNELS)
         self._ensure_owned(tunnel)
         fields = params.model_fields_set
-        managed_fields = {"endpoint", "client_id", "client_secret", "allowed_targets"}
+        pangolin_fields = {"endpoint", "client_id", "client_secret"}
+        if (
+            tunnel_provider(tunnel) is TunnelProvider.NATIVE
+            and fields & pangolin_fields
+        ):
+            raise TracecatValidationError(
+                "Native tunnels have no endpoint or credentials to change"
+            )
+        managed_fields = {*pangolin_fields, "allowed_targets"}
         if tunnel.managed and fields & managed_fields:
             raise TracecatValidationError(
                 "Endpoint, credentials, and targets of a managed tunnel cannot be changed"
@@ -427,8 +449,10 @@ class TunnelsService(BaseWorkspaceService):
     async def issue_gateway_key(self, tunnel: WorkspaceTunnel) -> str:
         """Issue a new gateway key, revoking any previous one. Returns it once."""
         await self.require_entitlement(Entitlement.TUNNELS)
-        require_kubernetes_gateways()
         self._ensure_owned(tunnel)
+        if tunnel_provider(tunnel) is not TunnelProvider.PANGOLIN:
+            raise TracecatValidationError("Only Pangolin tunnels have a gateway key")
+        require_provider(TunnelProvider.PANGOLIN)
         gateway_key = generate_gateway_key()
         tunnel.encrypted_gateway_key = self._encrypt_secret(gateway_key)
         self.session.add(tunnel)
@@ -451,7 +475,11 @@ class TunnelsService(BaseWorkspaceService):
         ).decode("utf-8")
 
     @require_scope("tunnel:create")
-    @audit_log(resource_type="workspace_tunnel", action="create")
+    @audit_log(
+        resource_type="workspace_tunnel",
+        action="create",
+        terminal_metadata=_created_tunnel_audit,
+    )
     async def create_managed_tunnel(
         self, params: ManagedTunnelCreate
     ) -> ManagedTunnelCreated:
@@ -462,7 +490,7 @@ class TunnelsService(BaseWorkspaceService):
         a later step fails.
         """
         await self.require_entitlement(Entitlement.TUNNELS)
-        require_kubernetes_gateways()
+        require_provider(TunnelProvider.PANGOLIN)
         settings = await self._pangolin_settings()
         tunnel_id = uuid.uuid4()
         label = f"tracecat-{self.workspace_id}-{params.name}"
@@ -526,10 +554,75 @@ class TunnelsService(BaseWorkspaceService):
             site_install_command=command,
         )
 
+    @require_scope("tunnel:create")
+    @audit_log(
+        resource_type="workspace_tunnel",
+        action="create",
+        terminal_metadata=_created_tunnel_audit,
+    )
+    async def create_native_tunnel(
+        self, params: NativeTunnelCreate
+    ) -> NativeTunnelCreated:
+        """Create a native tunnel and its first one-time enrollment code.
+
+        Only a hash of the code is stored; the code and install commands are
+        returned once. They are built before the tunnel is saved, so a failure
+        saves nothing and a retry can reuse the name.
+        """
+        await self.require_entitlement(Entitlement.TUNNELS)
+        require_provider(TunnelProvider.NATIVE)
+        tunnel = WorkspaceTunnel(
+            id=uuid.uuid4(),
+            workspace_id=self.workspace_id,
+            name=params.name,
+            description=params.description,
+            provider=TunnelProvider.NATIVE.value,
+            allowed_targets=serialize_targets(params.allowed_targets),
+            enabled=True,
+        )
+        enrollment = await native.start_enrollment(self.session, tunnel)
+        self.session.add(tunnel)
+        await self.session.commit()
+        await self.session.refresh(tunnel)
+        return NativeTunnelCreated(
+            tunnel=TunnelRead.from_database(tunnel), enrollment=enrollment
+        )
+
+    @require_scope("tunnel:update")
+    @audit_log(resource_type="workspace_tunnel", action="update")
+    async def issue_enroll_code(
+        self, tunnel: WorkspaceTunnel
+    ) -> NativeTunnelEnrollment:
+        """Issue a new enrollment code for a native tunnel, replacing any unused one.
+
+        The agent's current certificate keeps working until a site enrolls with
+        the new code; enrolling revokes it.
+        """
+        await self.require_entitlement(Entitlement.TUNNELS)
+        self._ensure_owned(tunnel)
+        if tunnel_provider(tunnel) is not TunnelProvider.NATIVE:
+            raise TracecatValidationError("Only native tunnels use enrollment codes")
+        require_provider(TunnelProvider.NATIVE)
+        if not tunnel.enabled:
+            raise TracecatValidationError(
+                "Turn the tunnel on before installing its site agent"
+            )
+        enrollment = await native.start_enrollment(self.session, tunnel)
+        self.session.add(tunnel)
+        await self.session.commit()
+        return enrollment
+
     @require_scope("tunnel:read")
     async def get_tunnel_status(self, tunnel: WorkspaceTunnel) -> TunnelStatusRead:
         await self.require_entitlement(Entitlement.TUNNELS)
         self._ensure_owned(tunnel)
+        if tunnel_provider(tunnel) is TunnelProvider.NATIVE:
+            return TunnelStatusRead(
+                tunnel_id=tunnel.id,
+                managed=tunnel.managed,
+                site_online=await native.site_online(self.session, tunnel.id),
+                gateway_ready=None,
+            )
         site_online: bool | None = None
         if tunnel.managed and tunnel.pangolin_site_id is not None:
             async with PangolinAPI(await self._pangolin_settings()) as api:

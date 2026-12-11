@@ -26,6 +26,10 @@ The workflow-level `environment` field takes a literal string. An action-level `
 
 ## Expression contexts
 
+### `RUN`
+
+The finished run that a Response Action's revert or check reads. `RUN.result` is what that run returned, and it is empty in a check that runs before the run. Only [revert inputs](/response-actions/create-response-action#set-a-revert) and [check inputs](/response-actions/create-response-action#set-a-check) accept `RUN`; they read the trigger payload of the run from `TRIGGER`.
+
 ### `TRIGGER`
 
 The payload that started the run; append a [JSONPath](/automations/core-concepts/jsonpath) to read a field. Bare `${{ TRIGGER }}` passes the whole payload through; no other context works without a suffix.

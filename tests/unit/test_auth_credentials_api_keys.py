@@ -10,18 +10,24 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tracecat import config
 from tracecat.auth import credentials
 from tracecat.auth.api_keys import generate_managed_api_key
 from tracecat.auth.credentials import _authenticate_api_key
 from tracecat.authz.seeding import seed_system_scopes
 from tracecat.db.models import (
     Organization,
+    OrganizationTier,
     Scope,
     ServiceAccount,
     ServiceAccountApiKey,
+    Tier,
     Workspace,
 )
+from tracecat.tiers import access as tiers_access
 from tracecat.tiers import defaults as tier_defaults
+from tracecat.tiers.access import invalidate_org_entitlement_cache, is_org_entitled
+from tracecat.tiers.enums import Entitlement
 
 
 @pytest.fixture(autouse=True)
@@ -378,3 +384,67 @@ async def test_workspace_service_account_key_can_bind_workspace_for_actor_org_ro
     assert role.organization_id == organization.id
     assert role.workspace_id == workspace.id
     assert role.scopes == frozenset({"workspace:read"})
+
+
+@pytest.mark.anyio
+async def test_authenticate_api_key_rejects_downgraded_org_despite_warm_entitlement_cache(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """API key auth checks SERVICE_ACCOUNTS live so a tier downgrade revokes keys immediately."""
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+    organization = await _org(session)
+    workspace = await _workspace(session, organization.id)
+    tier = Tier(
+        display_name=f"API Key Tier {uuid.uuid4().hex[:8]}",
+        entitlements={"service_accounts": True},
+        is_default=False,
+        sort_order=0,
+        is_active=True,
+    )
+    session.add(tier)
+    await session.flush()
+    org_tier = OrganizationTier(organization_id=organization.id, tier_id=tier.id)
+    session.add(org_tier)
+    _, api_key = await _service_account_key(
+        session,
+        organization_id=organization.id,
+        workspace_id=workspace.id,
+        scope_names=("workflow:read",),
+    )
+
+    @asynccontextmanager
+    async def _session_cm():
+        yield session
+
+    _use_auth_session(monkeypatch, session)
+    monkeypatch.setattr(
+        tiers_access, "get_async_session_auth_context_manager", _session_cm
+    )
+    invalidate_org_entitlement_cache()
+
+    # Warm the process-local entitlement cache with SERVICE_ACCOUNTS=True.
+    assert (
+        await is_org_entitled(
+            session, organization.id, Entitlement.SERVICE_ACCOUNTS, use_cache=True
+        )
+        is True
+    )
+    role = await _authenticate_api_key(api_key=api_key, workspace_id=workspace.id)
+    assert role is not None
+
+    # Downgrade the org in DB without invalidating this worker's local cache
+    # (simulates tier revocation committed on another API worker).
+    org_tier.entitlement_overrides = {"service_accounts": False}
+    await session.commit()
+
+    # Cached router lookups still see stale True, but API key auth must reject live.
+    assert (
+        await is_org_entitled(
+            session, organization.id, Entitlement.SERVICE_ACCOUNTS, use_cache=True
+        )
+        is True
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await _authenticate_api_key(api_key=api_key, workspace_id=workspace.id)
+    assert exc_info.value.status_code == 401

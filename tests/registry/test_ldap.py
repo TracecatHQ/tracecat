@@ -12,6 +12,7 @@ import ldap3
 import pytest
 from ldap3.core.exceptions import LDAPException
 from tracecat_registry._internal import secrets as registry_secrets
+from tracecat_registry.integrations import ldap3 as ldap3_integration
 from tracecat_registry.integrations.ldap3 import search_entries
 
 from tests import conftest as test_conftest
@@ -74,8 +75,32 @@ def live_ldap_server() -> Iterator[dict[str, Any]]:
     _run_docker(run_args)
 
     server = ldap3.Server("localhost", port=LDAP_PORT, get_info=ldap3.NONE)
-    deadline = time.time() + 60
-    while time.time() < deadline:
+    deadline = time.monotonic() + 60
+    # osixia/openldap starts a temporary slapd during first-start setup, then
+    # stops it (terminating any active sessions), creates slapd-first-start-done,
+    # and launches the real foreground slapd. Wait for first-start setup to
+    # finish before probing LDAP so tests never bind to the temporary slapd.
+    while time.monotonic() < deadline:
+        ready = _run_docker(
+            [
+                "exec",
+                LDAP_CONTAINER_NAME,
+                "test",
+                "-f",
+                "/container/run/state/slapd-first-start-done",
+            ],
+            check=False,
+        )
+        if ready.returncode == 0:
+            break
+        time.sleep(0.5)
+    else:
+        logs = _run_docker(["logs", LDAP_CONTAINER_NAME], check=False)
+        raise RuntimeError(
+            f"LDAP server first-start setup did not finish:\nSTDOUT:\n{logs.stdout}\nSTDERR:\n{logs.stderr}"
+        )
+
+    while time.monotonic() < deadline:
         try:
             conn = ldap3.Connection(
                 server,
@@ -86,7 +111,7 @@ def live_ldap_server() -> Iterator[dict[str, Any]]:
             conn.unbind()
             break
         except LDAPException:
-            time.sleep(1)
+            time.sleep(0.5)
     else:
         logs = _run_docker(["logs", LDAP_CONTAINER_NAME], check=False)
         raise RuntimeError(
@@ -107,7 +132,7 @@ def live_ldap_server() -> Iterator[dict[str, Any]]:
 def _assert_ldap_result(
     conn: ldap3.Connection, *, ok_codes: set[int], operation: str
 ) -> None:
-    result_code = conn.result.get("result")
+    result_code = conn.result.get("result")  # ty: ignore[missing-union-attribute]
     if result_code not in ok_codes:
         raise RuntimeError(
             f"LDAP {operation} failed with result={result_code}, detail={conn.result}"
@@ -236,3 +261,41 @@ def test_live_search_returns_all_attributes(
     assert "cn" in attrs
     assert attrs["uid"] == ["tracecat.test"]
     assert attrs["mail"] == ["tracecat@example.com"]
+
+
+def test_live_search_follows_paged_results(
+    live_ldap_server: dict[str, Any],
+    configure_ldap_secrets,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = ldap3.Server(
+        live_ldap_server["host"],
+        port=live_ldap_server["port"],
+        get_info=ldap3.NONE,
+    )
+    ou_dn = f"ou=Paged,{LDAP_BASE_DN}"
+    uids = {f"paged.{i}" for i in range(5)}
+    conn = ldap3.Connection(
+        server,
+        user=live_ldap_server["user"],
+        password=live_ldap_server["password"],
+        auto_bind=True,
+    )
+    try:
+        conn.add(ou_dn, ["organizationalUnit", "top"], {"ou": "Paged"})
+        _assert_ldap_result(conn, ok_codes={0, 68}, operation="add paged OU")
+        for uid in uids:
+            conn.add(
+                f"uid={uid},{ou_dn}",
+                ["inetOrgPerson", "organizationalPerson", "person", "top"],
+                {"cn": uid, "sn": "Paged", "uid": uid},
+            )
+            _assert_ldap_result(conn, ok_codes={0, 68}, operation="add paged user")
+    finally:
+        conn.unbind()
+
+    monkeypatch.setattr(ldap3_integration, "LDAP_SEARCH_PAGE_SIZE", 2)
+    results = _run_search({"base_dn": ou_dn, "filter": "(objectClass=person)"})
+    assert {entry["attributes"]["uid"][0] for entry in results} == uids
+
+    assert _run_search({"base_dn": ou_dn, "filter": "(uid=missing)"}) == []

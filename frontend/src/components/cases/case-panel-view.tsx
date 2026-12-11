@@ -1,16 +1,26 @@
 "use client"
 
+import type { Editor } from "@tiptap/react"
+import { formatDistanceToNow } from "date-fns"
 import { useRouter, useSearchParams } from "next/navigation"
-import { useCallback, useEffect, useId, useMemo, useState } from "react"
+import { useCallback, useId, useMemo, useState } from "react"
 import type {
   CaseDropdownDefinitionRead,
+  CaseFieldReadMinimal,
   CasePriority,
+  CaseRead,
   CaseSeverity,
   CaseStatus,
   CaseUpdate,
+  CaseVerdict,
 } from "@/client"
 import { CaseClosureDialog } from "@/components/cases/case-closure-dialog"
 import { CommentSection } from "@/components/cases/case-comments-section"
+import {
+  CaseDescriptionOutline,
+  useCaseDescriptionOutline,
+} from "@/components/cases/case-description-outline"
+import { CaseDurationMetrics } from "@/components/cases/case-duration-metrics"
 import { CASE_PANEL_GROUP_LABEL_CLASS } from "@/components/cases/case-panel-common"
 import { CasePanelContent } from "@/components/cases/case-panel-content"
 import { CasePanelFieldsGroup } from "@/components/cases/case-panel-fields-group"
@@ -21,26 +31,37 @@ import {
   PrioritySelect,
   SeveritySelect,
   StatusSelect,
+  VerdictSelect,
 } from "@/components/cases/case-panel-selectors"
 import { CasePanelSummary } from "@/components/cases/case-panel-summary"
 import { CasePanelSwitcher } from "@/components/cases/case-panel-switcher"
+import { CasePanelTasksGroup } from "@/components/cases/case-panel-tasks-group"
 import {
   CASE_PANELS,
   type CasePanelKey,
   casePanelPanelId,
   casePanelTabId,
   DEFAULT_CASE_PANEL,
+  panelShowsComments,
   parseCasePanelKey,
 } from "@/components/cases/case-panels"
 import { CaseParentBreadcrumb } from "@/components/cases/case-sub-cases"
 import { CaseTagPicker } from "@/components/cases/case-tag-picker"
 import { getCaseTaskProgress } from "@/components/cases/case-task-status"
+import {
+  CaseTypeIcon,
+  DEFAULT_CASE_TYPE_REF,
+} from "@/components/cases/case-type-badge"
 import { CaseValueDrawerProvider } from "@/components/cases/case-value-drawer"
 import { CaseVersionHistory } from "@/components/cases/case-version-history"
 import { CaseWorkflowTrigger } from "@/components/cases/case-workflow-trigger"
-import { LockedFeatureModal } from "@/components/locked-feature-modal"
 import { AlertNotification } from "@/components/notifications"
 import { TagBadge } from "@/components/tag-badge"
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Sidebar,
@@ -50,10 +71,11 @@ import {
   SidebarGroupLabel,
 } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useCaseDurations } from "@/hooks/use-case-durations"
 import { useDigitShortcuts } from "@/hooks/use-digit-shortcuts"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useIsAtLeastWidth } from "@/hooks/use-is-at-least-width"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
+import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
 import {
   isCustomFieldValueEmpty,
   orderCustomFieldsForDisplay,
@@ -61,14 +83,14 @@ import {
 import {
   useCaseDropdownDefinitions,
   useCaseDurationDefinitions,
-  useCaseDurations,
   useCaseFields,
   useCaseTasks,
   useGetCase,
   useSetCaseDropdownValue,
   useUpdateCase,
 } from "@/lib/hooks"
-import { cn } from "@/lib/utils"
+import { clockTimeParts } from "@/lib/time"
+import { capitalizeFirst, cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /**
@@ -80,13 +102,13 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 const CASE_DETAILS_DOCK_MIN_WIDTH = 1040
 
 /**
- * Width of the docked details rail. Shared by the rail itself and by the
- * spacer that reserves the same width in the switcher band, so the band's
- * centered column stays the same box as the body's and the tabs keep landing
- * on the case title. A literal string constant rather than two inline classes:
- * Tailwind still sees the full class name in this file, and the two cannot
- * drift apart.
+ * Minimum `.tc-case-panel` width (px) for the description outline column: the
+ * docked layout at {@link CASE_DETAILS_DOCK_MIN_WIDTH} plus the 224px outline,
+ * plus a little slack so the body is never squeezed below its docked minimum.
  */
+const CASE_OUTLINE_MIN_WIDTH = 1320
+
+/** Width of the docked details rail. */
 const CASE_DETAILS_RAIL_WIDTH_CLASS = "w-[24rem]"
 
 interface CasePanelViewProps {
@@ -98,7 +120,19 @@ interface CasePanelViewProps {
   onTabChange?: (tab: string) => void
 }
 
-/** Full case details view: top switcher band, active panel, comments, and the properties rail. */
+/** Required-on-closure fields the case has; a case with a case type has only its type's fields. */
+function requiredClosureFields(
+  definitions: CaseFieldReadMinimal[] | undefined,
+  caseData: CaseRead
+): CaseFieldReadMinimal[] {
+  const caseFieldIds = new Set(caseData.fields.map((field) => field.id))
+  return (definitions ?? []).filter(
+    (field) =>
+      !field.reserved && field.required_on_closure && caseFieldIds.has(field.id)
+  )
+}
+
+/** Full case details view: panel tabs, title, tags, active panel, and the properties rail. */
 export function CasePanelView({
   caseId,
   embedded = false,
@@ -108,21 +142,35 @@ export function CasePanelView({
 }: CasePanelViewProps) {
   const workspaceId = useWorkspaceId()
   const { members } = useWorkspaceMembers(workspaceId)
+  const { workspace } = useWorkspaceDetails()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { hasEntitlement, isLoading: entitlementsIsLoading } = useEntitlements()
+  const { hasEntitlement } = useEntitlements()
   const caseAddonsEnabled = hasEntitlement("case_addons")
 
-  const { caseData, caseDataIsLoading, caseDataError } = useGetCase({
+  const {
+    caseData,
+    caseDataIsLoading,
+    caseDataIsFetching,
+    caseDataUpdatedAt,
+    caseDataError,
+  } = useGetCase({
     caseId,
     workspaceId,
   })
-  useCaseDurations({
+  // Durations follow the case: GET /cases/{id} records a case_viewed event,
+  // and a duration can start or end on it. Each completed case fetch starts a
+  // new durations read (keyed by its time), and none runs while the case is
+  // fetching. Every change that invalidates the case (see
+  // invalidateCaseActivityQueries) therefore refreshes durations too.
+  const { caseDurations, caseDurationsIsLoading } = useCaseDurations({
     caseId,
     workspaceId,
-    enabled: caseAddonsEnabled,
+    caseVersion: caseDataUpdatedAt,
+    enabled: caseAddonsEnabled && Boolean(caseData) && !caseDataIsFetching,
   })
-  useCaseDurationDefinitions(workspaceId, caseAddonsEnabled)
+  const { caseDurationDefinitions, caseDurationDefinitionsIsLoading } =
+    useCaseDurationDefinitions(workspaceId, caseAddonsEnabled)
   const { updateCase } = useUpdateCase({
     workspaceId,
     caseId,
@@ -150,36 +198,19 @@ export function CasePanelView({
     [customFields, showAllCustomFields]
   )
   // Active panel from the URL `?tab=` param (or embedded state), defaulting
-  // to the description. A locked panel's tab still renders — indistinguishable
-  // from the rest — and entitlement gating has three surfaces: pressing the
-  // tab (or its digit shortcut) opens the upgrade dialog instead of switching,
-  // and a `?tab=tasks` deep link resolves to the default silently — a dialog
-  // on arrival would be hostile, and landing on the empty panel would strand
-  // the reader. While entitlements load, presses on a locked tab are no-ops
-  // rather than dialogs, so an entitled org never sees an upsell flash.
+  // to the description.
   const routePanel =
     parseCasePanelKey(searchParams?.get("tab")) ?? DEFAULT_CASE_PANEL
-  const requestedPanel = embedded ? embeddedPanel : routePanel
-  const lockedPanelKeys = useMemo<readonly CasePanelKey[]>(
-    () => (caseAddonsEnabled ? [] : ["tasks", "sub-cases"]),
-    [caseAddonsEnabled]
-  )
-  const activePanel = lockedPanelKeys.includes(requestedPanel)
-    ? DEFAULT_CASE_PANEL
-    : requestedPanel
+  const activePanel = embedded ? embeddedPanel : routePanel
   const panelIdPrefix = useId()
-  const [lockedFeatureDialogOpen, setLockedFeatureDialogOpen] = useState(false)
-  const [lockedPanel, setLockedPanel] = useState<CasePanelKey | null>(null)
 
   // The ring's query lives in the view, not the Tasks panel: the switcher
   // must show progress while the panel is unmounted. React Query dedupes on
   // the shared ["case-tasks", ...] key, so mounting the panel adds no second
-  // request and its mutations refresh the ring for free. `enabled` keeps the
-  // gated endpoint quiet for orgs without `case_addons`.
-  const { caseTasks } = useCaseTasks({
+  // request and its mutations refresh the ring for free.
+  const { caseTasks, caseTasksIsLoading } = useCaseTasks({
     caseId,
     workspaceId,
-    enabled: caseAddonsEnabled,
   })
   const taskProgress = useMemo(
     () => getCaseTaskProgress(caseTasks),
@@ -195,31 +226,42 @@ export function CasePanelView({
   // effect run and the observer would never attach.
   const [rootNode, setRootNode] = useState<HTMLDivElement | null>(null)
   const canDock = useIsAtLeastWidth(rootNode, CASE_DETAILS_DOCK_MIN_WIDTH)
-  const showDockedDetails = !embedded && canDock
+  const canShowOutline = useIsAtLeastWidth(rootNode, CASE_OUTLINE_MIN_WIDTH)
+  // A state setter, so the editor's ready effect sees a stable callback.
+  const [descriptionEditor, setDescriptionEditor] = useState<Editor | null>(
+    null
+  )
+  const descriptionOutline = useCaseDescriptionOutline(
+    embedded ? null : descriptionEditor
+  )
+  const isSessionsPanel = activePanel === "agent-sessions"
+  const showInlineComments =
+    activePanel !== "comments" &&
+    panelShowsComments(activePanel, workspace?.settings?.case_comment_tabs)
+  const showDockedDetails = !embedded && canDock && !isSessionsPanel
   const showInlineDetails = !embedded && !canDock
+  const showOutline =
+    !embedded &&
+    canShowOutline &&
+    activePanel === "description" &&
+    descriptionOutline.length > 0
 
-  useEffect(() => {
-    if (!embedded) {
-      return
-    }
-    const nextPanel = parseCasePanelKey(initialTab) ?? DEFAULT_CASE_PANEL
-    if (nextPanel !== embeddedPanel) {
-      setEmbeddedPanel(nextPanel)
-    }
-  }, [caseId, embedded, embeddedPanel, initialTab])
+  // Re-sync the embedded panel only when the case or `initialTab` changes, so
+  // a tab press in a host without `initialTab` (the side panel) sticks.
+  const [embeddedPanelSource, setEmbeddedPanelSource] = useState({
+    caseId,
+    initialTab,
+  })
+  if (
+    embeddedPanelSource.caseId !== caseId ||
+    embeddedPanelSource.initialTab !== initialTab
+  ) {
+    setEmbeddedPanelSource({ caseId, initialTab })
+    setEmbeddedPanel(parseCasePanelKey(initialTab) ?? DEFAULT_CASE_PANEL)
+  }
 
   const handlePanelChange = useCallback(
     (panel: CasePanelKey) => {
-      if (lockedPanelKeys.includes(panel)) {
-        // No navigation either way. The dialog waits for a resolved answer:
-        // `hasEntitlement` reports false while entitlements load, and an
-        // entitled org must not glimpse an upsell for a feature it has.
-        if (!entitlementsIsLoading) {
-          setLockedPanel(panel)
-          setLockedFeatureDialogOpen(true)
-        }
-        return
-      }
       if (embedded) {
         setEmbeddedPanel(panel)
         onTabChange?.(panel)
@@ -235,16 +277,7 @@ export function CasePanelView({
         { scroll: false }
       )
     },
-    [
-      lockedPanelKeys,
-      entitlementsIsLoading,
-      embedded,
-      router,
-      searchParams,
-      workspaceId,
-      caseId,
-      onTabChange,
-    ]
+    [embedded, router, searchParams, workspaceId, caseId, onTabChange]
   )
 
   const handleDigitShortcut = useCallback(
@@ -305,10 +338,7 @@ export function CasePanelView({
       caseAddonsEnabled &&
       (newStatus === "closed" || newStatus === "resolved")
     ) {
-      const reqFields =
-        caseFieldDefinitions?.filter(
-          (f) => !f.reserved && f.required_on_closure
-        ) ?? []
+      const reqFields = requiredClosureFields(caseFieldDefinitions, caseData)
       const reqDropdowns =
         dropdownDefinitions?.filter((d) => d.required_on_closure) ?? []
 
@@ -346,6 +376,10 @@ export function CasePanelView({
       severity: newSeverity,
     }
     await updateCase(params)
+  }
+
+  const handleVerdictChange = async (newVerdict: CaseVerdict | null) => {
+    await updateCase({ verdict: newVerdict })
   }
 
   const handleAssigneeChange = async (newAssignee?: AssigneeInfo | null) => {
@@ -417,8 +451,45 @@ export function CasePanelView({
     "min-w-0 truncate text-sm text-muted-foreground",
     embedded && "[@container(max-width:360px)]:w-full"
   )
+  const caseType =
+    caseData.case_type && caseData.case_type.ref !== DEFAULT_CASE_TYPE_REF
+      ? caseData.case_type
+      : null
   const caseDetailsContent = (
     <>
+      <SidebarGroup className="mb-4 pb-0">
+        <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
+          Timestamps
+        </SidebarGroupLabel>
+        <SidebarGroupContent className="px-2">
+          <div className="flex flex-col gap-1">
+            {(
+              [
+                ["Created", caseData.created_at],
+                ["Updated", caseData.updated_at],
+              ] as const
+            ).map(([label, timestamp]) => (
+              <CaseTimestampRow
+                hoverSide={canDock ? "left" : "bottom"}
+                key={label}
+                label={label}
+                value={timestamp}
+                labelClassName={panelLabelClassName}
+              />
+            ))}
+          </div>
+        </SidebarGroupContent>
+      </SidebarGroup>
+      {caseAddonsEnabled && (
+        // mb-4 opens the same section gap above Properties that Fields
+        // opens below it.
+        <CaseDurationMetrics
+          durations={caseDurations}
+          definitions={caseDurationDefinitions}
+          isLoading={caseDurationsIsLoading || caseDurationDefinitionsIsLoading}
+          className="mb-4"
+        />
+      )}
       <SidebarGroup>
         <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
           Properties
@@ -479,6 +550,21 @@ export function CasePanelView({
               className={panelFieldRowClassName}
               onClick={handlePanelFieldRowClick}
             >
+              <span className={panelLabelClassName}>Verdict</span>
+              <div className={panelControlClassName}>
+                <VerdictSelect
+                  verdict={caseData.verdict}
+                  onValueChange={handleVerdictChange}
+                  showLabel={false}
+                  triggerClassName={panelSelectTriggerClassName}
+                  valueClassName="text-sm"
+                />
+              </div>
+            </div>
+            <div
+              className={panelFieldRowClassName}
+              onClick={handlePanelFieldRowClick}
+            >
               <span className={panelLabelClassName}>Assignee</span>
               <div className={panelControlClassName}>
                 <AssigneeSelect
@@ -491,6 +577,20 @@ export function CasePanelView({
                 />
               </div>
             </div>
+            {caseType && (
+              <div className={panelFieldRowClassName}>
+                <span className={cn(panelLabelClassName, "shrink-0")}>
+                  Case type
+                </span>
+                <span
+                  title={caseType.name}
+                  className="ml-auto flex min-w-0 items-center gap-1.5 px-2 text-sm"
+                >
+                  <CaseTypeIcon caseType={caseType} />
+                  <span className="truncate">{caseType.name}</span>
+                </span>
+              </div>
+            )}
             {caseAddonsEnabled &&
               dropdownDefinitions?.map((def: CaseDropdownDefinitionRead) => {
                 const currentValue = caseData.dropdown_values?.find(
@@ -527,6 +627,17 @@ export function CasePanelView({
           </div>
         </SidebarGroupContent>
       </SidebarGroup>
+      {activePanel !== "tasks" && (
+        <CasePanelTasksGroup
+          caseId={caseId}
+          workspaceId={workspaceId}
+          caseData={caseData}
+          tasks={caseTasks}
+          isLoading={caseTasksIsLoading}
+          taskProgress={taskProgress}
+          onOpenTasksTab={() => handlePanelChange("tasks")}
+        />
+      )}
       <CasePanelFieldsGroup
         customFields={customFields}
         visibleCustomFields={visibleCustomFields}
@@ -546,6 +657,67 @@ export function CasePanelView({
     </>
   )
 
+  const columnClassName = cn(
+    "mx-auto w-full min-w-0 max-w-4xl",
+    embedded
+      ? "px-4 pt-3 [@container(max-width:280px)]:px-3 [@container(max-width:360px)]:px-3.5"
+      : "px-4 pt-8 lg:px-6"
+  )
+
+  // Title and tags, plus the panel tabs when embedded.
+  const caseHeader = (
+    <div className="flex flex-col">
+      {caseData.parent && (
+        <CaseParentBreadcrumb
+          parent={caseData.parent}
+          workspaceId={workspaceId}
+        />
+      )}
+      <div className="flex items-start gap-2 py-1.5 first:pt-0 last:pb-0">
+        <div className="min-w-0 flex-1">
+          <CasePanelSummary
+            caseData={caseData}
+            updateCase={updateCase}
+            compact={embedded}
+          />
+        </div>
+      </div>
+      <div className="flex items-start justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2.5">
+          {caseData.tags?.length ? (
+            caseData.tags.map((tag) => <TagBadge key={tag.id} tag={tag} />)
+          ) : (
+            <span className="text-xs text-muted-foreground">No tags</span>
+          )}
+        </div>
+        <CaseTagPicker
+          caseId={caseId}
+          workspaceId={workspaceId}
+          appliedTags={caseData.tags}
+        />
+      </div>
+      {/* The embedded panel has no room for a side rail, so its tabs stay in
+          a row under the tags. */}
+      {embedded && (
+        <div className="flex items-center justify-between gap-2 pt-3">
+          <CasePanelSwitcher
+            activePanel={activePanel}
+            onPanelChange={handlePanelChange}
+            idPrefix={panelIdPrefix}
+            taskProgress={taskProgress}
+            tasks={caseTasks}
+            compact
+          />
+          <CaseVersionHistory
+            workspaceId={workspaceId}
+            caseId={caseId}
+            caseLabel={caseData.short_id}
+          />
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <CaseValueDrawerProvider>
       <CaseWorkflowTrigger caseData={caseData} />
@@ -560,86 +732,40 @@ export function CasePanelView({
           embedded && "@container"
         )}
       >
-        {/* The switcher band: a plain flex row above the scroll area. Nothing
-            scrolls under it, so it needs no sticky positioning, z-index,
-            bleed margins, or surface color. In route mode its height is
-            intrinsic — pt-6 (24px) above a 32px row of tabs, so 56px — and
-            that pt-6 is the only knob for the gap between the header border
-            and the tabs; the 56px total feeds the 92px alignment derivation
-            on the docked rail below. Both modes now put the tabs inside the
-            body's centered column (`mx-auto max-w-4xl` at the same px), so the
-            first tab's hit box starts on the case title's left edge at every
-            panel width — including wide panels, where the column's centering
-            slack `(panelWidth − 896) / 2` used to open the biggest gap. The
-            row takes no negative inset: the active tab's tint is the widest
-            thing in the band, and letting it bleed past the title reads as a
-            misaligned column even when the glyph inside it does not. The
-            tradeoff
-            is vertical: the tabs no longer stack under the `SidebarTrigger` in
-            `nav/controls-header.tsx`, which stays at the 12px chrome inset. */}
-        <div
-          className={cn(
-            "flex shrink-0 items-center",
-            embedded ? "h-10" : "pt-6"
-          )}
-        >
-          {embedded ? (
-            <div className="min-w-0 flex-1">
-              <div className="mx-auto flex w-full min-w-0 max-w-4xl items-center justify-between gap-2 px-4 [@container(max-width:280px)]:px-3 [@container(max-width:360px)]:px-3.5">
-                {/* No sidebar toggle to align to here, so the embedded band
-                    keeps the body column's geometry and the first tab's 24px
-                    hit box starts on the same edge as the case title below. */}
-                <CasePanelSwitcher
-                  activePanel={activePanel}
-                  onPanelChange={handlePanelChange}
-                  idPrefix={panelIdPrefix}
-                  taskProgress={taskProgress}
-                  tasks={caseTasks}
-                  compact
-                />
+        <div className="flex min-h-0 flex-1">
+          {/* The route view's tabs: a rail down the left edge. A 10px inset
+              before the 32px tabs puts their icons on the same axis as the
+              sidebar toggle in the page header (px-3 + a 28px button), and
+              the rail ends 2px past them. */}
+          {!embedded && (
+            <div className="flex w-11 shrink-0 flex-col items-start gap-2 pl-2.5 pt-3">
+              <CasePanelSwitcher
+                activePanel={activePanel}
+                onPanelChange={handlePanelChange}
+                idPrefix={panelIdPrefix}
+                taskProgress={taskProgress}
+                tasks={caseTasks}
+                orientation="vertical"
+              />
+              {showPanelVersionHistory ? (
                 <CaseVersionHistory
                   workspaceId={workspaceId}
                   caseId={caseId}
                   caseLabel={caseData.short_id}
                 />
-              </div>
-            </div>
-          ) : (
-            <div className="min-w-0 flex-1">
-              <div className="mx-auto flex w-full min-w-0 max-w-4xl items-center justify-between gap-2 px-4 lg:px-6">
-                {/* No negative inset: a non-compact tab is min-w-8 around a
-                    size-4 icon, so its hit box starts on the title's text edge
-                    and the glyph sits 8px inside it. */}
-                <CasePanelSwitcher
-                  activePanel={activePanel}
-                  onPanelChange={handlePanelChange}
-                  idPrefix={panelIdPrefix}
-                  taskProgress={taskProgress}
-                  tasks={caseTasks}
-                />
-                {showPanelVersionHistory ? (
-                  <CaseVersionHistory
-                    workspaceId={workspaceId}
-                    caseId={caseId}
-                    caseLabel={caseData.short_id}
-                  />
-                ) : null}
-              </div>
+              ) : null}
             </div>
           )}
-          {/* The band spans the whole panel, but the body column below it is
-              narrowed by the docked rail. Without this spacer the band's
-              `mx-auto max-w-4xl` column centers over the wider box and the
-              tabs drift right of the title by half the rail. */}
-          {showDockedDetails && (
-            <div
-              aria-hidden="true"
-              className={cn("shrink-0", CASE_DETAILS_RAIL_WIDTH_CLASS)}
+          {showOutline && (
+            <CaseDescriptionOutline
+              editor={descriptionEditor}
+              items={descriptionOutline}
+              className="w-56 shrink-0"
             />
           )}
-        </div>
-        <div className="flex min-h-0 flex-1">
-          <div className="min-w-0 flex-1">
+          {/* One tree for every panel: Agent sessions hides the body below
+              the header instead of swapping layouts, so the tab keeps focus. */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {/* The viewport override neutralizes Radix's `display: table`
                 sizing div, whose intrinsic sizing lets any nowrap text (a
                 truncating task title, say) inflate the whole body column past
@@ -648,62 +774,21 @@ export function CasePanelView({
                 horizontally. */}
             <ScrollArea
               hideScrollbar
-              className="h-full min-w-0 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!w-full [&_[data-radix-scroll-area-viewport]>div]:!min-w-0 [&_[data-radix-scroll-area-viewport]>div]:!max-w-full"
+              className={cn(
+                "min-w-0 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!w-full [&_[data-radix-scroll-area-viewport]>div]:!min-w-0 [&_[data-radix-scroll-area-viewport]>div]:!max-w-full",
+                isSessionsPanel ? "shrink-0" : "min-h-0 flex-1",
+                // The route view shows the case title in the page header, so
+                // Agent sessions gets the full height there.
+                isSessionsPanel && !embedded && "hidden"
+              )}
             >
-              {/* pt-8 holds the title text at 92px from the panel top, given
-                  the 56px band outside the scroll area:
-                  56 + 32 + (title Input h-9 36px − text-xl 28px line) / 2 =
-                  92. The band's own top padding is what sets the gap above the
-                  tabs; this one sets the 36px gap between the tabs and the
-                  title, so the two are tuned independently. Embedded keeps
-                  pt-0 — its 40px compact band already supplies the full
-                  offset. */}
               <div
                 className={cn(
-                  "mx-auto w-full min-w-0 max-w-4xl",
-                  embedded
-                    ? "px-4 pb-12 [@container(max-width:280px)]:px-3 [@container(max-width:360px)]:px-3.5"
-                    : "px-4 pb-16 pt-8 lg:px-6"
+                  columnClassName,
+                  isSessionsPanel ? "pb-3" : embedded ? "pb-12" : "pb-16"
                 )}
               >
-                {/* When the details rail is docked, the gap below the tags comes
-                  from the description editor's sticky toolbar padding — see
-                  `cases/editor.css`. */}
-                <div className="flex flex-col">
-                  {caseAddonsEnabled && caseData.parent && (
-                    <CaseParentBreadcrumb
-                      parent={caseData.parent}
-                      workspaceId={workspaceId}
-                    />
-                  )}
-                  <div className="flex items-start gap-2 py-1.5 first:pt-0 last:pb-0">
-                    <div className="min-w-0 flex-1">
-                      <CasePanelSummary
-                        caseData={caseData}
-                        updateCase={updateCase}
-                        compact={embedded}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-start justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2.5">
-                      {caseData.tags?.length ? (
-                        caseData.tags.map((tag) => (
-                          <TagBadge key={tag.id} tag={tag} />
-                        ))
-                      ) : (
-                        <span className="text-xs text-muted-foreground">
-                          No tags
-                        </span>
-                      )}
-                    </div>
-                    <CaseTagPicker
-                      caseId={caseId}
-                      workspaceId={workspaceId}
-                      appliedTags={caseData.tags}
-                    />
-                  </div>
-                </div>
+                {caseHeader}
 
                 {/* When the row is too narrow to dock the rail — or the view is
                   embedded in the chat artifact panel — stack the details
@@ -717,7 +802,7 @@ export function CasePanelView({
                   "Properties" label and row text share the title/description
                   left edge; row hover backgrounds still bleed past it via
                   their -mx-2. The docked rail keeps the paddings. */}
-                {(showInlineDetails || embedded) && (
+                {(showInlineDetails || embedded) && !isSessionsPanel && (
                   <div className="mb-4 border-b pt-12 pb-2 [&_[data-sidebar=group-content]]:px-0 [&_[data-sidebar=group-label]]:px-0 [&_[data-sidebar=group]]:px-0">
                     {caseDetailsContent}
                   </div>
@@ -730,36 +815,62 @@ export function CasePanelView({
                   below the tags. `mt-16` starts every other panel on that same
                   y, so switching tabs does not walk the content up and down
                   the column. */}
-                <div
-                  role="tabpanel"
-                  id={casePanelPanelId(panelIdPrefix, activePanel)}
-                  aria-labelledby={casePanelTabId(panelIdPrefix, activePanel)}
-                  className={cn(activePanel !== "description" && "mt-16")}
-                >
-                  <CasePanelContent
-                    panel={activePanel}
-                    caseId={caseId}
-                    workspaceId={workspaceId}
-                    caseData={caseData}
-                    updateCase={updateCase}
-                    embedded={embedded}
-                  />
-                </div>
-
-                {/* Comments are not a panel: they always render below whichever
-                  panel is active, separated by whitespace only — no rule, no
-                  heading. The section landmark hands AT the boundary that the
-                  missing heading would have marked. Nothing pins over the top
-                  of the scroll viewport anymore, so anchored scrolls need no
-                  offset. */}
-                <section
-                  aria-label="Comments"
-                  className={embedded ? "mt-10" : "mt-16"}
-                >
-                  <CommentSection caseId={caseId} workspaceId={workspaceId} />
-                </section>
+                {!isSessionsPanel && (
+                  <div
+                    role="tabpanel"
+                    id={casePanelPanelId(panelIdPrefix, activePanel)}
+                    aria-labelledby={casePanelTabId(panelIdPrefix, activePanel)}
+                    className={cn(activePanel !== "description" && "mt-16")}
+                  >
+                    <CasePanelContent
+                      panel={activePanel}
+                      caseId={caseId}
+                      workspaceId={workspaceId}
+                      caseData={caseData}
+                      updateCase={updateCase}
+                      embedded={embedded}
+                      onDescriptionEditorReady={
+                        embedded ? undefined : setDescriptionEditor
+                      }
+                    />
+                    {showInlineComments && (
+                      <section
+                        aria-label="Comments"
+                        className="mt-12 space-y-4 border-t pt-8"
+                      >
+                        <h3 className="text-sm font-medium text-muted-foreground">
+                          Comments
+                        </h3>
+                        <CommentSection
+                          key={caseId}
+                          caseId={caseId}
+                          workspaceId={workspaceId}
+                        />
+                      </section>
+                    )}
+                  </div>
+                )}
               </div>
             </ScrollArea>
+            {/* Agent sessions takes the whole panel below the header: no
+                  properties, and the transcript owns its scroll. */}
+            {isSessionsPanel && (
+              <div
+                role="tabpanel"
+                id={casePanelPanelId(panelIdPrefix, activePanel)}
+                aria-labelledby={casePanelTabId(panelIdPrefix, activePanel)}
+                className={cn("min-h-0 flex-1", embedded && "border-t")}
+              >
+                <CasePanelContent
+                  panel={activePanel}
+                  caseId={caseId}
+                  workspaceId={workspaceId}
+                  caseData={caseData}
+                  updateCase={updateCase}
+                  embedded={embedded}
+                />
+              </div>
+            )}
           </div>
           {showDockedDetails && (
             <Sidebar
@@ -771,35 +882,14 @@ export function CasePanelView({
               )}
             >
               <SidebarContent className="h-full">
-                {/* pt-5 (20px) lands the "Properties" label text flush with
-                    the case title text, both 92px from the panel top. Both
-                    columns sit under the shared 56px switcher band:
-                    - main column: body wrapper pt-8 (32px) + title Input h-9
-                      (36px) with a text-xl 28px line → text top =
-                      56 + 32 + (36 − 28) / 2 = 92px
-                    - rail: pt-5 (20px) + SidebarGroup p-2 (8px) +
-                      SidebarGroupLabel h-8 (32px) with a text-xs 16px line →
-                      text top = 56 + 20 + 8 + (32 − 16) / 2 = 92px */}
+                {/* pt-5 lands the "Properties" label text level with the
+                    case title text. */}
                 <div className="px-2 pt-5">{caseDetailsContent}</div>
               </SidebarContent>
             </Sidebar>
           )}
         </div>
       </div>
-      {/* One dialog for every locked tab press — mounted here rather than in
-          the switcher so the embedded and route layouts share it, and so the
-          switcher keeps knowing nothing of entitlements. */}
-      <LockedFeatureModal
-        open={lockedFeatureDialogOpen}
-        onOpenChange={setLockedFeatureDialogOpen}
-        title="Enterprise only"
-        description={
-          lockedPanel === "sub-cases"
-            ? "Sub-cases are only available on enterprise plans."
-            : "Case tasks are only available on enterprise plans."
-        }
-        bullets={[]}
-      />
       {closureDialog && (
         <CaseClosureDialog
           open={closureDialog.open}
@@ -807,11 +897,7 @@ export function CasePanelView({
             if (!open) setClosureDialog(null)
           }}
           targetStatus={closureDialog.targetStatus as "closed" | "resolved"}
-          requiredFields={
-            caseFieldDefinitions?.filter(
-              (f) => !f.reserved && f.required_on_closure
-            ) ?? []
-          }
+          requiredFields={requiredClosureFields(caseFieldDefinitions, caseData)}
           requiredDropdowns={
             dropdownDefinitions?.filter((d) => d.required_on_closure) ?? []
           }
@@ -834,5 +920,58 @@ export function CasePanelView({
         />
       )}
     </CaseValueDrawerProvider>
+  )
+}
+
+/** A timestamp row in UTC; hovering shows how long ago it was and local time. */
+function CaseTimestampRow({
+  label,
+  value,
+  labelClassName,
+  hoverSide,
+}: {
+  label: string
+  value: string
+  labelClassName: string
+  hoverSide: "left" | "bottom"
+}) {
+  const date = new Date(value)
+  const utc = clockTimeParts(date, "UTC")
+  const local = clockTimeParts(date)
+  return (
+    <HoverCard openDelay={150} closeDelay={50}>
+      <HoverCardTrigger asChild>
+        <div className="-mx-2 flex h-7 w-full min-w-0 max-w-full cursor-default items-center gap-2 rounded-sm px-2 transition-colors hover:bg-muted/70">
+          <span className={cn(labelClassName, "shrink-0")}>{label}</span>
+          <span className="ml-auto flex min-w-0 items-baseline gap-1.5 whitespace-nowrap pr-2 text-sm tabular-nums">
+            <span className="truncate">{utc.date}</span>
+            <span>{utc.time}</span>
+            <span className="text-xs text-muted-foreground">{utc.zone}</span>
+          </span>
+        </div>
+      </HoverCardTrigger>
+      <HoverCardContent
+        side={hoverSide}
+        align={hoverSide === "left" ? "center" : "end"}
+        sideOffset={hoverSide === "left" ? 12 : 4}
+        collisionPadding={8}
+        className="w-auto min-w-56 p-3 text-xs"
+      >
+        <p className="font-medium text-foreground">
+          {capitalizeFirst(formatDistanceToNow(date, { addSuffix: true }))}
+        </p>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 tabular-nums">
+          <dt className="text-muted-foreground">Local</dt>
+          <dd className="text-right">
+            {local.date}, {local.time}{" "}
+            <span className="text-muted-foreground">{local.zone}</span>
+          </dd>
+          <dt className="text-muted-foreground">UTC</dt>
+          <dd className="text-right">
+            {utc.date}, {utc.time}
+          </dd>
+        </dl>
+      </HoverCardContent>
+    </HoverCard>
   )
 }

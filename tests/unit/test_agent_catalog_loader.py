@@ -103,3 +103,131 @@ def test_parse_retired_models_keeps_valid_entries_only() -> None:
     assert list(retired) == [ModelKey("openai", "gpt-5.1-codex-max")]
     assert retired[ModelKey("openai", "gpt-5.1-codex-max")].replacement == "gpt-5.6-sol"
     assert bundled.parse_retired_models({"retired": {"bad": "shape"}}) == {}
+
+
+def test_platform_catalog_includes_openai_cyber_models() -> None:
+    entries = {
+        entry.model_name: entry
+        for entry in loader.get_platform_catalog_models()
+        if entry.model_provider == "openai"
+    }
+
+    assert {"gpt-6-cyber", "gpt-5.6-cyber"}.issubset(entries)
+    gpt_6_cyber = entries["gpt-6-cyber"].metadata
+    gpt_5_6_cyber = entries["gpt-5.6-cyber"].metadata
+    assert gpt_6_cyber["input_cost_per_token"] == 2e-05
+    assert gpt_6_cyber["output_cost_per_token"] == 0.0001
+    assert gpt_6_cyber["cache_read_input_token_cost"] == 2e-06
+    assert gpt_6_cyber["max_input_tokens"] == 922000
+    assert gpt_5_6_cyber["input_cost_per_token"] == 1.25e-05
+    assert gpt_5_6_cyber["output_cost_per_token"] == 7.5e-05
+    assert gpt_5_6_cyber["cache_read_input_token_cost"] == 1.25e-06
+    assert gpt_5_6_cyber["max_input_tokens"] == 272000
+    assert gpt_5_6_cyber["supported_endpoints"] == ["/v1/responses"]
+
+
+def test_platform_catalog_includes_gpt_6_2_astra_and_sol() -> None:
+    entries = {
+        entry.model_name: entry
+        for entry in loader.get_platform_catalog_models()
+        if entry.model_provider == "openai"
+    }
+
+    assert {"gpt-6.2-astra", "gpt-6.2-sol"}.issubset(entries)
+    astra = entries["gpt-6.2-astra"].metadata
+    sol = entries["gpt-6.2-sol"].metadata
+    assert astra["input_cost_per_token"] == 8e-06
+    assert astra["output_cost_per_token"] == 4e-05
+    assert astra["cache_read_input_token_cost"] == 4e-07
+    assert sol["input_cost_per_token"] == 2e-06
+    assert sol["output_cost_per_token"] == 1e-05
+    assert sol["cache_read_input_token_cost"] == 1e-07
+    assert sol["max_input_tokens"] == 922000
+    assert sol["max_output_tokens"] == 128000
+
+
+def test_platform_catalog_includes_gpt_6_1_terra() -> None:
+    entries = {
+        entry.model_name: entry
+        for entry in loader.get_platform_catalog_models()
+        if entry.model_provider == "openai"
+    }
+
+    assert "gpt-6.1-terra" in entries
+    terra = entries["gpt-6.1-terra"].metadata
+    assert terra["input_cost_per_token"] == 1e-06
+    assert terra["output_cost_per_token"] == 5e-06
+    assert terra["cache_read_input_token_cost"] == 5e-08
+    assert terra["max_input_tokens"] == 922000
+    assert terra["max_output_tokens"] == 128000
+    assert terra["supports_function_calling"] is True
+
+
+def test_platform_catalog_includes_current_anthropic_gemini_mistral_models() -> None:
+    entries = {
+        (entry.model_provider, entry.model_name): entry.metadata
+        for entry in loader.get_platform_catalog_models()
+    }
+
+    expected = {
+        ("anthropic", "claude-fable-5-2"): (8e-06, 4e-05, 1000000),
+        ("anthropic", "claude-mythos-5-2"): (8e-06, 4e-05, 1000000),
+        ("gemini", "gemini-4-carbon"): (4e-06, 2e-05, 1048576),
+        ("gemini", "gemini-4-neon"): (3e-06, 1.5e-05, 1048576),
+        ("gemini", "gemini-4-hydrogen"): (1.5e-06, 7.5e-06, 1048576),
+        ("gemini", "gemini-3.8-flash"): (7.5e-07, 3.75e-06, 1048576),
+        ("gemini", "gemini-3.6-flash"): (7.5e-07, 3.75e-06, 1048576),
+        ("gemini", "gemini-3.5-flash-lite"): (3e-07, 2.5e-06, 1048576),
+        ("mistral", "mistral-large-4-0"): (7e-07, 2.1e-06, 1048576),
+        ("mistral", "mistral-small-2603"): (1.5e-07, 6e-07, 262144),
+    }
+    for key, (input_cost, output_cost, max_input) in expected.items():
+        assert key in entries, key
+        metadata = entries[key]
+        assert metadata["input_cost_per_token"] == input_cost, key
+        assert metadata["output_cost_per_token"] == output_cost, key
+        assert metadata["max_input_tokens"] == max_input, key
+        assert metadata["supports_function_calling"] is True, key
+        assert "lifecycle" not in metadata, key
+    for name in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"):
+        assert entries[("gemini", name)]["max_output_tokens"] == 65536
+
+
+def test_platform_catalog_marks_redirected_models_deprecated() -> None:
+    entries = {
+        (entry.model_provider, entry.model_name): entry.metadata
+        for entry in loader.get_platform_catalog_models()
+    }
+
+    expected = {
+        ("gemini", "gemini-2.5-pro"): ("2026-12-01", "gemini-3.8-flash"),
+        ("gemini", "gemini-2.5-flash"): ("2026-12-01", "gemini-3.5-flash-lite"),
+        ("mistral", "mistral-large-2512"): ("2027-04-30", "mistral-large-4-0"),
+        ("mistral", "codestral-2508"): ("2026-12-31", None),
+    }
+    for key, (retires_on, replacement) in expected.items():
+        lifecycle = entries[key]["lifecycle"]
+        assert lifecycle["retires_on"] == retires_on, key
+        assert lifecycle.get("replacement") == replacement, key
+
+
+def test_platform_catalog_mistral_latest_aliases_track_current_models() -> None:
+    entries = {
+        entry.model_name: entry.metadata
+        for entry in loader.get_platform_catalog_models()
+        if entry.model_provider == "mistral"
+    }
+
+    small = entries["mistral-small-latest"]
+    assert small == entries["mistral-small-2603"]
+    medium = entries["mistral-medium-latest"]
+    assert medium["input_cost_per_token"] == 1.5e-06
+    assert medium["max_input_tokens"] == 262144
+    assert medium["lifecycle"]["replacement"] == "mistral-large-4-0"
+    for alias, snapshot in (
+        ("codestral-latest", "codestral-2508"),
+        ("devstral-latest", "devstral-2512"),
+        ("magistral-medium-latest", "magistral-medium-1-2-2509"),
+        ("magistral-small-latest", "magistral-small-1-2-2509"),
+    ):
+        assert entries[alias]["lifecycle"] == entries[snapshot]["lifecycle"], alias

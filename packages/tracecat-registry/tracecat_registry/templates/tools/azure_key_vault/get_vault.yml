@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: Get vault
+  description: Get the specified Azure key vault.
+  display_group: Azure Key Vault
+  doc_url: https://learn.microsoft.com/en-us/rest/api/keyvault/keyvault/vaults/get?view=rest-keyvault-keyvault-2024-11-01
+  namespace: tools.azure_key_vault
+  name: get_vault
+  secrets:
+    - type: oauth
+      provider_id: azure_management
+      grant_type: authorization_code
+      optional: true
+    - type: oauth
+      provider_id: azure_management
+      grant_type: client_credentials
+      optional: true
+  expects:
+    subscriptionId:
+      type: str
+      description: >-
+        Subscription credentials which uniquely identify Microsoft Azure subscription. The
+        subscription ID forms part of the URI for every service call.
+    resourceGroupName:
+      type: str
+      description: The name of the Resource Group to which the vault belongs.
+    vaultName:
+      type: str
+      description: The name of the vault.
+    api_version:
+      type: str
+      description: API version.
+      default: "2024-11-01"
+    base_url:
+      type: str | None
+      description: >-
+        Azure Resource Manager base URL, e.g. `https://management.usgovcloudapi.net` for Azure
+        Government. Defaults to `https://management.azure.com`.
+      default: null
+  steps:
+    - ref: get_vault
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_management.base_url || "https://management.azure.com" }}/subscriptions/${{ FN.url_encode(inputs.subscriptionId) }}/resourceGroups/${{ FN.url_encode(inputs.resourceGroupName) }}/providers/Microsoft.KeyVault/vaults/${{ FN.url_encode(inputs.vaultName) }}
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_management_oauth.AZURE_MANAGEMENT_USER_TOKEN || SECRETS.azure_management_oauth.AZURE_MANAGEMENT_SERVICE_TOKEN }}
+        params:
+          api-version: ${{ inputs.api_version }}
+  returns: ${{ steps.get_vault.result }}

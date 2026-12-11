@@ -1,0 +1,65 @@
+type: action
+definition:
+  title: List user groups
+  description: >-
+    List all the user groups for an account.
+  display_group: Cloudflare Accounts
+  doc_url: https://developers.cloudflare.com/api/resources/iam/subresources/user_groups/methods/list/
+  namespace: tools.cloudflare_accounts
+  name: list_user_groups
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    account_id:
+      type: str
+      description: >-
+        Account identifier tag.
+    id:
+      type: str | None
+      description: >-
+        ID of the user group to be fetched.
+      default: null
+    name:
+      type: str | None
+      description: >-
+        Name of the user group to be fetched.
+      default: null
+    fuzzyName:
+      type: str | None
+      description: >-
+        A string used for searching for user groups containing that substring.
+      default: null
+    page:
+      type: int | None
+      description: >-
+        Page number of paginated results.
+      default: null
+    per_page:
+      type: int | None
+      description: >-
+        Maximum number of results per page.
+      default: null
+    direction:
+      type: str | None
+      description: >-
+        The sort order of returned user groups by name (ascending or descending). Valid values:
+        `asc`, `desc`.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/accounts/${{ FN.url_encode(inputs.account_id) }}/iam/user_groups
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        params:
+          id: ${{ inputs.id }}
+          name: ${{ inputs.name }}
+          fuzzyName: ${{ inputs.fuzzyName }}
+          page: ${{ inputs.page }}
+          per_page: ${{ inputs.per_page }}
+          direction: ${{ inputs.direction }}
+  returns: ${{ steps.request.result }}

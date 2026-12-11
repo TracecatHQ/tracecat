@@ -1,4 +1,5 @@
 import type { ScopeRead } from "@/client"
+import { capitalizeFirst } from "@/lib/utils"
 
 // Permission levels for resource categories
 export type PermissionLevel =
@@ -9,11 +10,19 @@ export type PermissionLevel =
   | "admin"
   | "mixed"
 
+/** A level the menus can set; "mixed" is only ever read back. */
+export type AssignableLevel = Exclude<PermissionLevel, "mixed">
+
+export const ASSIGNABLE_LEVELS: AssignableLevel[] = [
+  "none",
+  "read",
+  "write",
+  "execute",
+  "admin",
+]
+
 // Actions included at each permission level (cumulative)
-export const LEVEL_ACTIONS: Record<
-  Exclude<PermissionLevel, "mixed">,
-  string[]
-> = {
+export const LEVEL_ACTIONS: Record<AssignableLevel, string[]> = {
   none: [],
   read: ["read"],
   // Git sync mirrors the presets: editors push, admins also pull.
@@ -32,18 +41,24 @@ export const LEVEL_ACTIONS: Record<
     "push",
     "pull",
     "submit",
+    "terminate",
+    "disable",
   ],
 }
 
+/** Metadata for a group of related RBAC resources. */
+export interface ResourceCategory {
+  label: string
+  description: string
+  resources: string[]
+}
+
 // Resource category definitions with display names
-export const RESOURCE_CATEGORIES: Record<
-  string,
-  { label: string; description: string; resources: string[] }
-> = {
+export const RESOURCE_CATEGORIES = {
   workflows: {
     label: "Workflows",
     description: "Workflow automation and execution",
-    resources: ["workflow", "schedule"],
+    resources: ["workflow", "schedule", "trigger"],
   },
   forms: {
     label: "Forms",
@@ -95,6 +110,27 @@ export const RESOURCE_CATEGORIES: Record<
     description: "Registry action execution permissions",
     resources: ["action"],
   },
+} satisfies Record<string, ResourceCategory>
+
+/** Valid category keys in {@link RESOURCE_CATEGORIES}. */
+export type ResourceCategoryKey = keyof typeof RESOURCE_CATEGORIES
+
+/** Whether `key` is a known {@link ResourceCategoryKey}. */
+export function isResourceCategoryKey(key: string): key is ResourceCategoryKey {
+  return Object.hasOwn(RESOURCE_CATEGORIES, key)
+}
+
+/** Typed `[key, category]` entries for {@link RESOURCE_CATEGORIES}. */
+export function getResourceCategoryEntries(): Array<
+  [ResourceCategoryKey, ResourceCategory]
+> {
+  const entries: Array<[ResourceCategoryKey, ResourceCategory]> = []
+  for (const key of Object.keys(RESOURCE_CATEGORIES)) {
+    if (isResourceCategoryKey(key)) {
+      entries.push([key, RESOURCE_CATEGORIES[key]])
+    }
+  }
+  return entries
 }
 
 // Display labels for permission levels
@@ -107,18 +143,127 @@ export const LEVEL_LABELS: Record<PermissionLevel, string> = {
   mixed: "Custom",
 }
 
-function isActionScopeResource(resource: string): boolean {
-  return resource === "action" || resource.startsWith("action:")
+const EXECUTE_ONLY_ACTIONS = LEVEL_ACTIONS.execute.filter(
+  (action) => action !== "read"
+)
+
+/**
+ * Levels offered in a category's menu. Execute appears only where an execute
+ * scope exists; Write stays visible on Organization only when set.
+ */
+export function getAvailableLevels(
+  categoryKey: string,
+  categoryScopes: ScopeRead[],
+  currentLevel: PermissionLevel
+): AssignableLevel[] {
+  const levels: AssignableLevel[] = ["none", "read"]
+  if (categoryKey !== "organization" || currentLevel === "write") {
+    levels.push("write")
+  }
+  if (
+    categoryScopes.some((scope) =>
+      EXECUTE_ONLY_ACTIONS.includes(scope.action.split(":")[0])
+    )
+  ) {
+    levels.push("execute")
+  }
+  levels.push("admin")
+  return levels
 }
 
-function extractNamespace(value: string): string | null {
-  const normalized = value.trim()
-  if (!normalized) return null
-  const delimiter = [".", "/", ":"].find((separator) =>
-    normalized.includes(separator)
+const MAX_SUMMARY_NAMES = 3
+
+/** The first few names, with an ellipsis when more are hidden. */
+export function summarizeNames(names: string[]): string {
+  const shown = names.slice(0, MAX_SUMMARY_NAMES).join(", ")
+  return names.length > MAX_SUMMARY_NAMES ? `${shown} …` : shown
+}
+
+const MAX_DESCRIBED_ACTIONS = 4
+
+/** Describe what a level grants in a category, e.g. "Read, create and update". */
+export function describePermissionLevel(
+  categoryResources: string[],
+  scopes: ScopeRead[],
+  level: AssignableLevel
+): string {
+  if (level === "none") return "No access"
+  const scopeIds = new Set(getScopesForLevel(categoryResources, scopes, level))
+  const actions: string[] = []
+  for (const scope of scopes) {
+    if (!scopeIds.has(scope.id)) continue
+    const action = scope.action.split(":")[0]
+    if (!actions.includes(action)) actions.push(action)
+  }
+  if (actions.length === 0) return "No scopes available"
+  if (actions.length === 1 && actions[0] === "read") return "View only"
+  // Admin lists every action in a stable order: read, create, update, ...
+  const order = LEVEL_ACTIONS.admin
+  const rank = (action: string) => {
+    const index = order.indexOf(action)
+    return index === -1 ? order.length : index
+  }
+  actions.sort((a, b) => rank(a) - rank(b))
+  const shown = actions.slice(0, MAX_DESCRIBED_ACTIONS)
+  const hidden = actions.length - shown.length
+  const words = shown.map((action, index) =>
+    index === 0 ? capitalizeFirst(action) : action
   )
-  if (!delimiter) return normalized
-  return normalized.slice(0, normalized.indexOf(delimiter))
+  if (hidden > 0) return `${words.join(", ")} and ${hidden} more`
+  if (words.length === 1) return words[0]
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
+}
+
+/** Seeded wildcard that grants every registry action, including future ones. */
+export const ALL_ACTIONS_SCOPE_NAME = "action:*:execute"
+
+export type ActionAccessMode = "none" | "all" | "selected"
+
+/** Whether a selection grants no actions, all actions, or a chosen set. */
+export function getActionAccessMode(
+  actionScopes: ScopeRead[],
+  selectedScopeIds: Set<string>
+): ActionAccessMode {
+  const selected = actionScopes.filter((s) => selectedScopeIds.has(s.id))
+  if (selected.length === 0) return "none"
+  if (selected.some((s) => s.name === ALL_ACTIONS_SCOPE_NAME)) return "all"
+  const hasWildcard = actionScopes.some(
+    (s) => s.name === ALL_ACTIONS_SCOPE_NAME
+  )
+  if (!hasWildcard && selected.length === actionScopes.length) return "all"
+  return "selected"
+}
+
+/** Scope ids that grant every action: the wildcard when seeded, else every row. */
+export function getAllActionsScopeIds(actionScopes: ScopeRead[]): string[] {
+  const wildcard = actionScopes.find((s) => s.name === ALL_ACTIONS_SCOPE_NAME)
+  return wildcard ? [wildcard.id] : actionScopes.map((s) => s.id)
+}
+
+const WILDCARD_ACTION_SCOPE = /^action:(.+\*):execute$/
+
+/** The registry key an action scope grants, e.g. `tools.okta.list_users` or `core.*`. */
+export function getActionScopeKey(scope: ScopeRead): string | null {
+  if (!isActionScopeResource(scope.resource)) return null
+  // Seeded wildcards like `action:core.*:execute` carry only a prefix resource.
+  const wildcard = WILDCARD_ACTION_SCOPE.exec(scope.name)
+  if (wildcard) return wildcard[1]
+  return getActionScopeTarget(scope)
+}
+
+/** The integration an action belongs to: `tools.okta`, or `core` and `ai`. */
+export function getActionScopeGroup(scope: ScopeRead): string | null {
+  const key = getActionScopeKey(scope)
+  if (!key) return null
+  const segments = key.split(".")
+  if (segments[0] === "tools" && segments.length > 2) {
+    return `${segments[0]}.${segments[1]}`
+  }
+  return segments[0]
+}
+
+function isActionScopeResource(resource: string): boolean {
+  return resource === "action" || resource.startsWith("action:")
 }
 
 function getActionScopeTarget(scope: ScopeRead): string | null {
@@ -136,38 +281,6 @@ function getActionScopeTarget(scope: ScopeRead): string | null {
   }
 
   return null
-}
-
-export function getScopeActionNamespace(scope: ScopeRead): string | null {
-  if (!isActionScopeResource(scope.resource)) return null
-  const target = getActionScopeTarget(scope)
-  if (!target) return null
-  return extractNamespace(target)
-}
-
-export function getScopeActionLabel(scope: ScopeRead): string {
-  if (!isActionScopeResource(scope.resource)) return scope.action
-
-  const namespace = getScopeActionNamespace(scope)
-  const target = getActionScopeTarget(scope)
-  if (!target || !namespace || target === namespace) {
-    return scope.action
-  }
-
-  const namespacePrefix = `${namespace}.`
-  if (target.startsWith(namespacePrefix)) {
-    return target.slice(namespacePrefix.length)
-  }
-  const colonPrefix = `${namespace}:`
-  if (target.startsWith(colonPrefix)) {
-    return target.slice(colonPrefix.length)
-  }
-  const slashPrefix = `${namespace}/`
-  if (target.startsWith(slashPrefix)) {
-    return target.slice(slashPrefix.length)
-  }
-
-  return target
 }
 
 // Replaced by `workspace_sync:push` and `workspace_sync:pull`. Migrated roles
@@ -254,7 +367,6 @@ export function getCategoryPermissionLevel(
   // Older app versions still honor a deprecated scope as push and pull.
   if (hasDeprecatedSelected) return "mixed"
   if (selectedInCategory.length === 0) return "none"
-  if (selectedInCategory.length === categoryScopes.length) return "admin"
 
   // Check each level by comparing selected scopes to expected scopes for that level
   const selectedCategoryIds = new Set(selectedInCategory.map((s) => s.id))
@@ -262,7 +374,7 @@ export function getCategoryPermissionLevel(
     getScopesForLevel(categoryResources, scopes, "read")
   )
 
-  for (const level of ["write", "execute", "read"] as const) {
+  for (const level of ["admin", "write", "execute", "read"] as const) {
     const expectedScopeIds = new Set(
       getScopesForLevel(categoryResources, scopes, level)
     )

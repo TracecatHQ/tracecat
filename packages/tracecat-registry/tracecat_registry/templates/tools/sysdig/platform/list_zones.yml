@@ -1,0 +1,47 @@
+type: action
+definition:
+  title: List zones
+  description: Retrieve a paginated list of Zones. Calls GET /platform/v2/zones.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: list_zones
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    filter:
+      type: list[str] | None
+      description: Filters to apply in the form of `key:value`. Multiple filters can be applied by repeating the `filter` parameter.
+      default: null
+    limit:
+      type: int | None
+      description: The number of items to return
+      default: null
+    offset:
+      type: int | None
+      description: The offset number of items to start with
+      default: null
+    orderby:
+      type: list[str] | None
+      description: Ordering to apply in the form of `field:direction` where `direction` can either be `asc` or `desc`. Multiple orderings can be applied by repeating the `orderby` parameter.
+      default: null
+    base_url:
+      type: str | None
+      description: Sysdig base URL for your region, for example https://us2.app.sysdig.com or https://eu1.app.sysdig.com. Defaults to https://app.sysdigcloud.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://app.sysdigcloud.com" }}/platform/v2/zones
+      method: GET
+      params:
+        filter: ${{ inputs.filter }}
+        limit: ${{ inputs.limit }}
+        offset: ${{ inputs.offset }}
+        orderby: ${{ inputs.orderby }}
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

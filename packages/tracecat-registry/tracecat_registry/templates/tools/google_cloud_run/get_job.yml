@@ -1,0 +1,33 @@
+type: action
+definition:
+  title: Get job
+  description: Get information about a Cloud Run job.
+  display_group: Google Cloud Run
+  doc_url: https://cloud.google.com/run/docs/reference/rest/v2/projects.locations.jobs/get
+  namespace: tools.google_cloud_run
+  name: get_job
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        Required. The full name of the Job. Format: projects/{project}/locations/{location}/jobs/{job},
+        where {project} can be project id or number.
+  steps:
+    - ref: get_job
+      action: tools.google_api.call_api
+      args:
+        service_name: run
+        version: v2
+        resource: projects.locations.jobs
+        method_name: get
+        params:
+          name: ${{ inputs.name }}
+  returns: ${{ steps.get_job.result }}

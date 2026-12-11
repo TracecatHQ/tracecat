@@ -1,0 +1,78 @@
+type: action
+definition:
+  title: List System Log events
+  description: >-
+    Lists all System Log events See System Log query for further details and examples, and
+    System Log filters and search for common use cases. By default, 100 System Log events are
+    returned.
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/systemlog/#tag/SystemLog/operation/listLogEvents
+  namespace: tools.okta
+  name: list_log_events
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    since:
+      type: str | None
+      description: >-
+        Filters the lower time bound of the log events `published` property for bounded queries
+        or persistence time for polling queries.
+      default: null
+    until:
+      type: str | None
+      description: >-
+        Filters the upper time bound of the log events `published` property for bounded queries
+        or persistence time for polling queries.
+      default: null
+    after:
+      type: str | None
+      description: >-
+        Retrieves the next page of results. Okta returns a link in the HTTP Header (`rel=next`)
+        that includes the after query parameter.
+      default: null
+    filter:
+      type: str | None
+      description: >-
+        Filter expression that filters the results. All operators except [ ] are supported. See
+        Filter and Operators.
+      default: null
+    q:
+      type: str | None
+      description: >-
+        Filters log events results by one or more case insensitive keywords.
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        Sets the number of results that are returned in the response.
+      default: null
+    sortOrder:
+      type: str | None
+      description: >-
+        The order of the returned events that are sorted by the `published` property. Valid
+        values: `ASCENDING`, `DESCENDING`.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/logs
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+        params:
+          since: ${{ inputs.since }}
+          until: ${{ inputs.until }}
+          after: ${{ inputs.after }}
+          filter: ${{ inputs.filter }}
+          q: ${{ inputs.q }}
+          limit: ${{ inputs.limit }}
+          sortOrder: ${{ inputs.sortOrder }}
+  returns: ${{ steps.request.result }}

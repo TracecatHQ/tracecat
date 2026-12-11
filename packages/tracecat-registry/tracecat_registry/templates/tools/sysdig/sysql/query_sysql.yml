@@ -1,0 +1,66 @@
+type: action
+definition:
+  title: Run SysQL query
+  description: Execute a SysQL query over the Sysdig security graph. Calls GET /api/sysql/v2/query.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysql-api/
+  namespace: tools.sysdig
+  name: query_sysql
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    q:
+      type: str
+      description: 'The SysQL statement. Example: MATCH IAMUser AS a WHERE a.customerId = 1234567890 RETURN a.name AS name, a.arn AS arn;'
+    limit:
+      type: int | None
+      description: The maximum number of items returned in the result set. The recommended approach is to use the LIMIT clause in the SysQL statement; if specified here it overrides it. Defaults to 50.
+      default: null
+    offset:
+      type: int | None
+      description: How many result set objects to skip. The recommended approach is to use the OFFSET clause in the SysQL statement; if specified here it overrides it. Defaults to 0.
+      default: null
+    deterministic_order:
+      type: bool | None
+      description: Controls whether consistent ordering is enforced in the result set.
+      default: null
+    include_reversed:
+      type: bool | None
+      description: When true, relationships are also traversed in their reverse direction. Can substantially increase the result set size.
+      default: null
+    query_mode:
+      type: str | None
+      description: Controls the shape of the result set returned by the query engine. Defaults to `Table` when omitted.
+      default: null
+    zone_ids:
+      type: list[int] | None
+      description: Restrict the query to the given list of zone IDs. When omitted, the query runs across all zones the caller has access to.
+      default: null
+    global_id:
+      type: str | None
+      description: Optional caller-supplied identifier used to correlate the query with traces or audit logs.
+      default: null
+    base_url:
+      type: str | None
+      description: Sysdig base URL for your region, for example https://us2.app.sysdig.com or https://eu1.app.sysdig.com. Defaults to https://app.sysdigcloud.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://app.sysdigcloud.com" }}/api/sysql/v2/query
+      method: GET
+      params:
+        q: ${{ inputs.q }}
+        limit: ${{ inputs.limit }}
+        offset: ${{ inputs.offset }}
+        deterministic_order: ${{ inputs.deterministic_order }}
+        include_reversed: ${{ inputs.include_reversed }}
+        query_mode: ${{ inputs.query_mode }}
+        zone_ids: ${{ inputs.zone_ids }}
+        global_id: ${{ inputs.global_id }}
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

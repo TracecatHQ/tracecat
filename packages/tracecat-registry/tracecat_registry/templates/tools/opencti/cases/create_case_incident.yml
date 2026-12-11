@@ -1,0 +1,119 @@
+type: action
+definition:
+  title: Create incident response case
+  description: Create an incident response case.
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_case_incident.py
+  namespace: tools.opencti
+  name: create_case_incident
+  expects:
+    name:
+      type: str
+      description: Case name.
+    severity:
+      type: str | None
+      description: Severity, e.g. low, medium, high, critical.
+      default: null
+    priority:
+      type: str | None
+      description: Priority, e.g. P1 to P4.
+      default: null
+    response_types:
+      type: list[str] | None
+      description: Incident response types.
+      default: null
+    objectAssignee:
+      type: list[str] | None
+      description: IDs of assignee users.
+      default: null
+    objects:
+      type: list[str] | None
+      description: IDs of entities and relationships to contain.
+      default: null
+    description:
+      type: str | None
+      description: Description.
+      default: null
+    confidence:
+      type: int | None
+      description: Confidence level (0-100).
+      default: null
+    createdBy:
+      type: str | None
+      description: ID of the author identity.
+      default: null
+    objectMarking:
+      type: list[str] | None
+      description: IDs of marking definitions (e.g. TLP).
+      default: null
+    objectLabel:
+      type: list[str] | None
+      description: Label IDs or values.
+      default: null
+    externalReferences:
+      type: list[str] | None
+      description: IDs of external references.
+      default: null
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        mutation CaseIncidentAdd($input: CaseIncidentAddInput!) {
+          caseIncidentAdd(input: $input) {
+            id standard_id entity_type parent_types created_at updated_at createdBy {
+              id
+              name
+              entity_type
+            }
+            objectMarking {
+              id
+              definition
+            }
+            objectLabel {
+              id
+              value
+            }
+            externalReferences {
+              edges {
+                node {
+                  id
+                  source_name
+                  url
+                  external_id
+                }
+              }
+            }
+            created modified confidence revoked name description severity priority response_types objectAssignee {
+              id
+              name
+              entity_type
+            }
+            status {
+              id template {
+                name
+              }
+            }
+          }
+        }
+      operation_name: CaseIncidentAdd
+      variables:
+        input:
+          name: ${{ inputs.name }}
+          severity: ${{ inputs.severity }}
+          priority: ${{ inputs.priority }}
+          response_types: ${{ inputs.response_types }}
+          objectAssignee: ${{ inputs.objectAssignee }}
+          objects: ${{ inputs.objects }}
+          description: ${{ inputs.description }}
+          confidence: ${{ inputs.confidence }}
+          createdBy: ${{ inputs.createdBy }}
+          objectMarking: ${{ inputs.objectMarking }}
+          objectLabel: ${{ inputs.objectLabel }}
+          externalReferences: ${{ inputs.externalReferences }}
+  returns: ${{ steps.call_graphql.result }}

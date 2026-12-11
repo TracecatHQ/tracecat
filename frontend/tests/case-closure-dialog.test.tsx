@@ -70,6 +70,7 @@ beforeEach(() => {
 const requiredFields: CaseFieldReadMinimal[] = [
   {
     id: "closure_reason",
+    name: "closure_reason",
     display_name: "Closure reason",
     type: "TEXT",
     description: "Why the case was closed",
@@ -126,12 +127,24 @@ describe("CaseClosureDialog", () => {
     expect(onOpenChange).not.toHaveBeenCalled()
   })
 
-  it("does not close on Escape", async () => {
+  it("closes on Escape", async () => {
     const user = userEvent.setup()
     const onOpenChange = jest.fn()
     renderClosureDialog(onOpenChange)
 
     await user.keyboard("{Escape}")
+
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it("stays open on an Escape in a code editor panel", () => {
+    const onOpenChange = jest.fn()
+    renderClosureDialog(onOpenChange)
+    const panel = document.createElement("div")
+    panel.className = "cm-panel"
+    screen.getByRole("dialog").appendChild(panel)
+
+    fireEvent.keyDown(panel, { key: "Escape" })
 
     expect(onOpenChange).not.toHaveBeenCalled()
   })

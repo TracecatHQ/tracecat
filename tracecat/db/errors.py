@@ -1,8 +1,12 @@
 from collections.abc import Iterator
 
 from asyncpg import (
+    AdminShutdownError,
     CharacterNotInRepertoireError,
+    ConnectionDoesNotExistError,
+    ConnectionFailureError,
     DataError,
+    ForeignKeyViolationError,
     InvalidTextRepresentationError,
     StringDataRightTruncationError,
     UniqueViolationError,
@@ -10,6 +14,7 @@ from asyncpg import (
 )
 from psycopg.errors import (
     CharacterNotInRepertoire,
+    ForeignKeyViolation,
     InvalidTextRepresentation,
     StringDataRightTruncation,
     UniqueViolation,
@@ -27,6 +32,14 @@ _UNSTORABLE_INPUT_ERRORS = (
     InvalidTextRepresentation,
     StringDataRightTruncation,
     UntranslatableCharacter,
+)
+
+# The server or proxy dropped the connection, such as a PgDog pod going away.
+# SQLAlchemy does not wrap these when they are raised while connecting.
+CONNECTION_LOST_ERRORS: tuple[type[Exception], ...] = (
+    AdminShutdownError,
+    ConnectionDoesNotExistError,
+    ConnectionFailureError,
 )
 
 
@@ -71,11 +84,38 @@ def is_unique_violation(error: BaseException, *constraint_names: str) -> bool:
     return False
 
 
+def is_foreign_key_violation(error: BaseException, *constraint_names: str) -> bool:
+    """Match only foreign-key violations with one of the specified constraint names."""
+    for item in _exception_chain(error):
+        if isinstance(item, ForeignKeyViolationError):
+            name = item.as_dict().get("constraint_name")
+        elif isinstance(item, ForeignKeyViolation):
+            name = item.diag.constraint_name
+        else:
+            continue
+        if name in constraint_names:
+            return True
+    return False
+
+
 def is_data_error(error: BaseException) -> bool:
     """Match unstorable input, such as NUL bytes, malformed text, or overlong strings."""
     return any(
         isinstance(item, _UNSTORABLE_INPUT_ERRORS)
         # asyncpg raises the bare base class when it cannot encode an argument.
         or type(item) is DataError
+        for item in _exception_chain(error)
+    )
+
+
+def is_connection_lost(error: BaseException) -> bool:
+    """Match a database connection that dropped mid-request.
+
+    SQLAlchemy flags a ``DBAPIError`` as ``connection_invalidated`` when its
+    dialect recognizes a disconnect; the asyncpg types cover a drop it misses.
+    """
+    return any(
+        (isinstance(item, DBAPIError) and item.connection_invalidated)
+        or isinstance(item, CONNECTION_LOST_ERRORS)
         for item in _exception_chain(error)
     )

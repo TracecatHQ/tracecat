@@ -27,11 +27,11 @@ from temporalio.exceptions import (
 )
 
 with workflow.unsafe.imports_passed_through():
-    import dateparser  # noqa: F401  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.ext.parser  # noqa: F401  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.lexer  # noqa  # pyright: ignore[reportUnusedImport]
-    import jsonpath_ng.parser  # noqa  # pyright: ignore[reportUnusedImport]
-    import tracecat_registry  # noqa  # pyright: ignore[reportUnusedImport]
+    import dateparser  # noqa: F401
+    import jsonpath_ng.ext.parser  # noqa: F401
+    import jsonpath_ng.lexer  # noqa
+    import jsonpath_ng.parser  # noqa
+    import tracecat_registry  # noqa
     from pydantic import ValidationError
     from tracecat_ee.agent.schemas import AgentActionArgs
     from tracecat_ee.agent.types import AgentWorkflowID
@@ -42,7 +42,11 @@ with workflow.unsafe.imports_passed_through():
     from tracecat_registry.integrations.agents.slack import SlackbotContext
 
     from tracecat import config, identifiers
-    from tracecat.admission.types import ADMISSION_ACK_SIGNAL, ConcurrencyResource
+    from tracecat.admission.types import (
+        ADMISSION_ACK_SIGNAL,
+        ADMISSION_WAKE_SIGNAL,
+        ConcurrencyResource,
+    )
     from tracecat.admission.waiting import RunAdmission
     from tracecat.agent.aliases import build_agent_alias
     from tracecat.agent.channel_notifier import ChannelDestinationRef
@@ -100,6 +104,7 @@ with workflow.unsafe.imports_passed_through():
         build_terminal_application_error,
         is_worker_shutdown_error,
         raise_child_failures_application_error,
+        raise_heartbeat_timeout_error,
         raise_worker_shutdown_error,
     )
     from tracecat.dsl.init_activities import (
@@ -132,6 +137,11 @@ with workflow.unsafe.imports_passed_through():
         TracecatException,
         TracecatExpressionError,
         TracecatNotFoundError,
+    )
+    from tracecat.executor.outcomes import (
+        PendingResultPersistence,
+        PersistActionResultInput,
+        parse_pending_result_persistence,
     )
     from tracecat.expressions.eval import is_template_only
     from tracecat.identifiers.workflow import (
@@ -258,7 +268,6 @@ class DSLWorkflow:
     """
 
     # Instance variables initialized in run() before _run_workflow()
-    # pyright: ignore[reportUninitializedInstanceVariable]
     dsl: DSLInput
     dispatch_type: str
     registry_lock: RegistryLock
@@ -278,6 +287,14 @@ class DSLWorkflow:
     _action_execution_count: int = 0
     _action_admission: RunAdmission
     _admission_acks_enabled: bool = False
+    _admission_wake_enabled: bool = False
+    """Whether this run is queued at the org's limit and woken on release."""
+    _run_throttle: asyncio.Semaphore | None = None
+    """Run throttle: keeps at most the org's action limit of action activities
+    outstanding, so the run stops asking for slots it can't get. ``None`` means
+    no throttle; the org's lease pool stays the only limit."""
+    _deferred_persist_semaphore: asyncio.Semaphore | None = None
+    """Serialize deferred persist activities so one workflow task never batches N x 1 MiB (>4 MiB gRPC cap)."""
 
     @workflow.init
     def __init__(self, args: DSLRunArgs) -> None:
@@ -287,6 +304,7 @@ class DSLWorkflow:
         """The activity execution timeout."""
         self.execution_type = args.execution_type
         """Execution type (draft or published). Draft executions use draft aliases for child workflows."""
+        self._deferred_persist_semaphore = asyncio.Semaphore(1)
 
     def _initialize_run(self, args: DSLRunArgs) -> None:
         """Initialize fallible workflow runtime state inside the interceptor."""
@@ -455,16 +473,41 @@ class DSLWorkflow:
         if self._admission_acks_enabled:
             self._action_admission.acknowledge(activity_id)
 
+    @workflow.signal(name=ADMISSION_WAKE_SIGNAL)
+    def _on_admission_wake(self) -> None:
+        """An executor freed units while this run was queued at the org's limit."""
+        if self._admission_wake_enabled:
+            self._action_admission.wake()
+
     async def _resolve_run_limits(self) -> None:
         """Freeze this run's action budget into history at the start of the run."""
         if workflow.patched(WorkflowPatch.ADMISSION_RUN_LIMITS):
-            snapshot = await workflow.execute_local_activity(
-                resolve_run_limits_activity,
-                arg=self.organization_id,
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
-            )
+            if workflow.patched(WorkflowPatch.RUN_LIMITS_REGULAR_ACTIVITY):
+                snapshot = await workflow.execute_activity(
+                    resolve_run_limits_activity,
+                    arg=self.organization_id,
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RETRY_POLICIES["activity:platform_retry"],
+                )
+            else:
+                snapshot = await workflow.execute_local_activity(
+                    resolve_run_limits_activity,
+                    arg=self.organization_id,
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                )
             self._max_actions_per_run = snapshot.max_action_executions_per_workflow
+            # Histories recorded before this field decode it as None: no
+            # throttle, so they issue the same commands on replay. A limit of 0
+            # or less is no limit, as in the gate.
+            limit = snapshot.max_concurrent_actions
+            if limit is not None and limit > 0:
+                self._run_throttle = asyncio.Semaphore(limit)
+                # Only a run with a limit can be refused, so only it records the
+                # marker. Histories recorded before it keep the plain timer wait.
+                if workflow.patched(WorkflowPatch.ADMISSION_WAKE_ON_RELEASE):
+                    self._admission_wake_enabled = True
+                    self._action_admission.wake_enabled = True
             # Admission signals exist only in histories that recorded this patch.
             self._admission_acks_enabled = True
             self._action_admission.acks_enabled = True
@@ -548,8 +591,8 @@ class DSLWorkflow:
                         trigger_inputs=trigger_inputs,
                         key=trigger_key(str(self.workspace_id), self.wf_exec_id),
                     ),
-                    start_to_close_timeout=timedelta(seconds=10),
-                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                    start_to_close_timeout=timedelta(seconds=60),
+                    retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                 )
             except ActivityError as e:
                 match cause := e.cause:
@@ -632,6 +675,12 @@ class DSLWorkflow:
             environment=self.runtime_config.environment,
             logical_time=self.time_anchor,
             tunnel=self.runtime_config.tunnel,
+            # A child run (subflow or error handler) continues its parent's chain.
+            trigger_chain=(
+                args.parent_run_context.trigger_chain
+                if args.parent_run_context is not None
+                else args.trigger_chain
+            ),
         )
         ctx_run.set(self.run_context)
 
@@ -809,7 +858,7 @@ class DSLWorkflow:
                 DSLActivities.evaluate_single_expression_activity,
                 args=(retry_until.strip(), ctx),
                 start_to_close_timeout=timedelta(seconds=60),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
             if not isinstance(retry_until_result, bool):
                 try:
@@ -1022,7 +1071,9 @@ class DSLWorkflow:
                     finally:
                         await self._run_cancellation_safe_cleanup(
                             lambda: self._finalize_slackbot(
-                                prepared.context, succeeded=succeeded
+                                prepared.context,
+                                succeeded=succeeded,
+                                environment=prepared.args.environment,
                             ),
                             operation="finalize_slackbot",
                         )
@@ -1067,6 +1118,7 @@ class DSLWorkflow:
                     session_id = workflow.uuid4()
                     arg = AgentWorkflowArgs(
                         role=self.role,
+                        environment=action_args.environment,
                         agent_args=RunAgentArgs(
                             user_prompt=action_args.user_prompt,
                             session_id=session_id,
@@ -1094,6 +1146,8 @@ class DSLWorkflow:
                         title=self.dsl.title,
                         entity_type=AgentSessionEntity.WORKFLOW,
                         entity_id=self.run_context.wf_id,
+                        trigger_chain=self.run_context.trigger_chain,
+                        source_wf_exec_id=self.run_context.wf_exec_id,
                     )
                     action_result = await self._run_agent_turn(task, arg, stream_id)
                 case PlatformAction.AI_PRESET_AGENT:
@@ -1111,7 +1165,7 @@ class DSLWorkflow:
                             default_environment=self.run_context.environment,
                         ),
                         start_to_close_timeout=timedelta(seconds=60),
-                        retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                        retry_policy=RETRY_POLICIES["activity:platform_retry"],
                     )
                     preset_ref = await workflow.execute_activity(
                         resolve_agent_preset_version_ref_activity,
@@ -1121,7 +1175,7 @@ class DSLWorkflow:
                             preset_version=preset_action_args.preset_version,
                         ),
                         start_to_close_timeout=timedelta(seconds=30),
-                        retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                        retry_policy=RETRY_POLICIES["activity:platform_retry"],
                     )
 
                     # Create override config with placeholder model/provider
@@ -1170,6 +1224,7 @@ class DSLWorkflow:
                         )
                     arg = AgentWorkflowArgs(
                         role=agent_role,
+                        environment=preset_action_args.environment,
                         agent_args=RunAgentArgs(
                             user_prompt=preset_action_args.user_prompt,
                             session_id=session_id,
@@ -1187,6 +1242,8 @@ class DSLWorkflow:
                         agent_preset_version_id=preset_ref.preset_version_id,
                         continue_existing_session=preset_action_args.session_id
                         is not None,
+                        trigger_chain=self.run_context.trigger_chain,
+                        source_wf_exec_id=self.run_context.wf_exec_id,
                     )
                     action_result = await self._run_agent_turn(task, arg, stream_id)
                     if reply_thread is not None:
@@ -1345,7 +1402,7 @@ class DSLWorkflow:
                     key=key,
                 ),
                 start_to_close_timeout=timedelta(seconds=60),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
 
             runtime_config = prepared.get_config(0)
@@ -1451,7 +1508,7 @@ class DSLWorkflow:
                 ),
             ),
             start_to_close_timeout=timedelta(seconds=60),
-            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
         return collection
 
@@ -1631,7 +1688,7 @@ class DSLWorkflow:
         try:
             self.dependency_plan = await workflow.execute_activity(
                 DSLActivities.compile_dsl_dependencies_activity,
-                arg=self.dsl,
+                args=[self.dsl],
                 start_to_close_timeout=self.start_to_close_timeout,
                 retry_policy=RETRY_POLICIES["activity:fail_slow"],
             )
@@ -1669,7 +1726,7 @@ class DSLWorkflow:
                 obj=self.dsl.returns, operand=operand, key=key
             ),
             start_to_close_timeout=self.start_to_close_timeout,
-            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
 
     async def _load_published_workflow_definition(
@@ -1826,6 +1883,7 @@ class DSLWorkflow:
         session_id = action_args.session_id or workflow.uuid4()
         arg = AgentWorkflowArgs(
             role=self.role,
+            environment=action_args.environment,
             agent_args=RunAgentArgs(
                 user_prompt=action_args.user_prompt,
                 session_id=session_id,
@@ -1853,6 +1911,8 @@ class DSLWorkflow:
             entity_type=AgentSessionEntity.WORKFLOW,
             entity_id=self.run_context.wf_id,
             continue_existing_session=action_args.session_id is not None,
+            trigger_chain=self.run_context.trigger_chain,
+            source_wf_exec_id=self.run_context.wf_exec_id,
         )
         return await self._run_agent_turn(task, arg, stream_id)
 
@@ -1959,7 +2019,7 @@ class DSLWorkflow:
                     DSLActivities.evaluate_single_expression_activity,
                     args=(task.environment, new_context),
                     start_to_close_timeout=timedelta(seconds=60),
-                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                    retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                 )
             # Create a new run context with the overridden environment
             run_context = self.run_context.model_copy(
@@ -2017,9 +2077,73 @@ class DSLWorkflow:
                 raise_worker_shutdown_error(
                     exc.cause, ref=task.ref, stream_id=arg.stream_id
                 )
+            if (
+                isinstance(exc.cause, TemporalTimeoutError)
+                and exc.cause.type is TimeoutType.HEARTBEAT
+                and workflow.patched(
+                    WorkflowPatch.ACTION_HEARTBEAT_TIMEOUT_CLASSIFICATION
+                )
+            ):
+                raise_heartbeat_timeout_error(
+                    exc.cause, ref=task.ref, stream_id=arg.stream_id
+                )
             raise
 
+        if (pending := parse_pending_result_persistence(stored)) is not None:
+            stored = await self._persist_deferred_action_result(task, arg, pending)
+
         return StoredObjectValidator.validate_python(stored)
+
+    async def _persist_deferred_action_result(
+        self,
+        task: ActionStatement,
+        arg: RunActionInput,
+        pending: PendingResultPersistence,
+    ) -> Any:
+        """Persist an inline action result via the write-only persistence activity."""
+        if self._deferred_persist_semaphore is None:
+            self._deferred_persist_semaphore = asyncio.Semaphore(1)
+        # Serialize deferred persist dispatches per workflow so N parallel 1 MiB
+        # deferrals in one workflow task never batch >4 MiB into a single gRPC
+        # RespondWorkflowTaskCompleted request.
+        async with self._deferred_persist_semaphore:
+            self.logger.warning(
+                "Action result deferred for persistence; scheduling write-only persist activity",
+                task_ref=task.ref,
+                storage_key=pending.key,
+            )
+            try:
+                return await workflow.execute_activity(
+                    "persist_action_result_activity",
+                    args=(
+                        PersistActionResultInput(
+                            key=pending.key,
+                            data=pending.data,
+                            typename=pending.typename,
+                            task_ref=task.ref,
+                            wf_id=str(arg.run_context.wf_id),
+                            wf_exec_id=arg.run_context.wf_exec_id,
+                            stream_id=str(arg.stream_id),
+                        ),
+                        self.role,
+                    ),
+                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                    start_to_close_timeout=timedelta(minutes=2),
+                    retry_policy=RetryPolicy(
+                        initial_interval=timedelta(seconds=2),
+                        maximum_interval=timedelta(minutes=5),
+                        maximum_attempts=0,
+                    ),
+                )
+            except ActivityError as exc:
+                if is_cancelled_exception(exc) and workflow.patched(
+                    WorkflowPatch.PRESERVE_TEMPORAL_CANCELLATION
+                ):
+                    raise
+                # A persistence failure happens after the action already ran; treat
+                # it as a platform failure so action `.error` edges cannot mask it.
+                cause = exc.cause if isinstance(exc.cause, Exception) else exc
+                raise PlatformExecutionError(cause) from exc
 
     @staticmethod
     def _should_retry_interrupted_action(
@@ -2046,12 +2170,16 @@ class DSLWorkflow:
         """Dispatch to the executor, waiting durably while the org is at its limit."""
 
         async def dispatch(max_attempts: int, probe_id: str | None) -> Any:
-            # A probe asks the executor to signal its admission (see RunAdmission).
-            run_input = (
-                arg
-                if probe_id is None
-                else arg.model_copy(update={"ack_admission": True})
-            )
+            # A probe asks the executor to signal its admission, and a run that
+            # handles the wake asks to be queued if refused (see RunAdmission).
+            update: dict[str, bool] = {}
+            if probe_id is not None:
+                update["ack_admission"] = True
+            if self._admission_wake_enabled:
+                update["wake_on_release"] = True
+            if config.TRACECAT__RESULT_INLINE_PERSIST_FALLBACK_ENABLED:
+                update["allow_inline_persist_fallback"] = True
+            run_input = arg.model_copy(update=update) if update else arg
             # Dispatch to ExecutorWorker on shared-action-queue
             # Using string activity name since it's registered on a different worker
             return await workflow.execute_activity(
@@ -2073,9 +2201,18 @@ class DSLWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=max_attempts),
             )
 
-        return await self._action_admission.execute(
-            dispatch, max_attempts=task.retry_policy.max_attempts
-        )
+        if self._run_throttle is None:
+            return await self._action_admission.execute(
+                dispatch, max_attempts=task.retry_policy.max_attempts
+            )
+        # Run throttle: hold one place from dispatch to result, including any
+        # wait for capacity. The executor frees its lease before the result
+        # arrives, so the next dispatch here is admitted unless another run
+        # took the unit.
+        async with self._run_throttle:
+            return await self._action_admission.execute(
+                dispatch, max_attempts=task.retry_policy.max_attempts
+            )
 
     async def _run_child_workflow(
         self, task: ActionStatement, run_args: DSLRunArgs, loop_index: int | None = None
@@ -2358,7 +2495,7 @@ class DSLWorkflow:
         return logical_batch_size, dispatch_window
 
     async def _finalize_slackbot(
-        self, context: SlackbotContext, *, succeeded: bool
+        self, context: SlackbotContext, *, succeeded: bool, environment: str
     ) -> None:
         """Clear the Slack ack; never let a cleanup failure mask the agent error."""
         try:
@@ -2369,6 +2506,7 @@ class DSLWorkflow:
                     registry_lock=self.registry_lock,
                     context=context,
                     succeeded=succeeded,
+                    environment=environment,
                 ),
                 start_to_close_timeout=timedelta(seconds=60),
                 retry_policy=RETRY_POLICIES["activity:fail_fast"],

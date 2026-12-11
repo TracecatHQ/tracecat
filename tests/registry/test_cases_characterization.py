@@ -57,7 +57,7 @@ from tracecat_registry.core.cases import (
     upload_attachment,
 )
 from tracecat_registry.core.ee.durations import get_case_metrics
-from tracecat_registry.core.ee.tasks import create_task, list_tasks
+from tracecat_registry.core.tasks import create_task, list_tasks
 from tracecat_registry.sdk.exceptions import (
     TracecatNotFoundError as SDKNotFoundError,
 )
@@ -269,7 +269,7 @@ class TestAggregateCases:
             await create_case(
                 summary="Synthetic aggregation case",
                 description="Synthetic description",
-                severity=severity,
+                severity=severity,  # ty: ignore[invalid-argument-type]
                 fields={"region": region, "amount": amount},
             )
 
@@ -367,7 +367,7 @@ class TestAggregateCases:
         assert semantic.value.status_code == 400
         for invalid in [{"aggs": []}, {"limit": 0}]:
             with pytest.raises(SDKValidationError) as structural:
-                await aggregate_cases(group_by=[], **invalid)
+                await aggregate_cases(group_by=[], **invalid)  # ty: ignore[invalid-argument-type]
             assert structural.value.status_code == 422
 
     async def test_missing_custom_field_row_shares_null_group(
@@ -2002,7 +2002,7 @@ class TestEdgeCases:
             await create_case(
                 summary="Test Case",
                 description="Test",
-                priority="invalid_priority",  # type: ignore[arg-type]
+                priority="invalid_priority",  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
             )
 
     async def test_create_case_invalid_severity_raises(
@@ -2013,7 +2013,7 @@ class TestEdgeCases:
             await create_case(
                 summary="Test Case",
                 description="Test",
-                severity="invalid_severity",  # type: ignore[arg-type]
+                severity="invalid_severity",  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
             )
 
     async def test_create_case_invalid_status_raises(
@@ -2024,7 +2024,7 @@ class TestEdgeCases:
             await create_case(
                 summary="Test Case",
                 description="Test",
-                status="invalid_status",  # type: ignore[arg-type]
+                status="invalid_status",  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
             )
 
     async def test_get_case_invalid_uuid_format_raises(

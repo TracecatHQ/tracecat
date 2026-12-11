@@ -24,6 +24,10 @@ import {
 import { ArtifactPanel } from "@/components/workspace-chat/artifacts/artifact-panel"
 import { useArtifactInvalidation } from "@/hooks/use-artifact-invalidation"
 import { useRemoveSessionArtifact } from "@/hooks/use-chat"
+import {
+  formatDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useWorkspaceChatArtifacts } from "@/hooks/use-workspace-chat-artifacts"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -36,6 +40,10 @@ const EMPTY_MESSAGES: UIMessage[] = []
 const EMPTY_ARTIFACTS: WorkspaceChatArtifact[] = []
 const ARTIFACT_QUERY_PARAM = "artifact"
 const ARTIFACT_TAB_QUERY_PARAM = "tab"
+const PRESET_QUERY_PARAM = "preset"
+const PROMPT_QUERY_PARAM = "prompt"
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ARTIFACT_TYPES = new Set<ArtifactType>([
   "case",
   "workflow",
@@ -97,6 +105,11 @@ export function WorkspaceChatView({ chatId }: { chatId?: string }) {
   const initialArtifactTabRef = useRef(
     parseArtifactTabQueryValue(searchParams.get(ARTIFACT_TAB_QUERY_PARAM))
   )
+  const rawPresetParam = !chatId ? searchParams.get(PRESET_QUERY_PARAM) : null
+  const initialPresetId =
+    rawPresetParam && UUID_RE.test(rawPresetParam) ? rawPresetParam : null
+  const rawPromptParam = !chatId ? searchParams.get(PROMPT_QUERY_PARAM) : null
+  const initialPrompt = rawPromptParam?.trim() ? rawPromptParam : undefined
   const canAccessMissionControl = useScopeCheck(
     undefined,
     ["agent:execute", "agent:read"],
@@ -111,6 +124,12 @@ export function WorkspaceChatView({ chatId }: { chatId?: string }) {
     AgentSessionsGetSessionVercelResponse | undefined
   >()
   const [isPanelCollapsed, setIsPanelCollapsed] = useState(true)
+  useDocumentTitle(
+    formatDocumentTitle(
+      "Chat",
+      chatId && chat?.id === chatId ? chat.title : null
+    )
+  )
   const [artifactTab, setArtifactTab] = useState<string | null>(
     initialArtifactTabRef.current
   )
@@ -246,6 +265,8 @@ export function WorkspaceChatView({ chatId }: { chatId?: string }) {
               bodyClassName="min-h-0"
               placeholder="Ask Tracecat..."
               surface="workspace-chat"
+              initialPresetId={initialPresetId}
+              initialPrompt={initialPrompt}
               onMessagesChange={setMessages}
               onData={handleStreamData}
               onStatusChange={setChatStatus}

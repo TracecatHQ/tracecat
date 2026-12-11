@@ -35,9 +35,8 @@ jest.mock("@/components/copy-button", () => ({
   CopyButton: () => <button type="button">Copy</button>,
 }))
 
-jest.mock("@/components/rbac/scope-category-row", () => ({
-  getScopesForLevel: () => [],
-  ScopeCategoryRow: () => <div>Scope category</div>,
+jest.mock("@/components/rbac/permissions-editor", () => ({
+  PermissionsEditor: () => <div>Permissions editor</div>,
 }))
 
 jest.mock("@/components/ui/dialog", () => ({
@@ -323,15 +322,21 @@ describe("ServiceAccountsManager", () => {
 
     renderManager(serviceAccounts)
 
+    // Active is the default filter.
     expect(screen.getByText("Alpha bot")).toBeInTheDocument()
     expect(screen.getByText("CI deploy access")).toBeInTheDocument()
-    expect(screen.getByText("Created by Alice Example")).toBeInTheDocument()
+    expect(screen.getByText("Created by alice@example.com")).toBeInTheDocument()
+    expect(screen.queryByText("Bravo bot")).not.toBeInTheDocument()
+    expect(screen.queryByText("Charlie bot")).not.toBeInTheDocument()
+    expect(mockListApiKeys).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }))
+
     expect(screen.getByText("Bravo bot")).toBeInTheDocument()
     expect(screen.getByText("Charlie bot")).toBeInTheDocument()
     expect(screen.getAllByText("Active").length).toBeGreaterThan(1)
     expect(screen.getAllByText("Disabled").length).toBeGreaterThan(1)
     expect(screen.getAllByText("No active key").length).toBeGreaterThan(1)
-    expect(mockListApiKeys).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole("button", { name: "Disabled" }))
 
@@ -350,6 +355,6 @@ describe("ServiceAccountsManager", () => {
     expect(
       await screen.findByRole("button", { name: "Revoke API key" })
     ).toBeInTheDocument()
-    expect(screen.getAllByText(/Alice Example/).length).toBeGreaterThan(1)
+    expect(screen.getAllByText(/alice@example\.com/).length).toBeGreaterThan(1)
   })
 })

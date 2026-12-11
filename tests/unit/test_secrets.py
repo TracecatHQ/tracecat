@@ -389,11 +389,11 @@ class TestSecurityFeatures:
 
         # Verify the secret is masked at all levels
         assert (
-            result["level1"]["level2"]["level3"]["level4"]["level5"][0]["secret_field"]
+            result["level1"]["level2"]["level3"]["level4"]["level5"][0]["secret_field"]  # ty: ignore[invalid-argument-type]
             == "***"
         )
-        assert result["level1"]["level2"]["level3"]["level4"]["level5"][1][1] == "***"
-        assert result["level1"]["level2"]["level3"]["level4"]["level5"][2][2] == "***"
+        assert result["level1"]["level2"]["level3"]["level4"]["level5"][1][1] == "***"  # ty: ignore[invalid-argument-type]
+        assert result["level1"]["level2"]["level3"]["level4"]["level5"][2][2] == "***"  # ty: ignore[index-out-of-bounds, invalid-argument-type]
 
     def test_memory_safety_large_objects(self):
         """Test that large objects don't cause memory issues during masking."""

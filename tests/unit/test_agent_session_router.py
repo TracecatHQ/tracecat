@@ -14,7 +14,9 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from starlette import status
+from starlette.requests import Request as StarletteRequest
 
 from tracecat.agent.adapter.vercel import UIMessage
 from tracecat.agent.backends import registry
@@ -58,7 +60,11 @@ from tracecat.agent.session.schemas import (
     AgentSessionForkRequest,
     AgentSessionUpdate,
 )
-from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.session.service import (
+    AgentSessionService,
+    SessionAwaitingApprovalsError,
+    SubagentSessionReadOnlyError,
+)
 from tracecat.agent.session.types import (
     AgentSessionEntity,
     SessionAccess,
@@ -76,6 +82,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CaseSeverity, CaseStatus
 from tracecat.chat.schemas import (
     ApprovalDecision,
+    ChatPageContext,
     ChatResponse,
     ContinueRunRequest,
     VercelChatRequest,
@@ -84,6 +91,7 @@ from tracecat.db.engine import get_async_session
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatConflictError,
     TracecatNotFoundError,
@@ -237,56 +245,22 @@ def test_list_sessions_http_fork_filter_compatibility(
 
 
 @pytest.mark.anyio
-async def test_list_sessions_service_account_defaults_to_workspace_sessions() -> None:
+@pytest.mark.parametrize("is_service_account", [True, False])
+async def test_list_sessions_defaults_to_workspace_sessions(
+    is_service_account: bool,
+) -> None:
     workspace_id = uuid.uuid4()
-    role = _service_account_role(workspace_id)
-    fake_svc = SimpleNamespace(list_sessions=AsyncMock(return_value=[]))
-
-    with (
-        patch(
-            "tracecat.agent.session.router.AgentSessionService", return_value=fake_svc
-        ),
-        _without_workspace_chat_entitlement(),
-    ):
-        raw_list_sessions = cast(Any, list_sessions).__wrapped__
-        response = await raw_list_sessions(
-            role=role,
-            session=AsyncMock(),
-            entity_type=None,
-            entity_id=None,
-            created_by=None,
-            exclude_entity_types=None,
-            spawned_by_session_id=None,
-            forked_from_session_id=None,
-            include_children=False,
-            participating=False,
-            limit=100,
+    role = (
+        _service_account_role(workspace_id)
+        if is_service_account
+        else Role(
+            type="user",
+            service_id="tracecat-api",
+            user_id=uuid.uuid4(),
+            workspace_id=workspace_id,
+            organization_id=uuid.uuid4(),
+            scopes=frozenset({"agent:read"}),
         )
-
-    assert response == []
-    fake_svc.list_sessions.assert_awaited_once_with(
-        created_by=None,
-        entity_type=None,
-        entity_id=None,
-        exclude_entity_types=None,
-        spawned_by_session_id=None,
-        forked_from_session_id=None,
-        include_children=False,
-        participating=False,
-        limit=100,
-    )
-
-
-@pytest.mark.anyio
-async def test_list_sessions_user_defaults_to_workspace_sessions() -> None:
-    workspace_id = uuid.uuid4()
-    role = Role(
-        type="user",
-        service_id="tracecat-api",
-        user_id=uuid.uuid4(),
-        workspace_id=workspace_id,
-        organization_id=uuid.uuid4(),
-        scopes=frozenset({"agent:read"}),
     )
     fake_svc = SimpleNamespace(list_sessions=AsyncMock(return_value=[]))
 
@@ -545,6 +519,7 @@ async def _call_send_message(
     request: Any,
     role: Role,
 ) -> tuple[Any, AsyncMock]:
+    db_session = fake_svc.session
     with (
         patch(
             "tracecat.agent.session.router.AgentSessionService.with_session",
@@ -564,8 +539,9 @@ async def _call_send_message(
                 Any,
                 SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
             ),
+            session=db_session,
         )
-    with_session_mock.assert_called_once_with(role=role)
+    with_session_mock.assert_called_once_with(role=role, session=db_session)
     return response, stream_new_mock
 
 
@@ -630,6 +606,7 @@ async def test_send_message_continue_attaches_rotated_stream_or_finishes(
         session_id=session_id,
         request=request,
         active_stream_id=None,
+        validated_session=agent_session,
     )
     if not rotated:
         stream_new_mock.assert_not_awaited()
@@ -719,6 +696,7 @@ async def test_send_message_new_turn_uses_fresh_per_turn_stream(
         request=request,
         active_stream_id=minted_stream_id,
         is_first_prompt=is_first_prompt,
+        validated_session=agent_session,
     )
     if not is_first_prompt:
         fake_svc.build_initial_artifact.assert_not_awaited()
@@ -812,6 +790,7 @@ async def test_send_message_new_turn_preserves_only_uncertain_dispatch(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == 500
@@ -884,6 +863,7 @@ async def test_send_message_maps_conflicting_decision_to_409() -> None:
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == 409
@@ -967,11 +947,85 @@ async def test_send_message_maps_missing_provider_credentials_to_409(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == expected_status
     assert exc_info.value.detail == str(exc)
     # Nothing runs: the turn's stream and reservation are rolled back.
+    fake_svc.clear_active_turn.assert_awaited_once()
+    fake_stream.sse.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_send_message_maps_missing_default_model_to_409_with_code() -> None:
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
+    role = Role(
+        type="service",
+        service_id="tracecat-api",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"agent:execute"}),
+    )
+    request = VercelChatRequest(
+        message=UIMessage(
+            id="msg-1",
+            role="user",
+            parts=[{"type": "text", "text": "hello"}],
+        ),
+        model="gpt-5-mini",
+        model_provider="openai",
+    )
+    exc = PresetDefaultModelUnavailableError(
+        "This agent uses the workspace default model, but your organization "
+        "has no default model set. Choose a default model in organization "
+        "agent settings.",
+        detail={"code": "default_model_not_set"},
+    )
+    fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        session=AsyncMock(),
+        is_legacy_session=AsyncMock(return_value=False),
+        validate_turn_request=AsyncMock(return_value=agent_session),
+        get_session=AsyncMock(return_value=agent_session),
+        run_turn=AsyncMock(side_effect=exc),
+        is_first_prompt_for_session=AsyncMock(return_value=False),
+        build_initial_artifact=AsyncMock(return_value=None),
+        clear_active_turn=AsyncMock(return_value=None),
+    )
+    fake_stream = SimpleNamespace(
+        error=AsyncMock(return_value=None),
+        done=AsyncMock(return_value=None),
+        sse=Mock(return_value=_empty_event_stream()),
+    )
+
+    with (
+        patch(
+            "tracecat.agent.session.router.AgentSessionService.with_session",
+            return_value=_AsyncContext(fake_svc),
+        ),
+        patch(
+            "tracecat.agent.session.router.AgentStream.new",
+            AsyncMock(return_value=fake_stream),
+        ),
+    ):
+        raw_send_message = cast(Any, send_message).__wrapped__
+        with pytest.raises(HTTPException) as exc_info:
+            await raw_send_message(
+                session_id=session_id,
+                request=request,
+                role=role,
+                http_request=cast(
+                    Any,
+                    SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
+                ),
+                session=fake_svc.session,
+            )
+
+    assert exc_info.value.status_code == status.HTTP_409_CONFLICT
+    assert exc_info.value.detail == str(exc)
     fake_svc.clear_active_turn.assert_awaited_once()
     fake_stream.sse.assert_not_called()
 
@@ -1020,6 +1074,7 @@ async def test_send_message_rejects_teammate_session() -> None:
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
@@ -1094,10 +1149,136 @@ async def test_a_teammate_may_message_or_decide_only_on_shared_sessions(
                 Any,
                 SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
             ),
+            session=fake_svc.session,
         )
 
     assert exc_info.value.status_code == (409 if allowed else 403)
     assert fake_svc.run_turn.await_count == (1 if allowed else 0)
+
+
+@pytest.mark.anyio
+async def test_send_message_skips_legacy_lookup_for_agent_session() -> None:
+    """Agent sessions skip the legacy chat table lookup on the hot path."""
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
+    role = _execute_role(workspace_id)
+    request = _vercel_chat_request()
+    fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        session=AsyncMock(),
+        is_legacy_session=AsyncMock(return_value=False),
+        validate_turn_request=AsyncMock(return_value=agent_session),
+        run_turn=AsyncMock(
+            return_value=ChatResponse(
+                stream_url="/stream",
+                chat_id=session_id,
+                curr_run_id=run_id,
+            )
+        ),
+        is_first_prompt_for_session=AsyncMock(return_value=False),
+        build_initial_artifact=AsyncMock(return_value=None),
+    )
+
+    await _call_send_message(
+        fake_svc, _fake_stream(), session_id=session_id, request=request, role=role
+    )
+
+    fake_svc.is_legacy_session.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_send_message_rejects_legacy_chat_when_agent_session_missing() -> None:
+    """Legacy chats still return 403 via real validate_turn_request -> is_legacy_session."""
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    role = _execute_role(workspace_id)
+    db_session = AsyncMock()
+    svc = AgentSessionService(db_session, role=role)
+
+    with (
+        patch(
+            "tracecat.agent.session.router.AgentSessionService.with_session",
+            return_value=_AsyncContext(svc),
+        ),
+        patch.object(svc, "get_session", AsyncMock(return_value=None)),
+        patch.object(
+            svc,
+            "get_legacy_chat",
+            AsyncMock(return_value=SimpleNamespace(id=session_id)),
+        ) as legacy_mock,
+    ):
+        raw_send_message = cast(Any, send_message).__wrapped__
+        with pytest.raises(HTTPException) as exc_info:
+            await raw_send_message(
+                session_id=session_id,
+                request=_vercel_chat_request(),
+                role=role,
+                http_request=cast(
+                    Any,
+                    SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
+                ),
+                session=db_session,
+            )
+
+    assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
+    assert "Legacy chat sessions are read-only" in str(exc_info.value.detail)
+    legacy_mock.assert_awaited_once_with(session_id)
+
+
+@pytest.mark.anyio
+async def test_run_turn_uses_validated_session_without_revalidating() -> None:
+    """Passing validated_session avoids repeating validate_turn_request in run_turn."""
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    role = _execute_role(workspace_id)
+    agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
+    svc = AgentSessionService(AsyncMock(), role=role)
+    request = _vercel_chat_request()
+
+    with (
+        patch.object(
+            svc, "validate_turn_request", AsyncMock(return_value=agent_session)
+        ) as validate_mock,
+        patch.object(svc, "_prompt_origin_run_id", AsyncMock(return_value=None)),
+        patch.object(svc, "_start_new_turn", AsyncMock(return_value=None)),
+    ):
+        await svc.run_turn(
+            session_id=session_id,
+            request=request,
+            validated_session=cast(Any, agent_session),
+        )
+        validate_mock.assert_not_awaited()
+
+        other_session = _agent_session_stub(id=uuid.uuid4(), workspace_id=workspace_id)
+        with pytest.raises(ValueError, match="does not match session_id"):
+            await svc.run_turn(
+                session_id=session_id,
+                request=request,
+                validated_session=cast(Any, other_session),
+            )
+        validate_mock.assert_not_awaited()
+
+        foreign_workspace_session = _agent_session_stub(
+            id=session_id, workspace_id=uuid.uuid4()
+        )
+        with pytest.raises(ValueError, match="does not match session_id"):
+            await svc.run_turn(
+                session_id=session_id,
+                request=request,
+                validated_session=cast(Any, foreign_workspace_session),
+            )
+        validate_mock.assert_not_awaited()
+
+        await svc.run_turn(
+            session_id=session_id,
+            request=request,
+        )
+        validate_mock.assert_awaited_once_with(
+            session_id=session_id,
+            request=request,
+        )
 
 
 @pytest.mark.anyio
@@ -1142,6 +1323,7 @@ async def test_send_message_does_not_reset_stream_when_validation_fails(
         sse=Mock(return_value=_empty_event_stream()),
     )
 
+    db_session = AsyncMock()
     with (
         patch(
             "tracecat.agent.session.router.AgentSessionService.with_session",
@@ -1162,11 +1344,12 @@ async def test_send_message_does_not_reset_stream_when_validation_fails(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=db_session,
             )
 
     assert exc_info.value.status_code == status_code
     assert exc_info.value.detail == str(error)
-    with_session_mock.assert_called_once_with(role=role)
+    with_session_mock.assert_called_once_with(role=role, session=db_session)
     # The stream is created only after validation passes, so a validation
     # failure never mints a stream.
     stream_new_mock.assert_not_awaited()
@@ -1219,13 +1402,22 @@ async def test_send_message_refuses_a_revoked_backend_with_403_and_no_stream() -
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=AsyncMock(),
             )
 
     # Refused before any stream or turn state exists.
     stream_new_mock.assert_not_awaited()
     fake_svc.run_turn.assert_not_awaited()
     response = entitlement_exception_handler(
-        cast(Any, SimpleNamespace(url=SimpleNamespace(path="/agent/sessions"))),
+        StarletteRequest(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/agent/sessions",
+                "headers": [],
+                "client": None,
+            }
+        ),
         exc_info.value,
     )
     assert response.status_code == status.HTTP_403_FORBIDDEN
@@ -1310,6 +1502,7 @@ async def test_send_message_requires_entitlement_for_workspace_chat_parent(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     fake_svc.run_turn.assert_not_awaited()
@@ -1851,6 +2044,20 @@ def _control_role(workspace_id: uuid.UUID) -> Role:
             AgentSteerControl(type="steer", id=uuid.UUID(int=1), text="Stop"),
         ),
         (
+            {
+                "type": "steer",
+                "id": str(uuid.UUID(int=4)),
+                "text": "Follow up",
+                "page_context": {"kind": "form", "id": str(uuid.UUID(int=5))},
+            },
+            AgentSteerControl(
+                type="steer",
+                id=uuid.UUID(int=4),
+                text="Follow up",
+                page_context=ChatPageContext(kind="form", id=uuid.UUID(int=5)),
+            ),
+        ),
+        (
             {"type": "withdraw", "id": str(uuid.UUID(int=2))},
             AgentWithdrawControl(type="withdraw", id=uuid.UUID(int=2)),
         ),
@@ -1859,10 +2066,10 @@ def _control_role(workspace_id: uuid.UUID) -> Role:
             AgentCancelControl(type="cancel", id=uuid.UUID(int=3)),
         ),
     ],
-    ids=["steer", "withdraw", "cancel"],
+    ids=["steer", "steer-with-page-context", "withdraw", "cancel"],
 )
 def test_control_session_dispatches_each_type_to_the_service(
-    body: dict[str, str],
+    body: dict[str, Any],
     expected: AgentSteerControl | AgentWithdrawControl | AgentCancelControl,
 ) -> None:
     agent_session = _agent_session_stub(curr_run_id=uuid.uuid4())
@@ -1932,6 +2139,26 @@ def test_control_session_dispatches_each_type_to_the_service(
             503,
             "Control outcome is unknown; retry with the same ID",
         ),
+        (
+            SessionDispatchUncertain("Dispatch requires reconciliation"),
+            503,
+            "Control outcome is unknown; retry with the same ID",
+        ),
+        (
+            SessionAwaitingApprovalsError("Pending approvals"),
+            400,
+            "Pending approvals",
+        ),
+        (
+            SubagentSessionReadOnlyError("Subagent sessions are read-only"),
+            400,
+            "Subagent sessions are read-only",
+        ),
+        (
+            AgentProviderCredentialsNotFoundError("Configure provider credentials"),
+            409,
+            "Configure provider credentials",
+        ),
     ],
 )
 async def test_control_session_maps_control_outcomes(
@@ -1964,6 +2191,48 @@ async def test_control_session_maps_control_outcomes(
             )
 
     assert (exc_info.value.status_code, exc_info.value.detail) == (code, detail)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("error_kind", ["pydantic", "value_error"])
+async def test_control_session_does_not_map_internal_value_errors_to_400(
+    error_kind: str,
+) -> None:
+    agent_session = _agent_session_stub(curr_run_id=uuid.uuid4())
+    internal_error: Exception
+    if error_kind == "pydantic":
+        try:
+            AgentSteerControl.model_validate({"type": "steer"})
+        except ValidationError as validation_error:
+            internal_error = validation_error
+        else:
+            raise AssertionError("Expected ValidationError")
+    else:
+        internal_error = ValueError("Internal config resolution fault")
+    fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        get_session=AsyncMock(return_value=agent_session),
+        control=AsyncMock(side_effect=internal_error),
+    )
+
+    with (
+        patch(
+            "tracecat.agent.session.router.AgentSessionService",
+            return_value=fake_svc,
+        ),
+        patch(
+            "tracecat.agent.session.router.require_workspace_chat_entitlement_for_entity",
+            AsyncMock(return_value=None),
+        ),
+    ):
+        raw_control_session = cast(Any, control_session).__wrapped__
+        with pytest.raises(type(internal_error)):
+            await raw_control_session(
+                session_id=agent_session.id,
+                request=AgentSteerControl(type="steer", id=uuid.uuid4(), text="Stop"),
+                role=_control_role(agent_session.workspace_id),
+                session=AsyncMock(),
+            )
 
 
 @pytest.mark.anyio
@@ -2083,8 +2352,10 @@ def _session_read(
         (AgentSessionEntity.WORKFLOW, False, False, True, False, True),
         (AgentSessionEntity.WORKFLOW, False, False, False, True, False),
         (AgentSessionEntity.WORKFLOW, False, True, True, True, False),
+        # A preset session a service started (a trigger) belongs to the workspace.
+        (AgentSessionEntity.AGENT_PRESET, True, False, True, False, True),
+        (AgentSessionEntity.AGENT_PRESET, False, False, True, True, False),
         # Every other session stays its owner's.
-        (AgentSessionEntity.AGENT_PRESET, True, False, True, True, False),
         (AgentSessionEntity.CASE, False, False, True, True, False),
         (AgentSessionEntity.WORKSPACE_CHAT, False, False, True, True, False),
         (AgentSessionEntity.APPROVAL, False, False, True, True, False),
@@ -2248,17 +2519,32 @@ def _vercel_chat_request() -> VercelChatRequest:
     )
 
 
-def test_stream_session_events_releases_request_session_before_streaming() -> None:
-    """The live stream reads only Redis, so it must not pin a DB connection."""
+@pytest.mark.parametrize("endpoint", ["stream", "feed", "messages"])
+def test_streaming_routes_release_request_session_before_streaming(
+    endpoint: str,
+) -> None:
+    """Streaming routes must release the DB session before yielding SSE chunks."""
     session_id = uuid.uuid4()
     workspace_id = uuid.uuid4()
     tracked = _TrackedSession()
-    app, released_at_first_chunk = _session_release_app(
-        tracked, _make_stream_role(workspace_id)
+    role = (
+        _execute_role(workspace_id)
+        if endpoint == "messages"
+        else _make_stream_role(workspace_id)
     )
+    app, released_at_first_chunk = _session_release_app(tracked, role)
     agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
+    sse = Mock(
+        side_effect=lambda *_a, **_kw: _released_event_stream(
+            tracked, released_at_first_chunk
+        )
+    )
+    fake_stream = _fake_stream()
+    fake_stream.sse = sse
+    fake_feed = SimpleNamespace(latest_id=AsyncMock(return_value="0-0"), sse=sse)
     fake_svc = SimpleNamespace(
         session_access=AsyncMock(return_value=OWNER_ACCESS),
+        session=AsyncMock(),
         get_session=AsyncMock(return_value=agent_session),
         get_stream_resume_state=AsyncMock(
             return_value=_stream_state(
@@ -2268,99 +2554,19 @@ def test_stream_session_events_releases_request_session_before_streaming() -> No
                 has_live_stream=True,
             )
         ),
-    )
-    fake_stream = SimpleNamespace(
-        sse=Mock(
-            side_effect=lambda *_a, **_kw: _released_event_stream(
-                tracked, released_at_first_chunk
-            )
-        )
-    )
-    with (
-        patch(
-            "tracecat.agent.session.router.AgentSessionService.with_session",
-            return_value=_AsyncContext(fake_svc),
-        ),
-        patch(
-            "tracecat.agent.session.router.AgentStream.new",
-            AsyncMock(return_value=fake_stream),
-        ),
-        TestClient(app) as client,
-    ):
-        response = client.get(f"/agent/sessions/{session_id}/stream")
-
-    assert response.status_code == 200
-    assert response.text == "data: {}\n\n"
-    assert released_at_first_chunk == [True]
-
-
-def test_stream_session_feed_releases_request_session_before_streaming() -> None:
-    """The feed stays open as long as the tab, so it must not pin a DB connection."""
-    session_id = uuid.uuid4()
-    tracked = _TrackedSession()
-    app, released_at_first_chunk = _session_release_app(
-        tracked, _make_stream_role(uuid.uuid4())
-    )
-    fake_svc = SimpleNamespace(
         get_feed_snapshot=AsyncMock(
             return_value=SessionFeedSnapshot(run_id=None, stream_id=None, paused=False)
-        )
-    )
-    fake_feed = SimpleNamespace(
-        latest_id=AsyncMock(return_value="0-0"),
-        sse=Mock(
-            side_effect=lambda *_a, **_kw: _released_event_stream(
-                tracked, released_at_first_chunk
-            )
         ),
-    )
-    with (
-        patch(
-            "tracecat.agent.session.router.AgentSessionService.with_session",
-            return_value=_AsyncContext(fake_svc),
-        ),
-        patch(
-            "tracecat.agent.session.router.SessionFeed.new",
-            AsyncMock(return_value=fake_feed),
-        ),
-        TestClient(app) as client,
-    ):
-        response = client.get(f"/agent/sessions/{session_id}/feed")
-
-    assert response.status_code == 200
-    assert response.text == "data: {}\n\n"
-    assert released_at_first_chunk == [True]
-
-
-def test_send_message_releases_request_session_before_streaming() -> None:
-    """Sending a message streams the turn without pinning a DB connection."""
-    session_id = uuid.uuid4()
-    workspace_id = uuid.uuid4()
-    tracked = _TrackedSession()
-    app, released_at_first_chunk = _session_release_app(
-        tracked, _execute_role(workspace_id)
-    )
-    agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
-    fake_svc = SimpleNamespace(
-        session_access=AsyncMock(return_value=OWNER_ACCESS),
-        session=AsyncMock(),
         is_legacy_session=AsyncMock(return_value=False),
         validate_turn_request=AsyncMock(return_value=agent_session),
         run_turn=AsyncMock(
             return_value=ChatResponse(
-                stream_url="/stream",
-                chat_id=session_id,
-                curr_run_id=uuid.uuid4(),
+                stream_url="/stream", chat_id=session_id, curr_run_id=uuid.uuid4()
             )
         ),
         is_first_prompt_for_session=AsyncMock(return_value=False),
     )
-    fake_stream = _fake_stream()
-    fake_stream.sse = Mock(
-        side_effect=lambda *_a, **_kw: _released_event_stream(
-            tracked, released_at_first_chunk
-        )
-    )
+
     with (
         patch(
             "tracecat.agent.session.router.AgentSessionService.with_session",
@@ -2369,6 +2575,10 @@ def test_send_message_releases_request_session_before_streaming() -> None:
         patch(
             "tracecat.agent.session.router.AgentStream.new",
             AsyncMock(return_value=fake_stream),
+        ),
+        patch(
+            "tracecat.agent.session.router.SessionFeed.new",
+            AsyncMock(return_value=fake_feed),
         ),
         patch(
             "tracecat.agent.session.router.require_workspace_chat_entitlement_for_entity",
@@ -2376,15 +2586,20 @@ def test_send_message_releases_request_session_before_streaming() -> None:
         ),
         TestClient(app) as client,
     ):
-        response = client.post(
-            f"/agent/sessions/{session_id}/messages",
-            json=_vercel_chat_request().model_dump(mode="json"),
+        response = (
+            client.post(
+                f"/agent/sessions/{session_id}/messages",
+                json=_vercel_chat_request().model_dump(mode="json"),
+            )
+            if endpoint == "messages"
+            else client.get(f"/agent/sessions/{session_id}/{endpoint}")
         )
 
     assert response.status_code == 200
     assert response.text == "data: {}\n\n"
-    fake_svc.run_turn.assert_awaited_once()
     assert released_at_first_chunk == [True]
+    if endpoint == "messages":
+        fake_svc.run_turn.assert_awaited_once()
 
 
 def test_send_message_still_requires_execute_scope() -> None:

@@ -15,13 +15,11 @@ repos:
         args:
           - --unsafe
         exclude: ^deployments/helm/.*/templates/
-      # Synced skill files stay byte-identical to upstream (just skill-library check).
       - id: end-of-file-fixer
-        exclude: ^tracecat/agent/skill/library/skills/
       - id: trailing-whitespace
-        exclude: (\.patch$|^tracecat/agent/skill/library/skills/)
+        exclude: \.patch$
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.7
+    rev: v0.15.0
     hooks:
       - id: ruff-check
         args:
@@ -48,13 +46,18 @@ repos:
         files: ^(tracecat|packages)
         require_serial: true
         pass_filenames: false
-      - id: basedpyright
+      - id: ty
         name: python type check
-        entry: uv run basedpyright --warnings --threads 4
+        entry: uv run ty check
         language: system
         types: [python]
         pass_filenames: false
         require_serial: true
+      - id: typing-hygiene
+        name: python typing hygiene
+        entry: uv run python -P scripts/check_typing_hygiene.py --staged --files
+        language: system
+        types: [python]
       - id: biome-check
         name: frontend biome check
         entry: bash -c "pnpm -C frontend check"
@@ -67,13 +70,6 @@ repos:
         entry: bash -c "pnpm -C frontend run typecheck"
         language: system
         files: ^frontend/
-        pass_filenames: false
-        require_serial: true
-      - id: skill-library-check
-        name: skill library check
-        entry: just skill-library check
-        language: system
-        files: ^tracecat/agent/skill/library/(skills/|sources\.toml$)
         pass_filenames: false
         require_serial: true
       - id: gen-mcp-docs

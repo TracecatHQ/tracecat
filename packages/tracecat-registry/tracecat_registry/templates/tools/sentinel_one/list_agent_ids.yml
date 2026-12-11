@@ -16,13 +16,13 @@ definition:
       default: 1000
     base_url:
       type: str | None
-      description: SentinelOne tenant URL.
+      description: SentinelOne tenant URL. Used only when the `sentinel_one.base_url` workspace variable is not set.
       default: null
   steps:
     - ref: query_agents
       action: core.http_request
       args:
-        url: ${{ inputs.base_url || VARS.sentinel_one.base_url }}/web/api/v2.1/agents
+        url: ${{ VARS.sentinel_one.base_url || inputs.base_url }}/web/api/v2.1/agents
         method: GET
         timeout: 60
         headers:

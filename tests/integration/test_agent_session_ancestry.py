@@ -213,7 +213,13 @@ async def test_entitlement_loss_keeps_ancestry_readable_but_blocks_execution(
         defaults.DEFAULT_ENTITLEMENTS.model_copy(update={"workspace_chat": True}),
     )
     results = await service.list_sessions(include_children=True)
-    assert all(not result.is_readonly for result in results)
+    # A session spawned by another one stays read-only whatever the entitlement.
+    spawned_ids = {
+        agent_session.id
+        for agent_session in (root, child, nested, unrelated)
+        if agent_session.spawned_by_session_id is not None
+    }
+    assert {result.id for result in results if result.is_readonly} == spawned_ids
 
 
 async def test_ancestry_rejects_references_to_existing_sessions_in_another_workspace(

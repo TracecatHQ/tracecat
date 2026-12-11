@@ -45,6 +45,12 @@ async def test_case_trigger_config_requires_event_types_when_online():
         CaseTriggerConfig(status="online", event_types=[], tag_filters=[])
 
 
+@pytest.mark.parametrize("schema", [CaseTriggerConfig, CaseTriggerUpdate])
+def test_case_trigger_rejects_response_activity(schema):
+    with pytest.raises(ValidationError, match="cannot start case triggers"):
+        schema(status="online", event_types=[CaseEventType.RESPONSE_ACTION_RUN])
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("workflow_version", "definition_version", "event_types", "error"),

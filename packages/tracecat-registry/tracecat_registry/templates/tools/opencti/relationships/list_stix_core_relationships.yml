@@ -1,0 +1,110 @@
+type: action
+definition:
+  title: List relationships
+  description: List relationships between entities.
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_stix_core_relationship.py
+  namespace: tools.opencti
+  name: list_stix_core_relationships
+  expects:
+    first:
+      type: int | None
+      description: Number of results to return. OpenCTI caps a page at 5000.
+      default: null
+    after:
+      type: str | None
+      description: Cursor from `pageInfo.endCursor` of the previous page.
+      default: null
+    search:
+      type: str | None
+      description: Keyword search.
+      default: null
+    filters:
+      type: dict[str, Any] | None
+      description: 'OpenCTI FilterGroup: `{mode, filters: [{key, values, operator, mode}], filterGroups}`.
+        See https://docs.opencti.io/latest/reference/filters/.'
+      default: null
+    orderBy:
+      type: str | None
+      description: Field to sort by.
+      default: null
+    orderMode:
+      type: str | None
+      description: 'Sort direction: asc or desc.'
+      default: null
+    fromOrToId:
+      type: list[str] | None
+      description: Return relationships from or to these entity IDs.
+      default: null
+    fromId:
+      type: list[str] | None
+      description: Source entity IDs.
+      default: null
+    toId:
+      type: list[str] | None
+      description: Target entity IDs.
+      default: null
+    relationship_type:
+      type: list[str] | None
+      description: Relationship types, e.g. indicates, uses, targets, related-to.
+      default: null
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        query StixCoreRelationships($first: Int, $after: ID, $search: String, $filters: FilterGroup, $orderBy: StixCoreRelationshipsOrdering, $orderMode: OrderingMode, $fromOrToId: [String], $fromId: [String], $toId: [String], $relationship_type: [String]) {
+          stixCoreRelationships(first: $first, after: $after, search: $search, filters: $filters, orderBy: $orderBy, orderMode: $orderMode, fromOrToId: $fromOrToId, fromId: $fromId, toId: $toId, relationship_type: $relationship_type) {
+            edges {
+              node {
+                id standard_id entity_type parent_types created_at updated_at relationship_type description start_time stop_time confidence from {
+                  ... on BasicObject {
+                    id
+                    entity_type
+                  }
+                  ... on StixCoreObject {
+                    representative {
+                      main
+                    }
+                  }
+                }
+                to {
+                  ... on BasicObject {
+                    id
+                    entity_type
+                  }
+                  ... on StixCoreObject {
+                    representative {
+                      main
+                    }
+                  }
+                }
+              }
+            }
+            pageInfo {
+              startCursor
+              endCursor
+              hasNextPage
+              hasPreviousPage
+              globalCount
+            }
+          }
+        }
+      operation_name: StixCoreRelationships
+      variables:
+        first: ${{ inputs.first }}
+        after: ${{ inputs.after }}
+        search: ${{ inputs.search }}
+        filters: ${{ inputs.filters }}
+        orderBy: ${{ inputs.orderBy }}
+        orderMode: ${{ inputs.orderMode }}
+        fromOrToId: ${{ inputs.fromOrToId }}
+        fromId: ${{ inputs.fromId }}
+        toId: ${{ inputs.toId }}
+        relationship_type: ${{ inputs.relationship_type }}
+  returns: ${{ steps.call_graphql.result }}

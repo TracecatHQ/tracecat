@@ -85,6 +85,11 @@ jest.mock("@/lib/hooks", () => ({
     mcpIntegrationsIsLoading: false,
     mcpIntegrationsError: null,
   })),
+  useUnconfiguredRegistryActions: jest.fn(() => ({
+    unconfiguredActions: undefined,
+    unconfiguredActionsIsLoading: false,
+    unconfiguredActionsError: null,
+  })),
 }))
 jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
@@ -112,6 +117,7 @@ jest.mock("@/hooks/use-agent-presets", () => ({
     presetError: null,
     refetchPreset: jest.fn(),
   })),
+  useAgentPresetVersion: jest.fn(() => ({ presetVersion: undefined })),
 }))
 
 import { ToolInput, ToolOutput } from "@/components/ai-elements/tool"

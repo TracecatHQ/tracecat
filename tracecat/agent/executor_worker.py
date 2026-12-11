@@ -11,8 +11,10 @@ from typing import TYPE_CHECKING
 
 import uvloop
 from temporalio.worker import Worker
+from tracecat_ee.tunnels.gateways import validate_gateway_config
 
 from tracecat import config
+from tracecat.admission.leases import shutdown_lease_store
 from tracecat.agent.executor.activity import (
     probe_stdio_mcp_connection_activity,
     run_agent_activity,
@@ -98,6 +100,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         if shutdown_event is None:
             shutdown_event = asyncio.Event()
         runtime_failure_reason = None
+        validate_gateway_config()
         await verify_rls_enforceable_login()
         if config.TRACECAT__EXECUTOR_BACKEND.uses_nsjail:
             sandbox_cgroup()
@@ -120,11 +123,13 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
         # The admission gate reads loop lag to tell overload from a Redis outage.
         loop_lag.start()
 
-        # LIFO teardown: storage cache, then runtime services, then metrics and
-        # tracing. The stack still runs later callbacks when an earlier one raises.
+        # LIFO teardown: loop lag, storage cache, runtime services, lease store,
+        # then metrics and tracing. The stack still runs later callbacks when an
+        # earlier one raises.
         async with AsyncExitStack() as cleanup:
             cleanup.callback(shutdown_platform_tracing)
             cleanup.callback(shutdown_platform_metrics)
+            cleanup.push_async_callback(shutdown_lease_store)
             cleanup.push_async_callback(_stop_runtime_services)
             cleanup.push_async_callback(close_storage_client_cache)
             cleanup.push_async_callback(loop_lag.stop)

@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 from timeit import default_timer
-from types import ModuleType
+from types import FunctionType, ModuleType
 from typing import Annotated, Any, Literal, cast, get_args, get_origin, get_type_hints
 
 from pydantic import (
@@ -219,7 +219,7 @@ class Repository:
         role: Role | None = None,
         package_name_override: str | None = None,
     ):
-        self._store: dict[str, BoundRegistryAction[ArgsClsT]] = {}
+        self._store: dict[str, BoundRegistryAction] = {}
         self._is_initialized: bool = False
         self._origin = origin
         self._package_name_override = package_name_override
@@ -228,7 +228,7 @@ class Repository:
     def __contains__(self, name: str) -> bool:
         return name in self._store
 
-    def __getitem__(self, name: str) -> BoundRegistryAction[ArgsClsT]:
+    def __getitem__(self, name: str) -> BoundRegistryAction:
         return self.get(name)
 
     def __iter__(self):
@@ -248,14 +248,14 @@ class Repository:
         return self._is_initialized
 
     @property
-    def store(self) -> dict[str, BoundRegistryAction[ArgsClsT]]:
+    def store(self) -> dict[str, BoundRegistryAction]:
         return self._store
 
     @property
     def keys(self) -> list[str]:
         return list(self._store.keys())
 
-    def get(self, name: str) -> BoundRegistryAction[ArgsClsT]:
+    def get(self, name: str) -> BoundRegistryAction:
         """Retrieve a registered udf."""
         return self._store[name]
 
@@ -355,7 +355,7 @@ class Repository:
             args_docs={
                 key: schema.description or "-" for key, schema in expectation.items()
             },
-            rtype=Any,  # pyright: ignore[reportArgumentType]
+            rtype=Any,
             rtype_adapter=TypeAdapter(Any),
             default_title=defn.title,
             display_group=defn.display_group,
@@ -968,7 +968,7 @@ def generate_model_from_function(
 
         final_components = manually_set_components or components
         if final_components:
-            jsonschema_extra = field_info_kwargs.setdefault("json_schema_extra", {})
+            jsonschema_extra = field_info_kwargs.setdefault("json_schema_extra", {})  # ty: ignore[no-matching-overload]
             jsonschema_extra["x-tracecat-component"] = to_jsonable_python(
                 final_components
             )
@@ -983,7 +983,7 @@ def generate_model_from_function(
         __module__=func.__module__,
         __validators__={},
         **fields,
-    )
+    )  # ty: ignore[no-matching-overload]
     # Rebuild the model with the function's global namespace to resolve forward references
     input_model.model_rebuild(_types_namespace=func_globals)
     # Get return type from resolved hints, fallback to signature annotation
@@ -1010,7 +1010,7 @@ def get_signature_docs(fn: F) -> dict[str, str]:
 def _udf_slug_camelcase(func: F, namespace: str) -> str:
     # Use slugify to preprocess the string
     slugified_string = re.sub(r"[^a-zA-Z0-9]+", " ", namespace)
-    slugified_name = re.sub(r"[^a-zA-Z0-9]+", " ", func.__name__)
+    slugified_name = re.sub(r"[^a-zA-Z0-9]+", " ", func.__name__)  # ty: ignore[missing-attribute]
     # Split the slugified string into words
     words = slugified_string.split() + slugified_name.split()
 
@@ -1019,18 +1019,18 @@ def _udf_slug_camelcase(func: F, namespace: str) -> str:
     return "".join(word.capitalize() for word in words)
 
 
-def _enforce_restrictions(fn: F) -> F:
+def _enforce_restrictions(fn: FunctionType) -> FunctionType:
     """
     Ensure that a function does not access os.environ, os.getenv, or import os.
 
     Parameters
     ----------
-    fn : F
+    fn : FunctionType
         The function to be checked.
 
     Returns
     -------
-    F
+    FunctionType
         The original function if no access to os.environ, os.getenv, or imports os is found.
 
     Raises

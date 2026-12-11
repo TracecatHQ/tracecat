@@ -78,6 +78,12 @@ RUN python -m compileall -q -j0 --invalidation-mode checked-hash \
 # The legacy DuckDB CLI only installs its version's extensions and is then
 # removed; the CLI wrapper and init script stay on DUCKDB_VERSION. Its json
 # extension is skipped because the legacy Python package links json statically.
+#
+# The init script caps async_threads before loading httpfs. DuckDB 2.0 defaults
+# to 32 async I/O threads and httpfs starts them on load; with the worker pool
+# that overruns the run_python sandbox's 64-task RLIMIT_NPROC on hosts with 8
+# or more cores, and the CLI aborts. 4 matches what core.duckdb derives for a
+# 64-task cap; a script that needs more can SET async_threads itself.
 RUN set -eu; \
     arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
     case "${arch}" in \
@@ -131,6 +137,7 @@ RUN set -eu; \
     rm -rf /tmp/ddbext /tmp/duckdb-legacy; \
     printf '%s\n' \
         "SET extension_directories = ['/usr/local/lib/duckdb/extensions'];" \
+        "SET async_threads = 4;" \
         "LOAD httpfs;" \
         "LOAD inet;" \
         "LOAD fts;" \
@@ -142,10 +149,130 @@ RUN set -eu; \
     chmod 0755 /usr/local/bin/duckdb; \
     jq --version; \
     duckdb --version; \
-    test "$(duckdb -csv -noheader -c "SELECT count(*) FROM duckdb_extensions() WHERE extension_name IN ('json', 'httpfs', 'inet', 'fts') AND installed AND loaded;")" = "4"
+    test "$(duckdb -csv -noheader -c "SELECT count(*) FROM duckdb_extensions() WHERE extension_name IN ('json', 'httpfs', 'inet', 'fts') AND installed AND loaded;")" = "4"; \
+    test "$(duckdb -csv -noheader -c "SELECT current_setting('async_threads');")" = "4"
+
+# Offline static-analysis tools, also shared by run_python and agent sandboxes.
+# The Debian packages are pinned to exact versions, so a Bookworm point release
+# that replaces one fails the build instead of changing the sandbox silently.
+# 7zip ships only 7zz on Bookworm; the 7z link matches the Trixie command name.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    file=1:5.44-3 \
+    7zip=22.01+really26.02+dfsg-0+deb12u1 \
+    xxd=2:9.0.1378-2+deb12u2 \
+    ssdeep=2.14.1+git20180629.57fcfff-3 \
+    && ln -s /usr/bin/7zz /usr/local/bin/7z \
+    && rm -rf /var/lib/apt/lists/*
+
+# Release binaries and the YARA Forge core ruleset, each pinned by sha256.
+# betterleaks and yq publish Sigstore-signed checksums; ripgrep, yara-x and
+# YARA Forge do not, so theirs are the digests of the reviewed release assets.
+# Every release cleared a one-week cooldown when pinned. The ruleset is
+# precompiled with the pinned yr, which fails the build on a rule error.
+ARG RIPGREP_VERSION=16.0.0
+ARG YARA_X_VERSION=1.25.0
+ARG BETTERLEAKS_VERSION=1.10.1
+ARG YQ_VERSION=4.54.3
+ARG YARA_FORGE_VERSION=20261129
+RUN set -eu; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "${arch}" in \
+        amd64) \
+            rg_target="x86_64-unknown-linux-musl"; rg_sha256="54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"; \
+            yr_target="x86_64-unknown-linux-gnu"; yr_sha256="d41f47bf8f22fd68c70ca4d72c1d26276a81b247b23afb48acc19944ac2a3cd8"; \
+            betterleaks_arch="x64"; betterleaks_sha256="c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e"; \
+            yq_sha256="129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973"; \
+            ;; \
+        arm64) \
+            rg_target="aarch64-unknown-linux-musl"; rg_sha256="374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110"; \
+            yr_target="aarch64-unknown-linux-gnu"; yr_sha256="06d73202cfccaa842c883083988812fe1e484241f563f41a2c0bfcd2d33a51c4"; \
+            betterleaks_arch="arm64"; betterleaks_sha256="62a63199f9f61a6b5e5a6f58f048493db20fbc8c770014f4d903a4d97886e1bf"; \
+            yq_sha256="89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67"; \
+            ;; \
+        *) echo "Unsupported static-analysis tool architecture: ${arch}" >&2; exit 1 ;; \
+    esac; \
+    yara_forge_sha256="071822064d3c157dc8519e33b83e799a8911a25cc7dee92748a894e8eeae9d7a"; \
+    rg="ripgrep-${RIPGREP_VERSION}-${rg_target}"; \
+    mkdir /tmp/tools; \
+    cd /tmp/tools; \
+    curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/${rg}.tar.gz" -o rg.tar.gz; \
+    curl -fsSL "https://github.com/VirusTotal/yara-x/releases/download/v${YARA_X_VERSION}/yara-x-v${YARA_X_VERSION}-${yr_target}.tar.gz" -o yr.tar.gz; \
+    curl -fsSL "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/betterleaks_${BETTERLEAKS_VERSION}_linux_${betterleaks_arch}.tar.gz" -o betterleaks.tar.gz; \
+    curl -fsSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_${arch}" -o yq; \
+    curl -fsSL "https://github.com/YARAHQ/yara-forge/releases/download/${YARA_FORGE_VERSION}/yara-forge-rules-core.zip" -o yara-forge.zip; \
+    printf '%s  %s\n' \
+        "${rg_sha256}" rg.tar.gz \
+        "${yr_sha256}" yr.tar.gz \
+        "${betterleaks_sha256}" betterleaks.tar.gz \
+        "${yq_sha256}" yq \
+        "${yara_forge_sha256}" yara-forge.zip \
+        | sha256sum -c -; \
+    tar -xzf rg.tar.gz --no-same-owner "${rg}/rg"; \
+    tar -xzf yr.tar.gz --no-same-owner yr; \
+    tar -xzf betterleaks.tar.gz --no-same-owner betterleaks; \
+    install -m 0755 "${rg}/rg" betterleaks yq /usr/local/bin/; \
+    install -D -m 0755 yr /usr/local/libexec/yara-x/yr; \
+    7zz e -y -bd -o/usr/local/share/yara-forge yara-forge.zip packages/core/yara-rules-core.yar > /dev/null; \
+    chmod 0644 /usr/local/share/yara-forge/yara-rules-core.yar; \
+    /usr/local/libexec/yara-x/yr compile --disable-warnings \
+        -o /usr/local/share/yara-forge/yara-rules-core.yarc \
+        /usr/local/share/yara-forge/yara-rules-core.yar; \
+    cd /; \
+    rm -rf /tmp/tools; \
+    rg --version; betterleaks version; yq --version
+
+COPY --chmod=755 docker/sandbox/yr /usr/local/bin/yr
+
+# With no network, exercise each tool so a broken install fails the build.
+RUN --network=none set -eu; \
+    dir="$(mktemp -d)"; \
+    cd "${dir}"; \
+    # A synthetic Slack token, split so the Dockerfile itself holds no token literal.
+    printf 'slack_token = xox%s-%s-%s-%s\n' b 2846571928 3947561029384 aB3dE5gH7jK9mN1pQ3sT5vX7 > leak.ini; \
+    printf 'tracecat sandbox static analysis\n' > sample.txt; \
+    test "$(rg -c sandbox sample.txt)" = "1"; \
+    test "$(printf 'a: {b: 42}\n' | yq '.a.b')" = "42"; \
+    test "$(file -b --mime-type sample.txt)" = "text/plain"; \
+    test "$(xxd -p sample.txt | xxd -r -p)" = "tracecat sandbox static analysis"; \
+    ssdeep -s sample.txt | grep -q sample.txt; \
+    7z a -bd -pinfected sample.7z sample.txt > /dev/null; \
+    7z t -bd -pinfected sample.7z > /dev/null; \
+    if betterleaks dir --no-banner --log-level error leak.ini > /dev/null; then exit 1; fi; \
+    yr --version; \
+    yr scan -C /usr/local/share/yara-forge/yara-rules-core.yarc sample.txt > /dev/null; \
+    # The wrapper keeps a scan within a small per-user thread cap on any host.
+    chmod 0755 "${dir}"; \
+    setpriv --reuid=65534 --regid=65534 --clear-groups bash -c \
+        'ulimit -u 16 && yr scan -C /usr/local/share/yara-forge/yara-rules-core.yarc sample.txt' > /dev/null; \
+    cd /; \
+    rm -rf "${dir}"
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /usr/local/bin/uv
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uvx /usr/local/bin/uvx
+
+# Install meteorjson and its orjson import shim into the sandbox rootfs so
+# jailed workloads (including pre-upgrade pinned registry artifacts that still
+# bundle upstream orjson) resolve `import orjson` to meteorjson 3.13.0 via
+# site.py's .pth startup hook. The workload launcher and agent shim start with
+# -I -S, so no .pth code runs before RLIMIT_NPROC is applied or inside the
+# stdlib-only agent shim; the exec'd workload inherits RLIMIT_NPROC and runs
+# site.py normally. Keep these pins in sync with pyproject.toml / uv.lock (if
+# reverting to upstream orjson, remove this block together with pyproject.toml's
+# exclude-dependencies and [orjson] extra).
+RUN set -eu; \
+    req="$(mktemp)"; \
+    printf '%s\n' \
+        'meteorjson==3.13.0 \' \
+        '    --hash=sha256:2cebda4463266ab9fa4cb7d6131412c4d3f3e99575a324b26e14648a8c7f196d \' \
+        '    --hash=sha256:5cb4b32a622e6f07a97792dfc81bc7cc8a1cbb2dfb71da63d9ddf396ea81e16c' \
+        'meteorjson-orjson==0.1.0 \' \
+        '    --hash=sha256:a6fb3a285d6a8388b5aaf9de3ff721acedcb3b195a98c9767f4ede9998e6db40' \
+        > "${req}"; \
+    uv pip install --system --no-cache --no-deps --only-binary :all: --require-hashes -r "${req}"; \
+    rm -f "${req}"; \
+    python -m compileall -q -j0 --invalidation-mode checked-hash \
+        "$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"; \
+    python -c 'import meteorjson, orjson; assert orjson is meteorjson and orjson.__version__ == "3.13.0"'
 COPY --from=node-bin /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-bin /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
@@ -263,8 +390,8 @@ WORKDIR /app
 # ====================
 FROM base AS plugin-skills
 
-ARG TRACECAT_PLUGINS_REF=0140783181f0afcb69961661fa1474402ca46a4e
-ARG TRACECAT_PLUGINS_ARCHIVE_SHA256=408928d337e7330d10fd099d07c818d724def925eb6b77eaf0cb6ace2777f5dd
+ARG TRACECAT_PLUGINS_REF=50bf0ea635f8f8c1b557d8624b5e78bd38d4ae39
+ARG TRACECAT_PLUGINS_ARCHIVE_SHA256=cda06c9bb6622d2ecb5a1855d5c3470924dbbf2a5f97326c3790cca8ce54959b
 
 # Pinned to a tracecat-plugins commit on main. Bump both values when the
 # vendored skills change so the trusted payload is verified before extraction.
@@ -360,6 +487,8 @@ RUN --mount=type=cache,target=/home/apiuser/.cache/uv,uid=1001,gid=1001 \
 
 COPY --from=development-source --chown=apiuser:apiuser /source/ /app/
 COPY --from=plugin-skills --chown=apiuser:apiuser /skills/ /var/lib/tracecat/copilot-skills/
+COPY --chown=apiuser:apiuser ./content/builtin /var/lib/tracecat/content-pack
+ENV TRACECAT__CONTENT_PACK_DIR=/var/lib/tracecat/content-pack
 
 RUN --mount=type=cache,target=/home/apiuser/.cache/uv,uid=1001,gid=1001 uv sync --locked --no-dev --group admin
 
@@ -431,6 +560,8 @@ RUN --mount=type=cache,target=/home/apiuser/.cache/uv,uid=1001,gid=1001 \
 COPY --chown=apiuser:apiuser ./tracecat /app/tracecat
 COPY --chown=apiuser:apiuser ./packages /app/packages
 COPY --from=plugin-skills --chown=apiuser:apiuser /skills/ /var/lib/tracecat/copilot-skills/
+COPY --chown=apiuser:apiuser ./content/builtin /var/lib/tracecat/content-pack
+ENV TRACECAT__CONTENT_PACK_DIR=/var/lib/tracecat/content-pack
 COPY --chown=apiuser:apiuser ./pyproject.toml ./uv.lock ./.python-version ./README.md ./LICENSE ./alembic.ini /app/
 COPY --chown=apiuser:apiuser ./alembic /app/alembic
 
@@ -457,14 +588,32 @@ FROM production-app AS production
 # registry startup can update the DB without rediscovering actions on the hot path.
 COPY --from=registry-manifest --chown=apiuser:apiuser /app/.registry-artifacts /app/.registry-artifacts
 
+# Prebuild the OpenAPI schema so production API pods serve /openapi.json from disk
+# without running FastAPI's in-process schema builder (eliminating permanent RSS
+# growth and event-loop stalls on the first hit).
+# IMPORTANT: This RUN must stay after the last COPY of application code (and before
+# build-metadata ARGs) so /app/openapi.json always matches the code baked into the
+# image and only rebuilds when application code changes. Dummy auth env stays inline
+# so no placeholder secrets enter the runtime image environment.
+RUN --network=none \
+    TRACECAT__APP_ENV=production \
+    TRACECAT__AUTH_TYPES=basic,oidc \
+    OIDC_ISSUER=https://issuer.example.com \
+    OIDC_CLIENT_ID=openapi-client \
+    OIDC_CLIENT_SECRET=openapi-client-secret \
+    USER_AUTH_SECRET=openapi-stub-secret \
+    /app/.venv/bin/python -m tracecat.api.openapi_spec /app/openapi.json
+
 # Verification
 RUN nsjail --help > /dev/null 2>&1 && echo "nsjail available"
 
-# Build metadata shown to platform admins. Declared last so a new commit only
-# rebuilds this metadata layer.
+# Build metadata exposed to authenticated callers and platform admins. Declared
+# last so a new commit only rebuilds this metadata layer.
+ARG TRACECAT__BUILD_VERSION
 ARG TRACECAT__BUILD_COMMIT
 ARG TRACECAT__BUILD_TIME
-ENV TRACECAT__BUILD_COMMIT=${TRACECAT__BUILD_COMMIT} \
+ENV TRACECAT__BUILD_VERSION=${TRACECAT__BUILD_VERSION} \
+    TRACECAT__BUILD_COMMIT=${TRACECAT__BUILD_COMMIT} \
     TRACECAT__BUILD_TIME=${TRACECAT__BUILD_TIME}
 
 EXPOSE $PORT

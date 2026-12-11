@@ -32,39 +32,29 @@ def test_temporal_converter_decodes_agent_config_with_mcp_servers() -> None:
     ]
 
 
-def test_clamp_agent_timeout_seconds_clamps_to_ceiling() -> None:
-    # Default 7200, floor 1800, ceiling 10800.
-    assert clamp_agent_timeout_seconds(None) == 7200
-    assert clamp_agent_timeout_seconds(900) == 1800
-    assert clamp_agent_timeout_seconds(2000) == 2000
-    assert clamp_agent_timeout_seconds(100_000) == 10800
-
-
-def test_clamp_agent_timeout_seconds_honors_raised_ceiling(
+@pytest.mark.parametrize(
+    ("ceiling", "cases"),
+    [
+        pytest.param(
+            None,
+            [(None, 7200), (900, 1800), (2000, 2000), (100_000, 10800)],
+            id="default",
+        ),
+        pytest.param(
+            21600, [(None, 7200), (15000, 15000), (100_000, 21600)], id="raised"
+        ),
+        pytest.param(
+            3600, [(None, 3600), (900, 1800), (2000, 2000)], id="below-default"
+        ),
+        pytest.param(900, [(None, 900), (60, 900), (2000, 900)], id="below-floor"),
+    ],
+)
+def test_clamp_agent_timeout_seconds(
     monkeypatch: pytest.MonkeyPatch,
+    ceiling: int | None,
+    cases: list[tuple[int | None, int]],
 ) -> None:
-    monkeypatch.setattr(agent_types, "TRACECAT__AGENT_SANDBOX_TIMEOUT", 21600)
-
-    assert clamp_agent_timeout_seconds(None) == 7200
-    assert clamp_agent_timeout_seconds(15000) == 15000
-    assert clamp_agent_timeout_seconds(100_000) == 21600
-
-
-def test_clamp_agent_timeout_seconds_ceiling_below_default_caps_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(agent_types, "TRACECAT__AGENT_SANDBOX_TIMEOUT", 3600)
-
-    assert clamp_agent_timeout_seconds(None) == 3600
-    assert clamp_agent_timeout_seconds(900) == 1800
-    assert clamp_agent_timeout_seconds(2000) == 2000
-
-
-def test_clamp_agent_timeout_seconds_lowered_ceiling_wins_over_default(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(agent_types, "TRACECAT__AGENT_SANDBOX_TIMEOUT", 900)
-
-    assert clamp_agent_timeout_seconds(None) == 900
-    assert clamp_agent_timeout_seconds(60) == 900
-    assert clamp_agent_timeout_seconds(2000) == 900
+    if ceiling is not None:
+        monkeypatch.setattr(agent_types, "TRACECAT__AGENT_SANDBOX_TIMEOUT", ceiling)
+    for requested, expected in cases:
+        assert clamp_agent_timeout_seconds(requested) == expected

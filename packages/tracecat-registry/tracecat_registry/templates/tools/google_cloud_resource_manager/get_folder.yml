@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Get folder
+  description: >-
+    Retrieves a folder identified by the supplied resource name. Valid folder resource names
+    have the format `folders/{folder_id}` (for example, `folders/1234`).
+  display_group: Google Cloud Resource Manager
+  doc_url: https://cloud.google.com/resource-manager/reference/rest/v3/folders/get
+  namespace: tools.google_cloud_resource_manager
+  name: get_folder
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    name:
+      type: str
+      description: >-
+        Required. The resource name of the folder to retrieve. Must be of the form
+        `folders/{folder_id}`.
+  steps:
+    - ref: get_folder
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudresourcemanager
+        version: v3
+        resource: folders
+        method_name: get
+        params:
+          name: ${{ inputs.name }}
+  returns: ${{ steps.get_folder.result }}

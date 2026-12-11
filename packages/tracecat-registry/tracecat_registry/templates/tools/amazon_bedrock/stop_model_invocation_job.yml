@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Stop model invocation job
+  description: Stop a batch inference job.
+  display_group: Amazon Bedrock
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/bedrock/client/stop_model_invocation_job.html
+  namespace: tools.amazon_bedrock
+  name: stop_model_invocation_job
+  expects:
+    jobIdentifier:
+      type: str
+      description: >-
+        The Amazon Resource Name (ARN) of the batch inference job to stop.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: stop_model_invocation_job
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: bedrock
+        method_name: stop_model_invocation_job
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          jobIdentifier: ${{ inputs.jobIdentifier }}
+  returns: ${{ steps.stop_model_invocation_job.result }}

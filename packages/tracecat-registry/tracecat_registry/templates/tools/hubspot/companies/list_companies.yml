@@ -1,0 +1,58 @@
+type: action
+definition:
+  title: List companies
+  description: Retrieve all companies, using query parameters to control the information that gets returned. Requires the crm.objects.companies.read scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/companies/get-companies
+  namespace: tools.hubspot
+  name: list_companies
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    after:
+      type: str | None
+      description: The paging cursor token of the last successfully read resource will be returned as the `paging.next.after` JSON property of a paged response containing more results.
+      default: null
+    archived:
+      type: bool | None
+      description: Whether to return only results that have been archived.
+      default: null
+    associations:
+      type: list[str] | None
+      description: A comma separated list of object types to retrieve associated IDs for. If any of the specified associations do not exist, they will be ignored.
+      default: null
+    limit:
+      type: int | None
+      description: The maximum number of results to display per page.
+      default: null
+    properties:
+      type: list[str] | None
+      description: A comma separated list of the properties to be returned in the response. If any of the specified properties are not present on the requested object(s), they will be ignored.
+      default: null
+    propertiesWithHistory:
+      type: list[str] | None
+      description: A comma separated list of the properties to be returned along with their history of previous values. If any of the specified properties are not present on the requested object(s), they will be ignored. Usage of this parameter will reduce the maximum number of companies that can be read by a single request.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/companies
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        after: ${{ inputs.after }}
+        archived: ${{ inputs.archived }}
+        associations: ${{ inputs.associations }}
+        limit: ${{ inputs.limit }}
+        properties: ${{ inputs.properties }}
+        propertiesWithHistory: ${{ inputs.propertiesWithHistory }}
+  returns: ${{ steps.request.result }}

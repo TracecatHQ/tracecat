@@ -27,6 +27,7 @@ from tests.support.managed_resources import (
 from tracecat.agent.preset.schemas import AgentPresetSkillBindingBase, AgentPresetUpdate
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.preset.types import SkillBindingSpec
+from tracecat.agent.resources.names import resource_id_hash
 from tracecat.agent.skill.schemas import SkillCreate
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.subagents import (
@@ -315,6 +316,33 @@ async def test_managed_preset_save_may_resend_unchanged_fields_with_skills(
         )
     )
     assert customer_skill in bound
+
+
+@pytest.mark.anyio
+async def test_managed_preset_save_may_resend_tool_approvals_without_stale_rules(
+    session: AsyncSession, seeded: Role
+) -> None:
+    # Reads hide rules for resource tools nothing generates; the form resends that.
+    preset, package_skills = await _managed_preset(session, seeded)
+    unbound = f"resource.table.gone_{resource_id_hash(uuid.uuid4())}.search_rows"
+    kept = dict(preset.tool_approvals or {})
+    preset.tool_approvals = {**kept, unbound: True}
+    await session.flush()
+    await session.refresh(preset)
+    service = AgentPresetService(session, role=seeded)
+    read = await service.build_preset_read(preset)
+    assert read.tool_approvals == kept
+
+    await service.update_preset(
+        preset,
+        AgentPresetUpdate(
+            tool_approvals=read.tool_approvals,
+            skills=[
+                AgentPresetSkillBindingBase(skill_id=skill_id)
+                for skill_id in package_skills
+            ],
+        ),
+    )
 
 
 @pytest.mark.anyio

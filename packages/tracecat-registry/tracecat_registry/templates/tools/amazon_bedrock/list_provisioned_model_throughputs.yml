@@ -1,0 +1,85 @@
+type: action
+definition:
+  title: List Provisioned Throughputs
+  description: >-
+    List the Provisioned Throughputs in the account, for example to find capacity purchased
+    by an attacker.
+  display_group: Amazon Bedrock
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/bedrock/client/list_provisioned_model_throughputs.html
+  namespace: tools.amazon_bedrock
+  name: list_provisioned_model_throughputs
+  expects:
+    statusEquals:
+      type: str | None
+      description: >-
+        A filter that returns Provisioned Throughputs if their statuses matches the value
+        that you specify.
+      default: null
+    modelArnEquals:
+      type: str | None
+      description: >-
+        A filter that returns Provisioned Throughputs whose model Amazon Resource Name (ARN)
+        is equal to the value that you specify.
+      default: null
+    nameContains:
+      type: str | None
+      description: >-
+        A filter that returns Provisioned Throughputs if their name contains the expression
+        that you specify.
+      default: null
+    sortBy:
+      type: str | None
+      description: >-
+        The field by which to sort the returned list of Provisioned Throughputs.
+      default: null
+    sortOrder:
+      type: str | None
+      description: The sort order of the results.
+      default: null
+    maxResults:
+      type: int | None
+      description: >-
+        THe maximum number of results to return in the response. If there are more results
+        than the number you specified, the response returns a nextToken value.
+      default: null
+    nextToken:
+      type: str | None
+      description: >-
+        If there are more results than the number you specified in the maxResults field, the
+        response returns a nextToken value. To see the next batch of results, specify the
+        nextToken value in this field.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_provisioned_model_throughputs
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: bedrock
+        method_name: list_provisioned_model_throughputs
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          statusEquals: ${{ inputs.statusEquals }}
+          modelArnEquals: ${{ inputs.modelArnEquals }}
+          nameContains: ${{ inputs.nameContains }}
+          sortBy: ${{ inputs.sortBy }}
+          sortOrder: ${{ inputs.sortOrder }}
+          maxResults: ${{ inputs.maxResults }}
+          nextToken: ${{ inputs.nextToken }}
+  returns: ${{ steps.list_provisioned_model_throughputs.result }}

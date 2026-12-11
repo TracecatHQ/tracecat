@@ -18,6 +18,9 @@ NOT_ADMITTED_TYPE: Final = "tracecat.admission.not_admitted"
 ADMISSION_ACK_SIGNAL: Final = "admission_ack"
 """Signal an executor sends a run when it admits a probe; carries the activity ID."""
 
+ADMISSION_WAKE_SIGNAL: Final = "admission_wake"
+"""Signal an executor sends a run blocked at the limit when a release freed units."""
+
 
 class ConcurrencyResource(StrEnum):
     """A resource with a per-organization concurrency limit."""
@@ -25,7 +28,6 @@ class ConcurrencyResource(StrEnum):
     ACTIONS = "actions"
     TOOL_CALLS = "tool_calls"
     AGENT_TURNS = "agent_turns"
-    WORKFLOWS = "workflows"
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +79,14 @@ class Deferred:
 type Admission = Admitted | Busy | Unenforced | Deferred
 
 
+@dataclass(frozen=True, slots=True)
+class AttemptResult:
+    """Outcome of one admission acquire attempt on the I/O thread."""
+
+    admission: Admission
+    io_loop_lag_seconds: float | None = None
+
+
 class NotAdmitted(BaseModel):
     """Activity result for an attempt that was not admitted.
 
@@ -95,6 +105,14 @@ class NotAdmitted(BaseModel):
         description=(
             "A ``NotAdmittedReason`` value. A plain string, so a reader that "
             "predates a new reason still parses the result as not admitted."
+        ),
+    )
+    queued: bool = Field(
+        default=False,
+        description=(
+            "Whether this run was queued at the organization's limit for a wake "
+            "on release. False for unqueued waits (for_each, deferrals) and "
+            "histories recorded before this field."
         ),
     )
 

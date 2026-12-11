@@ -140,8 +140,12 @@ Until you publish a pulled workflow, its runs resolve actions against the worksp
 
 | Action | Endpoint | Scopes |
 | --- | --- | --- |
-| Save provider credentials | `POST /organization/vcs/{provider}/credentials` (`github` or `gitlab`) | `org:settings:update` |
-| Bind a repository | `PATCH /workspaces/{workspace_id}` with `settings.git_provider` and `settings.git_repo_url` | `workspace:update` |
+| Save provider credentials | `POST /organization/vcs/{provider}/credentials` (`github`, `gitlab`, `bitbucket`, or `bitbucket-data-center`) | `org:vcs:update` |
+| Read provider credentials status | `GET /organization/vcs/{provider}/credentials/status` | `org:vcs:read` |
+| Delete provider credentials | `DELETE /organization/vcs/{provider}/credentials` | `org:vcs:delete` |
+| List accessible repositories | `GET /workflows/sync/repositories` | `workspace_sync:read` or `workspace_sync:update` |
+| Bind or change a repository | `PATCH /workspaces/{workspace_id}` with `settings.git_provider` and `settings.git_repo_url` | `workspace_sync:update` |
+| Disconnect a repository | `PATCH /workspaces/{workspace_id}` clearing `settings.git_repo_url` | `workspace_sync:delete` |
 | Preview an export | `POST /workflows/sync/export/preview` | `workspace_sync:push` |
 | Export and open a pull request | `POST /workflows/sync/export` | `workspace_sync:push` |
 | Push one workflow | `POST /workflows/{workflow_id}/publish` | `workflow:update` and `workspace_sync:push` |

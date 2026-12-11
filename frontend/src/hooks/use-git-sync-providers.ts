@@ -77,16 +77,14 @@ const STATUS_QUERY_OPTIONS = {
 
 /**
  * Resolve the organization's configured Git providers for the connect flow.
- * Provider status endpoints need org:settings:read, so other viewers get
+ * Provider status endpoints need org:vcs:read, so other viewers get
  * `unknown` and must pick a provider explicitly.
  */
 export function useGitSyncProviders(options?: {
   enabled?: boolean
 }): GitSyncProvidersState {
-  // Workspace admins without org:settings:read need a slim provider-status
-  // read gated on workspace:update before this can stop returning unknown.
-  const canReadOrgSettings = useScopeCheck("org:settings:read")
-  const enabled = canReadOrgSettings === true && options?.enabled !== false
+  const canReadOrgVcs = useScopeCheck("org:vcs:read")
+  const enabled = canReadOrgVcs === true && options?.enabled !== false
 
   const github = useQuery({
     queryKey: ["github-app-credentials-status"],
@@ -114,10 +112,10 @@ export function useGitSyncProviders(options?: {
     ...STATUS_QUERY_OPTIONS,
   })
 
-  if (canReadOrgSettings === undefined || options?.enabled === false) {
+  if (canReadOrgVcs === undefined || options?.enabled === false) {
     return { kind: "loading" }
   }
-  if (!canReadOrgSettings) {
+  if (!canReadOrgVcs) {
     return { kind: "unknown" }
   }
   const queries = [github, gitlab, bitbucket, bitbucketDataCenter]

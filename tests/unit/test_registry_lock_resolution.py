@@ -248,7 +248,7 @@ class TestCommitWorkflowRegistryLock:
 
         # Verify initial lock has action_a
         assert workflow.registry_lock is not None
-        assert "test.action_a" in workflow.registry_lock.get("actions", {})  # pyright: ignore[reportAttributeAccessIssue]
+        assert "test.action_a" in workflow.registry_lock.get("actions", {})
 
         # Commit the workflow
         defn_service = WorkflowDefinitionsService(session, role=svc_role)
@@ -299,7 +299,7 @@ class TestCommitWorkflowRegistryLock:
         # The workflow.registry_lock still has action_a, but DSL now has action_b
         old_lock = workflow.registry_lock
         assert old_lock is not None
-        assert "test.action_a" in old_lock.get("actions", {})  # pyright: ignore[reportAttributeAccessIssue]
+        assert "test.action_a" in old_lock.get("actions", {})
 
         # Build new DSL with action_b
         dsl_b = _create_dsl_with_action("test.action_b", "Workflow with action_b")
@@ -314,12 +314,12 @@ class TestCommitWorkflowRegistryLock:
         assert "test.action_a" not in new_lock.actions
 
         # Update workflow with new lock (as commit_workflow does)
-        workflow.registry_lock = new_lock.model_dump()  # pyright: ignore[reportAttributeAccessIssue]
+        workflow.registry_lock = new_lock.model_dump()
 
         # Verify the workflow lock is updated
         assert workflow.registry_lock is not None
-        assert "test.action_b" in workflow.registry_lock.get("actions", {})  # pyright: ignore[reportOptionalMemberAccess]
-        assert "test.action_a" not in workflow.registry_lock.get("actions", {})  # pyright: ignore[reportOptionalMemberAccess]
+        assert "test.action_b" in workflow.registry_lock.get("actions", {})
+        assert "test.action_a" not in workflow.registry_lock.get("actions", {})
 
     @pytest.mark.anyio
     async def test_commit_does_not_reuse_stale_lock(
@@ -350,10 +350,10 @@ class TestCommitWorkflowRegistryLock:
         assert workflow.registry_lock is not None
 
         # Manually corrupt the lock to simulate stale data
-        workflow.registry_lock = {  # pyright: ignore[reportAttributeAccessIssue]
+        workflow.registry_lock = {
             "actions": {"stale.fake_action": "stale_registry"},
             "origins": {"stale_registry": "0.0.0"},
-        }
+        }  # ty: ignore[invalid-assignment]
 
         # Build DSL from workflow
         built_dsl = await mgmt_service.build_dsl_from_workflow(workflow)

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, overload
 
 from typing_extensions import Doc
 
@@ -216,6 +216,40 @@ async def is_in(
     return await ctx.tables.aio.exists(table=table, column=column, value=value)
 
 
+@overload
+async def lookup_many(
+    table: str,
+    column: str,
+    value: Any,
+    limit: int = 100,
+    cursor: str | None = None,
+    paginate: Literal[False] = False,
+) -> list[dict[str, Any]]: ...
+
+
+@overload
+async def lookup_many(
+    table: str,
+    column: str,
+    value: Any,
+    limit: int = 100,
+    cursor: str | None = None,
+    *,
+    paginate: Literal[True],
+) -> types.TableSearchResponse: ...
+
+
+@overload
+async def lookup_many(
+    table: str,
+    column: str,
+    value: Any,
+    limit: int = 100,
+    cursor: str | None = None,
+    paginate: bool = False,
+) -> types.TableSearchResponse | list[dict[str, Any]]: ...
+
+
 @registry.register(
     default_title="Lookup many rows",
     description="Get multiple rows from a table corresponding to the given column and values.",
@@ -237,9 +271,19 @@ async def lookup_many(
     ],
     limit: Annotated[
         int,
-        Doc("The maximum number of rows to return."),
+        Doc("The maximum number of rows to return per page (1 to 200)."),
     ] = 100,
-) -> list[dict[str, Any]]:
+    cursor: Annotated[
+        str | None,
+        Doc("Cursor for pagination."),
+    ] = None,
+    paginate: Annotated[
+        bool,
+        Doc("If true, return cursor pagination metadata along with items."),
+    ] = False,
+) -> types.TableSearchResponse | list[dict[str, Any]]:
+    if limit < config.TRACECAT__LIMIT_MIN:
+        raise ValueError(f"Limit must be at least {config.TRACECAT__LIMIT_MIN}")
     if limit > config.TRACECAT__LIMIT_CURSOR_MAX:
         raise ValueError(
             f"Limit cannot be greater than {config.TRACECAT__LIMIT_CURSOR_MAX}"
@@ -252,7 +296,16 @@ async def lookup_many(
     }
     if limit is not None:
         params["limit"] = limit
-    return await ctx.tables.aio.lookup_many(**params)
+    if cursor is not None:
+        params["cursor"] = cursor
+    if paginate:
+        params["paginate"] = True
+    response = await ctx.tables.aio.lookup_many(**params)
+    if paginate:
+        return response
+    if isinstance(response, dict):
+        return response.get("items", [])
+    return response
 
 
 @registry.register(
@@ -296,13 +349,15 @@ async def search_rows(
     ] = False,
     limit: Annotated[
         int,
-        Doc("The maximum number of rows to return."),
+        Doc("The maximum number of rows to return per page (1 to 200)."),
     ] = 100,
     paginate: Annotated[
         bool,
         Doc("If true, return cursor pagination metadata along with items."),
     ] = False,
 ) -> types.TableSearchResponse | list[dict[str, Any]]:
+    if limit < config.TRACECAT__LIMIT_MIN:
+        raise ValueError(f"Limit must be at least {config.TRACECAT__LIMIT_MIN}")
     if limit > config.TRACECAT__LIMIT_CURSOR_MAX:
         raise ValueError(
             f"Limit cannot be greater than {config.TRACECAT__LIMIT_CURSOR_MAX}"

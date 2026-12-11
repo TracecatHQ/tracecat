@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: Set instance labels
+  description: >-
+    Set labels on a Compute Engine instance. Replaces all existing labels.
+  display_group: Google Compute Engine
+  doc_url: https://cloud.google.com/compute/docs/reference/rest/v1/instances/setLabels
+  namespace: tools.google_compute_engine
+  name: set_instance_labels
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    project:
+      type: str
+      description: Project ID for this request.
+    zone:
+      type: str
+      description: The name of the zone for this request.
+    instance:
+      type: str
+      description: Name of the instance scoping this request.
+    labels:
+      type: dict[str, str]
+      description: labels
+    labelFingerprint:
+      type: str
+      description: >-
+        Fingerprint of the previous set of labels for this resource, used to prevent conflicts.
+        Provide the latest fingerprint value when making a request to add or change labels.
+  steps:
+    - ref: set_instance_labels
+      action: tools.google_api.call_api
+      args:
+        service_name: compute
+        version: v1
+        resource: instances
+        method_name: setLabels
+        params:
+          project: ${{ inputs.project }}
+          zone: ${{ inputs.zone }}
+          instance: ${{ inputs.instance }}
+          body:
+            labels: ${{ inputs.labels }}
+            labelFingerprint: ${{ inputs.labelFingerprint }}
+  returns: ${{ steps.set_instance_labels.result }}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -39,6 +40,7 @@ from tracecat.workflow.case_triggers.schemas import (
     CaseTriggerUpdate,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.graph.service import WorkflowGraphService
 from tracecat.workflow.management import draft as workflow_management_draft
@@ -219,10 +221,17 @@ def _assert_wire_event(
 
 
 async def _workflow_update(mp: pytest.MonkeyPatch, role: Role):
+    mp.setattr(
+        WorkflowEventsService,
+        "recording_update",
+        lambda *_args, **_kwargs: contextlib.nullcontext(),
+    )
     workflow_id = WorkflowUUID.new_uuid4()
     session = _session()
     session.execute.return_value = SimpleNamespace(
-        scalar_one=MagicMock(return_value=SimpleNamespace(id=workflow_id))
+        scalar_one=MagicMock(
+            return_value=SimpleNamespace(id=workflow_id, status="offline")
+        )
     )
     service = WorkflowsManagementService(cast(Any, session), role=role)
     await service.update_workflow(workflow_id, WorkflowUpdate(status="online"))
@@ -256,6 +265,11 @@ def _edit_source() -> SimpleNamespace:
 
 
 async def _workflow_edit(mp: pytest.MonkeyPatch, role: Role):
+    mp.setattr(
+        WorkflowEventsService,
+        "recording_update",
+        lambda *_args, **_kwargs: contextlib.nullcontext(),
+    )
     source = _edit_source()
     original = build_workflow_edit_document(cast(Any, source))
     updated = original.model_copy(
@@ -318,7 +332,9 @@ async def _workflow_graph(mp: pytest.MonkeyPatch, role: Role):
 async def _workflow_publish(mp: pytest.MonkeyPatch, role: Role):
     workflow_id = WorkflowUUID.new_uuid4()
     service = WorkflowsManagementService(cast(Any, _session()), role=role)
-    mp.setattr(service, "get_workflow", AsyncMock(return_value=SimpleNamespace()))
+    mp.setattr(
+        service, "get_workflow", AsyncMock(return_value=SimpleNamespace(version=1))
+    )
     mp.setattr(
         service,
         "build_dsl_from_workflow",
@@ -455,6 +471,7 @@ async def _schedule(mp: pytest.MonkeyPatch, role: Role, action: str):
             "_get_schedule_with_workflow_lock",
             AsyncMock(return_value=SimpleNamespace(id=schedule_id)),
         )
+        mp.setattr(service, "_update_schedule_impl", AsyncMock())
         await service.update_schedule(schedule_id, ScheduleUpdate(status="offline"))
         return _pair(
             "schedule", action, schedule_id, schedule_id, {"changed_fields": ["status"]}
@@ -522,6 +539,8 @@ def _webhook_session() -> SimpleNamespace:
 
 async def _webhook_create(mp: pytest.MonkeyPatch, role: Role):
     session = _webhook_session()
+    # The locked workflow's title, which names the new webhook's trigger.
+    session.scalar = AsyncMock(return_value="Report")
     mp.setattr(webhook_service, "get_webhook", AsyncMock(return_value=None))
     webhook = await webhook_service.create_webhook(
         role=role,
@@ -535,10 +554,15 @@ async def _webhook_create(mp: pytest.MonkeyPatch, role: Role):
 async def _webhook_update(mp: pytest.MonkeyPatch, role: Role):
     webhook_id = uuid.uuid4()
     session = _session()
+    webhook = SimpleNamespace(
+        id=webhook_id, status="offline", trigger_id=None, awaitable=True
+    )
+    mp.setattr(webhook_service, "get_webhook", AsyncMock(return_value=webhook))
+    # Already a trigger, so the update writes its trigger row in place.
+    webhook.trigger_id = uuid.uuid4()
+    webhook.workspace_id = role.workspace_id
     mp.setattr(
-        webhook_service,
-        "get_webhook",
-        AsyncMock(return_value=SimpleNamespace(id=webhook_id, status="offline")),
+        webhook_service, "lock_webhook", AsyncMock(return_value=("Report", webhook))
     )
     await webhook_service.update_webhook(
         role=role,
@@ -597,7 +621,15 @@ async def _key(mp: pytest.MonkeyPatch, role: Role, action: str):
     mp.setattr(
         webhook_service,
         "get_webhook",
-        AsyncMock(return_value=SimpleNamespace(id=webhook_id, api_key=existing)),
+        AsyncMock(
+            return_value=SimpleNamespace(
+                id=webhook_id,
+                api_key=existing,
+                status="online",
+                awaitable=True,
+                trigger_id=None,
+            )
+        ),
     )
     data = {"webhook_id": str(webhook_id)}
     if action in {"create", "rotate"}:
@@ -902,13 +934,22 @@ async def test_failed_webhook_update_audit_preserves_resource_id(
     role, calls = _role(), []
     _capture_events(monkeypatch, calls)
     webhook_id = uuid.uuid4()
-    webhook = SimpleNamespace(id=webhook_id, status="offline")
+    webhook = SimpleNamespace(
+        id=webhook_id,
+        status="offline",
+        trigger_id=uuid.uuid4(),
+        workspace_id=role.workspace_id,
+        awaitable=True,
+    )
     session = _session()
     session.commit.side_effect = RuntimeError("synthetic commit failure")
     monkeypatch.setattr(
         webhook_service,
         "get_webhook",
         AsyncMock(return_value=webhook),
+    )
+    monkeypatch.setattr(
+        webhook_service, "lock_webhook", AsyncMock(return_value=("Report", webhook))
     )
 
     with pytest.raises(RuntimeError, match="synthetic commit failure"):

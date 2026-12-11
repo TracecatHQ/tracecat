@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import os
 import socket
 import ssl
+import threading
 import uuid
 from collections.abc import Iterable
 from pathlib import Path
@@ -33,6 +35,7 @@ from litellm.proxy._types import UserAPIKeyAuth
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
+from tracecat import outbound as outbound_module
 from tracecat.agent.gateway import TracecatCallbackHandler
 from tracecat.agent.gateway_outbound import OutboundLLMHTTPHandler
 from tracecat.agent.mcp.user_client import _create_transport, list_remote_mcp_tools
@@ -45,10 +48,20 @@ from tracecat.integrations.schemas import MCPHttpIntegrationTestConnectionReques
 from tracecat.integrations.service import IntegrationService
 from tracecat.network import DisallowedUrlError
 from tracecat.outbound import (
+    OutboundHTTPTransport,
     OutboundNetworkBackend,
     SocketOption,
+    _cached_default_ssl_context,
     create_outbound_http_client,
+    create_outbound_httpx2_client,
     resolve_outbound_addresses,
+)
+
+# httpx clients serve LiteLLM; httpx2 clients serve the MCP SDK.
+both_client_generations = pytest.mark.parametrize(
+    "create_client",
+    [create_outbound_http_client, create_outbound_httpx2_client],
+    ids=["httpx", "httpx2"],
 )
 
 
@@ -109,6 +122,7 @@ def network(monkeypatch: pytest.MonkeyPatch) -> RecordingBackend:
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9999")
     backend = RecordingBackend()
     monkeypatch.setattr("tracecat.outbound.AnyIOBackend", lambda: backend)
+    monkeypatch.setattr("tracecat.outbound.HTTPCore2AnyIOBackend", lambda: backend)
     monkeypatch.setattr(config, "TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS", ())
     return backend
 
@@ -119,6 +133,7 @@ def dns_answer(address: str) -> tuple:
 
 
 @pytest.mark.anyio
+@both_client_generations
 @pytest.mark.parametrize(
     "host",
     [
@@ -140,9 +155,9 @@ def dns_answer(address: str) -> tuple:
     ],
 )
 async def test_prohibited_literals_never_open_a_socket(
-    host: str, network: RecordingBackend
+    host: str, network: RecordingBackend, create_client: Any
 ) -> None:
-    async with create_outbound_http_client() as client:
+    async with create_client() as client:
         with pytest.raises(DisallowedUrlError):
             await client.get(
                 f"http://{host}/", headers={"Authorization": "Bearer synthetic"}
@@ -151,27 +166,32 @@ async def test_prohibited_literals_never_open_a_socket(
 
 
 @pytest.mark.anyio
+@both_client_generations
 @pytest.mark.parametrize("answers", [["127.0.0.1"], ["8.8.8.8", "10.0.0.1"], []])
 async def test_dns_rejects_entire_answer_set(
-    answers: list[str], network: RecordingBackend, monkeypatch: pytest.MonkeyPatch
+    answers: list[str],
+    network: RecordingBackend,
+    monkeypatch: pytest.MonkeyPatch,
+    create_client: Any,
 ) -> None:
     resolver = AsyncMock(return_value=[dns_answer(address) for address in answers])
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolver)
-    async with create_outbound_http_client() as client:
+    async with create_client() as client:
         with pytest.raises(DisallowedUrlError):
             await client.get("https://models.example.com/models")
     assert network.connections == []
 
 
 @pytest.mark.anyio
+@both_client_generations
 async def test_dns_pinning_preserves_host_and_tls_identity(
-    network: RecordingBackend, monkeypatch: pytest.MonkeyPatch
+    network: RecordingBackend, monkeypatch: pytest.MonkeyPatch, create_client: Any
 ) -> None:
     resolver = AsyncMock(
         side_effect=[[dns_answer("8.8.8.8")], [dns_answer("127.0.0.1")]]
     )
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolver)
-    async with create_outbound_http_client() as client:
+    async with create_client() as client:
         response = await client.get("https://models.example.com/models")
         assert response.status_code == 200
         # A later connection must resolve again, rather than trust validation
@@ -190,8 +210,9 @@ async def test_dns_pinning_preserves_host_and_tls_identity(
 
 
 @pytest.mark.anyio
+@both_client_generations
 async def test_same_origin_redirect_rechecks_dns(
-    network: RecordingBackend, monkeypatch: pytest.MonkeyPatch
+    network: RecordingBackend, monkeypatch: pytest.MonkeyPatch, create_client: Any
 ) -> None:
     network.responses = [
         b"HTTP/1.1 307 Redirect\r\nLocation: /new\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -200,7 +221,7 @@ async def test_same_origin_redirect_rechecks_dns(
         side_effect=[[dns_answer("8.8.8.8")], [dns_answer("10.0.0.1")]]
     )
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolver)
-    async with create_outbound_http_client(
+    async with create_client(
         origin_url="https://mcp.example.com", follow_redirects=True
     ) as client:
         with pytest.raises(DisallowedUrlError):
@@ -303,9 +324,10 @@ async def test_scoped_ipv6_is_rejected(network: RecordingBackend) -> None:
 
 
 @pytest.mark.parametrize("override", ["proxy", "mounts", "transport", "trust_env"])
-def test_transport_bypasses_are_rejected(override: str) -> None:
+@both_client_generations
+def test_transport_bypasses_are_rejected(override: str, create_client: Any) -> None:
     with pytest.raises(ValueError):
-        create_outbound_http_client(origin_url=None, **{override: True})  # pyright: ignore[reportArgumentType]
+        create_client(origin_url=None, **{override: True})
 
 
 @pytest.mark.anyio
@@ -314,7 +336,8 @@ async def test_managed_custom_provider_uses_guarded_handler(
 ) -> None:
     handler = OutboundLLMHTTPHandler()
     try:
-        with pytest.raises(APIError) as exc_info:
+        # LiteLLM raises PermissionDeniedError for 403s since 1.112.
+        with pytest.raises(PermissionDeniedError) as exc_info:
             await litellm.acompletion(
                 model="vendor/synthetic-model",
                 custom_llm_provider="hosted_vllm",
@@ -438,7 +461,8 @@ async def test_gateway_hook_installs_guard_for_custom_provider(
         call_type="completion",
     )
     try:
-        with pytest.raises(APIError) as exc_info:
+        # LiteLLM raises PermissionDeniedError for 403s since 1.112.
+        with pytest.raises(PermissionDeniedError) as exc_info:
             await litellm.acompletion(
                 **data,
                 messages=[{"role": "user", "content": "hello"}],
@@ -549,18 +573,8 @@ async def test_gateway_credential_urls_use_guarded_transport(
     network: RecordingBackend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Neither the process switch nor a caller's request may pick native I/O.
     monkeypatch.setenv("LITELLM_RUST", "true")
-    # Make the native path available on every test platform, but never let a
-    # regression perform real I/O outside the recording socket backend.
-    monkeypatch.setattr(
-        "litellm.rust_bridge.chat_completions._load_rust_decline",
-        lambda: Mock(return_value=None),
-    )
-    native_request = AsyncMock(side_effect=AssertionError("Unguarded native request"))
-    monkeypatch.setattr(
-        "litellm.rust_bridge.chat_completions.load_rust_achat_completions",
-        lambda: native_request,
-    )
     resolver = AsyncMock(wraps=resolve_outbound_addresses)
     monkeypatch.setattr("tracecat.outbound.resolve_outbound_addresses", resolver)
     base = "http://127.0.0.1/v1" if private else "https://8.8.8.8/v1"
@@ -660,7 +674,6 @@ async def test_gateway_credential_urls_use_guarded_transport(
             assert isinstance(result, litellm.ModelResponse)
             assert result.choices[0].message.content == "hello"
             assert network.connections == [("8.8.8.8", 443)]
-        native_request.assert_not_awaited()
         resolver.assert_awaited()
     finally:
         if handler._outbound_http_handler is not None:
@@ -951,3 +964,260 @@ def test_explicit_tunnel_proxy_routes_through_gateway(
     )
     assert type(vars(direct._transport)["_pool"]).__name__ == "AsyncConnectionPool"
     assert type(vars(tunneled._transport)["_pool"]).__name__ == "AsyncHTTPProxy"
+
+
+def test_outbound_memoizes_default_ssl_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    _cached_default_ssl_context.cache_clear()
+    create_context = Mock(wraps=ssl.create_default_context)
+    monkeypatch.setattr(ssl, "create_default_context", create_context)
+
+    first = OutboundHTTPTransport()
+    second = OutboundHTTPTransport()
+    assert vars(first._pool)["_ssl_context"] is vars(second._pool)["_ssl_context"]
+    assert create_context.call_count == 1
+
+    # http2=True uses a distinct cached context so ALPN settings cannot collide.
+    h2 = OutboundHTTPTransport(http2=True)
+    h2_second = OutboundHTTPTransport(http2=True)
+    assert vars(h2._pool)["_ssl_context"] is vars(h2_second._pool)["_ssl_context"]
+    assert vars(h2._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    assert create_context.call_count == 2
+
+    # Operator CA env overrides miss the default cache key and take effect.
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
+    custom_dir = OutboundHTTPTransport()
+    assert (
+        vars(custom_dir._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    )
+    assert create_context.call_count == 3
+
+    _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_skips_ssl_context_cache_when_client_cert_passed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    _cached_default_ssl_context.cache_clear()
+    default_transport = OutboundHTTPTransport()
+    default_ctx = vars(default_transport._pool)["_ssl_context"]
+
+    fresh_ctx = ssl.create_default_context()
+    load_chain = Mock()
+    monkeypatch.setattr(
+        "tracecat.outbound.httpx.create_ssl_context",
+        Mock(return_value=fresh_ctx),
+    )
+    monkeypatch.setattr(fresh_ctx, "load_cert_chain", load_chain)
+
+    with_cert = OutboundHTTPTransport(cert="synthetic-cert.pem")
+    assert vars(with_cert._pool)["_ssl_context"] is fresh_ctx
+    assert vars(with_cert._pool)["_ssl_context"] is not default_ctx
+    load_chain.assert_called_once_with("synthetic-cert.pem")
+
+    # verify=False must never reuse the memoized verify=True context.
+    unverified = OutboundHTTPTransport(verify=False)
+    unverified_ctx = vars(unverified._pool)["_ssl_context"]
+    assert unverified_ctx is not default_ctx
+    assert unverified_ctx.verify_mode == ssl.CERT_NONE
+    assert not unverified_ctx.check_hostname
+    _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_reloads_ssl_context_when_ca_bundle_changes_in_place(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ca_bundle = tmp_path / "ca-bundle.pem"
+    ca_bundle.write_bytes(Path(certifi.where()).read_bytes())
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca_bundle))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    _cached_default_ssl_context.cache_clear()
+
+    first = OutboundHTTPTransport()
+    second = OutboundHTTPTransport()
+    assert vars(first._pool)["_ssl_context"] is vars(second._pool)["_ssl_context"]
+
+    # Simulate an in-place ConfigMap/Secret rotation at the same path.
+    ca_bundle.write_bytes(ca_bundle.read_bytes() + b"\n")
+    rotated = OutboundHTTPTransport()
+    assert vars(rotated._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_reloads_ssl_context_when_ssl_cert_dir_file_changes_in_place(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ca_dir = tmp_path / "certs"
+    ca_dir.mkdir()
+    ca_file = ca_dir / "deadbeef.0"
+    ca_file.write_bytes(Path(certifi.where()).read_bytes())
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.setenv("SSL_CERT_DIR", str(ca_dir))
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    _cached_default_ssl_context.cache_clear()
+    outbound_module._ca_dir_signature_cache.clear()
+
+    now = [100.0]
+    monkeypatch.setattr(outbound_module, "_ca_signature_clock", lambda: now[0])
+    scandir_spy = Mock(wraps=os.scandir)
+    monkeypatch.setattr(outbound_module.os, "scandir", scandir_spy)
+
+    first = OutboundHTTPTransport()
+    second = OutboundHTTPTransport()
+    assert vars(first._pool)["_ssl_context"] is vars(second._pool)["_ssl_context"]
+    # Directory scan is memoized within the TTL window so hot paths do not rescan.
+    assert scandir_spy.call_count == 1
+
+    # Overwrite the existing CA file in place without changing ca_dir's own mtime.
+    ca_file.write_bytes(ca_file.read_bytes() + b"\n")
+    now[0] += outbound_module._CA_DIR_SIGNATURE_TTL_SECONDS + 1.0
+    rotated = OutboundHTTPTransport()
+    assert vars(rotated._pool)["_ssl_context"] is not vars(first._pool)["_ssl_context"]
+    assert scandir_spy.call_count == 2
+    _cached_default_ssl_context.cache_clear()
+    outbound_module._ca_dir_signature_cache.clear()
+
+
+def test_outbound_ssl_context_cache_keys_on_sslkeylogfile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    _cached_default_ssl_context.cache_clear()
+
+    without_keylog = OutboundHTTPTransport()
+    keylog_path = tmp_path / "sslkeys.log"
+    monkeypatch.setenv("SSLKEYLOGFILE", str(keylog_path))
+    with_keylog = OutboundHTTPTransport()
+    assert (
+        vars(with_keylog._pool)["_ssl_context"]
+        is not vars(without_keylog._pool)["_ssl_context"]
+    )
+
+    # Clearing SSLKEYLOGFILE restores the non-keylog context instead of reusing the keylog one.
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    cleared = OutboundHTTPTransport()
+    assert (
+        vars(cleared._pool)["_ssl_context"]
+        is vars(without_keylog._pool)["_ssl_context"]
+    )
+    _cached_default_ssl_context.cache_clear()
+
+
+def test_outbound_ssl_context_cache_isolates_across_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.delenv("SSLKEYLOGFILE", raising=False)
+    _cached_default_ssl_context.cache_clear()
+
+    main_ctx = vars(OutboundHTTPTransport()._pool)["_ssl_context"]
+    worker_ctxs: list[ssl.SSLContext] = []
+
+    def _build_in_worker() -> None:
+        worker_ctxs.append(vars(OutboundHTTPTransport()._pool)["_ssl_context"])
+        worker_ctxs.append(vars(OutboundHTTPTransport()._pool)["_ssl_context"])
+
+    thread = threading.Thread(target=_build_in_worker)
+    thread.start()
+    thread.join(timeout=5.0)
+    assert not thread.is_alive()
+
+    assert len(worker_ctxs) == 2
+    assert worker_ctxs[0] is worker_ctxs[1]
+    assert worker_ctxs[0] is not main_ctx
+    _cached_default_ssl_context.cache_clear()
+
+
+def test_litellm_default_handlers_use_guarded_transport() -> None:
+    from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
+
+    from tracecat.agent.gateway_outbound import install_outbound_http_policy
+    from tracecat.outbound import OutboundHTTPTransport
+
+    install_outbound_http_policy()
+    client = AsyncHTTPHandler().client
+    assert isinstance(client._transport, OutboundHTTPTransport)
+    assert client._mounts == {}
+
+
+@pytest.mark.parametrize(
+    ("module_path", "attribute"),
+    [
+        (
+            "litellm.llms.custom_httpx.http_handler.AsyncHTTPHandler",
+            "create_async_transport",
+        ),
+        (
+            "litellm.llms.custom_httpx.http_handler.AsyncHTTPHandler",
+            "create_httpx_proxy_mounts",
+        ),
+        ("litellm.rust_bridge.host.http_transport", "sends_through_python"),
+    ],
+)
+def test_outbound_policy_refuses_to_start_without_litellm_hook(
+    monkeypatch: pytest.MonkeyPatch, module_path: str, attribute: str
+) -> None:
+    from tracecat.agent.gateway_outbound import install_outbound_http_policy
+
+    monkeypatch.delattr(f"{module_path}.{attribute}")
+    with pytest.raises(RuntimeError, match=attribute):
+        install_outbound_http_policy()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("model", "extra"),
+    [
+        ("azure_ai/claude-sonnet-4-5", {"api_key": "synthetic"}),
+        (
+            "bedrock/anthropic.claude-sonnet-4-5-20250929-v1:0",
+            {
+                "aws_access_key_id": "synthetic",
+                "aws_secret_access_key": "synthetic",
+                "aws_region_name": "us-east-1",
+            },
+        ),
+    ],
+)
+async def test_native_claude_messages_cannot_bypass_guard(
+    model: str,
+    extra: dict[str, Any],
+    network: RecordingBackend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # LiteLLM serves Claude Messages natively on these providers.
+    resolver = AsyncMock(wraps=resolve_outbound_addresses)
+    monkeypatch.setattr("tracecat.outbound.resolve_outbound_addresses", resolver)
+    with pytest.raises(
+        (
+            APIError,
+            APIConnectionError,
+            InternalServerError,
+            PermissionDeniedError,
+            DisallowedUrlError,
+            BaseLLMException,
+        )
+    ):
+        await create_anthropic_message(
+            model=model,
+            api_base="http://127.0.0.1/v1",
+            num_retries=0,
+            max_retries=0,
+            messages=[{"role": "user", "content": "hello"}],
+            max_tokens=10,
+            **extra,
+        )
+    resolver.assert_awaited()
+    assert network.connections == []

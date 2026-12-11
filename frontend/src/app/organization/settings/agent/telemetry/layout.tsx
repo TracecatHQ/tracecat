@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Telemetry | Organization",
+  title: "Organization › Telemetry",
 }
 
 export default function AgentTelemetryLayout({

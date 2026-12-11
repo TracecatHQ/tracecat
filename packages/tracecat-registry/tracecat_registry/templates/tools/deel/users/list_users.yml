@@ -1,0 +1,54 @@
+type: action
+definition:
+  title: List SCIM users
+  description: >-
+    Lists users in the Deel HRIS using the SCIM user format. Calls GET /scim/v2/Users. Required
+    token scopes: Users:read.
+  display_group: Deel
+  doc_url: https://developer.deel.com/api/hris-endpoints/users/get-users
+  namespace: tools.deel
+  name: list_users
+  secrets:
+    - name: deel
+      keys: ["DEEL_API_TOKEN"]
+  expects:
+    filter:
+      type: str | None
+      description: >-
+        Filter results using [SCIM's filtering
+        syntax](https://datatracker.ietf.org/doc/html/rfc7644#section-3.4.2.2). Currently supports
+        only `eq` operator and filtering by a user's email. Expected format 'email eq
+        "email@domain.com"'.
+      default: null
+    startIndex:
+      type: str | None
+      description: >-
+        The 1-based index of the first result to return. Used for pagination. Minimum value is 1.
+        Defaults to 1 if not provided.
+      default: null
+    count:
+      type: str | None
+      description: >-
+        The maximum number of results to return per page. Used for pagination. A value of 0 is
+        treated as a special case and returns 1 result. Typically should be a positive integer.
+      default: null
+    base_url:
+      type: str | None
+      description: >-
+        Deel API host. Defaults to production (https://api.letsdeel.com); use
+        https://api-staging.letsdeel.com for the Deel sandbox.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.deel.base_url || "https://api.letsdeel.com" }}/scim/v2/Users
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.deel.DEEL_API_TOKEN }}
+          Accept: application/json
+        params:
+          filter: ${{ inputs.filter }}
+          startIndex: ${{ inputs.startIndex }}
+          count: ${{ inputs.count }}
+  returns: ${{ steps.request.result }}

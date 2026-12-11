@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from logging.config import fileConfig
 
 import alembic_postgresql_enum
@@ -97,11 +98,37 @@ target_metadata = models.Base.metadata
 # ... etc.
 
 
+_AGENT_USAGE_EVENT_PARTITION = re.compile(r"agent_usage_event_(default|p\d{6})")
+
+
+def include_object(
+    _object: object,
+    name: str | None,
+    type_: str,
+    reflected: bool,
+    _compare_to: object,
+) -> bool:
+    """Leave out the partitions of ``table_row_change`` and ``agent_usage_event``.
+
+    They are created and dropped at runtime, so no model describes them.
+    """
+    return not (
+        type_ == "table"
+        and reflected
+        and name is not None
+        and (
+            name.startswith("table_row_change_")
+            or _AGENT_USAGE_EVENT_PARTITION.fullmatch(name) is not None
+        )
+    )
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
     context.configure(
         url=TRACECAT__DB_URI,
         target_metadata=target_metadata,
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -136,6 +163,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            include_object=include_object,
             version_table_schema="public",
         )
         # After configure(): alembic must see the connection's first transaction.

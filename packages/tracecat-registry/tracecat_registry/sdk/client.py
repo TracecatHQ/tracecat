@@ -16,6 +16,7 @@ from tracecat_registry.sdk.exceptions import (
     TracecatAPIError,
     TracecatAuthError,
     TracecatConflictError,
+    TracecatGatewayUnavailableError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
@@ -37,6 +38,29 @@ TENANT_BUSY_MAX_RETRY_AFTER_SECONDS = 10.0
 TENANT_BUSY_FIRST_LOG_SECONDS = 30.0
 """Total wait after which a still-refused request logs a warning."""
 TENANT_BUSY_LOG_INTERVAL_SECONDS = 60.0
+DB_CONNECTION_LOST_ERROR_CODE = "db_connection_lost"
+"""The API's 503 for a dropped database connection. The request may have run,
+so only a GET is retried, and only once."""
+DB_CONNECTION_LOST_MIN_RETRY_SECONDS = 1.0
+DB_CONNECTION_LOST_MAX_RETRY_SECONDS = 2.0
+ERROR_OWNER_HEADER = "X-Tracecat-Error-Owner"
+PLATFORM_ERROR_OWNER = "platform"
+_GATEWAY_TRANSPORT_ERRORS = (httpx.TransportError,)
+
+
+def _error_code_503(response: httpx.Response) -> str | None:
+    """The ``detail.code`` of a 503 response, if it has one."""
+    if response.status_code != 503:
+        return None
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    match body:
+        case {"detail": {"code": str(code)}}:
+            return code
+        case _:
+            return None
 
 
 def _is_tenant_busy(response: httpx.Response) -> bool:
@@ -45,17 +69,12 @@ def _is_tenant_busy(response: httpx.Response) -> bool:
     Matches only the dedicated code: any other 503 may come after an effect,
     and retrying it could repeat a mutation.
     """
-    if response.status_code != 503:
-        return False
-    try:
-        body = response.json()
-    except ValueError:
-        return False
-    match body:
-        case {"detail": {"code": str(code)}}:
-            return code == TENANT_BUSY_ERROR_CODE
-        case _:
-            return False
+    return _error_code_503(response) == TENANT_BUSY_ERROR_CODE
+
+
+def _is_db_connection_lost(response: httpx.Response) -> bool:
+    """Whether a response is the API's dropped-database-connection 503."""
+    return _error_code_503(response) == DB_CONNECTION_LOST_ERROR_CODE
 
 
 def _retry_after_seconds(response: httpx.Response) -> float:
@@ -242,6 +261,14 @@ class TracecatClient:
         status_code = response.status_code
         detail = self._extract_error_detail(response)
 
+        if status_code >= 500 and (
+            response.headers.get(ERROR_OWNER_HEADER, "").lower() == PLATFORM_ERROR_OWNER
+        ):
+            raise TracecatGatewayUnavailableError(
+                message="Action Gateway request failed",
+                status_code=status_code,
+                detail=detail,
+            )
         if status_code == 401:
             raise TracecatAuthError(detail=detail, status_code=401)
         elif status_code == 403:
@@ -295,20 +322,39 @@ class TracecatClient:
             transport=transport,
             timeout=self._timeout,
         ) as client:
-            # Retry only the gateway's pre-effect tenant-busy refusal, with no
-            # count limit: capacity waits never fail accepted work. The
-            # action's own timeout or cancellation ends the wait.
+            # Retry the gateway's pre-effect tenant-busy refusal with no count
+            # limit: capacity waits never fail accepted work. The action's own
+            # timeout or cancellation ends the wait. A dropped database
+            # connection may come after an effect, so only a GET retries it,
+            # and only once.
             retries = 0
+            can_retry_connection_lost = method.upper() == "GET"
             started = time.monotonic()
             next_log_at = TENANT_BUSY_FIRST_LOG_SECONDS
             while True:
-                response = await client.request(
-                    method,
-                    url,
-                    params=params,
-                    json=json,
-                    headers=request_headers,
-                )
+                try:
+                    response = await client.request(
+                        method,
+                        url,
+                        params=params,
+                        json=json,
+                        headers=request_headers,
+                    )
+                except _GATEWAY_TRANSPORT_ERRORS as exc:
+                    raise TracecatGatewayUnavailableError(
+                        message="Failed to reach Action Gateway",
+                        status_code=503,
+                        detail=type(exc).__name__,
+                    ) from exc
+                if can_retry_connection_lost and _is_db_connection_lost(response):
+                    can_retry_connection_lost = False
+                    await asyncio.sleep(
+                        random.uniform(
+                            DB_CONNECTION_LOST_MIN_RETRY_SECONDS,
+                            DB_CONNECTION_LOST_MAX_RETRY_SECONDS,
+                        )
+                    )
+                    continue
                 if not _is_tenant_busy(response):
                     break
                 if (waited := time.monotonic() - started) >= next_log_at:

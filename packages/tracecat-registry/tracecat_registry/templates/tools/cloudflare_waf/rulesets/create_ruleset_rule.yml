@@ -1,0 +1,123 @@
+type: action
+definition:
+  title: Create ruleset rule
+  description: >-
+    Adds a new rule to an account or zone ruleset. The rule will be added to the end of the
+    existing list of rules in the ruleset by default. Get the ruleset ID of the custom rules
+    entry point with get_entrypoint_ruleset.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/rulesets/subresources/rules/methods/create/
+  namespace: tools.cloudflare_waf
+  name: create_ruleset_rule
+  expects:
+    ruleset_id:
+      type: str
+      description: >-
+        The unique ID of the ruleset.
+    account_id:
+      type: str | None
+      description: >-
+        The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+      default: null
+    zone_id:
+      type: str | None
+      description: >-
+        The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
+      default: null
+    dry_run:
+      type: bool | None
+      description: >-
+        Validates the request without persisting changes when set to `true`. Responses
+        that normally return 200 return `result: null`; endpoints that normally return
+        204 continue to return 204.
+      default: null
+    id:
+      type: str | None
+      description: >-
+        The unique ID of the rule.
+      default: null
+    action:
+      type: str | None
+      description: >-
+        The action to perform when the rule matches. Custom rules accept `block`,
+        `challenge`, `js_challenge`, `managed_challenge`, `log` and `skip`.
+      default: null
+    action_parameters:
+      type: dict[str, Any] | None
+      description: >-
+        The parameters configuring the rule's action.
+      default: null
+    description:
+      type: str | None
+      description: >-
+        An informative description of the rule.
+      default: null
+    enabled:
+      type: bool | None
+      description: >-
+        Whether the rule should be executed.
+      default: null
+    exposed_credential_check:
+      type: dict[str, Any] | None
+      description: >-
+        Configuration for exposed credential checking. Fields: `username_expression`,
+        `password_expression`.
+      default: null
+    expression:
+      type: str | None
+      description: >-
+        The expression defining which traffic will match the rule.
+      default: null
+    logging:
+      type: dict[str, Any] | None
+      description: >-
+        An object configuring the rule's logging behavior. Fields: `enabled`.
+      default: null
+    position:
+      type: dict[str, Any] | None
+      description: >-
+        An object configuring where the rule will be placed. Set one of `before` (rule
+        ID), `after` (rule ID) or `index` (1-based position).
+      default: null
+    ratelimit:
+      type: dict[str, Any] | None
+      description: >-
+        An object configuring the rule's rate limit behavior.
+      default: null
+    ref:
+      type: str | None
+      description: >-
+        The reference of the rule (the rule's ID by default).
+      default: null
+  steps:
+    - ref: build_params
+      action: core.script.run_python
+      args:
+        inputs:
+          params:
+            ruleset_id: ${{ inputs.ruleset_id }}
+            account_id: ${{ inputs.account_id }}
+            zone_id: ${{ inputs.zone_id }}
+            dry_run: ${{ inputs.dry_run }}
+            id: ${{ inputs.id }}
+            action: ${{ inputs.action }}
+            action_parameters: ${{ inputs.action_parameters }}
+            description: ${{ inputs.description }}
+            enabled: ${{ inputs.enabled }}
+            exposed_credential_check: ${{ inputs.exposed_credential_check }}
+            expression: ${{ inputs.expression }}
+            logging: ${{ inputs.logging }}
+            position: ${{ inputs.position }}
+            ratelimit: ${{ inputs.ratelimit }}
+            ref: ${{ inputs.ref }}
+        script: |
+          def main(params):
+              # The Cloudflare SDK sends None as a JSON null, and these body fields are not nullable.
+              return {key: value for key, value in params.items() if value is not None}
+    - ref: create_ruleset_rule
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: rulesets.rules
+        method_name: create
+        params: ${{ steps.build_params.result }}
+  returns: ${{ steps.create_ruleset_rule.result }}

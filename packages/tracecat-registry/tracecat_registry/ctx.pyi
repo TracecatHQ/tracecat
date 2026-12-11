@@ -10,7 +10,13 @@ from tracecat_registry import types
 from tracecat_registry._internal.models import WorkflowExecutionID
 from tracecat_registry.sdk.agents import CursorPage
 from tracecat_registry.sdk.client import TracecatClient
-from tracecat_registry.sdk.types import CasePriority, CaseSeverity, CaseStatus, Unset
+from tracecat_registry.sdk.types import (
+    CasePriority,
+    CaseSeverity,
+    CaseStatus,
+    CaseVerdict,
+    Unset,
+)
 from tracecat_registry.sdk.workflows import JsonPatchOperation
 
 T = TypeVar("T")
@@ -271,6 +277,7 @@ class _CasesAsync:
         status: CaseStatus = ...,
         priority: CasePriority = ...,
         severity: CaseSeverity = ...,
+        verdict: CaseVerdict | None | Unset = ...,
         assignee_id: str | None | Unset = ...,
         payload: dict[str, Any] | None | Unset = ...,
         tags: list[str] | None | Unset = ...,
@@ -292,6 +299,7 @@ class _CasesAsync:
         status: CaseStatus | Unset = ...,
         priority: CasePriority | Unset = ...,
         severity: CaseSeverity | Unset = ...,
+        verdict: CaseVerdict | None | Unset = ...,
         assignee_id: str | None | Unset = ...,
         payload: dict[str, Any] | None | Unset = ...,
         fields: dict[str, Any] | None | Unset = ...,
@@ -483,6 +491,7 @@ class _CasesAsync:
         status: CaseStatus = ...,
         priority: CasePriority = ...,
         severity: CaseSeverity = ...,
+        verdict: CaseVerdict | None | Unset = ...,
         assignee_id: str | None | Unset = ...,
         payload: dict[str, Any] | None | Unset = ...,
         tags: list[str] | None | Unset = ...,
@@ -490,7 +499,26 @@ class _CasesAsync:
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = ...,
         create_missing_tags: bool = ...,
         parent_case_id: str | Unset = ...,
+        case_type: str | Unset = ...,
     ) -> types.Case: ...
+    async def list_case_types(
+        self,
+        *,
+        search: str | None = ...,
+        limit: int = ...,
+        cursor: str | None = ...,
+    ) -> dict[str, Any]: ...
+    async def get_case_type(
+        self, ref: str, *, version: int | None = ...
+    ) -> dict[str, Any]: ...
+    async def preview_case_type(
+        self,
+        *,
+        ref: str | None = ...,
+        version: int | None = ...,
+        definition: dict[str, Any] | None = ...,
+        case_id: str | None = ...,
+    ) -> dict[str, Any]: ...
     async def batch_set_parent(
         self, *, case_ids: list[str], parent_case_id: str
     ) -> types.CaseBatchResponse: ...
@@ -506,6 +534,7 @@ class _CasesAsync:
         status: CaseStatus | Unset = ...,
         priority: CasePriority | Unset = ...,
         severity: CaseSeverity | Unset = ...,
+        verdict: CaseVerdict | None | Unset = ...,
         assignee_id: str | None | Unset = ...,
         payload: dict[str, Any] | None | Unset = ...,
         fields: dict[str, Any] | None | Unset = ...,
@@ -647,6 +676,7 @@ class _Cases:
         status: CaseStatus = ...,
         priority: CasePriority = ...,
         severity: CaseSeverity = ...,
+        verdict: CaseVerdict | None | Unset = ...,
         assignee_id: str | None | Unset = ...,
         payload: dict[str, Any] | None | Unset = ...,
         tags: list[str] | None | Unset = ...,
@@ -668,6 +698,7 @@ class _Cases:
         status: CaseStatus | Unset = ...,
         priority: CasePriority | Unset = ...,
         severity: CaseSeverity | Unset = ...,
+        verdict: CaseVerdict | None | Unset = ...,
         assignee_id: str | None | Unset = ...,
         payload: dict[str, Any] | None | Unset = ...,
         fields: dict[str, Any] | None | Unset = ...,
@@ -859,6 +890,7 @@ class _Cases:
         status: CaseStatus = ...,
         priority: CasePriority = ...,
         severity: CaseSeverity = ...,
+        verdict: CaseVerdict | None | Unset = ...,
         assignee_id: str | None | Unset = ...,
         payload: dict[str, Any] | None | Unset = ...,
         tags: list[str] | None | Unset = ...,
@@ -866,7 +898,26 @@ class _Cases:
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = ...,
         create_missing_tags: bool = ...,
         parent_case_id: str | Unset = ...,
+        case_type: str | Unset = ...,
     ) -> types.Case: ...
+    def list_case_types(
+        self,
+        *,
+        search: str | None = ...,
+        limit: int = ...,
+        cursor: str | None = ...,
+    ) -> dict[str, Any]: ...
+    def get_case_type(
+        self, ref: str, *, version: int | None = ...
+    ) -> dict[str, Any]: ...
+    def preview_case_type(
+        self,
+        *,
+        ref: str | None = ...,
+        version: int | None = ...,
+        definition: dict[str, Any] | None = ...,
+        case_id: str | None = ...,
+    ) -> dict[str, Any]: ...
     def batch_set_parent(
         self, *, case_ids: list[str], parent_case_id: str
     ) -> types.CaseBatchResponse: ...
@@ -880,6 +931,7 @@ class _Cases:
         status: CaseStatus | Unset = ...,
         priority: CasePriority | Unset = ...,
         severity: CaseSeverity | Unset = ...,
+        verdict: CaseVerdict | None | Unset = ...,
         assignee_id: str | None | Unset = ...,
         payload: dict[str, Any] | None | Unset = ...,
         fields: dict[str, Any] | None | Unset = ...,

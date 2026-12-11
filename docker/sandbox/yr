@@ -1,0 +1,12 @@
+#!/bin/sh
+# yr sizes its scan and rayon thread pools to the CPU count, which can exceed
+# the sandbox process limit on many-core hosts. Default both to 4 threads;
+# RAYON_NUM_THREADS and an explicit -p/--threads still override them.
+export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-4}"
+if [ "${1:-}" = scan ]; then
+    case " $* " in
+        *" -p"* | *" --threads"*) ;;
+        *) shift; set -- scan --threads 4 "$@" ;;
+    esac
+fi
+exec /usr/local/libexec/yara-x/yr "$@"

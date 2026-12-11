@@ -1,5 +1,6 @@
 import os
-from collections.abc import Collection, Sequence
+import uuid
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 import orjson
@@ -7,7 +8,7 @@ from async_lru import alru_cache
 from cryptography.fernet import InvalidToken
 from pydantic import BaseModel, SecretStr
 from pydantic_core import to_jsonable_python
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +26,7 @@ from tracecat.db.engine import (
     get_async_session_bypass_rls_context_manager,
 )
 from tracecat.db.errors import is_unique_violation
-from tracecat.db.models import OrganizationSetting
+from tracecat.db.models import OrganizationMembership, OrganizationSetting
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.exceptions import TracecatConflictError
 from tracecat.identifiers import OrganizationID, WorkspaceID
@@ -40,6 +41,7 @@ from tracecat.settings.schemas import (
     AppSettingsUpdate,
     AuditSettingsUpdate,
     BaseSettingsGroup,
+    BrandingSettingsUpdate,
     GitSettingsUpdate,
     SAMLSettingsUpdate,
     SecuritySettingsUpdate,
@@ -82,6 +84,7 @@ class SettingsService(BaseOrgService):
         AppSettingsUpdate,
         AuditSettingsUpdate,
         SecuritySettingsUpdate,
+        BrandingSettingsUpdate,
     ]
     """The set of settings groups that are managed by the service."""
 
@@ -376,6 +379,14 @@ class SettingsService(BaseOrgService):
 
     @require_scope("org:settings:update")
     @audit_log(resource_type="organization_setting", action="update")
+    async def update_branding_settings(self, params: BrandingSettingsUpdate) -> None:
+        branding_settings = await self.list_org_settings(
+            keys=BrandingSettingsUpdate.keys()
+        )
+        await self._update_grouped_settings(branding_settings, params)
+
+    @require_scope("org:settings:update")
+    @audit_log(resource_type="organization_setting", action="update")
     async def update_agent_settings(self, params: AgentSettingsUpdate) -> None:
         agent_settings = await self.list_org_settings(keys=AgentSettingsUpdate.keys())
         await self._update_grouped_settings(agent_settings, params)
@@ -446,6 +457,80 @@ async def get_setting_from_bypass_session(
         logger.debug("Setting not found, using default value", key=key)
         return default
     return no_default_val
+
+
+async def get_settings_from_bypass_session(
+    keys: Sequence[str],
+    *,
+    organization_id: OrganizationID,
+    session: SupportsExecute,
+    defaults: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Read multiple org settings in one query through a caller-owned bypass session."""
+    values: dict[str, Any] = {}
+    missing_keys: list[str] = []
+    for key in keys:
+        override = _resolve_setting_override(key)
+        if override is not UNSET:
+            values[key] = override
+        else:
+            missing_keys.append(key)
+
+    if missing_keys:
+        statement = select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == organization_id,
+            OrganizationSetting.key.in_(missing_keys),
+        )
+        result = await session.execute(statement)
+        rows = {setting.key: setting for setting in result.scalars().all()}
+        for key in missing_keys:
+            setting = rows.get(key)
+            val = _deserialize_setting_value(setting) if setting else None
+            if val is None and defaults is not None and key in defaults:
+                logger.debug("Setting not found, using default value", key=key)
+                values[key] = defaults[key]
+            else:
+                values[key] = val
+
+    return values
+
+
+async def any_user_org_setting_true(
+    key: str,
+    *,
+    user_id: uuid.UUID,
+    session: SupportsExecute,
+) -> bool:
+    """Return whether ``key`` evaluates to True in any org ``user_id`` belongs to.
+
+    Uses a single query through a caller-owned RLS-bypass session instead of
+    loading each organization's setting one at a time.
+    """
+    override = _resolve_setting_override(key)
+    if override is not UNSET:
+        if override is not True:
+            return False
+        has_membership = await session.execute(
+            select(exists().where(OrganizationMembership.user_id == user_id))
+        )
+        return bool(has_membership.scalar())
+
+    statement = (
+        select(OrganizationSetting)
+        .join(
+            OrganizationMembership,
+            OrganizationMembership.organization_id
+            == OrganizationSetting.organization_id,
+        )
+        .where(
+            OrganizationMembership.user_id == user_id,
+            OrganizationSetting.key == key,
+        )
+    )
+    result = await session.execute(statement)
+    return any(
+        _deserialize_setting_value(row) is True for row in result.scalars().all()
+    )
 
 
 async def workspace_allows_error_details(

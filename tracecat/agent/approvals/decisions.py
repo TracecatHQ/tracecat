@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import (
@@ -157,12 +157,12 @@ def recorded_result(approval: Approval) -> ApprovalResult:
         case bool(value) | {"value": bool(value)}:
             return value
         case {"kind": "tool-approved"}:
-            approved = cast(ToolApprovedDecision, decision)
-            return ToolApproved(override_args=approved.get("override_args"))
+            return ToolApproved(override_args=decision.get("override_args"))
         case {"kind": "tool-denied"}:
-            denied = cast(ToolDeniedDecision, decision)
             return ToolDenied(
-                message=denied.get("message") or approval.reason or DEFAULT_DENY_MESSAGE
+                message=decision.get("message")
+                or approval.reason
+                or DEFAULT_DENY_MESSAGE
             )
     # Rows without a decision payload predate it: the status is the outcome.
     if approval.status is ApprovalStatus.APPROVED:

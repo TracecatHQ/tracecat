@@ -1,0 +1,30 @@
+type: action
+definition:
+  title: "Get alert update history"
+  description: "Retrieve the update history for a GRA alert."
+  display_group: Gurucul (Risk Analytics)
+  doc_url: https://xsoar.pan.dev/docs/reference/integrations/gurucul-gra#gra-alert-update-history
+  namespace: tools.gurucul
+  name: get_alert_update_history
+  secrets:
+    - name: gurucul
+      keys: [GURUCUL_API_KEY]
+  expects:
+    base_url:
+      type: str | None
+      description: "Gurucul Risk Analytics server URL, without /api."
+      default: null
+    alertId:
+      type: int
+      description: "The alert ID."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.gurucul.base_url }}/api/alerts/getAlertUpdateHistory
+        method: GET
+        headers:
+          Authorization: Bearer ${{ SECRETS.gurucul.GURUCUL_API_KEY }}
+        params:
+          alertId: ${{ inputs.alertId }}
+  returns: ${{ steps.request.result }}

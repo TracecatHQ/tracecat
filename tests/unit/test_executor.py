@@ -353,7 +353,7 @@ def test_action_token_outlives_the_action_timeout(
     claims = verify_executor_token(token)
     assert claims.workspace_id == workspace_id
     assert claims.wf_id == str(mock_run_context.wf_id)
-    assert claims.wf_exec_id == str(mock_run_context.wf_run_id)
+    assert claims.wf_exec_id == str(mock_run_context.wf_exec_id)
     assert claims.execution_origin == "workflow"
     assert claims.root_action == "core.script.run_python"
 
@@ -700,8 +700,8 @@ async def test_dispatcher(
     repo._register_udfs_from_package(mock_package)
 
     # Sanity check: We've registered the UDFs correctly
-    assert repo.get("testing.add_100").fn(1) == 101  # type: ignore
-    assert repo.get("testing.add_nums").fn([1, 2, 3, 4, 5]) == 15  # type: ignore
+    assert repo.get("testing.add_100").fn(1) == 101
+    assert repo.get("testing.add_nums").fn([1, 2, 3, 4, 5]) == 15
 
     ra_service = RegistryActionsService(session, role=test_role)
     await ra_service.create_action(

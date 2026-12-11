@@ -1,0 +1,31 @@
+type: action
+definition:
+  title: Get bulk operation status
+  description: >-
+    Gets the current status of an asynchronous operation on a list. The `status` property
+    can have one of the following values: `pending`, `running`, `completed`, or `failed`. If
+    the status is `failed`, the `error` property will contain a message describing the
+    error.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/rules/subresources/lists/subresources/bulk_operations/methods/get/
+  namespace: tools.cloudflare_waf
+  name: get_bulk_operation
+  expects:
+    operation_id:
+      type: str
+      description: >-
+        The unique operation ID of the asynchronous action.
+    account_id:
+      type: str
+      description: >-
+        The Account ID for this resource.
+  steps:
+    - ref: get_bulk_operation
+      action: tools.cloudflare_sdk.call_method
+      args:
+        resource: rules.lists.bulk_operations
+        method_name: get
+        params:
+          operation_id: ${{ inputs.operation_id }}
+          account_id: ${{ inputs.account_id }}
+  returns: ${{ steps.get_bulk_operation.result }}

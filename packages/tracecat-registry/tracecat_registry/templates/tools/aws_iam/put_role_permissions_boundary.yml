@@ -1,0 +1,55 @@
+type: action
+definition:
+  title: Put role permissions boundary
+  description: >-
+    Adds or updates the policy that is specified as the IAM role's permissions boundary. You can
+    use an Amazon Web Services managed policy or a customer managed policy to set the boundary
+    for a role.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/put_role_permissions_boundary.html
+  namespace: tools.aws_iam
+  name: put_role_permissions_boundary
+  expects:
+    RoleName:
+      type: str
+      description: >-
+        The name (friendly name, not ARN) of the IAM role for which you want to set the
+        permissions boundary.
+    PermissionsBoundary:
+      type: str
+      description: >-
+        The ARN of the managed policy that is used to set the permissions boundary for the role.
+        A permissions boundary policy defines the maximum permissions that identity-based
+        policies can grant to an entity, but does not grant permissions. Permissions boundaries
+        do not define the maximum permissions that a resource-based policy can grant to an
+        entity.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: put_role_permissions_boundary
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: put_role_permissions_boundary
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          RoleName: ${{ inputs.RoleName }}
+          PermissionsBoundary: ${{ inputs.PermissionsBoundary }}
+  returns: ${{ steps.put_role_permissions_boundary.result }}

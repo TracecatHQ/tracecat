@@ -18,6 +18,7 @@ from tracecat.agent.workflow_schemas import (
     MCPStdioServerConfigPayload,
     ResolvedSkillRefPayload,
 )
+from tracecat.exceptions import TracecatValidationError
 
 
 def _mcp_server_to_payload(
@@ -63,7 +64,7 @@ def _mcp_server_to_payload(
                 ),
             )
         case _:
-            raise ValueError(f"Unsupported MCP server config: {server!r}")
+            raise TracecatValidationError(f"Unsupported MCP server config: {server!r}")
 
 
 def _mcp_server_from_payload(server: MCPServerConfigPayload) -> MCPServerConfig:
@@ -182,7 +183,7 @@ def agent_config_to_payload(config: AgentConfig) -> AgentConfigPayload:
             else None
         ),
         builtin_skills=config.builtin_skills,
-        library_skills=config.library_skills,
+        resource_bindings=config.resource_bindings,
     )
 
 
@@ -216,5 +217,5 @@ def agent_config_from_payload(payload: AgentConfigPayload) -> AgentConfig:
             else None
         ),
         builtin_skills=payload.builtin_skills,
-        library_skills=payload.library_skills,
+        resource_bindings=payload.resource_bindings,
     )

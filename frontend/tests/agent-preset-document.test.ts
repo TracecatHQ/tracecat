@@ -188,7 +188,6 @@ describe("buildAgentPresetVirtualFiles round-trip symmetry", () => {
       "tool_tunnels",
       "subagents",
       "skills",
-      "library_skills",
       "runtime",
     ])
   })
@@ -264,30 +263,6 @@ describe("buildAgentPresetVirtualFiles determinism", () => {
       })
     ).config
     expect(shuffled).toBe(baseline)
-  })
-
-  it("ignores library skill order and duplicates", () => {
-    const sorted = renderPayload(
-      buildPayload({ library_skills: ["incident-summary", "phishing-triage"] })
-    ).config
-    const shuffled = renderPayload(
-      buildPayload({
-        library_skills: [
-          "phishing-triage",
-          "incident-summary",
-          "phishing-triage",
-        ],
-      })
-    ).config
-    expect(shuffled).toBe(sorted)
-  })
-
-  it("surfaces a library skill change as a config difference", () => {
-    const withLibrary = renderPayload(
-      buildPayload({ library_skills: ["phishing-triage"] })
-    ).config
-    expect(withLibrary).not.toBe(baseline)
-    expect(withLibrary).toContain("- phishing-triage")
   })
 
   it("ignores metadata-only changes", () => {
@@ -390,6 +365,7 @@ describe("buildAgentPresetVirtualFiles normalization", () => {
     expect(config).toBe(
       [
         "model:",
+        "  inherit_default: false",
         "  provider: anthropic",
         "  name: claude-opus-4",
         "  base_url: null",
@@ -403,7 +379,6 @@ describe("buildAgentPresetVirtualFiles normalization", () => {
         "subagents:",
         "  agents: []",
         "skills: []",
-        "library_skills: []",
         "runtime:",
         "  retries: 3",
         "  enable_thinking: false",

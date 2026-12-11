@@ -14,13 +14,13 @@ from pydantic import (
     model_validator,
 )
 
+from tracecat.core.json_patch import JsonPatchOperation
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.schemas import ActionRetryPolicy, ActionStatement, DSLConfig
+from tracecat.triggers.schemas import LockedTriggerCount, TriggerKindCount, TriggerRead
 from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig
 
 T = TypeVar("T")
-type JsonPrimitive = None | bool | int | float | str
-type JsonValue = JsonPrimitive | list[JsonValue] | dict[str, JsonValue]
 
 
 def normalize_layout_position_alias(value: Any) -> Any:
@@ -244,31 +244,6 @@ class WorkflowEditDocument(BaseModel):
         return value
 
 
-class JsonPatchOperation(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    op: Literal["add", "remove", "replace", "move", "copy", "test"]
-    path: str
-    from_: str | None = Field(default=None, alias="from")
-    value: JsonValue | None = None
-
-    @model_validator(mode="after")
-    def validate_operation_shape(self) -> JsonPatchOperation:
-        has_value = "value" in self.model_fields_set
-        match self.op:
-            case "add" | "replace" | "test":
-                if not has_value:
-                    raise ValueError(
-                        f"Patch operation {self.op!r} requires field 'value'"
-                    )
-            case "move" | "copy":
-                if self.from_ is None:
-                    raise ValueError(
-                        f"Patch operation {self.op!r} requires field 'from'"
-                    )
-        return self
-
-
 class WorkflowEditRequest(BaseModel):
     base_revision: str
     patch_ops: list[JsonPatchOperation]
@@ -412,6 +387,18 @@ class MCPPaginatedResponse[T](BaseModel):
     prev_cursor: str | None = Field(default=None)
     has_more: bool = Field(default=False)
     has_previous: bool = Field(default=False)
+
+
+class MCPTriggerListResponse(MCPPaginatedResponse[TriggerRead]):
+    locked: list[LockedTriggerCount] = Field(
+        default_factory=list,
+        description="Matching triggers not listed because the plan lacks their"
+        " kind's feature, counted per kind",
+    )
+    counts: list[TriggerKindCount] = Field(
+        default_factory=list,
+        description="The workspace's listable triggers per kind, ignoring every filter",
+    )
 
 
 class MCPTruncationInfo(BaseModel):

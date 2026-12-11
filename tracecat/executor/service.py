@@ -21,6 +21,7 @@ from tracecat_ee.tunnels.routing import (
 
 from tracecat import config
 from tracecat.auth.executor_tokens import ExecutionOrigin, mint_executor_token
+from tracecat.auth.secrets import MissingRequiredSecretError
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_action_scope
 from tracecat.contexts import (
@@ -56,6 +57,10 @@ from tracecat.executor import registry_resolver
 from tracecat.executor.backends.base import ExecutorBackend
 from tracecat.executor.error_policy import chained_error_classification
 from tracecat.executor.minimal_runner import ActionTimeoutError
+from tracecat.executor.platform_errors import (
+    PlatformConfigurationError,
+    raise_if_transient_db_error,
+)
 from tracecat.executor.schemas import (
     ActionImplementation,
     ExecutorActionErrorInfo,
@@ -161,19 +166,27 @@ def _mint_action_executor_token(input: RunActionInput, role: Role) -> str:
     if role.workspace_id is None:
         raise ValueError("workspace_id is required for action execution")
     execution_origin = _execution_origin_for_role(role)
-    return mint_executor_token(
-        workspace_id=role.workspace_id,
-        user_id=role.user_id,
-        service_id=role.service_id,
-        execution_origin=execution_origin,
-        root_action=input.task.action,
-        agent_session_id=(
-            input.agent_session_id if execution_origin == "agent" else None
-        ),
-        wf_id=str(input.run_context.wf_id),
-        wf_exec_id=str(input.run_context.wf_run_id),
-        ttl_seconds=_action_token_ttl_seconds(input),
-    )
+    agent_session_id = input.agent_session_id if execution_origin == "agent" else None
+    try:
+        return mint_executor_token(
+            workspace_id=role.workspace_id,
+            user_id=role.user_id,
+            service_account_id=role.service_account_id,
+            service_id=role.service_id,
+            execution_origin=execution_origin,
+            root_action=input.task.action,
+            agent_session_id=agent_session_id,
+            tool_call_id=input.tool_call_id if agent_session_id is not None else None,
+            wf_id=str(input.run_context.wf_id),
+            wf_exec_id=str(input.run_context.wf_exec_id),
+            ttl_seconds=_action_token_ttl_seconds(input),
+            trigger_chain=input.run_context.trigger_chain,
+        )
+    except MissingRequiredSecretError as exc:
+        raise PlatformConfigurationError(
+            "Tracecat executor service key is not configured",
+            cause=exc,
+        ) from exc
 
 
 @dataclass
@@ -243,100 +256,104 @@ async def get_registry_artifacts_for_lock(
 
     # Fetch all misses with a single UNION ALL query
     fetched_artifacts: list[RegistryArtifactsContext] = []
-    async with get_async_session_tenant_context_manager(
-        organization_id=organization_id
-    ) as session:
-        statements = []
+    try:
+        async with get_async_session_tenant_context_manager(
+            organization_id=organization_id
+        ) as session:
+            statements = []
 
-        # Platform query (no org filter)
-        if platform_misses:
-            platform_conditions = [
-                and_(
-                    PlatformRegistryRepository.origin == origin,
-                    PlatformRegistryVersion.version == version,
+            # Platform query (no org filter)
+            if platform_misses:
+                platform_conditions = [
+                    and_(
+                        PlatformRegistryRepository.origin == origin,
+                        PlatformRegistryVersion.version == version,
+                    )
+                    for origin, version in platform_misses
+                ]
+                platform_stmt = (
+                    select(
+                        PlatformRegistryRepository.origin,
+                        PlatformRegistryVersion.version,
+                        PlatformRegistryVersion.tarball_uri,
+                    )
+                    .join(
+                        PlatformRegistryVersion,
+                        PlatformRegistryVersion.repository_id
+                        == PlatformRegistryRepository.id,
+                    )
+                    .where(or_(*platform_conditions))
                 )
-                for origin, version in platform_misses
-            ]
-            platform_stmt = (
-                select(
-                    PlatformRegistryRepository.origin,
-                    PlatformRegistryVersion.version,
-                    PlatformRegistryVersion.tarball_uri,
-                )
-                .join(
-                    PlatformRegistryVersion,
-                    PlatformRegistryVersion.repository_id
-                    == PlatformRegistryRepository.id,
-                )
-                .where(or_(*platform_conditions))
-            )
-            statements.append(platform_stmt)
+                statements.append(platform_stmt)
 
-        # Org query (with org filter)
-        if org_misses:
-            org_conditions = [
-                and_(
-                    RegistryRepository.origin == origin,
-                    RegistryVersion.version == version,
+            # Org query (with org filter)
+            if org_misses:
+                org_conditions = [
+                    and_(
+                        RegistryRepository.origin == origin,
+                        RegistryVersion.version == version,
+                    )
+                    for origin, version in org_misses
+                ]
+                org_stmt = (
+                    select(
+                        RegistryRepository.origin,
+                        RegistryVersion.version,
+                        RegistryVersion.tarball_uri,
+                    )
+                    .join(
+                        RegistryVersion,
+                        RegistryVersion.repository_id == RegistryRepository.id,
+                    )
+                    .where(
+                        RegistryRepository.organization_id == organization_id,
+                        or_(*org_conditions),
+                    )
                 )
-                for origin, version in org_misses
-            ]
-            org_stmt = (
-                select(
-                    RegistryRepository.origin,
-                    RegistryVersion.version,
-                    RegistryVersion.tarball_uri,
-                )
-                .join(
-                    RegistryVersion,
-                    RegistryVersion.repository_id == RegistryRepository.id,
-                )
-                .where(
-                    RegistryRepository.organization_id == organization_id,
-                    or_(*org_conditions),
-                )
-            )
-            statements.append(org_stmt)
+                statements.append(org_stmt)
 
-        # Execute single UNION ALL query
-        if len(statements) == 1:
-            combined = statements[0]
-        else:
-            combined = union_all(*statements)
-
-        result = await session.execute(combined)
-        rows = result.all()
-
-        # Process results
-        found_keys: set[tuple[str, str]] = set()
-        for row in rows:
-            origin_val, version_val, artifact_uri = row
-            if artifact_uri is not None:
-                artifact = RegistryArtifactsContext(
-                    origin=origin_val,
-                    version=version_val,
-                    artifact_uri=artifact_uri,
-                )
-                fetched_artifacts.append(artifact)
-                found_keys.add((origin_val, version_val))
-                # Cache the artifact
-                key = _artifact_cache_key(origin_val, version_val, organization_id)
-                await _artifact_cache.set(key=key, value=artifact)
+            # Execute single UNION ALL query
+            if len(statements) == 1:
+                combined = statements[0]
             else:
-                logger.warning(
-                    "Registry version found but missing artifact URI",
-                    origin=origin_val,
-                    version=version_val,
-                )
+                combined = union_all(*statements)
 
-        # Log warnings for any misses not found
-        for origin, version in platform_misses + org_misses:
-            if (origin, version) not in found_keys:
-                logger.warning(
-                    "Registry version not found for lock entry",
-                    origin=origin,
-                    version=version,
-                )
+            result = await session.execute(combined)
+            rows = result.all()
+    except Exception as exc:
+        raise_if_transient_db_error(exc)
+        raise
+
+    # Process results
+    found_keys: set[tuple[str, str]] = set()
+    for row in rows:
+        origin_val, version_val, artifact_uri = row
+        if artifact_uri is not None:
+            artifact = RegistryArtifactsContext(
+                origin=origin_val,
+                version=version_val,
+                artifact_uri=artifact_uri,
+            )
+            fetched_artifacts.append(artifact)
+            found_keys.add((origin_val, version_val))
+            # Cache the artifact
+            key = _artifact_cache_key(origin_val, version_val, organization_id)
+            await _artifact_cache.set(key=key, value=artifact)
+        else:
+            logger.warning(
+                "Registry version found but missing artifact URI",
+                origin=origin_val,
+                version=version_val,
+            )
+
+    # Log warnings for any misses not found
+    for origin, version in platform_misses + org_misses:
+        if (origin, version) not in found_keys:
+            logger.warning(
+                "Registry version not found for lock entry",
+                origin=origin,
+                version=version,
+            )
 
     # Combine cached and fetched artifacts
     all_artifacts = cached_artifacts + fetched_artifacts
@@ -500,12 +517,16 @@ async def _execute_template_action(
     """
     role = ctx.role
 
-    # Parse template definition from resolved context
-    template_def_dict = resolved_context.action_impl.template_definition
+    # Parse template definition from resolved context (cached on ActionImplementation)
+    action_impl = resolved_context.action_impl
+    template_def_dict = action_impl.template_definition
     if not template_def_dict:
         raise ValueError("Template action missing template_definition")
 
-    template_def = TemplateActionDefinition.model_validate(template_def_dict)
+    template_def = action_impl.get_cached_template_definition()
+    if template_def is None:
+        template_def = TemplateActionDefinition.model_validate(template_def_dict)
+        action_impl.cache_template_action(template_def)
 
     # Validate input args against the template's expects schema
     # This applies defaults and validates types (including enums)
@@ -513,9 +534,14 @@ async def _execute_template_action(
     validation_error: RegistryValidationError | None = None
     if template_def.expects:
         try:
-            args_model = create_expectation_model(
-                template_def.expects, model_name=f"{template_def.action}Args"
-            )
+            args_model = action_impl.get_cached_template_args_model()
+            if args_model is None:
+                args_model = create_expectation_model(
+                    template_def.expects,
+                    model_name=f"{template_def.action}Args",
+                    include_ui_metadata=False,
+                )
+                action_impl.cache_template_action(template_def, args_model=args_model)
             validated = args_model.model_validate(resolved_context.evaluated_args)
             validated_input_args = validated.model_dump(mode="json")
         except Exception as e:
@@ -1414,4 +1440,7 @@ async def get_workspace_variables(
     except TracecatAuthorizationError as e:
         logger.warning("No access to workspace variables", error=e)
         return {}
+    except Exception as exc:
+        raise_if_transient_db_error(exc)
+        raise
     return {variable.name: variable.values for variable in variables}

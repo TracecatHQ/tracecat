@@ -1,0 +1,77 @@
+type: action
+definition:
+  title: Search all resources
+  description: >-
+    Searches all Google Cloud resources within the specified scope, such as a project, folder,
+    or organization. The caller must be granted the `cloudasset.assets.searchAllResources`
+    permission on the desired scope, otherwise the request will be rejected.
+  display_group: Google Cloud Asset Inventory
+  doc_url: https://cloud.google.com/asset-inventory/docs/reference/rest/v1/TopLevel/searchAllResources
+  namespace: tools.google_cloud_asset
+  name: search_all_resources
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    scope:
+      type: str
+      description: >-
+        Required. A scope can be a project, a folder, or an organization. The search is limited
+        to the resources within the `scope`.
+    assetTypes:
+      type: list[str] | None
+      description: >-
+        Optional. A list of asset types that this request searches for. If empty, it will search
+        all the asset types supported by search APIs.
+      default: null
+    orderBy:
+      type: str | None
+      description: >-
+        Optional. A comma-separated list of fields specifying the sorting order of the results.
+        The default order is ascending.
+      default: null
+    pageSize:
+      type: int | None
+      description: >-
+        Optional. The page size for search result pagination. Page size is capped at 500 even if
+        a larger value is given.
+      default: null
+    pageToken:
+      type: str | None
+      description: >-
+        Optional. If present, then retrieve the next batch of results from the preceding call to
+        this method. `page_token` must be the value of `next_page_token` from the previous
+        response.
+      default: null
+    query:
+      type: str | None
+      description: >-
+        Optional. The query statement. See how to construct a query for more information.
+      default: null
+    readMask:
+      type: str | None
+      description: >-
+        Optional. A comma-separated list of fields that you want returned in the results.
+      default: null
+  steps:
+    - ref: search_all_resources
+      action: tools.google_api.call_api
+      args:
+        service_name: cloudasset
+        version: v1
+        resource: v1
+        method_name: searchAllResources
+        params:
+          scope: ${{ inputs.scope }}
+          assetTypes: ${{ inputs.assetTypes }}
+          orderBy: ${{ inputs.orderBy }}
+          pageSize: ${{ inputs.pageSize }}
+          pageToken: ${{ inputs.pageToken }}
+          query: ${{ inputs.query }}
+          readMask: ${{ inputs.readMask }}
+  returns: ${{ steps.search_all_resources.result }}

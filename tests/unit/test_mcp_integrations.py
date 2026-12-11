@@ -4394,6 +4394,161 @@ class TestMCPProviderOAuth:
         assert endpoints.token_methods == ["client_secret_post"]
         assert endpoints.resource == "https://tenant.example.com/mcp"
 
+    async def test_fetch_oauth_json_treats_redirect_as_missing_metadata(
+        self,
+        integration_service: IntegrationService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A redirected .well-known probe falls through to the next candidate."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                301, headers={"Location": "https://mcp.example.com/#/"}
+            )
+
+        monkeypatch.setattr(
+            integration_service_module,
+            "create_mcp_oauth_http_client",
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        )
+        monkeypatch.setattr(
+            IntegrationService,
+            "_validate_mcp_oauth_endpoint_reachable",
+            AsyncMock(return_value=None),
+        )
+
+        metadata = await integration_service._fetch_oauth_json(
+            "https://mcp.example.com/.well-known/oauth-authorization-server"
+        )
+
+        assert metadata is None
+
+    async def test_discover_stops_after_protected_resource_names_issuer(
+        self,
+        integration_service: IntegrationService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Stop probing root .well-known fallbacks once protected-resource metadata names an issuer."""
+        requested_urls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            requested_urls.append(url)
+            if url == (
+                "https://api.us1.coralogix.com/.well-known/"
+                "oauth-protected-resource/mgmt/api/v1/mcp"
+            ):
+                return httpx.Response(
+                    200,
+                    json={
+                        "resource": "https://api.us1.coralogix.com/mgmt/api/v1/mcp",
+                        "authorization_servers": [
+                            "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth"
+                        ],
+                    },
+                )
+            if url == (
+                "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/"
+                ".well-known/oauth-authorization-server"
+            ):
+                return httpx.Response(
+                    200,
+                    json={
+                        "issuer": "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth",
+                        "authorization_endpoint": "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/authorize",
+                        "token_endpoint": "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/token",
+                        "registration_endpoint": "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/register",
+                        "token_endpoint_auth_methods_supported": ["none"],
+                    },
+                )
+            return httpx.Response(503)
+
+        monkeypatch.setattr(
+            integration_service_module,
+            "create_mcp_oauth_http_client",
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        )
+        monkeypatch.setattr(
+            IntegrationService,
+            "_validate_mcp_oauth_endpoint_reachable",
+            AsyncMock(return_value=None),
+        )
+
+        endpoints = await integration_service._discover_mcp_oauth_endpoints(
+            server_uri="https://api.us1.coralogix.com/mgmt/api/v1/mcp"
+        )
+
+        assert (
+            endpoints.authorization_endpoint
+            == "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/authorize"
+        )
+        assert (
+            endpoints.token_endpoint
+            == "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/token"
+        )
+        assert (
+            endpoints.registration_endpoint
+            == "https://api.us1.coralogix.com/mgmt/api/v1/mcp_oauth/register"
+        )
+        assert (
+            "https://api.us1.coralogix.com/.well-known/oauth-authorization-server"
+            not in requested_urls
+        )
+
+    async def test_discover_falls_back_to_root_when_advertised_issuer_unavailable(
+        self,
+        integration_service: IntegrationService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Fall back to root .well-known metadata if advertised issuer URLs have no usable metadata."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if (
+                url
+                == "https://mcp.example.com/.well-known/oauth-protected-resource/api/mcp"
+            ):
+                return httpx.Response(
+                    200,
+                    json={
+                        "resource": "https://mcp.example.com/api/mcp",
+                        "authorization_servers": [
+                            "https://mcp.example.com/custom-issuer"
+                        ],
+                    },
+                )
+            if url == "https://mcp.example.com/.well-known/oauth-authorization-server":
+                return httpx.Response(
+                    200,
+                    json={
+                        "issuer": "https://mcp.example.com",
+                        "authorization_endpoint": "https://mcp.example.com/oauth/authorize",
+                        "token_endpoint": "https://mcp.example.com/oauth/token",
+                    },
+                )
+            return httpx.Response(404)
+
+        monkeypatch.setattr(
+            integration_service_module,
+            "create_mcp_oauth_http_client",
+            lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        )
+        monkeypatch.setattr(
+            IntegrationService,
+            "_validate_mcp_oauth_endpoint_reachable",
+            AsyncMock(return_value=None),
+        )
+
+        endpoints = await integration_service._discover_mcp_oauth_endpoints(
+            server_uri="https://mcp.example.com/api/mcp"
+        )
+
+        assert (
+            endpoints.authorization_endpoint
+            == "https://mcp.example.com/oauth/authorize"
+        )
+        assert endpoints.token_endpoint == "https://mcp.example.com/oauth/token"
+
     async def test_generic_mcp_discovery_builds_path_scoped_issuer_metadata_url(
         self,
         integration_service: IntegrationService,
@@ -6374,10 +6529,10 @@ class TestMCPProviderOAuth:
 
         # Create a dummy MCP provider for testing
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "dummy_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://dummy.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "dummy_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://dummy.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="dummy_mcp",
                 name="Dummy MCP",
                 description="Dummy MCP provider for tests",
@@ -6432,10 +6587,10 @@ class TestMCPProviderOAuth:
         """Credential-less built-ins request advertised offline access end to end."""
 
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "offline_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://offline.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "offline_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://offline.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="offline_mcp",
                 name="Offline MCP",
                 description="MCP provider with advertised offline access",
@@ -6515,10 +6670,10 @@ class TestMCPProviderOAuth:
         """Credential-less built-ins authorize with the registered scope whitelist."""
 
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "narrowed_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://narrowed.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=["read"])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "narrowed_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://narrowed.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=["read"])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="narrowed_mcp",
                 name="Narrowed MCP",
                 description="MCP provider with echoed registered scopes",
@@ -6590,10 +6745,10 @@ class TestMCPProviderOAuth:
         """The synchronous DCR path applies the same registered-scope narrowing."""
 
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "sync_narrowed_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://sync-narrowed.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=["read"])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "sync_narrowed_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://sync-narrowed.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=["read"])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="sync_narrowed_mcp",
                 name="Sync Narrowed MCP",
                 description="MCP provider with synchronous DCR",
@@ -6642,10 +6797,10 @@ class TestMCPProviderOAuth:
         """Reusing a client_id with stored scopes must not re-add offline_access."""
 
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "existing_client_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://existing.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "existing_client_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://existing.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="existing_client_mcp",
                 name="Existing Client MCP",
                 description="MCP provider reusing a stored client",
@@ -6730,10 +6885,10 @@ class TestMCPProviderOAuth:
         """MCP provider default resource should keep the MCP endpoint path."""
 
         class DummyMCPProvider(MCPAuthProvider):
-            id: str = "dummy_mcp"  # type: ignore[assignment]
-            mcp_server_uri: str = "https://dummy.example/mcp"  # type: ignore[assignment]
-            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]
-            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]
+            id: str = "dummy_mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            mcp_server_uri: str = "https://dummy.example/mcp"  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            scopes: ProviderScopes = ProviderScopes(default=[])  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
+            metadata: ProviderMetadata = ProviderMetadata(  # type: ignore[assignment]  # ty: ignore[incompatible-attribute-override]
                 id="dummy_mcp",
                 name="Dummy MCP",
                 description="Dummy MCP provider for tests",
@@ -6768,7 +6923,7 @@ class TestMCPProviderOAuth:
             "token_endpoint_auth_methods_supported": ["client_secret_post", "none"],
             "scopes_supported": ["offline_access"],
         }
-        self._mock_async_discovery(monkeypatch, discovery_doc)
+        self._mock_async_discovery(monkeypatch, discovery_doc)  # ty: ignore[invalid-argument-type]
 
         async def fake_register(
             cls,
@@ -6821,7 +6976,7 @@ class TestMCPProviderOAuth:
             "registration_endpoint": "https://evil.example/oauth/client",
             "token_endpoint_auth_methods_supported": ["none"],
         }
-        self._mock_async_discovery(monkeypatch, discovery_doc)
+        self._mock_async_discovery(monkeypatch, discovery_doc)  # ty: ignore[invalid-argument-type]
 
         with pytest.raises(ValueError, match="Could not discover OAuth endpoints"):
             await RunRevealMCPProvider.instantiate()

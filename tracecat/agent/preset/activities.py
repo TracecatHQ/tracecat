@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import uuid
-from typing import assert_never
+from typing import NoReturn, assert_never
 
 import sqlalchemy as sa
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio import activity
+from tracecat_ee.secrets.errors import SecretResolutionError
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.error_policy import (
+    agent_default_model_unavailable,
     agent_preparation_failed,
     agent_provider_credentials_missing,
     invalid_agent_configuration,
@@ -23,22 +25,83 @@ from tracecat.agent.gateway_providers import (
 )
 from tracecat.agent.preset.resolver import (
     ResolvedAgentsRuntimeConfig,
+    ResolvedSubagentConfig,
     resolve_agents_config,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.preset.types import AgentPresetVersionRef
 from tracecat.agent.service import AgentManagementService
-from tracecat.agent.subagents import AgentSubagentsConfig
+from tracecat.agent.session.activities import (
+    LoadSessionResult,
+    load_session_metadata,
+)
+from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.subagents import AgentSubagentsConfig, ResolvedAgentsConfig
 from tracecat.agent.workflow_config import agent_config_to_payload
 from tracecat.agent.workflow_schemas import AgentConfigPayload
 from tracecat.auth.types import Role
 from tracecat.db.models import AgentCatalog
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
+    EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
-from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat.runtime.errors import (
+    RetryDisposition,
+    RuntimeErrorClassification,
+    RuntimeErrorKind,
+)
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.secrets.enums import SecretResolutionErrorCode
+from tracecat.temporal.errors import (
+    activity_error_boundary,
+    raise_application_error_from_classification,
+    raise_wrapped_application_error,
+)
+
+# Unmapped, new, or ambiguous codes (such as ASSUME_ROLE_FAILED and AUTH_FAILED,
+# which mix permanent and transient provider causes) retry; a genuinely bad
+# credential is cancellable and fires the prep failure-rate alert, while failing
+# a run on a platform blip is the incident class this goal fixes.
+_PERMANENT_SECRET_RESOLUTION_ERROR_CODES = frozenset(
+    {
+        SecretResolutionErrorCode.STORE_DISABLED,
+        SecretResolutionErrorCode.STORE_NOT_AUTHORIZED,
+        SecretResolutionErrorCode.ACCESS_DENIED,
+        SecretResolutionErrorCode.NOT_FOUND,
+        SecretResolutionErrorCode.DECRYPTION_FAILED,
+        SecretResolutionErrorCode.BINARY_VALUE,
+        SecretResolutionErrorCode.MALFORMED_JSON,
+        SecretResolutionErrorCode.MISSING_FIELD,
+        SecretResolutionErrorCode.NON_STRING_FIELD,
+        SecretResolutionErrorCode.INVALID_MAPPING,
+        SecretResolutionErrorCode.REGION_MISMATCH,
+        SecretResolutionErrorCode.INVALID_REFERENCE,
+        SecretResolutionErrorCode.CREDENTIAL_MISSING,
+    }
+)
+
+
+def _raise_secret_resolution_error(exc: SecretResolutionError) -> NoReturn:
+    """Classify external secret resolution errors by their typed error code."""
+    if exc.code in _PERMANENT_SECRET_RESOLUTION_ERROR_CODES:
+        raise_application_error_from_classification(invalid_agent_configuration(exc))
+    raise_application_error_from_classification(
+        agent_preparation_failed(exc, retryable=True)
+    )
+
+
+def _agent_prep_platform_error(error: Exception) -> RuntimeErrorClassification:
+    """Classify unexpected platform I/O failures during agent prep as retryable."""
+    return agent_preparation_failed(error, retryable=True)
+
+
+def _agent_prep_compute_error(error: Exception) -> RuntimeErrorClassification:
+    """Classify deterministic in-memory conversion failures during prep as non-retryable."""
+    return agent_preparation_failed(error, retryable=False)
 
 
 class AgentPresetRef(BaseModel):
@@ -70,22 +133,42 @@ class ResolveAgentPresetVersionRefActivityInput(BaseModel):
     preset_version: int | None = None
 
 
-class AgentPresetVersionRef(BaseModel):
-    preset_id: uuid.UUID
-    preset_version_id: uuid.UUID
-
-
 class ResolveAgentsConfigActivityInput(BaseModel):
     role: Role
     agents: AgentSubagentsConfig = Field(default_factory=AgentSubagentsConfig)
     parent_preset_id: uuid.UUID | None = None
     parent_slug: str | None = None
     follow_latest_versions: bool | None = None
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT
 
 
 class ResolveAgentConfigActivityInput(BaseModel):
     role: Role
     source: AgentPresetRef | AgentConfigPayload
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT
+
+
+class PrepareAgentRunActivityInput(BaseModel):
+    role: Role
+    source: AgentPresetRef | AgentConfigPayload
+    session_id: uuid.UUID
+    parent_preset_id: uuid.UUID | None = None
+    parent_slug: str | None = None
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT
+
+
+class PrepareAgentRunResult(BaseModel):
+    config: AgentConfigPayload
+    session: LoadSessionResult
+    agents: ResolvedAgentsRuntimeConfig = Field(
+        default_factory=ResolvedAgentsRuntimeConfig
+    )
+
+
+class CustomModelProviderConfigResult(BaseModel):
+    model_name: str | None = None
+    base_url: str
+    passthrough: bool = False
 
 
 async def _apply_model_replacement(
@@ -102,131 +185,26 @@ async def _apply_model_replacement(
     return config.model_copy(update=replacement.selection_update())
 
 
-@activity.defn
-async def resolve_agent_config_activity(
-    args: ResolveAgentConfigActivityInput,
+def _apply_gateway_provider_to_payload(
+    config: AgentConfigPayload,
+    resolved: CustomModelProviderConfigResult,
 ) -> AgentConfigPayload:
-    """Resolve the config a durable run executes, including its model."""
-    try:
-        async with AgentManagementService.with_session(role=args.role) as service:
-            match args.source:
-                case AgentPresetRef() as preset:
-                    # Preset resolution moves a retired model before credential checks.
-                    async with service.with_preset_config(
-                        preset_id=preset.preset_id,
-                        slug=preset.preset_slug,
-                        preset_version_id=preset.preset_version_id,
-                        preset_version=preset.preset_version,
-                        # The workflow may override actions, then prunes tool
-                        # tunnels against the final actions itself.
-                        prune_tool_tunnels=False,
-                    ) as preset_config:
-                        return agent_config_to_payload(preset_config)
-                case AgentConfigPayload() as config:
-                    return await _apply_model_replacement(
-                        service.session, args.role, config
-                    )
-                case unreachable:
-                    assert_never(unreachable)
-    except AgentProviderCredentialsNotFoundError as exc:
-        raise_application_error_from_classification(
-            agent_provider_credentials_missing(exc)
-        )
-    except (
-        TracecatAuthorizationError,
-        TracecatNotFoundError,
-        TracecatValidationError,
-    ) as exc:
-        raise_application_error_from_classification(invalid_agent_configuration(exc))
+    updates: dict[str, object] = {
+        "base_url": resolved.base_url,
+        "passthrough": resolved.passthrough,
+    }
+    if resolved.model_name:
+        updates["model_name"] = resolved.model_name
+    return config.model_copy(update=updates)
 
 
-@activity.defn
-async def resolve_agent_preset_config_activity(
-    args: ResolveAgentPresetConfigActivityInput,
-) -> AgentConfigPayload:
-    """Pre-patch histories schedule this; it resolves like the new step."""
-    return await resolve_agent_config_activity(
-        ResolveAgentConfigActivityInput(role=args.role, source=args)
-    )
-
-
-@activity.defn
-async def resolve_agent_preset_version_ref_activity(
-    args: ResolveAgentPresetVersionRefActivityInput,
-) -> AgentPresetVersionRef:
-    async with AgentPresetService.with_session(role=args.role) as service:
-        version = await service.resolve_agent_preset_version(
-            slug=args.preset_slug,
-        )
-        return AgentPresetVersionRef(
-            preset_id=version.preset_id,
-            preset_version_id=version.id,
-        )
-
-
-@activity.defn
-async def resolve_agents_config_activity(
-    args: ResolveAgentsConfigActivityInput,
-) -> ResolvedAgentsRuntimeConfig:
-    try:
-        async with AgentPresetService.with_session(role=args.role) as service:
-            # ``False`` is reserved for rebuilding an already-resolved session
-            # binding. Fresh executions (including legacy payloads with ``None``)
-            # always follow child heads.
-            follow_latest_versions = args.follow_latest_versions is not False
-            resolved = await resolve_agents_config(
-                service,
-                agents=args.agents,
-                parent_preset_id=args.parent_preset_id,
-                parent_slug=args.parent_slug,
-                include_runtime_config=True,
-                follow_latest_versions=follow_latest_versions,
-            )
-            return resolved.to_runtime_config()
-    except ValidationError as exc:
-        raise_application_error_from_classification(
-            agent_preparation_failed(exc, retryable=False)
-        )
-    except (
-        TracecatAuthorizationError,
-        TracecatNotFoundError,
-        TracecatValidationError,
-    ) as exc:
-        raise_application_error_from_classification(invalid_agent_configuration(exc))
-
-
-class CustomModelProviderConfigResult(BaseModel):
-    model_name: str | None = None
-    base_url: str
-    passthrough: bool = False
-
-
-@activity.defn
-async def resolve_custom_model_provider_config_activity(
-    role: Role | dict[str, object],
-    catalog_id: uuid.UUID | None = None,
-    use_workspace_credentials: bool = False,  # noqa: ARG001 - signature compatibility
-    model_provider: str = CUSTOM_MODEL_PROVIDER_SLUG,
+async def _resolve_gateway_provider_runtime_config(
+    svc: AgentManagementService,
+    *,
+    catalog_id: uuid.UUID | None,
+    model_provider: str,
 ) -> CustomModelProviderConfigResult:
-    """Resolve runtime config for an OpenAI-compatible gateway provider.
-
-    Applies to ``custom-model-provider`` and the built-in gateway providers
-    (Ollama, vLLM, LiteLLM, OpenRouter). Two paths:
-
-    1. **v2 (preferred).** When ``catalog_id`` is a UUID, verify the catalog
-       row belongs to ``model_provider`` and resolve credentials through the
-       catalog credential loader. That keeps org/workspace model-access checks
-       and provider config decryption centralized.
-    2. **Legacy.** When ``catalog_id`` is ``None`` (pre-v2 workflow history
-       replay or DSL AI actions that don't carry a catalog_id yet), resolve
-       workspace-scoped ``agent-{model_provider}-credentials``.
-
-    ``catalog_id`` remains nullable for legacy no-catalog executions.
-    ``use_workspace_credentials`` is retained for activity signature
-    compatibility with workflow code that scheduled the third argument before
-    the catalog cutover; credential scope is now resolved by catalog id or the
-    legacy runtime provider lookup.
-    """
+    """Resolve gateway provider base URL, passthrough, and model override on an open service."""
     activity.logger.info(
         "Resolving gateway provider config", extra={"provider": model_provider}
     )
@@ -237,18 +215,14 @@ async def resolve_custom_model_provider_config_activity(
         )
         raise_application_error_from_classification(invalid_agent_configuration())
 
-    role = role if isinstance(role, Role) else Role.model_validate(role)
-    async with AgentManagementService.with_session(role) as svc:
-        try:
-            creds = await _load_custom_model_provider_creds(
-                svc,
-                catalog_id=catalog_id,
-                model_provider=model_provider,
-            )
-        except TracecatAuthorizationError as exc:
-            raise_application_error_from_classification(
-                invalid_agent_configuration(exc)
-            )
+    try:
+        creds = await _load_custom_model_provider_creds(
+            svc,
+            catalog_id=catalog_id,
+            model_provider=model_provider,
+        )
+    except TracecatAuthorizationError as exc:
+        raise_application_error_from_classification(invalid_agent_configuration(exc))
 
     if creds is None:
         activity.logger.error(
@@ -282,6 +256,376 @@ async def resolve_custom_model_provider_config_activity(
         model_name=runtime.model_name,
         passthrough=runtime.passthrough,
     )
+
+
+async def _apply_gateway_provider_configs_to_subagents(
+    svc: AgentManagementService,
+    runtime_config: ResolvedAgentsRuntimeConfig,
+    *,
+    resolved_by_key: dict[tuple[str, uuid.UUID | None], CustomModelProviderConfigResult]
+    | None = None,
+) -> ResolvedAgentsRuntimeConfig:
+    """Populate gateway provider runtime settings for subagents, deduplicated per key."""
+    if not any(
+        is_gateway_provider(subagent.config.model_provider)
+        for subagent in runtime_config.subagents
+    ):
+        return runtime_config
+
+    cache = resolved_by_key if resolved_by_key is not None else {}
+    updated_subagents: list[ResolvedSubagentConfig] = []
+    for subagent in runtime_config.subagents:
+        cfg = subagent.config
+        if not is_gateway_provider(cfg.model_provider):
+            updated_subagents.append(subagent)
+            continue
+        key = (cfg.model_provider, cfg.catalog_id)
+        resolved = cache.get(key)
+        if resolved is None:
+            resolved = await _resolve_gateway_provider_runtime_config(
+                svc,
+                catalog_id=cfg.catalog_id,
+                model_provider=cfg.model_provider,
+            )
+            cache[key] = resolved
+        updated_subagents.append(
+            subagent.model_copy(
+                update={"config": _apply_gateway_provider_to_payload(cfg, resolved)}
+            )
+        )
+    return runtime_config.model_copy(update={"subagents": updated_subagents})
+
+
+def _preserved_agents_binding(
+    load_result: LoadSessionResult,
+) -> ResolvedAgentsConfig | None:
+    if not load_result.found:
+        return None
+    if load_result.agents_binding is not None:
+        return load_result.agents_binding
+    if load_result.has_resume_state:
+        return ResolvedAgentsConfig()
+    return None
+
+
+async def _resolve_root_agent_config(
+    service: AgentManagementService,
+    *,
+    role: Role,
+    source: AgentPresetRef | AgentConfigPayload,
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT,
+    gateway_cache: dict[tuple[str, uuid.UUID | None], CustomModelProviderConfigResult]
+    | None = None,
+) -> AgentConfigPayload:
+    """Resolve root agent config (preset or inline + gateway) on an open service."""
+    match source:
+        case AgentPresetRef() as preset:
+            # Preset resolution moves a retired model before credential checks.
+            async with service.with_preset_config(
+                preset_id=preset.preset_id,
+                slug=preset.preset_slug,
+                preset_version_id=preset.preset_version_id,
+                preset_version=preset.preset_version,
+                # The workflow may override actions, then prunes tool
+                # tunnels against the final actions itself.
+                prune_tool_tunnels=False,
+                environment=environment,
+                # DurableAgentWorkflow resolves subagents immediately
+                # after this step; avoid repeating child policy checks.
+                resolve_subagents=False,
+            ) as preset_config:
+                payload = agent_config_to_payload(preset_config)
+        case AgentConfigPayload() as config:
+            payload = await _apply_model_replacement(service.session, role, config)
+        case unreachable:
+            assert_never(unreachable)
+
+    if is_gateway_provider(payload.model_provider):
+        key = (payload.model_provider, payload.catalog_id)
+        resolved = gateway_cache.get(key) if gateway_cache is not None else None
+        if resolved is None:
+            resolved = await _resolve_gateway_provider_runtime_config(
+                service,
+                catalog_id=payload.catalog_id,
+                model_provider=payload.model_provider,
+            )
+            if gateway_cache is not None:
+                gateway_cache[key] = resolved
+        payload = _apply_gateway_provider_to_payload(payload, resolved)
+    return payload
+
+
+@activity.defn
+async def resolve_agent_config_activity(
+    args: ResolveAgentConfigActivityInput,
+) -> AgentConfigPayload:
+    """Resolve the config a durable run executes, including its model."""
+    with activity_error_boundary(_agent_prep_platform_error):
+        try:
+            async with AgentManagementService.with_session(role=args.role) as service:
+                return await _resolve_root_agent_config(
+                    service,
+                    role=args.role,
+                    source=args.source,
+                    environment=args.environment,
+                )
+        except AgentProviderCredentialsNotFoundError as exc:
+            raise_application_error_from_classification(
+                agent_provider_credentials_missing(exc)
+            )
+        except PresetDefaultModelUnavailableError as exc:
+            raise_application_error_from_classification(
+                agent_default_model_unavailable(exc)
+            )
+        except ValidationError as exc:
+            raise_wrapped_application_error(
+                exc,
+                fallback_classification=agent_preparation_failed(exc, retryable=False),
+                include_implicit_context=False,
+            )
+        except SecretResolutionError as exc:
+            _raise_secret_resolution_error(exc)
+        except (
+            EntitlementRequired,
+            TracecatAuthorizationError,
+            TracecatNotFoundError,
+            TracecatValidationError,
+        ) as exc:
+            raise_application_error_from_classification(
+                invalid_agent_configuration(exc)
+            )
+
+
+@activity.defn
+async def resolve_agent_preset_config_activity(
+    args: ResolveAgentPresetConfigActivityInput,
+) -> AgentConfigPayload:
+    """Pre-patch histories schedule this; it resolves like the new step."""
+    return await resolve_agent_config_activity(
+        ResolveAgentConfigActivityInput(role=args.role, source=args)
+    )
+
+
+@activity.defn
+async def resolve_agent_preset_version_ref_activity(
+    args: ResolveAgentPresetVersionRefActivityInput,
+) -> AgentPresetVersionRef:
+    with activity_error_boundary(_agent_prep_platform_error):
+        try:
+            async with AgentPresetService.with_session(role=args.role) as service:
+                version = await service.resolve_agent_preset_version(
+                    slug=args.preset_slug,
+                )
+                return AgentPresetVersionRef(
+                    preset_id=version.preset_id,
+                    preset_version_id=version.id,
+                )
+        except ValidationError as exc:
+            raise_wrapped_application_error(
+                exc,
+                fallback_classification=agent_preparation_failed(exc, retryable=False),
+                include_implicit_context=False,
+            )
+        except TracecatNotFoundError as exc:
+            slug = (
+                args.preset_slug
+                if len(args.preset_slug) <= 100
+                else f"{args.preset_slug[:97]}..."
+            )
+            raise_application_error_from_classification(
+                RuntimeErrorClassification.user(
+                    kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+                    message=f"Agent preset '{slug}' not found",
+                    retry_disposition=RetryDisposition.NON_RETRYABLE,
+                    cause=exc,
+                )
+            )
+        except (TracecatAuthorizationError, TracecatValidationError) as exc:
+            raise_application_error_from_classification(
+                invalid_agent_configuration(exc)
+            )
+
+
+@activity.defn
+async def resolve_agents_config_activity(
+    args: ResolveAgentsConfigActivityInput,
+) -> ResolvedAgentsRuntimeConfig:
+    with activity_error_boundary(_agent_prep_platform_error):
+        try:
+            async with AgentPresetService.with_session(role=args.role) as service:
+                # ``False`` is reserved for rebuilding an already-resolved session
+                # binding. Fresh executions (including legacy payloads with ``None``)
+                # always follow child heads.
+                follow_latest_versions = args.follow_latest_versions is not False
+                resolved = await resolve_agents_config(
+                    service,
+                    agents=args.agents,
+                    parent_preset_id=args.parent_preset_id,
+                    parent_slug=args.parent_slug,
+                    include_runtime_config=True,
+                    follow_latest_versions=follow_latest_versions,
+                    environment=args.environment,
+                )
+                with activity_error_boundary(_agent_prep_compute_error):
+                    runtime_config = resolved.to_runtime_config()
+                if any(
+                    is_gateway_provider(subagent.config.model_provider)
+                    for subagent in runtime_config.subagents
+                ):
+                    mgmt_service = AgentManagementService(
+                        service.session, role=args.role
+                    )
+                    runtime_config = await _apply_gateway_provider_configs_to_subagents(
+                        mgmt_service, runtime_config
+                    )
+                return runtime_config
+        except ValidationError as exc:
+            raise_wrapped_application_error(
+                exc,
+                fallback_classification=agent_preparation_failed(exc, retryable=False),
+                include_implicit_context=False,
+            )
+        except PresetDefaultModelUnavailableError as exc:
+            raise_application_error_from_classification(
+                agent_default_model_unavailable(exc)
+            )
+        except SecretResolutionError as exc:
+            _raise_secret_resolution_error(exc)
+        except (
+            EntitlementRequired,
+            TracecatAuthorizationError,
+            TracecatNotFoundError,
+            TracecatValidationError,
+        ) as exc:
+            raise_application_error_from_classification(
+                invalid_agent_configuration(exc)
+            )
+
+
+@activity.defn
+async def prepare_agent_run_activity(
+    args: PrepareAgentRunActivityInput,
+) -> PrepareAgentRunResult:
+    """Resolve root config, load session metadata, and resolve subagents in one DB session."""
+    with activity_error_boundary(_agent_prep_platform_error):
+        try:
+            async with AgentManagementService.with_session(role=args.role) as service:
+                gateway_cache: dict[
+                    tuple[str, uuid.UUID | None], CustomModelProviderConfigResult
+                ] = {}
+                root_config = await _resolve_root_agent_config(
+                    service,
+                    role=args.role,
+                    source=args.source,
+                    environment=args.environment,
+                    gateway_cache=gateway_cache,
+                )
+
+                session_service = AgentSessionService(service.session, role=args.role)
+                session_result = await load_session_metadata(
+                    session_service, args.session_id
+                )
+                if (
+                    preserved_binding := _preserved_agents_binding(session_result)
+                ) is not None:
+                    effective_agents = AgentSubagentsConfig.model_validate(
+                        preserved_binding.model_dump(mode="json")
+                    )
+                    follow_latest_versions = False
+                else:
+                    effective_agents = root_config.agents
+                    follow_latest_versions = True
+
+                if not effective_agents.subagents:
+                    return PrepareAgentRunResult(
+                        config=root_config,
+                        session=session_result,
+                    )
+
+                preset_service = AgentPresetService(
+                    session=service.session, role=args.role
+                )
+                resolved = await resolve_agents_config(
+                    preset_service,
+                    agents=effective_agents,
+                    parent_preset_id=args.parent_preset_id,
+                    parent_slug=args.parent_slug,
+                    include_runtime_config=True,
+                    follow_latest_versions=follow_latest_versions,
+                    environment=args.environment,
+                )
+                with activity_error_boundary(_agent_prep_compute_error):
+                    runtime_config = resolved.to_runtime_config()
+                runtime_config = await _apply_gateway_provider_configs_to_subagents(
+                    service,
+                    runtime_config,
+                    resolved_by_key=gateway_cache,
+                )
+                return PrepareAgentRunResult(
+                    config=root_config,
+                    session=session_result,
+                    agents=runtime_config,
+                )
+        except AgentProviderCredentialsNotFoundError as exc:
+            raise_application_error_from_classification(
+                agent_provider_credentials_missing(exc)
+            )
+        except PresetDefaultModelUnavailableError as exc:
+            raise_application_error_from_classification(
+                agent_default_model_unavailable(exc)
+            )
+        except ValidationError as exc:
+            raise_wrapped_application_error(
+                exc,
+                fallback_classification=agent_preparation_failed(exc, retryable=False),
+                include_implicit_context=False,
+            )
+        except SecretResolutionError as exc:
+            _raise_secret_resolution_error(exc)
+        except (
+            EntitlementRequired,
+            TracecatAuthorizationError,
+            TracecatNotFoundError,
+            TracecatValidationError,
+        ) as exc:
+            raise_application_error_from_classification(
+                invalid_agent_configuration(exc)
+            )
+
+
+@activity.defn
+async def resolve_custom_model_provider_config_activity(
+    role: Role | dict[str, object],
+    catalog_id: uuid.UUID | None = None,
+    use_workspace_credentials: bool = False,  # noqa: ARG001 - signature compatibility
+    model_provider: str = CUSTOM_MODEL_PROVIDER_SLUG,
+) -> CustomModelProviderConfigResult:
+    """Resolve runtime config for an OpenAI-compatible gateway provider.
+
+    Applies to ``custom-model-provider`` and the built-in gateway providers
+    (Ollama, vLLM, LiteLLM, OpenRouter). Two paths:
+
+    1. **v2 (preferred).** When ``catalog_id`` is a UUID, verify the catalog
+       row belongs to ``model_provider`` and resolve credentials through the
+       catalog credential loader. That keeps org/workspace model-access checks
+       and provider config decryption centralized.
+    2. **Legacy.** When ``catalog_id`` is ``None`` (pre-v2 workflow history
+       replay or DSL AI actions that don't carry a catalog_id yet), resolve
+       workspace-scoped ``agent-{model_provider}-credentials``.
+
+    ``catalog_id`` remains nullable for legacy no-catalog executions.
+    ``use_workspace_credentials`` is retained for activity signature
+    compatibility with workflow code that scheduled the third argument before
+    the catalog cutover; credential scope is now resolved by catalog id or the
+    legacy runtime provider lookup.
+    """
+    role = role if isinstance(role, Role) else Role.model_validate(role)
+    async with AgentManagementService.with_session(role) as svc:
+        return await _resolve_gateway_provider_runtime_config(
+            svc,
+            catalog_id=catalog_id,
+            model_provider=model_provider,
+        )
 
 
 async def _load_custom_model_provider_creds(

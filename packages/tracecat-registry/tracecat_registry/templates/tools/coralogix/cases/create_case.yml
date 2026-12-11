@@ -1,0 +1,56 @@
+type: action
+definition:
+  title: Create case
+  description: Create a Coralogix case manually. Calls POST /mgmt/openapi/5/cases/cases/create/v1.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/cases-service/create-case/
+  namespace: tools.coralogix
+  name: create_case
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    title:
+      type: str
+      description: Case title (1 to 512 characters).
+    priority:
+      type: str
+      description: 'Case priority: `CASE_PRIORITY_P1`, `CASE_PRIORITY_P2`, `CASE_PRIORITY_P3`, `CASE_PRIORITY_P4`, or `CASE_PRIORITY_P5`.'
+    description:
+      type: str | None
+      description: Optional case description (1 to 10,000 characters).
+      default: null
+    status:
+      type: str | None
+      description: 'Optional initial status: `CASE_STATUS_ACTIVE` (default) or `CASE_STATUS_ACKNOWLEDGED`.'
+      default: null
+    labels:
+      type: list[dict[str, Any]] | None
+      description: Optional list of `{key, value}` label objects (up to 1,000 items).
+      default: null
+    assignee:
+      # Nested `UserDetails` object documented by Cases Service.
+      type: dict[str, Any] | None
+      description: 'Optional `UserDetails` object (`{userId: "..."}`) to assign the case to.'
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/cases/cases/create/v1
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      payload:
+        title: ${{ inputs.title }}
+        priority: ${{ inputs.priority }}
+        description: ${{ inputs.description }}
+        status: ${{ inputs.status }}
+        labels: ${{ inputs.labels }}
+        assignee: ${{ inputs.assignee }}
+  returns: ${{ steps.request.result }}

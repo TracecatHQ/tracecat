@@ -28,8 +28,8 @@ definition:
     base_url:
       type: str | None
       description: >-
-        Falcon API base URL. Defaults to the `crowdstrike.base_url` workspace variable,
-        then FalconPy's US-1 default.
+        Falcon API base URL. Used only when the `crowdstrike.base_url` workspace variable is not
+        set. FalconPy's US-1 default applies when neither is set.
       default: null
   steps:
     - ref: delete_iocs

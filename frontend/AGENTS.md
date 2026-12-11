@@ -4,12 +4,27 @@ Use these rules for work in `frontend/`.
 
 ## TypeScript and file conventions
 
+Biome (`frontend/biome.jsonc`) enforces the rules marked *(lint)* in both
+pre-commit (`biome-check`) and CI (`lint-frontend.yml`).
+
 - Use kebab-case for file names.
 - Use camelCase for functions and variables, and `UPPERCASE_SNAKE_CASE` for
   constants.
-- Prefer `function foo()` over `const foo = () =>`.
 - Prefer named exports over default exports.
-- Avoid `any`; use precise types or `unknown`.
+- Never use `any` *(lint: `noExplicitAny`)*; use precise types or `unknown`.
+- Never call raw `JSON.parse(...)` *(lint: `frontend/lint/no-json-parse.grit`)*:
+  it returns `any`. Parse through `parseJson(raw)` from `@/lib/json`, which
+  returns `unknown`, then narrow with Zod, a type guard, `instanceof`, or `in`.
+- Never cast with `as` *(lint: `frontend/lint/no-casts.grit`; `as const` is
+  allowed)* or assert non-null with `!` *(lint: `noNonNullAssertion`)*. Narrow
+  with Zod, type guards, `instanceof`, `in`, or explicit invariant checks
+  instead. Tests (`tests/**`, `__tests__/**`, `*.test.*`, `*.spec.*`) and
+  generated code (`src/client/**`) are exempt; legacy files listed with
+  `// typing-baseline` in `frontend/biome.jsonc` are still checked on newly
+  added or modified lines by `frontend/lint/check-diff.mjs` (in both
+  pre-commit `pnpm -C frontend check` and CI `lint-frontend.yml`). Never add
+  new `// typing-baseline` entries; remove entries as legacy files are cleaned
+  up.
 - Avoid nested ternaries. Use `if`/`else` or `switch`.
 - Write JSDoc for exported functions, hooks, components, and types.
 
@@ -62,6 +77,16 @@ Use these rules for work in `frontend/`.
   Agents entry in the sidebar. Do not use `BotIcon` or any robot glyph for
   agents; reserve `BotIcon` for non-agent machine identities such as service
   accounts.
+- Align stacked horizontal bands on a shared vertical grid: when a toolbar,
+  table header, and rows share a leading gutter (such as a select checkbox),
+  match the gutter width plus gap across every band so the first content column
+  starts at the exact same x-offset and keeps equal spacing from the control.
+- Keep shell dividers consistent across sibling tabs and avoid decorative
+  vertical guide lines (`border-l`): do not add a vertical border between a
+  shared icon rail and one tab's panel when sibling tabs omit it (which breaks
+  symmetric spacing around the rail), and indent nested collapsible items
+  cleanly to align with their parent label instead of adding tree-connector
+  borders.
 
 ## Input and focus consistency
 
@@ -90,7 +115,7 @@ New dialogs follow the flat panel convention in
     </DialogHeader>
     <DialogBody>{/* fields */}</DialogBody>
     <DialogFooter>
-      <Button size="sm" type="submit" form={FORM_ID}>
+      <Button size="sm" onClick={handleCreate}>
         Create
       </Button>
     </DialogFooter>
@@ -106,13 +131,15 @@ New dialogs follow the flat panel convention in
   it is a distinct list or table viewport.
 - Keep `DialogHeader` to the title and description. Put alerts, tabs, and
   fields in `DialogBody`.
-- Put primary actions in `DialogFooter` with `size="sm"` buttons. If the form
-  lives in the body, give it an `id` and point the footer submit button at it
-  with `form={FORM_ID}`. Otherwise, wrap body and footer in one form with
-  `className="flex min-h-0 flex-1 flex-col"`.
+- Put primary actions in `DialogFooter` with `size="sm"` buttons.
 - Do not duplicate dismiss controls. Regular dialogs already render an X, so do
   not add Cancel or Close buttons. `AlertDialog` confirmations have no X and
   keep `AlertDialogCancel`.
+- Every dialog, sheet, and drawer closes on Escape. Do not block it with
+  `onEscapeKeyDown`; `preventDefault` there only when a nested surface (an
+  autocomplete, a code editor's Find panel, an inline cell editor, a pinned
+  pane) takes that Escape instead, or, in a non-modal drawer, when focus is
+  outside it.
 - JSON and code editors in a dialog need a minimum height that fills most of
   the body on open (for example `[&_.cm-editor]:min-h-[220px]`). Let them grow
   with content and scroll inside `DialogBody`.

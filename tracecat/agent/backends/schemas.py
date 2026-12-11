@@ -11,6 +11,8 @@ from tracecat.agent.schemas import RunAgentArgs
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.types import DeferredToolApprovalResult
 from tracecat.auth.types import Role
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.triggers.chain import TriggerChain
 
 
 class AgentWorkflowArgs(BaseModel):
@@ -23,6 +25,10 @@ class AgentWorkflowArgs(BaseModel):
 
     role: Role
     agent_args: RunAgentArgs
+    environment: str = Field(
+        default=DEFAULT_SECRETS_ENVIRONMENT,
+        description="Environment used to resolve secrets for this agent run's tools.",
+    )
     # Session metadata
     title: str = Field(default="New Chat", description="Session title")
     entity_type: AgentSessionEntity = Field(
@@ -53,6 +59,21 @@ class AgentWorkflowArgs(BaseModel):
     prompt_run_id: uuid.UUID | None = Field(
         default=None,
         description="The run that first sent a retried prompt; None for a new message.",
+    )
+    trigger_chain: TriggerChain = Field(
+        default_factory=list,
+        description=(
+            "Triggers that led to this run (from a calling workflow or a "
+            "direct trigger start), set on a session the turn creates. "
+            "Empty for chat turns."
+        ),
+    )
+    source_wf_exec_id: str | None = Field(
+        default=None,
+        description=(
+            "Execution ID of the calling workflow run, recorded on the session. "
+            "None for chat turns."
+        ),
     )
 
 

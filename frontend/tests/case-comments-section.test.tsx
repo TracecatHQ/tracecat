@@ -17,8 +17,8 @@ import {
   type CaseCommentMentionRead,
   type CaseCommentRead,
   type CaseCommentThreadRead,
-  foldersListFolders,
-  workflowsListWorkflows,
+  type ResponseActionRead,
+  responseActionsListResponseActions,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CommentSection } from "@/components/cases/case-comments-section"
@@ -42,8 +42,7 @@ jest.mock("@/client", () => {
   const actual = jest.requireActual("@/client")
   return {
     ...actual,
-    foldersListFolders: jest.fn(),
-    workflowsListWorkflows: jest.fn(),
+    responseActionsListResponseActions: jest.fn(),
   }
 })
 
@@ -311,11 +310,27 @@ const mockUseDeleteCaseComment = useDeleteCaseComment as jest.MockedFunction<
 const mockUseUpdateCaseComment = useUpdateCaseComment as jest.MockedFunction<
   typeof useUpdateCaseComment
 >
-const mockFoldersListFolders = foldersListFolders as jest.MockedFunction<
-  typeof foldersListFolders
->
-const mockWorkflowsListWorkflows =
-  workflowsListWorkflows as jest.MockedFunction<typeof workflowsListWorkflows>
+const mockResponseActionsListResponseActions =
+  responseActionsListResponseActions as jest.MockedFunction<
+    typeof responseActionsListResponseActions
+  >
+
+function makeResponseAction(
+  overrides: Partial<ResponseActionRead>
+): ResponseActionRead {
+  return {
+    id: "response-action",
+    ref: "response_action",
+    kind: "workflow",
+    title: "Response action",
+    workflow_id: "wf_123",
+    workflow_alias: null,
+    workflow_published: true,
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: "2024-01-01T00:00:00Z",
+    ...overrides,
+  }
+}
 
 class ResizeObserverMock {
   observe() {}
@@ -575,73 +590,19 @@ describe("CommentSection", () => {
       updateCommentIsPending: false,
       updateCommentError: null,
     })
-    mockFoldersListFolders.mockResolvedValue([
-      {
-        id: "folder-1",
-        name: "Incidents",
-        path: "/Security/Incidents",
-        workspace_id: "workspace-1",
-        created_at: "2024-01-01T00:00:00Z",
-        updated_at: "2024-01-01T00:00:00Z",
-      },
-    ])
-    mockWorkflowsListWorkflows.mockResolvedValue({
+    mockResponseActionsListResponseActions.mockResolvedValue({
       items: [
-        {
+        makeResponseAction({
           id: "workflow-1",
           title: "Escalate case",
-          description: "",
-          status: "online",
-          icon_url: null,
-          created_at: "2024-01-01T00:00:00Z",
-          updated_at: "2024-01-01T00:00:00Z",
-          version: 1,
-          alias: "escalate_case",
-          error_handler: null,
-          latest_definition: null,
-          folder_id: "folder-1",
-          trigger_summary: null,
-          tags: [
-            {
-              id: "tag-1",
-              name: "priority",
-              color: "#111111",
-              ref: "priority",
-            },
-          ],
-        },
-        {
-          id: "workflow-2",
-          title: "Close case",
-          description: "",
-          status: "online",
-          icon_url: null,
-          created_at: "2024-01-01T00:00:00Z",
-          updated_at: "2024-01-01T00:00:00Z",
-          version: 1,
-          alias: null,
-          error_handler: null,
-          latest_definition: null,
-          folder_id: null,
-          trigger_summary: null,
-          tags: [],
-        },
-        {
+          workflow_alias: "escalate_case",
+        }),
+        makeResponseAction({ id: "workflow-2", title: "Close case" }),
+        makeResponseAction({
           id: "workflow-draft",
           title: "Draft escalation",
-          description: "",
-          status: "offline",
-          icon_url: null,
-          created_at: "2024-01-01T00:00:00Z",
-          updated_at: "2024-01-01T00:00:00Z",
-          version: null,
-          alias: null,
-          error_handler: null,
-          latest_definition: null,
-          folder_id: null,
-          trigger_summary: null,
-          tags: [],
-        },
+          workflow_published: false,
+        }),
       ],
       next_cursor: null,
     })
@@ -942,7 +903,7 @@ describe("CommentSection", () => {
       typeInto(composer, "/")
 
       await waitFor(() => {
-        expect(screen.getByText("Workflows")).toBeInTheDocument()
+        expect(screen.getByText("Response actions")).toBeInTheDocument()
       })
       expect(screen.getByText("Escalate case")).toBeInTheDocument()
       expect(screen.getByText("escalate_case")).toBeInTheDocument()
@@ -962,7 +923,7 @@ describe("CommentSection", () => {
         expect(createComment).toHaveBeenCalledWith({
           content: "Run this workflow",
           parent_id: undefined,
-          workflow_id: "workflow-1",
+          response_action_id: "workflow-1",
         })
       })
 
@@ -982,8 +943,8 @@ describe("CommentSection", () => {
 
       typeInto(composer, "/zzz")
 
-      expect(screen.getByText("No workflows found")).toBeInTheDocument()
-      expect(screen.queryByText("Workflows")).not.toBeInTheDocument()
+      expect(screen.getByText("No response actions found")).toBeInTheDocument()
+      expect(screen.queryByText("Response actions")).not.toBeInTheDocument()
     })
 
     it("submits a bare workflow command with an empty body", async () => {
@@ -1010,7 +971,7 @@ describe("CommentSection", () => {
         expect(createComment).toHaveBeenCalledWith({
           content: "",
           parent_id: undefined,
-          workflow_id: "workflow-1",
+          response_action_id: "workflow-1",
         })
       })
     })
@@ -1048,62 +1009,9 @@ describe("CommentSection", () => {
 
       await waitFor(() => {
         expect(createComment).toHaveBeenCalledWith(
-          expect.objectContaining({ workflow_id: "workflow-2" })
+          expect.objectContaining({ response_action_id: "workflow-2" })
         )
       })
-    })
-
-    it("shows the folder path for same-titled workflows without an alias", async () => {
-      mockFoldersListFolders.mockResolvedValue([
-        {
-          id: "folder-1",
-          name: "Incidents",
-          path: "/Security/Incidents",
-          workspace_id: "workspace-1",
-          created_at: "2024-01-01T00:00:00Z",
-          updated_at: "2024-01-01T00:00:00Z",
-        },
-        {
-          id: "folder-2",
-          name: "Alerts",
-          path: "/Ops/Alerts",
-          workspace_id: "workspace-1",
-          created_at: "2024-01-01T00:00:00Z",
-          updated_at: "2024-01-01T00:00:00Z",
-        },
-      ])
-      const notifyTeam = {
-        title: "Notify team",
-        description: "",
-        status: "online" as const,
-        icon_url: null,
-        created_at: "2024-01-01T00:00:00Z",
-        updated_at: "2024-01-01T00:00:00Z",
-        version: 1,
-        alias: null,
-        error_handler: null,
-        latest_definition: null,
-        trigger_summary: null,
-        tags: [],
-      }
-      mockWorkflowsListWorkflows.mockResolvedValue({
-        items: [
-          { ...notifyTeam, id: "workflow-a", folder_id: "folder-1" },
-          { ...notifyTeam, id: "workflow-b", folder_id: "folder-2" },
-        ],
-        next_cursor: null,
-      })
-
-      renderCommentSection()
-      const composer = getRootComposer()
-
-      typeInto(composer, "/notify")
-
-      await waitFor(() => {
-        expect(screen.getAllByText("Notify team")).toHaveLength(2)
-      })
-      expect(screen.getByText("/Security/Incidents")).toBeInTheDocument()
-      expect(screen.getByText("/Ops/Alerts")).toBeInTheDocument()
     })
 
     it("lets Enter fall through when the query matches nothing", async () => {
@@ -1112,7 +1020,9 @@ describe("CommentSection", () => {
 
       typeInto(composer, "check /dev")
       await waitFor(() => {
-        expect(screen.getByText("No workflows found")).toBeInTheDocument()
+        expect(
+          screen.getByText("No response actions found")
+        ).toBeInTheDocument()
       })
 
       // `fireEvent` returns false only when a handler called preventDefault,
@@ -1124,7 +1034,9 @@ describe("CommentSection", () => {
 
       // Escape still closes the session.
       fireEvent.keyDown(composer, { key: "Escape" })
-      expect(screen.queryByText("No workflows found")).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("No response actions found")
+      ).not.toBeInTheDocument()
     })
 
     it("submits with Cmd+Enter while an unmatched / query is open", async () => {
@@ -1140,7 +1052,9 @@ describe("CommentSection", () => {
 
       typeInto(composer, "check /dev")
       await waitFor(() => {
-        expect(screen.getByText("No workflows found")).toBeInTheDocument()
+        expect(
+          screen.getByText("No response actions found")
+        ).toBeInTheDocument()
       })
 
       fireEvent.keyDown(composer, { key: "Enter", metaKey: true })
@@ -1159,8 +1073,10 @@ describe("CommentSection", () => {
 
       typeInto(composer, "see https://example.com/path")
 
-      expect(screen.queryByText("Workflows")).not.toBeInTheDocument()
-      expect(screen.queryByText("No workflows found")).not.toBeInTheDocument()
+      expect(screen.queryByText("Response actions")).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("No response actions found")
+      ).not.toBeInTheDocument()
     })
 
     it("treats / as plain text without case add-ons", () => {
@@ -1171,10 +1087,12 @@ describe("CommentSection", () => {
 
       typeInto(composer, "/")
 
-      expect(screen.queryByText("Workflows")).not.toBeInTheDocument()
-      expect(screen.queryByText("No workflows found")).not.toBeInTheDocument()
+      expect(screen.queryByText("Response actions")).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("No response actions found")
+      ).not.toBeInTheDocument()
       expect(composer).toHaveValue("/")
-      expect(mockWorkflowsListWorkflows).not.toHaveBeenCalled()
+      expect(mockResponseActionsListResponseActions).not.toHaveBeenCalled()
     })
 
     it("treats / as plain text without workflow:execute", () => {
@@ -1185,10 +1103,12 @@ describe("CommentSection", () => {
 
       typeInto(composer, "/")
 
-      expect(screen.queryByText("Workflows")).not.toBeInTheDocument()
-      expect(screen.queryByText("No workflows found")).not.toBeInTheDocument()
+      expect(screen.queryByText("Response actions")).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("No response actions found")
+      ).not.toBeInTheDocument()
       expect(composer).toHaveValue("/")
-      expect(mockWorkflowsListWorkflows).not.toHaveBeenCalled()
+      expect(mockResponseActionsListResponseActions).not.toHaveBeenCalled()
       expect(screen.queryByTestId("composer-hint")).not.toBeInTheDocument()
     })
 
@@ -1202,11 +1122,12 @@ describe("CommentSection", () => {
 
       typeInto(composer, "/")
 
-      expect(screen.queryByText("Workflows")).not.toBeInTheDocument()
-      expect(screen.queryByText("No workflows found")).not.toBeInTheDocument()
+      expect(screen.queryByText("Response actions")).not.toBeInTheDocument()
+      expect(
+        screen.queryByText("No response actions found")
+      ).not.toBeInTheDocument()
       expect(composer).toHaveValue("/")
-      expect(mockWorkflowsListWorkflows).not.toHaveBeenCalled()
-      expect(mockFoldersListFolders).not.toHaveBeenCalled()
+      expect(mockResponseActionsListResponseActions).not.toHaveBeenCalled()
     })
 
     it("opens with workflow:execute and workflow:read granted", async () => {

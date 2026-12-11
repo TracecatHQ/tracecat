@@ -1,0 +1,46 @@
+type: action
+definition:
+  title: Get role
+  description: >-
+    Retrieves information about the specified role, including the role's path, GUID, ARN, and
+    the role's trust policy that grants permission to assume the role. For more information
+    about roles, see IAM roles in the IAM User Guide.
+  display_group: AWS IAM
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/iam/client/get_role.html
+  namespace: tools.aws_iam
+  name: get_role
+  expects:
+    RoleName:
+      type: str
+      description: >-
+        The name of the IAM role to get information about. You can also include any of the
+        following characters: _+=,.@-.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: get_role
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: iam
+        method_name: get_role
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          RoleName: ${{ inputs.RoleName }}
+  returns: ${{ steps.get_role.result }}

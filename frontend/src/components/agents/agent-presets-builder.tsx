@@ -39,19 +39,20 @@ import {
   useWatch,
 } from "react-hook-form"
 import { z } from "zod"
-import type {
-  AgentPresetCapability,
-  AgentPresetChannelToolGroup,
-  AgentPresetCreate,
-  AgentPresetRead,
-  AgentPresetReadMinimal,
-  AgentPresetSubagentEligibility,
-  AgentPresetUpdate,
-  AnyAttachedSubagentRef,
-  LibrarySkillRead,
-  MCPIntegrationRead,
-  RegistryActionReadMinimal,
-  SkillReadMinimal,
+import {
+  $ResourceAccess,
+  $ResourceKind,
+  type AgentPresetCapability,
+  type AgentPresetChannelToolGroup,
+  type AgentPresetCreate,
+  type AgentPresetRead,
+  type AgentPresetReadMinimal,
+  type AgentPresetSubagentEligibility,
+  type AgentPresetUpdate,
+  type AnyAttachedSubagentRef,
+  type MCPIntegrationRead,
+  type RegistryActionReadMinimal,
+  type SkillReadMinimal,
 } from "@/client"
 import {
   AgentModelCombobox,
@@ -73,6 +74,11 @@ import {
   AgentPresetRailToolGroup,
   AgentPresetRailTools,
 } from "@/components/agents/agent-preset-rail-tools"
+import {
+  AgentPresetResourcesPanel,
+  type ResourceBindingFormValue,
+} from "@/components/agents/agent-preset-resources-panel"
+import { useLiveToolPolicy } from "@/components/agents/agent-preset-tool-policy"
 import { AgentPresetVersionSelect } from "@/components/agents/agent-preset-version-select"
 import { AgentChannelsPanel } from "@/components/agents/external-channels/agent-channels-panel"
 import { useScopeCheck } from "@/components/auth/scope-guard"
@@ -88,8 +94,8 @@ import { CodeEditor } from "@/components/editor/codemirror/code-editor"
 import { getModelProviderIconId, ProviderIcon } from "@/components/icons"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ReadOnlyFieldset } from "@/components/managed/read-only-fieldset"
-import { SkillLibraryProviderIcon } from "@/components/skills/skill-library-provider-icon"
 import { SimpleEditor } from "@/components/tiptap-templates/simple/simple-editor"
+import { StartedByTrigger } from "@/components/triggers/trigger-runs"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -153,13 +159,13 @@ import {
   useAgentPreset,
   useAgentPresetChannelTools,
   useAgentPresets,
-  useAgentPresetToolPolicyPreview,
   useAgentPresetVersion,
   useAgentPresetVersions,
   useCreateAgentPreset,
   useUpdateAgentPreset,
 } from "@/hooks/use-agent-presets"
 import { useAuth } from "@/hooks/use-auth"
+import { useBuiltinContentPackEnabled } from "@/hooks/use-builtin-content-pack-enabled"
 import {
   useCreateChat,
   useGetChatVercel,
@@ -168,7 +174,6 @@ import {
 } from "@/hooks/use-chat"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useManagedResources } from "@/hooks/use-managed-resources"
-import { useSkillLibrary } from "@/hooks/use-skill-library"
 import { useSkills } from "@/hooks/use-skills"
 import {
   type AgentOutputPrimitive,
@@ -180,6 +185,8 @@ import {
   type AgentPresetFormMode,
   buildAgentPresetUpdatePayload,
   buildSkillCommandItemValue,
+  canOfferWorkspaceDefaultModel,
+  isInheritedDefaultModelReady,
 } from "@/lib/agent-presets"
 import type { ModelInfo } from "@/lib/chat"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -189,7 +196,6 @@ import {
   useRegistryActions,
   useWorkspaceAgentModels,
 } from "@/lib/hooks"
-import { libraryProviderSlug, librarySkillPath } from "@/lib/skill-library"
 import { cn, slugify } from "@/lib/utils"
 import {
   type AgentPresetDetailActionsState,
@@ -207,6 +213,9 @@ const RESERVED_SUBAGENT_ALIASES = new Set([
   "task",
 ])
 const AGENT_PRESET_TAB_QUERY_PARAM = "tab"
+const AGENT_PRESET_SESSION_QUERY_PARAM = "session"
+const SESSION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function AgentPresetLoadError({
   title,
@@ -232,10 +241,11 @@ export const agentPresetSchema = z
     slug: z.string().trim().min(1, "Slug is required"),
     description: z.string().max(1000).optional(),
     instructions: z.string().optional(),
+    inheritDefaultModel: z.boolean().default(false),
     source_id: z.string().optional(),
     catalog_id: z.string().optional(),
-    model_provider: z.string().trim().min(1, "Model provider is required"),
-    model_name: z.string().trim().min(1, "Model name is required"),
+    model_provider: z.string().trim(),
+    model_name: z.string().trim(),
     base_url: z.union([z.string().url(), z.literal(""), z.undefined()]),
     outputTypeKind: z.enum(["none", "data-type", "json"]),
     outputTypeDataType: z.string().optional(),
@@ -262,7 +272,16 @@ export const agentPresetSchema = z
         })
       )
       .default([]),
-    librarySkills: z.array(z.string()).default([]),
+    resourceBindings: z
+      .array(
+        z.object({
+          kind: z.enum($ResourceKind.enum),
+          resourceId: z.string().uuid("Enter a valid ID"),
+          access: z.enum($ResourceAccess.enum),
+          name: z.string().default(""),
+        })
+      )
+      .default([]),
     toolApprovals: z
       .array(
         z.object({
@@ -280,6 +299,22 @@ export const agentPresetSchema = z
     enableInternetAccess: z.boolean().default(false),
   })
   .superRefine((data, ctx) => {
+    if (!data.inheritDefaultModel) {
+      if (!data.model_provider) {
+        ctx.addIssue({
+          path: ["model_provider"],
+          code: z.ZodIssueCode.custom,
+          message: "Model provider is required",
+        })
+      }
+      if (!data.model_name) {
+        ctx.addIssue({
+          path: ["model_name"],
+          code: z.ZodIssueCode.custom,
+          message: "Model name is required",
+        })
+      }
+    }
     if (data.outputTypeKind === "data-type" && !data.outputTypeDataType) {
       ctx.addIssue({
         path: ["outputTypeDataType"],
@@ -407,6 +442,7 @@ const DEFAULT_FORM_VALUES: AgentPresetFormValues = {
   slug: "",
   description: "",
   instructions: "",
+  inheritDefaultModel: false,
   source_id: "",
   catalog_id: "",
   model_provider: "",
@@ -420,7 +456,7 @@ const DEFAULT_FORM_VALUES: AgentPresetFormValues = {
   mcpIntegrations: [],
   subagents: [],
   skills: [],
-  librarySkills: [],
+  resourceBindings: [],
   toolApprovals: [],
   toolTunnels: {},
   retries: DEFAULT_RETRIES,
@@ -442,7 +478,8 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
   const { registryActions, registryActionsError } = useRegistryActions({
     staleTime: 5 * 60 * 1000,
   })
-  const { models } = useWorkspaceAgentModels(workspaceId)
+  const { models, defaultCatalogId, hasOrgDefault, modelsError } =
+    useWorkspaceAgentModels(workspaceId)
   const enabledModelsLoaded = models !== undefined
 
   const { mcpIntegrations, mcpIntegrationsError } =
@@ -467,6 +504,8 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
       }
       const nextPath = `/workspaces/${workspaceId}/agents/${normalizedId}`
       const params = new URLSearchParams(searchParams.toString())
+      // A linked session belongs to the preset it was opened from.
+      params.delete(AGENT_PRESET_SESSION_QUERY_PARAM)
       const queryString = params.toString()
       router.replace(queryString ? `${nextPath}?${queryString}` : nextPath)
     },
@@ -497,6 +536,15 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
   const enabledModelOptions = useMemo(
     () => buildEnabledModelOptions(models),
     [models]
+  )
+  const defaultModelOption = useMemo(
+    () =>
+      defaultCatalogId
+        ? (enabledModelOptions.find(
+            (option) => option.catalogId === defaultCatalogId
+          ) ?? null)
+        : null,
+    [defaultCatalogId, enabledModelOptions]
   )
 
   if (presetsIsLoading) {
@@ -543,7 +591,10 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
         mcpLoading={mcpIntegrations === undefined}
         toolsLoadError={Boolean(registryActionsError || mcpIntegrationsError)}
         enabledModelOptions={enabledModelOptions}
+        defaultModelOption={defaultModelOption}
+        hasOrgDefault={hasOrgDefault}
         enabledModelsLoaded={enabledModelsLoaded}
+        enabledModelsError={modelsError}
         mcpIntegrations={mcpIntegrations ?? EMPTY_MCP_INTEGRATIONS}
         isSaving={
           selectedPreset
@@ -589,7 +640,8 @@ export function AgentPresetArtifactView({
   const { registryActions, registryActionsError } = useRegistryActions({
     staleTime: 5 * 60 * 1000,
   })
-  const { models } = useWorkspaceAgentModels(workspaceId)
+  const { models, defaultCatalogId, hasOrgDefault, modelsError } =
+    useWorkspaceAgentModels(workspaceId)
   const enabledModelsLoaded = models !== undefined
   const { mcpIntegrations, mcpIntegrationsError } =
     useListMcpIntegrations(workspaceId)
@@ -602,6 +654,15 @@ export function AgentPresetArtifactView({
   const enabledModelOptions = useMemo(
     () => buildEnabledModelOptions(models),
     [models]
+  )
+  const defaultModelOption = useMemo(
+    () =>
+      defaultCatalogId
+        ? (enabledModelOptions.find(
+            (option) => option.catalogId === defaultCatalogId
+          ) ?? null)
+        : null,
+    [defaultCatalogId, enabledModelOptions]
   )
 
   return (
@@ -626,7 +687,10 @@ export function AgentPresetArtifactView({
       mcpLoading={mcpIntegrations === undefined}
       toolsLoadError={Boolean(registryActionsError || mcpIntegrationsError)}
       enabledModelOptions={enabledModelOptions}
+      defaultModelOption={defaultModelOption}
+      hasOrgDefault={hasOrgDefault}
       enabledModelsLoaded={enabledModelsLoaded}
+      enabledModelsError={modelsError}
       mcpIntegrations={mcpIntegrations ?? EMPTY_MCP_INTEGRATIONS}
       layout="stacked"
       initialTab={parseAgentPresetSideTab(initialTab) ?? "configuration"}
@@ -658,14 +722,18 @@ function AgentPresetChatPane({
   preset,
   workspaceId,
   enabledModelOptions,
+  defaultModelOption,
   enabledModelsLoaded,
+  enabledModelsError,
   leading,
   trailing,
 }: {
   preset: AgentPresetRead | null
   workspaceId: string
   enabledModelOptions: EnabledModelOption[]
+  defaultModelOption: EnabledModelOption | null
   enabledModelsLoaded: boolean
+  enabledModelsError?: Error | null
   /** Rendered at the start of the pane bar (the mode switch). */
   leading: ReactNode
   /** Rendered at the end of the pane bar (the setup toggle). */
@@ -693,11 +761,32 @@ function AgentPresetChatPane({
 
   const latestChatId =
     chats?.find((candidate) => !candidate.is_readonly)?.id ?? chats?.[0]?.id
-  const activeChatId = selectedChatId ?? latestChatId
+  // ?session= opens one session, such as a trigger's run (Recent runs links).
+  // Only a UUID: it becomes an API path segment.
+  // Picking a chat or a history scope leaves the linked session behind, in
+  // the URL too, so remounting the pane doesn't bring it back.
+  const router = useRouter()
+  const sessionParam = useSearchParams().get(AGENT_PRESET_SESSION_QUERY_PARAM)
+  const linkedChatId =
+    sessionParam && SESSION_ID_PATTERN.test(sessionParam) ? sessionParam : null
+  const activeChatId = selectedChatId ?? linkedChatId ?? latestChatId
+  const dropLinkedSession = () => {
+    // Reads the live URL, not this render's: a callback that resolves after
+    // the user moved to another preset must not navigate back.
+    const params = new URLSearchParams(window.location.search)
+    if (!params.has(AGENT_PRESET_SESSION_QUERY_PARAM)) {
+      return
+    }
+    params.delete(AGENT_PRESET_SESSION_QUERY_PARAM)
+    const query = params.toString()
+    const path = window.location.pathname
+    router.replace(query ? `${path}?${query}` : path)
+  }
 
   const handleHistoryScopeChange = (nextScope: ChatHistoryScope) => {
     setHistoryScope(nextScope)
     setSelectedChatId(null)
+    dropLinkedSession()
   }
 
   const { createChat, createChatPending } = useCreateChat(workspaceId)
@@ -721,20 +810,25 @@ function AgentPresetChatPane({
   const effectiveModelConfig = selectedVersionId
     ? (selectedVersionConfig ?? null)
     : preset
-  const selectedModel = useMemo(
-    () =>
-      effectiveModelConfig
-        ? findEnabledModelOption(enabledModelOptions, {
-            catalogId: effectiveModelConfig.catalog_id,
-            modelProvider: effectiveModelConfig.model_provider,
-            modelName: effectiveModelConfig.model_name,
-            baseUrl: effectiveModelConfig.base_url ?? null,
-          })
-        : null,
-    [effectiveModelConfig, enabledModelOptions]
+  const inheritsDefaultModel = Boolean(
+    effectiveModelConfig?.inherit_default_model
   )
+  const selectedModel = useMemo(() => {
+    if (!effectiveModelConfig) return null
+    if (effectiveModelConfig.inherit_default_model) {
+      return defaultModelOption
+    }
+    return findEnabledModelOption(enabledModelOptions, {
+      catalogId: effectiveModelConfig.catalog_id,
+      modelProvider: effectiveModelConfig.model_provider,
+      modelName: effectiveModelConfig.model_name,
+      baseUrl: effectiveModelConfig.base_url ?? null,
+    })
+  }, [defaultModelOption, effectiveModelConfig, enabledModelOptions])
   const hasLegacyModelConfig = Boolean(
-    effectiveModelConfig?.model_provider && effectiveModelConfig.model_name
+    !inheritsDefaultModel &&
+      effectiveModelConfig?.model_provider &&
+      effectiveModelConfig.model_name
   )
 
   const modelInfo: ModelInfo | null = useMemo(() => {
@@ -744,26 +838,34 @@ function AgentPresetChatPane({
 
     const provider =
       selectedModel?.modelProvider ?? effectiveModelConfig.model_provider
+    const name = selectedModel?.modelName ?? effectiveModelConfig.model_name
+    if (!provider || !name) {
+      return null
+    }
 
     return {
-      name: selectedModel?.modelName ?? effectiveModelConfig.model_name,
+      name,
       provider,
       baseUrl: selectedModel?.baseUrl ?? effectiveModelConfig.base_url ?? null,
       iconId: selectedModel?.iconId ?? getModelProviderIconId(provider),
     }
   }, [effectiveModelConfig, selectedModel])
 
+  const modelReady = inheritsDefaultModel
+    ? isInheritedDefaultModelReady({
+        enabledModelsLoaded,
+        enabledModelsError,
+        defaultModelOption: selectedModel,
+      })
+    : !enabledModelsLoaded || selectedModel !== null || hasLegacyModelConfig
   const canStartChat = Boolean(
-    canExecuteAgents === true &&
-      preset &&
-      effectiveModelConfig &&
-      (!enabledModelsLoaded || selectedModel !== null || hasLegacyModelConfig)
+    canExecuteAgents === true && preset && effectiveModelConfig && modelReady
   )
   const shouldAutoCreateChat =
     canStartChat && !activeChatId && !chatsLoading && !createChatPending
 
   const handleCreateChat = async () => {
-    if (!preset || createChatPending || canExecuteAgents !== true) {
+    if (!preset || createChatPending || !canStartChat) {
       return
     }
 
@@ -776,6 +878,7 @@ function AgentPresetChatPane({
         agent_preset_version_id: selectedVersionId,
       })
       setSelectedChatId(newChat.id)
+      dropLinkedSession()
       await refetchChats()
     } catch (error) {
       console.error("Failed to create agent preset chat", error)
@@ -850,10 +953,25 @@ function AgentPresetChatPane({
           <div className="flex max-w-xs flex-col items-center gap-2 text-center text-xs text-muted-foreground">
             <AlertCircle className="size-5 text-amber-500" />
             <p className="text-pretty">
-              This preset no longer points at an enabled model. Select a new
-              model in the preset configuration before starting chat.
+              {inheritsDefaultModel
+                ? "This preset uses the workspace default model, which isn't configured or enabled here. Set a default model in organization agent settings before starting chat."
+                : "This preset no longer points at an enabled model. Select a new model in the preset configuration before starting chat."}
             </p>
           </div>
+        </div>
+      )
+    }
+
+    if (enabledModelsError && !modelInfo && !chat?.is_readonly) {
+      return (
+        <div className="flex h-full items-center justify-center px-4">
+          <Alert variant="destructive" className="w-full text-xs">
+            <AlertTitle>Unable to load workspace models</AlertTitle>
+            <AlertDescription>
+              {getApiErrorDetail(enabledModelsError) ??
+                "Something went wrong while fetching enabled models."}
+            </AlertDescription>
+          </Alert>
         </div>
       )
     }
@@ -873,20 +991,6 @@ function AgentPresetChatPane({
       )
     }
 
-    if (
-      !activeChatId ||
-      chatLoading ||
-      chatsLoading ||
-      !chat ||
-      (!modelInfo && !chat.is_readonly)
-    ) {
-      return (
-        <div className="flex h-full items-center justify-center">
-          <CenteredSpinner />
-        </div>
-      )
-    }
-
     if (chatError) {
       return (
         <div className="flex h-full items-center justify-center px-4">
@@ -898,6 +1002,20 @@ function AgentPresetChatPane({
                 : "We couldn't load the conversation for this agent."}
             </AlertDescription>
           </Alert>
+        </div>
+      )
+    }
+
+    if (
+      !activeChatId ||
+      chatLoading ||
+      chatsLoading ||
+      !chat ||
+      (!modelInfo && !chat.is_readonly)
+    ) {
+      return (
+        <div className="flex h-full items-center justify-center">
+          <CenteredSpinner />
         </div>
       )
     }
@@ -922,6 +1040,14 @@ function AgentPresetChatPane({
     <div className="flex h-full flex-col bg-background">
       <div className="@container/agent-preset-bar flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-5 py-1.5">
         {leading}
+        {/* Only a session no person created can be a trigger's. */}
+        {chat && "created_by" in chat && chat.created_by === null ? (
+          <StartedByTrigger
+            workspaceId={workspaceId}
+            target={{ sessionId: chat.id }}
+            className="ml-2"
+          />
+        ) : null}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {preset ? (
             <AgentPresetVersionSelect
@@ -948,7 +1074,10 @@ function AgentPresetChatPane({
                 isLoading={chatsLoading}
                 error={chatsError}
                 selectedChatId={activeChatId ?? undefined}
-                onSelectChat={(chatId) => setSelectedChatId(chatId)}
+                onSelectChat={(chatId) => {
+                  setSelectedChatId(chatId)
+                  dropLinkedSession()
+                }}
                 workspaceId={workspaceId}
                 scope={historyScope}
                 onScopeChange={handleHistoryScopeChange}
@@ -1324,6 +1453,7 @@ type AgentPresetSideTab =
   | "configuration"
   | "subagents"
   | "skills"
+  | "resources"
   | "channels"
   | "structured-output"
 
@@ -1334,6 +1464,7 @@ const AGENT_PRESET_SIDE_TABS = new Set<AgentPresetSideTab>([
   "configuration",
   "subagents",
   "skills",
+  "resources",
   "channels",
   "structured-output",
 ])
@@ -1358,12 +1489,16 @@ function getAgentPresetErrorTab(
     return "structured-output"
   }
 
-  if (errors.skills || errors.librarySkills) {
+  if (errors.skills) {
     return "skills"
   }
 
   if (errors.subagents) {
     return "subagents"
+  }
+
+  if (errors.resourceBindings) {
+    return "resources"
   }
 
   if (
@@ -1403,6 +1538,7 @@ const AGENT_PRESET_FORM_FIELD_TO_BACKEND_FIELD: Record<
   slug: "slug",
   description: "description",
   instructions: "instructions",
+  inheritDefaultModel: "inherit_default_model",
   source_id: null,
   catalog_id: "catalog_id",
   model_provider: "model_provider",
@@ -1416,7 +1552,7 @@ const AGENT_PRESET_FORM_FIELD_TO_BACKEND_FIELD: Record<
   mcpIntegrations: "mcp_integrations",
   subagents: "agents",
   skills: "skills",
-  librarySkills: "library_skills",
+  resourceBindings: "resource_bindings",
   toolApprovals: "tool_approvals",
   toolTunnels: "tool_tunnels",
   retries: "retries",
@@ -1425,12 +1561,13 @@ const AGENT_PRESET_FORM_FIELD_TO_BACKEND_FIELD: Record<
 }
 
 /**
- * Skill bindings are versioned outside `EXECUTION_FIELDS` but still cut a new
- * version, so they count as publishing changes for labelling purposes.
+ * Skill and resource bindings are versioned outside `EXECUTION_FIELDS` but
+ * still cut a new version, so they count as publishing changes for labelling.
  */
 const AGENT_PRESET_PUBLISHING_BACKEND_FIELDS: ReadonlySet<string> = new Set([
   ...AGENT_PRESET_PUBLISHING_FIELDS,
   "skills",
+  "resource_bindings",
 ])
 
 function isDirtyFormValue(value: unknown): boolean {
@@ -1482,11 +1619,24 @@ function syncFormModelSelection(
   option: EnabledModelOption,
   shouldDirty: boolean
 ) {
+  form.setValue("inheritDefaultModel", false, { shouldDirty })
   form.setValue("source_id", option.sourceId ?? "", { shouldDirty })
   form.setValue("catalog_id", option.catalogId, { shouldDirty })
   form.setValue("model_provider", option.modelProvider, { shouldDirty })
   form.setValue("model_name", option.modelName, { shouldDirty })
   form.setValue("base_url", option.baseUrl ?? "", { shouldDirty })
+}
+
+function selectWorkspaceDefaultModel(
+  form: UseFormReturn<AgentPresetFormValues>,
+  shouldDirty: boolean
+) {
+  form.setValue("inheritDefaultModel", true, { shouldDirty })
+  form.setValue("source_id", "", { shouldDirty })
+  form.setValue("catalog_id", "", { shouldDirty })
+  form.setValue("model_provider", "", { shouldDirty })
+  form.setValue("model_name", "", { shouldDirty })
+  form.setValue("base_url", "", { shouldDirty })
 }
 
 function hasSelectedStdioMcpIntegration(
@@ -1520,7 +1670,10 @@ type AgentPresetFormProps = {
   mcpLoading: boolean
   toolsLoadError: boolean
   enabledModelOptions: EnabledModelOption[]
+  defaultModelOption: EnabledModelOption | null
+  hasOrgDefault: boolean
   enabledModelsLoaded: boolean
+  enabledModelsError?: Error | null
   mcpIntegrations: MCPIntegrationRead[]
   layout?: "split" | "stacked"
   initialTab?: AgentPresetSideTab
@@ -1545,7 +1698,10 @@ function AgentPresetForm({
   mcpLoading,
   toolsLoadError,
   enabledModelOptions,
+  defaultModelOption,
+  hasOrgDefault,
   enabledModelsLoaded,
+  enabledModelsError,
   mcpIntegrations,
   layout = "split",
   initialTab = "configuration",
@@ -1645,6 +1801,7 @@ function AgentPresetForm({
   }, [form, hasStdioMcp])
 
   const watchedName = form.watch("name")
+  const inheritDefaultModel = form.watch("inheritDefaultModel")
   const catalogId = form.watch("catalog_id")
   const sourceId = form.watch("source_id")
   const modelProvider = form.watch("model_provider")
@@ -1652,17 +1809,20 @@ function AgentPresetForm({
   const baseUrl = form.watch("base_url")
   const selectedModel = useMemo(
     () =>
-      findEnabledModelOption(enabledModelOptions, {
-        catalogId,
-        sourceId,
-        modelProvider,
-        modelName,
-        baseUrl,
-      }),
+      inheritDefaultModel
+        ? null
+        : findEnabledModelOption(enabledModelOptions, {
+            catalogId,
+            sourceId,
+            modelProvider,
+            modelName,
+            baseUrl,
+          }),
     [
       baseUrl,
       catalogId,
       enabledModelOptions,
+      inheritDefaultModel,
       sourceId,
       modelName,
       modelProvider,
@@ -1680,7 +1840,7 @@ function AgentPresetForm({
   }, [form, mode, watchedName])
 
   useEffect(() => {
-    if (!enabledModelsLoaded) {
+    if (!enabledModelsLoaded || inheritDefaultModel) {
       return
     }
     if (selectedModel) {
@@ -1707,7 +1867,7 @@ function AgentPresetForm({
       form.setValue("model_name", "", { shouldDirty: false })
       form.setValue("base_url", "", { shouldDirty: false })
     }
-  }, [enabledModelsLoaded, form, preset, selectedModel])
+  }, [enabledModelsLoaded, form, inheritDefaultModel, preset, selectedModel])
 
   // Wait for entitlements so a deep link to Channels survives the first render.
   useEffect(() => {
@@ -1769,8 +1929,9 @@ function AgentPresetForm({
     form.formState.isDirty ||
     (mode === "create" &&
       Boolean(form.watch("name")) &&
-      Boolean(form.watch("model_provider")) &&
-      Boolean(form.watch("model_name")))
+      (Boolean(form.watch("inheritDefaultModel")) ||
+        (Boolean(form.watch("model_provider")) &&
+          Boolean(form.watch("model_name")))))
 
   const getDraftPayload = useCallback((): AgentPresetCreate | null => {
     try {
@@ -1953,7 +2114,9 @@ function AgentPresetForm({
         preset={preset}
         workspaceId={workspaceId}
         enabledModelOptions={enabledModelOptions}
+        defaultModelOption={defaultModelOption}
         enabledModelsLoaded={enabledModelsLoaded}
+        enabledModelsError={enabledModelsError}
         leading={modeSwitch}
         trailing={
           <>
@@ -2021,6 +2184,8 @@ function AgentPresetForm({
       mcpLoading={mcpLoading}
       toolsLoadError={toolsLoadError}
       enabledModelOptions={enabledModelOptions}
+      defaultModelOption={defaultModelOption}
+      hasOrgDefault={hasOrgDefault}
       enabledModelsLoaded={enabledModelsLoaded}
       mcpIntegrations={mcpIntegrations}
       hasStdioMcp={hasStdioMcp}
@@ -2257,6 +2422,7 @@ const RAIL_TABS = [
   { value: "tools", label: "Tools" },
   { value: "skills", label: "Skills" },
   { value: "subagents", label: "Subagents" },
+  { value: "resources", label: "Resources" },
   { value: "output", label: "Output" },
   { value: "approvals", label: "Approvals" },
 ] as const
@@ -2270,6 +2436,7 @@ type AgentPresetRailDrill =
 function tabToRailTab(tab: AgentPresetSideTab): AgentPresetRailTab {
   if (tab === "skills") return "skills"
   if (tab === "subagents") return "subagents"
+  if (tab === "resources") return "resources"
   if (tab === "structured-output") return "output"
   return "tools"
 }
@@ -2297,6 +2464,8 @@ function AgentPresetRail({
   mcpLoading,
   toolsLoadError,
   enabledModelOptions,
+  defaultModelOption,
+  hasOrgDefault,
   enabledModelsLoaded,
   mcpIntegrations,
   hasStdioMcp,
@@ -2322,6 +2491,8 @@ function AgentPresetRail({
   mcpLoading: boolean
   toolsLoadError: boolean
   enabledModelOptions: EnabledModelOption[]
+  defaultModelOption: EnabledModelOption | null
+  hasOrgDefault: boolean
   enabledModelsLoaded: boolean
   mcpIntegrations: MCPIntegrationRead[]
   hasStdioMcp: boolean
@@ -2335,6 +2506,19 @@ function AgentPresetRail({
   readOnly?: boolean
 }) {
   const subagents = useWatch({ control: form.control, name: "subagents" })
+  const resourceBindings = useWatch({
+    control: form.control,
+    name: "resourceBindings",
+  })
+  const toolApprovals = useWatch({
+    control: form.control,
+    name: "toolApprovals",
+  })
+  const skills = useWatch({ control: form.control, name: "skills" })
+  // Saved skill resources, limited to skills still attached in the form.
+  const attachedSkillBindings = (preset?.skill_resource_bindings ?? []).filter(
+    (binding) => skills?.some((skill) => skill.skillId === binding.skill_id)
+  )
   const { hasEntitlement } = useEntitlements()
   // Approver policy is enterprise; tool approvals themselves stay open.
   const approversEnabled = hasEntitlement("rbac_addons")
@@ -2349,18 +2533,8 @@ function AgentPresetRail({
   const packageSkillIds = readOnly
     ? (getManaged("agent_preset", preset?.id)?.package_skill_ids ?? [])
     : []
-  const savedSkillIds = preset
-    ? (preset.skills ?? []).map((skill) => skill.skill_id)
-    : undefined
   // The root list and the group drill-in share one live policy.
-  const toolPolicy = useLiveToolPolicy({
-    workspaceId,
-    form,
-    savedSkillIds,
-    savedNamespaces: preset?.namespaces,
-    savedSkillActions: preset?.tool_policy?.skill_actions,
-    maxTools: preset?.tool_policy?.max_tools,
-  })
+  const toolPolicy = useLiveToolPolicy({ workspaceId, form, preset })
   const { groups: channelTools, failedPlugins: failedChannelPlugins } =
     useAgentPresetChannelTools(workspaceId, preset?.id)
   const back = () => onDrillChange(null)
@@ -2440,6 +2614,7 @@ function AgentPresetRail({
                       isSaving={isSaving}
                       maxTools={toolPolicy.maxTools}
                       skillActions={toolPolicy.skillActions}
+                      resourceToolCount={toolPolicy.resourceToolCount}
                       channelTools={channelTools}
                       onEmptied={back}
                     />
@@ -2470,16 +2645,15 @@ function AgentPresetRail({
                       form={form}
                       isSaving={isSaving}
                       enabledModelOptions={enabledModelOptions}
+                      defaultModelOption={defaultModelOption}
+                      hasOrgDefault={hasOrgDefault}
                       enabledModelsLoaded={enabledModelsLoaded}
                       hasStdioMcp={hasStdioMcp}
                       onOpenOutput={() => onTabChange("output")}
                     />
                     <AgentPresetConfigurationPanel
                       workspaceId={workspaceId}
-                      savedSkillIds={savedSkillIds}
-                      maxTools={preset?.tool_policy?.max_tools}
-                      savedSkillActions={preset?.tool_policy?.skill_actions}
-                      savedNamespaces={preset?.namespaces}
+                      preset={preset}
                       form={form}
                       isSaving={isSaving}
                       registryActions={registryActions}
@@ -2522,6 +2696,28 @@ function AgentPresetRail({
                     />
                   </ReadOnlyFieldset>
                 </TabsContent>
+                <TabsContent value="resources" className="mt-0">
+                  <ReadOnlyFieldset readOnly={readOnly}>
+                    <AgentPresetResourcesPanel
+                      workspaceId={workspaceId}
+                      value={resourceBindings ?? []}
+                      onChange={(next) =>
+                        form.setValue("resourceBindings", next, {
+                          shouldDirty: true,
+                        })
+                      }
+                      isSaving={isSaving}
+                      savedBindings={preset?.resource_bindings}
+                      skillBindings={attachedSkillBindings}
+                      toolApprovals={toolApprovals ?? []}
+                      onToolApprovalsChange={(next) =>
+                        form.setValue("toolApprovals", next, {
+                          shouldDirty: true,
+                        })
+                      }
+                    />
+                  </ReadOnlyFieldset>
+                </TabsContent>
                 <TabsContent value="output" className="mt-0">
                   <ReadOnlyFieldset readOnly={readOnly}>
                     <AgentPresetStructuredOutputPanel
@@ -2553,6 +2749,8 @@ function AgentPresetSettingsRows({
   form,
   isSaving,
   enabledModelOptions,
+  defaultModelOption,
+  hasOrgDefault,
   enabledModelsLoaded,
   hasStdioMcp,
   onOpenOutput,
@@ -2560,10 +2758,22 @@ function AgentPresetSettingsRows({
   form: UseFormReturn<AgentPresetFormValues>
   isSaving: boolean
   enabledModelOptions: EnabledModelOption[]
+  defaultModelOption: EnabledModelOption | null
+  hasOrgDefault: boolean
   enabledModelsLoaded: boolean
   hasStdioMcp: boolean
   onOpenOutput: () => void
 }) {
+  const inheritDefaultModel = useWatch({
+    control: form.control,
+    name: "inheritDefaultModel",
+  })
+  const builtinContentPackEnabled = useBuiltinContentPackEnabled()
+  const allowWorkspaceDefault = canOfferWorkspaceDefaultModel({
+    builtinContentPackEnabled,
+    savedInheritsDefaultModel:
+      form.formState.defaultValues?.inheritDefaultModel === true,
+  })
   const catalogId = useWatch({ control: form.control, name: "catalog_id" })
   const sourceId = useWatch({ control: form.control, name: "source_id" })
   const modelProvider = useWatch({
@@ -2619,6 +2829,13 @@ function AgentPresetSettingsRows({
         <AgentModelCombobox
           options={enabledModelOptions}
           value={{ catalogId, sourceId, modelProvider, modelName, baseUrl }}
+          allowWorkspaceDefault={allowWorkspaceDefault}
+          inheritDefaultModel={inheritDefaultModel}
+          defaultModelOption={defaultModelOption}
+          hasOrgDefault={hasOrgDefault}
+          onSelectWorkspaceDefault={() =>
+            selectWorkspaceDefaultModel(form, true)
+          }
           onChange={(option) => {
             form.setValue("model_name", option.modelName, {
               shouldDirty: true,
@@ -2626,7 +2843,7 @@ function AgentPresetSettingsRows({
             syncFormModelSelection(form, option, true)
           }}
           loaded={enabledModelsLoaded}
-          disabled={isSaving || enabledModelOptions.length === 0}
+          disabled={isSaving}
           placeholder={
             enabledModelOptions.length ? "Select a model" : "No enabled models"
           }
@@ -2838,6 +3055,7 @@ const OUTPUT_PRIMITIVES: Array<{ value: AgentOutputPrimitive; label: string }> =
     { value: "bool", label: "Boolean" },
   ]
 
+/** Label and detail of the configured output type. */
 function describeOutput(
   kind: AgentPresetFormValues["outputTypeKind"],
   dataType: string | undefined,
@@ -2869,79 +3087,10 @@ function describeOutput(
   }
 }
 
-/**
- * Tool limit and skill-provided tools for the current draft: saved values while
- * skills and namespace filters are unchanged, a server preview otherwise.
- */
-function useLiveToolPolicy({
-  workspaceId,
-  form,
-  savedSkillIds,
-  savedNamespaces,
-  savedSkillActions,
-  maxTools,
-}: {
-  workspaceId: string
-  form: UseFormReturn<AgentPresetFormValues>
-  savedSkillIds?: string[]
-  savedNamespaces?: string[] | null
-  savedSkillActions?: string[] | null
-  maxTools?: number | null
-}): { skillActions?: string[] | null; maxTools?: number | null } {
-  const skills = useWatch({ control: form.control, name: "skills" })
-  const namespaces = useWatch({ control: form.control, name: "namespaces" })
-  const selectedMcpIntegrations = useWatch({
-    control: form.control,
-    name: "mcpIntegrations",
-  })
-  const skillIds = [
-    ...new Set(skills.map((skill) => skill.skillId).filter(Boolean)),
-  ].sort()
-  const savedIds = [...new Set(savedSkillIds?.filter(Boolean))].sort()
-  const skillsChanged =
-    savedSkillIds === undefined ||
-    skillIds.length !== savedIds.length ||
-    skillIds.some((id, index) => id !== savedIds[index])
-  const namespaceFilters = [...new Set(namespaces)].sort()
-  const savedFilters = [...new Set(savedNamespaces)].sort()
-  const namespacesChanged =
-    namespaceFilters.length !== savedFilters.length ||
-    namespaceFilters.some(
-      (namespace, index) => namespace !== savedFilters[index]
-    )
-  const policyChanged = skillsChanged || namespacesChanged
-  const previewEnabled =
-    savedSkillIds === undefined || (policyChanged && skillIds.length > 0)
-  const { data: preview, isError: previewFailed } =
-    useAgentPresetToolPolicyPreview(
-      workspaceId,
-      {
-        actions: [],
-        namespaces,
-        mcp_integrations: selectedMcpIntegrations,
-        skill_ids: skillIds,
-        tool_approvals: {},
-      },
-      { enabled: previewEnabled }
-    )
-  let skillActions = savedSkillActions
-  if (policyChanged) {
-    skillActions =
-      previewEnabled && !previewFailed ? preview?.skill_actions : undefined
-  }
-  return {
-    skillActions,
-    maxTools:
-      maxTools ??
-      (savedSkillIds === undefined ? preview?.max_tools : undefined),
-  }
-}
-
 /** Configure tools, previewing skill-granted tools from the current form. */
 export function AgentPresetConfigurationPanel({
   workspaceId,
-  savedSkillIds,
-  savedNamespaces,
+  preset,
   form,
   isSaving,
   registryActions,
@@ -2949,15 +3098,12 @@ export function AgentPresetConfigurationPanel({
   mcpLoading,
   toolsLoadError,
   mcpIntegrations,
-  maxTools,
-  savedSkillActions,
   channelTools,
   failedChannelPlugins,
   onOpenGroup,
 }: {
   workspaceId: string
-  savedSkillIds?: string[]
-  savedNamespaces?: string[] | null
+  preset?: AgentPresetRead | null
   form: UseFormReturn<AgentPresetFormValues>
   isSaving: boolean
   registryActions?: RegistryActionReadMinimal[]
@@ -2965,20 +3111,11 @@ export function AgentPresetConfigurationPanel({
   mcpLoading: boolean
   toolsLoadError: boolean
   mcpIntegrations: MCPIntegrationRead[]
-  maxTools?: number | null
-  savedSkillActions?: string[] | null
   channelTools?: AgentPresetChannelToolGroup[]
   failedChannelPlugins?: string[]
   onOpenGroup: (groupKey: string, title: string) => void
 }) {
-  const policy = useLiveToolPolicy({
-    workspaceId,
-    form,
-    savedSkillIds,
-    savedNamespaces,
-    savedSkillActions,
-    maxTools,
-  })
+  const policy = useLiveToolPolicy({ workspaceId, form, preset })
   return (
     <AgentPresetRailTools
       registryActions={registryActions}
@@ -2989,6 +3126,7 @@ export function AgentPresetConfigurationPanel({
       isSaving={isSaving}
       maxTools={policy.maxTools}
       skillActions={policy.skillActions}
+      resourceToolCount={policy.resourceToolCount}
       channelTools={channelTools}
       failedChannelPlugins={failedChannelPlugins}
       onOpenGroup={onOpenGroup}
@@ -3128,7 +3266,11 @@ export function AgentPresetSubagentsPanel({
             >
               {presetName}
             </span>
-            {preset?.model_name ? (
+            {preset?.inherit_default_model ? (
+              <span className="shrink-0 text-xs text-muted-foreground">
+                Workspace default
+              </span>
+            ) : preset?.model_name ? (
               <span className="shrink-0 text-xs text-muted-foreground">
                 {preset.model_name}
               </span>
@@ -3285,7 +3427,11 @@ export function AgentPresetSubagentDetail({
           {presetSlug}
         </span>
         <span className="flex-1" />
-        {preset?.model_name ? (
+        {preset?.inherit_default_model ? (
+          <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+            Workspace default
+          </span>
+        ) : preset?.model_name && preset?.model_provider ? (
           <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
             <ProviderIcon
               providerId={getModelProviderIconId(preset.model_provider)}
@@ -3415,25 +3561,7 @@ export function AgentPresetSkillsPanel({
 }) {
   const [isPickerOpen, setIsPickerOpen] = useState(false)
   const selectedSkills = form.watch("skills")
-  const selectedLibrarySkills = form.watch("librarySkills")
   const { skills, skillsLoading, skillsError } = useSkills(workspaceId)
-  const { librarySkills, librarySkillsIsLoading, librarySkillsError } =
-    useSkillLibrary(workspaceId)
-  const librarySkillsBySlug = useMemo(
-    () => new Map((librarySkills ?? []).map((skill) => [skill.slug, skill])),
-    [librarySkills]
-  )
-  const availableLibrarySkillsToAdd = useMemo(
-    () =>
-      (librarySkills ?? [])
-        .filter(
-          (skill) =>
-            skill.installed &&
-            !(selectedLibrarySkills ?? []).includes(skill.slug)
-        )
-        .sort((a, b) => a.slug.localeCompare(b.slug)),
-    [librarySkills, selectedLibrarySkills]
-  )
   const attachedSkillIds = useMemo(
     () => new Set((selectedSkills ?? []).map((binding) => binding.skillId)),
     [selectedSkills]
@@ -3446,12 +3574,7 @@ export function AgentPresetSkillsPanel({
     [attachedSkillIds, skills]
   )
   let addSkillDisabledReason: string | null = null
-  if (
-    !skillsLoading &&
-    !skillsError &&
-    availableSkillsToAdd.length === 0 &&
-    availableLibrarySkillsToAdd.length === 0
-  ) {
+  if (!skillsLoading && !skillsError && availableSkillsToAdd.length === 0) {
     if (!skills?.length) {
       addSkillDisabledReason = "No skills in this workspace yet"
     } else if (skills.some((skill) => !attachedSkillIds.has(skill.id))) {
@@ -3467,48 +3590,19 @@ export function AgentPresetSkillsPanel({
     setIsPickerOpen(false)
   }
 
-  function setLibrarySkills(slugs: string[]) {
-    form.setValue("librarySkills", slugs, { shouldDirty: true })
-  }
-
-  function handleAddLibrarySkill(slug: string) {
-    setLibrarySkills(
-      [...new Set([...(selectedLibrarySkills ?? []), slug])].sort((a, b) =>
-        a.localeCompare(b)
-      )
-    )
-    setIsPickerOpen(false)
-  }
-
-  function handleRemoveLibrarySkill(slug: string) {
-    setLibrarySkills(
-      (selectedLibrarySkills ?? []).filter((selected) => selected !== slug)
-    )
-  }
-
-  const attachedLibrarySkills = selectedLibrarySkills ?? []
-  const attachedCount = skillFields.length + attachedLibrarySkills.length
+  const attachedCount = skillFields.length
 
   function renderSkills() {
-    // Workspace and library requests fail and load independently.
-    const alerts = [
-      { error: skillsError, title: "Unable to load workspace skills" },
-      {
-        error: librarySkillsError,
-        title: "Unable to load the Tracecat library",
-      },
-    ].map(({ error, title }) =>
-      error ? (
-        <Alert key={title} variant="destructive" className="my-2">
-          <AlertCircle className="size-4" />
-          <AlertTitle>{title}</AlertTitle>
-          <AlertDescription>
-            {getApiErrorDetail(error) ?? "Please try again."}
-          </AlertDescription>
-        </Alert>
-      ) : null
-    )
-    if (skillsLoading || librarySkillsIsLoading) {
+    const alerts = skillsError ? (
+      <Alert variant="destructive" className="my-2">
+        <AlertCircle className="size-4" />
+        <AlertTitle>Unable to load workspace skills</AlertTitle>
+        <AlertDescription>
+          {getApiErrorDetail(skillsError) ?? "Please try again."}
+        </AlertDescription>
+      </Alert>
+    ) : null
+    if (skillsLoading) {
       return (
         <>
           {alerts}
@@ -3549,16 +3643,6 @@ export function AgentPresetSkillsPanel({
                 onRemove={onRemoveSkillBinding}
               />
             ))}
-        {attachedLibrarySkills.map((slug) => (
-          <AgentPresetLibrarySkillRow
-            key={slug}
-            slug={slug}
-            skill={librarySkillsBySlug.get(slug)}
-            workspaceId={workspaceId}
-            isSaving={isSaving}
-            onRemove={handleRemoveLibrarySkill}
-          />
-        ))}
       </>
     )
   }
@@ -3571,10 +3655,7 @@ export function AgentPresetSkillsPanel({
         addLabel="Add skill"
         onAdd={() => setIsPickerOpen(true)}
         addDisabled={
-          isSaving ||
-          skillsLoading ||
-          (availableSkillsToAdd.length === 0 &&
-            availableLibrarySkillsToAdd.length === 0)
+          isSaving || skillsLoading || availableSkillsToAdd.length === 0
         }
         addDisabledReason={addSkillDisabledReason}
       />
@@ -3603,94 +3684,9 @@ export function AgentPresetSkillsPanel({
               </CommandItem>
             ))}
           </CommandGroup>
-          {availableLibrarySkillsToAdd.length > 0 ? (
-            <CommandGroup heading="Tracecat library">
-              {availableLibrarySkillsToAdd.map((skill) => (
-                <CommandItem
-                  key={skill.slug}
-                  value={`library ${skill.slug} ${skill.description ?? ""}`}
-                  disabled={isSaving}
-                  onSelect={() => handleAddLibrarySkill(skill.slug)}
-                >
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span>{skill.slug}</span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {skill.description?.trim() || skill.slug}
-                    </span>
-                  </div>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          ) : null}
         </CommandList>
       </CommandDialog>
     </section>
-  )
-}
-
-function AgentPresetLibrarySkillRow({
-  slug,
-  skill,
-  workspaceId,
-  isSaving,
-  onRemove,
-}: {
-  slug: string
-  skill?: LibrarySkillRead
-  workspaceId: string
-  isSaving: boolean
-  onRemove: (slug: string) => void
-}) {
-  const source = skill?.source ?? null
-  const group = source?.group
-  const providerSlug = libraryProviderSlug(
-    group ?? source?.provider ?? "Tracecat"
-  )
-  const description = skill?.description?.trim()
-  return (
-    <div className={RAIL_LIST_ROW}>
-      <SkillLibraryProviderIcon
-        providerSlug={providerSlug}
-        className="size-5 shrink-0 p-0.5"
-      />
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <HoverCard>
-          <HoverCardTrigger asChild>
-            <Link
-              href={librarySkillPath(workspaceId, { slug, source })}
-              className="max-w-full truncate rounded-sm font-mono text-[12.5px] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {slug}
-            </Link>
-          </HoverCardTrigger>
-          {description ? (
-            <HoverCardContent
-              align="start"
-              className="w-96 max-w-[calc(100vw-2rem)] space-y-1 p-3 text-xs shadow-none"
-            >
-              <p className="font-medium">{slug}</p>
-              <p className="text-muted-foreground">{description}</p>
-            </HoverCardContent>
-          ) : null}
-        </HoverCard>
-        <span className="shrink-0 truncate text-xs text-muted-foreground">
-          {group ?? source?.provider ?? "Tracecat library"}
-        </span>
-      </div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className={RAIL_REMOVE_BUTTON}
-        onClick={() => onRemove(slug)}
-        disabled={isSaving}
-        aria-label={`Remove ${slug}`}
-      >
-        <X className="size-3" />
-      </Button>
-    </div>
   )
 }
 
@@ -4084,10 +4080,11 @@ function presetToFormValues(preset: AgentPresetRead): AgentPresetFormValues {
     slug: preset.slug,
     description: preset.description ?? "",
     instructions: preset.instructions ?? "",
+    inheritDefaultModel: Boolean(preset.inherit_default_model),
     source_id: "",
     catalog_id: preset.catalog_id ?? "",
-    model_provider: preset.model_provider,
-    model_name: preset.model_name,
+    model_provider: preset.model_provider ?? "",
+    model_name: preset.model_name ?? "",
     base_url: preset.base_url ?? "",
     outputTypeKind: outputType
       ? typeof outputType === "string"
@@ -4118,7 +4115,16 @@ function presetToFormValues(preset: AgentPresetRead): AgentPresetFormValues {
           skillId: binding.skill_id,
         })
       ) ?? [],
-    librarySkills: preset.library_skills ?? [],
+    resourceBindings:
+      preset.resource_bindings?.map(
+        (binding): ResourceBindingFormValue => ({
+          kind: binding.kind,
+          resourceId: binding.resource_id,
+          access: binding.access,
+          // Null when the viewer cannot read the resource.
+          name: binding.name ?? "",
+        })
+      ) ?? [],
     retries: preset.retries ?? DEFAULT_RETRIES,
     enableThinking: preset.enable_thinking ?? true,
     enableInternetAccess: preset.enable_internet_access ?? false,
@@ -4147,10 +4153,19 @@ export function formValuesToPayload(
       values.instructions && values.instructions.trim().length > 0
         ? values.instructions
         : null,
-    model_name: values.model_name.trim(),
-    model_provider: values.model_provider.trim(),
-    catalog_id: values.catalog_id ? values.catalog_id : null,
-    base_url: normalizeOptional(values.base_url),
+    inherit_default_model: values.inheritDefaultModel,
+    model_name: values.inheritDefaultModel ? null : values.model_name.trim(),
+    model_provider: values.inheritDefaultModel
+      ? null
+      : values.model_provider.trim(),
+    catalog_id: values.inheritDefaultModel
+      ? null
+      : values.catalog_id
+        ? values.catalog_id
+        : null,
+    base_url: values.inheritDefaultModel
+      ? null
+      : normalizeOptional(values.base_url),
     output_type: outputType ?? null,
     actions: values.actions.length > 0 ? values.actions : null,
     namespaces: values.namespaces.length > 0 ? values.namespaces : null,
@@ -4160,8 +4175,11 @@ export function formValuesToPayload(
     skills: values.skills.map((binding) => ({
       skill_id: binding.skillId,
     })),
-    library_skills:
-      values.librarySkills.length > 0 ? values.librarySkills : null,
+    resource_bindings: values.resourceBindings.map((binding) => ({
+      kind: binding.kind,
+      resource_id: binding.resourceId,
+      access: binding.access,
+    })),
     tool_approvals: toToolApprovalMap(values.toolApprovals),
     tool_tunnels:
       Object.keys(values.toolTunnels).length > 0 ? values.toolTunnels : null,

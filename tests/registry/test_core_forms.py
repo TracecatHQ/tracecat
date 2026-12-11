@@ -113,7 +113,7 @@ async def test_action_is_gated_and_calls_its_exact_internal_route(
     # The decorator stores its arguments under a mangled-looking name, so
     # plain attribute access is not possible.
     registered = getattr(action, "__tracecat_udf_kwargs")
-    assert getattr(action, "__tracecat_udf_key") == f"core.forms.{action.__name__}"
+    assert getattr(action, "__tracecat_udf_key") == f"core.forms.{action.__name__}"  # ty: ignore[missing-attribute]
     assert registered["required_entitlements"] == ["forms"]
 
     result = await action(**arguments)

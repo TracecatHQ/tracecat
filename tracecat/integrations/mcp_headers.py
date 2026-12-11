@@ -71,7 +71,7 @@ async def _resolve_mcp_header_values(
         role=role,
         secrets=collected.secrets,
         environment=DEFAULT_SECRETS_ENVIRONMENT,
-    ) as sandbox:
+    ) as sandbox:  # ty: ignore[invalid-context-manager]
         secrets = sandbox.secrets.copy()
 
     variables = {}

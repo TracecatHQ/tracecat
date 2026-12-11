@@ -12,6 +12,7 @@ import pytest
 import sentry_sdk
 from asyncpg.exceptions import (
     CharacterNotInRepertoireError,
+    ConnectionDoesNotExistError,
     StringDataRightTruncationError,
     UndefinedColumnError,
 )
@@ -27,7 +28,7 @@ from sentry_sdk.integrations.atexit import AtexitIntegration
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
 from sentry_sdk.transport import Transport
-from sentry_sdk.types import Event, Hint
+from sentry_sdk.types import Event
 from sqlalchemy import create_engine
 from sqlalchemy.exc import (
     DBAPIError,
@@ -346,7 +347,7 @@ def test_sentry_contexts_are_filtered_by_context_and_field() -> None:
         },
     )
 
-    sanitized = _sanitize_platform_event(event, cast(Hint, {}))
+    sanitized = _sanitize_platform_event(event, {})
 
     assert sanitized is not None
     assert "contexts" in sanitized
@@ -415,7 +416,7 @@ def test_sentry_event_allowlist_drops_unknown_payload_fields() -> None:
         },
     )
 
-    sanitized = _sanitize_platform_event(event, cast(Hint, {}))
+    sanitized = _sanitize_platform_event(event, {})
 
     assert sanitized is not None
     assert sanitized is not event
@@ -1335,6 +1336,48 @@ def test_temporal_rpc_errors_page_unless_deadline_exceeded(
 
 
 @pytest.mark.parametrize("component", ["api", "action_gateway"])
+def test_lost_database_connection_is_low_priority(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    component: str,
+) -> None:
+    events: list[Event] = request.getfixturevalue(
+        "api_sentry_events" if component == "api" else "executor_sentry_events"
+    )
+    if component == "api":
+        app = FastAPI()
+        app.add_exception_handler(Exception, generic_exception_handler)
+        app.add_exception_handler(DBAPIError, database_exception_handler)
+    else:
+        monkeypatch.setattr(
+            gateway_module, "_include_internal_routers", lambda app: None
+        )
+        app = gateway_module.create_app()
+        app.dependency_overrides[gateway_module.enforce_agent_script_gateway_access] = (
+            lambda: None
+        )
+
+    async def get_case() -> None:
+        raise DBAPIError(
+            _SENSITIVE_VALUE, {}, ConnectionDoesNotExistError(_SENSITIVE_VALUE)
+        )
+
+    app.add_api_route("/cases", get_case)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/cases")
+    sentry_sdk.flush()
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "db_connection_lost"
+    [event] = events
+    assert "tags" in event
+    assert event["tags"][SentryTag.ALERT_PRIORITY.value] == AlertPriority.LOW
+    assert event.get("level") == "warning"
+    assert event.get("fingerprint") == ["tracecat-api-triage-v1", "{{ default }}"]
+    assert _SENSITIVE_VALUE not in json.dumps(event)
+
+
+@pytest.mark.parametrize("component", ["api", "action_gateway"])
 def test_request_trace_survives_span_unwind(
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
@@ -1505,7 +1548,7 @@ async def test_activity_capture_preserves_source_stack_across_temporal_transport
     del workflow_runtime
     environment = ActivityEnvironment()
     environment.info = replace(
-        environment.info, activity_type="execute_action", attempt=2
+        environment.info, activity_type="execute_action", attempt=5
     )
     classification = agent_executor_unclassified(RuntimeError())
 
@@ -1537,7 +1580,8 @@ async def test_activity_capture_preserves_source_stack_across_temporal_transport
     assert "tags" in event
     assert "exception" in event
     assert event["tags"]["tracecat.capture.boundary"] == "activity"
-    assert event["tags"][SentryTag.ACTIVITY_ATTEMPT.value] == "2"
+    assert event["tags"][SentryTag.ACTIVITY_ATTEMPT.value] == "5"
+    assert event["tags"][SentryTag.RETRY_SUSTAINED.value] == "true"
     assert _SENSITIVE_VALUE not in json.dumps(event)
     assert any(
         frame["function"] == "source_failure"
@@ -1596,7 +1640,7 @@ def test_activity_attempts_share_group_but_different_roots_do_not(
 ) -> None:
     environment = ActivityEnvironment()
     classification = agent_executor_unclassified()
-    for attempt in (1, 2):
+    for attempt in (1, 5):
         environment.info = replace(environment.info, attempt=attempt)
         environment.run(capture_activity_failure, RuntimeError(), classification)
     environment.run(capture_activity_failure, OSError(), classification)
@@ -1604,6 +1648,128 @@ def test_activity_attempts_share_group_but_different_roots_do_not(
     assert len(fingerprints) == 3
     assert fingerprints[0] == fingerprints[1]
     assert fingerprints[0] != fingerprints[2]
+
+
+def test_activity_capture_emits_only_at_milestone_attempts_with_sustained_tag(
+    sentry_events: list[Event],
+) -> None:
+    environment = ActivityEnvironment()
+    classification = agent_executor_unclassified()
+    captures: dict[int, object] = {}
+
+    for attempt in (1, 2, 5, 6, 20, 21):
+        environment.info = replace(
+            environment.info, activity_type="prepare_agent_run", attempt=attempt
+        )
+        captures[attempt] = environment.run(
+            capture_activity_failure, RuntimeError(_SENSITIVE_VALUE), classification
+        )
+    sentry_sdk.flush()
+
+    assert captures[1] is not None
+    assert captures[2] is None
+    assert captures[5] is not None
+    assert captures[6] is None
+    assert captures[20] is not None
+    assert captures[21] is None
+    assert len(sentry_events) == 3
+    assert [
+        (
+            event["tags"][SentryTag.ACTIVITY_ATTEMPT.value],
+            event["tags"][SentryTag.RETRY_SUSTAINED.value],
+        )
+        for event in sentry_events
+        if "tags" in event
+    ] == [
+        ("1", "false"),
+        ("5", "true"),
+        ("20", "true"),
+    ]
+    assert all(_SENSITIVE_VALUE not in json.dumps(event) for event in sentry_events)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("attempt", [1, 2, 6, 25])
+async def test_terminal_platform_capture_fires_regardless_of_attempt(
+    sentry_events: list[Event],
+    workflow_runtime: _WorkflowInfo,
+    attempt: int,
+) -> None:
+    del workflow_runtime
+    environment = ActivityEnvironment()
+    environment.info = replace(
+        environment.info, activity_type="prepare_agent_run", attempt=attempt
+    )
+    classification = agent_executor_unclassified(RuntimeError())
+
+    async def failing_activity() -> None:
+        with activity_error_boundary(lambda _: classification):
+            raise RuntimeError(_SENSITIVE_VALUE)
+
+    with pytest.raises(ApplicationError) as raised:
+        await environment.run(failing_activity)
+
+    activity_event_count = 1 if attempt == 1 else 0
+    assert len(sentry_events) == activity_event_count
+    capture = extract_error_capture(raised.value, classification)
+    assert (capture is not None) is (attempt == 1)
+
+    attribution = _RuntimeErrorAttributionWorkflowInterceptor(
+        _RaisingInbound(raised.value)
+    )
+    with pytest.raises(ApplicationError):
+        await attribution.execute_workflow(_workflow_input())
+    sentry_sdk.flush()
+
+    assert len(sentry_events) == activity_event_count + 1
+    terminal_event = sentry_events[-1]
+    assert terminal_event.get("fingerprint") == [
+        "tracecat-runtime-v1",
+        classification.kind.value,
+        "{{ default }}",
+    ]
+    assert "tags" in terminal_event
+    assert terminal_event["tags"] == {
+        SentryTag.ALERT_PRIORITY.value: "urgent",
+        SentryTag.SERVICE_NAME.value: "worker",
+        SentryTag.WORKFLOW_ATTEMPT.value: "1",
+        SentryTag.WORKFLOW_TYPE.value: "DSLWorkflow",
+        SentryTag.ERROR_CAUSE_TYPE.value: "RuntimeError",
+        SentryTag.ERROR_KIND.value: classification.kind.value,
+        SentryTag.ERROR_OWNER.value: "platform",
+        SentryTag.ERROR_RETRY_DISPOSITION.value: classification.retry_disposition.value,
+        SentryTag.TRIGGER_TYPE.value: "manual",
+    }
+    assert "contexts" in terminal_event
+    expected_workflow_context: dict[str, object] = {
+        "attempt": 1,
+        "run_id": "00000000-0000-4000-8000-000000000001",
+        "trigger_type": "manual",
+        "type": "DSLWorkflow",
+    }
+    if capture is not None:
+        expected_workflow_context["source_event_id"] = capture.event_id
+    assert terminal_event["contexts"]["tracecat_workflow"] == expected_workflow_context
+    assert _SENSITIVE_VALUE not in json.dumps(terminal_event)
+
+    capture_platform_failure(
+        RuntimeError(_SENSITIVE_VALUE),
+        classification,
+        WorkflowFailureEventContext(
+            run_id="00000000-0000-4000-8000-000000000001",
+            workflow_type="DSLWorkflow",
+            attempt=attempt,
+            trigger_type="manual",
+        ),
+    )
+    sentry_sdk.flush()
+    assert len(sentry_events) == activity_event_count + 2
+    direct_terminal_event = sentry_events[-1]
+    assert "tags" in direct_terminal_event
+    assert direct_terminal_event["tags"][SentryTag.WORKFLOW_ATTEMPT.value] == str(
+        attempt
+    )
+    assert _SENSITIVE_VALUE not in json.dumps(direct_terminal_event)
 
 
 def test_activity_receipt_deduplicates_only_matching_source(
@@ -1742,6 +1908,7 @@ async def test_proxy_source_capture_keeps_safe_origin_and_receipt(
                 {
                     "method": "POST",
                     "path": "/v1/messages",
+                    "route_path": "/v1/messages",
                     "headers": {"Authorization": _SENSITIVE_VALUE},
                     "body": b"{}",
                 },
@@ -1816,7 +1983,7 @@ async def test_proxy_body_failure_preserves_source_diagnostics_unless_stopping(
             },
             body_chunks=body(),
             method="POST",
-            path="/v1/messages",
+            route_path="/v1/messages",
             diagnostic_factory=lambda: diagnostic,
         )
 

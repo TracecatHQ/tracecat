@@ -98,10 +98,12 @@ export interface AgentPresetSkillEntry {
 export interface AgentPresetDocumentInput {
   /** Instructions body, rendered as `instructions.md`. */
   instructions: string
-  /** Model provider id. */
-  modelProvider: string
-  /** Model name. */
-  modelName: string
+  /** Whether the preset resolves the workspace/org default model at run time. */
+  inheritDefaultModel: boolean
+  /** Model provider id, or null when inheriting the default model. */
+  modelProvider: string | null
+  /** Model name, or null when inheriting the default model. */
+  modelName: string | null
   /** Custom base URL, or null. */
   baseUrl: string | null
   /** Model catalog id, or null. */
@@ -122,8 +124,6 @@ export interface AgentPresetDocumentInput {
   subagents: AgentPresetSubagentEntry[]
   /** Attached skills with their version pins, sorted by name then version. */
   skills: AgentPresetSkillEntry[]
-  /** Attached Tracecat library skill slugs, deduplicated and sorted. */
-  librarySkills: string[]
   /** Retry budget. */
   retries: number
   /** Whether extended thinking is enabled. */
@@ -289,8 +289,9 @@ function agentPresetExecutionFieldsToDocumentInput(
 
   return {
     instructions: fields.instructions ?? "",
-    modelProvider: fields.model_provider,
-    modelName: fields.model_name,
+    inheritDefaultModel: Boolean(fields.inherit_default_model),
+    modelProvider: fields.model_provider ?? null,
+    modelName: fields.model_name ?? null,
     baseUrl: fields.base_url ?? null,
     catalogId: fields.catalog_id ?? null,
     outputType: normalizeOutputType(fields.output_type),
@@ -301,7 +302,6 @@ function agentPresetExecutionFieldsToDocumentInput(
     toolTunnels: normalizeToolTunnels(fields.tool_tunnels),
     subagents,
     skills: normalizeSkills(skillBindings, skillNamesById),
-    librarySkills: sortStrings([...new Set(fields.library_skills ?? [])]),
     // `form.getValues()` returns raw input and `retries` is a `z.coerce.number()`
     // field, so mid-edit it can still be the string "3".
     retries: Number(fields.retries ?? DEFAULT_RETRIES),
@@ -404,6 +404,7 @@ export function buildAgentPresetVirtualFiles(input: AgentPresetDocumentInput): {
 } {
   const config = {
     model: {
+      inherit_default: input.inheritDefaultModel,
       provider: input.modelProvider,
       name: input.modelName,
       base_url: input.baseUrl,
@@ -433,7 +434,6 @@ export function buildAgentPresetVirtualFiles(input: AgentPresetDocumentInput): {
       name: skill.name,
       version: skill.version,
     })),
-    library_skills: input.librarySkills,
     runtime: {
       retries: input.retries,
       enable_thinking: input.enableThinking,

@@ -113,7 +113,7 @@ def test_outlook_delegated_setup_instructions_cover_shared_mailboxes() -> None:
 def test_product_setup_instructions_cover_national_cloud_audiences(
     provider_class: type,
 ) -> None:
-    instructions = provider_class.metadata.setup_instructions
+    instructions = provider_class.metadata.setup_instructions  # ty: ignore[missing-attribute]
     assert instructions is not None
     assert "graph.microsoft.us" in instructions
     assert "dod-graph.microsoft.us" in instructions

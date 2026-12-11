@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from github.GithubException import GithubException, RateLimitExceededException
 from pydantic import BaseModel, ConfigDict, Field
 
 from tracecat.exceptions import TracecatValidationError
 from tracecat.vcs.bitbucket.types import BitbucketTag
 from tracecat.vcs.github.types import GitHubRefTarget
 from tracecat.vcs.gitlab.types import GitLabCommit, GitLabTag
+
+if TYPE_CHECKING:
+    from github.GithubException import GithubException
 
 TAG_PAGE_MAX = 100
 """Largest tag page requested from any provider in one call."""
@@ -133,6 +136,9 @@ def github_upstream_status(error: GithubException) -> int:
     as 403s that PyGithub raises as ``RateLimitExceededException``. Both are
     reported as 429 so callers see an upstream limit, not a bad request.
     """
+    # Lazy: keeps PyGithub out of roles that never call GitHub workspace sync.
+    from github.GithubException import RateLimitExceededException
+
     if isinstance(error, RateLimitExceededException):
         return 429
     match error.data:

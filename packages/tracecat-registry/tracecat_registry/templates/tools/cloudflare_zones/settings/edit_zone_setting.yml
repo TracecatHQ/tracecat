@@ -1,0 +1,40 @@
+type: action
+definition:
+  title: Edit zone setting
+  description: >-
+    Updates a single zone setting by the identifier.
+  display_group: Cloudflare Zones
+  doc_url: https://developers.cloudflare.com/api/resources/zones/subresources/settings/methods/edit/
+  namespace: tools.cloudflare_zones
+  name: edit_zone_setting
+  secrets:
+    - name: cloudflare
+      keys: ["CLOUDFLARE_API_TOKEN"]
+  expects:
+    zone_id:
+      type: str
+      description: >-
+        Identifier.
+    setting_id:
+      type: str
+      description: >-
+        Setting name.
+    payload:
+      # Generic: the request body is a discriminated union, so there is no single field set to
+      # name.
+      type: dict[str, Any]
+      description: >-
+        API-native request body. Documented fields for PATCH
+        /zones/{zone_id}/settings/{setting_id}: `enabled`, `value`. The shape of `value` depends
+        on `setting_id`.
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: https://api.cloudflare.com/client/v4/zones/${{ FN.url_encode(inputs.zone_id) }}/settings/${{ FN.url_encode(inputs.setting_id) }}
+        method: PATCH
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.cloudflare.CLOUDFLARE_API_TOKEN }}
+        payload: ${{ inputs.payload }}
+  returns: ${{ steps.request.result }}

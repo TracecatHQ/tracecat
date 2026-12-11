@@ -333,6 +333,42 @@ async def test_nowait_start_reserves_once_and_passes_the_delay(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("fails", [True, False], ids=["failed", "started"])
+async def test_nowait_start_undoes_only_a_start_that_fails(
+    service: WorkflowExecutionsService,
+    mock_client: MagicMock,
+    mock_storage: MagicMock,
+    reserve: AsyncMock,
+    fails: bool,
+) -> None:
+    if fails:
+        mock_client.start_workflow.side_effect = RuntimeError("unreachable")
+    undo = AsyncMock()
+    scheduled: list[Any] = []
+    with (
+        _timeout(service, None),
+        patch(
+            "tracecat.workflow.executions.service.asyncio.ensure_future",
+            side_effect=lambda coro: scheduled.append(coro) or MagicMock(),
+        ),
+    ):
+        service.create_workflow_execution_nowait(
+            dsl=DSLInput(**_DSL_CONTENT), wf_id=_WF_ID, on_start_failed=undo
+        )
+        undo.assert_not_awaited()
+        if fails:
+            with pytest.raises(RuntimeError):
+                await scheduled[0]
+        else:
+            await scheduled[0]
+
+    assert undo.await_count == (1 if fails else 0)
+    if fails:
+        undo.assert_awaited_once()
+        assert isinstance(undo.await_args_list[0].args[0], RuntimeError)
+
+
+@pytest.mark.anyio
 async def test_wait_for_result_dispatch_is_paced(
     service: WorkflowExecutionsService,
     mock_client: MagicMock,

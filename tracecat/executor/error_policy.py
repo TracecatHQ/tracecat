@@ -16,11 +16,13 @@ from tracecat.executor.registry_artifacts import (
     RegistryArtifactCacheCapacityError,
     RegistryArtifactCacheLeaseContentionError,
     RegistryArtifactExtractionError,
+    RegistryArtifactUriError,
 )
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorClassification,
     RuntimeErrorKind,
+    TracecatRuntimeError,
     select_error_classification,
 )
 from tracecat.sandbox.exceptions import (
@@ -49,6 +51,8 @@ def chained_error_classification(
     ``RegistryArtifactCacheCapacityError``, so it must be matched first.
     """
     for cause in iter_error_chain(error):
+        if isinstance(cause, TracecatRuntimeError):
+            return cause.classification
         if isinstance(cause, ExecutionError) and cause.classification is not None:
             return cause.classification
         if isinstance(cause, EntitlementRequired):
@@ -75,6 +79,13 @@ def chained_error_classification(
         if isinstance(cause, RegistryArtifactExtractionError):
             return RuntimeErrorClassification.platform(
                 kind=RuntimeErrorKind.EXECUTOR_REGISTRY_EXTRACTION_FAILED,
+                message="Tracecat could not load the action runtime",
+                retry_disposition=RetryDisposition.NON_RETRYABLE,
+                cause=cause,
+            )
+        if isinstance(cause, RegistryArtifactUriError):
+            return RuntimeErrorClassification.platform(
+                kind=RuntimeErrorKind.EXECUTOR_REGISTRY_ARTIFACT_UNAVAILABLE,
                 message="Tracecat could not load the action runtime",
                 retry_disposition=RetryDisposition.NON_RETRYABLE,
                 cause=cause,
@@ -254,5 +265,30 @@ def result_persistence_error_classification(
         # Preserve today's effective fail-fast behavior. Retry policy changes
         # are intentionally handled separately from attribution.
         retry_disposition=RetryDisposition.NON_RETRYABLE,
+        cause=error,
+    )
+
+
+def deferred_result_persistence_error_classification(
+    error: Exception,
+) -> RuntimeErrorClassification:
+    """Classify a failure inside the write-only persist_action_result_activity.
+
+    Because this activity never re-runs the action, transient storage transport
+    errors are safely RETRYABLE indefinitely; non-transport errors fail fast.
+    """
+    transport_failure = is_retryable_storage_transport_error(error)
+    return RuntimeErrorClassification.platform(
+        kind=(
+            RuntimeErrorKind.STORAGE_PERSISTENCE_TRANSPORT_UNAVAILABLE
+            if transport_failure
+            else RuntimeErrorKind.RUNTIME_UNCLASSIFIED
+        ),
+        message="Tracecat could not persist the action result",
+        retry_disposition=(
+            RetryDisposition.RETRYABLE
+            if transport_failure
+            else RetryDisposition.NON_RETRYABLE
+        ),
         cause=error,
     )

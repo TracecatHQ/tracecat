@@ -11,15 +11,13 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent import channel_notifier
 from tracecat.agent.backends.default import DefaultBackend
 from tracecat.agent.backends.types import SessionWorkflowContext
-from tracecat.agent.channel_bots import channel_threads
-from tracecat.agent.channel_bots.messages import ChannelMessage, ChannelMessageSender
-from tracecat.agent.channel_bots.schemas import ChannelBotProvider, InboxChannelThread
 from tracecat.agent.channel_notifier import (
     ChannelDestination,
     ChannelDestinationNotRoutable,
@@ -37,6 +35,10 @@ from tracecat.agent.channel_notifier import (
     open_channel_thread,
     turn_started_updates,
 )
+from tracecat.agent.channels import threads
+from tracecat.agent.channels.enums import ChannelBotProvider
+from tracecat.agent.channels.messages import ChannelMessage, ChannelMessageSender
+from tracecat.agent.channels.schemas import SessionChannelThread
 from tracecat.agent.common.stream_types import HarnessType
 from tracecat.agent.session import router as session_router
 from tracecat.agent.session.channel_sync import (
@@ -558,21 +560,34 @@ async def test_a_linked_session_names_its_thread_channel(
     web = await _session(session, svc_role, entity_type=AgentSessionEntity.AGENT_PRESET)
     await _link(session, bot, web.id, synced=True)
     admin = Mock(thread_channel_id=Mock(return_value="C1"))
-    monkeypatch.setattr(channel_threads, "get_channel_bot_admin", lambda: admin)
-    monkeypatch.setattr(
-        channel_threads, "is_org_entitled", AsyncMock(return_value=True)
-    )
+    monkeypatch.setattr(threads, "get_channel_bot_admin", lambda: admin)
+    monkeypatch.setattr(threads, "is_org_entitled", AsyncMock(return_value=True))
     svc = AgentSessionService(session, svc_role)
 
     result = await get_channel_sync(svc, web.id)
 
-    assert result.thread == InboxChannelThread(
+    assert result.thread == SessionChannelThread(
         bot_id=bot.id,
         provider=ChannelBotProvider.SLACK,
         provider_channel_id="C1",
         provider_bot_user_id="UBOT",
+        thread_url="https://app.slack.com/client/T1/C1/thread/C1-1.2",
     )
     admin.thread_channel_id.assert_called_once_with(ChannelBotProvider.SLACK, THREAD)
+
+
+@pytest.mark.parametrize(
+    "thread_id",
+    [
+        pytest.param({"channel_id": "C1", "thread_ts": "1.2"}, id="no-team"),
+        pytest.param({"team_id": "T1", "channel_id": "C1"}, id="no-thread"),
+        pytest.param(
+            {"team_id": 1, "channel_id": "C1", "thread_ts": "1.2"}, id="typed"
+        ),
+    ],
+)
+def test_a_thread_missing_an_id_has_no_link(thread_id: dict[str, JsonValue]) -> None:
+    assert threads._slack_thread_url(thread_id) is None
 
 
 # Who may toggle: whoever may talk to the agent.

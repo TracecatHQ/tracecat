@@ -53,7 +53,7 @@ def test_build_stdio_mcp_probe_workflow_id_is_workspace_scoped() -> None:
 
 def test_sanitize_stdio_probe_error_preserves_verbose_diagnostics() -> None:
     """User-facing probe errors retain verbose installer and server output."""
-    error = """McpError: Connection closed
+    error = """MCPError: Connection closed
 Downloading cryptography (4.5MiB)
  Downloaded cryptography
 Installed 91 packages in 26ms
@@ -124,7 +124,7 @@ def test_sanitize_stdio_probe_error_sanitizes_url_before_env_replacement() -> No
 
 def test_sanitize_stdio_probe_error_explains_bare_connection_close() -> None:
     """A server that exits silently still produces an actionable error."""
-    assert sanitize_stdio_probe_error("McpError: Connection closed") == (
+    assert sanitize_stdio_probe_error("MCPError: Connection closed") == (
         "The MCP server process closed before verification completed. "
         "Check the server URL and credentials, then try again."
     )
@@ -133,10 +133,10 @@ def test_sanitize_stdio_probe_error_explains_bare_connection_close() -> None:
 def test_sanitize_stdio_probe_error_keeps_tail_of_long_error() -> None:
     """Late server failures survive bounded error output."""
     sanitized = sanitize_stdio_probe_error(
-        f"McpError: Connection closed\n{'x' * 15_000}\nInvalid credentials"
+        f"MCPError: Connection closed\n{'x' * 15_000}\nInvalid credentials"
     )
 
-    assert sanitized.startswith("McpError: Connection closed\n")
+    assert sanitized.startswith("MCPError: Connection closed\n")
     assert "… output truncated …" in sanitized
     assert sanitized.endswith("Invalid credentials")
     assert len(sanitized) == 12_000

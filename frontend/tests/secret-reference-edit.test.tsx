@@ -37,7 +37,14 @@ jest.mock("@/components/ui/use-toast", () => ({ toast: jest.fn() }))
 jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "example-workspace",
 }))
+jest.mock("@/hooks/use-content-pack", () => ({
+  useContentPack: () => ({ contentPack: undefined }),
+}))
+jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
+  useSetupTracecat: () => ({ open: jest.fn() }),
+}))
 jest.mock("@/lib/hooks", () => ({
+  useAppInfo: () => ({ appInfo: undefined }),
   useSecretDefinitions: () => ({ secretDefinitions: [] }),
   useWorkspaceSecrets: () => ({
     secrets: [{ ...mockSecret, keys: ["API_KEY"] }],

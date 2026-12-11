@@ -6,18 +6,14 @@ from enum import StrEnum
 from typing import Literal
 
 import sqlalchemy as sa
-from sqlalchemy import and_, cast, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import selectinload
 
-from tracecat.authz.controls import require_scope
+from tracecat.authz.controls import has_scope, require_scope
+from tracecat.case_types.references import ensure_workflows_not_referenced
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
-    CaseTrigger,
-    Schedule,
-    Webhook,
     Workflow,
-    WorkflowDefinition,
     WorkflowFolder,
 )
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
@@ -36,6 +32,7 @@ from tracecat.workflow.management.folders.schemas import (
     FolderDirectoryItem,
     WorkflowDirectoryItem,
 )
+from tracecat.workflow.management.queries import build_workflow_listing_stmt
 from tracecat.workflow.management.schemas import (
     WorkflowDefinitionReadMinimal,
     WorkflowTriggerSummary,
@@ -558,6 +555,13 @@ class WorkflowFolderService(BaseWorkspaceService):
             )
         )
         workflow_ids = list(result.scalars().all())
+        # Each delete below commits, so check every workflow before the first
+        await ensure_workflows_not_referenced(
+            self.session,
+            self.workspace_id,
+            workflow_ids,
+            show_names=has_scope(self.role.scopes or frozenset(), "case:read"),
+        )
         management = WorkflowsManagementService(self.session, role=self.role)
         for workflow_id in workflow_ids:
             await management.delete_workflow(WorkflowUUID.new(workflow_id))
@@ -752,57 +756,6 @@ class WorkflowFolderService(BaseWorkspaceService):
         """
         path = self._normalize_folder_path(path)
 
-        # Subquery to get the latest definition for each workflow
-        latest_defn_subq = (
-            select(
-                WorkflowDefinition.workflow_id,
-                sa.func.max(WorkflowDefinition.version).label("latest_version"),
-            )
-            .group_by(cast(WorkflowDefinition.workflow_id, sa.UUID))
-            .subquery()
-        )
-
-        schedule_count_subq = (
-            select(
-                Schedule.workflow_id.label("workflow_id"),
-                sa.func.count(Schedule.id).label("online_schedule_count"),
-            )
-            .where(Schedule.status == "online")
-            .group_by(Schedule.workflow_id)
-            .subquery()
-        )
-        ranked_schedule_subq = select(
-            Schedule.workflow_id.label("workflow_id"),
-            Schedule.cron.label("schedule_cron"),
-            Schedule.every.label("schedule_every"),
-            sa.func.row_number()
-            .over(
-                partition_by=Schedule.workflow_id,
-                order_by=(
-                    sa.case((Schedule.status == "online", 0), else_=1).asc(),
-                    Schedule.updated_at.desc(),
-                    Schedule.id.desc(),
-                ),
-            )
-            .label("row_num"),
-        ).subquery()
-        schedule_preview_subq = (
-            select(
-                ranked_schedule_subq.c.workflow_id,
-                ranked_schedule_subq.c.schedule_cron,
-                ranked_schedule_subq.c.schedule_every,
-            )
-            .where(ranked_schedule_subq.c.row_num == 1)
-            .subquery()
-        )
-        webhook_summary_subq = (
-            select(
-                Webhook.workflow_id.label("workflow_id"),
-                sa.func.bool_or(Webhook.status == "online").label("webhook_active"),
-            )
-            .group_by(Webhook.workflow_id)
-            .subquery()
-        )
         if path != "/":
             folder = await self.get_folder_by_path(path)
             if not folder:
@@ -812,57 +765,13 @@ class WorkflowFolderService(BaseWorkspaceService):
             folder_id = None
 
         workflow_statement = (
-            select(
-                Workflow,
-                WorkflowDefinition.id,
-                WorkflowDefinition.version,
-                WorkflowDefinition.created_at,
-                webhook_summary_subq.c.webhook_active,
-                CaseTrigger.event_types.label("case_trigger_event_types"),
-                schedule_count_subq.c.online_schedule_count,
-                schedule_preview_subq.c.schedule_cron,
-                schedule_preview_subq.c.schedule_every,
-            )
-            .where(
-                Workflow.workspace_id == self.workspace_id,
-                Workflow.folder_id == folder_id,
-            )
-            .outerjoin(
-                latest_defn_subq,
-                cast(Workflow.id, sa.UUID) == latest_defn_subq.c.workflow_id,
-            )
-            .outerjoin(
-                WorkflowDefinition,
-                and_(
-                    WorkflowDefinition.workflow_id == Workflow.id,
-                    WorkflowDefinition.version == latest_defn_subq.c.latest_version,
-                ),
-            )
-            .outerjoin(
-                CaseTrigger,
-                and_(
-                    cast(Workflow.id, sa.UUID) == CaseTrigger.workflow_id,
-                    CaseTrigger.status == "online",
-                ),
-            )
-            .outerjoin(
-                webhook_summary_subq,
-                cast(Workflow.id, sa.UUID) == webhook_summary_subq.c.workflow_id,
-            )
-            .outerjoin(
-                schedule_count_subq,
-                cast(Workflow.id, sa.UUID) == schedule_count_subq.c.workflow_id,
-            )
-            .outerjoin(
-                schedule_preview_subq,
-                cast(Workflow.id, sa.UUID) == schedule_preview_subq.c.workflow_id,
-            )
+            build_workflow_listing_stmt(self.workspace_id)
+            .where(Workflow.folder_id == folder_id)
             .order_by(
                 Workflow.created_at.desc()
                 if order_by == "desc"
                 else Workflow.created_at.asc()
             )
-            .options(selectinload(Workflow.tags))
         )
 
         workflow_result = await self.session.execute(workflow_statement)

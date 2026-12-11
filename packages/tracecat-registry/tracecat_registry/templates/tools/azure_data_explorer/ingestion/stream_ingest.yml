@@ -1,0 +1,51 @@
+type: action
+definition:
+  title: "Stream data into a table"
+  description: "Ingest UTF-8 text into an Azure Data Explorer table with streaming ingestion enabled."
+  display_group: Microsoft (Azure Data Explorer)
+  doc_url: https://learn.microsoft.com/en-us/kusto/api/rest/streaming-ingest?view=azure-data-explorer
+  namespace: tools.azure_data_explorer
+  name: stream_ingest
+  secrets:
+    - name: azure_data_explorer
+      keys: [AZURE_DATA_EXPLORER_ACCESS_TOKEN]
+  expects:
+    base_url:
+      type: str | None
+      description: "Azure Data Explorer cluster URL without a trailing slash."
+      default: null
+    database:
+      type: str
+      description: "Name of the target database."
+    table:
+      type: str
+      description: "Name of the target table."
+    streamFormat:
+      type: str
+      description: "Format of the UTF-8 body: CSV, TSV, SCsv, SOHsv, PSV, JSON, or MultiJSON."
+    mappingName:
+      type: str | None
+      description: "Name of a pre-created ingestion mapping. Required for JSON and MultiJSON."
+      default: null
+    x_ms_client_request_id:
+      type: str | None
+      description: "A unique identifier for the request."
+      default: null
+    content:
+      type: str
+      description: "Raw UTF-8 data in the specified format. Binary Avro and gzip bodies are not supported by this action."
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ inputs.base_url || VARS.azure_data_explorer.base_url }}/v1/rest/ingest/${{ FN.url_encode(inputs.database) }}/${{ FN.url_encode(inputs.table) }}
+        method: POST
+        headers:
+          Authorization: Bearer ${{ SECRETS.azure_data_explorer.AZURE_DATA_EXPLORER_ACCESS_TOKEN }}
+          Accept: application/json
+          x-ms-client-request-id: ${{ inputs.x_ms_client_request_id }}
+        params:
+          streamFormat: ${{ inputs.streamFormat }}
+          mappingName: ${{ inputs.mappingName }}
+        content: ${{ inputs.content }}
+  returns: ${{ steps.request.result }}

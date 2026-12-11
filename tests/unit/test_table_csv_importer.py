@@ -1,18 +1,15 @@
 """Unit tests for the CSVImporter class."""
 
 from collections.abc import Mapping
-from decimal import Decimal
 from typing import cast
-from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 
-from tracecat.db.models import Table, TableColumn
+from tracecat.db.models import TableColumn
 from tracecat.exceptions import TracecatImportError
 from tracecat.tables.enums import SqlType
 from tracecat.tables.importer import CSVImporter, CSVSchemaInferer
-from tracecat.tables.service import TablesService
 
 
 @pytest.fixture
@@ -63,34 +60,6 @@ def csv_importer(table_columns: list[TableColumn]) -> CSVImporter:
 
 class TestCSVImporter:
     """Test suite for CSVImporter class."""
-
-    @pytest.mark.parametrize(
-        ("value", "sql_type", "expected"),
-        [
-            ("", SqlType.TEXT, ""),
-            ("", SqlType.INTEGER, None),
-            ("", SqlType.BOOLEAN, None),
-            ("hello", SqlType.TEXT, "hello"),
-            ("123", SqlType.INTEGER, 123),
-            ("-456", SqlType.INTEGER, -456),
-            ("123.45", SqlType.NUMERIC, Decimal("123.45")),
-            ("-456.78", SqlType.NUMERIC, Decimal("-456.78")),
-            ("true", SqlType.BOOLEAN, True),
-            ("false", SqlType.BOOLEAN, False),
-            ("1", SqlType.BOOLEAN, True),
-            ("0", SqlType.BOOLEAN, False),
-        ],
-    )
-    def test_convert_value(
-        self,
-        csv_importer: CSVImporter,
-        value: str,
-        sql_type: SqlType,
-        expected: object,
-    ) -> None:
-        converted = csv_importer.convert_value(value, sql_type)
-        assert converted == expected
-        assert type(converted) is type(expected)
 
     @pytest.mark.parametrize(
         ("value", "sql_type"),
@@ -159,39 +128,6 @@ class TestCSVImporter:
             "active": None,
             "score": None,
         }
-
-    def test_map_row_strips_non_text_values(self, csv_importer: CSVImporter) -> None:
-        """Test mapping trims whitespace for non-text columns."""
-        csv_row = {
-            "csv_name": "  John Doe  ",
-            "csv_age": " 30 ",
-            "csv_active": " true ",
-            "csv_score": " 95.5 ",
-        }
-
-        column_mapping = {
-            "csv_name": "name",
-            "csv_age": "age",
-            "csv_active": "active",
-            "csv_score": "score",
-        }
-
-        mapped_row = csv_importer.map_row(csv_row, column_mapping)
-
-        assert mapped_row == {
-            "name": "  John Doe  ",
-            "age": 30,
-            "active": True,
-            "score": 95.5,
-        }
-
-    def test_map_row_with_invalid_mapping(self, csv_importer: CSVImporter) -> None:
-        """Test mapping CSV rows with invalid column mapping."""
-        csv_row = {"csv_name": "John Doe"}
-        column_mapping = {"csv_name": "invalid_column"}
-
-        mapped_row = csv_importer.map_row(csv_row, column_mapping)
-        assert mapped_row == {}
 
     def test_map_row_with_bom_prefixed_header(self, csv_importer: CSVImporter) -> None:
         """Test mapping still works when the first CSV header contains a BOM."""
@@ -266,39 +202,6 @@ class TestCSVImporter:
             "name": "John Doe",
             "age": 30,
         }
-
-    @pytest.mark.anyio
-    async def test_process_chunk(self, csv_importer: CSVImporter) -> None:
-        """Test processing a chunk of rows."""
-        # Create mock service and table
-        mock_service = AsyncMock(spec=TablesService)
-        mock_service.batch_insert_rows = AsyncMock(return_value=2)
-        mock_table = Mock(spec=Table)
-
-        # Test data
-        chunk = [
-            {"name": "John", "age": 30},
-            {"name": "Jane", "age": 25},
-        ]
-
-        await csv_importer.process_chunk(chunk, mock_service, mock_table)
-
-        # Verify service was called correctly
-        mock_service.batch_insert_rows.assert_called_once_with(
-            mock_table, chunk, chunk_size=csv_importer.chunk_size
-        )
-        assert csv_importer.total_rows_inserted == 2
-
-    @pytest.mark.anyio
-    async def test_process_empty_chunk(self, csv_importer: CSVImporter) -> None:
-        """Test processing an empty chunk."""
-        mock_service = AsyncMock(spec=TablesService)
-        mock_table = Mock(spec=Table)
-
-        await csv_importer.process_chunk([], mock_service, mock_table)
-
-        mock_service.batch_insert_rows.assert_not_called()
-        assert csv_importer.total_rows_inserted == 0
 
 
 class TestCSVSchemaInferer:

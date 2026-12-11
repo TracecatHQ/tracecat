@@ -1,0 +1,48 @@
+type: action
+definition:
+  title: Deregister targets
+  description: >-
+    Deregister targets, such as EC2 instances or Lambda functions, from a target group.
+  display_group: Elastic Load Balancing
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/elbv2/client/deregister_targets.html
+  namespace: tools.aws_elastic_load_balancing
+  name: deregister_targets
+  expects:
+    TargetGroupArn:
+      type: str
+      description: The Amazon Resource Name (ARN) of the target group.
+    Targets:
+      type: list[dict[str, Any]]
+      description: >-
+        The targets. If you specified a port override when you registered a target, you must
+        specify both the target ID and the port when you deregister it. Fields: `Id`, `Port`,
+        `AvailabilityZone`.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: deregister_targets
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: elbv2
+        method_name: deregister_targets
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          TargetGroupArn: ${{ inputs.TargetGroupArn }}
+          Targets: ${{ inputs.Targets }}
+  returns: ${{ steps.deregister_targets.result }}

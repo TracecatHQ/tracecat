@@ -18,6 +18,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import nullcontext
 from typing import Any, Literal, Protocol, cast
 
 import orjson
@@ -29,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.types import Role
+from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.db.common import DBConstraints
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import Action, Workflow
@@ -64,7 +66,10 @@ from tracecat.workflow.case_triggers.schemas import (
     is_case_trigger_configured,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
-from tracecat.workflow.management.management import WorkflowsManagementService
+from tracecat.workflow.management.management import (
+    WorkflowsManagementService,
+    is_reserved_workflow_alias,
+)
 from tracecat.workflow.management.schemas import WorkflowUpdate
 from tracecat.workflow.schedules.schemas import ScheduleCreate, ScheduleRead
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
@@ -791,12 +796,35 @@ async def _raise_if_alias_taken(
     workflow_id: WorkflowUUID,
     alias: str,
 ) -> None:
-    """Raise ``WorkflowEditError`` if another workflow already owns ``alias``.
+    """Raise ``WorkflowEditError`` if ``alias`` is reserved or owned by another workflow.
 
     Mirrors the unique constraint ``uq_workflow_alias_workspace_id`` as an
     application-level pre-check so the conflict is recoverable (and visible to
     ``validate_only``) instead of bubbling out of the commit as a 500.
     """
+    if is_reserved_workflow_alias(alias):
+        current_alias = await session.scalar(
+            select(Workflow.alias).where(
+                Workflow.workspace_id == workspace_id,
+                Workflow.id == workflow_id,
+            )
+        )
+        if is_reserved_workflow_alias(alias, current_alias=current_alias):
+            message = (
+                f"Workflow alias '{alias}' uses the reserved "
+                f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources"
+            )
+            raise WorkflowEditError(
+                message,
+                code="validation_error",
+                details={
+                    "type": "validation_error",
+                    "status": "error",
+                    "message": message,
+                    "code": "reserved_builtin_prefix",
+                    "prefix": BUILTIN_NAME_PREFIX,
+                },
+            )
     existing_id = await session.scalar(
         select(Workflow.id).where(
             Workflow.workspace_id == workspace_id,
@@ -912,108 +940,124 @@ async def persist_workflow_edit_document(
     layout_payload = updated_document.layout.model_dump(mode="json", exclude_none=False)
     _, _, action_positions = extract_layout_positions(layout_payload)
 
-    if "definition" in changed_sections:
-        # The action graph is being rewritten. Bump graph_version so a builder
-        # holding a stale base_version gets a 409 from the graph API instead of
-        # silently applying graph operations against the old action graph. The
-        # workflow row is held under FOR UPDATE for the lifetime of this session,
-        # so this increment cannot race a concurrent graph mutation.
-        workflow.graph_version += 1
-        if updated_document.definition.actions:
-            await replace_workflow_definition_from_dsl(
-                service=service,
-                workflow=workflow,
-                dsl=workflow_edit_document_to_dsl(updated_document),
-                action_positions=action_positions,
-            )
-        else:
-            workflow.title = updated_document.metadata.title
-            workflow.description = updated_document.metadata.description
-            workflow.status = updated_document.metadata.status
-            workflow.alias = updated_document.metadata.alias
-            workflow.error_handler = updated_document.metadata.error_handler
-            workflow.entrypoint = updated_document.definition.entrypoint.ref
-            entrypoint_data = updated_document.definition.entrypoint.model_dump(
-                exclude_none=True
-            )
-            workflow.expects = entrypoint_data.get("expects") or {}
-            workflow.expects_order = expects_key_order(workflow.expects)
-            workflow.returns = updated_document.definition.returns
-            workflow.config = updated_document.definition.config.model_dump(mode="json")
-            service.session.add(workflow)
-            await service.session.execute(
-                delete(Action).where(
-                    Action.workspace_id == service.workspace_id,
-                    Action.workflow_id == workflow.id,
-                )
-            )
-            await service.session.flush()
-            await service.session.refresh(workflow, ["actions"])
-    if "expects_order" in changed_sections and "definition" not in changed_sections:
-        workflow.expects_order = expects_key_order(
-            updated_document.definition.entrypoint.expects
-        )
-        service.session.add(workflow)
-    if "metadata" in changed_sections:
-        metadata = updated_document.metadata
-        update_params = WorkflowUpdate(
-            title=metadata.title,
-            description=metadata.description,
-            status=metadata.status,
-            alias=metadata.alias,
-            error_handler=metadata.error_handler,
-        )
-        for key, value in update_params.model_dump(exclude_unset=True).items():
-            setattr(workflow, key, value)
-        service.session.add(workflow)
-
-    if "layout" in changed_sections:
-        await service.session.refresh(workflow, ["actions"])
-        allowed_missing_layout_action_refs = {
-            layout_action.ref
-            for layout_action in original_document.layout.actions
-            if layout_action.ref
-            not in {action.ref for action in updated_document.definition.actions}
-        }
-        apply_layout_to_workflow(
-            workflow=workflow,
-            layout=WorkflowLayout.model_validate(layout_payload),
-            clear_missing=True,
-            allowed_missing_action_refs=allowed_missing_layout_action_refs,
-        )
-        service.session.add(workflow)
-        for action in workflow.actions:
-            service.session.add(action)
-
-    if "schedules" in changed_sections:
-        schedule_service = WorkflowSchedulesService(service.session, role=role)
-        await replace_workflow_schedules(
-            service=schedule_service,
-            workflow_id=workflow_id,
-            schedules=updated_document.schedules,
-        )
-        # The deleted Schedule rows are already flushed, but the eagerly-loaded
-        # workflow.schedules collection still references them; expire it so the
-        # final commit/refresh and any save-update cascade do not touch deleted
-        # instances.
-        service.session.expire(workflow, ["schedules"])
-
-    if "case_trigger" in changed_sections:
-        case_trigger_service = CaseTriggersService(service.session, role=role)
-        case_trigger_config = updated_document.case_trigger or CaseTriggerConfig(
-            status="offline", event_types=[], tag_filters=[]
-        )
-        try:
-            await case_trigger_service.upsert_case_trigger(
-                workflow_id,
-                case_trigger_config,
-                create_missing_tags=True,
-                commit=False,
-            )
-        except (TracecatValidationError, TracecatNotFoundError) as exc:
-            raise WorkflowEditError(f"Invalid case trigger: {exc}") from exc
-
+    # Layout-only edits are not activity.
+    recording = (
+        nullcontext()
+        if changed_sections == {"layout"}
+        else service.events.recording_update(workflow_id)
+    )
     try:
+        async with recording:
+            if "definition" in changed_sections:
+                # The action graph is being rewritten. Bump graph_version so a builder
+                # holding a stale base_version gets a 409 from the graph API instead of
+                # silently applying graph operations against the old action graph. The
+                # workflow row is held under FOR UPDATE for the lifetime of this session,
+                # so this increment cannot race a concurrent graph mutation.
+                workflow.graph_version += 1
+                if updated_document.definition.actions:
+                    await replace_workflow_definition_from_dsl(
+                        service=service,
+                        workflow=workflow,
+                        dsl=workflow_edit_document_to_dsl(updated_document),
+                        action_positions=action_positions,
+                    )
+                else:
+                    workflow.title = updated_document.metadata.title
+                    workflow.description = updated_document.metadata.description
+                    workflow.status = updated_document.metadata.status
+                    workflow.alias = updated_document.metadata.alias
+                    workflow.error_handler = updated_document.metadata.error_handler
+                    workflow.entrypoint = updated_document.definition.entrypoint.ref
+                    entrypoint_data = updated_document.definition.entrypoint.model_dump(
+                        exclude_none=True
+                    )
+                    workflow.expects = entrypoint_data.get("expects") or {}
+                    workflow.expects_order = expects_key_order(workflow.expects)
+                    workflow.returns = updated_document.definition.returns
+                    workflow.config = updated_document.definition.config.model_dump(
+                        mode="json"
+                    )
+                    service.session.add(workflow)
+                    await service.session.execute(
+                        delete(Action).where(
+                            Action.workspace_id == service.workspace_id,
+                            Action.workflow_id == workflow.id,
+                        )
+                    )
+                    await service.session.flush()
+                    await service.session.refresh(workflow, ["actions"])
+            if (
+                "expects_order" in changed_sections
+                and "definition" not in changed_sections
+            ):
+                workflow.expects_order = expects_key_order(
+                    updated_document.definition.entrypoint.expects
+                )
+                service.session.add(workflow)
+            if "metadata" in changed_sections:
+                metadata = updated_document.metadata
+                update_params = WorkflowUpdate(
+                    title=metadata.title,
+                    description=metadata.description,
+                    status=metadata.status,
+                    alias=metadata.alias,
+                    error_handler=metadata.error_handler,
+                )
+                for key, value in update_params.model_dump(exclude_unset=True).items():
+                    setattr(workflow, key, value)
+                service.session.add(workflow)
+
+            if "layout" in changed_sections:
+                await service.session.refresh(workflow, ["actions"])
+                allowed_missing_layout_action_refs = {
+                    layout_action.ref
+                    for layout_action in original_document.layout.actions
+                    if layout_action.ref
+                    not in {
+                        action.ref for action in updated_document.definition.actions
+                    }
+                }
+                apply_layout_to_workflow(
+                    workflow=workflow,
+                    layout=WorkflowLayout.model_validate(layout_payload),
+                    clear_missing=True,
+                    allowed_missing_action_refs=allowed_missing_layout_action_refs,
+                )
+                service.session.add(workflow)
+                for action in workflow.actions:
+                    service.session.add(action)
+
+            if "schedules" in changed_sections:
+                schedule_service = WorkflowSchedulesService(service.session, role=role)
+                await replace_workflow_schedules(
+                    service=schedule_service,
+                    workflow_id=workflow_id,
+                    schedules=updated_document.schedules,
+                )
+                # The deleted Schedule rows are already flushed, but the eagerly-loaded
+                # workflow.schedules collection still references them; expire it so the
+                # final commit/refresh and any save-update cascade do not touch deleted
+                # instances.
+                service.session.expire(workflow, ["schedules"])
+
+            if "case_trigger" in changed_sections:
+                case_trigger_service = CaseTriggersService(service.session, role=role)
+                case_trigger_config = (
+                    updated_document.case_trigger
+                    or CaseTriggerConfig(
+                        status="offline", event_types=[], tag_filters=[]
+                    )
+                )
+                try:
+                    await case_trigger_service.upsert_case_trigger(
+                        workflow_id,
+                        case_trigger_config,
+                        create_missing_tags=True,
+                        commit=False,
+                    )
+                except (TracecatValidationError, TracecatNotFoundError) as exc:
+                    raise WorkflowEditError(f"Invalid case trigger: {exc}") from exc
         await service.session.commit()
     except IntegrityError as exc:
         # Pre-validation catches alias conflicts under normal conditions, but a

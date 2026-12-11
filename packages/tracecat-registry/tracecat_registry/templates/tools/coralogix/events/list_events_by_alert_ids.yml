@@ -1,0 +1,49 @@
+type: action
+definition:
+  title: List events by alert IDs
+  description: Return triggered alert events scoped to one or more alert version IDs within a timestamp range. Calls GET /mgmt/openapi/5/alerts/alerts/v3/all/events.
+  display_group: Coralogix
+  doc_url: https://coralogix.com/docs/api-reference/v5/events-service/list-alert-events/
+  namespace: tools.coralogix
+  name: list_events_by_alert_ids
+  secrets:
+  - name: coralogix
+    keys:
+    - CORALOGIX_API_KEY
+  expects:
+    alert_ids:
+      type: list[str]
+      description: Alert version IDs to filter events by.
+    timestamp_range_from:
+      type: str
+      description: Start of the time range in ISO 8601 format. Sent as `timestamp_range.from`.
+    timestamp_range_to:
+      type: str
+      description: End of the time range in ISO 8601 format. Sent as `timestamp_range.to`.
+    pagination_page_size:
+      type: int | None
+      description: Number of events to return per page. Sent as `pagination.page_size`.
+      default: null
+    pagination_page_token:
+      type: str | None
+      description: Page token from a previous response. Sent as `pagination.page_token`.
+      default: null
+    base_url:
+      type: str | None
+      description: Coralogix regional API base URL (e.g. https://api.us1.coralogix.com, https://api.eu1.coralogix.com, https://api.eu2.coralogix.com). Defaults to the `coralogix.base_url` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.coralogix.base_url }}/mgmt/openapi/5/alerts/alerts/v3/all/events
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.coralogix.CORALOGIX_API_KEY }}
+      params:
+        alert_ids: ${{ inputs.alert_ids }}
+        timestamp_range.from: ${{ inputs.timestamp_range_from }}
+        timestamp_range.to: ${{ inputs.timestamp_range_to }}
+        pagination.page_size: ${{ inputs.pagination_page_size }}
+        pagination.page_token: ${{ inputs.pagination_page_token }}
+  returns: ${{ steps.request.result }}

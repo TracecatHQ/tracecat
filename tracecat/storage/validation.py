@@ -14,11 +14,17 @@ The defaults are based on OWASP recommendations:
 https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html#list-allowed-extensions
 """
 
-import os
-from collections.abc import Sequence
+from __future__ import annotations
 
-from polyfile.magic import MagicMatcher
+import os
+import threading
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
 from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from polyfile.magic import MagicMatcher
 
 from tracecat import config
 from tracecat.logger import logger
@@ -29,6 +35,23 @@ from tracecat.storage.exceptions import (
     FileNameError,
     FileSizeError,
 )
+
+_magic_matcher: MagicMatcher | None = None
+_magic_matcher_lock = threading.Lock()
+
+
+def _get_magic_matcher() -> MagicMatcher:
+    """Return the cached polyfile default ``MagicMatcher`` instance."""
+    global _magic_matcher
+    if _magic_matcher is not None:
+        return _magic_matcher
+    with _magic_matcher_lock:
+        if _magic_matcher is None:
+            # Lazy: keeps polyfile and fickling (~63 MiB) out of processes that never validate uploads.
+            from polyfile.magic import MagicMatcher
+
+            _magic_matcher = MagicMatcher.DEFAULT_INSTANCE
+        return _magic_matcher
 
 
 def _normalize_mime_type(mime_type: str) -> str:
@@ -238,8 +261,12 @@ class FileSecurityValidator:
         detected_types: set[str] = set()
         detected_equiv: set[str] = set()
 
+        # Resolve the lazy matcher outside the match try-block so polyfile import
+        # or setup failures surface as server errors rather than FileContentMismatchError.
+        matcher = _get_magic_matcher()
+
         try:
-            matches = list(MagicMatcher.DEFAULT_INSTANCE.match(content))
+            matches = list(matcher.match(content))
             for match in matches:
                 mimetypes = getattr(match, "mimetypes", None)
                 if mimetypes:

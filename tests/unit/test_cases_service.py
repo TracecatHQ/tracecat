@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import selectinload as sa_selectinload
 from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
@@ -33,13 +32,16 @@ from tracecat.cases.dropdowns.service import (
     CaseDropdownDefinitionsService,
     CaseDropdownValuesService,
 )
+from tracecat.cases.durations.service import CaseDurationService
 from tracecat.cases.enums import (
     CaseEventType,
     CasePriority,
     CaseSeverity,
     CaseStatus,
+    CaseVerdict,
 )
 from tracecat.cases.filters import resolve_tag_ids
+from tracecat.cases.search_schemas import CaseSearchRequest
 from tracecat.cases.schemas import (
     CaseCommentCreate,
     CaseCreate,
@@ -71,24 +73,10 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.pagination import CursorPaginationParams
+from tracecat.query.filters import Condition, FilterOp
 from tracecat.tables.enums import SqlType
 
 pytestmark = pytest.mark.usefixtures("db")
-
-
-@pytest.fixture(autouse=True)
-def stub_case_duration_sync() -> Iterator[None]:
-    with (
-        patch(
-            "tracecat.cases.events.sync_case_duration",
-            new=AsyncMock(return_value=True),
-        ),
-        patch(
-            "tracecat.cases.events.enqueue_case_duration_sync_after_commit",
-            return_value=None,
-        ),
-    ):
-        yield
 
 
 @pytest.fixture(autouse=True)
@@ -1392,6 +1380,91 @@ class TestCasesService:
         assert events[0].data["old"] == CaseStatus.NEW.value
         assert events[0].data["new"] == CaseStatus.CLOSED.value
 
+    async def test_case_verdict_defaults_to_null_and_records_changes(
+        self,
+        cases_service: CasesService,
+        case_create_params: CaseCreate,
+    ) -> None:
+        """Verdict starts null; setting, changing, and clearing it emit events."""
+        created_case = await cases_service.create_case(case_create_params)
+        assert created_case.verdict is None
+
+        for verdict in (CaseVerdict.SUSPICIOUS, CaseVerdict.TRUE_POSITIVE, None):
+            await cases_service.update_case(created_case, CaseUpdate(verdict=verdict))
+            assert created_case.verdict == verdict
+
+        # An update that omits verdict leaves the cleared value alone.
+        await cases_service.update_case(created_case, CaseUpdate(summary="Renamed"))
+        assert created_case.verdict is None
+
+        events = [
+            event
+            for event in await cases_service.events.list_events(created_case)
+            if event.type == CaseEventType.VERDICT_CHANGED
+        ]
+        assert [(e.data["old"], e.data["new"]) for e in reversed(events)] == [
+            (None, CaseVerdict.SUSPICIOUS.value),
+            (CaseVerdict.SUSPICIOUS.value, CaseVerdict.TRUE_POSITIVE.value),
+            (CaseVerdict.TRUE_POSITIVE.value, None),
+        ]
+
+    async def test_search_cases_filters_by_verdict(
+        self,
+        cases_service: CasesService,
+        case_create_params: CaseCreate,
+    ) -> None:
+        """Verdict supports enum and is_null filters."""
+        benign = await cases_service.create_case(
+            case_create_params.model_copy(
+                update={"summary": "Benign", "verdict": CaseVerdict.BENIGN}
+            )
+        )
+        unset = await cases_service.create_case(
+            case_create_params.model_copy(update={"summary": "Unset"})
+        )
+
+        async def _ids(condition: Condition) -> set[uuid.UUID]:
+            response = await cases_service.search_cases(
+                CursorPaginationParams(limit=100), filters=condition
+            )
+            return {item.id for item in response.items}
+
+        assert await _ids(
+            Condition(field="verdict", op=FilterOp.IN, value=["benign"])
+        ) == {benign.id}
+        assert await _ids(Condition(field="verdict", op=FilterOp.IS_NULL)) == {unset.id}
+
+    @pytest.mark.parametrize("sort", ["asc", "desc"])
+    async def test_search_cases_sorts_unset_verdict_last(
+        self,
+        cases_service: CasesService,
+        case_create_params: CaseCreate,
+        sort: Literal["asc", "desc"],
+    ) -> None:
+        """Verdict sorts in OCSF order with unset verdicts last in both directions."""
+        unset = await cases_service.create_case(
+            case_create_params.model_copy(update={"summary": "Unset"})
+        )
+        false_positive = await cases_service.create_case(
+            case_create_params.model_copy(
+                update={"summary": "FP", "verdict": CaseVerdict.FALSE_POSITIVE}
+            )
+        )
+        test_case = await cases_service.create_case(
+            case_create_params.model_copy(
+                update={"summary": "Test", "verdict": CaseVerdict.TEST}
+            )
+        )
+
+        response = await cases_service.search_cases(
+            CursorPaginationParams(limit=100), order_by="verdict", sort=sort
+        )
+
+        ranked = [false_positive.id, test_case.id]
+        if sort == "desc":
+            ranked.reverse()
+        assert [item.id for item in response.items] == [*ranked, unset.id]
+
     async def test_update_case_with_fields(
         self,
         cases_service: CasesService,
@@ -1801,34 +1874,44 @@ class TestCasesService:
         assert back_to_first.next_cursor is not None
         assert back_to_first.prev_cursor is None
 
-    async def test_search_cases_gates_duration_selectinload(
+    async def test_search_cases_gates_duration_computation(
         self, cases_service: CasesService
     ) -> None:
-        """Duration eager loading should be opt-in for cases list/search."""
+        """Durations are computed for a page of cases only when requested."""
+        case = await cases_service.create_case(
+            CaseCreate(
+                summary="Duration case",
+                description="Case for duration gating",
+                status=CaseStatus.NEW,
+                priority=CasePriority.MEDIUM,
+                severity=CaseSeverity.LOW,
+            )
+        )
         params = CursorPaginationParams(limit=10, cursor=None, reverse=False)
-        loader_calls: list[str] = []
+        compute = AsyncMock(return_value={})
 
-        def tracked_selectinload(attr: Any):
-            if key := getattr(attr, "key", None):
-                loader_calls.append(key)
-            return sa_selectinload(attr)
-
-        with patch(
-            "tracecat.cases.search_service.selectinload",
-            side_effect=tracked_selectinload,
-        ):
+        with patch.object(CaseDurationService, "list_durations_for_cases", compute):
             await cases_service.search_cases(params=params)
+        compute.assert_not_awaited()
 
-        assert "durations" not in loader_calls
-
-        loader_calls.clear()
-        with patch(
-            "tracecat.cases.search_service.selectinload",
-            side_effect=tracked_selectinload,
-        ):
+        with patch.object(CaseDurationService, "list_durations_for_cases", compute):
             await cases_service.search_cases(params=params, include_durations=True)
+        compute.assert_awaited_once()
+        assert compute.await_args is not None
+        assert [c.id for c in compute.await_args.args[0]] == [case.id]
+        assert compute.await_args.kwargs == {"definition_ids": None}
 
-        assert "durations" in loader_calls
+        # The cases page asks only for the durations it shows as columns.
+        shown = uuid.uuid4()
+        compute.reset_mock()
+        with patch.object(CaseDurationService, "list_durations_for_cases", compute):
+            await cases_service.query_cases(
+                CaseSearchRequest(
+                    limit=10, include_durations=True, duration_definition_ids=[shown]
+                )
+            )
+        assert compute.await_args is not None
+        assert compute.await_args.kwargs == {"definition_ids": [shown]}
 
     async def test_search_cases_gates_payload(
         self, cases_service: CasesService

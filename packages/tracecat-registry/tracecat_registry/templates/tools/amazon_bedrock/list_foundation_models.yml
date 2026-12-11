@@ -1,0 +1,62 @@
+type: action
+definition:
+  title: List foundation models
+  description: List the Amazon Bedrock foundation models that you can use.
+  display_group: Amazon Bedrock
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/bedrock/client/list_foundation_models.html
+  namespace: tools.amazon_bedrock
+  name: list_foundation_models
+  expects:
+    byProvider:
+      type: str | None
+      description: >-
+        Return models belonging to the model provider that you specify.
+      default: null
+    byCustomizationType:
+      type: str | None
+      description: >-
+        Return models that support the customization type that you specify. For more information,
+        see Custom models in the Amazon Bedrock User Guide.
+      default: null
+    byOutputModality:
+      type: str | None
+      description: >-
+        Return models that support the output modality that you specify.
+      default: null
+    byInferenceType:
+      type: str | None
+      description: >-
+        Return models that support the inference type that you specify. For more information,
+        see Provisioned Throughput in the Amazon Bedrock User Guide.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: list_foundation_models
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: bedrock
+        method_name: list_foundation_models
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          byProvider: ${{ inputs.byProvider }}
+          byCustomizationType: ${{ inputs.byCustomizationType }}
+          byOutputModality: ${{ inputs.byOutputModality }}
+          byInferenceType: ${{ inputs.byInferenceType }}
+  returns: ${{ steps.list_foundation_models.result }}

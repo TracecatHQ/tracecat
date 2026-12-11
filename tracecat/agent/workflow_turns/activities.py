@@ -32,6 +32,7 @@ from tracecat.agent.channel_notifier import (
     open_channel_reply_thread,
 )
 from tracecat.agent.error_policy import (
+    agent_default_model_unavailable,
     agent_provider_credentials_missing,
     invalid_agent_configuration,
 )
@@ -42,7 +43,11 @@ from tracecat.agent.preset.activities import (
 )
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.schemas import AgentSessionCreate
-from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.session.service import (
+    AgentSessionService,
+    AutoTitlePlan,
+    complete_auto_title,
+)
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.types import (
     AgentConfig,
@@ -64,6 +69,7 @@ from tracecat.dsl.client import get_temporal_client
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     TracecatAuthorizationError,
     TracecatConflictError,
     TracecatNotFoundError,
@@ -145,6 +151,7 @@ async def _turn_config(
         preset_version=None if pinned else agent_args.preset_version,
         # Overrides may change the actions; tunnels are pruned after them.
         prune_tool_tunnels=False,
+        environment=args.environment,
     ) as preset_config:
         return apply_preset_overrides(preset_config, agent_args.config)
 
@@ -313,6 +320,7 @@ async def prepare_workflow_agent_turn_activity(
     args = input.args
     agent_args = args.agent_args
     ctx_role.set(args.role)
+    auto_title_plan: AutoTitlePlan | None = None
     async with AgentSessionService.with_session(role=args.role) as service:
         # Check again under this attempt; the session's backend must not have
         # changed since the action selected it.
@@ -325,6 +333,8 @@ async def prepare_workflow_agent_turn_activity(
             config = await _with_gateway_provider_config(
                 args.role, await _turn_config(service, args)
             )
+            created = False
+            expected_title: str | None = None
             if agent_session is None:
                 agent_session, created = await service.get_or_create_session(
                     AgentSessionCreate(
@@ -337,14 +347,12 @@ async def prepare_workflow_agent_turn_activity(
                         agent_preset_id=args.agent_preset_id,
                         agent_preset_version_id=args.agent_preset_version_id,
                         backend_id=backend_id,
-                    )
+                    ),
+                    trigger_chain=args.trigger_chain,
+                    source_wf_exec_id=args.source_wf_exec_id,
                 )
                 if created:
-                    await service.auto_title_session_on_first_prompt(
-                        agent_session,
-                        agent_args.user_prompt,
-                        expected_title=agent_session.title,
-                    )
+                    expected_title = agent_session.title
             admitting = SessionTurnContext(
                 db=service.session,
                 session=agent_session,
@@ -362,6 +370,24 @@ async def prepare_workflow_agent_turn_activity(
                 caller_run_id=input.run_id,
                 holder_ended=_holder_ended(admitting),
             )
+            if (
+                created
+                and expected_title is not None
+                and args.entity_type is not AgentSessionEntity.WORKFLOW
+            ):
+                auto_title_plan = await service.prepare_auto_title(
+                    agent_session,
+                    agent_args.user_prompt,
+                    expected_title=expected_title,
+                )
+            if not created:
+                # Only once this run holds the session, so a refused
+                # continuation never rewrites the running turn's chain. The
+                # turn starts after this activity, so its tool calls see it.
+                await service.adopt_trigger_chain(agent_session, args.trigger_chain)
+                if service.stage_source_run(agent_session, args.source_wf_exec_id):
+                    await service.session.commit()
+            execution_role = service.execution_role
         except EntitlementRequired as e:
             # Retrying cannot help until the entitlement is restored.
             raise ApplicationError(
@@ -378,21 +404,32 @@ async def prepare_workflow_agent_turn_activity(
             raise_application_error_from_classification(
                 agent_provider_credentials_missing(e)
             )
+        except PresetDefaultModelUnavailableError as e:
+            raise_application_error_from_classification(
+                agent_default_model_unavailable(e)
+            )
         except (
             TracecatAuthorizationError,
             TracecatNotFoundError,
             TracecatValidationError,
         ) as e:
             raise_application_error_from_classification(invalid_agent_configuration(e))
-        return await build_child_agent_turn(
-            prepared,
-            role=service.execution_role,
-            config=prepared.config,
-            tools=prepared.tools,
-            timeout_seconds=clamp_agent_timeout_seconds(agent_args.timeout_seconds),
-            max_requests=agent_args.max_requests,
-            max_tool_calls=agent_args.max_tool_calls,
-        )
+
+    if auto_title_plan is not None:
+        new_title = await complete_auto_title(auto_title_plan)
+        if new_title is not None:
+            prepared = replace(prepared, title=new_title)
+
+    return await build_child_agent_turn(
+        prepared,
+        role=execution_role,
+        config=prepared.config,
+        tools=prepared.tools,
+        environment=args.environment,
+        timeout_seconds=clamp_agent_timeout_seconds(agent_args.timeout_seconds),
+        max_requests=agent_args.max_requests,
+        max_tool_calls=agent_args.max_tool_calls,
+    )
 
 
 @activity.defn

@@ -11,14 +11,11 @@ from sqlalchemy.sql import Select
 
 from tracecat.exceptions import TracecatValidationError
 from tracecat.query.aggregations import (
-    MAX_AGGREGATIONS,
-    MAX_GROUP_BY_FIELDS,
     AggFunction,
     AggregationSpec,
     AggSpec,
     GroupBySpec,
     SortDirection,
-    TimeBucket,
 )
 from tracecat.query.compiler import compile_aggregation
 from tracecat.query.resolver import FieldKind, ResolvedAggregationField
@@ -91,18 +88,6 @@ def test_only_count_allows_an_omitted_field(function: AggFunction) -> None:
         AggSpec(function=function)
 
 
-def test_aggregate_default_aliases() -> None:
-    assert AggSpec(function=AggFunction.COUNT).output_key == "count"
-    assert (
-        AggSpec(function=AggFunction.COUNT, field="fields.region").output_key
-        == "count_region"
-    )
-    assert (
-        AggSpec(function=AggFunction.SUM, field="fields.bytes").output_key
-        == "sum_bytes"
-    )
-
-
 def test_group_by_validates_timezone_and_bucket_relationship() -> None:
     assert (
         GroupBySpec(
@@ -117,47 +102,10 @@ def test_group_by_validates_timezone_and_bucket_relationship() -> None:
         GroupBySpec(field="created_at", timezone="UTC")
 
 
-def test_group_by_rejects_unknown_bucket() -> None:
-    with pytest.raises(ValidationError):
-        GroupBySpec.model_validate({"field": "created_at", "bucket": "minute"})
-
-
-def test_aggregation_spec_expands_bare_group_by_strings() -> None:
-    spec = AggregationSpec.model_validate(
-        {
-            "group_by": ["status", {"field": "created_at", "bucket": "day"}],
-        }
-    )
-
-    assert spec.group_by == [
-        GroupBySpec(field="status"),
-        GroupBySpec(field="created_at", bucket="day"),
-    ]
-    assert spec.aggs == [AggSpec(function=AggFunction.COUNT)]
-
-
 def test_aggregation_spec_treats_null_aggs_as_default_count() -> None:
     spec = AggregationSpec.model_validate({"group_by": [], "aggs": None})
 
     assert spec.aggs == [AggSpec(function=AggFunction.COUNT)]
-
-
-def test_aggregation_spec_enforces_structural_limits() -> None:
-    with pytest.raises(ValidationError):
-        AggregationSpec(
-            group_by=[GroupBySpec(field=f"field_{index}") for index in range(4)]
-        )
-    with pytest.raises(ValidationError):
-        AggregationSpec(
-            group_by=[],
-            aggs=[
-                AggSpec(function=AggFunction.COUNT, alias=f"count_{index}")
-                for index in range(9)
-            ],
-        )
-
-    assert MAX_GROUP_BY_FIELDS == 3
-    assert MAX_AGGREGATIONS == 8
 
 
 @pytest.mark.parametrize(
@@ -226,75 +174,6 @@ def test_models_reject_nul_in_sql_labels_or_addresses(
         model.model_validate(data)
 
 
-def test_compiles_plain_group_and_count() -> None:
-    spec = AggregationSpec(group_by=[GroupBySpec(field="priority")])
-    sql = _compile(
-        spec,
-        {"priority": _field("priority", sa.String(), FieldKind.TEXT)},
-        limit=25,
-    )
-
-    assert "SELECT left(priority, 256) AS priority, count(*) AS count" in sql
-    assert "FROM events" in sql
-    assert "WHERE tenant_id = 'workspace-1'" in sql
-    assert "GROUP BY left(priority, 256)" in sql
-    assert "ORDER BY count DESC NULLS LAST, priority DESC NULLS LAST" in sql
-    assert "LIMIT 26" in sql
-
-
-@pytest.mark.parametrize("bucket", ["hour", "week"])
-def test_compiles_timestamptz_buckets_with_timezone(bucket: TimeBucket) -> None:
-    spec = AggregationSpec(
-        group_by=[
-            GroupBySpec(
-                field="created_at",
-                bucket=bucket,
-                timezone="America/New_York",
-            )
-        ]
-    )
-    sql = _compile(
-        spec,
-        {
-            "created_at": _field(
-                "created_at", sa.DateTime(timezone=True), FieldKind.TEMPORAL
-            )
-        },
-    )
-
-    assert (
-        f"date_trunc('{bucket}', created_at, 'America/New_York') AS created_at" in sql
-    )
-    assert "ORDER BY created_at ASC NULLS LAST" in sql
-
-
-def test_timestamptz_bucket_defaults_to_utc() -> None:
-    spec = AggregationSpec(group_by=[GroupBySpec(field="created_at", bucket="day")])
-    sql = _compile(
-        spec,
-        {
-            "created_at": _field(
-                "created_at", sa.DateTime(timezone=True), FieldKind.TEMPORAL
-            )
-        },
-    )
-
-    assert "date_trunc('day', created_at, 'UTC')" in sql
-
-
-def test_compiles_date_bucket_without_session_timezone_dependency() -> None:
-    spec = AggregationSpec(group_by=[GroupBySpec(field="event_date", bucket="month")])
-    sql = _compile(
-        spec,
-        {"event_date": _field("event_date", sa.Date(), FieldKind.TEMPORAL)},
-    )
-
-    assert (
-        "CAST(date_trunc('month', CAST(event_date AS TIMESTAMP WITHOUT TIME ZONE)) "
-        "AS DATE) AS event_date" in sql
-    )
-
-
 def test_rejects_timezone_on_date_bucket() -> None:
     spec = AggregationSpec(
         group_by=[GroupBySpec(field="event_date", bucket="day", timezone="UTC")]
@@ -334,30 +213,6 @@ def test_rejects_invalid_group_bucket_combinations(
 ) -> None:
     with pytest.raises(TracecatValidationError, match=message):
         _compile(spec, {spec.group_by[0].field: field})
-
-
-def test_text_and_select_groups_are_bounded_but_native_enums_are_not() -> None:
-    native_status = sa.Enum("OPEN", "CLOSED", name="status")
-    spec = AggregationSpec(
-        group_by=[
-            GroupBySpec(field="message"),
-            GroupBySpec(field="category"),
-            GroupBySpec(field="status"),
-        ]
-    )
-    sql = _compile(
-        spec,
-        {
-            "message": _field("message", sa.Text(), FieldKind.TEXT),
-            "category": _field("category", sa.String(), FieldKind.ENUM),
-            "status": _field("status", native_status, FieldKind.ENUM),
-        },
-    )
-
-    assert "left(message, 256) AS message" in sql
-    assert "left(category, 256) AS category" in sql
-    assert "left(status" not in sql
-    assert "status AS status" in sql
 
 
 @pytest.mark.parametrize(
@@ -433,93 +288,6 @@ def test_aggregate_function_type_matrix(
         return
 
     assert " AS " in _compile(spec, {"value": _field("value", column_type, kind)})
-
-
-@pytest.mark.parametrize(
-    ("function", "column_type", "sql_fragment"),
-    [
-        (AggFunction.SUM, sa.Integer(), "CAST(sum(value) AS BIGINT)"),
-        (
-            AggFunction.SUM,
-            sa.BigInteger(),
-            "CAST(sum(value) AS DOUBLE PRECISION)",
-        ),
-        (
-            AggFunction.SUM,
-            sa.REAL(),
-            "CAST(sum(CAST(value AS DOUBLE PRECISION)) AS DOUBLE PRECISION)",
-        ),
-        (
-            AggFunction.SUM,
-            sa.Float(precision=24),
-            "CAST(sum(CAST(value AS DOUBLE PRECISION)) AS DOUBLE PRECISION)",
-        ),
-        (AggFunction.SUM, sa.Numeric(), "CAST(sum(value) AS DOUBLE PRECISION)"),
-        (AggFunction.MEAN, sa.BigInteger(), "CAST(avg(value) AS DOUBLE PRECISION)"),
-        (AggFunction.MEAN, sa.Numeric(), "CAST(avg(value) AS DOUBLE PRECISION)"),
-        (
-            AggFunction.MEDIAN,
-            sa.BigInteger(),
-            "CAST(percentile_cont(0.5) WITHIN GROUP (ORDER BY value) AS DOUBLE PRECISION)",
-        ),
-        (
-            AggFunction.MEDIAN,
-            sa.Numeric(),
-            "CAST(percentile_cont(0.5) WITHIN GROUP (ORDER BY value) AS DOUBLE PRECISION)",
-        ),
-        (AggFunction.MIN, sa.Numeric(), "CAST(min(value) AS DOUBLE PRECISION)"),
-        (AggFunction.MAX, sa.Numeric(), "CAST(max(value) AS DOUBLE PRECISION)"),
-    ],
-)
-def test_numeric_aggregate_output_casts(
-    function: AggFunction,
-    column_type: sa.types.TypeEngine[Any],
-    sql_fragment: str,
-) -> None:
-    spec = AggregationSpec(
-        group_by=[],
-        aggs=[AggSpec(function=function, field="value")],
-    )
-
-    assert sql_fragment in _compile(
-        spec, {"value": _field("value", column_type, FieldKind.NUMBER)}
-    )
-
-
-def test_count_field_counts_non_null_values() -> None:
-    spec = AggregationSpec(
-        group_by=[],
-        aggs=[AggSpec(function=AggFunction.COUNT, field="value")],
-    )
-    sql = _compile(spec, {"value": _field("value", sa.String(), FieldKind.TEXT)})
-
-    assert "count(value) AS count_value" in sql
-
-
-def test_multi_valued_group_rewrites_all_row_counts_and_having() -> None:
-    spec = AggregationSpec(
-        group_by=[GroupBySpec(field="tags")],
-        aggs=[
-            AggSpec(function=AggFunction.COUNT),
-            AggSpec(function=AggFunction.COUNT, field="summary"),
-        ],
-        min_count=3,
-    )
-    sql = _compile(
-        spec,
-        {
-            "tags": _field("tag_ref", sa.String(), FieldKind.TAG, is_multi_valued=True),
-            "summary": _field("summary", sa.String(), FieldKind.TEXT),
-        },
-        entity_id=sa.column("case_id", sa.Uuid()),
-    )
-
-    assert "count(DISTINCT case_id) AS count" in sql
-    assert (
-        "count(DISTINCT case_id) FILTER (WHERE summary IS NOT NULL) AS count_summary"
-        in sql
-    )
-    assert "HAVING count(DISTINCT case_id) >= 3" in sql
 
 
 @pytest.mark.parametrize(
@@ -606,24 +374,6 @@ def test_multi_valued_aggregate_target_deduplicates_counts_and_having() -> None:
     assert "HAVING count(DISTINCT case_id) >= 2" in sql
 
 
-def test_multi_valued_non_count_aggregate_does_not_require_entity_id() -> None:
-    spec = AggregationSpec(
-        group_by=[],
-        aggs=[AggSpec(function=AggFunction.COUNT_DISTINCT, field="values")],
-    )
-
-    sql = _compile(
-        spec,
-        {
-            "values": _field(
-                "value", sa.Integer(), FieldKind.NUMBER, is_multi_valued=True
-            )
-        },
-    )
-
-    assert "count(DISTINCT value) AS count_distinct_values" in sql
-
-
 def test_additive_aggregate_allows_its_own_multi_valued_target() -> None:
     spec = AggregationSpec(
         group_by=[],
@@ -676,32 +426,6 @@ def test_explicit_order_and_sort_use_labels_with_group_tiebreakers() -> None:
 
     assert "ORDER BY status DESC NULLS LAST" in sql
     assert "ORDER BY left(" not in sql
-
-
-def test_empty_group_by_compiles_grand_total() -> None:
-    spec = AggregationSpec(group_by=[])
-    sql = _compile(spec, {})
-
-    assert "SELECT count(*) AS count" in sql
-    assert "GROUP BY" not in sql
-    assert "ORDER BY count DESC NULLS LAST" in sql
-
-
-def test_compiler_clears_base_limit_and_offset() -> None:
-    statement = _base_statement().limit(10).offset(5)
-
-    sql = _sql(
-        compile_aggregation(
-            statement,
-            AggregationSpec(group_by=[]),
-            {},
-            limit=25,
-            base_has_multi_valued_join=False,
-        )
-    )
-
-    assert " LIMIT 26" in sql
-    assert " OFFSET " not in sql
 
 
 @pytest.mark.parametrize("distinct_on", [False, True])

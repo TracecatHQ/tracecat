@@ -1,7 +1,7 @@
 import Cookies from "js-cookie"
 import { AlertTriangleIcon, CircleCheck } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   type ActionLockStatus,
   type ActionRead,
@@ -47,7 +47,6 @@ import {
   type CaseDropdownsUpdateDropdownDefinitionData,
   type CaseDropdownsUpdateDropdownOptionData,
   type CaseDurationDefinitionRead,
-  type CaseDurationRead,
   type CaseEventsWithUsers,
   type CaseFieldReadMinimal,
   type CaseRead,
@@ -210,6 +209,7 @@ import {
   rbacUpdateRole,
   rbacUpdateUserAssignment,
   registryActionsGetRegistryAction,
+  registryActionsGetRegistryActionReadiness,
   registryActionsListRegistryActions,
   registryRepositoriesDeleteRegistryRepository,
   registryRepositoriesListRegistryRepositories,
@@ -304,13 +304,14 @@ import {
   triggersDeleteWebhookApiKey,
   triggersGenerateWebhookApiKey,
   triggersGetCaseTrigger,
+  triggersGetWebhook,
   triggersRevokeWebhookApiKey,
   triggersUpdateWebhook,
   type UserRoleAssignmentCreate,
   type UserRoleAssignmentReadWithDetails,
   type UserRoleAssignmentUpdate,
   type UserScopesRead,
-  type UserUpdate,
+  type UserSelfUpdate,
   usersGetMyScopes,
   usersUsersPatchCurrentUser,
   type VariableCreate,
@@ -334,6 +335,7 @@ import {
   vcsGetGitlabTokenCredentialsStatus,
   vcsSaveGithubAppCredentials,
   vcsSaveGitlabTokenCredentials,
+  type WebhookRead,
   type WebhookUpdate,
   type WorkflowDirectoryItem,
   type WorkflowExecutionCreate,
@@ -371,28 +373,32 @@ import {
   workspacesUpdateWorkspace,
 } from "@/client"
 import { toast } from "@/components/ui/use-toast"
+import { contentPackQueryKey } from "@/hooks/use-content-pack"
 import {
   markStdioMcpVerificationStarted,
   useStdioMcpVerificationStatus,
 } from "@/hooks/use-stdio-mcp-verification-status"
+import { triggersQueryKey } from "@/hooks/use-triggers"
 import { type AgentSessionWithStatus, enrichAgentSession } from "@/lib/agents"
 import { client as apiClient, getBaseUrl } from "@/lib/api"
 import {
   getAuditWebhookTestDescription,
   getAuditWebhookTestTitle,
 } from "@/lib/audit-webhook-test"
+import { listCaseDurationDefinitions } from "@/lib/case-durations"
 import {
-  listCaseDurationDefinitions,
-  listCaseDurations,
-} from "@/lib/case-durations"
-import {
+  activeCaseCommentInvocationIds,
+  activeCaseCommentThreadInvocationIds,
   CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS,
   caseCommentQueryKeys,
   hasActiveCaseCommentInvocations,
   hasActiveCaseCommentThreadInvocations,
   invalidateCaseCommentQueries,
 } from "@/lib/cases/comment-queries"
-import { invalidateCaseActivityQueries } from "@/lib/cases/invalidation"
+import {
+  invalidateAfterCaseUpdate,
+  invalidateCaseActivityQueries,
+} from "@/lib/cases/invalidation"
 import type { ModelInfo } from "@/lib/chat"
 import {
   getApiErrorDetail,
@@ -657,6 +663,24 @@ export function useGraphOperations(workspaceId: string, workflowId: string) {
   }
 }
 
+/** Query key for one workflow's webhook configuration. */
+export function webhookQueryKey(workspaceId: string, workflowId: string) {
+  return ["workflow-webhook", workspaceId, workflowId] as const
+}
+
+/** Fetch a workflow's webhook configuration when the caller can read it. */
+export function useWebhook(
+  workspaceId: string,
+  workflowId: string,
+  options?: { enabled?: boolean }
+) {
+  return useQuery<WebhookRead, ApiError>({
+    queryKey: webhookQueryKey(workspaceId, workflowId),
+    queryFn: async () => await triggersGetWebhook({ workspaceId, workflowId }),
+    enabled: Boolean(workspaceId && workflowId) && (options?.enabled ?? true),
+  })
+}
+
 export function useUpdateWebhook(workspaceId: string, workflowId: string) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
@@ -667,7 +691,14 @@ export function useUpdateWebhook(workspaceId: string, workflowId: string) {
         requestBody: params,
       }),
     onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: webhookQueryKey(workspaceId, workflowId),
+      })
       queryClient.invalidateQueries({ queryKey: ["workflow", workflowId] })
+      // A webhook that has been turned on also shows in the Triggers tab.
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
     },
     onError: (error) => {
       console.error("Failed to update webhook:", error)
@@ -715,6 +746,10 @@ export function useUpsertCaseTrigger(workspaceId: string, workflowId: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["case-trigger", workspaceId, workflowId],
+      })
+      // A case trigger that has been turned on also shows in the Triggers tab.
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
       })
     },
     onError: (error) => {
@@ -1010,7 +1045,7 @@ export function useWorkflowManager(
             toast({
               title: "Cannot update workflow",
               description: detail ?? "The workflow was modified elsewhere.",
-              variant: "destructive",
+              variant: "warning",
             })
             break
           default:
@@ -1215,21 +1250,55 @@ export function useWorkflowExecution(
   }
 }
 
-export function useCompactWorkflowExecution(workflowExecutionId?: string) {
+/**
+ * Fetch a compact workflow execution, polling while it runs.
+ *
+ * A reset keeps the execution ID and starts a new run, so pass `runId` to read
+ * an earlier attempt; the latest run is read when it is omitted.
+ *
+ * With `trackView`, the first successful fetch per run while tracking records a
+ * run view; polls and reopening the last tracked run do not.
+ */
+export function useCompactWorkflowExecution(
+  workflowExecutionId?: string,
+  options?: { runId?: string; trackView?: boolean }
+) {
   const workspaceId = useWorkspaceId()
+  const trackView = options?.trackView ?? false
+  const trackedExecutionIdRef = useRef<string | null>(null)
   const {
     data: execution,
     isLoading: executionIsLoading,
+    isFetching: executionIsFetching,
     error: executionError,
+    refetch,
   } = useQuery<WorkflowExecutionReadCompact | null, ApiError>({
     enabled: !!workflowExecutionId,
-    queryKey: ["compact-workflow-execution", workflowExecutionId],
+    queryKey: options?.runId
+      ? ["compact-workflow-execution", workflowExecutionId, options.runId]
+      : ["compact-workflow-execution", workflowExecutionId],
     queryFn: async () => {
       if (!workflowExecutionId) return null
-      return await workflowExecutionsGetWorkflowExecutionCompact({
-        workspaceId,
-        executionId: workflowExecutionId,
-      })
+      const shouldTrackView =
+        trackView && trackedExecutionIdRef.current !== workflowExecutionId
+      // Mark before the request so the effect below does not send a duplicate.
+      if (shouldTrackView) {
+        trackedExecutionIdRef.current = workflowExecutionId
+      }
+      try {
+        return await workflowExecutionsGetWorkflowExecutionCompact({
+          workspaceId,
+          executionId: workflowExecutionId,
+          runId: options?.runId,
+          trackView: shouldTrackView,
+        })
+      } catch (error) {
+        // A failed request recorded nothing; let the 404 retry or next fetch track.
+        if (shouldTrackView) {
+          trackedExecutionIdRef.current = null
+        }
+        throw error
+      }
     },
     // Add retry logic for potential 404s when the execution hasn't been fully registered
     retry: (failureCount, error) => error?.status === 404 && failureCount < 10,
@@ -1252,6 +1321,27 @@ export function useCompactWorkflowExecution(workflowExecutionId?: string) {
     // Don't cache stale data in this context
     // staleTime: 0,
   })
+
+  // Cached data skips the fetch when tracking turns on, so fetch once to record it.
+  // Wait for an in-flight fetch: refetch would join it and it may not track.
+  // Skip after a failed fetch so exhausted retries do not loop.
+  useEffect(() => {
+    if (
+      trackView &&
+      workflowExecutionId &&
+      !executionIsFetching &&
+      !executionError &&
+      trackedExecutionIdRef.current !== workflowExecutionId
+    ) {
+      void refetch()
+    }
+  }, [
+    trackView,
+    workflowExecutionId,
+    executionIsFetching,
+    executionError,
+    refetch,
+  ])
 
   return {
     execution,
@@ -1453,6 +1543,10 @@ export function useSchedules(workflowId: string) {
       await schedulesCreateSchedule(values),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [workflowId, "schedules"] })
+      // Each schedule also shows in the Triggers tab.
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
       toast({
         title: "Created schedule",
         description: "Your schedule has been created successfully.",
@@ -1473,6 +1567,10 @@ export function useSchedules(workflowId: string) {
       await schedulesUpdateSchedule(values),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [workflowId, "schedules"] })
+      // Each schedule also shows in the Triggers tab.
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
       toast({
         title: "Updated schedule",
         description: "Your schedule has been updated successfully.",
@@ -1494,6 +1592,10 @@ export function useSchedules(workflowId: string) {
       await schedulesDeleteSchedule(values),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [workflowId, "schedules"] })
+      // Each schedule also shows in the Triggers tab.
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
       toast({
         title: "Deleted schedule",
         description: "Your schedule has been deleted successfully.",
@@ -1556,6 +1658,10 @@ export function useWorkspaceSecrets(
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1603,6 +1709,10 @@ export function useWorkspaceSecrets(
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1628,6 +1738,10 @@ export function useWorkspaceSecrets(
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["workspace-secrets", workspaceId],
+      })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
       })
       toast({
         title: "Deleted secret",
@@ -1741,6 +1855,10 @@ export function useWorkspaceVariables(
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1787,6 +1905,10 @@ export function useWorkspaceVariables(
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
       })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
     },
     onError: (error: TracecatApiError) => {
       switch (error.status) {
@@ -1815,6 +1937,10 @@ export function useWorkspaceVariables(
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["workspace-variables", workspaceId],
+      })
+      // Built-in connection status reads these secrets and variables.
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
       })
       toast({
         title: "Deleted variable",
@@ -1974,7 +2100,7 @@ export function useUserManager() {
     isPending: updateCurrentUserPending,
     mutateAsync: updateCurrentUser,
   } = useMutation({
-    mutationFn: async (params: UserUpdate) =>
+    mutationFn: async (params: UserSelfUpdate) =>
       await usersUsersPatchCurrentUser({
         requestBody: params,
       }),
@@ -2007,6 +2133,32 @@ export function useUserManager() {
   return {
     updateCurrentUser,
     updateCurrentUserPending,
+  }
+}
+
+/**
+ * Registry actions missing a required workspace secret, secret key, or
+ * connected OAuth integration. `undefined` until loaded or when the lookup
+ * fails, so callers can tell an unknown readiness from a fully set up one.
+ */
+export function useUnconfiguredRegistryActions(
+  workspaceId: string,
+  options?: { enabled?: boolean }
+) {
+  const { data, isLoading, error } = useQuery<ReadonlySet<string>>({
+    queryKey: ["registry_action_readiness", workspaceId],
+    queryFn: async () => {
+      const readiness = await registryActionsGetRegistryActionReadiness({
+        workspaceId,
+      })
+      return new Set(readiness.unconfigured_actions)
+    },
+    enabled: Boolean(workspaceId) && (options?.enabled ?? true),
+  })
+  return {
+    unconfiguredActions: data,
+    unconfiguredActionsIsLoading: isLoading,
+    unconfiguredActionsError: error,
   }
 }
 
@@ -2500,7 +2652,7 @@ export function useWorkflowTags(
         title: "Created tag",
         description: (
           <div className="flex items-center space-x-2">
-            <CircleCheck className="size-4 fill-emerald-500 stroke-white" />
+            <CircleCheck className="size-4 text-green-600" />
             <span>Tag created successfully.</span>
           </div>
         ),
@@ -2643,7 +2795,7 @@ export function useCaseTagCatalog(
         title: "Created case tag",
         description: (
           <div className="flex items-center space-x-2">
-            <CircleCheck className="size-4 fill-emerald-500 stroke-white" />
+            <CircleCheck className="size-4 text-green-600" />
             <span>Case tag created successfully.</span>
           </div>
         ),
@@ -3350,6 +3502,10 @@ function invalidateTableDetailQuery(
   queryClient.invalidateQueries({
     queryKey: ["table-search", workspaceId, tableId],
   })
+  // Column changes are schema events, so an open history refreshes too.
+  queryClient.invalidateQueries({
+    queryKey: ["tables", workspaceId, tableId, "schema-events"],
+  })
 }
 
 export function useCreateTable() {
@@ -3401,6 +3557,7 @@ export function useUpdateTable() {
         variables.tableId
       )
     },
+    onError: toastMutationError("updating the table"),
   })
 
   return {
@@ -3694,7 +3851,7 @@ export function useInsertRow() {
           title: "Duplicate value error",
           description:
             "Cannot insert duplicate values in a unique column. Please use unique values.",
-          variant: "destructive",
+          variant: "warning",
         })
       } else {
         toast({
@@ -3969,6 +4126,8 @@ export function useGetCase(
   const {
     data: caseData,
     isLoading: caseDataIsLoading,
+    isFetching: caseDataIsFetching,
+    dataUpdatedAt: caseDataUpdatedAt,
     error: caseDataError,
   } = useQuery<CaseRead, TracecatApiError>({
     queryKey: ["case", caseId],
@@ -3984,6 +4143,8 @@ export function useGetCase(
   return {
     caseData,
     caseDataIsLoading,
+    caseDataIsFetching,
+    caseDataUpdatedAt,
     caseDataError,
   }
 }
@@ -4025,6 +4186,33 @@ export function useCreateCase(workspaceId: string) {
   }
 }
 
+/** Readable message for a parent close blocked by a sub-case's empty required fields. */
+export function subCaseClosureMessage(error: TracecatApiError): string | null {
+  const detail = error.body?.detail
+  if (typeof detail !== "string") {
+    return null
+  }
+  try {
+    const parsed: unknown = JSON.parse(detail)
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "case_short_id" in parsed &&
+      typeof parsed.case_short_id === "string" &&
+      "missing_fields" in parsed &&
+      Array.isArray(parsed.missing_fields) &&
+      parsed.missing_fields.every(
+        (field): field is string => typeof field === "string"
+      )
+    ) {
+      return `Sub-case ${parsed.case_short_id} is missing required fields: ${parsed.missing_fields.join(", ")}`
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 export function useUpdateCase({
   workspaceId,
   caseId,
@@ -4042,21 +4230,7 @@ export function useUpdateCase({
       await casesUpdateCase({ caseId, workspaceId, requestBody: params }),
 
     onSuccess: (_, params) => {
-      queryClient.invalidateQueries({
-        queryKey: ["cases", workspaceId],
-      })
-      // Use partial matching to invalidate all paginated queries regardless of filters
-      queryClient.invalidateQueries({
-        queryKey: ["cases", "paginated"],
-        exact: false,
-      })
-      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
-      if (params.status === "closed" || params.status === "resolved") {
-        // Closing a parent can also close its sub-cases on the server.
-        queryClient.invalidateQueries({
-          queryKey: ["cases", "search-infinite", workspaceId],
-        })
-      }
+      void invalidateAfterCaseUpdate(queryClient, caseId, workspaceId, params)
       if (params.summary !== undefined || params.description !== undefined) {
         queryClient.invalidateQueries({
           queryKey: ["case-versions", workspaceId, caseId],
@@ -4074,7 +4248,7 @@ export function useUpdateCase({
           console.error("Error updating case", error)
           return toast({
             title: "Error updating case",
-            description: `An error occurred while updating the case: ${getApiErrorDetail(error) ?? "Please try again."}`,
+            description: `An error occurred while updating the case: ${subCaseClosureMessage(error) ?? getApiErrorDetail(error) ?? "Please try again."}`,
             variant: "destructive",
           })
       }
@@ -4209,36 +4383,6 @@ export function useBatchDeleteCases({ workspaceId }: { workspaceId: string }) {
   }
 }
 
-export function useCaseDurations({
-  caseId,
-  workspaceId,
-  enabled = true,
-}: {
-  caseId: string
-  workspaceId: string
-  enabled: boolean
-}) {
-  const {
-    data: caseDurations,
-    isLoading: caseDurationsIsLoading,
-    error: caseDurationsError,
-  } = useQuery<CaseDurationRead[], TracecatApiError>({
-    queryKey: ["case-durations", caseId, workspaceId],
-    queryFn: async () => await listCaseDurations(workspaceId, caseId),
-    enabled: Boolean(caseId && workspaceId) && enabled,
-    // Durations materialize asynchronously (Redis consumer), so a mutation's
-    // one-shot invalidation can read before the worker finishes. Poll while
-    // the case is open so the recomputed values eventually appear.
-    refetchInterval: 5000,
-  })
-
-  return {
-    caseDurations,
-    caseDurationsIsLoading,
-    caseDurationsError,
-  }
-}
-
 export function useCaseDurationDefinitions(
   workspaceId: string,
   enabled = true
@@ -4281,6 +4425,31 @@ export function useCaseFields(workspaceId: string, enabled = true) {
     caseFieldsError,
   }
 }
+/**
+ * Refetch a case's activity each time a comment agent invocation settles.
+ *
+ * An agent's reply is written after the comment mutation returns, and it is
+ * a case event: the feed and durations show it. Comment polling sees each
+ * invocation leave the pending or running state; each time one does, case
+ * activity refetches once, even while other invocations are still running.
+ */
+function useRefreshCaseActivityWhenInvocationsSettle(
+  activeInvocationIds: string[],
+  caseId: string,
+  workspaceId: string
+) {
+  const queryClient = useQueryClient()
+  const activeKey = [...activeInvocationIds].sort().join(",")
+  const previous = useRef(new Set(activeInvocationIds))
+  useEffect(() => {
+    const now = new Set(activeInvocationIds)
+    if ([...previous.current].some((id) => !now.has(id))) {
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
+    }
+    previous.current = now
+  }, [activeKey, queryClient, caseId, workspaceId])
+}
+
 export function useCaseComments({
   caseId,
   workspaceId,
@@ -4299,6 +4468,11 @@ export function useCaseComments({
         ? CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         : false,
   })
+  useRefreshCaseActivityWhenInvocationsSettle(
+    activeCaseCommentInvocationIds(caseComments),
+    caseId,
+    workspaceId
+  )
 
   return {
     caseComments,
@@ -4325,6 +4499,11 @@ export function useCaseCommentThreads({
         ? CASE_COMMENT_ACTIVE_POLL_INTERVAL_MS
         : false,
   })
+  useRefreshCaseActivityWhenInvocationsSettle(
+    activeCaseCommentThreadInvocationIds(caseCommentThreads),
+    caseId,
+    workspaceId
+  )
 
   return {
     caseCommentThreads,
@@ -4352,6 +4531,8 @@ export function useCreateCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error creating comment", error)
@@ -4395,6 +4576,8 @@ export function useUpdateCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error updating comment", error)
@@ -4437,6 +4620,8 @@ export function useDeleteCaseComment({
       }),
     onSuccess: () => {
       invalidateCaseCommentQueries(queryClient, caseId, workspaceId)
+      // A comment writes a case event, which the feed and durations show.
+      invalidateCaseActivityQueries(queryClient, caseId, workspaceId)
     },
     onError: (error: TracecatApiError) => {
       console.error("Error deleting comment", error)
@@ -4468,9 +4653,6 @@ export function useCaseTasks({
   } = useQuery<CaseTaskRead[], TracecatApiError>({
     queryKey: ["case-tasks", caseId, workspaceId],
     queryFn: async () => await casesListTasks({ caseId, workspaceId }),
-    // Tasks are gated behind the `case_addons` entitlement; callers outside
-    // the gate (the switcher's progress ring) must pass `enabled` so
-    // non-entitled orgs never fire the request.
     enabled: Boolean(caseId && workspaceId) && enabled,
   })
 
@@ -6481,21 +6663,21 @@ export function useRbacScopes(options?: {
           toast({
             title: "Invalid scope",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to create scopes.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 409:
           toast({
             title: "Scope already exists",
             description: "A scope with this name already exists.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6528,21 +6710,21 @@ export function useRbacScopes(options?: {
           toast({
             title: "Cannot delete scope",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to delete scopes.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Scope not found",
             description: "The scope does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6620,21 +6802,21 @@ export function useRbacRoles(options: { enabled?: boolean } = {}) {
           toast({
             title: "Invalid role",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to create roles.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 409:
           toast({
             title: "Role already exists",
             description: "A role with this name already exists.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6672,21 +6854,21 @@ export function useRbacRoles(options: { enabled?: boolean } = {}) {
           toast({
             title: "Cannot modify role",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to update roles.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Role not found",
             description: "The role does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6720,21 +6902,21 @@ export function useRbacRoles(options: { enabled?: boolean } = {}) {
           toast({
             title: "Cannot delete role",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to delete roles.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Role not found",
             description: "The role does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6823,21 +7005,21 @@ export function useRbacGroups() {
           toast({
             title: "Invalid group",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to create groups.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 409:
           toast({
             title: "Group already exists",
             description: "A group with this name already exists.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6875,14 +7057,14 @@ export function useRbacGroups() {
           toast({
             title: "Permission denied",
             description: "You don't have permission to update groups.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Group not found",
             description: "The group does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6917,14 +7099,14 @@ export function useRbacGroups() {
           toast({
             title: "Permission denied",
             description: "You don't have permission to delete groups.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Group not found",
             description: "The group does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6981,7 +7163,7 @@ export function useRbacGroups() {
           description: [
             ...new Set(failures.map((failure) => failure.reason)),
           ].join("\n"),
-          variant: "destructive",
+          variant: "warning",
         })
         return
       }
@@ -7016,14 +7198,14 @@ export function useRbacGroups() {
           toast({
             title: "Permission denied",
             description: "You don't have permission to remove group members.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The group or member does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7122,28 +7304,28 @@ export function useRbacAssignments(options?: {
           toast({
             title: "Invalid assignment",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to create assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The group, role, or workspace does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 409:
           toast({
             title: "Assignment already exists",
             description: "This group already has an assignment for this scope.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7182,14 +7364,14 @@ export function useRbacAssignments(options?: {
           toast({
             title: "Permission denied",
             description: "You don't have permission to update assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The assignment or role does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7225,14 +7407,14 @@ export function useRbacAssignments(options?: {
           toast({
             title: "Permission denied",
             description: "You don't have permission to delete assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The assignment does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7320,7 +7502,7 @@ export function useRbacUserAssignments(options?: {
           toast({
             title: "Invalid assignment",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
@@ -7328,21 +7510,21 @@ export function useRbacUserAssignments(options?: {
             title: "Permission denied",
             description:
               "You don't have permission to create user assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The user, role, or workspace does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 409:
           toast({
             title: "Assignment already exists",
             description: "This user already has an assignment for this scope.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7380,14 +7562,14 @@ export function useRbacUserAssignments(options?: {
             title: "Permission denied",
             description:
               "You don't have permission to update user assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The assignment or role does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7422,14 +7604,14 @@ export function useRbacUserAssignments(options?: {
             title: "Permission denied",
             description:
               "You don't have permission to delete user assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The assignment does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:

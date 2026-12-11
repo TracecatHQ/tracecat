@@ -52,10 +52,12 @@
                   "automations/triggers/schedules",
                   "automations/triggers/workflows-as-apis",
                   "automations/triggers/error-workflows",
-                  "automations/triggers/case-triggers",
                   "automations/triggers/task-triggers",
+                  "automations/triggers/case-triggers",
                   "automations/triggers/comment-triggers",
-                  "automations/triggers/forms"
+                  "automations/triggers/forms",
+                  "automations/triggers/object-storage",
+                  "automations/triggers/table-triggers"
                 ]
               },
               {
@@ -76,14 +78,13 @@
               "agents/ai-action",
               "agents/ai-agent",
               "agents/ai-preset-agent",
+              "agents/bundled-tools",
               "agents/llm-providers",
               "agents/custom-llm-providers",
               "agents/skills",
               "agents/secrets-variables",
               "agents/human-in-the-loop",
-              "agents/timeouts",
-              "agents/ai-slackbot",
-              "agents/channels"
+              "agents/timeouts"
             ]
           }
         ]
@@ -115,10 +116,31 @@
               "automations/cases/linked-rows",
               "automations/cases/sub-cases",
               "automations/cases/tasks",
-              "automations/cases/agent-mentions",
               "automations/cases/correlations",
-              "automations/cases/workflow-triggers",
               "automations/cases/views"
+            ]
+          },
+          {
+            "group": "Automated cases",
+            "icon": "bot",
+            "pages": [
+              "automations/cases/case-types",
+              "automations/cases/agent-mentions",
+              "automations/cases/workflow-triggers"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Response Actions",
+        "groups": [
+          {
+            "group": "Response Actions",
+            "icon": "shield-check",
+            "pages": [
+              "response-actions/overview",
+              "response-actions/prebuilt-and-custom",
+              "response-actions/create-response-action"
             ]
           }
         ]
@@ -214,23 +236,61 @@
               "tools/1password_sdk",
               "tools/abuseipdb",
               "tools/alertmedia",
+              "tools/amazon_bedrock",
+              "tools/amazon_ec2",
+              "tools/amazon_ecs",
+              "tools/amazon_eks",
+              "tools/amazon_guardduty",
+              "tools/amazon_rds",
+              "tools/amazon_redshift",
               "tools/amazon_s3",
               "tools/ansible",
               "tools/anyrun",
+              "tools/aws_auto_scaling",
               "tools/aws_boto3",
+              "tools/aws_cloudtrail",
+              "tools/aws_config",
+              "tools/aws_elastic_load_balancing",
+              "tools/aws_iam",
+              "tools/aws_identity_center",
+              "tools/aws_kms",
+              "tools/aws_lambda",
+              "tools/aws_organizations",
+              "tools/aws_resource_groups_tagging",
+              "tools/aws_secrets_manager",
+              "tools/aws_waf",
+              "tools/azure_app_service",
+              "tools/azure_authorization",
+              "tools/azure_compute",
+              "tools/azure_container_registry",
+              "tools/azure_cosmos_db",
+              "tools/azure_data_explorer",
               "tools/azure_devops",
+              "tools/azure_key_vault",
+              "tools/azure_kubernetes_service",
               "tools/azure_log_analytics",
+              "tools/azure_monitor",
+              "tools/azure_network",
+              "tools/azure_resources",
+              "tools/azure_storage",
+              "tools/azure_waf",
               "tools/caldera",
               "tools/censys",
               "tools/cisa_kev",
+              "tools/cloudflare_accounts",
               "tools/cloudflare_sdk",
+              "tools/cloudflare_waf",
+              "tools/cloudflare_zero_trust",
+              "tools/cloudflare_zones",
               "tools/confluence",
+              "tools/coralogix",
               "tools/cribl",
               "tools/crowdsec",
               "tools/crowdstrike",
               "tools/databricks",
               "tools/databricks_sdk",
               "tools/datadog",
+              "tools/deel",
               "tools/dehashed",
               "tools/domscan",
               "tools/elastic_security",
@@ -239,6 +299,7 @@
               "tools/exa",
               "tools/falconpy",
               "tools/first_epss",
+              "tools/flashpoint",
               "tools/fleetdm",
               "tools/freshservice",
               "tools/gitguardian",
@@ -247,12 +308,25 @@
               "tools/gmail",
               "tools/google_alert_center",
               "tools/google_api",
+              "tools/google_chrome_management",
+              "tools/google_chrome_policy",
               "tools/google_chronicle",
+              "tools/google_cloud_api_keys",
+              "tools/google_cloud_armor",
+              "tools/google_cloud_asset",
+              "tools/google_cloud_functions",
+              "tools/google_cloud_iam",
               "tools/google_cloud_logging",
+              "tools/google_cloud_resource_manager",
+              "tools/google_cloud_run",
+              "tools/google_cloud_sql",
+              "tools/google_cloud_storage",
+              "tools/google_compute_engine",
               "tools/google_directory",
               "tools/google_docs",
               "tools/google_drive",
               "tools/google_forms",
+              "tools/google_kubernetes_engine",
               "tools/google_maps",
               "tools/google_reports",
               "tools/google_scc",
@@ -260,9 +334,11 @@
               "tools/google_slides",
               "tools/gophish",
               "tools/greynoise",
+              "tools/gurucul",
               "tools/hackernews",
               "tools/hackerone",
               "tools/hibp",
+              "tools/hubspot",
               "tools/hudsonrock",
               "tools/hunter",
               "tools/hybrid_analysis",
@@ -275,6 +351,7 @@
               "tools/kubernetes_sdk",
               "tools/ldap",
               "tools/leakcheck",
+              "tools/malwarebazaar",
               "tools/microsoft_defender_endpoint",
               "tools/microsoft_entra",
               "tools/microsoft_graph_sdk",
@@ -287,6 +364,7 @@
               "tools/okta",
               "tools/okta_oar",
               "tools/okta_sdk",
+              "tools/opencti",
               "tools/openphish",
               "tools/opensearch",
               "tools/osv",
@@ -306,6 +384,7 @@
               "tools/recorded_future",
               "tools/rippling",
               "tools/rootly",
+              "tools/salesforce",
               "tools/scanner",
               "tools/sentinel_one",
               "tools/servicenow",
@@ -316,8 +395,10 @@
               "tools/socket",
               "tools/splunk",
               "tools/spur",
+              "tools/spycloud",
               "tools/sublime",
               "tools/swif",
+              "tools/sysdig",
               "tools/tavily",
               "tools/tenable_sc",
               "tools/terraform",
@@ -329,6 +410,7 @@
               "tools/vercel_security",
               "tools/virustotal",
               "tools/wazuh",
+              "tools/workday",
               "tools/x",
               "tools/zendesk"
             ]
@@ -380,7 +462,8 @@
               "cheatsheets/connection-guides/connect-to-aws",
               "cheatsheets/connection-guides/connect-to-google-workspace",
               "cheatsheets/connection-guides/connect-to-slack",
-              "cheatsheets/connection-guides/connect-to-teams"
+              "cheatsheets/connection-guides/connect-to-teams",
+              "cheatsheets/connection-guides/connect-to-slack-channels"
             ]
           }
         ]
@@ -396,13 +479,21 @@
               "self-hosting/scaling",
               "self-hosting/aws-fargate",
               "self-hosting/kubernetes",
+              "self-hosting/aws-deployment-tiers",
               "self-hosting/air-gapped",
               "self-hosting/temporal-retention",
               "self-hosting/architecture",
-              "self-hosting/pgvector",
-              "self-hosting/database-roles",
+              "self-hosting/temporal-vs-tracecat",
               "self-hosting/tls",
-              "self-hosting/database-iam",
+              {
+                "group": "Database",
+                "pages": [
+                  "self-hosting/pgvector",
+                  "self-hosting/database-roles",
+                  "self-hosting/database-iam",
+                  "self-hosting/database-roles-external"
+                ]
+              },
               "self-hosting/environment-variables",
               "self-hosting/security",
               "self-hosting/support"
@@ -417,8 +508,7 @@
               "manage-platform/ip-allowlist",
               "manage-platform/custom-roles",
               "manage-platform/service-accounts",
-              "manage-platform/tunnels",
-              "manage-platform/slack-app"
+              "manage-platform/tunnels"
             ]
           },
           {
@@ -467,8 +557,24 @@
   },
   "redirects": [
     {
+      "source": "/automations/cases/response-actions",
+      "destination": "/response-actions/create-response-action"
+    },
+    {
       "source": "/automations/integrations/chatops",
       "destination": "/cheatsheets/connection-guides/connect-to-slack"
+    },
+    {
+      "source": "/manage-platform/slack-app",
+      "destination": "/cheatsheets/connection-guides/connect-to-slack-channels"
+    },
+    {
+      "source": "/agents/ai-slackbot",
+      "destination": "/cheatsheets/connection-guides/connect-to-slack-channels#add-tracecat-to-slack"
+    },
+    {
+      "source": "/agents/channels",
+      "destination": "/cheatsheets/connection-guides/connect-to-slack-channels"
     },
     {
       "source": "/tools/google_secops_detection",
@@ -695,6 +801,11 @@
   "footer": {
     "socials": {
       "github": "https://github.com/TracecatHQ/tracecat"
+    }
+  },
+  "integrations": {
+    "ga4": {
+      "measurementId": "G-2W9GWD8JNQ"
     }
   }
 }

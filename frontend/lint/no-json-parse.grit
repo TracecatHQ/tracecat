@@ -1,0 +1,5 @@
+// Raw JSON.parse returns `any`. Parse through `parseJson` from `@/lib/json`
+// so callers receive `unknown` and must narrow before using the result.
+`JSON.parse($args)` as $call where {
+  register_diagnostic(span=$call, message="Use `parseJson(raw)` from `@/lib/json`: it returns `unknown` instead of `any`.")
+}

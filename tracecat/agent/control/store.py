@@ -13,10 +13,28 @@ import json
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from pydantic import JsonValue
-from sqlalchemy import delete, exists, func, insert, select, text, update
+from sqlalchemy import (
+    String,
+    bindparam,
+    cast,
+    delete,
+    exists,
+    false,
+    func,
+    insert,
+    literal,
+    select,
+    text,
+    true,
+    union_all,
+    update,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -61,6 +79,37 @@ _CHANNEL_PREFIX = "agent_session_command_"
 _LOCK = text(
     "SELECT pg_advisory_xact_lock("
     "hashtextextended('agent_session_command:' || CAST(:root AS text), 0))"
+)
+_COMMAND_COLUMNS = (
+    AgentSessionCommand.id,
+    AgentSessionCommand.root_session_id,
+    AgentSessionCommand.session_id,
+    AgentSessionCommand.workspace_id,
+    AgentSessionCommand.request_id,
+    AgentSessionCommand.seq,
+    AgentSessionCommand.type,
+    AgentSessionCommand.turn_id,
+    AgentSessionCommand.generation,
+    AgentSessionCommand.payload,
+    AgentSessionCommand.payload_hash,
+    AgentSessionCommand.state,
+    AgentSessionCommand.receipt,
+    AgentSessionCommand.created_at,
+    AgentSessionCommand.updated_at,
+)
+_INSERT_COLUMNS = (
+    "id",
+    "root_session_id",
+    "session_id",
+    "workspace_id",
+    "request_id",
+    "seq",
+    "type",
+    "turn_id",
+    "generation",
+    "payload",
+    "payload_hash",
+    "state",
 )
 
 
@@ -123,63 +172,80 @@ class PgSessionCommandStore:
         digest = _digest(canonical)
         # Store exactly what was hashed, even if the caller mutates a nested value.
         payload: dict[str, JsonValue] = json.loads(canonical)
+        existing_cte = (
+            select(*_COMMAND_COLUMNS)
+            .where(
+                AgentSessionCommand.root_session_id == root_session_id,
+                AgentSessionCommand.request_id == command.request_id,
+            )
+            .cte("existing")
+        )
+        next_seq = (
+            select(func.coalesce(func.max(AgentSessionCommand.seq), 0) + 1)
+            .where(AgentSessionCommand.root_session_id == root_session_id)
+            .scalar_subquery()
+        )
+        uuid_type = AgentSessionCommand.id.type
+        insert_source = select(
+            literal(uuid.uuid4(), type_=uuid_type).label("id"),
+            literal(root_session_id, type_=uuid_type).label("root_session_id"),
+            literal(command.session_id, type_=uuid_type).label("session_id"),
+            AgentSession.workspace_id.label("workspace_id"),
+            literal(command.request_id).label("request_id"),
+            next_seq.label("seq"),
+            literal(command.type.value).label("type"),
+            literal(command.turn_id, type_=uuid_type).label("turn_id"),
+            literal(command.generation, type_=uuid_type).label("generation"),
+            bindparam("payload", value=payload, type_=JSONB).label("payload"),
+            literal(digest).label("payload_hash"),
+            literal(command.state.value).label("state"),
+        ).where(
+            AgentSession.id == root_session_id,
+            ~exists(select(literal(1)).select_from(existing_cte)),
+        )
+        inserted_cte = (
+            insert(AgentSessionCommand)
+            .from_select(_INSERT_COLUMNS, insert_source)
+            .returning(*_COMMAND_COLUMNS)
+            .cte("inserted")
+        )
+        # Statement 2 runs after the advisory lock is acquired so READ COMMITTED
+        # takes a fresh snapshot that sees every command committed while waiting.
+        admit_stmt = union_all(
+            select(
+                *existing_cte.c,
+                true().label("is_existing"),
+                false().label("notified"),
+            ),
+            select(
+                *inserted_cte.c,
+                false().label("is_existing"),
+                # Identifiers only; a listener reads the rows itself after waking.
+                func.pg_notify(
+                    command_channel(root_session_id),
+                    cast(inserted_cte.c.seq, String),
+                )
+                .is_not_distinct_from(None)
+                .label("notified"),
+            ),
+        )
         async with self._session_factory() as session:
             await session.execute(_LOCK, {"root": str(root_session_id)})
-            existing = await session.scalar(
-                select(AgentSessionCommand).where(
-                    AgentSessionCommand.root_session_id == root_session_id,
-                    AgentSessionCommand.request_id == command.request_id,
-                )
-            )
-            if existing is not None:
+            record = (await session.execute(admit_stmt)).mappings().one_or_none()
+            if record is None:
+                raise RootSessionNotFoundError("Root session does not exist")
+            is_existing = bool(record["is_existing"])
+            if is_existing:
                 # The payload's type is part of its hash.
                 if (
-                    existing.payload_hash != digest
-                    or existing.session_id != command.session_id
+                    record["payload_hash"] != digest
+                    or record["session_id"] != command.session_id
                 ):
                     raise SessionCommandConflictError(
                         "Request ID was already admitted for another command"
                     )
-                return Admission(row=_to_row(existing), existing=True)
-
-            workspace_id = await session.scalar(
-                select(AgentSession.workspace_id).where(
-                    AgentSession.id == root_session_id
-                )
-            )
-            if workspace_id is None:
-                raise RootSessionNotFoundError("Root session does not exist")
-
-            # Retention keeps the newest row, so max + 1 never reuses a seq.
-            seq = await session.scalar(
-                select(func.coalesce(func.max(AgentSessionCommand.seq), 0) + 1).where(
-                    AgentSessionCommand.root_session_id == root_session_id
-                )
-            )
-            created = await session.scalar(
-                insert(AgentSessionCommand)
-                .values(
-                    root_session_id=root_session_id,
-                    session_id=command.session_id,
-                    workspace_id=workspace_id,
-                    request_id=command.request_id,
-                    seq=seq,
-                    type=command.type,
-                    turn_id=command.turn_id,
-                    generation=command.generation,
-                    payload=payload,
-                    payload_hash=digest,
-                    state=command.state,
-                )
-                .returning(AgentSessionCommand)
-            )
-            if created is None:
-                raise RuntimeError("Insert did not return the admitted command")
-            row = _to_row(created)
-            # Identifiers only; a listener reads the rows itself after waking.
-            await session.execute(
-                select(func.pg_notify(command_channel(root_session_id), str(row.seq)))
-            )
+                return Admission(row=_mapping_to_row(record), existing=True)
+            row = _mapping_to_row(record)
             await session.commit()
         return Admission(row=row, existing=False)
 
@@ -322,6 +388,26 @@ class PgSessionCommandStore:
         return deleted
 
 
+def _mapping_to_row(record: RowMapping) -> SessionCommandRow:
+    return SessionCommandRow(
+        id=record["id"],
+        root_session_id=record["root_session_id"],
+        session_id=record["session_id"],
+        workspace_id=record["workspace_id"],
+        request_id=record["request_id"],
+        seq=record["seq"],
+        type=CommandType(record["type"]),
+        turn_id=record["turn_id"],
+        generation=record["generation"],
+        payload=COMMAND_PAYLOAD.validate_python(record["payload"]),
+        payload_hash=record["payload_hash"],
+        state=CommandState(record["state"]),
+        receipt=record["receipt"],
+        created_at=record["created_at"],
+        updated_at=record["updated_at"],
+    )
+
+
 def _to_row(command: AgentSessionCommand) -> SessionCommandRow:
     return SessionCommandRow(
         id=command.id,
@@ -340,3 +426,35 @@ def _to_row(command: AgentSessionCommand) -> SessionCommandRow:
         created_at=command.created_at,
         updated_at=command.updated_at,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveredSteer:
+    """First turn and current state of a steer command recorded for a session."""
+
+    turn_id: uuid.UUID
+    state: CommandState
+
+
+async def find_delivered_steer(
+    db: AsyncSession,
+    *,
+    session_id: uuid.UUID,
+    workspace_id: uuid.UUID | None,
+    request_id: str,
+) -> DeliveredSteer | None:
+    """Return the first turn and state of a steer recorded in ``agent_session_command``."""
+    row = (
+        await db.execute(
+            select(AgentSessionCommand.turn_id, AgentSessionCommand.state).where(
+                AgentSessionCommand.root_session_id == session_id,
+                AgentSessionCommand.session_id == session_id,
+                AgentSessionCommand.workspace_id == workspace_id,
+                AgentSessionCommand.request_id == request_id,
+                AgentSessionCommand.type == CommandType.STEER,
+            )
+        )
+    ).one_or_none()
+    if row is None or row.turn_id is None:
+        return None
+    return DeliveredSteer(turn_id=row.turn_id, state=CommandState(row.state))

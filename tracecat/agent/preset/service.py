@@ -20,8 +20,8 @@ from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.backends.registry import subagent_approvals_available
 from tracecat.agent.catalog.service import AgentCatalogService
-from tracecat.agent.channel_bots.platform_app import is_live_platform_install
-from tracecat.agent.channels.service import AgentChannelService
+from tracecat.agent.channels.bots.platform_app import is_live_platform_install
+from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.agent.common.config import AGENT_RUNTIME_PROTECTED_ENV_VARS
 from tracecat.agent.common.types import (
     MCPHttpServerConfig,
@@ -30,10 +30,13 @@ from tracecat.agent.common.types import (
     MCPStdioServerConfig,
     is_stdio_mcp_server,
 )
+from tracecat.agent.default_model import resolve_org_default_model
 from tracecat.agent.mcp.plugin_tools import agent_plugin_tools
 from tracecat.agent.mcp.utils import is_tracecat_registry_server_name
 from tracecat.agent.preset.resolver import resolve_agents_config
+from tracecat.agent.preset.resources import PresetResourceBindingService
 from tracecat.agent.preset.schemas import (
+    INHERITED_MODEL_SENTINEL,
     AgentPresetChannelTool,
     AgentPresetChannelToolGroup,
     AgentPresetChannelToolsRead,
@@ -58,6 +61,8 @@ from tracecat.agent.preset.schemas import (
     build_agent_preset_read_minimal,
     build_agent_preset_tool_summary,
     build_subagent_eligibility,
+    exposed_preset_model_field,
+    is_inherited_model,
 )
 from tracecat.agent.preset.tool_policy import (
     PresetToolPolicyService,
@@ -68,12 +73,13 @@ from tracecat.agent.preset.types import (
     SkillBindingSpec,
     StdioMCPIntegrationSnapshot,
 )
+from tracecat.agent.resources.kinds import resource_tool_count
+from tracecat.agent.resources.types import ResourceBinding, merge_resource_bindings
 from tracecat.agent.skill.bindings import (
     SkillBindingService,
     validate_no_duplicate_skill_ids,
 )
 from tracecat.agent.skill.dependencies import SkillToolDependencyService
-from tracecat.agent.skill.library.service import SkillLibraryService
 from tracecat.agent.skill.types import SkillMcpGrant
 from tracecat.agent.subagents import (
     AgentSubagentsConfig,
@@ -88,6 +94,11 @@ from tracecat.agent.types import (
 )
 from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
+from tracecat.content_pack.flag import content_pack_enabled
+from tracecat.content_pack.gate import (
+    gate_resolved_skills,
+)
+from tracecat.content_pack.types import BUILTIN_SLUG_PREFIX
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     AgentCatalog,
@@ -97,6 +108,7 @@ from tracecat.db.models import (
     AgentPresetVersion,
     AgentPresetVersionSkill,
     MCPIntegration,
+    ResponseAction,
     Skill,
     SkillVersion,
     Workspace,
@@ -104,7 +116,12 @@ from tracecat.db.models import (
 )
 from tracecat.db.soft_delete import with_deleted
 from tracecat.dsl.common import create_default_execution_context
-from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.exceptions import (
+    PresetDefaultModelUnavailableError,
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.executor.secret_preprocessors import collect_mask_values
 from tracecat.executor.service import get_workspace_variables
 from tracecat.expressions.eval import collect_expressions, eval_templated_object
@@ -138,6 +155,7 @@ from tracecat.pagination import (
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.common import call_with_masked_errors
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.service import BaseWorkspaceService
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
@@ -153,15 +171,48 @@ _MANAGED_DERIVED_FIELDS = ("enable_internet_access", "tool_tunnels")
 """Preset fields derived from its skills that a managed preset must keep."""
 
 
+def ensure_model_inheritance_enabled() -> None:
+    """Refuse to start default-model inheritance while the feature is off.
+
+    Inheritance ships with the ``builtin-content-pack`` flag, so nothing writes
+    an inheriting preset before every pod can run one. Presets that already
+    inherit keep working; only new inheritance is refused.
+
+    Raises:
+        TracecatValidationError: When the builtin content pack is disabled.
+    """
+    if not content_pack_enabled():
+        raise TracecatValidationError(
+            "Inheriting the workspace default model requires the "
+            "builtin-content-pack feature flag",
+            detail={"code": "inherit_default_model_disabled"},
+        )
+
+
 def _preset_values(preset: AgentPreset, fields: Iterable[str]) -> dict[str, object]:
     """Return the preset's stored value for each update field it has a column for.
 
     A field without a column is left out, so it counts as changed.
+    ``inherit_default_model`` has no column: it is derived from the sentinel
+    model pair, and inheriting presets report their model fields as ``None``,
+    the way the read API does.
     """
     columns = sa.inspect(AgentPreset).column_attrs.keys()
+    inherits = is_inherited_model(preset.model_name, preset.model_provider)
     # getattr: the names come from the update schema and are checked against
     # the mapped columns first.
-    return {field: getattr(preset, field) for field in fields if field in columns}
+    values: dict[str, object] = {}
+    for field in fields:
+        if field == "inherit_default_model":
+            values[field] = inherits
+            continue
+        if field not in columns:
+            continue
+        value = getattr(preset, field)
+        if field in ("model_name", "model_provider"):
+            value = exposed_preset_model_field(value, inherit_default_model=inherits)
+        values[field] = value
+    return values
 
 
 class AgentPresetService(BaseWorkspaceService):
@@ -180,7 +231,6 @@ class AgentPresetService(BaseWorkspaceService):
         "tool_approvals",
         "tool_tunnels",
         "mcp_integrations",
-        "library_skills",
         "agents",
         "retries",
         "enable_thinking",
@@ -190,9 +240,9 @@ class AgentPresetService(BaseWorkspaceService):
     def __init__(self, session: AsyncSession, role: Role | None = None):
         super().__init__(session, role=role)
         self.skills = SkillBindingService(session, role=self.role)
-        self.library = SkillLibraryService(session, role=self.role)
         self.skill_tools = SkillToolDependencyService(session, role=self.role)
         self.tool_policy = PresetToolPolicyService(session, role=self.role)
+        self.resources = PresetResourceBindingService(session, role=self.role)
 
     async def list_presets(
         self, *, use_in_chat: bool | None = None
@@ -328,11 +378,12 @@ class AgentPresetService(BaseWorkspaceService):
             mcp_integrations=preset.mcp_integrations or (),
             tool_approvals=preset.tool_approvals or {},
             skill_version_ids=skill_version_ids,
-            library_skills=preset.library_skills or (),
         )
 
     @staticmethod
-    def _tool_policy_read(policy: EffectivePresetTools) -> AgentPresetToolPolicyRead:
+    def _tool_policy_read(
+        policy: EffectivePresetTools, resource_tool_count: int
+    ) -> AgentPresetToolPolicyRead:
         return AgentPresetToolPolicyRead(
             actions=list(policy.actions),
             skill_actions=list(policy.skill_actions),
@@ -349,6 +400,7 @@ class AgentPresetService(BaseWorkspaceService):
                 PresetToolSourceRead.model_validate(source, from_attributes=True)
                 for source in policy.internet_sources
             ],
+            resource_tool_count=resource_tool_count,
         )
 
     async def resolve_tool_policies(
@@ -416,14 +468,18 @@ class AgentPresetService(BaseWorkspaceService):
         )[version.id]
 
     @staticmethod
-    def _validate_effective_tool_count(policy: EffectivePresetTools) -> None:
+    def _validate_effective_tool_count(
+        policy: EffectivePresetTools,
+        resource_bindings: Sequence[ResourceBinding],
+    ) -> None:
         max_tools = config.TRACECAT__AGENT_MAX_TOOLS
-        if max_tools > 0 and len(policy.actions) > max_tools:
+        tool_count = len(policy.actions) + resource_tool_count(resource_bindings)
+        if max_tools > 0 and tool_count > max_tools:
             raise TracecatValidationError(
                 f"Cannot request more than {max_tools} tools",
                 detail={
                     "code": "agent_tool_limit_exceeded",
-                    "tool_count": len(policy.actions),
+                    "tool_count": tool_count,
                     "max_tools": max_tools,
                 },
             )
@@ -454,8 +510,12 @@ class AgentPresetService(BaseWorkspaceService):
             inputs.mcp_integrations, list(metadata.integrations.values())
         )
         policy = await self.tool_policy.resolve(inputs, metadata)
-        self._validate_effective_tool_count(policy)
-        return self._tool_policy_read(policy)
+        resource_bindings = merge_resource_bindings(
+            params.resource_bindings,
+            await self.resources.skill_bindings(inputs.skill_version_ids),
+        )
+        # Over-limit drafts still preview so the picker can show counts; saves enforce.
+        return self._tool_policy_read(policy, resource_tool_count(resource_bindings))
 
     async def list_channel_tools(
         self, preset_id: uuid.UUID
@@ -545,6 +605,11 @@ class AgentPresetService(BaseWorkspaceService):
 
         policy = (await self.resolve_tool_policies([preset]))[preset.id]
         agents = AgentSubagentsConfig.model_validate(preset.agents)
+        skills = await self._list_head_skill_bindings(preset.id)
+        # The head always matches its current version's execution fields.
+        resources = await self.resources.read_bound_resources(
+            preset.current_version_id, skills, preset.tool_approvals
+        )
         return AgentPresetRead(
             id=preset.id,
             workspace_id=preset.workspace_id,
@@ -555,6 +620,7 @@ class AgentPresetService(BaseWorkspaceService):
             current_version_id=preset.current_version_id,
             folder_id=preset.folder_id,
             instructions=preset.instructions,
+            # The read model derives inherit_default_model from the stored pair.
             model_name=preset.model_name,
             model_provider=preset.model_provider,
             catalog_id=preset.catalog_id,
@@ -562,19 +628,20 @@ class AgentPresetService(BaseWorkspaceService):
             output_type=cast(OutputType | None, preset.output_type),
             actions=preset.actions,
             namespaces=preset.namespaces,
-            tool_approvals=preset.tool_approvals,
+            tool_approvals=resources.tool_approvals,
             tool_tunnels=preset.tool_tunnels,
             mcp_integrations=preset.mcp_integrations,
-            library_skills=preset.library_skills,
             agents=agents,
             retries=preset.retries,
             enable_thinking=preset.enable_thinking,
             enable_internet_access=preset.enable_internet_access
             or policy.requires_internet_access,
-            tool_policy=self._tool_policy_read(policy),
+            tool_policy=self._tool_policy_read(policy, resources.tool_count),
             created_at=preset.created_at,
             updated_at=preset.updated_at,
-            skills=await self._list_head_skill_bindings(preset.id),
+            skills=skills,
+            resource_bindings=resources.bindings,
+            skill_resource_bindings=resources.skill_bindings,
         )
 
     async def build_version_read(
@@ -586,12 +653,17 @@ class AgentPresetService(BaseWorkspaceService):
             version, use_latest_skill_versions=False
         )
         agents = AgentSubagentsConfig.model_validate(version.agents)
+        skills = await self._list_version_skill_bindings(version.id)
+        resources = await self.resources.read_bound_resources(
+            version.id, skills, version.tool_approvals
+        )
         return AgentPresetVersionRead(
             id=version.id,
             preset_id=version.preset_id,
             workspace_id=version.workspace_id,
             version=version.version,
             instructions=version.instructions,
+            # The read model derives inherit_default_model from the stored pair.
             model_name=version.model_name,
             model_provider=version.model_provider,
             catalog_id=version.catalog_id,
@@ -599,16 +671,15 @@ class AgentPresetService(BaseWorkspaceService):
             output_type=cast(OutputType | None, version.output_type),
             actions=version.actions,
             namespaces=version.namespaces,
-            tool_approvals=version.tool_approvals,
+            tool_approvals=resources.tool_approvals,
             tool_tunnels=version.tool_tunnels,
             mcp_integrations=version.mcp_integrations,
-            library_skills=version.library_skills,
             agents=agents,
             retries=version.retries,
             enable_thinking=version.enable_thinking,
             enable_internet_access=version.enable_internet_access
             or policy.requires_internet_access,
-            tool_policy=self._tool_policy_read(policy),
+            tool_policy=self._tool_policy_read(policy, resources.tool_count),
             capabilities=_agent_preset_capabilities(
                 agents_config=agents,
                 tool_approvals=policy.tool_approvals,
@@ -622,13 +693,15 @@ class AgentPresetService(BaseWorkspaceService):
             ),
             created_at=version.created_at,
             updated_at=version.updated_at,
-            skills=await self._list_version_skill_bindings(version.id),
+            skills=skills,
             restore_skills=await self._build_skill_binding_reads(
                 await self._current_skill_bindings_for_version(
                     version.id,
                     for_update=False,
                 )
             ),
+            resource_bindings=resources.bindings,
+            skill_resource_bindings=resources.skill_bindings,
         )
 
     @require_scope("agent:create")
@@ -659,9 +732,12 @@ class AgentPresetService(BaseWorkspaceService):
                 params.skills,
                 for_update=True,
             )
-        library_skills = await self.library.validated_bindings(params.library_skills)
+        resource_bindings = params.resource_bindings or []
+        await self.resources.validate(resource_bindings)
+        if params.inherit_default_model:
+            ensure_model_inheritance_enabled()
         catalog_entry: AgentCatalog | None = None
-        if params.catalog_id is not None:
+        if not params.inherit_default_model and params.catalog_id is not None:
             catalog_entry = await self._get_enabled_catalog_entry(params.catalog_id)
         preset = AgentPreset(
             workspace_id=self.workspace_id,
@@ -671,24 +747,31 @@ class AgentPresetService(BaseWorkspaceService):
             use_in_chat=params.use_in_chat,
             instructions=params.instructions,
             model_name=(
-                catalog_entry.model_name
-                if catalog_entry is not None
-                else params.model_name
+                INHERITED_MODEL_SENTINEL
+                if params.inherit_default_model
+                else (
+                    catalog_entry.model_name
+                    if catalog_entry is not None
+                    else (params.model_name or INHERITED_MODEL_SENTINEL)
+                )
             ),
             model_provider=(
-                catalog_entry.model_provider
-                if catalog_entry is not None
-                else params.model_provider
+                INHERITED_MODEL_SENTINEL
+                if params.inherit_default_model
+                else (
+                    catalog_entry.model_provider
+                    if catalog_entry is not None
+                    else (params.model_provider or INHERITED_MODEL_SENTINEL)
+                )
             ),
-            catalog_id=params.catalog_id,
-            base_url=params.base_url,
+            catalog_id=None if params.inherit_default_model else params.catalog_id,
+            base_url=None if params.inherit_default_model else params.base_url,
             output_type=params.output_type,
             actions=params.actions,
             namespaces=params.namespaces,
             tool_approvals=params.tool_approvals,
             tool_tunnels=params.tool_tunnels,
             mcp_integrations=params.mcp_integrations,
-            library_skills=library_skills,
             agents=AgentSubagentsConfig().model_dump(mode="json"),
             enable_thinking=params.enable_thinking,
             enable_internet_access=params.enable_internet_access,
@@ -721,7 +804,13 @@ class AgentPresetService(BaseWorkspaceService):
                     )
                 ),
             )
-        await self.publish_preset_head(preset)
+        if preset.tool_approvals:
+            preset.tool_approvals = await self.resources.without_stale_rules(
+                preset.tool_approvals,
+                resource_bindings,
+                [spec.skill_version_id for spec in binding_specs],
+            )
+        await self.publish_preset_head(preset, resource_bindings=resource_bindings)
         await self.session.commit()
         await self.session.refresh(preset)
         return preset
@@ -887,9 +976,16 @@ class AgentPresetService(BaseWorkspaceService):
 
         The read API reports internet access as on when the tool policy
         forces it, so a form resends that value even when the stored flag is
-        off.
+        off. It also hides resource tool rules for tools no binding generates.
         """
         values = _preset_values(preset, fields)
+        if preset.tool_approvals and "tool_approvals" in values:
+            skills = await self._list_head_skill_bindings(preset.id)
+            values["tool_approvals"] = await self.resources.without_stale_rules(
+                preset.tool_approvals,
+                await self.resources.for_version(preset.current_version_id),
+                [skill.skill_version_id for skill in skills],
+            )
         if "enable_internet_access" in values:
             policy = (await self.resolve_tool_policies([preset]))[preset.id]
             values["enable_internet_access"] = (
@@ -904,8 +1000,18 @@ class AgentPresetService(BaseWorkspaceService):
         *,
         locked_values: Mapping[str, object] | None = None,
     ) -> AgentPreset:
-        set_fields = params.model_dump(exclude_unset=True, exclude={"skills"})
+        set_fields = params.model_dump(
+            exclude_unset=True, exclude={"skills", "resource_bindings"}
+        )
         execution_changed = False
+        resource_bindings: list[ResourceBinding] | None = None
+        if "resource_bindings" in params.model_fields_set:
+            requested = params.resource_bindings or []
+            current = await self.resources.for_version(preset.current_version_id)
+            await self.resources.validate(requested, current=current)
+            if set(requested) != set(current):
+                resource_bindings = requested
+                execution_changed = True
         requested_skills = None
         if "skills" in params.model_fields_set:
             requested_skills = params.skills or []
@@ -945,14 +1051,6 @@ class AgentPresetService(BaseWorkspaceService):
                 preset.mcp_integrations = mcp_integrations
                 execution_changed = True
 
-        if "library_skills" in set_fields:
-            library_skills = await self.library.validated_bindings(
-                set_fields.pop("library_skills")
-            )
-            if preset.library_skills != library_skills:
-                preset.library_skills = library_skills
-                execution_changed = True
-
         if "agents" in set_fields:
             agents = await self._resolve_preset_subagent_configs(
                 set_fields.pop("agents"),
@@ -972,15 +1070,64 @@ class AgentPresetService(BaseWorkspaceService):
                 binding_specs=publish_specs,
             )
             execution_changed = True
-        effective_catalog_id = None
-        if "catalog_id" in set_fields:
-            effective_catalog_id = set_fields["catalog_id"]
-        elif "model_name" in set_fields or "model_provider" in set_fields:
-            effective_catalog_id = preset.catalog_id
-        if effective_catalog_id is not None:
-            catalog_entry = await self._get_enabled_catalog_entry(effective_catalog_id)
-            set_fields["model_name"] = catalog_entry.model_name
-            set_fields["model_provider"] = catalog_entry.model_provider
+        # inherit_default_model has no column; the sentinel pair stores it.
+        currently_inherits = is_inherited_model(
+            preset.model_name, preset.model_provider
+        )
+        requested_inherit = set_fields.pop("inherit_default_model", None)
+        target_inherit = (
+            currently_inherits if requested_inherit is None else requested_inherit
+        )
+        model_fields_provided = any(
+            set_fields.get(field) is not None
+            for field in ("model_name", "model_provider", "catalog_id", "base_url")
+        )
+        if target_inherit:
+            if not currently_inherits:
+                ensure_model_inheritance_enabled()
+            if model_fields_provided:
+                raise TracecatValidationError(
+                    "Cannot set model fields while inherit_default_model is true; "
+                    "set inherit_default_model to false to pin an explicit model",
+                    detail={"code": "inherit_default_model_conflict"},
+                )
+            set_fields["model_name"] = INHERITED_MODEL_SENTINEL
+            set_fields["model_provider"] = INHERITED_MODEL_SENTINEL
+            set_fields["catalog_id"] = None
+            set_fields["base_url"] = None
+        else:
+            effective_catalog_id = None
+            if "catalog_id" in set_fields:
+                effective_catalog_id = set_fields["catalog_id"]
+            elif "model_name" in set_fields or "model_provider" in set_fields:
+                effective_catalog_id = preset.catalog_id
+            if effective_catalog_id is not None:
+                catalog_entry = await self._get_enabled_catalog_entry(
+                    effective_catalog_id
+                )
+                set_fields["model_name"] = catalog_entry.model_name
+                set_fields["model_provider"] = catalog_entry.model_provider
+            existing_model_name = exposed_preset_model_field(
+                preset.model_name, inherit_default_model=currently_inherits
+            )
+            existing_model_provider = exposed_preset_model_field(
+                preset.model_provider, inherit_default_model=currently_inherits
+            )
+            final_model_name = set_fields.get("model_name", existing_model_name)
+            final_model_provider = set_fields.get(
+                "model_provider", existing_model_provider
+            )
+            if (
+                not final_model_name
+                or not final_model_provider
+                or final_model_name == INHERITED_MODEL_SENTINEL
+                or final_model_provider == INHERITED_MODEL_SENTINEL
+            ):
+                raise TracecatValidationError(
+                    "model_name and model_provider (or catalog_id) are required "
+                    "when inherit_default_model is false",
+                    detail={"code": "preset_model_required"},
+                )
 
         if set_fields.get("tool_tunnels") or (
             "tool_tunnels" not in set_fields and preset.tool_tunnels
@@ -1001,6 +1148,19 @@ class AgentPresetService(BaseWorkspaceService):
                 kept = granted_tool_tunnels(preset.tool_tunnels, granted=granted)
                 if kept != preset.tool_tunnels:
                     set_fields["tool_tunnels"] = kept
+
+        # A managed preset's rules belong to its package.
+        if locked_values is None:
+            approvals = set_fields.get("tool_approvals", preset.tool_approvals) or {}
+            pruned = await self.resources.without_stale_rules(
+                approvals,
+                resource_bindings
+                if resource_bindings is not None
+                else await self.resources.for_version(preset.current_version_id),
+                [binding.skill_version_id for binding in publish_specs],
+            )
+            if pruned != approvals:
+                set_fields["tool_approvals"] = pruned
 
         policy = (
             await self.tool_policy.resolve_many(
@@ -1037,6 +1197,7 @@ class AgentPresetService(BaseWorkspaceService):
                 preset,
                 preset_locked=True,
                 binding_specs=publish_specs,
+                resource_bindings=resource_bindings,
             )
         await self.session.commit()
         await self.session.refresh(preset)
@@ -1122,13 +1283,44 @@ class AgentPresetService(BaseWorkspaceService):
                 " make another agent the default before deleting this one"
             )
 
+    async def _require_no_response_action(self, preset_id: uuid.UUID) -> None:
+        """Refuse to delete an agent a response action runs, reverts or checks with.
+
+        Raises:
+            TracecatConflictError: With the response action refs in ``detail``.
+        """
+        refs = await self.session.scalars(
+            select(ResponseAction.ref)
+            .where(
+                ResponseAction.workspace_id == self.workspace_id,
+                sa.or_(
+                    ResponseAction.agent_preset_id == preset_id,
+                    ResponseAction.revert_agent_preset_id == preset_id,
+                    ResponseAction.check_agent_preset_id == preset_id,
+                ),
+            )
+            .order_by(ResponseAction.ref)
+        )
+        if referenced_by := list(refs.all()):
+            raise TracecatConflictError(
+                f"Agent is used by response actions: {', '.join(referenced_by)}",
+                detail={
+                    "code": "referenced_by_response_action",
+                    "referenced_by": referenced_by,
+                },
+            )
+
     @require_scope("agent:delete")
     @audit_log(resource_type="agent_preset", action="delete")
     async def delete_preset(
         self,
         preset: AgentPreset,
     ) -> None:
-        """Delete a preset and permanently unlink it from heads and history."""
+        """Delete a preset and permanently unlink it from heads and history.
+
+        Raises:
+            TracecatConflictError: If a response action uses the preset.
+        """
         await ensure_unmanaged(
             self.session,
             workspace_id=self.workspace_id,
@@ -1147,6 +1339,7 @@ class AgentPresetService(BaseWorkspaceService):
         )
         await self._lock_preset_row(preset.id)
         await self._require_no_platform_channel_install(preset.id)
+        await self._require_no_response_action(preset.id)
         channel_service = AgentChannelService(self.session, role=self.role)
         await channel_service.deactivate_tokens_for_preset(preset.id)
         for model in (AgentPreset, AgentPresetVersion):
@@ -1214,11 +1407,15 @@ class AgentPresetService(BaseWorkspaceService):
         resolve_dependencies_from_heads: bool = True,
         include_deleted: bool = False,
         prune_tool_tunnels: bool = True,
+        environment: str = DEFAULT_SECRETS_ENVIRONMENT,
+        resolve_subagents: bool = True,
     ) -> AgentConfig:
         """Get an agent configuration from a preset by ID or slug with MCP integrations resolved.
 
         ``prune_tool_tunnels=False`` keeps the version's whole tool tunnel map
         for callers that change the actions afterwards and prune themselves.
+        ``resolve_subagents=False`` skips child head resolution when the caller
+        resolves subagent configs in its own preparation step immediately after.
         """
         version = await self.resolve_agent_preset_version(
             preset_id=preset_id,
@@ -1231,6 +1428,8 @@ class AgentPresetService(BaseWorkspaceService):
             version,
             prune_tool_tunnels=prune_tool_tunnels,
             resolve_dependencies_from_heads=resolve_dependencies_from_heads,
+            environment=environment,
+            resolve_subagents=resolve_subagents,
         )
         # Runtime only: stored presets keep the retired model.
         if replacement := await AgentCatalogService(
@@ -2106,6 +2305,35 @@ class AgentPresetService(BaseWorkspaceService):
         slug = slugify(base, separator="-")
         if not slug:
             raise TracecatValidationError("Agent preset slug cannot be empty")
+        if (
+            content_pack_enabled()
+            and not bypass_active()
+            and slug.startswith(BUILTIN_SLUG_PREFIX)
+        ):
+            allow_unchanged = False
+            if exclude_id is not None:
+                existing_slug = await self.session.scalar(
+                    select(AgentPreset.slug).where(
+                        AgentPreset.workspace_id == self.workspace_id,
+                        AgentPreset.id == exclude_id,
+                    )
+                )
+                allow_unchanged = existing_slug == slug
+            if not allow_unchanged:
+                source_hint = (
+                    f" (derived from name '{fallback_name}')"
+                    if not proposed_slug
+                    else ""
+                )
+                raise TracecatValidationError(
+                    f"Agent preset slug '{slug}'{source_hint} uses the reserved "
+                    f"'{BUILTIN_SLUG_PREFIX}' prefix for built-in resources. "
+                    "Choose a different slug or name.",
+                    detail={
+                        "code": "reserved_builtin_prefix",
+                        "prefix": BUILTIN_SLUG_PREFIX,
+                    },
+                )
 
         stmt = select(AgentPreset).where(
             AgentPreset.workspace_id == self.workspace_id,
@@ -2175,7 +2403,6 @@ class AgentPresetService(BaseWorkspaceService):
                     AgentPresetVersion.namespaces,
                     AgentPresetVersion.mcp_integrations,
                     AgentPresetVersion.tool_approvals,
-                    AgentPresetVersion.library_skills,
                     AgentPresetVersion.agents,
                     AgentPresetVersion.enable_internet_access,
                     AgentPresetVersion.created_at,
@@ -2712,9 +2939,13 @@ class AgentPresetService(BaseWorkspaceService):
             version.id,
             for_update=True,
         )
-        await self.library.validated_bindings(version.library_skills)
         await self._lock_preset_update_dependencies(preset.id, version.agents)
         restored_agents = await self._resolve_restored_agents_config(preset, version)
+        restored_resources = await self.resources.for_version(version.id)
+        await self.resources.validate(
+            restored_resources,
+            current=await self.resources.for_version(preset.current_version_id),
+        )
         self._sync_preset_head_from_version(
             preset,
             version,
@@ -2727,6 +2958,7 @@ class AgentPresetService(BaseWorkspaceService):
         await self.publish_preset_head(
             preset,
             preset_locked=True,
+            resource_bindings=restored_resources,
         )
         await self.session.commit()
         await self.session.refresh(preset)
@@ -2755,6 +2987,20 @@ class AgentPresetService(BaseWorkspaceService):
             raise TracecatValidationError("Can only compare versions for one preset")
 
         scalar_changes: list[ScalarFieldChange] = []
+        base_inherits = is_inherited_model(
+            base_version.model_name, base_version.model_provider
+        )
+        compare_inherits = is_inherited_model(
+            compare_version.model_name, compare_version.model_provider
+        )
+        if base_inherits != compare_inherits:
+            scalar_changes.append(
+                ScalarFieldChange(
+                    field="inherit_default_model",
+                    old_value=base_inherits,
+                    new_value=compare_inherits,
+                )
+            )
         for field in (
             "model_name",
             "model_provider",
@@ -2768,6 +3014,13 @@ class AgentPresetService(BaseWorkspaceService):
         ):
             old_value = getattr(base_version, field)
             new_value = getattr(compare_version, field)
+            if field in ("model_name", "model_provider"):
+                old_value = exposed_preset_model_field(
+                    old_value, inherit_default_model=base_inherits
+                )
+                new_value = exposed_preset_model_field(
+                    new_value, inherit_default_model=compare_inherits
+                )
             if old_value != new_value:
                 scalar_changes.append(
                     ScalarFieldChange(
@@ -2778,7 +3031,7 @@ class AgentPresetService(BaseWorkspaceService):
                 )
 
         list_changes: list[StringListFieldChange] = []
-        for field in ("actions", "namespaces", "mcp_integrations", "library_skills"):
+        for field in ("actions", "namespaces", "mcp_integrations"):
             base_values = set(getattr(base_version, field) or [])
             compare_values = set(getattr(compare_version, field) or [])
             added = sorted(compare_values - base_values)
@@ -2822,6 +3075,21 @@ class AgentPresetService(BaseWorkspaceService):
                     )
                 )
 
+        base_resources = set(await self.resources.for_version(base_version.id))
+        compare_resources = set(await self.resources.for_version(compare_version.id))
+        if base_resources != compare_resources:
+            base_keys, compare_keys = (
+                {f"{b.kind}:{b.resource_id}:{b.access}" for b in resources}
+                for resources in (base_resources, compare_resources)
+            )
+            list_changes.append(
+                StringListFieldChange(
+                    field="resource_bindings",
+                    added=sorted(compare_keys - base_keys),
+                    removed=sorted(base_keys - compare_keys),
+                )
+            )
+
         skill_changes = await self._compare_version_skill_bindings(
             base_version.id,
             compare_version.id,
@@ -2852,13 +3120,88 @@ class AgentPresetService(BaseWorkspaceService):
             total_changes=total_changes,
         )
 
+    async def _resolve_version_model(
+        self, version: AgentPresetVersion
+    ) -> tuple[str, str, uuid.UUID | None, str | None]:
+        """Resolve the runtime model for a preset version.
+
+        When the version stores the inherited-model sentinel pair, reads the organization's
+        default model and verifies it is enabled for this workspace.
+
+        Raises:
+            PresetDefaultModelUnavailableError: When the preset inherits the
+                default model and no default is configured or enabled here.
+            TracecatValidationError: When an explicit-model version is missing
+                stored model fields.
+        """
+        if is_inherited_model(version.model_name, version.model_provider):
+            org_default = await resolve_org_default_model(
+                self.session, self.organization_id
+            )
+            if org_default is None:
+                raise PresetDefaultModelUnavailableError(
+                    "This agent uses the workspace default model, but your "
+                    "organization has no default model set. Choose a default "
+                    "model in organization agent settings.",
+                    detail={"code": "default_model_not_set"},
+                )
+            access_service = AgentModelAccessService(
+                session=self.session, role=self.role
+            )
+            if not await access_service.is_catalog_enabled(
+                org_default.id, workspace_id=self.workspace_id
+            ):
+                raise PresetDefaultModelUnavailableError(
+                    f"This agent uses the workspace default model "
+                    f"({org_default.model_provider} / {org_default.model_name}), "
+                    f"which is not enabled for this workspace. Enable it in "
+                    f"workspace agent model settings.",
+                    detail={
+                        "code": "default_model_not_enabled",
+                        "model_name": org_default.model_name,
+                        "model_provider": org_default.model_provider,
+                    },
+                )
+            return (
+                org_default.model_name,
+                org_default.model_provider,
+                org_default.id,
+                None,
+            )
+        if (
+            not version.model_name
+            or not version.model_provider
+            or version.model_name == INHERITED_MODEL_SENTINEL
+            or version.model_provider == INHERITED_MODEL_SENTINEL
+        ):
+            raise TracecatValidationError(
+                "Agent preset is missing model configuration",
+                detail={"code": "preset_model_missing"},
+            )
+        return (
+            version.model_name,
+            version.model_provider,
+            version.catalog_id,
+            version.base_url,
+        )
+
     async def _version_to_agent_config(
         self,
         version: AgentPresetVersion,
         *,
         resolve_dependencies_from_heads: bool = True,
         prune_tool_tunnels: bool = True,
+        environment: str = DEFAULT_SECRETS_ENVIRONMENT,
+        resolve_subagents: bool = True,
     ) -> AgentConfig:
+        # Resolve the runtime model first so an inheriting preset with no
+        # usable default fails with a clear coded error right away.
+        (
+            model_name,
+            model_provider,
+            catalog_id,
+            base_url,
+        ) = await self._resolve_version_model(version)
         # Resolve refs only — no headers / stdio env. The resulting
         # AgentConfig is safe to cross Temporal boundaries. Trusted callers
         # (build_tool_definitions, trusted MCP server) re-resolve secrets
@@ -2866,6 +3209,13 @@ class AgentPresetService(BaseWorkspaceService):
         resolved_skills = await self.skills.get_resolved_skill_refs_for_preset_version(
             version.id,
             use_latest_versions=resolve_dependencies_from_heads,
+        )
+        resolved_skills = await gate_resolved_skills(
+            self.session,
+            self.role,
+            preset_id=version.preset_id,
+            resolved_skills=resolved_skills,
+            environment=environment,
         )
         inputs = self._tool_inputs(
             version, [skill.skill_version_id for skill in resolved_skills]
@@ -2881,9 +3231,13 @@ class AgentPresetService(BaseWorkspaceService):
             resolved_skills=resolved_skills,
             metadata=metadata,
         )
-        await self.library.validate_declared_tools(version.library_skills or [])
         policy = await self.tool_policy.resolve(inputs, metadata)
-        self._validate_effective_tool_count(policy)
+        resource_bindings = await self.resources.effective(
+            await self.resources.for_version(version.id),
+            inputs.skill_version_ids,
+            model_provider=model_provider,
+        )
+        self._validate_effective_tool_count(policy, resource_bindings)
         mcp_servers = self._resolve_tool_mcp_grants(
             policy.mcp_grants, metadata.integrations
         )
@@ -2906,7 +3260,7 @@ class AgentPresetService(BaseWorkspaceService):
             )
         effective_actions = list(policy.actions)
         agents = AgentSubagentsConfig.model_validate(version.agents)
-        if resolve_dependencies_from_heads:
+        if resolve_dependencies_from_heads and resolve_subagents and agents.subagents:
             resolved_agents = await resolve_agents_config(
                 self,
                 agents=agents,
@@ -2920,10 +3274,10 @@ class AgentPresetService(BaseWorkspaceService):
                 subagents=list(binding.subagents),
             )
         return AgentConfig(
-            model_name=version.model_name,
-            model_provider=version.model_provider,
-            catalog_id=version.catalog_id,
-            base_url=version.base_url,
+            model_name=model_name,
+            model_provider=model_provider,
+            catalog_id=catalog_id,
+            base_url=base_url,
             instructions=version.instructions,
             output_type=cast(OutputType | None, version.output_type),
             actions=effective_actions or None,
@@ -2946,8 +3300,7 @@ class AgentPresetService(BaseWorkspaceService):
             enable_internet_access=version.enable_internet_access
             or policy.requires_internet_access,
             resolved_skills=resolved_skills,
-            # Uninstall only blocks new bindings; pinned versions keep theirs.
-            library_skills=version.library_skills or None,
+            resource_bindings=resource_bindings or None,
         )
 
     async def publish_preset_head(
@@ -2956,13 +3309,19 @@ class AgentPresetService(BaseWorkspaceService):
         *,
         preset_locked: bool = False,
         binding_specs: Sequence[SkillBindingSpec] | None = None,
+        resource_bindings: Sequence[ResourceBinding] | None = None,
     ) -> AgentPresetVersion:
-        """Publish the current head without committing the caller's transaction."""
+        """Publish the current head without committing the caller's transaction.
+
+        ``resource_bindings`` replaces the bound tables and cases; when omitted
+        the new version keeps the current version's.
+        """
 
         version = await self._create_version_from_preset(
             preset,
             preset_locked=preset_locked,
             binding_specs=binding_specs,
+            resource_bindings=resource_bindings,
         )
         preset.current_version_id = version.id
         self.session.add(preset)
@@ -3031,16 +3390,38 @@ class AgentPresetService(BaseWorkspaceService):
         )
         return version_bindings == sorted(binding_specs)
 
+    async def _version_skill_ids(self, version_id: uuid.UUID | None) -> set[uuid.UUID]:
+        """Skills attached to a version; none before the first version."""
+        if version_id is None:
+            return set()
+        result = await self.session.execute(
+            select(AgentPresetVersionSkill.skill_id).where(
+                AgentPresetVersionSkill.workspace_id == self.workspace_id,
+                AgentPresetVersionSkill.preset_version_id == version_id,
+            )
+        )
+        return set(result.scalars().all())
+
     async def _create_version_from_preset(
         self,
         preset: AgentPreset,
         *,
         preset_locked: bool = False,
         binding_specs: Sequence[SkillBindingSpec] | None = None,
+        resource_bindings: Sequence[ResourceBinding] | None = None,
     ) -> AgentPresetVersion:
-        """Create and flush a new immutable version from the preset head."""
+        """Create and flush a new immutable version from the preset head.
+
+        Skills attached since the previous version must find their declared
+        tables and cases, and the caller must be able to bind them;
+        carried-over skills drop missing ones instead.
+        """
         if not preset_locked:
             await self._lock_preset_row(preset.id)
+        if resource_bindings is None:
+            resource_bindings = await self.resources.for_version(
+                preset.current_version_id
+            )
         resolved_binding_specs = (
             list(binding_specs)
             if binding_specs is not None
@@ -3062,7 +3443,20 @@ class AgentPresetService(BaseWorkspaceService):
                 ]
             )
         )[preset.id]
-        self._validate_effective_tool_count(policy)
+        previous_skill_ids = await self._version_skill_ids(preset.current_version_id)
+        self._validate_effective_tool_count(
+            policy,
+            await self.resources.effective(
+                resource_bindings,
+                [binding.skill_version_id for binding in resolved_binding_specs],
+                model_provider=preset.model_provider,
+                attached_skill_version_ids={
+                    binding.skill_version_id
+                    for binding in resolved_binding_specs
+                    if binding.skill_id not in previous_skill_ids
+                },
+            ),
+        )
         preset.enable_internet_access = (
             preset.enable_internet_access or policy.requires_internet_access
         )
@@ -3101,7 +3495,6 @@ class AgentPresetService(BaseWorkspaceService):
             tool_approvals=preset.tool_approvals,
             tool_tunnels=preset.tool_tunnels,
             mcp_integrations=preset.mcp_integrations,
-            library_skills=preset.library_skills,
             agents=preset.agents,
             retries=preset.retries,
             enable_thinking=preset.enable_thinking,
@@ -3114,6 +3507,8 @@ class AgentPresetService(BaseWorkspaceService):
             version.id,
             binding_specs=resolved_binding_specs,
         )
+        self.resources.snapshot(version.id, resource_bindings)
+        await self.session.flush()
         return version
 
     def _sync_preset_head_from_version(
@@ -3135,7 +3530,6 @@ class AgentPresetService(BaseWorkspaceService):
         preset.tool_approvals = version.tool_approvals
         preset.tool_tunnels = version.tool_tunnels
         preset.mcp_integrations = version.mcp_integrations
-        preset.library_skills = version.library_skills
         preset.agents = agents
         preset.retries = version.retries
         preset.enable_thinking = version.enable_thinking

@@ -2,7 +2,8 @@
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import Cookies from "js-cookie"
-import { useState } from "react"
+import Link from "next/link"
+import { useMemo, useState } from "react"
 import type { tracecat_ee__admin__organizations__schemas__OrgRead as OrgRead } from "@/client"
 import { AdminOrgDeleteDialog } from "@/components/admin/admin-org-delete-dialog"
 import { AdminOrgDomainsDialog } from "@/components/admin/admin-org-domains-dialog"
@@ -23,8 +24,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { useAdminOrganizations, useAdminOrgTiers } from "@/hooks/use-admin"
+import {
+  useAdminOrganizations,
+  useAdminOrgTiers,
+  useAdminTiers,
+} from "@/hooks/use-admin"
 import { useAppInfo } from "@/lib/hooks"
+import { resolveOrgTierAssignments } from "@/lib/tier-limits"
 
 export function AdminOrganizationsTable() {
   const [editOrgId, setEditOrgId] = useState<string | null>(null)
@@ -36,9 +42,60 @@ export function AdminOrganizationsTable() {
   const { appInfo } = useAppInfo()
   const multiTenantEnabled = appInfo?.ee_multi_tenant === true
   const { organizations } = useAdminOrganizations()
-  const orgIds = organizations?.map((org) => org.id) ?? []
-  const { orgTiersByOrgId, isLoading: orgTiersLoading } =
-    useAdminOrgTiers(orgIds)
+  const {
+    tiers,
+    isLoading: tiersLoading,
+    error: tiersError,
+  } = useAdminTiers(true)
+  const orgIds = useMemo(
+    () => organizations?.map((org) => org.id) ?? [],
+    [organizations]
+  )
+  const {
+    orgTiers,
+    isLoading: orgTiersLoading,
+    error: orgTiersError,
+  } = useAdminOrgTiers(orgIds)
+
+  const tierDataLoading = orgTiersLoading || tiersLoading
+  const tierDataError = orgTiersError ?? tiersError
+  const tierDataReady = !tierDataLoading && !tierDataError
+
+  const summaryByOrgId = useMemo(() => {
+    if (!tierDataReady) {
+      return new Map<
+        string,
+        ReturnType<typeof resolveOrgTierAssignments>["orgSummaries"][number]
+      >()
+    }
+    const { orgSummaries } = resolveOrgTierAssignments(
+      organizations ?? [],
+      orgTiers,
+      tiers ?? []
+    )
+    return new Map(
+      orgSummaries.map((summary) => [summary.organization.id, summary])
+    )
+  }, [tierDataReady, organizations, orgTiers, tiers])
+
+  const toolbarProps = useMemo<DataTableToolbarProps<OrgRead>>(() => {
+    const tierOptions = tierDataReady
+      ? (tiers ?? []).map((tier) => ({
+          label: tier.display_name,
+          value: tier.id,
+        }))
+      : []
+    return {
+      filterProps: {
+        placeholder: "Filter organizations...",
+        column: "name",
+      },
+      fields:
+        tierOptions.length > 0
+          ? [{ column: "tier", title: "Tier", options: tierOptions }]
+          : undefined,
+    }
+  }, [tierDataReady, tiers])
 
   return (
     <>
@@ -86,6 +143,16 @@ export function AdminOrganizationsTable() {
           },
           {
             id: "tier",
+            accessorFn: (row) =>
+              tierDataReady
+                ? (summaryByOrgId.get(row.id)?.effectiveTierId ?? "")
+                : "",
+            filterFn: (row, id, filterValues: string[]) => {
+              if (!filterValues || filterValues.length === 0) {
+                return true
+              }
+              return filterValues.includes(row.getValue<string>(id))
+            },
             header: ({ column }) => (
               <DataTableColumnHeader
                 className="text-xs"
@@ -94,22 +161,42 @@ export function AdminOrganizationsTable() {
               />
             ),
             cell: ({ row }) => {
-              const orgTier = orgTiersByOrgId.get(row.original.id)
-              const tier = orgTier?.tier
-
-              if (tier) {
-                return (
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="font-medium">{tier.display_name}</span>
-                  </div>
-                )
-              }
-
-              if (orgTiersLoading) {
+              if (tierDataLoading) {
                 return (
                   <span className="text-xs text-muted-foreground">
                     Loading...
                   </span>
+                )
+              }
+
+              if (tierDataError) {
+                return (
+                  <span className="text-xs text-muted-foreground">
+                    Unavailable
+                  </span>
+                )
+              }
+
+              const summary = summaryByOrgId.get(row.original.id)
+              const tier = summary?.effectiveTier
+              const overrideCount = summary?.overrideCount ?? 0
+
+              if (tier) {
+                return (
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <Link
+                      href={`/admin/tiers?tier=${encodeURIComponent(tier.id)}`}
+                      className="font-medium hover:underline"
+                    >
+                      {tier.display_name}
+                    </Link>
+                    {overrideCount > 0 ? (
+                      <span className="text-muted-foreground">
+                        · {overrideCount}{" "}
+                        {overrideCount === 1 ? "override" : "overrides"}
+                      </span>
+                    ) : null}
+                  </div>
                 )
               }
 
@@ -237,7 +324,7 @@ export function AdminOrganizationsTable() {
             },
           },
         ]}
-        toolbarProps={defaultToolbarProps}
+        toolbarProps={toolbarProps}
       />
       {editOrgId && (
         <AdminOrganizationEditDialog
@@ -287,11 +374,4 @@ export function AdminOrganizationsTable() {
       )}
     </>
   )
-}
-
-const defaultToolbarProps: DataTableToolbarProps<OrgRead> = {
-  filterProps: {
-    placeholder: "Filter organizations...",
-    column: "name",
-  },
 }

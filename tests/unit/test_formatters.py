@@ -83,6 +83,14 @@ def test_missing_values_render_empty_cells(
     assert empty_cell in formatter(missing_data)
 
 
+def test_html_renders_none_as_empty_cell():
+    result = _format_html([{"host": "web-1", "owner": None, "count": 0}])
+
+    assert "<td></td>" in result
+    assert "None" not in result
+    assert "<td>0</td>" in result
+
+
 def test_html_simple_format(simple_data):
     result = _format_html(simple_data)
 
@@ -172,4 +180,4 @@ def test_tabulate_dispatch(
     format_name: str,
     formatter: Callable[[list[dict[str, Any]]], str],
 ):
-    assert tabulate(simple_data, format_name) == formatter(simple_data)  # type: ignore[arg-type]
+    assert tabulate(simple_data, format_name) == formatter(simple_data)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]

@@ -24,6 +24,8 @@ import {
 import { useGitHubAppRepositories, useWorkspaceSettings } from "@/lib/hooks"
 
 jest.mock("@/components/workspace-sync/sync-operation-status", () => ({
+  useSyncOperationHistory: () => undefined,
+  SyncOperationIndicator: () => null,
   SyncOperationStatus: () => <div data-testid="sync-operation-status" />,
 }))
 
@@ -260,7 +262,7 @@ describe("GitSyncConnectionPanel remote line", () => {
   it.each([
     [[], "Ask an org admin to add it to the app's repositories."],
     [
-      ["org:settings:update"],
+      ["org:vcs:update"],
       "Add it to the app's repositories on GitHub, then try again.",
     ],
   ])("blocks repositories the GitHub App can't reach", async (scopes, hint) => {
@@ -491,7 +493,7 @@ describe("GitSyncConnectionPanel remote line", () => {
 
   it.each([
     [
-      ["org:settings:update"],
+      ["org:vcs:update"],
       "Set up GitHub, GitLab or Bitbucket once in Organization › Git providers. Every workspace can then connect a repository.",
     ],
     [

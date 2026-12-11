@@ -1,0 +1,64 @@
+type: action
+definition:
+  title: Update cluster config
+  description: >-
+    Update an Amazon EKS cluster configuration, for example to disable public endpoint access
+    or enable control plane logging. Specify one configuration type per request.
+  display_group: Amazon EKS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/eks/client/update_cluster_config.html
+  namespace: tools.amazon_eks
+  name: update_cluster_config
+  expects:
+    name:
+      type: str
+      description: The name of the Amazon EKS cluster to update.
+    resourcesVpcConfig:
+      type: dict[str, Any] | None
+      description: >-
+        An object representing the VPC configuration to use for an Amazon EKS cluster. Fields:
+        `subnetIds`, `securityGroupIds`, `endpointPublicAccess`, `endpointPrivateAccess`,
+        `publicAccessCidrs`.
+      default: null
+    logging:
+      type: dict[str, Any] | None
+      description: >-
+        Enable or disable exporting the Kubernetes control plane logs for your cluster to
+        CloudWatch Logs . By default, cluster control plane logs aren't exported to CloudWatch
+        Logs . Fields: `clusterLogging`.
+      default: null
+    accessConfig:
+      type: dict[str, Any] | None
+      description: >-
+        The access configuration for the cluster. Fields: `authenticationMode`.
+      default: null
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role
+        in another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with role_arn.
+      default: null
+  steps:
+    - ref: update_cluster_config
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: eks
+        method_name: update_cluster_config
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          name: ${{ inputs.name }}
+          resourcesVpcConfig: ${{ inputs.resourcesVpcConfig }}
+          logging: ${{ inputs.logging }}
+          accessConfig: ${{ inputs.accessConfig }}
+  returns: ${{ steps.update_cluster_config.result }}

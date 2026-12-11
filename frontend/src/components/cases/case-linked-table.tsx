@@ -1,15 +1,15 @@
 "use client"
 
+import type { RowClassRules } from "ag-grid-community"
 import {
   ChevronLeft,
   ChevronRight,
-  Layers,
   Link2,
   Maximize2,
+  PanelLeftOpen,
   Pencil,
   Plus,
   Unlink2,
-  XIcon,
 } from "lucide-react"
 import {
   type MouseEvent,
@@ -22,19 +22,12 @@ import {
 import type { TableColumnRead, TableRowRead } from "@/client"
 import { CaseEditRowDialog } from "@/components/cases/case-edit-row-dialog"
 import { CaseInsertRowDialog } from "@/components/cases/case-insert-row-dialog"
-import {
-  CaseRelatedCasesDrawer,
-  type RelatedCasesTarget,
-} from "@/components/cases/case-related-cases-drawer"
+import { buildRelatedCasesColumnDef } from "@/components/cases/case-related-cases-cell"
 import { TASK_ICON_TRIGGER_CLASS } from "@/components/cases/case-task-fields"
 import { Spinner } from "@/components/loading/spinner"
-import {
-  LockedFeatureChip,
-  LockedFeatureModal,
-} from "@/components/locked-feature-modal"
 import { AgGridPagination } from "@/components/tables/ag-grid-pagination"
+import { TableCellValueDialog } from "@/components/tables/table-cell-value-dialog"
 import {
-  TABLE_PANEL_TITLES,
   TablePanelProvider,
   useTablePanel,
 } from "@/components/tables/table-panel-context"
@@ -43,7 +36,6 @@ import {
   type TableRowCellChange,
   TableRowsGrid,
 } from "@/components/tables/table-rows-grid"
-import { TableSidePanelContent } from "@/components/tables/table-side-panel"
 import { Button } from "@/components/ui/button"
 import {
   ContextMenu,
@@ -127,22 +119,19 @@ export interface CaseLinkedTableProps {
   canAddRow: boolean
   /** Whether the viewer holds `table:update`; gates editing cells. */
   canEditCells: boolean
-  /**
-   * Whether the org has `case_addons`, `undefined` while entitlements load.
-   * Without it, *View related cases* opens the Enterprise-only dialog.
-   */
-  canViewRelatedCases: boolean | undefined
   onLinkRows: () => void
   /**
-   * Opens a row's related cases. The expanded dialog hands this up to the
-   * inline table, which closes the dialog and opens the page's drawer.
+   * Opens a row's profile, on a row click or from its context menu. The
+   * expanded dialog closes itself first: the profile drawer sits outside it,
+   * where the modal dialog would leave it inert.
    */
-  onViewRelatedCases?: (target: RelatedCasesTarget) => void
+  onOpenRowProfile?: (rowId: string) => void
+  /** The row whose profile is open, highlighted in the grid. */
+  activeRowId?: string | null
   /**
    * `inline` is the table as it sits in the case's Tables panel. `expanded` is
    * the same table filling a dialog: its grid takes the height it is given,
-   * a pagination bar replaces the header arrows, and long values open in a
-   * pane beside the grid.
+   * and a pagination bar replaces the header arrows.
    */
   variant?: "inline" | "expanded"
 }
@@ -180,18 +169,14 @@ export function CaseLinkedTable({
   canLink,
   canAddRow,
   canEditCells,
-  canViewRelatedCases,
   onLinkRows,
-  onViewRelatedCases,
+  onOpenRowProfile,
+  activeRowId = null,
   variant = "inline",
 }: CaseLinkedTableProps) {
   const isExpanded = variant === "expanded"
   const [menuRow, setMenuRow] = useState<TableRowRead | null>(null)
   const [editRow, setEditRow] = useState<TableRowRead | null>(null)
-  const [lockedDialogOpen, setLockedDialogOpen] = useState(false)
-  const [relatedTarget, setRelatedTarget] = useState<RelatedCasesTarget | null>(
-    null
-  )
   const [selectedRowIds, setSelectedRowIds] =
     useState<ReadonlySet<string>>(EMPTY_SELECTION)
   const [insertDialogOpen, setInsertDialogOpen] = useState(false)
@@ -345,27 +330,19 @@ export function CaseLinkedTable({
     }
   }
 
-  function viewRelatedCases(row: TableRowRead) {
-    // An entitled org must not glimpse the upsell while entitlements load.
-    if (canViewRelatedCases === undefined) return
-    if (!canViewRelatedCases) {
-      setLockedDialogOpen(true)
-      return
-    }
-    const target: RelatedCasesTarget = {
-      tableId,
-      tableName,
-      rowId: row.id,
-      rowData: Object.fromEntries(
-        columns.map((column) => [column.name, row[column.name] ?? null])
-      ),
-    }
-    if (onViewRelatedCases) {
-      onViewRelatedCases(target)
-    } else {
-      setRelatedTarget(target)
-    }
-  }
+  const pinnedColumnDefs = useMemo(
+    () => [buildRelatedCasesColumnDef({ caseId, workspaceId, tableId })],
+    [caseId, workspaceId, tableId]
+  )
+
+  const rowClassRules = useMemo<RowClassRules<TableRowRead>>(
+    () => ({
+      ...UNAVAILABLE_ROW_CLASS_RULES,
+      "!bg-muted/60": (params) =>
+        activeRowId !== null && params.data?.id === activeRowId,
+    }),
+    [activeRowId]
+  )
 
   async function handleUnlinkRow(row: TableRowRead) {
     try {
@@ -459,7 +436,10 @@ export function CaseLinkedTable({
             onContextMenu={handleGridContextMenu}
           >
             <div
-              className={cn(isExpanded && "h-full")}
+              className={cn(
+                isExpanded && "h-full",
+                onOpenRowProfile && "[&_.ag-row]:cursor-pointer"
+              )}
               onPointerDownCapture={handleGridPointerDown}
             >
               <TableRowsGrid
@@ -474,7 +454,7 @@ export function CaseLinkedTable({
                   setSelectedRowIds(new Set(ids))
                 }
                 autoHeight={!isExpanded}
-                rowClassRules={UNAVAILABLE_ROW_CLASS_RULES}
+                rowClassRules={rowClassRules}
                 widthScope="case-rows"
                 cellPanel
                 onCellValueChange={
@@ -483,21 +463,26 @@ export function CaseLinkedTable({
                 isRowEditable={isAvailableRow}
                 sizeColumnsToContent
                 rowQuery={rowQuery}
+                pinnedColumnDefs={pinnedColumnDefs}
+                onRowClicked={
+                  onOpenRowProfile
+                    ? (row) => onOpenRowProfile(row.id)
+                    : undefined
+                }
               />
             </div>
           </ContextMenuTrigger>
           {menuRow && (
             <ContextMenuContent className="w-48">
-              <ContextMenuItem
-                className="text-xs"
-                onSelect={() => viewRelatedCases(menuRow)}
-              >
-                <Layers className="mr-2 size-3.5" />
-                View related cases
-                {canViewRelatedCases === false && (
-                  <LockedFeatureChip className="ml-auto" />
-                )}
-              </ContextMenuItem>
+              {onOpenRowProfile && (
+                <ContextMenuItem
+                  className="text-xs"
+                  onSelect={() => onOpenRowProfile(menuRow.id)}
+                >
+                  <PanelLeftOpen className="mr-2 size-3.5" />
+                  Open profile
+                </ContextMenuItem>
+              )}
               {canEditCells && (
                 <ContextMenuItem
                   className="text-xs"
@@ -524,13 +509,6 @@ export function CaseLinkedTable({
             </ContextMenuContent>
           )}
         </ContextMenu>
-        <LockedFeatureModal
-          open={lockedDialogOpen}
-          onOpenChange={setLockedDialogOpen}
-          title="Enterprise only"
-          description="Related cases are only available on enterprise plans."
-          bullets={[]}
-        />
       </>
     )
   }
@@ -676,10 +654,7 @@ export function CaseLinkedTable({
     return (
       <>
         {header}
-        <div className="flex min-h-0 flex-1 border-y">
-          <div className="min-w-0 flex-1">{gridContent}</div>
-          <CaseLinkedTableValuePane />
-        </div>
+        <div className="min-h-0 flex-1 border-y">{gridContent}</div>
         <div className="px-6 py-2">
           <AgGridPagination
             currentPage={currentPage}
@@ -719,19 +694,18 @@ export function CaseLinkedTable({
         canLink={canLink}
         canAddRow={canAddRow}
         canEditCells={canEditCells}
-        canViewRelatedCases={canViewRelatedCases}
         onLinkRows={onLinkRows}
-        onViewRelatedCases={(target) => {
-          // The page's drawer sits outside the modal dialog, inert under it.
-          setExpandedOpen(false)
-          setRelatedTarget(target)
-        }}
-      />
-      <CaseRelatedCasesDrawer
-        target={relatedTarget}
-        onClose={() => setRelatedTarget(null)}
-        caseId={caseId}
-        workspaceId={workspaceId}
+        activeRowId={activeRowId}
+        onOpenRowProfile={
+          onOpenRowProfile
+            ? (rowId) => {
+                // The page's drawer sits outside the modal dialog, inert
+                // under it.
+                setExpandedOpen(false)
+                onOpenRowProfile(rowId)
+              }
+            : undefined
+        }
       />
     </div>
   )
@@ -745,8 +719,8 @@ interface CaseLinkedTableDialogProps
 
 /**
  * A linked table at the size of the link rows dialog. It gets a cell panel of
- * its own: the page's value drawer sits outside the dialog, where a modal
- * dialog leaves it inert, so long values open in a pane inside it instead.
+ * its own, so a long value's dialog stacks over this one rather than opening
+ * from the page behind it.
  */
 function CaseLinkedTableDialog(props: CaseLinkedTableDialogProps) {
   return (
@@ -761,7 +735,7 @@ function CaseLinkedTableDialogContent({
   onOpenChange,
   ...tableProps
 }: CaseLinkedTableDialogProps) {
-  const { panelOpen, closePanel } = useTablePanel()
+  const { closePanel } = useTablePanel()
   const title = tableProps.tableName ?? "Table"
 
   function handleOpenChange(nextOpen: boolean) {
@@ -769,26 +743,15 @@ function CaseLinkedTableDialogContent({
     onOpenChange(nextOpen)
   }
 
-  // A value open in the pane may hold an unsaved draft, so while it is open
-  // nothing dismisses the dialog but its own close button.
-  function keepOpenWithPane(event: Event) {
-    if (panelOpen) event.preventDefault()
-  }
-
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className="flex h-[min(92dvh,960px)] w-[min(96vw,1440px)] max-w-none flex-col gap-0 overflow-hidden p-0"
-        onPointerDownOutside={keepOpenWithPane}
-        onInteractOutside={keepOpenWithPane}
         onEscapeKeyDown={(event) => {
           // Radix sees Escape before the grid does: one that ends a cell edit
           // must not also close the dialog.
           const target = event.target instanceof Element ? event.target : null
-          if (
-            panelOpen ||
-            target?.closest(".ag-cell-inline-editing, .ag-popup-editor")
-          ) {
+          if (target?.closest(".ag-cell-inline-editing, .ag-popup-editor")) {
             event.preventDefault()
           }
         }}
@@ -799,51 +762,9 @@ function CaseLinkedTableDialogContent({
         </DialogDescription>
         {/* Radix unmounts the body on close, so the page and picks reset. */}
         <CaseLinkedTable {...tableProps} variant="expanded" />
+        <TableCellValueDialog />
       </DialogContent>
     </Dialog>
-  )
-}
-
-/**
- * The expanded dialog's cell panel: a pane the grid shrinks next to, rather
- * than a drawer over it. Headed by the cell's column, with the mode
- * underneath, like the page's value drawer, and like it closed only by its
- * close button or the editor's own Save and Cancel.
- */
-function CaseLinkedTableValuePane() {
-  const { panelOpen, panelContent, closePanel } = useTablePanel()
-  if (!panelOpen || !panelContent) return null
-  const modeTitle = TABLE_PANEL_TITLES[panelContent.mode]
-
-  return (
-    <aside
-      data-case-value-pane=""
-      aria-label={panelContent.title ?? modeTitle}
-      className="flex w-[min(32rem,45%)] shrink-0 flex-col border-l"
-    >
-      <div className="flex shrink-0 items-start justify-between gap-2 border-b px-4 py-3">
-        <div className="min-w-0 space-y-1">
-          <p className="truncate text-sm font-medium">
-            {panelContent.title ?? modeTitle}
-          </p>
-          {panelContent.title && (
-            <p className="text-xs text-muted-foreground">{modeTitle}</p>
-          )}
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label="Close panel"
-          className="size-6 shrink-0 p-0 text-muted-foreground"
-          onClick={closePanel}
-        >
-          <XIcon className="size-4" />
-        </Button>
-      </div>
-      <div className="min-h-0 flex-1">
-        <TableSidePanelContent />
-      </div>
-    </aside>
   )
 }
 

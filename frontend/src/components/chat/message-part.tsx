@@ -39,6 +39,12 @@ import {
 } from "@/components/ai-elements/tool"
 import { ApprovalRequestPart } from "@/components/chat/approval-request-part"
 import { AgentReplyText } from "@/components/chat/artifact-mention"
+import {
+  getResourceToolDisplay,
+  ResourceToolName,
+  type ResourceToolNames,
+  useResourceToolNames,
+} from "@/components/chat/resource-tool-display"
 import { SmoothResponse } from "@/components/chat/smooth-response"
 import { UserBubble } from "@/components/chat/user-bubble"
 import { getIcon } from "@/components/icons"
@@ -174,6 +180,7 @@ export function MessagePart({
   own = false,
 }: MessagePartProps) {
   const { expandSteps } = useChatVerbosityPolicy()
+  const resourceToolNames = useResourceToolNames()
   // Steps remount on a level change, since defaultOpen applies only on mount.
   const stepKey = `${id}-${partIdx}-${expandSteps ? "open" : "folded"}`
 
@@ -313,7 +320,7 @@ export function MessagePart({
         />
       )
     }
-    const display = getToolDisplay(toolName, part.input)
+    const display = getToolDisplay(toolName, part.input, resourceToolNames)
     const visibleErrorText =
       typeof errorText === "string" ? errorText : undefined
     let content: ReactNode
@@ -349,6 +356,9 @@ export function MessagePart({
             <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
               {display.fullCommand}
             </pre>
+          ) : null}
+          {display.isResourceTool ? (
+            <ResourceToolName toolName={toolName} />
           ) : null}
           {display.isCommand ? null : <ToolInput input={part.input} />}
           {content}
@@ -459,6 +469,104 @@ function visibleActivity(
     return parts
   }
   return parts.filter(({ part }) => !isInternalTool(part))
+}
+
+/** A step the verbosity level draws nothing for, such as tool search. */
+export function isHiddenInternalTool(
+  part: UIMessage["parts"][number],
+  policy: ChatVerbosityPolicy
+): boolean {
+  return !policy.showInternalTools && isInternalTool(part)
+}
+
+/** The tool a step calls, when repeated calls to it can fold into one line. */
+export function getToolRunKey(part: UIMessage["parts"][number]): string | null {
+  if (!isToolUIPart(part) || isInternalTool(part)) {
+    return null
+  }
+  const toolName = reconstructActionType(getToolName(part))
+  return toolName === SUBAGENT_TOOL_NAME ? null : toolName
+}
+
+/**
+ * Whether a call can fold into a run. Calls waiting on or answered by a
+ * decision, and calls a stop interrupted, stay on their own line.
+ */
+export function isToolRunFoldable(
+  part: UIMessage["parts"][number],
+  turnCancelled: boolean,
+  interruptedToolCallIds: ReadonlySet<string>
+): boolean {
+  if (!isToolUIPart(part)) {
+    return false
+  }
+  const { state } = deriveToolState(part, turnCancelled, interruptedToolCallIds)
+  return (
+    state !== "approval-requested" &&
+    state !== "approval-responded" &&
+    state !== "output-denied" &&
+    state !== "output-interrupted"
+  )
+}
+
+/** One tool call in a run, with whether its turn was cancelled. */
+export type ToolRunCall = { part: ToolPart; turnCancelled: boolean }
+
+/** The run's state: any call in flight, else any failure, else the last call's. */
+function getToolRunState(
+  calls: ToolRunCall[],
+  interruptedToolCallIds: ReadonlySet<string>
+): ToolState {
+  const states = calls.map(
+    ({ part, turnCancelled }) =>
+      deriveToolState(part, turnCancelled, interruptedToolCallIds).state
+  )
+  return (
+    states.find(
+      (state) => state === "input-streaming" || state === "input-available"
+    ) ??
+    states.find((state) => state === "output-error") ??
+    states[states.length - 1]
+  )
+}
+
+/**
+ * Consecutive calls to the same tool, folded into one line that expands into
+ * each call. Folded by default; the verbose level opens it.
+ */
+export function ToolRun({
+  calls,
+  interruptedToolCallIds = EMPTY_INTERRUPTED_TOOL_CALL_IDS,
+  children,
+}: {
+  calls: ToolRunCall[]
+  interruptedToolCallIds?: ReadonlySet<string>
+  children: ReactNode
+}) {
+  const { expandSteps } = useChatVerbosityPolicy()
+  const resourceToolNames = useResourceToolNames()
+  const toolName = reconstructActionType(getToolName(calls[0].part))
+  const display = getToolDisplay(toolName, undefined, resourceToolNames)
+  return (
+    <Trace className="py-1">
+      <Tool
+        key={expandSteps ? "open" : "folded"}
+        defaultOpen={expandSteps}
+        data-testid="tool-run"
+      >
+        <ToolHeader
+          title={display.title || toolName}
+          verbs={display.verbs}
+          state={getToolRunState(calls, interruptedToolCallIds)}
+          icon={display.icon}
+          count={calls.length}
+        />
+        <ToolContent className="ml-0 space-y-0 border-l-0 pl-6">
+          {children}
+        </ToolContent>
+      </Tool>
+    </Trace>
+  )
 }
 
 /**
@@ -858,10 +966,26 @@ type ToolDisplay = {
   isCommand?: boolean
   /** A command the title cuts short, shown whole above its output. */
   fullCommand?: string
+  /** A tool generated for a bound table or case; its raw name shows once opened. */
+  isResourceTool?: boolean
 }
 
-/** How a tool line reads: commands and file tools name what they act on. */
-function getToolDisplay(toolName: string, input: unknown): ToolDisplay {
+/** How a tool line reads: commands, file and resource tools name what they act on. */
+function getToolDisplay(
+  toolName: string,
+  input: unknown,
+  resourceToolNames: ResourceToolNames
+): ToolDisplay {
+  const resourceTool = getResourceToolDisplay(
+    toolName,
+    input,
+    resourceToolNames,
+    TOOL_ICON_PROPS
+  )
+  if (resourceTool) {
+    const { title, icon, verbs } = resourceTool
+    return { title, icon, verbs, isResourceTool: true }
+  }
   const record = asInputRecord(input)
   const command =
     toolName === "Bash" ? getNonEmptyString(record?.command) : null

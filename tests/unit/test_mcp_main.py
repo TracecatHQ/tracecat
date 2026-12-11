@@ -22,7 +22,7 @@ def _stateless_replica_app():
     server = FastMCP("replica-test")
 
     @server.tool()
-    def ping() -> str:  # pyright: ignore[reportUnusedFunction]
+    def ping() -> str:
         return "pong"
 
     return server.http_app(
@@ -125,7 +125,7 @@ async def test_sigterm_lets_in_flight_tool_call_finish(
     tool_started = asyncio.Event()
 
     @server.tool()
-    async def slow() -> str:  # pyright: ignore[reportUnusedFunction]
+    async def slow() -> str:
         tool_started.set()
         await asyncio.sleep(1)
         return "slow-done"

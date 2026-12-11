@@ -1,0 +1,48 @@
+type: action
+definition:
+  title: Rotate key on demand
+  description: >-
+    Immediately initiates rotation of the key material of the specified symmetric encryption KMS
+    key. You can perform on-demand rotation of the key material in customer managed KMS keys,
+    regardless of whether or not automatic key rotation is enabled.
+  display_group: AWS KMS
+  doc_url: https://docs.aws.amazon.com/boto3/latest/reference/services/kms/client/rotate_key_on_demand.html
+  namespace: tools.aws_kms
+  name: rotate_key_on_demand
+  expects:
+    KeyId:
+      type: str
+      description: >-
+        Identifies a symmetric encryption KMS key. You cannot perform on-demand rotation of
+        asymmetric KMS keys, HMAC KMS keys, multi-Region KMS keys with imported key material, or
+        KMS keys in a custom key store. To perform on-demand rotation of a set of related
+        multi-Region keys, invoke the on-demand rotation on the primary key.
+    region_name:
+      type: str | None
+      description: >-
+        AWS region to use for this request. Overrides the AWS_REGION secret.
+      default: null
+    role_arn:
+      type: str | None
+      description: >-
+        ARN of an IAM role to assume (role chaining) before calling the service, e.g. a role in
+        another AWS account.
+      default: null
+    external_id:
+      type: str | None
+      description: >-
+        External ID required by the chained role's trust policy. Only used together with
+        role_arn.
+      default: null
+  steps:
+    - ref: rotate_key_on_demand
+      action: tools.aws_boto3.call_api
+      args:
+        service_name: kms
+        method_name: rotate_key_on_demand
+        region_name: ${{ inputs.region_name }}
+        role_arn: ${{ inputs.role_arn }}
+        external_id: ${{ inputs.external_id }}
+        params:
+          KeyId: ${{ inputs.KeyId }}
+  returns: ${{ steps.rotate_key_on_demand.result }}

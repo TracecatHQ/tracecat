@@ -16,7 +16,8 @@ from tracecat.auth.api_keys import (
     parse_managed_api_key,
     verify_api_key,
 )
-from tracecat.authz.controls import require_scope
+from tracecat.auth.last_used import touch_credential_last_used
+from tracecat.authz.controls import has_scope, require_scope
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.models import (
     MCPPersonalAccessToken,
@@ -30,6 +31,7 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.mcp.access.types import MCP_ACCESS_ADMIN_SCOPE
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
 from tracecat.mcp.personal_access_tokens.types import MCPPATIdentity
 from tracecat.pagination import (
@@ -247,10 +249,12 @@ class MCPPersonalAccessTokenService(BaseWorkspaceService):
     ) -> MCPPersonalAccessToken:
         stmt = select(MCPPersonalAccessToken).where(
             MCPPersonalAccessToken.id == token_id,
-            MCPPersonalAccessToken.user_id == self.role.user_id,
             MCPPersonalAccessToken.organization_id == self.organization_id,
             MCPPersonalAccessToken.workspace_id == self.workspace_id,
         )
+        # Workspace admins can act on other users' tokens.
+        if not has_scope(self.role.scopes or frozenset(), MCP_ACCESS_ADMIN_SCOPE):
+            stmt = stmt.where(MCPPersonalAccessToken.user_id == self.role.user_id)
         if for_update:
             stmt = stmt.with_for_update()
         result = await self.session.execute(stmt)
@@ -324,8 +328,13 @@ async def verify_mcp_personal_access_token(raw_token: str) -> MCPPATIdentity | N
         ):
             return None
 
-        record.last_used_at = datetime.now(UTC)
-        await session.commit()
+        await touch_credential_last_used(
+            session,
+            MCPPersonalAccessToken,
+            surrogate_id=record.surrogate_id,
+            last_used_at=record.last_used_at,
+            extra_where=(MCPPersonalAccessToken.revoked_at.is_(None),),
+        )
         return MCPPATIdentity(
             key_id=record.key_id,
             user_id=record.user_id,

@@ -41,6 +41,7 @@ from tracecat_ee.agent.workflows.durable import (
 from tracecat_ee.agent.workflows.registry_tool import ExecuteRegistryToolWorkflow
 
 from tests.temporal.durable_agent_failure_harness import (
+    mock_prepare_agent_run_activity,
     mock_resolve_agent_config_activity,
 )
 from tests.temporal.test_durable_agent_workflow import (
@@ -54,7 +55,7 @@ from tests.temporal.test_durable_agent_workflow import (
 )
 from tracecat import config
 from tracecat.admission import gate
-from tracecat.admission.leases import LeaseStore
+from tracecat.admission.leases import LeaseStore, shutdown_lease_store
 from tracecat.admission.limits import clear_limits_cache
 from tracecat.admission.types import ConcurrencyResource, parse_not_admitted
 from tracecat.agent.common.stream_types import ToolCallContent
@@ -80,7 +81,6 @@ from tracecat.feature_flags.enums import FeatureFlag
 from tracecat.redis import client as redis_client_module
 from tracecat.redis.client import get_redis_client
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.tiers.limits_cache import invalidate_effective_limits_cache
 
 pytestmark = [pytest.mark.temporal, pytest.mark.usefixtures("db")]
 
@@ -106,9 +106,11 @@ async def limits_enabled(
     monkeypatch.setattr(config, "TRACECAT__AGENT_TOOL_CALL_CAPACITY_WAIT_SECONDS", 1.0)
     clear_limits_cache()
     gate.reset_breaker()
+    await shutdown_lease_store()
     redis_wrapper = await get_redis_client()
     await redis_wrapper.close()
     yield
+    await shutdown_lease_store()
     await redis_wrapper.close()
     clear_limits_cache()
     gate.reset_breaker()
@@ -161,7 +163,6 @@ async def _set_limits(
             )
         )
         await session.commit()
-    await invalidate_effective_limits_cache(org_id)
     clear_limits_cache()
 
 
@@ -289,7 +290,7 @@ class FakeTurns:
                 approval_items=[
                     ToolCallContent(
                         id=TOOL_CALL_ID,
-                        name="core__http_request",
+                        name=TOOL_ACTION,
                         input={"key": f"tool-{session_id}"},
                     )
                 ],
@@ -335,6 +336,7 @@ def _agent_activities(
         run_agent_activity,
         ExecutorActivities.execute_action_activity,
         mock_resolve_agent_config_activity(),
+        mock_prepare_agent_run_activity(),
     ]
 
 
@@ -522,7 +524,7 @@ async def test_approved_tool_call_waits_durably_for_tool_capacity(
                     approvals={TOOL_CALL_ID: True},
                     approved_by=role.user_id,
                 ),
-            )
+            )  # ty: ignore[no-matching-overload]
             # The approved call is not admitted and waits on a durable timer.
             async with asyncio.timeout(20):
                 while await _not_admitted_count(handle, temporal_client) == 0:
@@ -658,7 +660,7 @@ async def test_cancel_ends_a_turn_capacity_wait(
         await waiter_handle.execute_update(
             DurableAgentWorkflow.request_cancel,
             WorkflowCancelRequest(reason="user_cancel"),
-        )
+        )  # ty: ignore[no-matching-overload]
         await asyncio.wait_for(waiter_handle.result(), timeout=20)
         # Ends without waiting out the backoff; the turn never ran, and no turn
         # activity was scheduled after the cancel (every one was refused).
@@ -716,7 +718,7 @@ async def test_cancel_during_tool_capacity_wait_never_starts_the_tool(
                     approvals={TOOL_CALL_ID: True},
                     approved_by=role.user_id,
                 ),
-            )
+            )  # ty: ignore[no-matching-overload]
             async with asyncio.timeout(20):
                 while await _not_admitted_count(handle, temporal_client) == 0:
                     await asyncio.sleep(0.1)
@@ -725,7 +727,7 @@ async def test_cancel_during_tool_capacity_wait_never_starts_the_tool(
             await handle.execute_update(
                 DurableAgentWorkflow.request_cancel,
                 WorkflowCancelRequest(reason="user_cancel"),
-            )
+            )  # ty: ignore[no-matching-overload]
             await asyncio.wait_for(handle.result(), timeout=20)
 
         assert tool_key not in fake_actions.started

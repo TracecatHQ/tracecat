@@ -40,10 +40,6 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --python 3.12
 
-      - name: Test the migration checker
-        # Skip project fixtures, which require Postgres, Redis and MinIO.
-        run: uv run --no-sync pytest --noconftest -q tests/unit/test_check_migrations.py
-
       # Compare with the exact base used by this event, not a moving branch tip.
       - name: Check out previous migration history
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -52,5 +48,18 @@ jobs:
           path: .migration-base
           persist-credentials: false
 
+      # Run the pure-AST drop check before check_migrations.py (which imports
+      # revision modules) so PR code cannot touch .migration-base first.
+      - name: Check dropped tables and columns
+        run: uv run --no-sync python -P scripts/check_migration_drops.py --base-root .migration-base
+
       - name: Check Alembic migration history
         run: uv run --no-sync python scripts/check_migrations.py --base-dir .migration-base/alembic
+
+      # After the checks, so test code cannot touch their files first.
+      - name: Test the migration checker
+        # Skip project fixtures, which require Postgres, Redis and MinIO.
+        run: >-
+          uv run --no-sync pytest --noconftest -q
+          tests/unit/test_check_migrations.py
+          tests/unit/test_check_migration_drops.py

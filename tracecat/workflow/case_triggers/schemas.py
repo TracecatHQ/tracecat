@@ -12,6 +12,18 @@ from tracecat.identifiers import WorkflowID
 
 CaseTriggerStatus = Literal["online", "offline"]
 
+CASE_TRIGGER_EVENT_TYPES = tuple(
+    event_type
+    for event_type in CaseEventType
+    if event_type
+    not in {
+        CaseEventType.RESPONSE_ACTION_RUN,
+        CaseEventType.RESPONSE_ACTION_PRE_CHECK,
+        CaseEventType.RESPONSE_ACTION_POST_CHECK,
+        CaseEventType.RESPONSE_ACTION_REVERT,
+    }
+)
+
 
 def _dedupe_items[T](items: list[T]) -> list[T]:
     seen: set[T] = set()
@@ -22,6 +34,18 @@ def _dedupe_items[T](items: list[T]) -> list[T]:
         seen.add(item)
         deduped.append(item)
     return deduped
+
+
+def normalize_event_types(value: list[CaseEventType]) -> list[CaseEventType]:
+    """Validate subscribable event types and remove repeats in their first order."""
+    if any(event_type not in CASE_TRIGGER_EVENT_TYPES for event_type in value):
+        raise ValueError("Response activity events cannot start case triggers")
+    return _dedupe_items(value)
+
+
+def normalize_tag_filters(value: list[str]) -> list[str]:
+    """Tag refs stripped, without blanks or repeats, in their first order."""
+    return _dedupe_items([ref.strip() for ref in value if ref and ref.strip()])
 
 
 def is_case_trigger_configured(
@@ -45,13 +69,12 @@ class CaseTriggerConfig(BaseModel):
     @field_validator("event_types")
     @classmethod
     def dedupe_event_types(cls, value: list[CaseEventType]) -> list[CaseEventType]:
-        return _dedupe_items(value)
+        return normalize_event_types(value)
 
     @field_validator("tag_filters")
     @classmethod
     def normalize_tag_filters(cls, value: list[str]) -> list[str]:
-        normalized = [ref.strip() for ref in value if ref and ref.strip()]
-        return _dedupe_items(normalized)
+        return normalize_tag_filters(value)
 
     @model_validator(mode="after")
     def validate_online_has_events(self) -> CaseTriggerConfig:
@@ -83,15 +106,14 @@ class CaseTriggerUpdate(BaseModel):
     ) -> list[CaseEventType] | None:
         if value is None:
             return None
-        return _dedupe_items(value)
+        return normalize_event_types(value)
 
     @field_validator("tag_filters")
     @classmethod
     def normalize_tag_filters(cls, value: list[str] | None) -> list[str] | None:
         if value is None:
             return None
-        normalized = [ref.strip() for ref in value if ref and ref.strip()]
-        return _dedupe_items(normalized)
+        return normalize_tag_filters(value)
 
 
 class CaseTriggerRead(Schema):

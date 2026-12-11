@@ -22,31 +22,93 @@ from tracecat.logger import logger
 _JSONPATH_PARSER = ExtentedJsonPathParser()
 _JSONPATH_PARSER_LOCK = threading.Lock()
 
+
+@dataclass(frozen=True, slots=True)
+class _CachedJsonPath:
+    """Cached parsed JSONPath expression and precomputed filter flag."""
+
+    parsed: jsonpath_nodes.JSONPath
+    has_filter: bool
+
+
 # functools.lru_cache may execute the wrapped function multiple times for
 # concurrent misses. Separate cache and parser locks keep hits from waiting on
 # parsing, while the second cache lookup coalesces cacheable misses. These limits
 # affect retention only; longer JSONPaths remain valid and parse without caching.
 _JSONPATH_CACHE_MAXSIZE = 1024
 _JSONPATH_CACHE_MAX_EXPR_LENGTH = 256
-_JSONPATH_CACHE: OrderedDict[str, jsonpath_nodes.JSONPath] = OrderedDict()
+_JSONPATH_CACHE: OrderedDict[str, _CachedJsonPath] = OrderedDict()
 _JSONPATH_CACHE_LOCK = threading.Lock()
 
 
-def _get_cached_jsonpath(expr: str) -> jsonpath_nodes.JSONPath | None:
-    """Return a cached JSONPath and update its LRU position."""
+def _contains_filter(path: jsonpath_nodes.JSONPath) -> bool:
+    """Return True if any node in a parsed JSONPath AST carries a filter."""
+    stack: list[jsonpath_nodes.JSONPath] = [path]
+    while stack:
+        current = stack.pop()
+        if hasattr(current, "filter_expr"):
+            return True
+
+        # jsonpath_ng exposes heterogeneous child attributes across node subclasses.
+        for child in (
+            getattr(current, "left", None),
+            getattr(current, "right", None),
+            getattr(current, "child", None),
+            getattr(current, "expression", None),
+        ):
+            if isinstance(child, jsonpath_nodes.JSONPath):
+                stack.append(child)
+
+        for children in (
+            getattr(current, "fields", None),
+            getattr(current, "fields_list", None),
+            getattr(current, "components", None),
+        ):
+            if isinstance(children, list | tuple):
+                stack.extend(
+                    child
+                    for child in children
+                    if isinstance(child, jsonpath_nodes.JSONPath)
+                )
+
+    return False
+
+
+def _get_cached_jsonpath(expr: str) -> _CachedJsonPath | None:
+    """Return a cached JSONPath entry and update its LRU position."""
     with _JSONPATH_CACHE_LOCK:
-        parsed = _JSONPATH_CACHE.get(expr)
-        if parsed is not None:
+        entry = _JSONPATH_CACHE.get(expr)
+        if entry is not None:
             _JSONPATH_CACHE.move_to_end(expr)
-        return parsed
+        return entry
 
 
-def _cache_jsonpath(expr: str, parsed: jsonpath_nodes.JSONPath) -> None:
-    """Cache a JSONPath, evicting the least recently used entry if full."""
+def _cache_jsonpath(expr: str, entry: _CachedJsonPath) -> None:
+    """Cache a JSONPath entry, evicting the least recently used entry if full."""
     with _JSONPATH_CACHE_LOCK:
-        _JSONPATH_CACHE[expr] = parsed
+        _JSONPATH_CACHE[expr] = entry
+        _JSONPATH_CACHE.move_to_end(expr)
         if len(_JSONPATH_CACHE) > _JSONPATH_CACHE_MAXSIZE:
             _JSONPATH_CACHE.popitem(last=False)
+
+
+def _parse_jsonpath_with_meta(expr: str) -> _CachedJsonPath:
+    """Parse a JSONPath and precompute whether it contains a filter expression."""
+    cacheable = len(expr) <= _JSONPATH_CACHE_MAX_EXPR_LENGTH
+    if cacheable and (entry := _get_cached_jsonpath(expr)) is not None:
+        return entry
+
+    with _JSONPATH_PARSER_LOCK:
+        # Another thread may have populated the cache while this thread waited.
+        if cacheable and (entry := _get_cached_jsonpath(expr)) is not None:
+            return entry
+
+        parsed = _JSONPATH_PARSER.parse(expr)
+        has_filter = "[?(" in expr or "[?@" in expr or _contains_filter(parsed)
+        entry = _CachedJsonPath(parsed=parsed, has_filter=has_filter)
+        if cacheable:
+            _cache_jsonpath(expr, entry)
+        return entry
 
 
 def parse_jsonpath(expr: str) -> jsonpath_nodes.JSONPath:
@@ -55,19 +117,7 @@ def parse_jsonpath(expr: str) -> jsonpath_nodes.JSONPath:
     Expressions exceeding the cache admission limit remain valid and are parsed
     without being retained.
     """
-    cacheable = len(expr) <= _JSONPATH_CACHE_MAX_EXPR_LENGTH
-    if cacheable and (parsed := _get_cached_jsonpath(expr)) is not None:
-        return parsed
-
-    with _JSONPATH_PARSER_LOCK:
-        # Another thread may have populated the cache while this thread waited.
-        if cacheable and (parsed := _get_cached_jsonpath(expr)) is not None:
-            return parsed
-
-        parsed = _JSONPATH_PARSER.parse(expr)
-        if cacheable:
-            _cache_jsonpath(expr, parsed)
-        return parsed
+    return _parse_jsonpath_with_meta(expr).parsed
 
 
 # Maximum number of key segments allowed after the variable name in VARS expressions.
@@ -102,6 +152,9 @@ class ExprContext(TracecatEnum):
 
     TRIGGER = "TRIGGER"
     """Trigger context"""
+
+    RUN = "RUN"
+    """The run a response action's revert args are evaluated against"""
     # Action-local variables
     LOCAL_VARS = "var"
     """Action-local variables context"""
@@ -126,6 +179,7 @@ class ExprType(TracecatEnum):
     ITERATOR = auto()
     TERNARY = auto()
     TRIGGER = auto()
+    RUN = auto()
     TEMPLATE_ACTION_STEP = auto()
     TEMPLATE_ACTION_INPUT = auto()
     VARIABLE = auto()
@@ -145,6 +199,7 @@ VISITOR_NODE_TO_EXPR_TYPE = {
     "iterator": ExprType.ITERATOR,
     "ternary": ExprType.TERNARY,
     "trigger": ExprType.TRIGGER,
+    "run": ExprType.RUN,
 }
 
 
@@ -192,49 +247,20 @@ def eval_jsonpath(
         )
     try:
         # Try to evaluate the expression
-        jsonpath_expr = parse_jsonpath(expr)
+        cached_jsonpath = _parse_jsonpath_with_meta(expr)
     except JsonPathParserError as e:
         # Paths can carry literal credentials typed into a template.
         logger.error("Invalid jsonpath expression", context_type=context_type)
         formatted_expr = _expr_with_context(expr, context_type)
         raise TracecatExpressionError(f"Invalid jsonpath {formatted_expr!r}") from e
+    jsonpath_expr = cached_jsonpath.parsed
     found = (
         jsonpath_expr.find(operand) if find is None else find(jsonpath_expr, operand)
     )
     matches = [match.value for match in found]
 
-    def _contains_filter(path: jsonpath_nodes.JSONPath) -> bool:
-        stack: list[jsonpath_nodes.JSONPath] = [path]
-        while stack:
-            current = stack.pop()
-            if hasattr(current, "filter_expr"):
-                return True
-
-            for child in (
-                getattr(current, "left", None),
-                getattr(current, "right", None),
-                getattr(current, "child", None),
-                getattr(current, "expression", None),
-            ):
-                if isinstance(child, jsonpath_nodes.JSONPath):
-                    stack.append(child)
-
-            for children in (
-                getattr(current, "fields", None),
-                getattr(current, "fields_list", None),
-                getattr(current, "components", None),
-            ):
-                if isinstance(children, list | tuple):
-                    stack.extend(
-                        child
-                        for child in children
-                        if isinstance(child, jsonpath_nodes.JSONPath)
-                    )
-
-        return False
-
     has_wildcard = "[*]" in expr
-    has_filter = "[?(" in expr or "[?@" in expr or _contains_filter(jsonpath_expr)
+    has_filter = cached_jsonpath.has_filter
 
     if len(matches) > 1 or has_wildcard or has_filter:
         # If there are multiple matches or array wildcard, return the list

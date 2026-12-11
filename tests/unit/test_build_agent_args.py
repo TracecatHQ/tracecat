@@ -15,10 +15,14 @@ Both build activities are async and can be called directly from async tests.
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from botocore.exceptions import HTTPClientError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from temporalio.exceptions import ApplicationError
 from tracecat_ee.agent.schemas import AgentActionArgs, PresetAgentActionArgs
 
@@ -304,13 +308,66 @@ class TestBuildAgentArgsActivity:
             new_callable=AsyncMock,
             return_value={"models": {"claude": "claude-sonnet-4-5-20250929"}},
         ) as mock_get_vars:
-            await DSLActivities.build_agent_args_activity(input)
+            result = await DSLActivities.build_agent_args_activity(input)
 
         mock_get_vars.assert_called_once_with(
             variable_exprs={"models"},
             environment="staging",
             role=role,
         )
+        assert result.environment == "staging"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("preset", [False, True], ids=["agent", "preset-agent"])
+    async def test_action_args_cannot_override_resolved_environment(
+        self, role: Role, preset: bool
+    ):
+        """An environment key in action args must not override the resolved environment."""
+        args = (
+            {"preset": "my-preset", "user_prompt": "Hello", "environment": "prod"}
+            if preset
+            else {
+                "user_prompt": "Hello",
+                "model_name": "claude-sonnet-4-5-20250929",
+                "model_provider": "anthropic",
+                "environment": "prod",
+            }
+        )
+        input = BuildAgentArgsActivityInput(
+            args=args,
+            operand=_make_context(),
+            role=role,
+            task_environment=None,
+            default_environment="staging",
+        )
+        build_activity = (
+            DSLActivities.build_preset_agent_args_activity
+            if preset
+            else DSLActivities.build_agent_args_activity
+        )
+
+        result = await build_activity(input)
+
+        assert result.environment == "staging"
+
+    @pytest.mark.anyio
+    async def test_blank_workflow_environment_falls_back_to_default(self, role: Role):
+        """A cleared workflow environment falls back to default when no override is set."""
+        input = BuildAgentArgsActivityInput(
+            args={
+                "user_prompt": "Hello",
+                "model_name": "claude-sonnet-4-5-20250929",
+                "model_provider": "anthropic",
+            },
+            operand=_make_context(),
+            role=role,
+            task_environment=None,
+            default_environment="",
+        )
+
+        result = await DSLActivities.build_agent_args_activity(input)
+
+        assert result.environment == "default"
 
     @pytest.mark.anyio
     async def test_preserves_enable_thinking_flag(self, role: Role):
@@ -596,9 +653,377 @@ def test_agent_action_args_limits_have_no_ceiling(
     common = {"user_prompt": "hi", "max_tool_calls": 10_000, "max_requests": 30_000}
     if args_cls is AgentActionArgs:
         args = AgentActionArgs(
-            model_name="claude-sonnet-4-6", model_provider="anthropic", **common
+            model_name="claude-sonnet-4-6",
+            model_provider="anthropic",
+            **common,  # ty: ignore[invalid-argument-type]
         )
     else:
-        args = PresetAgentActionArgs(preset="analyst", **common)
+        args = PresetAgentActionArgs(preset="analyst", **common)  # ty: ignore[invalid-argument-type]
     assert args.max_tool_calls == 10_000
     assert args.max_requests == 30_000
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("preset", [False, True], ids=["agent", "preset-agent"])
+@pytest.mark.parametrize(
+    "patch_target",
+    [
+        "tracecat.dsl.action._resolve_environment",
+        "tracecat.dsl.action.collect_expressions",
+        "tracecat.dsl.action.eval_templated_object",
+    ],
+    ids=["resolve-environment", "collect-expressions", "eval-templated-object"],
+)
+async def test_evaluate_agent_args_compute_stage_type_error_is_non_retryable(
+    role: Role,
+    preset: bool,
+    patch_target: str,
+) -> None:
+    input = BuildAgentArgsActivityInput(
+        args=(
+            {"preset": "my-preset", "user_prompt": "Hello"}
+            if preset
+            else {
+                "user_prompt": "Hello",
+                "model_name": "test-model",
+                "model_provider": "test-provider",
+            }
+        ),
+        operand=_make_context(),
+        role=role,
+        task_environment=None,
+        default_environment="default",
+    )
+    build_activity = (
+        DSLActivities.build_preset_agent_args_activity
+        if preset
+        else DSLActivities.build_agent_args_activity
+    )
+
+    with (
+        patch(patch_target, side_effect=TypeError("unexpected compute bug")),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await build_activity(input)
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.WORKFLOW_AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == "TypeError"
+    assert "unexpected compute bug" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("preset", [False, True], ids=["agent", "preset-agent"])
+async def test_agent_args_pydantic_build_type_error_is_non_retryable(
+    role: Role,
+    preset: bool,
+) -> None:
+    input = BuildAgentArgsActivityInput(
+        args=(
+            {"preset": "my-preset", "user_prompt": "Hello"}
+            if preset
+            else {
+                "user_prompt": "Hello",
+                "model_name": "test-model",
+                "model_provider": "test-provider",
+            }
+        ),
+        operand=_make_context(),
+        role=role,
+        task_environment=None,
+        default_environment="default",
+    )
+    build_activity = (
+        DSLActivities.build_preset_agent_args_activity
+        if preset
+        else DSLActivities.build_agent_args_activity
+    )
+    model_target = (
+        "tracecat.dsl.action.PresetAgentActionArgs"
+        if preset
+        else "tracecat.dsl.action.AgentActionArgs"
+    )
+
+    with (
+        patch(model_target, side_effect=TypeError("unexpected pydantic build bug")),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await build_activity(input)
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.WORKFLOW_AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == "TypeError"
+    assert "unexpected pydantic build bug" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("preset", [False, True], ids=["agent", "preset-agent"])
+@pytest.mark.parametrize(
+    "io_error",
+    [
+        OperationalError("SELECT * FROM variable", {}, Exception("db unreachable")),
+        ProgrammingError(
+            "SELECT * FROM variable", {}, Exception("column missing in variable")
+        ),
+    ],
+    ids=["operational-error", "programming-error"],
+)
+async def test_evaluate_agent_args_vars_io_failure_is_retryable(
+    role: Role,
+    preset: bool,
+    io_error: Exception,
+) -> None:
+    input = BuildAgentArgsActivityInput(
+        args=(
+            {"preset": "my-preset", "user_prompt": "${{ VARS.prompts.triage }}"}
+            if preset
+            else {
+                "user_prompt": "${{ VARS.prompts.triage }}",
+                "model_name": "test-model",
+                "model_provider": "test-provider",
+            }
+        ),
+        operand=_make_context(),
+        role=role,
+        task_environment=None,
+        default_environment="default",
+    )
+    build_activity = (
+        DSLActivities.build_preset_agent_args_activity
+        if preset
+        else DSLActivities.build_agent_args_activity
+    )
+
+    with (
+        patch(
+            "tracecat.dsl.action.get_workspace_variables",
+            new=AsyncMock(side_effect=io_error),
+        ),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await build_activity(input)
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.WORKFLOW_AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert classification.cause_type == type(io_error).__name__
+    assert "SELECT * FROM variable" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+async def test_build_preset_agent_args_pydantic_validation_error_is_user_non_retryable(
+    role: Role,
+) -> None:
+    input = BuildAgentArgsActivityInput(
+        args={"user_prompt": "Hello"},
+        operand=_make_context(),
+        role=role,
+        task_environment=None,
+        default_environment="default",
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await DSLActivities.build_preset_agent_args_activity(input)
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.WORKFLOW_AGENT_INPUT_INVALID
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == "ValidationError"
+
+
+@asynccontextmanager
+async def _noop_slackbot_secret_scope(**_kwargs: object) -> AsyncIterator[None]:
+    yield
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("args", "side_effect", "expected_cause"),
+    [
+        (
+            {
+                "prompt": "Hi",
+                "instructions": "Help",
+                "channel_id": "C123",
+                "limit_messages": 25,
+            },
+            ValueError("Cannot look back more than 20 messages in a conversation."),
+            "ValueError",
+        ),
+        (
+            {
+                "instructions": "Help",
+                "channel_id": "C123",
+            },
+            None,
+            "KeyError",
+        ),
+    ],
+    ids=["slackbot-value-error", "missing-required-arg"],
+)
+async def test_prepare_slackbot_validation_errors_are_non_retryable(
+    role: Role,
+    args: dict[str, object],
+    side_effect: Exception | None,
+    expected_cause: str,
+) -> None:
+    input = BuildAgentArgsActivityInput(
+        args=args,
+        operand=_make_context(),
+        role=role,
+        task_environment=None,
+        default_environment="default",
+    )
+
+    with (
+        patch(
+            "tracecat.dsl.action._slackbot_secret_scope",
+            side_effect=_noop_slackbot_secret_scope,
+        ),
+        patch(
+            "tracecat.dsl.action.prepare_slackbot",
+            new=AsyncMock(side_effect=side_effect),
+        ),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await DSLActivities.prepare_slackbot_activity(input)
+
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.WORKFLOW_AGENT_INPUT_INVALID
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.cause_type == expected_cause
+
+
+@pytest.mark.anyio
+async def test_prepare_slackbot_io_errors_remain_retryable(role: Role) -> None:
+    input = BuildAgentArgsActivityInput(
+        args={
+            "prompt": "Hi",
+            "instructions": "Help",
+            "channel_id": "C123",
+        },
+        operand=_make_context(),
+        role=role,
+        task_environment=None,
+        default_environment="default",
+    )
+
+    with (
+        patch(
+            "tracecat.dsl.action._slackbot_secret_scope",
+            side_effect=_noop_slackbot_secret_scope,
+        ),
+        patch(
+            "tracecat.dsl.action.prepare_slackbot",
+            new=AsyncMock(side_effect=ConnectionError("slack api unreachable")),
+        ),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await DSLActivities.prepare_slackbot_activity(input)
+
+    assert exc_info.value.non_retryable is False
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is RuntimeErrorKind.WORKFLOW_AGENT_PREPARATION_FAILED
+    assert classification.retry_disposition is RetryDisposition.RETRYABLE
+    assert classification.cause_type == "ConnectionError"
+    assert "slack api unreachable" not in str(exc_info.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("phase", "error", "expected_non_retryable", "expected_kind"),
+    [
+        pytest.param(
+            "initial",
+            FileNotFoundError("stored object missing"),
+            True,
+            RuntimeErrorKind.STORAGE_MATERIALIZATION_INVALID_DATA,
+            id="initial-missing-object",
+        ),
+        pytest.param(
+            "post-vars",
+            FileNotFoundError("stored object missing after vars"),
+            True,
+            RuntimeErrorKind.STORAGE_MATERIALIZATION_INVALID_DATA,
+            id="post-vars-missing-object",
+        ),
+        pytest.param(
+            "initial",
+            HTTPClientError(error=RuntimeError("s3 timeout")),
+            False,
+            RuntimeErrorKind.STORAGE_MATERIALIZATION_TRANSPORT_UNAVAILABLE,
+            id="initial-transport-error",
+        ),
+    ],
+)
+async def test_build_preset_agent_args_materialize_context_boundary(
+    role: Role,
+    phase: str,
+    error: Exception,
+    expected_non_retryable: bool,
+    expected_kind: RuntimeErrorKind,
+) -> None:
+    """Missing/corrupt stored objects fail fast; storage transport errors stay retryable."""
+    args: dict[str, object] = {
+        "preset": "my-preset",
+        "user_prompt": "${{ VARS.prompt }}" if phase == "post-vars" else "Hello",
+    }
+    input = BuildAgentArgsActivityInput(
+        args=args,
+        operand=_make_context(),
+        role=role,
+        task_environment=None,
+        default_environment="default",
+    )
+    materialize_calls = 0
+
+    async def fake_materialize(operand: ExecutionContext) -> dict[str, object]:
+        nonlocal materialize_calls
+        materialize_calls += 1
+        if phase == "initial" or materialize_calls == 2:
+            raise error
+        return {"TRIGGER": {}, "ACTIONS": {}, "VARS": {}, "CONTEXT": {}}
+
+    with (
+        patch(
+            "tracecat.dsl.action.materialize_context",
+            side_effect=fake_materialize,
+        ),
+        patch(
+            "tracecat.dsl.action.get_workspace_variables",
+            new=AsyncMock(return_value={"prompt": InlineObject(data="hi")}),
+        ),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
+        await DSLActivities.build_preset_agent_args_activity(input)
+
+    assert exc_info.value.non_retryable is expected_non_retryable
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.PLATFORM
+    assert classification.kind is expected_kind
+    expected_disposition = (
+        RetryDisposition.NON_RETRYABLE
+        if expected_non_retryable
+        else RetryDisposition.RETRYABLE
+    )
+    assert classification.retry_disposition is expected_disposition

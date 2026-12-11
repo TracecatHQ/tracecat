@@ -250,7 +250,9 @@ class VariableAdapter(EnvironmentScopedManifestAdapter):
     ) -> WorkspaceVariable | None:
         """Load the mapped :class:`WorkspaceVariable` for ``source_id``, if any."""
         return await self._row_by_source_id(
-            workspace_service, source_id=source_id, model=WorkspaceVariable
+            workspace_service,
+            source_id=source_id,
+            model=WorkspaceVariable,
         )
 
 

@@ -38,12 +38,41 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 from starlette.types import Receive, Scope, Send
 
+from tracecat.audit.enums import AuditEventStatus
+from tracecat.auth import ip_allowlist_enforcement
+from tracecat.auth.ip_allowlist import (
+    IP_ALLOWLIST_DENIED_DETAIL,
+    OrgIPAllowlist,
+    compile_allowlist,
+)
 from tracecat.auth.types import Role
+from tracecat.contexts import RequestAuditContext, ctx_request_audit
 from tracecat.mcp import auth as mcp_auth
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
 from tracecat.mcp.personal_access_tokens.types import MCPPATIdentity
 
 type AsyncLookup = Callable[..., Awaitable[object]]
+
+
+@pytest.fixture(autouse=True)
+def org_ip_allowlists(monkeypatch: pytest.MonkeyPatch) -> dict[str, OrgIPAllowlist]:
+    """Serve org IP allowlists from memory; unlisted orgs are not enforced."""
+    state: dict[str, OrgIPAllowlist] = {}
+
+    async def _get_org_ip_allowlist(organization_id: uuid.UUID) -> OrgIPAllowlist:
+        return state.get(
+            str(organization_id), OrgIPAllowlist(enabled=False, networks=())
+        )
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement, "get_org_ip_allowlist", _get_org_ip_allowlist
+    )
+    return state
+
+
+def client_ip(ip: str) -> None:
+    """Attribute the current MCP tool call to a client IP."""
+    ctx_request_audit.set(RequestAuditContext(client_ip=ip, user_agent=None))
 
 
 def _mock_oidc_discovery_config(
@@ -188,8 +217,6 @@ def test_metadata_advertises_private_key_jwt_and_public_client_auth(
     assert set(payload["token_endpoint_auth_methods_supported"]) == {
         "none",
         "private_key_jwt",
-        "client_secret_post",
-        "client_secret_basic",
     }
 
 
@@ -267,8 +294,13 @@ def test_create_mcp_auth_registration_defaults_scope_without_refresh_when_disabl
     assert registration["scope"] == "openid profile email"
 
 
+@pytest.mark.parametrize(
+    "requested_auth_method",
+    [None, "none", "client_secret_post", "client_secret_basic"],
+)
 def test_create_mcp_auth_metadata_matches_public_client_registration(
     monkeypatch: pytest.MonkeyPatch,
+    requested_auth_method: str | None,
 ) -> None:
     client = _build_test_client(monkeypatch)
 
@@ -276,21 +308,21 @@ def test_create_mcp_auth_metadata_matches_public_client_registration(
     assert metadata_response.status_code == 200
     metadata = metadata_response.json()
 
-    registration_response = client.post(
-        "/register",
-        json={
-            "client_name": "codex-test",
-            "redirect_uris": ["http://localhost:3333/callback"],
-            "grant_types": ["authorization_code", "refresh_token"],
-            "response_types": ["code"],
-            "token_endpoint_auth_method": "none",
-        },
-    )
+    request_body = {
+        "client_name": "codex-test",
+        "redirect_uris": ["http://localhost:3333/callback"],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+    }
+    if requested_auth_method is not None:
+        request_body["token_endpoint_auth_method"] = requested_auth_method
+    registration_response = client.post("/register", json=request_body)
 
     assert registration_response.status_code == 201
     registration = registration_response.json()
     assert registration["token_endpoint_auth_method"] == "none"
     assert registration.get("client_secret") is None
+    assert registration["application_type"] == "native"
     assert registration["scope"] == "openid profile email offline_access"
     assert (
         registration["token_endpoint_auth_method"]
@@ -1861,6 +1893,225 @@ async def test_resolve_org_role_superuser_uses_membership_org(
 
     assert role.organization_id == org_id
     assert role.is_platform_superuser is False
+
+
+def _capture_ip_allowlist_audit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = []
+
+    async def _emit(**kwargs: object) -> None:
+        events.append(kwargs)
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement, "emit_ip_allowlist_denial_audit", _emit
+    )
+    return events
+
+
+def _patch_resolve_role_deps(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    organization_id: uuid.UUID,
+    is_superuser: bool = False,
+) -> uuid.UUID:
+    user_id = uuid.uuid4()
+
+    async def _resolve_user_by_email(_email: str) -> SimpleNamespace:
+        return SimpleNamespace(id=user_id, is_superuser=is_superuser)
+
+    async def _resolve_workspace_org(_workspace_id: uuid.UUID) -> uuid.UUID:
+        return organization_id
+
+    async def _compute_effective_scopes(_role) -> frozenset[str]:
+        return frozenset({"org:workspace:read"})
+
+    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
+    monkeypatch.setattr(mcp_auth, "resolve_workspace_org", _resolve_workspace_org)
+    monkeypatch.setattr(mcp_auth, "compute_effective_scopes", _compute_effective_scopes)
+    return user_id
+
+
+@pytest.mark.anyio
+async def test_resolve_role_denies_ip_outside_org_allowlist_and_audits(
+    monkeypatch: pytest.MonkeyPatch,
+    org_ip_allowlists: dict[str, OrgIPAllowlist],
+) -> None:
+    organization_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    user_id = _patch_resolve_role_deps(monkeypatch, organization_id=organization_id)
+    org_ip_allowlists[str(organization_id)] = compile_allowlist(
+        enabled=True, cidrs=["2001:db8::/32"]
+    )
+    events = _capture_ip_allowlist_audit(monkeypatch)
+    client_ip("2001:db9::1")
+
+    with pytest.raises(ValueError, match=IP_ALLOWLIST_DENIED_DETAIL):
+        await mcp_auth.resolve_role("user@example.com", workspace_id)
+
+    assert len(events) == 1
+    event = events[0]
+    assert event["organization_id"] == organization_id
+    assert event["operation"] == "mcp_request"
+    assert event["audit_sink"] == "organization"
+    audit_role = event["role"]
+    assert isinstance(audit_role, Role)
+    assert audit_role.user_id == user_id
+    assert audit_role.workspace_id == workspace_id
+    assert audit_role.service_id == "tracecat-mcp"
+
+
+@pytest.mark.anyio
+async def test_resolve_role_allows_ip_inside_org_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+    org_ip_allowlists: dict[str, OrgIPAllowlist],
+) -> None:
+    organization_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    _patch_resolve_role_deps(monkeypatch, organization_id=organization_id)
+    org_ip_allowlists[str(organization_id)] = compile_allowlist(
+        enabled=True, cidrs=["2001:db8::/32"]
+    )
+    events = _capture_ip_allowlist_audit(monkeypatch)
+    client_ip("2001:db8::42")
+
+    role = await mcp_auth.resolve_role("user@example.com", workspace_id)
+
+    assert role.organization_id == organization_id
+    assert events == []
+
+
+@pytest.mark.anyio
+async def test_resolve_role_superuser_bypasses_org_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+    org_ip_allowlists: dict[str, OrgIPAllowlist],
+) -> None:
+    organization_id = uuid.uuid4()
+    _patch_resolve_role_deps(
+        monkeypatch, organization_id=organization_id, is_superuser=True
+    )
+    org_ip_allowlists[str(organization_id)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+    events = _capture_ip_allowlist_audit(monkeypatch)
+    client_ip("198.51.100.9")
+
+    role = await mcp_auth.resolve_role("user@example.com", uuid.uuid4())
+
+    assert role.organization_id == organization_id
+    assert events == []
+
+
+@pytest.mark.anyio
+async def test_resolve_org_role_denies_ip_outside_org_allowlist_and_audits(
+    monkeypatch: pytest.MonkeyPatch,
+    org_ip_allowlists: dict[str, OrgIPAllowlist],
+) -> None:
+    org_id = uuid.uuid4()
+    _patch_resolve_org_role_deps(
+        monkeypatch,
+        identity_org_ids=frozenset(),
+        membership_org_ids=[org_id],
+    )
+    org_ip_allowlists[str(org_id)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+    events = _capture_ip_allowlist_audit(monkeypatch)
+    client_ip("198.51.100.9")
+
+    with pytest.raises(ValueError, match=IP_ALLOWLIST_DENIED_DETAIL):
+        await mcp_auth.resolve_org_role_for_request()
+
+    assert [(e["organization_id"], e["operation"]) for e in events] == [
+        (org_id, "mcp_request")
+    ]
+
+
+@pytest.mark.anyio
+async def test_resolve_role_denial_emits_failure_audit_event(
+    monkeypatch: pytest.MonkeyPatch,
+    org_ip_allowlists: dict[str, OrgIPAllowlist],
+) -> None:
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+
+    organization_id = uuid.uuid4()
+    _patch_resolve_role_deps(monkeypatch, organization_id=organization_id)
+    org_ip_allowlists[str(organization_id)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+    create_event = AsyncMock()
+    captured_sinks: list[object] = []
+
+    @asynccontextmanager
+    async def _with_session(role=None, *, session=None, audit_sink=None):
+        captured_sinks.append(audit_sink)
+        yield SimpleNamespace(create_event=create_event)
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement.AuditService, "with_session", _with_session
+    )
+    client_ip("198.51.100.9")
+
+    with pytest.raises(ValueError, match=IP_ALLOWLIST_DENIED_DETAIL):
+        await mcp_auth.resolve_role("user@example.com", uuid.uuid4())
+
+    assert captured_sinks == ["organization"]
+    create_event.assert_awaited_once_with(
+        resource_type="ip_allowlist",
+        action="deny",
+        resource_id=organization_id,
+        status=AuditEventStatus.FAILURE,
+        data={"operation": "mcp_request"},
+    )
+
+
+@pytest.mark.anyio
+async def test_list_workspaces_for_request_hides_orgs_that_deny_client_ip(
+    monkeypatch: pytest.MonkeyPatch,
+    org_ip_allowlists: dict[str, OrgIPAllowlist],
+) -> None:
+    allowed_org = uuid.uuid4()
+    denied_org = uuid.uuid4()
+    identity = mcp_auth.MCPTokenIdentity(
+        client_id="tracecat-client", email="user@example.com"
+    )
+    workspaces = [
+        {
+            "id": str(uuid.uuid4()),
+            "name": "A",
+            "org_id": str(allowed_org),
+            "org_slug": "a",
+        },
+        {
+            "id": str(uuid.uuid4()),
+            "name": "B",
+            "org_id": str(denied_org),
+            "org_slug": "b",
+        },
+    ]
+    is_superuser = False
+
+    async def _list_user_workspaces(
+        _email: str, organization_ids: frozenset[uuid.UUID] | None = None
+    ) -> list[dict[str, str]]:
+        return workspaces
+
+    async def _resolve_user_by_email(_email: str) -> SimpleNamespace:
+        return SimpleNamespace(id=uuid.uuid4(), is_superuser=is_superuser)
+
+    monkeypatch.setattr(mcp_auth, "get_token_identity", lambda: identity)
+    monkeypatch.setattr(mcp_auth, "list_user_workspaces", _list_user_workspaces)
+    monkeypatch.setattr(mcp_auth, "resolve_user_by_email", _resolve_user_by_email)
+    org_ip_allowlists[str(denied_org)] = compile_allowlist(
+        enabled=True, cidrs=["203.0.113.0/24"]
+    )
+    client_ip("198.51.100.9")
+
+    assert await mcp_auth.list_workspaces_for_request() == [workspaces[0]]
+
+    is_superuser = True
+    assert await mcp_auth.list_workspaces_for_request() == workspaces
 
 
 def _idp_callback_request(query: str) -> Request:

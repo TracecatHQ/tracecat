@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import subprocess
+import sys
 import uuid
 from collections.abc import Sequence
 from types import SimpleNamespace
@@ -77,7 +79,7 @@ def http_error(
     """An SDK error as Key Vault raises it, with a message that must not leak."""
     error = cls(message=f"planted vendor text {CLIENT_SECRET}")
     error.status_code = status
-    error.error = SimpleNamespace(code=code) if code else None  # pyright: ignore[reportAttributeAccessIssue]
+    error.error = SimpleNamespace(code=code) if code else None  # ty: ignore[invalid-assignment]
     return error
 
 
@@ -428,7 +430,7 @@ def test_tenant_and_client_must_be_ids() -> None:
     with pytest.raises(ValidationError):
         AzureKeyVaultStoreConfig(
             vault_url=VAULT_URL,
-            tenant_id="contoso.onmicrosoft.com",  # pyright: ignore[reportArgumentType]
+            tenant_id="contoso.onmicrosoft.com",
             client_id=CLIENT_ID,
         )
 
@@ -478,6 +480,54 @@ def test_persisted_config_round_trips() -> None:
             CONFIG.model_dump(mode="json"),
             provider=SecretStoreProvider.BITWARDEN_SECRETS_MANAGER,
         )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "import tracecat_ee.secrets.resolver",
+        (
+            "from tracecat.secrets.enums import SecretStoreProvider\n"
+            "from tracecat_ee.secrets.stores.backends import get_backend\n"
+            "get_backend(SecretStoreProvider.AWS_SECRETS_MANAGER)"
+        ),
+        (
+            "from tracecat.secrets.enums import SecretStoreProvider\n"
+            "from tracecat_ee.secrets.stores.backends import get_backend\n"
+            "get_backend(SecretStoreProvider.BITWARDEN_SECRETS_MANAGER)"
+        ),
+    ],
+    ids=["resolver-import", "aws-backend", "bitwarden-backend"],
+)
+def test_importing_resolver_does_not_load_azure_sdk(statement: str) -> None:
+    """Importing the EE secrets resolver must not pull in Azure SDK packages."""
+    check = (
+        "import sys\n"
+        f"{statement}\n"
+        "loaded = sorted(\n"
+        "    m for m in sys.modules\n"
+        "    if m in ('azure', 'tracecat_ee.secrets.providers.azure_key_vault')\n"
+        "    or m.startswith('azure.')\n"
+        ")\n"
+        "print(loaded)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", check],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "[]"
+
+
+def test_get_backend_caches_lazy_azure_backend() -> None:
+    """Selecting the Azure backend loads it on demand and reuses one instance."""
+    first = get_backend(AZURE)
+    second = get_backend(AZURE.value)
+    assert isinstance(first, akv.AzureKeyVaultBackend)
+    assert first is second
 
 
 def _create(name: str, secret: str | None = CLIENT_SECRET) -> SecretStoreCreate:

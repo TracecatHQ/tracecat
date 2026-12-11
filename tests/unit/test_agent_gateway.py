@@ -1,6 +1,6 @@
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +12,7 @@ import litellm
 import pytest
 import yaml
 from botocore.exceptions import ClientError
+from fastapi import HTTPException
 from litellm.caching.dual_cache import DualCache
 from litellm.exceptions import (
     AuthenticationError,
@@ -38,8 +39,13 @@ from tracecat.agent.gateway import (
 )
 from tracecat.agent.gateway_providers import GATEWAY_PROVIDER_SPECS
 from tracecat.agent.sandbox.llm_proxy import _http_error_classification
-from tracecat.agent.tokens import verify_llm_token
-from tracecat.exceptions import AgentModelNotEnabledError, TracecatAuthorizationError
+from tracecat.agent.tokens import LLMRouteClaim, verify_llm_token
+from tracecat.agent.usage.types import LLMUsageClaim
+from tracecat.exceptions import (
+    AgentModelNotEnabledError,
+    TracecatAuthorizationError,
+    TracecatValidationError,
+)
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorKind,
@@ -596,18 +602,26 @@ def test_missing_provider_credentials_have_distinct_wire_code(provider: str) -> 
 def _patch_catalog_credentials_error(
     monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
-    class _FailingCatalogService:
-        async def get_catalog_credentials(self, catalog_id: uuid.UUID) -> None:
-            del catalog_id
-            raise error
-
     @asynccontextmanager
-    async def _with_session(**_: object) -> AsyncIterator[_FailingCatalogService]:
-        yield _FailingCatalogService()
+    async def _session() -> AsyncIterator[object]:
+        yield object()
+
+    async def _failing_get_catalog_credentials(
+        session: object,
+        *,
+        role: object,
+        catalog_id: uuid.UUID,
+    ) -> None:
+        del session, role, catalog_id
+        raise error
 
     monkeypatch.setattr(
-        "tracecat.agent.gateway.AgentManagementService.with_session",
-        _with_session,
+        "tracecat.agent.gateway.get_async_session_context_manager",
+        _session,
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_catalog_credentials",
+        _failing_get_catalog_credentials,
     )
 
 
@@ -655,6 +669,33 @@ async def test_other_catalog_authorization_errors_are_not_model_not_enabled(
             provider="anthropic",
             catalog_id=uuid.uuid4(),
         )
+
+
+@pytest.mark.anyio
+async def test_validation_error_in_provider_credentials_returns_400_config_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_catalog_credentials_error(
+        monkeypatch,
+        TracecatValidationError(
+            "Azure Entra rejected the configured client credentials."
+        ),
+    )
+
+    with pytest.raises(ProxyException) as exc_info:
+        await get_provider_credentials(
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            provider="azure_openai",
+            catalog_id=uuid.uuid4(),
+        )
+
+    assert exc_info.value.code == "400"
+    assert exc_info.value.to_dict()["type"] == "config_error"
+    assert (
+        "Azure Entra rejected the configured client credentials."
+        in exc_info.value.message
+    )
 
 
 @pytest.mark.parametrize(
@@ -708,17 +749,8 @@ async def test_user_api_key_auth_applies_anthropic_beta_metadata_by_route(
     preserves_metadata: bool,
 ) -> None:
     routes = (
-        {
-            route_key: SimpleNamespace(
-                model=route_model,
-                provider=route_provider,
-                catalog_id=None,
-                base_url=None,
-                model_settings={},
-                use_workspace_credentials=False,
-            )
-        }
-        if route_key
+        {route_key: LLMRouteClaim(model=route_model, provider=route_provider)}
+        if route_key and route_model and route_provider
         else {}
     )
     monkeypatch.setattr(
@@ -734,6 +766,7 @@ async def test_user_api_key_auth_applies_anthropic_beta_metadata_by_route(
             base_url=None,
             model_settings={},
             routes=routes,
+            usage=LLMUsageClaim(),
         ),
     )
     request = _make_request(
@@ -769,6 +802,7 @@ async def test_user_api_key_auth_preserves_legacy_workspace_credentials_claim(
             provider="openai",
             base_url=None,
             model_settings={},
+            usage=LLMUsageClaim(),
         ),
     )
 
@@ -822,7 +856,8 @@ async def test_pre_call_hook_filters_model_settings(
 
     assert result["temperature"] == 0.2
     assert result["seed"] == 7
-    assert "metadata" not in result
+    # Only the hook's own usage route lands in metadata, never model_settings'.
+    assert "unsafe" not in result["metadata"]
     assert result["api_key"] == "test-openai-key"
     assert captured_kwargs["use_workspace_credentials"] is True
 
@@ -1052,6 +1087,28 @@ async def test_pre_call_hook_strips_anthropic_beta_payload_fields_for_non_anthro
     assert "output_format" not in result
 
 
+def _as_proxy_failure_hook(
+    callback: TracecatCallbackHandler,
+) -> Callable[..., Awaitable[HTTPException | None]]:
+    """Mirror ProxyLogging, which passes callbacks only their four hook args."""
+
+    async def hook(
+        request_data: dict[str, Any],
+        original_exception: Exception,
+        user_api_key_dict: UserAPIKeyAuth,
+        traceback_str: str | None = None,
+        **_: object,
+    ) -> HTTPException | None:
+        return await callback.async_post_call_failure_hook(
+            request_data=request_data,
+            original_exception=original_exception,
+            user_api_key_dict=user_api_key_dict,
+            traceback_str=traceback_str,
+        )
+
+    return hook
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("status_code", [401, 403])
 async def test_provider_auth_signal_survives_litellm_serialization(
@@ -1070,9 +1127,7 @@ async def test_provider_auth_signal_survives_litellm_serialization(
     )
     callback = TracecatCallbackHandler()
     proxy_logging = AsyncMock(spec=ProxyLogging)
-    proxy_logging.post_call_failure_hook.side_effect = (
-        callback.async_post_call_failure_hook
-    )
+    proxy_logging.post_call_failure_hook.side_effect = _as_proxy_failure_hook(callback)
     proxy_logging.post_call_response_headers_hook.return_value = {}
     processor = ProxyBaseLLMRequestProcessing(data={})
 
@@ -1127,9 +1182,7 @@ async def test_bedrock_marketplace_denial_survives_litellm_serialization(
     )
     callback = TracecatCallbackHandler()
     proxy_logging = AsyncMock(spec=ProxyLogging)
-    proxy_logging.post_call_failure_hook.side_effect = (
-        callback.async_post_call_failure_hook
-    )
+    proxy_logging.post_call_failure_hook.side_effect = _as_proxy_failure_hook(callback)
     proxy_logging.post_call_response_headers_hook.return_value = {}
     processor = ProxyBaseLLMRequestProcessing(data={})
 
@@ -1213,9 +1266,7 @@ async def test_provider_quota_survives_litellm_request_and_serialization(
     assert provider_failure.value.code == "429"
     callback = TracecatCallbackHandler()
     proxy_logging = AsyncMock(spec=ProxyLogging)
-    proxy_logging.post_call_failure_hook.side_effect = (
-        callback.async_post_call_failure_hook
-    )
+    proxy_logging.post_call_failure_hook.side_effect = _as_proxy_failure_hook(callback)
     proxy_logging.post_call_response_headers_hook.return_value = {}
     processor = ProxyBaseLLMRequestProcessing(data={})
     with pytest.raises(ProxyException) as wire_failure:
@@ -1246,8 +1297,11 @@ async def test_provider_quota_survives_litellm_request_and_serialization(
     [
         b"not-json",
         b'{"error":{"message":"insufficient_quota"}}',
-        b'{"error":{"code":"insufficient_quota"}}'.ljust(
-            MAX_LLM_ERROR_BODY_BYTES + 1, b" "
+        pytest.param(
+            b'{"error":{"code":"insufficient_quota"}}'.ljust(
+                MAX_LLM_ERROR_BODY_BYTES + 1, b" "
+            ),
+            id="oversized-body",
         ),
     ],
 )

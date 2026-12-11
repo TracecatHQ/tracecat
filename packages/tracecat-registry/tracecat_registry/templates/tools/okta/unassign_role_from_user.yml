@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Unassign a role from a user
+  description: >-
+    Unassigns a role assignment (identified by `roleAssignmentId`) from a user (identified by
+    `userId`)
+  display_group: Okta
+  doc_url: https://developer.okta.com/docs/api/openapi/okta-management/management/tags/roleassignmentauser/#tag/RoleAssignmentAUser/operation/unassignRoleFromUser
+  namespace: tools.okta
+  name: unassign_role_from_user
+  secrets:
+    - name: okta
+      keys: ["OKTA_API_TOKEN"]
+  expects:
+    userId:
+      type: str
+      description: >-
+        ID of an existing Okta user.
+    roleAssignmentId:
+      type: str
+      description: >-
+        The `id` of the role assignment.
+    base_url:
+      type: str | None
+      description: >-
+        Okta organization URL. Used only when the `okta.base_url` workspace variable is not set.
+      default: null
+  steps:
+    - ref: request
+      action: core.http_request
+      args:
+        url: ${{ VARS.okta.base_url || inputs.base_url }}/api/v1/users/${{ FN.url_encode(inputs.userId) }}/roles/${{ FN.url_encode(inputs.roleAssignmentId) }}
+        method: DELETE
+        headers:
+          Accept: application/json
+          Authorization: SSWS ${{ SECRETS.okta.OKTA_API_TOKEN }}
+  returns: ${{ steps.request.result }}

@@ -131,6 +131,9 @@ READONLY_HIDDEN_COLUMNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("mfa_recovery_code", ("code_hash",)),
     # Legacy rows keep Slack tokens and secrets in plaintext.
     ("agent_channel_token", ("config",)),
+    # The token in a customer's ingest URL, and the SNS subscription ARN,
+    # which is enough to unsubscribe an unauthenticated subscription.
+    ("event_source", ("endpoint_token", "subscription_ref")),
 )
 """Columns ``tracecat_readonly`` never reads: bearer tokens stored in plaintext
 and crackable password or recovery-code hashes. Encrypted columns stay
@@ -608,6 +611,20 @@ def owner_statements(roles: RoleNames = DEFAULT_ROLES) -> list[str]:
             "  END IF;"
         ),
         f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {app};",
+        # The background worker adds and drops partitions through these
+        # owner-run functions; nobody else may call them.
+        *(
+            _do(
+                f"  IF pg_catalog.to_regprocedure('{function}') IS NOT NULL THEN\n"
+                f"    EXECUTE format('GRANT EXECUTE ON FUNCTION {function} TO %I', "
+                f"{quote_literal(roles.app)});\n"
+                "  END IF;"
+            )
+            for function in (
+                "public.maintain_table_row_change_partitions(integer, integer)",
+                "public.maintain_agent_usage_event_partitions(integer, integer)",
+            )
+        ),
         f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {ro};",
         _hide_readonly_columns(roles.readonly),
         # custom_fields_*.case_fields has an FK to case; app inherits this.

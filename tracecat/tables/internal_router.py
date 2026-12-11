@@ -18,19 +18,21 @@ from tracecat.auth.dependencies import ExecutorWorkspaceRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.models import Table, TableColumn
-from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.expressions.functions import tabulate
 from tracecat.logger import logger
 from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.query.errors import TracecatQueryOverflowError
 from tracecat.search.router import router as semantic_search_router
 from tracecat.tables.common import coerce_optional_to_utc_datetime
-from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import (
     AggregateResponse,
     TableAggregateRequest,
     TableColumnCreate,
-    TableColumnRead,
     TableColumnUpdate,
     TableCreate,
     TableRead,
@@ -38,7 +40,7 @@ from tracecat.tables.schemas import (
     TableRowInsertBatch,
     TableUpdate,
 )
-from tracecat.tables.service import TablesService, validate_identifier
+from tracecat.tables.service import TablesService, table_read, validate_identifier
 
 router = APIRouter(
     prefix="/internal/tables", tags=["internal-tables"], include_in_schema=False
@@ -61,6 +63,8 @@ class TableLookupRequest(BaseModel):
         ge=config.TRACECAT__LIMIT_MIN,
         le=config.TRACECAT__LIMIT_CURSOR_MAX,
     )
+    cursor: str | None = None
+    paginate: bool = False
 
 
 class TableExistsRequest(BaseModel):
@@ -118,27 +122,6 @@ def _raise_table_programming_error(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail=f"An error occurred while {action}",
     ) from exc
-
-
-async def _build_table_read(service: TablesService, table: Table) -> TableRead:
-    """Build table metadata with index flags for internal callers."""
-    index_columns = await service.get_index(table)
-    return TableRead(
-        id=table.id,
-        name=table.name,
-        columns=[
-            TableColumnRead(
-                id=column.id,
-                name=column.name,
-                type=SqlType(column.type),
-                nullable=column.nullable,
-                default=column.default,
-                is_index=column.name in index_columns,
-                options=column.options,
-            )
-            for column in table.columns
-        ],
-    )
 
 
 def _find_column_by_name(table: Table, column_name: str) -> TableColumn:
@@ -221,6 +204,11 @@ async def update_table(
     try:
         table = await service.get_table_by_name(table_name)
         updated = await service.update_table(table, params)
+    except TracecatConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(exc), **(exc.detail or {})},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -233,7 +221,7 @@ async def update_table(
         ) from exc
     except ProgrammingError as exc:
         _raise_table_programming_error(exc, action="updating the table")
-    return await _build_table_read(service, updated)
+    return table_read(updated, await service.get_index(updated))
 
 
 @router.get("/{table_name}/metadata", response_model=TableRead)
@@ -259,7 +247,7 @@ async def get_table_metadata(
             detail=str(exc),
         ) from exc
 
-    return await _build_table_read(service, table)
+    return table_read(table, await service.get_index(table))
 
 
 @router.post("/{table_name}/columns", response_model=TableRead)
@@ -289,7 +277,7 @@ async def create_column(
         ) from exc
     except ProgrammingError as exc:
         _raise_table_programming_error(exc, action="creating the column")
-    return await _build_table_read(service, refreshed)
+    return table_read(refreshed, await service.get_index(refreshed))
 
 
 @router.patch("/{table_name}/columns/{column_name}", response_model=TableRead)
@@ -321,7 +309,7 @@ async def update_column(
         ) from exc
     except ProgrammingError as exc:
         _raise_table_programming_error(exc, action="updating the column")
-    return await _build_table_read(service, refreshed)
+    return table_read(refreshed, await service.get_index(refreshed))
 
 
 @router.delete("/{table_name}/columns/{column_name}", response_model=TableRead)
@@ -352,7 +340,7 @@ async def delete_column(
         ) from exc
     except ProgrammingError as exc:
         _raise_table_programming_error(exc, action="deleting the column")
-    return await _build_table_read(service, refreshed)
+    return table_read(refreshed, await service.get_index(refreshed))
 
 
 @router.post("/{table_name}/lookup")
@@ -363,17 +351,19 @@ async def lookup_rows(
     session: AsyncDBSession,
     table_name: str,
     params: TableLookupRequest,
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | CursorPaginatedResponse[dict[str, Any]]:
     """Lookup rows matching column/value pairs."""
-    if params.limit is not None and params.limit > config.TRACECAT__LIMIT_CURSOR_MAX:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Limit cannot be greater than {config.TRACECAT__LIMIT_CURSOR_MAX}"
-            ),
-        )
     service = TablesService(session, role=role)
     try:
+        if params.paginate or params.cursor is not None:
+            page = await service.lookup_rows_page(
+                table_name,
+                columns=params.columns,
+                values=params.values,
+                limit=params.limit,
+                cursor=params.cursor,
+            )
+            return page if params.paginate else page.items
         return await service.lookup_rows(
             table_name,
             columns=params.columns,

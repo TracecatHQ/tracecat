@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import NamedTuple
+from typing import Any, NamedTuple, NotRequired, TypedDict
 
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
@@ -82,7 +82,7 @@ class AgentSessionEntity(StrEnum):
     - AGENT_PRESET_BUILDER: Builder chat for editing/configuring a preset
     - WORKSPACE_CHAT: Workspace-level chat assistant (wire value: copilot)
     - WORKFLOW: Workflow-initiated agent run (from action)
-    - APPROVAL: Inbox approval continuation (hidden from main chat list)
+    - APPROVAL: Approval continuation (hidden from main chat list)
     - EXTERNAL_CHANNEL: External channel session (e.g. Slack thread)
     """
 
@@ -95,6 +95,34 @@ class AgentSessionEntity(StrEnum):
     WORKFLOW = "workflow"
     APPROVAL = "approval"
     EXTERNAL_CHANNEL = "external_channel"
+
+
+class AgentSessionItemType(StrEnum):
+    """Types of session search items."""
+
+    APPROVAL = "approval"
+    AGENT_RUN = "agent_run"
+
+
+class AgentSessionItemStatus(StrEnum):
+    """Status of a session search item."""
+
+    PENDING = "pending"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class AgentSessionStatusGroup(StrEnum):
+    """Display status of a listed session.
+
+    Derived from approval state and live workflow execution status, so
+    membership cannot be expressed as a pure SQL filter.
+    """
+
+    APPROVAL_REQUIRED = "approval_required"
+    RUNNING = "running"
+    ERROR = "error"
+    COMPLETED = "completed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,3 +142,21 @@ class PreparedAgentTurn:
     agent_preset_version_id: uuid.UUID | None
     backend_id: str
     harness_type: str | None
+
+
+class _CreateClaimKwargs(TypedDict, total=False):
+    """Optional atomic claim columns passed when inserting a new session."""
+
+    curr_run_id: uuid.UUID
+    turn_claim_run_id: str
+
+
+class _TurnClaimValues(TypedDict):
+    """Columns written atomically by the fenced turn-claim UPDATE."""
+
+    curr_run_id: uuid.UUID
+    last_error: None
+    turn_claim_run_id: str
+    agents_binding: NotRequired[dict[str, Any]]
+    trigger_chain: NotRequired[list[uuid.UUID]]
+    source_wf_exec_id: NotRequired[str]

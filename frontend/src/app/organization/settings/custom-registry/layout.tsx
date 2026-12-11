@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Repository | Custom registry",
+  title: "Custom registry › Repository",
 }
 
 export default function CustomRegistryLayout({

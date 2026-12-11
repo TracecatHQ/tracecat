@@ -13,6 +13,12 @@ executor signals the run when it admits it, so the token passes on then rather
 than when the action finishes. A lost signal costs only time: the token also
 passes on when the probe completes. When nobody is waiting, the run is unblocked.
 
+With ``wake_enabled``, a not-admitted dispatch also queues the run at the org's
+limit, once per run, and an executor that frees units signals the oldest queued
+run. The wake ends the token holder's backoff early so it probes now. A wake that
+lands while a dispatch is still in flight is kept for the backoff that follows;
+the timer stays as the fallback for a lost wake.
+
 There is no wait limit: accepted work never fails for capacity. Only the run's
 own timeout or a cancellation ends a wait.
 """
@@ -22,17 +28,39 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
+from enum import StrEnum
 from typing import Any, Final
 
 from temporalio import workflow
 
 from tracecat.admission.types import ConcurrencyResource, parse_not_admitted
 from tracecat.dsl.workflow_logging import WorkflowRuntimeLogger
+from tracecat.temporal.patches import WorkflowPatch
 
 BACKOFF_BASE_SECONDS: Final = 2.0
 BACKOFF_MAX_SECONDS: Final = 60.0
+QUEUED_FALLBACK_SECONDS: Final = 60.0
+"""Fallback timer ceiling for a run queued at the org's limit for a wake."""
 LONG_WAIT_SECONDS: Final = 15 * 60.0
 """A dispatch that has waited this long logs ``concurrency.long_wait`` once."""
+
+
+class _BackoffEnd(StrEnum):
+    """What ended a probe's backoff wait."""
+
+    TIMER = "timer"
+    WAKE = "wake"
+    INTERRUPT = "interrupt"
+
+
+class _ProbeTrigger(StrEnum):
+    """Why a probe was dispatched."""
+
+    TIMER = "timer"
+    WAKE = "wake"
+    INTERRUPT = "interrupt"
+    HANDOFF = "handoff"
+
 
 type Dispatch = Callable[[int, str | None], Awaitable[Any]]
 """Dispatches one activity, given the user's remaining attempts (0 = unlimited) and,
@@ -59,10 +87,13 @@ class RunAdmission:
         resource: ConcurrencyResource,
         logger: WorkflowRuntimeLogger,
         acks_enabled: bool = False,
+        wake_enabled: bool = False,
     ) -> None:
         self.resource = resource
         self.acks_enabled = acks_enabled
         """Whether probes ask for an admission signal (off for pre-patch histories)."""
+        self.wake_enabled = wake_enabled
+        """Whether a wake can end a backoff early (off for pre-patch histories)."""
         self._logger = logger
         self._in_flight_probes: set[str] = set()
         self._acked: set[str] = set()
@@ -72,10 +103,29 @@ class RunAdmission:
         self._waiters = 0
         self._needs_timer = False
         self._backoff_step = 0
+        self._active = 0
+        """Dispatches in ``execute``, admitted or not."""
+        self._woken = False
+        self._run_queued = False
+        """Whether this run is believed to be queued at the org's limit."""
+        self._progress_count = 0
+        """Probe admissions recorded on this run (observability only)."""
+        self._queued_fallback_enabled: bool | None = None
+        """Lazily evaluated on the first queued refusal so under-limit runs record nothing."""
 
-    def _next_backoff(self) -> timedelta:
-        exponential = BACKOFF_BASE_SECONDS * (2 ** min(self._backoff_step, 10))
-        capped = min(exponential, BACKOFF_MAX_SECONDS)
+    def _use_queued_fallback(self) -> bool:
+        if self._queued_fallback_enabled is None:
+            self._queued_fallback_enabled = workflow.patched(
+                WorkflowPatch.ADMISSION_QUEUED_FALLBACK
+            )
+        return self._queued_fallback_enabled
+
+    def _next_backoff(self, *, queued: bool = False) -> timedelta:
+        if queued:
+            capped = QUEUED_FALLBACK_SECONDS
+        else:
+            exponential = BACKOFF_BASE_SECONDS * (2 ** min(self._backoff_step, 10))
+            capped = min(exponential, BACKOFF_MAX_SECONDS)
         return timedelta(seconds=capped * workflow.random().uniform(0.8, 1.0))
 
     async def _take_token(self) -> int | None:
@@ -106,35 +156,80 @@ class RunAdmission:
 
     def _on_progress(self) -> None:
         """An attempt was admitted: the next waiter probes without a timer."""
+        # Keeps any wake: another dispatch may still be about to come back busy.
         self._needs_timer = False
         self._backoff_step = 0
+        self._run_queued = False
+        self._progress_count += 1
         if self._waiters == 0:
             self._blocked = False
 
-    def _on_busy(self) -> None:
+    def _on_busy(self, *, queued: bool = False) -> None:
         """An attempt came back busy: the next probe waits on a timer."""
         if not self._blocked:
             self._blocked = True
             self._backoff_step = 0
+        if queued:
+            self._run_queued = True
         self._needs_timer = True
 
-    @staticmethod
     async def _wait_backoff(
-        delay: timedelta, interrupt: Callable[[], bool] | None
-    ) -> bool:
-        """Wait out a backoff on a durable timer, or until ``interrupt`` is true.
+        self, delay: timedelta, interrupt: Callable[[], bool] | None
+    ) -> _BackoffEnd:
+        """Wait out a backoff on a durable timer, until ``interrupt`` is true, or,
+        with ``wake_enabled``, until a wake.
 
         Returns:
-            Whether ``interrupt`` ended the wait early.
+            What ended the backoff wait.
         """
-        if interrupt is None:
-            await workflow.sleep(delay)
-            return False
+        if not self.wake_enabled:
+            if interrupt is None:
+                await workflow.sleep(delay)
+                return _BackoffEnd.TIMER
+            try:
+                await workflow.wait_condition(interrupt, timeout=delay)
+            except TimeoutError:
+                return _BackoffEnd.TIMER
+            return _BackoffEnd.INTERRUPT
+
+        if self._woken:
+            # Woken while the busy dispatch was in flight: probe without a timer.
+            self._woken = False
+            self._run_queued = False
+            return _BackoffEnd.WAKE
+        interrupted = False
+
+        def done() -> bool:
+            nonlocal interrupted
+            if interrupt is not None and interrupt():
+                interrupted = True
+            return interrupted or self._woken
+
         try:
-            await workflow.wait_condition(interrupt, timeout=delay)
+            await workflow.wait_condition(done, timeout=delay)
         except TimeoutError:
-            return False
-        return True
+            pass
+        # A wake in the same activation as the timer is spent on this one probe.
+        woken = self._woken
+        if woken:
+            self._woken = False
+            self._run_queued = False
+        if interrupted:
+            return _BackoffEnd.INTERRUPT
+        if woken:
+            return _BackoffEnd.WAKE
+        return _BackoffEnd.TIMER
+
+    def wake(self) -> None:
+        """A release at the org freed units: the waiting probe should go now.
+
+        Kept while any dispatch of the run is in ``execute`` (in flight or
+        waiting), so a wake that beats the busy result still cuts the backoff
+        that follows. Ignored when no dispatch is in ``execute``. A wake kept for
+        a dispatch that is then admitted costs at most one extra probe later.
+        """
+        if self._active > 0:
+            self._woken = True
 
     def acknowledge(self, activity_id: str) -> None:
         """Record an executor's admission signal for a probe still in flight."""
@@ -210,30 +305,67 @@ class RunAdmission:
         Raises:
             Whatever ``dispatch`` raises for an admitted attempt.
         """
+        self._active += 1
+        try:
+            return await self._execute(
+                dispatch, max_attempts=max_attempts, interrupt=interrupt
+            )
+        finally:
+            self._active -= 1
+            if self._active == 0:
+                self._woken = False
+
+    async def _execute(
+        self,
+        dispatch: Dispatch,
+        *,
+        max_attempts: int,
+        interrupt: Callable[[], bool] | None,
+    ) -> Any:
         remaining = max_attempts
         waited_since: datetime | None = None
         bounces = 0
+        timer_probes = 0
+        wake_probes = 0
+        wake_refusals = 0
+        branch_queued = False
         long_wait_logged = False
         interrupted = False
 
         while True:
             token: int | None = None
+            probe_trigger: _ProbeTrigger | None = None
             if self._blocked:
                 waited_since = waited_since or workflow.now()
                 token = await self._take_token()
             # True when this result must not change the shared wait state.
             progress_recorded = True
+            progress_before = self._progress_count
             try:
                 if token is not None:
                     if self._needs_timer:
-                        delay = self._next_backoff()
-                        self._backoff_step += 1
-                        interrupted = (
-                            await self._wait_backoff(
-                                delay, None if interrupted else interrupt
-                            )
-                            or interrupted
+                        # Only a branch whose own refusal was queued uses the
+                        # slow fallback, and only while the run is still queued.
+                        # An unqueued sibling (for_each, overload) keeps its ramp.
+                        use_queued_fallback = branch_queued and self._run_queued
+                        delay = self._next_backoff(queued=use_queued_fallback)
+                        if not use_queued_fallback:
+                            self._backoff_step += 1
+                        ended = await self._wait_backoff(
+                            delay, None if interrupted else interrupt
                         )
+                        match ended:
+                            case _BackoffEnd.TIMER:
+                                probe_trigger = _ProbeTrigger.TIMER
+                                timer_probes += 1
+                            case _BackoffEnd.WAKE:
+                                probe_trigger = _ProbeTrigger.WAKE
+                                wake_probes += 1
+                            case _BackoffEnd.INTERRUPT:
+                                probe_trigger = _ProbeTrigger.INTERRUPT
+                                interrupted = True
+                    else:
+                        probe_trigger = _ProbeTrigger.HANDOFF
                     result, progress_recorded = await self._probe(
                         dispatch, remaining, token
                     )
@@ -252,14 +384,48 @@ class RunAdmission:
                         resource=self.resource.value,
                         wait_seconds=(workflow.now() - waited_since).total_seconds(),
                         bounces=bounces,
+                        timer_probes=timer_probes,
+                        wake_probes=wake_probes,
+                        wake_refusals=wake_refusals,
+                        queued=branch_queued,
+                        admitted_by=(
+                            probe_trigger.value
+                            if probe_trigger is not None
+                            else "unblocked"
+                        ),
                     )
                 return result
 
-            self._on_busy()
+            queued = (
+                self.wake_enabled
+                and not_admitted.queued
+                and self._use_queued_fallback()
+            )
+            branch_queued = queued
+            self._on_busy(queued=queued)
             bounces += 1
+            if probe_trigger is _ProbeTrigger.WAKE:
+                wake_refusals += 1
             remaining = remaining_attempts_after_busy(remaining, not_admitted.attempt)
             waited_since = waited_since or workflow.now()
             waited = (workflow.now() - waited_since).total_seconds()
+            if token is not None and probe_trigger is not None:
+                self._logger.info(
+                    "concurrency.probe_refused",
+                    resource=self.resource.value,
+                    trigger=probe_trigger.value,
+                    queued=queued,
+                    reason=not_admitted.reason,
+                    wait_seconds=waited,
+                    bounces=bounces,
+                )
+            elif token is None and queued and self._progress_count != progress_before:
+                self._logger.info(
+                    "concurrency.stale_queued_refusal_candidate",
+                    resource=self.resource.value,
+                    reason=not_admitted.reason,
+                    bounces=bounces,
+                )
             if not long_wait_logged and waited >= LONG_WAIT_SECONDS:
                 long_wait_logged = True
                 self._logger.warning(

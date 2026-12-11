@@ -1,0 +1,36 @@
+type: action
+definition:
+  title: Get bucket
+  description: Get metadata for the specified Cloud Storage bucket.
+  display_group: Google Cloud Storage
+  doc_url: https://cloud.google.com/storage/docs/json_api/v1/buckets/get
+  namespace: tools.google_cloud_storage
+  name: get_bucket
+  secrets:
+    - type: oauth
+      provider_id: google
+      grant_type: client_credentials
+      optional: true
+    - name: google_api
+      keys: ["GOOGLE_API_CREDENTIALS"]
+      optional: true
+  expects:
+    bucket:
+      type: str
+      description: Name of a bucket.
+    projection:
+      type: str | None
+      description: Set of properties to return. Defaults to noAcl.
+      default: null
+  steps:
+    - ref: get_bucket
+      action: tools.google_api.call_api
+      args:
+        service_name: storage
+        version: v1
+        resource: buckets
+        method_name: get
+        params:
+          bucket: ${{ inputs.bucket }}
+          projection: ${{ inputs.projection }}
+  returns: ${{ steps.get_bucket.result }}

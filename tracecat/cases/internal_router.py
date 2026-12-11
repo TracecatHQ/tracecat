@@ -22,8 +22,14 @@ from starlette.status import (
 from tracecat import config
 from tracecat.auth.dependencies import ExecutorWorkspaceRole
 from tracecat.auth.schemas import UserRead
-from tracecat.auth.users import search_users
 from tracecat.authz.controls import require_scope
+from tracecat.case_types.service import (
+    read_case_task,
+    read_case_tasks,
+    record_case_task_run,
+    render_case_task_run_text,
+)
+from tracecat.case_types.store import read_case_type_ref
 from tracecat.cases.dependencies import (
     ExecutorCaseIDPath,
     PayloadPathsQuery,
@@ -36,12 +42,7 @@ from tracecat.cases.durations.service import CaseDurationService
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.errors import CASE_REQUEST_ERRORS, case_http_error
 from tracecat.cases.event_schemas import (
-    AssigneeChangedEventRead,
-    CaseEventRead,
     CaseEventsWithUsers,
-    CommentDeletedEventRead,
-    CommentReplyDeletedEventRead,
-    TaskAssigneeChangedEventRead,
 )
 from tracecat.cases.filters import parse_assignee_filter, resolve_tag_ids
 from tracecat.cases.hierarchy import (
@@ -82,7 +83,7 @@ from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.core.schemas import Schema
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.errors import is_data_error
-from tracecat.db.models import Case
+from tracecat.db.models import Case, CaseTask, ResponseAction
 from tracecat.dsl.common import DSLInput
 from tracecat.dsl.validation import (
     format_input_schema_validation_error,
@@ -101,7 +102,11 @@ from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.query.errors import TracecatQueryOverflowError, TracecatQueryTimeoutError
 from tracecat.query.lexical_types import LexicalSearchError, SearchMode
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.case_events import prepare_case_response_run
+from tracecat.response_actions.check_runs import case_task_run_inputs, start_run
+from tracecat.response_actions.service import ResponseActionsService
 from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.chain_context import current_trigger_chain
 from tracecat.validation.schemas import ValidationDetail
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.service import WorkflowExecutionsService
@@ -513,6 +518,7 @@ async def get_case(
 
     return CaseRead(
         id=case.id,
+        case_type=await read_case_type_ref(session, case),
         short_id=case.short_id,
         created_at=case.created_at,
         updated_at=case.updated_at,
@@ -520,6 +526,7 @@ async def get_case(
         status=case.status,
         priority=case.priority,
         severity=case.severity,
+        verdict=case.verdict,
         description=case.description,
         assignee=UserRead.model_validate(case.assignee, from_attributes=True)
         if case.assignee
@@ -563,6 +570,7 @@ async def create_case(
 
     return CaseRead(
         id=case.id,
+        case_type=await read_case_type_ref(session, case),
         short_id=case.short_id,
         created_at=case.created_at,
         updated_at=case.updated_at,
@@ -570,6 +578,7 @@ async def create_case(
         status=case.status,
         priority=case.priority,
         severity=case.severity,
+        verdict=case.verdict,
         description=case.description,
         assignee=UserRead.model_validate(case.assignee, from_attributes=True)
         if case.assignee
@@ -639,6 +648,7 @@ async def update_case(
 
     return CaseRead(
         id=updated_case.id,
+        case_type=await read_case_type_ref(session, updated_case),
         short_id=updated_case.short_id,
         created_at=updated_case.created_at,
         updated_at=updated_case.updated_at,
@@ -646,6 +656,7 @@ async def update_case(
         status=updated_case.status,
         priority=updated_case.priority,
         severity=updated_case.severity,
+        verdict=updated_case.verdict,
         description=updated_case.description,
         assignee=UserRead.model_validate(updated_case.assignee, from_attributes=True)
         if updated_case.assignee
@@ -872,55 +883,10 @@ async def list_events_with_users(
     case_id: ExecutorCaseIDPath,
 ) -> CaseEventsWithUsers:
     service = CasesService(session, role)
-    case = await service.get_case(case_id)
-    if case is None:
-        raise HTTPException(
-            status_code=HTTP_404_NOT_FOUND,
-            detail=f"Case with ID {case_id} not found",
-        )
-    db_events = await service.events.list_events(case)
-    user_ids: set[uuid.UUID] = set()
-    events: list[CaseEventRead] = []
-
-    for db_evt in db_events:
-        evt = CaseEventRead.model_validate(
-            {
-                "type": db_evt.type,
-                "user_id": db_evt.user_id,
-                "created_at": db_evt.created_at,
-                **db_evt.data,
-            }
-        )
-        root_evt = evt.root
-        if isinstance(root_evt, AssigneeChangedEventRead):
-            if root_evt.old is not None:
-                user_ids.add(root_evt.old)
-            if root_evt.new is not None:
-                user_ids.add(root_evt.new)
-        if isinstance(root_evt, TaskAssigneeChangedEventRead):
-            if root_evt.old is not None:
-                user_ids.add(root_evt.old)
-            if root_evt.new is not None:
-                user_ids.add(root_evt.new)
-        if (
-            isinstance(root_evt, CommentDeletedEventRead | CommentReplyDeletedEventRead)
-            and root_evt.author_id is not None
-        ):
-            user_ids.add(root_evt.author_id)
-        if root_evt.user_id is not None:
-            user_ids.add(root_evt.user_id)
-        events.append(evt)
-
-    users = (
-        [
-            UserRead.model_validate(u, from_attributes=True)
-            for u in await search_users(session=session, user_ids=user_ids)
-        ]
-        if user_ids
-        else []
-    )
-
-    return CaseEventsWithUsers(events=events, users=users)
+    try:
+        return await service.events.list_events_with_users(case_id)
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=str(e)) from e
 
 
 class CaseMetricsRequest(Schema):
@@ -1018,26 +984,7 @@ async def list_tasks(
 ) -> list[CaseTaskRead]:
     service = CaseTasksService(session, role)
     tasks = await service.list_tasks(case_id)
-    return [
-        CaseTaskRead(
-            id=task.id,
-            created_at=task.created_at,
-            updated_at=task.updated_at,
-            case_id=task.case_id,
-            title=task.title,
-            description=task.description,
-            priority=task.priority,
-            status=task.status,
-            assignee=UserRead.model_validate(task.assignee, from_attributes=True)
-            if task.assignee
-            else None,
-            workflow_id=WorkflowUUID.new(task.workflow_id).short()
-            if task.workflow_id
-            else None,
-            default_trigger_values=task.default_trigger_values,
-        )
-        for task in tasks
-    ]
+    return await read_case_tasks(session, role, tasks)
 
 
 @task_router.post("/{case_id}/tasks", status_code=HTTP_201_CREATED)
@@ -1052,28 +999,14 @@ async def create_task(
     service = CaseTasksService(session, role)
     try:
         task = await service.create_task(case_id, params)
-        return CaseTaskRead(
-            id=task.id,
-            created_at=task.created_at,
-            updated_at=task.updated_at,
-            case_id=task.case_id,
-            title=task.title,
-            description=task.description,
-            priority=task.priority,
-            status=task.status,
-            assignee=UserRead.model_validate(task.assignee, from_attributes=True)
-            if task.assignee
-            else None,
-            workflow_id=WorkflowUUID.new(task.workflow_id).short()
-            if task.workflow_id
-            else None,
-            default_trigger_values=task.default_trigger_values,
-        )
+        return await read_case_task(session, role, task)
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
             detail="Case not found",
         ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except Exception as e:
         logger.exception("Failed to create task")
         raise HTTPException(
@@ -1098,28 +1031,14 @@ async def update_task(
         if existing.case_id != case_id:
             raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Task not found")
         task = await service.update_task(task_id, params)
-        return CaseTaskRead(
-            id=task.id,
-            created_at=task.created_at,
-            updated_at=task.updated_at,
-            case_id=task.case_id,
-            title=task.title,
-            description=task.description,
-            priority=task.priority,
-            status=task.status,
-            assignee=UserRead.model_validate(task.assignee, from_attributes=True)
-            if task.assignee
-            else None,
-            workflow_id=WorkflowUUID.new(task.workflow_id).short()
-            if task.workflow_id
-            else None,
-            default_trigger_values=task.default_trigger_values,
-        )
+        return await read_case_task(session, role, task)
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
             detail="Task not found",
         ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except Exception as e:
         logger.exception(f"Failed to update task: {e}")
         raise HTTPException(
@@ -1148,6 +1067,8 @@ async def delete_task(
             status_code=HTTP_404_NOT_FOUND,
             detail="Task not found",
         ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except Exception as e:
         logger.exception(f"Failed to delete task: {e}")
         raise HTTPException(
@@ -1171,6 +1092,36 @@ class CaseTaskRunResponse(Schema):
     message: str
 
 
+async def _run_response_action(
+    *,
+    session: AsyncDBSession,
+    role: ExecutorWorkspaceRole,
+    task: CaseTask,
+    response_action: ResponseAction,
+    inputs: dict[str, Any] | None,
+) -> CaseTaskRunResponse:
+    """Run a task's registry action or agent as a one-step workflow run."""
+    try:
+        response = await start_run(
+            ResponseActionsService(session, role=role),
+            await WorkflowExecutionsService.connect(role=role, session=session),
+            response_action,
+            case_task_run_inputs(response_action, task, inputs),
+            task=task,
+            wait_for_start=True,
+            # A run started by an action or agent tool call continues its chain.
+            trigger_chain=await current_trigger_chain(session, role.workspace_id),
+        )
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    return CaseTaskRunResponse(
+        task_id=task.id,
+        workflow_id=WorkflowUUID.new(response["wf_id"]).short(),
+        workflow_execution_id=response["wf_exec_id"],
+        message=response["message"],
+    )
+
+
 @task_router.post("/{case_id}/tasks/{task_id}/run", status_code=HTTP_201_CREATED)
 @require_scope("case:read", "workflow:execute")
 async def run_task(
@@ -1191,6 +1142,16 @@ async def run_task(
         ) from e
     if task.case_id != case_id:
         raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Task not found")
+    if (
+        response_action := task.response_action
+    ) is not None and response_action.workflow_id is None:
+        return await _run_response_action(
+            session=session,
+            role=role,
+            task=task,
+            response_action=response_action,
+            inputs=params.inputs,
+        )
     if task.workflow_id is None:
         raise HTTPException(
             status_code=HTTP_400_BAD_REQUEST,
@@ -1226,11 +1187,20 @@ async def run_task(
                 ),
             ) from e
 
-    exec_service = await WorkflowExecutionsService.connect(role=role)
+    exec_service = await WorkflowExecutionsService.connect(role=role, session=session)
+    run_text = await render_case_task_run_text(session, role, task)
     try:
+        execution_id = (
+            await prepare_case_response_run(
+                session, role, wf_id, case_id, response_action.id
+            )
+            if response_action is not None
+            else None
+        )
         response = await exec_service.create_workflow_execution_wait_for_start(
             dsl=dsl,
             wf_id=wf_id,
+            wf_exec_id=execution_id,
             payload=inputs,
             registry_lock=(
                 RegistryLock.model_validate(defn.registry_lock)
@@ -1238,9 +1208,12 @@ async def run_task(
                 else None
             ),
             correlation_id=build_case_task_correlation_id(task_id),
+            # A run started by an action or agent tool call continues its chain.
+            trigger_chain=await current_trigger_chain(session, role.workspace_id),
         )
     except TracecatValidationError as e:
         raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    await record_case_task_run(session, task, response["wf_exec_id"], run_text)
     logger.info(
         "Case task workflow run started via internal API",
         task_id=task_id,
@@ -1267,23 +1240,7 @@ async def get_task_by_id(
     service = CaseTasksService(session, role)
     try:
         task = await service.get_task(task_id)
-        return CaseTaskRead(
-            id=task.id,
-            created_at=task.created_at,
-            updated_at=task.updated_at,
-            case_id=task.case_id,
-            title=task.title,
-            description=task.description,
-            priority=task.priority,
-            status=task.status,
-            assignee=UserRead.model_validate(task.assignee, from_attributes=True)
-            if task.assignee
-            else None,
-            workflow_id=WorkflowUUID.new(task.workflow_id).short()
-            if task.workflow_id
-            else None,
-            default_trigger_values=task.default_trigger_values,
-        )
+        return await read_case_task(session, role, task)
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
@@ -1304,28 +1261,14 @@ async def update_task_by_id(
     service = CaseTasksService(session, role)
     try:
         task = await service.update_task(task_id, params)
-        return CaseTaskRead(
-            id=task.id,
-            created_at=task.created_at,
-            updated_at=task.updated_at,
-            case_id=task.case_id,
-            title=task.title,
-            description=task.description,
-            priority=task.priority,
-            status=task.status,
-            assignee=UserRead.model_validate(task.assignee, from_attributes=True)
-            if task.assignee
-            else None,
-            workflow_id=WorkflowUUID.new(task.workflow_id).short()
-            if task.workflow_id
-            else None,
-            default_trigger_values=task.default_trigger_values,
-        )
+        return await read_case_task(session, role, task)
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
             detail="Task not found",
         ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except Exception as e:
         logger.exception(f"Failed to update task: {e}")
         raise HTTPException(
@@ -1351,6 +1294,8 @@ async def delete_task_by_id(
             status_code=HTTP_404_NOT_FOUND,
             detail="Task not found",
         ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except Exception as e:
         logger.exception(f"Failed to delete task: {e}")
         raise HTTPException(
@@ -1438,12 +1383,14 @@ async def create_case_simple(
                 description=params.description,
                 priority=params.priority,
                 severity=params.severity,
+                verdict=params.verdict,
                 status=params.status,
                 fields=params.fields,
                 dropdown_values=params.dropdown_values,
                 assignee_id=params.assignee_id,
                 payload=params.payload,
                 parent_id=parent_id,
+                case_type=params.case_type,
             ),
             tags=params.tags or (),
             create_missing_tags=params.create_missing_tags,
@@ -1552,6 +1499,8 @@ async def update_case_simple(
         update_params["severity"] = params.severity
     if params.status is not None:
         update_params["status"] = params.status
+    if "verdict" in params.model_fields_set:
+        update_params["verdict"] = params.verdict
     if params.fields is not None:
         update_params["fields"] = params.fields
     if params.dropdown_values is not None:

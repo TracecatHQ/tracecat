@@ -588,6 +588,22 @@ def test_smtp_password_preserves_whitespace(
         importlib.reload(tracecat_config)
 
 
+def test_content_pack_dir_defaults_to_the_source_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__CONTENT_PACK_DIR", "")
+
+            reloaded_config = importlib.reload(tracecat_config)
+
+            content_pack_dir = Path(reloaded_config.TRACECAT__CONTENT_PACK_DIR)
+            assert content_pack_dir.resolve() == repo_root / "content" / "builtin"
+    finally:
+        importlib.reload(tracecat_config)
+
+
 def test_copilot_skills_dir_uses_default_for_empty_string(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -799,3 +815,138 @@ def test_background_worker_shared_settings_match_other_services(
         assert value is not None, service
         values.append(value[1])
     assert len(set(values)) == 1, values
+
+
+def test_managed_sns_config_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = (
+        "TRACECAT__MANAGED_SNS_ENABLED",
+        "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS",
+        "TRACECAT__MANAGED_SNS_TOPIC_PREFIX",
+        "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE",
+    )
+    try:
+        with monkeypatch.context() as env:
+            for name in names:
+                env.delenv(name, raising=False)
+            reloaded = importlib.reload(tracecat_config)
+            assert reloaded.TRACECAT__MANAGED_SNS_ENABLED is False
+            assert reloaded.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS == ()
+            assert reloaded.TRACECAT__MANAGED_SNS_TOPIC_PREFIX == "tracecat-ingest-"
+            assert reloaded.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE == 25
+
+        with monkeypatch.context() as env:
+            for name in names:
+                env.setenv(name, "   ")
+            reloaded = importlib.reload(tracecat_config)
+            assert reloaded.TRACECAT__MANAGED_SNS_ENABLED is False
+            assert reloaded.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS == ()
+            assert reloaded.TRACECAT__MANAGED_SNS_TOPIC_PREFIX == "tracecat-ingest-"
+            assert reloaded.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE == 25
+    finally:
+        importlib.reload(tracecat_config)
+
+
+def test_managed_sns_config_parses_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_ENABLED", "true")
+            env.setenv(
+                "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS",
+                " US-EAST-1 , eu-west-1, us-east-1, ",
+            )
+            env.setenv("TRACECAT__MANAGED_SNS_TOPIC_PREFIX", " custom_ingest-1 ")
+            env.setenv("TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE", " 50 ")
+
+            reloaded = importlib.reload(tracecat_config)
+
+            assert reloaded.TRACECAT__MANAGED_SNS_ENABLED is True
+            assert reloaded.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS == (
+                "us-east-1",
+                "eu-west-1",
+            )
+            assert reloaded.TRACECAT__MANAGED_SNS_TOPIC_PREFIX == "custom_ingest-1"
+            assert reloaded.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE == 50
+    finally:
+        importlib.reload(tracecat_config)
+
+
+@pytest.mark.parametrize(
+    "raw_regions",
+    ["*", "us-east", "us_east_1", "us-east-1,invalid", "us-east-1:*"],
+)
+def test_managed_sns_allowed_regions_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, raw_regions: str
+) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_ALLOWED_REGIONS", raw_regions)
+            with pytest.raises(
+                ValueError, match="TRACECAT__MANAGED_SNS_ALLOWED_REGIONS"
+            ):
+                importlib.reload(tracecat_config)
+    finally:
+        importlib.reload(tracecat_config)
+
+
+@pytest.mark.parametrize(
+    "raw_prefix",
+    [
+        "a",
+        "short",
+        "*",
+        "tracecat-*",
+        "tracecat:ingest",
+        "-leading",
+        "prefix.fifo",
+        "a" * 65,
+    ],
+)
+def test_managed_sns_topic_prefix_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, raw_prefix: str
+) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_TOPIC_PREFIX", raw_prefix)
+            with pytest.raises(ValueError, match="TRACECAT__MANAGED_SNS_TOPIC_PREFIX"):
+                importlib.reload(tracecat_config)
+    finally:
+        importlib.reload(tracecat_config)
+
+
+@pytest.mark.parametrize("raw_cap", ["0", "-1", "not-an-int", "1.5"])
+def test_managed_sns_max_sources_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, raw_cap: str
+) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE", raw_cap)
+            with pytest.raises(ValueError):
+                importlib.reload(tracecat_config)
+    finally:
+        importlib.reload(tracecat_config)
+
+
+def test_ui_does_not_receive_service_key_in_deployments() -> None:
+    """The UI must not receive TRACECAT__SERVICE_KEY in Compose, and Fargate forwards the legacy flag."""
+    for path in SANDBOX_POLICY_COMPOSE_ENV_FILES:
+        match = re.search(
+            r"(?ms)^  ui:\n(?P<body>.*?)(?=^  [a-z][a-z0-9_-]*:\n|\Z)",
+            path.read_text(),
+        )
+        assert match is not None, f"{path.name}: no ui service block"
+        assert "TRACECAT__SERVICE_KEY" not in match.group("body"), (
+            f"{path.name}: ui must not receive TRACECAT__SERVICE_KEY"
+        )
+
+    # Rendered Fargate ECS task definitions and IAM grants are tested in
+    # deployments/fargate/modules/ecs/tests/ui_service_key.tftest.hcl.
+    # Here we verify the root module forwards the toggle to the ecs submodule.
+    fargate = REPO_ROOT / "deployments/fargate"
+    assert re.search(
+        r"ui_legacy_service_key_enabled\s*=\s*var\.ui_legacy_service_key_enabled",
+        (fargate / "main.tf").read_text(),
+    )
+    assert re.search(
+        r'variable "ui_legacy_service_key_enabled" \{[^}]*default\s*=\s*true',
+        (fargate / "variables.tf").read_text(),
+    )

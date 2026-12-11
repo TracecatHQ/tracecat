@@ -1,0 +1,84 @@
+type: action
+definition:
+  title: List IP Access rules
+  description: >-
+    Fetches IP Access rules of an account or zone. You can filter the results using several
+    optional parameters.
+  display_group: Cloudflare WAF
+  doc_url: https://developers.cloudflare.com/api/resources/firewall/subresources/access_rules/methods/list/
+  namespace: tools.cloudflare_waf
+  name: list_ip_access_rules
+  expects:
+    account_id:
+      type: str | None
+      description: >-
+        The Account ID to use for this endpoint. Mutually exclusive with the Zone ID.
+      default: null
+    zone_id:
+      type: str | None
+      description: >-
+        The Zone ID to use for this endpoint. Mutually exclusive with the Account ID.
+      default: null
+    configuration:
+      type: dict[str, Any] | None
+      description: >-
+        Filter by rule configuration. Fields: `target` (`ip`, `ip_range`, `asn` or
+        `country`) and `value`.
+      default: null
+    direction:
+      type: str | None
+      description: >-
+        Defines the direction used to sort returned rules. Valid values: `asc`, `desc`.
+      default: null
+    match:
+      type: str | None
+      description: >-
+        Defines the search requirements. When set to `all`, all the search requirements
+        must match. When set to `any`, only one of the search requirements has to match.
+      default: null
+    mode:
+      type: str | None
+      description: >-
+        The action to apply to a matched request. Valid values: `block`, `challenge`,
+        `whitelist`, `js_challenge`, `managed_challenge`.
+      default: null
+    notes:
+      type: str | None
+      description: >-
+        Defines the string to search for in the notes of existing IP Access rules. The
+        search is case insensitive.
+      default: null
+    order:
+      type: str | None
+      description: >-
+        Defines the field used to sort returned rules. Valid values:
+        `configuration.target`, `configuration.value`, `mode`.
+      default: null
+    per_page:
+      type: int | None
+      description: >-
+        Defines the maximum number of results requested.
+      default: null
+    limit:
+      type: int | None
+      description: >-
+        Maximum number of items to return across all pages. If null, fetches every page.
+      default: null
+  steps:
+    - ref: list_ip_access_rules
+      action: tools.cloudflare_sdk.call_paginated_method
+      args:
+        resource: firewall.access_rules
+        method_name: list
+        params:
+          account_id: ${{ inputs.account_id }}
+          zone_id: ${{ inputs.zone_id }}
+          configuration: ${{ inputs.configuration }}
+          direction: ${{ inputs.direction }}
+          match: ${{ inputs.match }}
+          mode: ${{ inputs.mode }}
+          notes: ${{ inputs.notes }}
+          order: ${{ inputs.order }}
+          per_page: ${{ inputs.per_page }}
+        limit: ${{ inputs.limit }}
+  returns: ${{ steps.list_ip_access_rules.result }}

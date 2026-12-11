@@ -584,6 +584,7 @@ class SecretMetadataAdapter(EnvironmentScopedManifestAdapter):
                 workspace_service.session,
                 workspace_service.role,
                 Entitlement.EXTERNAL_SECRET_STORES,
+                use_cache=False,
             )
             references = SecretReferencesService(
                 session=workspace_service.session, role=workspace_service.role
@@ -800,7 +801,9 @@ class SecretMetadataAdapter(EnvironmentScopedManifestAdapter):
     ) -> Secret | None:
         """Load the secret mapped to ``source_id`` via the sync mapping, if any."""
         return await self._row_by_source_id(
-            workspace_service, source_id=source_id, model=Secret
+            workspace_service,
+            source_id=source_id,
+            model=Secret,
         )
 
 

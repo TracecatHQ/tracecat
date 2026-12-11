@@ -28,7 +28,7 @@ from tracecat.search.types import SearchScope
 
 # Retain only temporary STS keys, never the input secret. Refresh five minutes
 # early; the condition coalesces same-key calls without serializing other roles.
-_ROLE_CREDENTIALS = TLRUCache[tuple[str, str, str, SearchScope], AssumedRoleCredential](
+_ROLE_CREDENTIALS = TLRUCache[tuple[str, str, str, SearchScope], AssumedRoleCredential](  # ty: ignore[not-subscriptable]
     maxsize=256,
     ttu=lambda _key, value, _now: value.expires_at - 300,
     timer=lambda: time(),

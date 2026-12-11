@@ -26,6 +26,8 @@ from tracecat.admission.types import (
     NotAdmittedReason,
     parse_not_admitted,
 )
+from tracecat.agent.resources.exceptions import ResourceToolError
+from tracecat.agent.resources.kinds import granted_operation
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.agent.workflows.tool_execution import (
     AGENT_TOOL_PRIORITY,
@@ -47,6 +49,7 @@ from tracecat.identifiers import WorkflowUUID
 from tracecat.identifiers.workflow import ExecutionUUID
 from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.storage.object import (
     StoredObject,
     StoredObjectValidator,
@@ -99,6 +102,8 @@ async def execute_action(
     claims: MCPTokenClaims,
     registry_lock: RegistryLock,
     tool_call_id: str | None = None,
+    *,
+    granted_by: str | None = None,
 ) -> Any:
     """Execute a registry UDF through the shared executor queue.
 
@@ -107,6 +112,8 @@ async def execute_action(
         args: Arguments to pass to the action
         claims: Token claims containing role and allowed_actions
         registry_lock: Registry lock with origin→version mappings for action resolution
+        granted_by: Resource tool whose signed grant authorizes the action,
+            instead of ``allowed_actions``
 
     Returns:
         The action result
@@ -116,15 +123,33 @@ async def execute_action(
         ActionExecutionError: If execution fails
     """
     # Validate action is allowed
-    if action_name not in claims.allowed_actions:
-        logger.warning(
-            "Action not allowed",
-            action_name=action_name,
-            allowed_actions=claims.allowed_actions,
-        )
-        raise ActionNotAllowedError(
-            f"Action '{action_name}' is not in allowed actions for this token"
-        )
+    if granted_by is None:
+        if action_name not in claims.allowed_actions:
+            logger.warning(
+                "Action not allowed",
+                action_name=action_name,
+                allowed_actions=claims.allowed_actions,
+            )
+            raise ActionNotAllowedError(
+                f"Action '{action_name}' is not in allowed actions for this token"
+            )
+    else:
+        grant = claims.resource_grants.get(granted_by)
+        try:
+            granted = (
+                grant is not None and granted_operation(grant).action == action_name
+            )
+        except ResourceToolError:
+            granted = False
+        if not granted:
+            logger.warning(
+                "Action not granted by resource tool",
+                action_name=action_name,
+                granted_by=granted_by,
+            )
+            raise ActionNotAllowedError(
+                f"Tool '{granted_by}' does not grant action '{action_name}'"
+            )
 
     role = build_role_from_claims(claims)
     ctx_role.set(role)
@@ -135,8 +160,11 @@ async def execute_action(
         action_name,
         args,
         registry_lock,
+        environment=claims.environment,
         agent_session_id=claims.session_id,
-        tunnel=claims.tool_tunnels.get(action_name),
+        tool_call_id=tool_call_id,
+        # Resource tools run internal core actions, never customer tunnels.
+        tunnel=None if granted_by else claims.tool_tunnels.get(action_name),
     )
     workflow_input = ExecuteRegistryToolWorkflowInput(role=role, run_input=run_input)
     memo = ExecuteRegistryToolWorkflowMemo(
@@ -201,8 +229,9 @@ def build_run_input(
     run_id: UUID | None = None,
     execution_id: UUID | None = None,
     logical_time: datetime | None = None,
-    environment: str = "default",
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     agent_session_id: UUID | None = None,
+    tool_call_id: str | None = None,
     tunnel: str | None = None,
 ) -> RunActionInput:
     """Build a minimal RunActionInput for ActionRunner.
@@ -212,6 +241,7 @@ def build_run_input(
         args: Arguments for the action
         registry_lock: Registry lock with origin→version mappings for action resolution
         agent_session_id: Verified agent session provenance, when available.
+        tool_call_id: The agent's tool call that runs the action, when known.
         tunnel: Workspace tunnel to route the action through, if any.
     """
     task = ActionStatement(
@@ -235,6 +265,7 @@ def build_run_input(
         run_context=run_context,
         exec_context=ExecutionContext(ACTIONS={}, TRIGGER=None),
         agent_session_id=agent_session_id,
+        tool_call_id=tool_call_id,
         registry_lock=registry_lock,
     )
 

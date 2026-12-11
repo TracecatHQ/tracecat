@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import functools
+import inspect
 import io
 import re
 import subprocess
@@ -11,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -88,11 +91,6 @@ def test_action_gateway_sdk_transport_patches_legacy_tracecat_client(
             captured["headers"] = headers
             return httpx.Response(200, json={"ok": True})
 
-    def import_module(name: str) -> Any:
-        if name == "tracecat_registry.sdk.client":
-            return sdk_client
-        raise ImportError(name)
-
     sdk_client.TracecatClient = LegacyTracecatClient
     # The gateway socket is the only signal the minimal runner uses to enable
     # legacy SDK patching.
@@ -101,11 +99,10 @@ def test_action_gateway_sdk_transport_patches_legacy_tracecat_client(
         "_ACTION_GATEWAY_SOCKET",
         "/var/run/tracecat/action-gateway.sock",
     )
-    monkeypatch.setattr(minimal_runner.importlib, "import_module", import_module)
     monkeypatch.setattr(httpx, "AsyncHTTPTransport", FakeTransport)
     monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
 
-    minimal_runner._install_action_gateway_sdk_transport()
+    minimal_runner._patch_action_gateway_sdk_client(sdk_client)
     result = asyncio.run(
         LegacyTracecatClient().request(
             "GET",
@@ -145,24 +142,69 @@ def test_action_gateway_sdk_transport_leaves_current_tracecat_client_unpatched(
         async def request(self) -> str:
             return "original"
 
-    def import_module(name: str) -> Any:
-        if name == "tracecat_registry.sdk.client":
-            return sdk_client
-        raise ImportError(name)
-
     sdk_client.TracecatClient = CurrentTracecatClient
-    # Current SDKs retry the gateway's capacity refusal themselves.
+    # Current SDKs retry the gateway's capacity refusal and tag platform errors themselves.
+    sdk_client.TENANT_BUSY_ERROR_CODE = "tenant_db_busy"
+    sdk_client.ERROR_OWNER_HEADER = "X-Tracecat-Error-Owner"
+    monkeypatch.setattr(
+        minimal_runner,
+        "_ACTION_GATEWAY_SOCKET",
+        "/var/run/tracecat/action-gateway.sock",
+    )
+
+    minimal_runner._patch_action_gateway_sdk_client(sdk_client)
+
+    assert asyncio.run(CurrentTracecatClient().request()) == "original"
+
+
+def test_action_gateway_sdk_shim_preserves_preceding_sdk_native_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preceding SDK (TENANT_BUSY_ERROR_CODE without ERROR_OWNER_HEADER) keeps native request()."""
+    sdk_client: Any = types.ModuleType("tracecat_registry.sdk.client")
+    calls: list[str] = []
+
+    class PrecedingTracecatClient:
+        def _handle_error_response(self, response: httpx.Response) -> None:
+            raise RuntimeError(f"gateway error {response.status_code}")
+
+        async def request(self, method: str, path: str, **_kwargs: object) -> object:
+            calls.append(f"{method} {path}")
+            if path == "/retry-get":
+                if len(calls) == 1:
+                    return await self.request(method, path)
+                return {"retried": True}
+            if path == "/platform-503":
+                self._handle_error_response(
+                    httpx.Response(
+                        503,
+                        headers={"X-Tracecat-Error-Owner": "platform"},
+                        json={"detail": "db outage"},
+                    )
+                )
+            raise httpx.ConnectError("socket gone")
+
+    sdk_client.TracecatClient = PrecedingTracecatClient
     sdk_client.TENANT_BUSY_ERROR_CODE = "tenant_db_busy"
     monkeypatch.setattr(
         minimal_runner,
         "_ACTION_GATEWAY_SOCKET",
         "/var/run/tracecat/action-gateway.sock",
     )
-    monkeypatch.setattr(minimal_runner.importlib, "import_module", import_module)
 
-    minimal_runner._install_action_gateway_sdk_transport()
+    minimal_runner._patch_action_gateway_sdk_client(sdk_client)
+    client = PrecedingTracecatClient()
 
-    assert asyncio.run(CurrentTracecatClient().request()) == "original"
+    assert asyncio.run(client.request("GET", "/retry-get")) == {"retried": True}
+    assert len(calls) == 2
+
+    with pytest.raises(RuntimeError, match="gateway error 503") as platform_exc:
+        asyncio.run(client.request("POST", "/platform-503"))
+    assert minimal_runner._is_gateway_unavailable_error(platform_exc.value) is True
+
+    with pytest.raises(httpx.ConnectError) as transport_exc:
+        asyncio.run(client.request("POST", "/transport-fail"))
+    assert minimal_runner._is_gateway_unavailable_error(transport_exc.value) is True
 
 
 def _busy_gateway_response() -> httpx.Response:
@@ -176,7 +218,7 @@ def _busy_gateway_response() -> httpx.Response:
 def _locked_sdk_without_retry(
     monkeypatch: pytest.MonkeyPatch,
     responses: list[httpx.Response],
-) -> tuple[type, list[str], list[httpx.Response]]:
+) -> tuple[types.ModuleType, type, list[str], list[httpx.Response]]:
     """An SDK from a locked artifact: native transport, no capacity retry."""
     sdk_client: Any = types.ModuleType("tracecat_registry.sdk.client")
     sent: list[str] = []
@@ -206,22 +248,16 @@ def _locked_sdk_without_retry(
         async def request(self, *args: object, **kwargs: object) -> str:
             return "original single-shot request"
 
-    def import_module(name: str) -> Any:
-        if name == "tracecat_registry.sdk.client":
-            return sdk_client
-        raise ImportError(name)
-
     sdk_client.TracecatClient = LockedTracecatClient
     monkeypatch.setattr(
         minimal_runner,
         "_ACTION_GATEWAY_SOCKET",
         "/var/run/tracecat/action-gateway.sock",
     )
-    monkeypatch.setattr(minimal_runner.importlib, "import_module", import_module)
     # No sleeping between retries.
     monkeypatch.setattr(minimal_runner, "_TENANT_BUSY_MIN_RETRY_AFTER_SECONDS", 0.0)
     monkeypatch.setattr(minimal_runner, "_TENANT_BUSY_MAX_RETRY_AFTER_SECONDS", 0.0)
-    return LockedTracecatClient, sent, errors
+    return sdk_client, LockedTracecatClient, sent, errors
 
 
 def test_action_gateway_sdk_shim_retries_capacity_for_locked_sdks(
@@ -230,9 +266,11 @@ def test_action_gateway_sdk_shim_retries_capacity_for_locked_sdks(
     """A locked artifact's SDK waits out capacity refusals instead of failing."""
     responses = [_busy_gateway_response() for _ in range(20)]
     responses.append(httpx.Response(200, json={"ok": True}))
-    client_cls, sent, errors = _locked_sdk_without_retry(monkeypatch, responses)
+    sdk_client, client_cls, sent, errors = _locked_sdk_without_retry(
+        monkeypatch, responses
+    )
 
-    minimal_runner._install_action_gateway_sdk_transport()
+    minimal_runner._patch_action_gateway_sdk_client(sdk_client)
     result = asyncio.run(client_cls().request("POST", "/tables/rows", json={"a": 1}))
 
     assert result == {"ok": True}
@@ -245,9 +283,11 @@ def test_action_gateway_sdk_shim_does_not_retry_other_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     responses = [httpx.Response(503, json={"detail": "Service unavailable"})]
-    client_cls, sent, errors = _locked_sdk_without_retry(monkeypatch, responses)
+    sdk_client, client_cls, sent, errors = _locked_sdk_without_retry(
+        monkeypatch, responses
+    )
 
-    minimal_runner._install_action_gateway_sdk_transport()
+    minimal_runner._patch_action_gateway_sdk_client(sdk_client)
     with pytest.raises(RuntimeError, match="gateway error 503"):
         asyncio.run(client_cls().request("POST", "/tables/rows", json={"a": 1}))
 
@@ -409,10 +449,12 @@ def test_run_udf_supports_legacy_registry_context_and_sdk_gateway_transport(
     monkeypatch.setenv("TRACECAT__WORKSPACE_ID", "workspace-id")
     monkeypatch.setenv("TRACECAT__WORKFLOW_ID", "workflow-id")
     monkeypatch.setenv("TRACECAT__RUN_ID", "run-id")
+    monkeypatch.setenv("TRACECAT__ENVIRONMENT", "staging")
     monkeypatch.setenv("TRACECAT__EXECUTOR_TOKEN", "executor-token")
     monkeypatch.setattr(httpx, "AsyncHTTPTransport", FakeTransport)
     monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
 
+    minimal_runner._install_process_action_gateway_sdk_import_hook()
     result = minimal_runner._run_udf(
         {"module": "legacy_action_module", "name": "action"},
         {},
@@ -428,6 +470,7 @@ def test_run_udf_supports_legacy_registry_context_and_sdk_gateway_transport(
         workspace_id="workspace-id",
         workflow_id="workflow-id",
         run_id="run-id",
+        environment="staging",
         api_url="http://api:8000",
         token="executor-token",
     )
@@ -1204,38 +1247,59 @@ def test_main_minimal_without_timeout_runs_to_completion(monkeypatch) -> None:
     assert result == {"success": True, "result": "done"}
 
 
-def test_sandbox_runner_skips_heavy_imports_for_plain_builtin_action() -> None:
-    """A builtin action without secrets starts without pydantic or httpx's CLI.
-
-    Every sandboxed call pays its imports in a fresh interpreter. The secret
-    models (pydantic) load on first access and the runner blocks httpx's
-    optional CLI module (rich, click, pygments), which together cost roughly
-    100 ms per call. The gateway socket is set so the SDK client, and with it
-    httpx, is imported as it is in production.
-    """
+@pytest.mark.parametrize(
+    ("action_name", "args", "expected_result", "extra_excluded"),
+    [
+        pytest.param(
+            "deduplicate",
+            {"items": [{"a": 3}, {"a": 3}, {"b": 3}], "keys": [], "persist": False},
+            [{"a": 3, "b": 3}],
+            (),
+            id="async-deduplicate",
+        ),
+        pytest.param(
+            "reshape",
+            {"value": {"k": "v"}},
+            {"k": "v"},
+            ("asyncio", "random"),
+            id="sync-reshape",
+        ),
+    ],
+)
+def test_sandbox_runner_skips_heavy_imports_for_plain_builtin_action(
+    action_name: str,
+    args: dict[str, Any],
+    expected_result: Any,
+    extra_excluded: tuple[str, ...],
+) -> None:
+    """Plain builtin actions skip pydantic, httpx/CLI, SDK, and (for sync) asyncio/random."""
     payload = orjson.dumps(
         {
             "resolved_context": {
                 "action_impl": {
                     "type": "udf",
                     "module": "tracecat_registry.core.transform",
-                    "name": "deduplicate",
+                    "name": action_name,
                 },
-                "evaluated_args": {
-                    "items": [{"a": 3}, {"a": 3}, {"b": 3}],
-                    "keys": [],
-                    "persist": False,
-                },
+                "evaluated_args": args,
             },
         }
+    )
+    heavy = (
+        "click",
+        "httpx",
+        "pydantic",
+        "pygments",
+        "rich",
+        "tracecat_registry._internal.models",
+        "tracecat_registry.sdk",
+        "tracecat_registry.sdk.client",
+        *extra_excluded,
     )
     probe = (
         "import runpy, sys\n"
         f"runpy.run_path({minimal_runner.__file__!r}, run_name='__main__')\n"
-        "heavy = (\n"
-        "    'pydantic', 'rich', 'click', 'pygments',\n"
-        "    'tracecat_registry._internal.models',\n"
-        ")\n"
+        f"heavy = {heavy!r}\n"
         "sys.stderr.write(repr(sorted(m for m in heavy if m in sys.modules)))\n"
     )
 
@@ -1248,5 +1312,209 @@ def test_sandbox_runner_skips_heavy_imports_for_plain_builtin_action() -> None:
         timeout=60,
     )
 
-    assert orjson.loads(proc.stdout) == {"success": True, "result": [{"a": 3, "b": 3}]}
+    assert orjson.loads(proc.stdout) == {"success": True, "result": expected_result}
     assert proc.stderr.decode().strip() == "[]"
+
+
+_LEGACY_LOCKED_CLIENT_SRC = (
+    "import httpx\n"
+    "RESPONSES = [\n"
+    "    httpx.Response(503, headers={'Retry-After': '1'}, json={'detail': {'code': 'tenant_db_busy'}}),\n"
+    "    httpx.Response(200, json={'ok': True}),\n"
+    "]\n"
+    "SENT = []\n"
+    "TRANSPORT = httpx.MockTransport(lambda req: (SENT.append(str(req.url)), RESPONSES.pop(0))[1])\n"
+    "class TracecatClient:\n"
+    "    _timeout = 5.0\n"
+    "    def _request_url_and_transport(self, path): return f'http://tracecat-action-gateway/internal{path}', TRANSPORT\n"
+    "    def _get_headers(self): return {'Authorization': 'Bearer tok'}\n"
+    "    def _handle_error_response(self, response): raise RuntimeError(response.status_code)\n"
+    "    async def request(self, *args, **kwargs): return {'source': 'unpatched'}\n"
+)
+
+_MODERN_CLIENT_SRC = (
+    "TENANT_BUSY_ERROR_CODE = 'tenant_db_busy'\n"
+    "ERROR_OWNER_HEADER = 'X-Tracecat-Error-Owner'\n"
+    "class TracecatClient:\n"
+    "    async def request(self, *args, **kwargs): return {'source': 'native-modern'}\n"
+)
+
+
+def _write_synthetic_registry(tmp_path: Path, client_src: str) -> None:
+    pkg_dir = tmp_path / "tracecat_registry"
+    (pkg_dir / "sdk").mkdir(parents=True)
+    (pkg_dir / "_internal").mkdir(parents=True)
+    for rel, content in {
+        "__init__.py": "",
+        "context.py": (
+            "from dataclasses import dataclass\n"
+            "@dataclass\n"
+            "class RegistryContext:\n"
+            "    workspace_id: str; workflow_id: str; run_id: str; environment: str\n"
+            "    api_url: str; token: str\n"
+            "def set_context(ctx): pass\n"
+        ),
+        "_internal/__init__.py": "",
+        "_internal/secrets.py": "def set_context(env): return env\ndef reset_context(t): pass\n",
+        "sdk/__init__.py": "",
+        "sdk/client.py": client_src,
+    }.items():
+        (pkg_dir / rel).write_text(content)
+
+
+def _udf_payload(module: str, name: str = "run") -> bytes:
+    return orjson.dumps(
+        {
+            "resolved_context": {
+                "action_impl": {"type": "udf", "module": module, "name": name},
+                "evaluated_args": {},
+            },
+            "secret_env": {},
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("is_modern", "import_mode"),
+    [
+        pytest.param(False, "top_level", id="legacy-top-level"),
+        pytest.param(False, "lazy_in_fn", id="legacy-lazy-import"),
+        pytest.param(False, "importlib", id="legacy-importlib-import-module"),
+        pytest.param(False, "thread", id="legacy-in-thread"),
+        pytest.param(True, "top_level", id="modern-unpatched"),
+    ],
+)
+def test_sandbox_runner_lazy_import_hook_sdk_parity(
+    tmp_path: Path,
+    is_modern: bool,
+    import_mode: str,
+) -> None:
+    """Isolation gate B4: lazy SDK hook retries tenant_db_busy for legacy SDKs and leaves modern SDKs intact."""
+    _write_synthetic_registry(
+        tmp_path, _MODERN_CLIENT_SRC if is_modern else _LEGACY_LOCKED_CLIENT_SRC
+    )
+    call_body = (
+        "    res = await sdk_client.TracecatClient().request('POST', '/tables/rows', json={'a': 1})\n"
+        "    return {'res': res, 'patched': getattr(sdk_client.TracecatClient, '_tracecat_action_gateway_transport', False), 'attempts': len(getattr(sdk_client, 'SENT', []))}\n"
+    )
+    action_templates = {
+        "top_level": "import tracecat_registry.sdk.client as sdk_client\nasync def run():\n"
+        + call_body,
+        "lazy_in_fn": "async def run():\n    import tracecat_registry.sdk.client as sdk_client\n"
+        + call_body,
+        "importlib": "import importlib\nasync def run():\n    sdk_client = importlib.import_module('tracecat_registry.sdk.client')\n"
+        + call_body,
+        "thread": (
+            "import asyncio, threading\n"
+            "def _worker(out):\n"
+            "    import tracecat_registry.sdk.client as sdk_client\n"
+            "    async def _inner():\n"
+            + "".join(f"    {line}\n" for line in call_body.splitlines())
+            + "    out['result'] = asyncio.run(_inner())\n"
+            "def run():\n"
+            "    out = {}\n"
+            "    t = threading.Thread(target=_worker, args=(out,))\n"
+            "    t.start(); t.join(timeout=10)\n"
+            "    return out['result']\n"
+        ),
+    }
+    (tmp_path / "synthetic_sdk_action.py").write_text(action_templates[import_mode])
+
+    probe = (
+        "import importlib.util, orjson, sys\n"
+        f"sys.path.insert(0, {str(tmp_path)!r})\n"
+        f"spec = importlib.util.spec_from_file_location('mr', {minimal_runner.__file__!r})\n"
+        "mr = importlib.util.module_from_spec(spec); spec.loader.exec_module(mr)\n"
+        "mr._TENANT_BUSY_MIN_RETRY_AFTER_SECONDS = mr._TENANT_BUSY_MAX_RETRY_AFTER_SECONDS = 0.0\n"
+        "mr._install_process_action_gateway_sdk_import_hook()\n"
+        "sys.stdout.buffer.write(orjson.dumps(mr.main_minimal(orjson.loads(sys.stdin.buffer.read()))))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        input=_udf_payload("synthetic_sdk_action"),
+        capture_output=True,
+        env={"TRACECAT__ACTION_GATEWAY_SOCKET": "/var/run/tracecat/gateway.sock"},
+        check=True,
+        timeout=60,
+    )
+    decoded = orjson.loads(proc.stdout)
+    assert decoded["success"] is True, decoded
+    expected = (
+        {"res": {"source": "native-modern"}, "patched": False, "attempts": 0}
+        if is_modern
+        else {"res": {"ok": True}, "patched": True, "attempts": 2}
+    )
+    assert decoded["result"] == expected
+
+
+def test_sandbox_runner_main_keeps_sdk_import_hook_for_post_return_non_daemon_thread(
+    tmp_path: Path,
+) -> None:
+    """When run as __main__, a non-daemon thread importing legacy SDK after return still gets patched."""
+    _write_synthetic_registry(tmp_path, _LEGACY_LOCKED_CLIENT_SRC)
+    marker_file = tmp_path / "thread-result.txt"
+    (tmp_path / "post_return_thread_action.py").write_text(
+        "import threading, time\nfrom pathlib import Path\n"
+        "def _background():\n"
+        "    time.sleep(0.05)\n"
+        "    from tracecat_registry.sdk.client import TracecatClient\n"
+        f"    Path({str(marker_file)!r}).write_text(str(getattr(TracecatClient, '_tracecat_action_gateway_transport', False)))\n"
+        "def run():\n"
+        "    threading.Thread(target=_background, daemon=False).start()\n"
+        "    return {'started': True}\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, minimal_runner.__file__],
+        input=_udf_payload("post_return_thread_action"),
+        capture_output=True,
+        env={
+            "PYTHONPATH": str(tmp_path),
+            "TRACECAT__ACTION_GATEWAY_SOCKET": "/var/run/tracecat/gateway.sock",
+        },
+        check=True,
+        timeout=60,
+    )
+    assert orjson.loads(proc.stdout) == {"success": True, "result": {"started": True}}
+    assert marker_file.read_text().strip() == "True"
+
+
+def test_run_udf_dispatches_partial_and_marked_coroutine_functions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_run_udf dispatches functools.partial and inspect.markcoroutinefunction async callables."""
+
+    async def base_async(prefix: str, value: str) -> str:
+        await asyncio.sleep(0)
+        return f"{prefix}:{value}"
+
+    def sync_returning_coro(value: str) -> Any:
+        return base_async("marked", value)
+
+    inspect.markcoroutinefunction(sync_returning_coro)
+    partial_async = functools.partial(base_async, "partial")
+
+    test_module: Any = types.ModuleType("test_dispatch_module")
+    test_module.partial_async = partial_async
+    test_module.marked_async = sync_returning_coro
+    monkeypatch.setattr(
+        minimal_runner.importlib,
+        "import_module",
+        lambda _p, *args, **kwargs: test_module,
+    )
+
+    assert (
+        minimal_runner._run_udf(
+            {"module": "test_dispatch_module", "name": "partial_async"},
+            {"value": "ok"},
+            {},
+        )
+        == "partial:ok"
+    )
+    assert (
+        minimal_runner._run_udf(
+            {"module": "test_dispatch_module", "name": "marked_async"},
+            {"value": "ok"},
+            {},
+        )
+        == "marked:ok"
+    )

@@ -2,7 +2,7 @@ name: Publish images
 
 on:
   push:
-    branches: ["staging", "preview"]
+    branches: ["staging"]
     tags:
       - "*.*.*"
       - "nightly-*"
@@ -66,9 +66,19 @@ jobs:
             echo "release=$release"
           } >> "$GITHUB_OUTPUT"
 
+  approve-publish:
+    name: Approve GHCR publishing
+    needs: validate
+    environment: ghcr-publish
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo 'GHCR publishing approved.'
+
   build-and-push-api:
     timeout-minutes: 30
-    needs: validate
+    needs: [validate, approve-publish]
     permissions:
       contents: read
       packages: write
@@ -171,6 +181,28 @@ jobs:
         with:
           cache-key: Dockerfile-${{ matrix.platform_tag }}
 
+      - name: Compute build version
+        id: build-version
+        env:
+          IS_RELEASE: ${{ needs.validate.outputs.release }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$IS_RELEASE" == 'true' ]]; then
+            version="$RELEASE_TAG"
+          else
+            base=$(sed -nE 's/^__version__ = "([^"]+)"$/\1/p' tracecat/__init__.py)
+            if [[ -z "$base" ]]; then
+              echo 'Could not read __version__ from tracecat/__init__.py.' >&2
+              exit 1
+            fi
+            commit_ts=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
+            version="${base}+${commit_ts}.${COMMIT_SHA:0:7}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Build and push by digest
         id: build
         uses: useblacksmith/build-push-action@9b0579bbec7a6cad2f171596c57e7ac1e7658850 # v2.3.0
@@ -179,6 +211,7 @@ jobs:
           target: production
           platforms: ${{ matrix.platform }}
           build-args: |
+            TRACECAT__BUILD_VERSION=${{ steps.build-version.outputs.version }}
             TRACECAT__BUILD_COMMIT=${{ github.sha }}
             TRACECAT__BUILD_TIME=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -203,7 +236,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    needs: [validate, build-and-push-api]
+    needs: [validate, build-and-push-api, approve-publish]
     runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - name: Download digests
@@ -259,7 +292,7 @@ jobs:
 
   build-and-push-tunnel-gateway:
     timeout-minutes: 30
-    needs: validate
+    needs: [validate, approve-publish]
     permissions:
       contents: read
       packages: write
@@ -343,7 +376,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    needs: [validate, build-and-push-tunnel-gateway]
+    needs: [validate, build-and-push-tunnel-gateway, approve-publish]
     runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - name: Download digests
@@ -398,7 +431,7 @@ jobs:
           docker buildx imagetools inspect ghcr.io/tracecathq/tracecat-tunnel-gateway:${{ steps.meta.outputs.version }}
 
   build-and-push-ui:
-    needs: validate
+    needs: [validate, approve-publish]
     permissions:
       contents: read
       packages: write
@@ -475,7 +508,7 @@ jobs:
           push: true
 
   promote-latest:
-    needs: [validate, merge-api, build-and-push-ui, merge-tunnel-gateway]
+    needs: [validate, merge-api, build-and-push-ui, merge-tunnel-gateway, approve-publish]
     if: needs.validate.outputs.latest == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10

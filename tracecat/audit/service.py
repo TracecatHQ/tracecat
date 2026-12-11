@@ -644,7 +644,7 @@ class AuditService(BaseService):
         actor_label: str | None = None
         try:
             result = await self.session.execute(
-                select(User).where(User.id == self.role.user_id)  # pyright: ignore[reportArgumentType]
+                select(User).where(User.id == self.role.user_id)  # ty: ignore[invalid-argument-type]
             )
             if (user := result.scalar_one_or_none()) is not None:
                 actor_label = user.email
@@ -727,8 +727,9 @@ class AuditService(BaseService):
             resource_id: Stable resource ID, when one is available.
             status: Lifecycle state or outcome of the operation.
             data: Explicitly selected operational metadata. Arbitrary resource
-                content, names, descriptions, inputs, outputs, bodies, headers,
-                and secret-bearing values are not accepted by the audit policy.
+                content, descriptions, inputs, outputs, bodies, headers, and
+                secret-bearing values are not accepted by the audit policy.
+                Secret and variable names are the only resource names kept.
             include_actor_label: Whether to resolve and include the actor email
                 or service-account name. This field contains PII or user-provided
                 identifying text.

@@ -2152,6 +2152,8 @@ services:
       TRACECAT__ALLOW_ORIGINS: sensitive-origin-list-test-value
       TEMPORAL__CLUSTER_NAMESPACE: sensitive-namespace-test-value
       TEMPORAL__CLUSTER_QUEUE: sensitive-queue-test-value
+      TRACECAT__SERVICE_PREVIOUS_KEYS: sensitive-service-previous-keys-value
+      TRACECAT__DB_ENCRYPTION_PREVIOUS_KEYS: sensitive-db-previous-keys-value
       TRACECAT__AUTH_MIN_PASSWORD_LENGTH: "12"
   worker:
     environment:
@@ -2199,12 +2201,14 @@ services:
     assert "sensitive-origin-list-test-value" not in redacted
     assert "sensitive-namespace-test-value" not in redacted
     assert "sensitive-queue-test-value" not in redacted
+    assert "sensitive-service-previous-keys-value" not in redacted
+    assert "sensitive-db-previous-keys-value" not in redacted
     assert "sensitive-temporal-origin-test-value" not in redacted
     assert "sensitive-pgdog-password" not in redacted
     assert "sensitive-build-api-url" not in redacted
     assert "sensitive-build-app-url" not in redacted
     assert "https://tracecat.test" not in redacted
-    assert redacted.count(REDACTED_ENV_VALUE) == 16
+    assert redacted.count(REDACTED_ENV_VALUE) == 18
     assert "TRACECAT__AUTH_MIN_PASSWORD_LENGTH: '12'" in redacted
     assert "NODE_ENV: development" in redacted
 

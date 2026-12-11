@@ -45,6 +45,28 @@ class CaseSeverity(StrEnum):
     OTHER = "other"
 
 
+class CaseVerdict(StrEnum):
+    """Case verdict values aligned with OCSF Incident Finding verdict.
+
+    Values:
+        UNKNOWN (0): The type is unknown
+        FALSE_POSITIVE (1): The incident is a false positive
+        TRUE_POSITIVE (2): The incident is a true positive
+        DISREGARD (3): The incident can be disregarded as it is unimportant, an error or accident
+        SUSPICIOUS (4): The incident is suspicious
+        BENIGN (5): The incident is benign
+        TEST (6): The incident is a test
+    """
+
+    UNKNOWN = "unknown"
+    FALSE_POSITIVE = "false_positive"
+    TRUE_POSITIVE = "true_positive"
+    DISREGARD = "disregard"
+    SUSPICIOUS = "suspicious"
+    BENIGN = "benign"
+    TEST = "test"
+
+
 class CaseStatus(StrEnum):
     """Case status values aligned with OCSF Incident Finding status."""
 
@@ -81,6 +103,7 @@ class CaseEventType(StrEnum):
     CASE_VIEWED = "case_viewed"
     PRIORITY_CHANGED = "priority_changed"
     SEVERITY_CHANGED = "severity_changed"
+    VERDICT_CHANGED = "verdict_changed"
     STATUS_CHANGED = "status_changed"
     FIELDS_CHANGED = "fields_changed"
     ASSIGNEE_CHANGED = "assignee_changed"
@@ -107,6 +130,23 @@ class CaseEventType(StrEnum):
     PARENT_CHANGED = "parent_changed"
     SUB_CASES_ADDED = "sub_cases_added"
     SUB_CASES_REMOVED = "sub_cases_removed"
+    CASE_DELETED = "case_deleted"
+    DESCRIPTION_CHANGED = "description_changed"
+    TASK_UPDATED = "task_updated"
+    DURATION_CHANGED = "duration_changed"
+    RESPONSE_ACTION_RUN = "response_action_run"
+    RESPONSE_ACTION_PRE_CHECK = "response_action_pre_check"
+    RESPONSE_ACTION_POST_CHECK = "response_action_post_check"
+    RESPONSE_ACTION_REVERT = "response_action_revert"
+
+
+class ResponseActivityOutcome(StrEnum):
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELED = "canceled"
+    TERMINATED = "terminated"
+    TIMED_OUT = "timed_out"
+    START_UNCONFIRMED = "start_unconfirmed"
 
 
 class CaseTaskStatus(StrEnum):
@@ -165,6 +205,31 @@ class CaseCommentAgentInvocationStatus(StrEnum):
     FAILED = "failed"
 
 
+class CaseListLayout(StrEnum):
+    """How the cases page lays out the case list."""
+
+    MINIMAL = "minimal"
+    """Rows grouped into collapsible status sections."""
+    COLUMNS = "columns"
+    """One flat table with a header for each column."""
+
+
+class CaseCommentTab(StrEnum):
+    """Case detail tab that also shows the case comments below its content.
+
+    The Comments tab always shows them, so it is not listed.
+    """
+
+    DESCRIPTION = "description"
+    TASKS = "tasks"
+    ATTACHMENTS = "attachments"
+    SUB_CASES = "sub-cases"
+    ROWS = "rows"
+    """The Tables tab."""
+    PAYLOAD = "payload"
+    ACTIVITY = "activity"
+
+
 class CaseViewVisibility(StrEnum):
     """Who can see a saved case view."""
 
@@ -172,3 +237,9 @@ class CaseViewVisibility(StrEnum):
     """Only the view's owner."""
     WORKSPACE = "workspace"
     """Everyone in the workspace."""
+
+
+class CaseErrorCode(StrEnum):
+    """Machine-readable error codes raised by case services."""
+
+    CLOSURE_REQUIREMENTS_NOT_MET = "closure_requirements_not_met"

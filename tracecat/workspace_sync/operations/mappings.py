@@ -11,9 +11,13 @@ from tracecat.db.models import (
     CaseDurationDefinition,
     CaseFields,
     CaseTag,
+    CaseType,
+    EventSource,
+    ResponseAction,
     Secret,
     Skill,
     Table,
+    Trigger,
     Workflow,
     WorkspaceVariable,
 )
@@ -32,6 +36,10 @@ _ROW_MODELS = {
     SyncResourceType.CASE_DURATION: CaseDurationDefinition,
     SyncResourceType.VARIABLE: WorkspaceVariable,
     SyncResourceType.SECRET_METADATA: Secret,
+    SyncResourceType.RESPONSE_ACTION: ResponseAction,
+    SyncResourceType.CASE_TYPE: CaseType,
+    SyncResourceType.TRIGGER: Trigger,
+    SyncResourceType.EVENT_SOURCE: EventSource,
 }
 
 
@@ -77,6 +85,8 @@ async def surviving_mapping_targets(
             )
             if resource_type == SyncResourceType.AGENT_PRESET:
                 stmt = stmt.where(AgentPreset.deleted_at.is_(None))
+            elif resource_type == SyncResourceType.EVENT_SOURCE:
+                stmt = stmt.where(EventSource.deleted_at.is_(None))
             elif resource_type == SyncResourceType.SKILL:
                 stmt = stmt.where(
                     Skill.deleted_at.is_(None), Skill.archived_at.is_(None)

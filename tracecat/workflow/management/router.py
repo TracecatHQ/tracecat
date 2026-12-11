@@ -435,6 +435,11 @@ async def update_workflow(
     service = WorkflowsManagementService(session, role=role)
     try:
         await service.update_workflow(workflow_id, params=params)
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
     except NoResultFound as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found"
@@ -474,6 +479,8 @@ async def delete_workflow(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found"
         ) from e
+    except TracecatConflictError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
 
 
 @router.post(
@@ -1105,6 +1112,10 @@ async def generate_webhook_api_key(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Webhook not found"
         )
+    # A new key lets requests through again, to every target of the webhook.
+    await webhook_service.authorize_webhook_reach(
+        session, role, webhook, only_if_online=True
+    )
     now = datetime.now(UTC)
     generated = generate_api_key()
     preview = generated.preview()
@@ -1210,6 +1221,10 @@ async def delete_webhook_api_key(
     api_key = webhook.api_key
     if api_key is None:
         return
+    # Without a key the webhook takes requests with none, revoked key or not.
+    await webhook_service.authorize_webhook_reach(
+        session, role, webhook, only_if_online=True
+    )
     await session.delete(api_key)
     webhook.api_key = None
     await session.commit()
