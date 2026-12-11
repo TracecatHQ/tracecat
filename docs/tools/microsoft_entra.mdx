@@ -2517,7 +2517,7 @@ Action ID: `tools.microsoft_entra.update_named_location`
 
 Update the properties of a namedLocation object, for example to replace the IP ranges of an ipNamedLocation. Returns `204 No Content`. Least privileged permissions: Policy.Read.All and Policy.ReadWrite.ConditionalAccess for delegated (work or school account) and application. Neither is in the default delegated scopes of the Microsoft Entra connection; add both before connecting. Delegated callers need the Conditional Access Administrator or Security Administrator role. Available in the global service, US Government L4 and US Government L5 (DOD); not available in China operated by 21Vianet.
 
-Reference: [https://learn.microsoft.com/en-us/graph/api/namedlocation-update?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/namedlocation-update?view=graph-rest-1.0)
+Reference: [https://learn.microsoft.com/en-us/graph/api/ipnamedlocation-update?view=graph-rest-1.0](https://learn.microsoft.com/en-us/graph/api/ipnamedlocation-update?view=graph-rest-1.0)
 
 ### Secrets
 
@@ -2536,7 +2536,7 @@ The unique identifier of the named location.
 
 <ParamField path="payload" type="object" required>
 
-API-native request body. It must include `@odata.type` (`#microsoft.graph.ipNamedLocation` or `#microsoft.graph.countryNamedLocation`) plus only the properties to update. ipNamedLocation: displayName, ipRanges, isTrusted. countryNamedLocation: displayName, countriesAndRegions, countryLookupMethod, includeUnknownCountriesAndRegions. Arrays such as ipRanges are replaced, not merged.
+API-native request body. It must include `@odata.type` (`#microsoft.graph.ipNamedLocation` or `#microsoft.graph.countryNamedLocation`) plus only the properties to update. ipNamedLocation: displayName, ipRanges, isTrusted. countryNamedLocation: displayName, countriesAndRegions, countryLookupMethod, includeUnknownCountriesAndRegions. Arrays such as ipRanges are replaced, not merged. For countryNamedLocation, see https://learn.microsoft.com/en-us/graph/api/countrynamedlocation-update?view=graph-rest-1.0
 
 </ParamField>
 
